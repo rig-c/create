@@ -56,7 +56,7 @@ import { carriedRefusals, findingKey, newFindings } from './refusal-baseline.ts'
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
-import type { OpenDirectionComment } from './feedback.ts';
+import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts';
 import { resolveAdoptSource } from './record-adopt.ts';
 import { humanReviewVerdicts, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
@@ -1678,6 +1678,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const currentPath = isCurrentPathProject(project, allItems);
   const answerRepairs = supersededPlanAnswerRepairs(dir, project, allItems);
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
+  const openDirectionVerdicts = openDirectionFeedback(report);
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
   const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems);
   let next = derived;
@@ -1687,8 +1688,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const postQuestionsPending = optionPublicationStage(project, derived.effective_stage, now) === 'post-interview'
         && allItems.some(item => item.kind === 'post' && pendingInterviewOptions(item));
       const canReviseDirection = stageIndex(derived.effective_stage) >= stageIndex('post') && !postQuestionsPending;
-      const directionVerdicts = canReviseDirection ? report.feedback.filter(feedback =>
-        feedback.review === 'direction-review' && openVerdicts.has(feedback.verdict)) : [];
+      const directionVerdicts = canReviseDirection ? openDirectionVerdicts.filter(feedback =>
+        !feedback.left_open_by_current_direction) : [];
       const feedbackFields = [
         ...directionVerdicts.map(feedback => feedback.verdict),
         ...(canReviseDirection ? directionCommentFields(current.direction, openComments) : []),
@@ -1756,6 +1757,23 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         };
       }
     }
+  }
+  if (openDirectionVerdicts.length > 0 && next.stage !== PAUSED_STAGE) {
+    const deferred = openDirectionVerdicts.flatMap((feedback): NextMove[] => {
+      const leave = feedback.left_open_by_current_direction;
+      if (!leave) return [];
+      const pair = `${feedback.version}:${feedback.index}`;
+      const withdraw = `rig-create feedback withdraw ${pair} ${shellWord(dir)} --by owner --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'`;
+      const action = leave.next === 'owner'
+        ? `The owner can reply in chat so the agent can redo the take. If the owner says it can stay, the agent relays that withdrawal with ${withdraw}.`
+        : `Plan the remaining change and record a new take with --answers-feedback ${pair} when it addresses the verdict.`;
+      return [{ role: leave.next === 'owner' ? 'human' : 'agent', field: feedback.verdict, awaits: feedback.verdict, command: null,
+        act: `Direction feedback remains open. Agent's reason: ${JSON.stringify(leave.reason)}. ${action}` }];
+    });
+    const moves = next.moves.filter(move => move.field !== 'stage' || !move.command?.startsWith('rig-create advance accepted '));
+    next = { ...next, accepted: false, moves: [...moves, ...deferred],
+      awaits: [...new Set([...next.awaits.filter(target => target !== 'project.stage' || moves.some(move => move.awaits === target)),
+        ...deferred.map(move => move.awaits)])] };
   }
   if (currentPath && next.stage !== PAUSED_STAGE && !next.accepted
     && stageIndex(next.effective_stage) >= stageIndex('post') && !postNotPassed({ items: allItems })) {
@@ -1900,7 +1918,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'STRUCTURE_DELTA_REVIEW' || w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
-    || w.code === 'OUTPUT_STALE' || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
+    || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
+    || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);
   const stageItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
   const answers = allItems.flatMap(item => {

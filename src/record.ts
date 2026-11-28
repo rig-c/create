@@ -14,7 +14,8 @@ import { readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
-import { directionFeedbackRefFinding, parseFeedbackPair, readProject } from './feedback.ts';
+import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
+  type DirectionFeedbackLeave } from './feedback.ts';
 import { recordCurrentPartsLedger } from './fix-ledger.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
@@ -50,7 +51,9 @@ export const RECORD_HELP = `record:
                  record rigc frames.json and its render tree beside outputs/motion/, with render-run.json when present.
   rig-create record direction [<dir>] --from <compose out> --direction specs/direction/direction.json [--by <who>] [--json]
                  record green rig-parts compose output beside outputs/direction/, with compose-run.json and check/check.json.
-                 Repeat --answers-feedback <version>:<verdict> to answer open numbered direction-review bounces.
+                 For each open numbered direction-review bounce, repeat --answers-feedback <N>:<K> or
+                 --leaves-feedback '<N>:<K>=<owner|agent>:<reason>'. The leave value splits at the first = and the first : after it.
+                 The rest is the verbatim reason (1–300 characters), which may contain : and =.
   rig-create record <kind> [<dir>] --adopt [--json]
                  record the latest live legacy version's bound output in place, when current.<kind> is absent.
                  For eligible adopted motion, also backfill its verified numbered provenance in place.`;
@@ -659,6 +662,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
   const positional: string[] = [];
   const options: Record<string, string> = {};
   const feedbackPairs: string[] = [];
+  const feedbackLeaves: string[] = [];
   let adopt = false;
   let json = false;
   for (let i = 0; i < rest.length; i++) {
@@ -670,6 +674,13 @@ export function recordCommand(args: string[], now: number): CommandResult {
       if (value === undefined || value.startsWith('--') || !value.trim()) usage(`${arg} needs one value`, kind);
       feedbackPairs.push(value!);
     }
+    else if (arg === '--leaves-feedback' && kind === 'direction') {
+      const value = rest[++i];
+      if (value === undefined || value.startsWith('--')) {
+        refuse('DIRECTION_FEEDBACK_LEAVE_INVALID', "current.direction.leaves_feedback: supply --leaves-feedback '<N>:<K>=<owner|agent>:<reason>'");
+      }
+      feedbackLeaves.push(value);
+    }
     else if (valueFlags.includes(arg) && options[arg] === undefined) {
       const value = rest[++i];
       if (value === undefined || value.startsWith('--') || !value.trim()) usage(`${arg} needs one value`, kind);
@@ -677,7 +688,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     } else if (arg.startsWith('-')) usage(`unexpected or repeated option ${arg}`, kind);
     else positional.push(arg);
   }
-  if (adopt && (positional.length > 1 || Object.keys(options).length || feedbackPairs.length)) {
+  if (adopt && (positional.length > 1 || Object.keys(options).length || feedbackPairs.length || feedbackLeaves.length)) {
     usage('pass --adopt with at most one project folder and optional --json', kind);
   }
   if (!adopt && (positional.length > 1 || !options['--from'] || (sourceFlag && !options[sourceFlag]))) {
@@ -762,19 +773,51 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const shape = currentShapeFindings(kind, node, candidate)[0];
     if (shape) refuse(shape.code, shape.message);
     const before = checkProject(dir, undefined, { now });
-    if (feedbackPairs.length > 0) {
+    if (kind === 'direction') {
       const refs = Array.isArray(priorAnswers) ? [...priorAnswers] : [];
-      const openPaths = new Set(before.warnings.filter(finding => finding.code === 'FEEDBACK_OPEN').map(finding => finding.path));
+      const open = openDirectionFeedback(before);
+      const openPairs = new Map(open.map(row => [`${row.version}:${row.index}`, row]));
+      const missing = new Set(openPairs.keys());
       for (const pair of feedbackPairs) {
         const ref = parseFeedbackPair(pair);
-        const verdict = ref && before.feedback.find(row => row.version === ref.version && row.index === ref.verdict);
-        if (!verdict || verdict.review !== 'direction-review' || !openPaths.has(verdict.verdict)) {
+        const key = ref && `${ref.version}:${ref.verdict}`;
+        if (!ref || !key || !openPairs.has(key)) {
           const finding = directionFeedbackRefFinding(`current.direction.answers_feedback[${refs.length}]`, `${JSON.stringify(pair)} does not identify an open direction-review bounce`);
           refuse(finding.code, finding.message);
         }
+        if (!missing.delete(key)) {
+          refuse('FEEDBACK_REF_DUPLICATE', `current.direction.answers_feedback[${refs.length}]: duplicate ${key}; name each feedback verdict once`);
+        }
         refs.push(ref);
       }
-      node.answers_feedback = refs;
+      const leaves: DirectionFeedbackLeave[] = [];
+      for (const value of feedbackLeaves) {
+        const match = /^(\d+:\d+)=([^:]+):([\s\S]*)$/.exec(value);
+        const ref = match && parseFeedbackPair(match[1]!);
+        const key = ref && `${ref.version}:${ref.verdict}`;
+        const details = directionFeedbackLeaveDetails(match?.[2], match?.[3]);
+        const verdict = key ? openPairs.get(key) : undefined;
+        const path = `current.direction.leaves_feedback[${leaves.length}]`;
+        if (!ref || !key || !verdict?.at || !(Date.parse(verdict.at) <= now) || !details) {
+          refuse('DIRECTION_FEEDBACK_LEAVE_INVALID', `${path}: ${JSON.stringify(value)} must name an open direction-review verdict at or before this recording, owner or agent, and a nonblank reason of at most 300 characters. Use --leaves-feedback '<N>:<K>=<owner|agent>:<reason>'`);
+        }
+        if (!missing.delete(key)) {
+          refuse('DIRECTION_FEEDBACK_DISPOSITION_CONFLICT', `${path}: ${key} already has a disposition. Use exactly one --answers-feedback or --leaves-feedback flag for this verdict`);
+        }
+        leaves.push({ ...ref, ...details });
+      }
+      if (missing.size > 0) {
+        const versions = asArray(project.versions).filter(isObject);
+        const required = open.filter(row => missing.has(`${row.version}:${row.index}`)).map(row => {
+          const pair = `${row.version}:${row.index}`;
+          const verdict = asArray(versions.find(version => version.n === row.version)?.verdicts)[row.index];
+          const words = isObject(verdict) ? verdict.verbatim : null;
+          return `${row.verdict} ${JSON.stringify(words ?? null)}: add --answers-feedback ${pair} or --leaves-feedback '${pair}=<owner|agent>:<reason>'`;
+        });
+        refuse('DIRECTION_FEEDBACK_REQUIRED', `current.direction: record one disposition for each open direction verdict.\n  ${required.join('\n  ')}`);
+      }
+      if (feedbackPairs.length > 0) node.answers_feedback = refs;
+      if (leaves.length > 0) node.leaves_feedback = leaves;
     }
     const baseline = baselineOf(before);
     const checkCandidate = (): ReturnType<typeof checkProject> => {
@@ -846,6 +889,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(ledgerReport ? ['--ledger-report', ledgerReport] : []),
       ...(options['--by'] ? ['--by', options['--by']] : []),
       ...feedbackPairs.flatMap(pair => ['--answers-feedback', pair]),
+      ...feedbackLeaves.flatMap(value => ['--leaves-feedback', value]),
     ].map(value => /^[\w./@+-]+$/.test(value) ? value : JSON.stringify(value)).join(' ');
     const aside = `${root}.old-${process.pid}-${randomUUID()}`;
     let movedOld = false;

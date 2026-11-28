@@ -44,7 +44,8 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
   { args: ['record', 'rig', '.', '--from', 'outputs/rig.next', '--config', 'config.json'], code: missingProject },
   { args: ['record', 'motion', '.', '--from', 'outputs/motion.next'], code: missingProject },
   {
-    args: ['record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'],
+    args: ['record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json',
+      '--answers-feedback', '2:0', '--leaves-feedback', '2:1=owner:Which background?'],
     code: missingProject,
   },
   { args: ['feedback', 'withdraw', '1:0', '.', ...ownerChat], code: missingProject },

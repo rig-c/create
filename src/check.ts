@@ -662,15 +662,27 @@ const curStageIndex = (ctx: Ctx): number => stageIndex(ctx.effectiveStage);
 
 export const PLAN_STEP_ANSWER_SINCE = '2026-11-22T00:00:00Z';
 
-function checkPlanAnswerOrder(ctx: Ctx, step: Step, restsOn: string[], approval: string, previousEdit: JsonObject | undefined, now: number): void {
+export function priorPlanAnswerDates(item: Item): number[] {
+  return asArray(item.record.history).flatMap(raw => {
+    const state = classify(raw, { collection: null });
+    if (!('answer' in state) || hasPendingOther({ ...item, raw, state })) return [];
+    const at = time(state.answer.at);
+    return Number.isFinite(at) ? [at] : [];
+  });
+}
+
+function checkPlanAnswerOrder(ctx: Ctx, step: Step, restsOn: string[], approval: string, previousEdit: JsonObject | undefined, now: number, currentPath: boolean): void {
   if ((approval !== 'rigging-interview' && approval !== 'post-interview') || curStageIndex(ctx) < stageIndex(approval)) return;
-  let latest: { path: string; at: number } | undefined;
+  let latest: { path: string; at: number; historical: boolean } | undefined;
   for (const id of restsOn) {
     const item = itemFor(ctx, id);
     const state = item?.state;
     if (!item || item.kind === 'framing' || !state || !('answer' in state) || hasPendingOther(item)) continue;
-    const at = time(state.answer.at);
-    if (Number.isFinite(at) && (!latest || at > latest.at)) latest = { path: item.path, at };
+    const currentAt = time(state.answer.at);
+    // On the current path check still enforces answer-before-draft. A later pick
+    // prompts replanning at next and direction write without invalidating stored work.
+    const at = currentPath ? Math.min(currentAt, ...priorPlanAnswerDates(item)) : currentAt;
+    if (Number.isFinite(at) && (!latest || at > latest.at)) latest = { path: item.path, at, historical: at < currentAt };
   }
   if (!latest) return;
   const stamp = time(step.record.drafted_at);
@@ -683,9 +695,9 @@ function checkPlanAnswerOrder(ctx: Ctx, step: Step, restsOn: string[], approval:
   const proof = Number.isFinite(stamp) ? `${step.path}.drafted_at`
     : Number.isFinite(revision) ? 'last same-id plan.replaced revision'
     : 'plan.rigging_drafted_at (latest rigging plan edit)';
-  const basis = `${latest.path}.at ${new Date(latest.at).toISOString()}`;
+  const basis = `${latest.path}${latest.historical ? ' first recorded answer at' : '.at'} ${new Date(latest.at).toISOString()}`;
   const remedy = planStepCompleted(ctx.project, step.record)
-    ? `review the recorded answer, ${completedPlanStepNeedsAmendment(ctx.project, step.record, now)
+    ? `review the recorded answer, ${!currentPath && completedPlanStepNeedsAmendment(ctx.project, step.record, now)
       ? `record an owner amendment at ${approval} or earlier after completion, ` : ''}then use plan replace ${step.id} with the same phase and the reviewed definition`
     : `record the answer, then use plan revise ${step.id}`;
   if (at < latest.at) {
@@ -700,7 +712,7 @@ function checkPlanAnswerOrder(ctx: Ctx, step: Step, restsOn: string[], approval:
   }
 }
 
-function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number): void {
+function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: boolean): void {
   const planSigned = signed(ctx, 'plan-approved') || signed(ctx, 'rigging-interview');
   if (planSigned && ctx.steps.length === 0) {
     ctx.refusals.push({ code: 'PLAN_EMPTY', path: 'plan.steps', message: 'plan-approved is signed, but plan.steps is empty' });
@@ -737,7 +749,7 @@ function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number): void {
     }
     const approvedBy = approvalStageOfStep(step.phase, step.id, hasStageOrder(ctx.project));
     const approval = latestSignoff(approving, approvedBy, step.id);
-    if (approval === undefined) checkPlanAnswerOrder(ctx, step, restsOn, approvedBy, previousEdits.get(step.id), now);
+    if (currentPath || approval === undefined) checkPlanAnswerOrder(ctx, step, restsOn, approvedBy, previousEdits.get(step.id), now, currentPath);
     const status = record.status === undefined ? 'pending' : record.status;
     if (typeof status !== 'string' || !['pending', 'in-progress', 'at-checkpoint', 'done'].includes(status)) {
       ctx.refusals.push({ code: 'STEP_STATUS_UNKNOWN', path: `${path}.status`, message: `${path}.status: unknown status ${JSON.stringify(status)}; use pending before approval, then in-progress, at-checkpoint or done` });
@@ -1037,7 +1049,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkAskCoverage(ctx);
   if (!options.recordPublication) checkPreparedInputs(ctx);
   checkAgentBounces(ctx);
-  checkPlan(ctx, replaced, options.now);
+  checkPlan(ctx, replaced, options.now, currentPath);
   checkCheckpointEvidence(dir, project, refusals);
   warnings.push(...appearanceBarWarnings(project, options.now));
   checkStages(ctx);

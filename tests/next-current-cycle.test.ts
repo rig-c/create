@@ -4,17 +4,22 @@ import { join } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
-import { interviewDecisionCommand } from '../src/choice-writers.ts';
+import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
+import { sha256 } from '../src/current.ts';
+import { directionCommand } from '../src/direction-writers.ts';
 import * as cli from '../src/cli.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
+import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
+import { sceneCommand } from '../src/scene-writers.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { stepPlanCommand } from '../src/step-plans.ts';
-import type { JsonObject } from '../src/templates.ts';
-import { gitEnv, run, tempDir } from './helpers.ts';
+import type { Json, JsonObject } from '../src/templates.ts';
+import { arr, obj, step } from './fixtures.ts';
+import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 
 const DIRECTION_STEPS = [
   'rigc render',
@@ -398,6 +403,10 @@ if (process.argv[2] === '--replay-current-example') {
     const acceptedText = nextCommand([dir], now + 10_000).stdout;
     expect(acceptedText).toStartWith('next: example-current — stage: accepted\n');
     expect(acceptedText).toContain('rig-create handoff ');
+
+    // 4. A replacement pick has the same repair and write guard with either signoff state.
+    assertCompositionRepick(true);
+    assertCompositionRepick(false);
   });
 
   test('#1062 an unsigned current project walked to accepted recovers from amendments without signoff stops', () => {
@@ -527,4 +536,102 @@ if (process.argv[2] === '--replay-current-example') {
       moves: [{ command: `rig-create handoff ${postDir} --json` }],
     });
   }, 120_000);
+}
+
+function assertCompositionRepick(withSignoff: boolean): void {
+  const dir = join(tempDir(), 'superseded-composition');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const put = (path: string, value: JsonObject): string => {
+    const bytes = JSON.stringify(value);
+    writeFileSync(join(dir, path), bytes);
+    return sha256(bytes);
+  };
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = asArray(project.advances).slice(0, 8);
+  project.signoffs = asArray(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  delete obj(project.current).direction;
+  if (!withSignoff) {
+    const keep = (raw: Json) => obj(raw).stage !== 'post-interview';
+    project.signoffs = arr(project.signoffs).filter(keep);
+    const post = obj(arr(project.advances).at(-1));
+    post.signoff = null;
+    post.signoffs_before = arr(post.signoffs_before).filter(keep);
+    for (const row of arr(obj(project.plan).steps).map(obj).filter(row => row.phase === 'post')) row.checkpoint = null;
+  }
+  put('project.json', project);
+  const sceneSpec = 'specs/direction/scene.json';
+  const sceneSource = 'specs/direction/compose-scene.json';
+  const intentPath = 'specs/direction/intent.json';
+  unlinkSync(join(dir, sceneSpec));
+
+  let now = EXAMPLE_ANCHOR + 120_000;
+  const question = 'post_composition';
+  const restsOn = ['--rests-on', question];
+  expect(planCommand(['add', 'framing', dir, '--by', 'agent', '--phase', 'post', '--order', '10', '--does', 'Check framing',
+    '--produces', 'A reviewed frame', ...restsOn, '--bar', 'Use the chosen canvas', '--checkpoint-proposed', 'false'], now += 1000).exit).toBe(0);
+  expect(commands(nextProject(dir, now), 'rig-create scene write')).toHaveLength(1);
+  const beforePick = read('project.json');
+  const completed = step(beforePick, 'composition');
+  const predatesFirstAnswer = structuredClone(beforePick);
+  step(predatesFirstAnswer, 'composition').drafted_at = new Date(EXAMPLE_ANCHOR + 43_000).toISOString();
+  expect(checkProject(dir, predatesFirstAnswer, { now, readOnly: true }).refusals.map(({ code, path }) => [code, path]))
+    .toEqual([['PLAN_STEP_PREDATES_ANSWER', 'plan.steps[composition]']]);
+
+  const set = read('evidence/interview/post_composition.json');
+  set.id = 'composition-follow-up';
+  set.drafted_at = new Date(now += 1000).toISOString();
+  const choice = obj(arr(obj(arr(set.asks)[0]).options)[1]);
+  const compose = obj(obj(choice.fragment).compose);
+  obj(compose.canvas).width = 160;
+  const setPath = 'evidence/interview/composition-follow-up.json';
+  const digest = put(setPath, set);
+  interviewOptionsCommand([question, dir, '--file', setPath], now);
+  const words = join(dir, 'synthetic-owner.txt');
+  writeFileSync(words, 'Choose the wider synthetic composition.');
+  const answer = JSON.parse(interviewAnswerCommand([question, dir, '--set', setPath, '--sha256', digest,
+    '--pick', `${question}=alternative`, '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now).toISOString(),
+    '--relayed-by', 'agent'], now += 1000)) as JsonObject;
+
+  const next = nextProject(dir, now);
+  const replace = commands(next, 'rig-create plan replace composition')[0];
+  const revise = commands(next, 'rig-create plan revise framing')[0];
+  expect({ replace, revise }).toEqual({
+    replace: expect.stringContaining(`--rests-on ${question}`),
+    revise: expect.stringContaining(`--rests-on ${question}`),
+  });
+  expect(commands(next, 'rig-create scene write')).toEqual([]);
+  expect(commands(next, 'rig-create direction write')).toEqual([]);
+  expect(checkProject(dir, undefined, { now, readOnly: true }).refusals).toEqual([]);
+
+  const source = read(sceneSource);
+  source.canvas = compose.canvas!;
+  obj(arr(source.characters)[0]).offset = obj(compose.character).offset!;
+  put(sceneSource, source);
+  expect(sceneCommand(['write', dir, '--compose-scene', sceneSource], now += 1000).exit).toBe(0);
+  const intent = read(intentPath);
+  obj(obj(intent.citations).composition).quote = answer.verbatim!;
+  put(intentPath, intent);
+  const write = () => directionCommand(['write', dir, '--file', intentPath], now += 1000);
+  const priorBytes = treeDigest(dir);
+  const refusal = 'DIRECTION_PLAN_ANSWER_SUPERSEDED';
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(replace!) }));
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(revise!) }));
+  expect(treeDigest(dir)).toEqual(priorBytes);
+
+  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '9',
+    '--does', 'Prepare the wider composition', '--produces', String(completed.produces), ...restsOn,
+    '--bar', 'Use the wider canvas', '--checkpoint-proposed', 'false'], now += 1000).exit).toBe(0);
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(revise!) }));
+  expect(planCommand(['revise', 'framing', dir, '--by', 'agent', '--does', 'Check the wider frame', ...restsOn],
+    now += 1000).exit).toBe(0);
+  const repaired = read('project.json');
+  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: completed, action: 'removed' }));
+  expect(step(repaired, 'composition').status).toBe('pending');
+  const fresh = nextProject(dir, now);
+  expect(commands(fresh, 'rig-create plan replace composition')).toEqual([]);
+  expect(commands(fresh, 'rig-create plan revise framing')).toEqual([]);
+  expect(commands(fresh, 'rig-create direction write')).toHaveLength(1);
+  expect(write().exit).toBe(0);
 }

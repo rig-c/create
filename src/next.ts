@@ -43,7 +43,8 @@ import {
   resolveDiffMapPartsFile,
   validateDiffMapRecord,
 } from './diff-map.ts';
-import { partsStructureSnapshot } from './job-acts.ts';
+import { partsStructureSnapshot, shellWord } from './job-acts.ts';
+import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { JOB_BINDING_FILE, pendingPublications, type CurrentPublicationOutput, type WriterBinding } from './job-outbox.ts';
 import { beginJobProgress } from './job-writer.ts';
 import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
@@ -298,10 +299,6 @@ function decisionCommand(dir: string, item: Item): string {
   return `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<file>'${fragments}`;
 }
 
-function shellWord(value: string): string {
-  return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 function adoptionMove(dir: string, project: JsonObject, kind: CurrentKind): NextMove | undefined {
   const source = resolveAdoptSource(project, kind);
   if (!source.ok || !source.files.every(file => producerHashMatches(dir, file.path, file.sha256, file.bytes))) return;
@@ -309,22 +306,6 @@ function adoptionMove(dir: string, project: JsonObject, kind: CurrentKind): Next
   return { role: 'agent', field, awaits: field,
     command: `rig-create record ${kind} --adopt ${shellWord(dir)}`,
     act: `Adopt the bound ${kind} output of v${source.version} in place.` };
-}
-
-function completedPlanRepairCommand(step: JsonObject, dir: string): string | null {
-  const { id, phase, order, does, produces, bar, checkpoint_proposed: checkpoint } = step;
-  const restsOn = asArray(step.rests_on);
-  if (typeof id !== 'string' || !id.trim() || id.startsWith('-') || (phase !== 'rig' && phase !== 'post')
-    || typeof order !== 'number' || !Number.isFinite(order) || typeof checkpoint !== 'boolean'
-    || restsOn.length === 0 || new Set(restsOn).size !== restsOn.length
-    || restsOn.some(value => typeof value !== 'string' || !value.trim() || value.includes(','))
-    || [does, produces, restsOn.join(','), bar].some(value => typeof value !== 'string' || !value.trim() || value.startsWith('--'))) {
-    return null;
-  }
-  const target = `${shellWord(id)} ${shellWord(dir)} --by agent`;
-  const definition = ['--phase', phase, '--order', String(order), '--does', String(does), '--produces', String(produces),
-    '--rests-on', restsOn.join(','), '--bar', String(bar), '--checkpoint-proposed', String(checkpoint)].map(shellWord).join(' ');
-  return `rig-create plan replace ${target} ${definition}`;
 }
 
 function producerHashMatches(dir: string, path: string, sha256: Json | undefined, size?: number): boolean {
@@ -1695,6 +1676,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const collection = loadCollection(dir);
   const allItems = collectItems(project, { collection });
   const currentPath = isCurrentPathProject(project, allItems);
+  const answerRepairs = supersededPlanAnswerRepairs(dir, project, allItems);
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
   const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems);
@@ -1801,10 +1783,23 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         : [...next.awaits, languageMove.awaits];
     next = { ...next, awaits, moves };
   }
+  const supersededPaths = new Set(answerRepairs.map(repair => repair.path));
+  if (answerRepairs.length > 0) {
+    const blocked = new Set([CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH, 'current.direction',
+      ...answerRepairs.map(repair => `${repair.path}.status`)]);
+    if (steps.some(step => supersededPaths.has(`plan.steps[${String(step.id)}]`)
+      && stepCoveredByApproval(project, step, next.effective_stage))) blocked.add('plan.steps');
+    const moves = next.moves.filter(move => !blocked.has(move.field));
+    const awaits = next.awaits.filter(target => !blocked.has(target) || moves.some(move => move.awaits === target));
+    next = { ...next, moves, awaits };
+  }
+  const answerRepairMoves = answerRepairs.map(({ path, command, message }): NextMove => ({
+    role: 'agent', field: path, awaits: path, command, act: message,
+  }));
   // Every stage shows the repairs. Approval gating uses only the steps that approval covers.
-  const revisionMoves = staleSteps.map(({ finding, step }): NextMove => {
+  const revisionMoves = staleSteps.filter(({ finding }) => !supersededPaths.has(finding.path)).map(({ finding, step }): NextMove => {
     if (planStepCompleted(project, step)) {
-      const needsAmendment = completedPlanStepNeedsAmendment(project, step, now);
+      const needsAmendment = !currentPath && completedPlanStepNeedsAmendment(project, step, now);
       const command = needsAmendment ? null : completedPlanRepairCommand(step, dir);
       return { role: needsAmendment ? 'human' : 'agent', field: finding.path, awaits: finding.path, command,
         act: `${finding.message}. Retain the completed definition and its execution history in plan.replaced.`
@@ -1834,10 +1829,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       act: 'Replace <file> with your explanation. Add --resolved-by-answer <question> if a later completed answer or guide resolves the comment.',
     }];
   });
-  const combined = revisionMoves.length === 0 && commentMoves.length === 0 ? next : {
+  const repairs = [...answerRepairMoves, ...revisionMoves];
+  const combined = repairs.length === 0 && commentMoves.length === 0 ? next : {
     ...next,
-    awaits: [...revisionMoves.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
-    moves: [...revisionMoves, ...next.moves, ...commentMoves],
+    awaits: [...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
+    moves: [...repairs, ...next.moves, ...commentMoves],
   };
   const finished = combined.accepted && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
   const directionComments = report.feedback.flatMap(feedback => feedback.open_direction_comment ?? []);

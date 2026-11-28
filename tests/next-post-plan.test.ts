@@ -11,7 +11,7 @@ import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, obj, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
 test('#1131 next restores the post plan after a direct advance and direction write explains the same recovery', () => {
@@ -100,7 +100,7 @@ test('#1131 next restores the post plan after a direct advance and direction wri
   expect(directionCommand(directionArgs, now++).exit).toBe(0);
 });
 
-test('an optional post approval retains its signed answer and plan while direction cites a new choice', () => {
+test('an optional post approval retains its signed answer and plan after a repick and replacement', () => {
   const dir = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -122,9 +122,15 @@ test('an optional post approval retains its signed answer and plan while directi
   const intent = read('specs/direction/intent.json');
   obj(obj(intent.citations).camera).quote = answer.verbatim;
   writeFileSync(join(dir, 'specs/direction/intent-revised.json'), JSON.stringify(intent));
-  expect(directionCommand(['write', dir, '--file', 'specs/direction/intent-revised.json'], now++).exit).toBe(0);
-  expect(planCommand(['revise', 'camera', dir, '--by', 'agent', '--rests-on', 'camera_depth,reference'], now++).exit).toBe(0);
-  expect(directionCommand(['write', dir, '--file', 'specs/direction/intent-revised.json'], now++).exit).toBe(0);
-  expect(read('project.json').signoffs).toEqual(project.signoffs!);
+  const direction = () => directionCommand(['write', dir, '--file', 'specs/direction/intent-revised.json'], now++);
+  expect(direction).toThrow(expect.objectContaining({ code: 'DIRECTION_PLAN_ANSWER_SUPERSEDED' }));
+  const camera = step(project, 'camera');
+  expect(planCommand(['replace', 'camera', dir, '--by', 'agent', '--phase', 'post', '--order', String(camera.order),
+    '--does', 'Prepare the alternative camera depth.', '--produces', String(camera.produces),
+    '--rests-on', 'camera_depth,reference', '--bar', String(camera.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+  expect(direction().exit).toBe(0);
+  const repaired = read('project.json');
+  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: camera, action: 'removed' }));
+  expect(repaired.signoffs).toEqual(project.signoffs!);
   expect(nextProject(dir, now).refusals).toEqual([]);
 });

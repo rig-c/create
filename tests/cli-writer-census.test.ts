@@ -5,7 +5,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/jo
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { CLI_COMMAND_NAMES, JOB_SUBCOMMANDS, main } from '../src/cli.ts';
 import { commentCommand } from '../src/comment-act.ts';
-import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
+import { FALLBACK_IDENTITY, freshProjectRecord, GITIGNORE } from '../src/init.ts';
 import { closeCreateJob, withdrawCreateJobAct } from '../src/job-close.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
@@ -38,12 +38,20 @@ function sharedBytes(dir: string): Record<string, string | null> {
   );
 }
 
+function seedCommit(repo: Repo, message: string): void {
+  git(repo, '-c', 'user.name=Census Seed', '-c', 'user.email=seed@example.test', 'commit', '-qm', message);
+}
+
 function assertCleanSharedPaths(repo: Repo, label: string, requireSharedChange: boolean, before?: Record<string, string | null>): void {
   if (requireSharedChange && before) {
     const after = sharedBytes(repo.dir);
     const changed = BASELINE_PATHS.filter(name => before[name] !== after[name]);
     expect(changed.length, `${label} must mutate at least one shared path (${BASELINE_PATHS.join(', ')})`).toBeGreaterThan(0);
+    expect(git(repo, 'log', '-1', '--format=%an <%ae>').trim()).toBe(`${FALLBACK_IDENTITY.name} <${FALLBACK_IDENTITY.email}>`);
   }
+  const cwd = repo.repoRoot ?? repo.dir;
+  expect(run(['git', 'config', '--local', 'user.name'], cwd, repo.env).code).not.toBe(0);
+  expect(run(['git', 'config', '--local', 'user.email'], cwd, repo.env).code).not.toBe(0);
   const relPrefix = repo.repoRoot ? `${repo.dir.slice(repo.repoRoot.length + 1)}/` : '';
   const targets = BASELINE_PATHS.map(name => `${relPrefix}${name}`);
   const status = git(repo, 'status', '--porcelain', '--', ...targets);
@@ -63,7 +71,8 @@ function runCli(repo: Repo, ...args: string[]): void {
 }
 
 test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is accounted for and every shared-file writer ends with a clean tree', async () => {
-  const env = gitEnv({ name: 'Census Runner', email: 'census@example.test' });
+  const scratchHome = tempDir('rig-create-census-home-');
+  const env = { ...gitEnv(), HOME: scratchHome, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
 
   // Non-project-record or read-only commands in COMMANDS / JOB_SUBCOMMANDS:
   // - Read-only inspectors: intake, interview, next, history, handoff, job acts
@@ -141,8 +150,6 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const initRes = run([process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'init', initDir, '--no-install'], tempDir(), env);
   expect(initRes.code).toBe(0);
   const initRepo: Repo = { dir: initDir, env };
-  git(initRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(initRepo, 'config', '--local', 'user.email', 'census@example.test');
   assertCleanSharedPaths(initRepo, 'init', false);
   for (const ro of [['intake', initDir], ['next', initDir], ['history', initDir]] as const) {
     runCli(initRepo, ...ro);
@@ -235,10 +242,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   writeFileSync(join(pkgDir, 'package.json'), `${JSON.stringify(pkgManifest, null, 2)}\n`);
   expect(run([process.execPath, 'install', '--ignore-scripts'], pkgDir, pkgRepo.env).code).toBe(0);
   git(pkgRepo, 'init', '-q');
-  git(pkgRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(pkgRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(pkgRepo, 'add', '--', '.');
-  git(pkgRepo, 'commit', '-qm', 'Seed legacy package pin');
+  seedCommit(pkgRepo, 'Seed legacy package pin');
   await exercise('packages', pkgRepo, () => {
     runCli(pkgRepo, 'packages', 'upgrade', pkgDir, '--by', 'census-operator');
   })();
@@ -251,10 +256,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const numRepo: Repo = { dir: numDir, env };
   writeFileSync(join(numDir, '.gitignore'), GITIGNORE);
   git(numRepo, 'init', '-q');
-  git(numRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(numRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(numRepo, 'add', '--', '.');
-  git(numRepo, 'commit', '-qm', 'Seed numbered repo');
+  seedCommit(numRepo, 'Seed numbered repo');
 
   mkdirSync(join(numDir, 'scratch'), { recursive: true });
   writeFileSync(join(numDir, 'scratch/words.txt'), 'Owner words for census.\n');
@@ -281,10 +284,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const partsStageRepo: Repo = { dir: partsStageDir, env };
   writeFileSync(join(partsStageDir, '.gitignore'), GITIGNORE);
   git(partsStageRepo, 'init', '-q');
-  git(partsStageRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(partsStageRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(partsStageRepo, 'add', '--', '.');
-  git(partsStageRepo, 'commit', '-qm', 'Seed parts-stage repo');
+  seedCommit(partsStageRepo, 'Seed parts-stage repo');
 
   await exercise('intake-report', partsStageRepo, () => {
     const preflight = readFileSync(join(import.meta.dir, 'fixtures/intake/preflight.json'));
@@ -308,10 +309,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const cpRepo: Repo = { dir: cw.root, env };
   writeFileSync(join(cw.root, '.gitignore'), GITIGNORE);
   git(cpRepo, 'init', '-q');
-  git(cpRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(cpRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(cpRepo, 'add', '--', '.');
-  git(cpRepo, 'commit', '-qm', 'Seed checkpoint workspace');
+  seedCommit(cpRepo, 'Seed checkpoint workspace');
   await exercise('checkpoint-evidence', cpRepo, () => {
     mkdirSync(join(cw.root, 'scratch'), { recursive: true });
     writeFileSync(join(cw.root, 'scratch/packets.json'), `${JSON.stringify([cw.packet], null, 2)}\n`);
@@ -343,10 +342,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   }, 'example-current/project.json'));
   const curRepo: Repo = { dir: curDir, env };
   git(curRepo, 'init', '-q');
-  git(curRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(curRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(curRepo, 'add', '--', '.');
-  git(curRepo, 'commit', '-qm', 'Seed current census repo');
+  seedCommit(curRepo, 'Seed current census repo');
   mkdirSync(join(curDir, 'scratch'), { recursive: true });
   writeFileSync(join(curDir, 'scratch/words.txt'), 'Owner words.\n');
 
@@ -381,10 +378,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   }, 'example-current/project.json'));
   const fullCurRepo: Repo = { dir: fullCurDir, env };
   git(fullCurRepo, 'init', '-q');
-  git(fullCurRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(fullCurRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(fullCurRepo, 'add', '--', '.');
-  git(fullCurRepo, 'commit', '-qm', 'Seed full current repo');
+  seedCommit(fullCurRepo, 'Seed full current repo');
   mkdirSync(join(fullCurDir, 'scratch'), { recursive: true });
 
   await exercise('record', fullCurRepo, () => {
@@ -415,7 +410,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   fullProj.review_job = { jobId, origin };
   writeFileSync(join(fullCurDir, 'project.json'), `${JSON.stringify(fullProj, null, 2)}\n`);
   git(fullCurRepo, 'add', '--', 'project.json');
-  git(fullCurRepo, 'commit', '-qm', 'Bind census job');
+  seedCommit(fullCurRepo, 'Bind census job');
   writePrivateJson(join(fullCurDir, JOB_BINDING_FILE), {
     schema: 'rig-create/job-binding@1',
     identity,
@@ -464,8 +459,6 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const colRoot = join(tempDir(), 'census-col');
   expect(run([process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'init', '--collection', colRoot, '--no-install'], tempDir(), env).code).toBe(0);
   const colRepo: Repo = { dir: colRoot, env };
-  git(colRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(colRepo, 'config', '--local', 'user.email', 'census@example.test');
   const memberDir = join(colRoot, 'members/alpha');
   cpSync(join(import.meta.dir, '../templates/example-current'), memberDir, { recursive: true });
   const mRec = JSON.parse(readFileSync(join(memberDir, 'project.json'), 'utf8')) as JsonObject;
@@ -476,7 +469,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   cRec.members = [{ name: 'alpha', project: 'members/alpha/project.json', input: null, note: null }];
   writeFileSync(join(colRoot, 'collection.json'), `${JSON.stringify(cRec, null, 2)}\n`);
   git(colRepo, 'add', '--', '.');
-  git(colRepo, 'commit', '-qm', 'Seed member');
+  seedCommit(colRepo, 'Seed member');
   const memberRepo: Repo = { dir: memberDir, env, repoRoot: colRoot };
   await exercise('collection-binding', memberRepo, () => {
     runCli(memberRepo, 'collection-binding', memberDir);
@@ -486,10 +479,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const jobOpenDir = realpathSync(fixture(() => {}, 'example-current/project.json'));
   const jobOpenRepo: Repo = { dir: jobOpenDir, env };
   git(jobOpenRepo, 'init', '-q');
-  git(jobOpenRepo, 'config', '--local', 'user.name', 'Census Runner');
-  git(jobOpenRepo, 'config', '--local', 'user.email', 'census@example.test');
   git(jobOpenRepo, 'add', '--', '.');
-  git(jobOpenRepo, 'commit', '-qm', 'Seed job open repo');
+  seedCommit(jobOpenRepo, 'Seed job open repo');
 
   await exercise('job open', jobOpenRepo, async () => {
     const child = Bun.spawn(
@@ -524,7 +515,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     p.review_job = { jobId: id, origin };
     writeFileSync(join(jobOpenDir, 'project.json'), `${JSON.stringify(p, null, 2)}\n`);
     git(jobOpenRepo, 'add', '--', 'project.json');
-    git(jobOpenRepo, 'commit', '-qm', `Bind ${id}`);
+    seedCommit(jobOpenRepo, `Bind ${id}`);
     writePrivateJson(join(jobOpenDir, JOB_BINDING_FILE), {
       schema: 'rig-create/job-binding@1',
       identity: mockId,

@@ -1,42 +1,100 @@
 import { isDeepStrictEqual as equal } from 'node:util';
-import { collectItems, isObject, loadCollection } from './check.ts';
+import { asArray, collectItems, isObject, loadCollection } from './check.ts';
 import { ChoiceError } from './choices.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { resolveAnswerValue } from './scene-authority.ts';
 import { directionHash, directionJson, objects } from './direction.ts';
+import { isRetainedBoundPath } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const CAMERA_SCENE_BINDING_SINCE = '2026-11-28T00:00:00Z';
+
+export interface CameraSceneBinding {
+  path: string;
+  sha256: string;
+}
 
 export function hasKeyedCamera(scene: JsonObject): boolean {
   return isObject(scene.camera) && isObject(scene.camera.tracks)
     && Object.values(scene.camera.tracks).some(keys => Array.isArray(keys) && keys.length > 0);
 }
 
-export function validateCameraOptions(dir: string, set: JsonObject): void {
-  if (set.question !== 'post_composition') return;
+function unwrapCompose(value: Json | undefined): JsonObject | undefined {
+  if (!isObject(value)) return undefined;
+  const raw = 'compose' in value && !('canvas' in value || 'plates' in value || 'order' in value || 'character' in value || 'idle_tracks' in value)
+    ? value.compose
+    : value;
+  return isObject(raw) ? raw : undefined;
+}
+
+export function validateCameraSceneBinding(dir: string, path: string, binding: Json | undefined): CameraSceneBinding {
+  const file = String(isObject(binding) ? binding.path : '(missing)');
+  const invalid = (): never => {
+    throw new ChoiceError('INTERVIEW_CAMERA_SCENE_INVALID',
+      `${path}.camera_scene: ${file} must bind a retained keyed Parts scene by path and sha256. Fix the option file and regenerate its preview from that scene`);
+  };
+  if (!sceneBinding(binding)) return invalid();
+  try {
+    const bytes = sceneBytes(dir, file, 'INTERVIEW_CAMERA_SCENE_INVALID');
+    if (!isRetainedBoundPath(dir, file)) invalid();
+    const scene = directionJson(bytes, file);
+    if (scene.spec !== 'spine-parts-scene/1' || !hasKeyedCamera(scene) || directionHash(bytes) !== binding.sha256) invalid();
+    return { path: file, sha256: String(binding.sha256) };
+  } catch {
+    return invalid();
+  }
+}
+
+export function validateCameraOptions(dir: string, set: JsonObject): CameraSceneBinding[] {
+  if (set.question !== 'post_composition') return [];
+  const bindings: CameraSceneBinding[] = [];
   for (const ask of objects(set.asks)) {
     for (const option of objects(ask.options)) {
       const fragment = option.fragment;
       if (!isObject(fragment) || !isObject(fragment.compose) || !('camera_scene' in fragment.compose)) continue;
-      const path = `options[${String(option.id)}].fragment.compose`;
-      const binding = fragment.compose.camera_scene;
-      const file = String(isObject(binding) ? binding.path : '(missing)');
-      const invalid = (): never => {
-        throw new ChoiceError('INTERVIEW_CAMERA_SCENE_INVALID',
-          `${path}.camera_scene: ${file} must bind a retained keyed Parts scene by path and sha256. Fix the option file and regenerate its preview from that scene`);
-      };
-      if (!sceneBinding(binding)) return invalid();
-      try {
-        if (file.startsWith('outputs/') || file.startsWith('scratch/') || file.startsWith('.git/') || file.startsWith('node_modules/')) invalid();
-        const bytes = sceneBytes(dir, file, 'INTERVIEW_CAMERA_SCENE_INVALID');
-        const scene = directionJson(bytes, file);
-        if (scene.spec !== 'spine-parts-scene/1' || !hasKeyedCamera(scene) || directionHash(bytes) !== binding.sha256) invalid();
-      } catch {
-        invalid();
-      }
+      bindings.push(validateCameraSceneBinding(dir, `options[${String(option.id)}].fragment.compose`, fragment.compose.camera_scene));
     }
   }
+  return bindings;
+}
+
+export function validateOtherCameraFragments(dir: string, question: string, picks: readonly JsonObject[]): CameraSceneBinding[] {
+  if (question !== 'post_composition') return [];
+  const bindings: CameraSceneBinding[] = [];
+  for (const pick of picks) {
+    if (!('other_fragment' in pick)) continue;
+    const compose = unwrapCompose(pick.other_fragment);
+    if (!compose || !('camera_scene' in compose)) continue;
+    bindings.push(validateCameraSceneBinding(dir, `picks[${String(pick.ask)}].other_fragment.compose`, compose.camera_scene));
+  }
+  return bindings;
+}
+
+export function optionSetCameraScenes(set: JsonObject): Json[] {
+  if (set.question !== 'post_composition') return [];
+  const out: Json[] = [];
+  for (const ask of objects(set.asks)) {
+    for (const option of objects(ask.options)) {
+      const compose = isObject(option.fragment) && isObject(option.fragment.compose) ? option.fragment.compose : undefined;
+      if (compose?.camera_scene !== undefined) out.push(compose.camera_scene);
+    }
+  }
+  return out;
+}
+
+export function answerCameraScenes(answer: JsonObject): Json[] {
+  const out: Json[] = [];
+  const values: (Json | undefined)[] = [
+    answer.value,
+    isObject(answer.agent_decision) ? answer.agent_decision.value : undefined,
+    ...asArray(answer.additions).filter(isObject).map(add => add.value),
+    ...(isObject(answer.choice) ? asArray(answer.choice.picks).filter(isObject).map(pick => pick.other_fragment) : []),
+  ];
+  for (const candidate of values) {
+    const compose = unwrapCompose(candidate);
+    if (compose?.camera_scene !== undefined) out.push(compose.camera_scene);
+  }
+  return out;
 }
 
 export function cameraChoiceId(answer: JsonObject | undefined): string {

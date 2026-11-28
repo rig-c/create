@@ -9,7 +9,7 @@ import { acquireJobLock, tryJobDirectoryLock } from './job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST } from './job-publication.ts';
 import { baselineCauseRemedy, baselineCommitMatches, commitProjectBaseline, describeGitFailure } from './project-step-commit.ts';
 import { formatRefusal, Refusal, refuse, USAGE_EXIT } from './refusal.ts';
-import { BASELINE_PATHS } from './writer-commit-paths.ts';
+import { BASELINE_PATHS, isEligibleBoundPath } from './writer-commit-paths.ts';
 
 const USAGE = 'history [<dir>] [--json]';
 const SPEC_PATHS = { scene: CURRENT_SCENE_PATH, direction: CURRENT_DIRECTION_PATH } as const;
@@ -59,7 +59,6 @@ function changedPath(line: string): string | undefined {
 const PROJECT_WRITERS = new Set([
   'direction adopt',
   'input painting',
-  'interview-answer',
   'interview-decision',
   'job close',
   'job open',
@@ -92,27 +91,53 @@ const BINDING_WRITERS = new Set([
   'diff-classes',
   'input add',
   'intake-report',
+  'interview-answer',
   'interview-options',
   'plan propose',
   'signoff',
 ]);
 const SHARED_PATHS = new Set<string>(BASELINE_PATHS);
 
-function commandScope(command: string, subject: string): ((path: string) => boolean) | undefined {
+function writerFlagValue(writer: string, flag: string): string | undefined {
+  const escaped = flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = new RegExp(`(?:^|\\s)${escaped}\\s+("(?:\\\\.|[^"\\\\])*"|\\S+)`).exec(writer);
+  const raw = match?.[1];
+  if (!raw) return undefined;
+  if (!raw.startsWith('"')) return raw;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === 'string' ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function specAllowedPath(specKind: string, writer: string): string | undefined {
+  const flag = specKind === 'scene' ? '--compose-scene' : '--file';
+  const primary = specKind === 'scene' ? CURRENT_SCENE_PATH : CURRENT_DIRECTION_PATH;
+  const candidate = writerFlagValue(writer, flag);
+  return candidate && isEligibleBoundPath(candidate) && candidate !== primary && !candidate.startsWith('outputs/')
+    ? candidate
+    : undefined;
+}
+
+function commandScope(command: string, subject: string, writer: string): ((path: string) => boolean) | undefined {
   if (command === 'publish current') return LEGACY_PUBLISH.test(subject) ? path => path === CURRENT_LIVE_MANIFEST : undefined;
   const kind = CURRENT_KINDS.find(kind => command === `record ${kind}`);
   if (kind) return subject.startsWith(`${kind}: `)
-    ? path => path === 'project.json' || path === '.gitignore' || path.startsWith(`outputs/${kind}/`)
+    ? path => path === 'project.json' || path === '.gitignore' || path.startsWith(`outputs/${kind}/`) || isEligibleBoundPath(path)
     : undefined;
   const spec = Object.entries(SPEC_PATHS).find(([kind]) => command === `${kind} write`);
-  if (spec) return subject.startsWith(`${spec[0]}: `) ? path => path === spec[1] : undefined;
+  if (spec) {
+    if (!subject.startsWith(`${spec[0]}: `)) return undefined;
+    const extra = specAllowedPath(spec[0], writer);
+    return path => path === spec[1] || path === extra;
+  }
   if (!subject.startsWith(`${command}: `)) return;
   if (command === 'history baseline') return () => true;
   if (command === 'packages upgrade') return path => SHARED_PATHS.has(path);
   if (PROJECT_WRITERS.has(command)) return path => path === 'project.json';
-  if (BINDING_WRITERS.has(command)) return path => path === 'project.json' || (
-    !SHARED_PATHS.has(path) && !['.gitignore', 'collection.json', CURRENT_LIVE_MANIFEST].includes(path)
-    && !/^(?:scratch\/|node_modules\/|\.rig-create-)/.test(path));
+  if (BINDING_WRITERS.has(command)) return path => isEligibleBoundPath(path) || path === 'project.json';
 }
 
 /** Read the exact paths of new writes and the declared scope of older step messages. */
@@ -129,9 +154,11 @@ function stepScope(message: string): StepScope | undefined {
   const operator = baseline ? /^operator: (.+)$/.exec(body[1] ?? '')?.[1] : undefined;
   const kind = CURRENT_KINDS.find(kind => subject.startsWith(`${kind}: `)
     && writer.startsWith(`writer: rig-create record ${kind} `));
-  const spec = Object.entries(SPEC_PATHS).find(([command]) =>
-    subject.startsWith(`${command}: `) && writer.startsWith(`writer: rig-create ${command} write `))?.[1];
-  const allows = command ? commandScope(command, subject) : undefined;
+  const specEntry = Object.entries(SPEC_PATHS).find(([command]) =>
+    subject.startsWith(`${command}: `) && writer.startsWith(`writer: rig-create ${command} write `));
+  const spec = specEntry?.[1];
+  const legacySpecExtra = specEntry ? specAllowedPath(specEntry[0], writer) : undefined;
+  const allows = command ? commandScope(command, subject, writer) : undefined;
   if (command) {
     if (!allows) return;
     const identity = `writer: rig-create ${command}`;
@@ -145,7 +172,7 @@ function stepScope(message: string): StepScope | undefined {
     const path = changedPath(line);
     if (!path || posix.normalize(path) !== path || path.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) || paths.has(path)) return;
     if (allows && !allows(path)) return;
-    if (!command && (kind ? path !== 'project.json' && path !== '.gitignore' && !path.startsWith(`outputs/${kind}/`) : path !== spec)) return;
+    if (!command && (kind ? path !== 'project.json' && path !== '.gitignore' && !path.startsWith(`outputs/${kind}/`) : path !== spec && path !== legacySpecExtra)) return;
     if (baselineAssets && !SHARED_PATHS.has(path)) {
       const digest = / ([0-9a-f]{12})$/.exec(line)?.[1];
       if (!digest) return;

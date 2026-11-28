@@ -51,7 +51,10 @@ export function sceneBytes(dir: string, path: string, code: string, snapshots?: 
 }
 function boundBytes(dir: string, binding: JsonObject, code: string, snapshots?: Map<string, Buffer>): Buffer {
   const bytes = sceneBytes(dir, String(binding.path), code, snapshots);
-  if (directionHash(bytes) !== binding.sha256) sceneFail(code, String(binding.path), 'raw bytes differ from the recorded sha256');
+  const actual = directionHash(bytes);
+  if (actual !== binding.sha256) {
+    sceneFail(code, String(binding.path), `raw bytes differ from the recorded sha256 (sha256 ${actual}, recorded ${String(binding.sha256)})`);
+  }
   return bytes;
 }
 function json(bytes: Buffer, path: string): JsonObject {

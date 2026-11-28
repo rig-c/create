@@ -9,12 +9,15 @@ const EXCLUDED_BOUND_PATHS = new Set<string>([
   'review-live.json',
 ]);
 
-/** Filter bound project-relative paths to those eligible for scoped tool-write commits. */
-export function eligibleBoundPaths(paths: readonly string[]): string[] {
-  return [...new Set(paths)].filter(path =>
-    path.length > 0 && !path.startsWith('/') && !path.includes('\\') && !path.includes('\0')
+/** Whether a project-relative path is eligible for scoped tool-write commits. */
+export function isEligibleBoundPath(path: string): boolean {
+  return path.length > 0 && !path.startsWith('/') && !path.includes('\\') && !path.includes('\0')
     && !path.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))
     && !EXCLUDED_BOUND_PATHS.has(path)
-    && !/^(?:scratch\/|node_modules\/|\.rig-create-)/.test(path),
-  );
+    && !/^(?:scratch\/|node_modules\/|\.rig-create-)/.test(path);
+}
+
+/** Filter bound project-relative paths to those eligible for scoped tool-write commits. */
+export function eligibleBoundPaths(paths: readonly string[]): string[] {
+  return [...new Set(paths)].filter(isEligibleBoundPath);
 }

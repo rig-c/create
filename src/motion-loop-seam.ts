@@ -5,7 +5,8 @@ import { literalFile } from './choices.ts';
 import { sha256 } from './current.ts';
 import type { Json, JsonObject } from './templates.ts';
 
-const policyPath = 'specs/motion/loop-seam.json';
+export const MOTION_LOOP_SEAM_POLICY_PATH = 'specs/motion/loop-seam.json';
+const policyPath = MOTION_LOOP_SEAM_POLICY_PATH;
 const seamFile = 'loop-seam.json';
 const rerender = 'render again with a Core version that writes rigc-loop-seam/1 and record motion';
 
@@ -21,13 +22,21 @@ export interface MotionLoopSeamPolicy {
   warmup_cap: number;
 }
 
-export function readMotionLoopSeamPolicy(dir: string): { policy?: MotionLoopSeamPolicy; finding?: Finding } {
+export function readMotionLoopSeamPolicy(dir: string): {
+  policy?: MotionLoopSeamPolicy;
+  binding?: { path: string; sha256: string };
+  finding?: Finding;
+} {
   try {
     lstatSync(join(dir, policyPath));
-    const value: Json = JSON.parse(readFileSync(literalFile(dir, policyPath), 'utf8'));
+    const bytes = readFileSync(literalFile(dir, policyPath));
+    const value: Json = JSON.parse(bytes.toString('utf8'));
     if (isObject(value) && whole(value.channel_delta) && value.channel_delta <= 255
       && whole(value.pixels_above) && whole(value.warmup_cap)) {
-      return { policy: { channel_delta: value.channel_delta, pixels_above: value.pixels_above, warmup_cap: value.warmup_cap } };
+      return {
+        policy: { channel_delta: value.channel_delta, pixels_above: value.pixels_above, warmup_cap: value.warmup_cap },
+        binding: { path: policyPath, sha256: sha256(bytes) },
+      };
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};

@@ -65,7 +65,10 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   const takeDuration = doc.take.duration;
   validateComposeCitations(doc, bad);
   const sceneBytesRaw = sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
-  if (sha256(sceneBytesRaw) !== doc.scene.sha256) bad('the scene changed; run direction write again');
+  const actualSceneSha = sha256(sceneBytesRaw);
+  if (actualSceneSha !== doc.scene.sha256) {
+    bad(`the scene changed (${CURRENT_SCENE_PATH} sha256 ${actualSceneSha} differs from ${String(doc.scene.sha256)}); run direction write again`);
+  }
   const authoredScene = directionJson(sceneBytesRaw, CURRENT_SCENE_PATH);
   validateCurrentScene(dir, project, authoredScene, snapshots);
   const { model, animation } = authoredScene.rig as JsonObject;
@@ -74,7 +77,10 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   }
   const source = authoredScene.compose as Binding;
   const sourceBytes = directionBytes(dir, source.path);
-  if (sha256(sourceBytes) !== source.sha256) bad('the Parts scene changed; run scene write and direction write again');
+  const actualSourceSha = sha256(sourceBytes);
+  if (actualSourceSha !== source.sha256) {
+    bad(`the Parts scene changed (${source.path} sha256 ${actualSourceSha} differs from ${source.sha256}); run scene write and direction write again`);
+  }
   snapshots.set(source.path, sourceBytes);
   const scene = directionJson(sourceBytes, source.path);
   if (now >= Date.parse(CAMERA_SCENE_BINDING_SINCE)) {

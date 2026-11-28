@@ -6,7 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { sourceSha256, type FileBinding } from './parts-verdict.ts';
-import { checkDerivedReceipt, checkPlateRegistrations, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
+import { checkDerivedReceipt, checkPlateRegistrations, derivedReceiptExtraBindings, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
@@ -269,8 +269,13 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     assertNotScratchBinding(relative(dir, resolve(dir, output)), 'derived[].path');
     if (receiptPath !== undefined) assertNotScratchBinding(relative(dir, resolve(dir, receiptPath)), 'derived[].receipt.path');
     let receipt: ReturnType<typeof readDerivedReceipt>['binding'] | undefined;
+    let receiptReport: JsonObject | undefined;
     if (receiptPath !== undefined) {
-      try { receipt = readDerivedReceipt(dir, receiptPath).binding; }
+      try {
+        const parsed = readDerivedReceipt(dir, receiptPath);
+        receipt = parsed.binding;
+        receiptReport = parsed.report;
+      }
       catch (error) { refuse('PLATE_RECEIPT_INVALID', `derived.receipt: ${(error as Error).message}; supply an intact project-relative producer receipt; no record written`); }
     }
     if (!isRun && operation === undefined && !maskReceiptSpec(receipt)) refuse('DERIVED_USAGE', DERIVED_HELP, USAGE_EXIT);
@@ -319,13 +324,21 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const finding = ctx.refusals[0];
     if (finding) refuse(finding.code, finding.message);
     project.derived = [...entries, entry];
+    const extraReceiptFiles = derivedReceiptExtraBindings(entry, receiptReport);
     const assets = eligibleBoundPaths([
       ...sources.map(toRel),
       ...outputPaths,
-      ...(receipt === undefined ? [] : [toRel(String(receipt.path))]),
+      ...(receipt === undefined ? [] : [toRel(String(receipt.path)), ...extraReceiptFiles.map(file => toRel(file.path))]),
     ]);
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
+    for (const extra of extraReceiptFiles) {
+      let actual: string | undefined;
+      try { actual = readHash(dir, extra.path); } catch { actual = undefined; }
+      if (actual !== extra.sha256) {
+        refuse('PLATE_RECEIPT_INVALID', `derived.receipt: raw_output '${extra.path}' changed while validating; supply an intact project-relative producer receipt; no record written`);
+      }
+    }
     const original = readFileSync(file);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
     renameSync(tmp, file);

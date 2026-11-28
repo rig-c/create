@@ -439,14 +439,14 @@ Commit scopes:
 | Writer | Commits |
 | --- | --- |
 | `init`, `init --collection`, `init --member` | the initial project or collection files (or the new member's files and `collection.json`) |
-| `record parts`, `record rig`, `record motion`, `record direction` | `project.json`, eligible verified output paths and removals from the prior recorded output, `.gitignore` when first rewritten |
+| `record parts`, `record rig`, `record motion`, `record direction` | `project.json`, eligible verified output paths and removals from the prior recorded output, eligible trackable inputs and `--ledger-report` bound by that step, `.gitignore` when first rewritten |
 | `record --adopt`, `direction --adopt` | `project.json` |
-| `scene write`, `direction write` | each writer's generated spec (`specs/direction/scene.json` or `specs/direction/direction.json`) |
+| `scene write`, `direction write` | each writer's generated spec (`specs/direction/scene.json` or `specs/direction/direction.json`), plus `--compose-scene` on `scene write` or `--file` on `direction write` when trackable and changed |
 | `job open`, `job withdraw-act`, `job close` (with disposition) | `project.json` when the live job binding or act disposition changes |
 | `job open --current` | its generated manifest when HEAD already contains the exact record and trackable inputs |
 | `packages upgrade` | `project.json`, `package.json` and `bun.lock` |
-| `input add`, `plan propose`, `interview-options`, `comment --from-review`, `comment --close`, `correction`, `diff-classes`, `derived add`, `intake-report`, `checkpoint-evidence`, `signoff`, `amend`, `collection-binding`, `advance` | `project.json` and any eligible trackable files registered or bound by that step |
-| `input painting`, `owner-language set`, `interview-answer`, `interview-decision`, `plan feedback` / `add` / `revise` / `remove` / `replace` / `checkpoint-withdraw` / `bar-amend`, `ledger add` / `retire`, `restart`, `pause`, `resume`, `step-status` | `project.json` |
+| `input add`, `plan propose`, `interview-options`, `interview-answer`, `comment --from-review`, `comment --close`, `correction`, `diff-classes`, `derived add`, `intake-report`, `checkpoint-evidence`, `signoff`, `amend`, `collection-binding`, `advance` | `project.json` and any eligible trackable files registered or bound by that step |
+| `input painting`, `owner-language set`, `interview-decision`, `plan feedback` / `add` / `revise` / `remove` / `replace` / `checkpoint-withdraw` / `bar-amend`, `ledger add` / `retire`, `restart`, `pause`, `resume`, `step-status` | `project.json` |
 
 Every record and package writer checks its shared paths before mutation. Review any
 pre-existing edits to `project.json`, `package.json` and `bun.lock` and run

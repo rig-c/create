@@ -29,6 +29,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import type { JsonObject } from './templates.ts';
+import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const RECORD_HELP = `record:
   rig-create record parts [<dir>] --from <producer out> --config <rig config> [--ledger-report <file>] [--by <who>] [--json]
@@ -147,8 +148,12 @@ function recordRigBuildInputs(
       const file = literalFile(dir, path);
       if (realpathSync(file) === file) bytes = readFileSync(file);
     } catch { bytes = undefined; }
-    if (bytes === undefined || sha256(bytes) !== input.sha256) {
-      refuse('RECORD_INPUT_CHANGED', `${where}: ${path} is not a literal regular file or differs from the sha256 the run read; rebuild from current input files and record again`);
+    const actual = bytes && sha256(bytes);
+    if (bytes === undefined || actual !== input.sha256) {
+      const detail = actual === undefined
+        ? `${path} is not a literal regular file`
+        : `${path} has sha256 ${actual}, differing from ${String(input.sha256)} read by the run`;
+      refuse('RECORD_INPUT_CHANGED', `${where}: ${detail}; rebuild from current input files and record again`);
     }
     if (!builtFrom.some(entry => entry.path === path)) builtFrom.push({ path, sha256: String(input.sha256) });
   }
@@ -179,7 +184,13 @@ function bindRunInputs(
     if (!builtFromNameAllowed(resolved)) refuse('RECORD_BUILT_FROM_INVALID', `${where}: a run record is provenance and never a built_from input; name the product file the build read`);
     let bytes: Buffer | undefined;
     try { bytes = readFileSync(literalFile(dir, resolved)); } catch { bytes = undefined; }
-    if (bytes === undefined || sha256(bytes) !== input.sha256) refuse('RECORD_INPUT_CHANGED', `${where}: ${resolved} is missing or now differs from the sha256 the run read; rebuild from the current input and record again`);
+    const actual = bytes && sha256(bytes);
+    if (bytes === undefined || actual !== input.sha256) {
+      const detail = actual === undefined
+        ? `${resolved} is missing`
+        : `${resolved} has sha256 ${actual}, differing from ${String(input.sha256)} read by the run`;
+      refuse('RECORD_INPUT_CHANGED', `${where}: ${detail}; rebuild from the current input and record again`);
+    }
     if (!builtFrom.some(entry => entry.path === resolved)) builtFrom.push({ path: resolved, sha256: String(input.sha256) });
   }
 }
@@ -237,9 +248,14 @@ function recordPartsInputs(
       if (problem) refuse(problem.code, problem.message);
       if (!builtFrom.some(entry => entry.path === candidate)) builtFrom.push({ path: candidate, sha256: expectedSha256 });
     } else {
+      const observed = candidates.flatMap(c => {
+        if (!insideProject(c)) return [];
+        try { return [`${c} has sha256 ${sha256(readFileSync(literalFile(dir, c)))}`]; }
+        catch { return []; }
+      });
       refuse(
         'RECORD_INPUT_CHANGED',
-        `${where}: neither ${fromCandidate} (from ${from}) nor ${rootCandidate} (from project root) matches the sha256 assemble read; run rig-parts assemble from the project root on inputs inside the project and record again`,
+        `${where}: neither ${fromCandidate} (from ${from}) nor ${rootCandidate} (from project root) matches the sha256 ${expectedSha256} assemble read${observed.length ? ` (${observed.join('; ')})` : ''}; run rig-parts assemble from the project root on inputs inside the project and record again`,
       );
     }
   }
@@ -248,6 +264,7 @@ function recordPartsInputs(
 interface RecordDetails {
   built_with: JsonObject;
   built_from: FileHash[];
+  extra_bound?: FileHash[];
   run?: JsonObject;
   report?: JsonObject;
   rebuild?: JsonObject;
@@ -317,6 +334,7 @@ function recordPartsOrRig(
   }
 
   let reportRel: string;
+  const extraBound: FileHash[] = [];
 
   if (kind === 'parts') {
     recordPartsInputs(dir, from, root, run, builtFrom);
@@ -341,6 +359,23 @@ function recordPartsOrRig(
     const model = byPath.get(`${root}/${MODEL_FILE}`);
     if (report.spec !== 'rig-parts-check/1' || !isObject(report.build) || report.build.model_sha256 !== model || model === undefined) {
       refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a rig-parts-check/1 report whose build.model_sha256 equals ${from}/${MODEL_FILE}; run rig-parts check on this build and record again`);
+    }
+    const reqFile = isObject(report.requirements) && isObject(report.requirements.file) ? report.requirements.file : undefined;
+    if (reqFile && typeof reqFile.path === 'string' && typeof reqFile.sha256 === 'string' && /^[a-f0-9]{64}$/.test(reqFile.sha256)) {
+      const resolvedReq = posix.normalize(posix.join(from, CHECK_DIR, reqFile.path));
+      if (resolvedReq && resolvedReq !== '.' && !resolvedReq.startsWith('..') && !posix.isAbsolute(resolvedReq)
+        && !isAtOrUnder(resolvedReq, from) && !isAtOrUnder(resolvedReq, root)) {
+        let reqBytes: Buffer | undefined;
+        try { reqBytes = readFileSync(literalFile(dir, resolvedReq)); } catch { reqBytes = undefined; }
+        const actualReq = reqBytes && sha256(reqBytes);
+        if (actualReq !== reqFile.sha256) {
+          const detail = actualReq === undefined
+            ? `${resolvedReq} is missing`
+            : `${resolvedReq} has sha256 ${actualReq}, differing from ${reqFile.sha256} read by check`;
+          refuse('RECORD_INPUT_CHANGED', `${reportPath}.requirements.file: ${detail}; re-run rig-parts check on the current requirements file and record again`);
+        }
+        extraBound.push({ path: resolvedReq, sha256: reqFile.sha256 });
+      }
     }
 
     // The report's outcomes go through the registration reader as they are: a failed bar, unmet line or failed source
@@ -399,6 +434,7 @@ function recordPartsOrRig(
   return {
     built_with: Object.fromEntries(builtWith),
     built_from: builtFrom,
+    ...(extraBound.length ? { extra_bound: extraBound } : {}),
     run: { path: `${root}/${primaryRunRel}`, sha256: byPath.get(`${root}/${primaryRunRel}`)! },
     report: { path: `${root}/${reportRel}`, sha256: byPath.get(`${root}/${reportRel}`)! },
     ...(rebuild ? { rebuild } : {}),
@@ -412,8 +448,9 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   let modelBytes: Buffer;
   try { modelBytes = readFileSync(literalFile(dir, model.path)); }
   catch { return refuse('RECORD_MOTION_RIG_INVALID', `${model.path}: restore the compiled model or record the rig again before rendering`); }
-  if (sha256(modelBytes) !== model.sha256) {
-    refuse('RECORD_MOTION_RIG_INVALID', `${model.path}: differs from current.rig; restore the bound model or record the rig again, then re-render`);
+  const actualModelSha = sha256(modelBytes);
+  if (actualModelSha !== model.sha256) {
+    refuse('RECORD_MOTION_RIG_INVALID', `${model.path}: sha256 ${actualModelSha} differs from current.rig (${model.sha256}); restore the bound model or record the rig again, then re-render`);
   }
 
   const framesPath = `${from}/frames.json`;
@@ -423,7 +460,7 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   if (!isObject(frames) || frames.spec !== 'rigc-frames/1' || !Array.isArray(frames.sets) || !frames.sets.length) {
     refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc-frames/1 with at least one frame set; render into ${from} and record again`);
   }
-  const { policy: seamPolicy, finding: policyProblem } = readMotionLoopSeamPolicy(dir);
+  const { policy: seamPolicy, binding: seamBinding, finding: policyProblem } = readMotionLoopSeamPolicy(dir);
   if (policyProblem) refuse(policyProblem.code, policyProblem.message);
   const seamProblem = motionLoopSeamFindings(dir, seamPolicy, byPath, root, from)
     .find(finding => finding.code !== 'MOTION_LOOP_SEAM_UNJUDGED' || seamPolicy !== undefined);
@@ -431,7 +468,15 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   const runPath = `${root}/${RENDER_RUN_FILE}`;
   const runHash = byPath.get(runPath);
   const builtFrom: FileHash[] = [model];
-  if (runHash === undefined) return { built_with: {}, built_from: builtFrom, rebuild: { recorded: false, note: MOTION_REBUILD_NOTE } };
+  const extraBound = seamBinding ? [seamBinding] : undefined;
+  if (runHash === undefined) {
+    return {
+      built_with: {},
+      built_from: builtFrom,
+      ...(extraBound ? { extra_bound: extraBound } : {}),
+      rebuild: { recorded: false, note: MOTION_REBUILD_NOTE },
+    };
+  }
 
   const rendered = runAt(dir, from, RENDER_RUN_FILE, 'rigc-run/2', 'render', byPath, 'motion');
   if (!rendered.outputs.has(`${root}/frames.json`)) {
@@ -457,6 +502,7 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   return {
     built_with: { [String(pkg.name)]: pkg.version! },
     built_from: builtFrom,
+    ...(extraBound ? { extra_bound: extraBound } : {}),
     run,
     rebuild: { recorded: true, runs: [{ ...run, spec: 'rigc-run/2', argv: rendered.record.argv! }] },
   };
@@ -680,12 +726,12 @@ export function recordCommand(args: string[], now: number): CommandResult {
     let details: RecordDetails;
     let stagedDirectionSeam = false;
     if (kind === 'direction') {
-      const { policy, finding } = readMotionLoopSeamPolicy(dir);
+      const { policy, binding: seamBinding, finding } = readMotionLoopSeamPolicy(dir);
       const direction = readDirectionOutput(dir, project, from, options['--direction']!, byPath, snapshots, now);
       const seamProblem = finding ?? (policy && directionLoopSeamFindings(dir, policy, byPath, from, direction.report, direction.takeDuration)[0]);
       if (seamProblem) refuse(seamProblem.code, seamProblem.message);
       stagedDirectionSeam = policy !== undefined;
-      details = direction;
+      details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
       details = kind === 'motion' ? recordMotion(dir, project, from, byPath) : recordPartsOrRig(dir, kind, from, config!, at, files, byPath);
     }
@@ -738,20 +784,41 @@ export function recordCommand(args: string[], now: number): CommandResult {
     // check reads canonical bindings, so run it once those files are in place.
     const stagedSeam = from !== root && (stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
     let after = stagedSeam ? before : checkCandidate();
-    if (kind === 'motion' || kind === 'direction') {
-      const requireHash = (path: string, expected: string): void => {
-        let actual: string | undefined;
-        try {
-          const absolute = join(dir, path);
-          if (lstatSync(absolute).isDirectory() && realpathSync(absolute) === join(realpathSync(dir), path)) {
-            actual = currentHash(dir, path);
-          } else actual = sha256(readFileSync(literalFile(dir, path)));
-        } catch { /* Refuse below. */ }
-        if (actual !== expected) refuse('RECORD_SOURCE_CHANGED', `${path}: changed while record ${kind} was validating; restore the source and record again`);
-      };
-      for (const binding of details.built_from) requireHash(binding.path, binding.sha256);
-      for (const [path, bytes] of snapshots) requireHash(path, sha256(bytes));
+    const requireHash = (path: string, expected: string): void => {
+      let actual: string | undefined;
+      try {
+        const absolute = join(dir, path);
+        if (lstatSync(absolute).isDirectory() && realpathSync(absolute) === join(realpathSync(dir), path)) {
+          actual = currentHash(dir, path);
+        } else actual = sha256(readFileSync(literalFile(dir, path)));
+      } catch { /* Refuse below. */ }
+      if (actual !== expected) {
+        refuse('RECORD_SOURCE_CHANGED', `${path}: changed while record ${kind} was validating (sha256 ${actual ?? 'missing'}, expected ${expected}); restore the source and record again`);
+      }
+    };
+    const verifyBoundInputs = (afterMove = false): void => {
+      const locate = (path: string): string =>
+        afterMove && movedNew && isAtOrUnder(path, from) ? `${root}${path.slice(from.length)}` : path;
+      for (const binding of details.built_from) requireHash(locate(binding.path), binding.sha256);
+      for (const binding of details.extra_bound ?? []) requireHash(locate(binding.path), binding.sha256);
+      for (const [path, bytes] of snapshots) requireHash(locate(path), sha256(bytes));
+    };
+    verifyBoundInputs();
+
+    const ledgerBinding = kind === 'parts' && isObject(node.ledger) && isObject(node.ledger.report)
+      && typeof node.ledger.report.path === 'string' && typeof node.ledger.report.sha256 === 'string'
+      ? { path: node.ledger.report.path, sha256: node.ledger.report.sha256 }
+      : undefined;
+    const rawBoundMap = new Map<string, string>();
+    for (const entry of [...details.built_from, ...(details.extra_bound ?? []), ...(ledgerBinding ? [ledgerBinding] : [])]) {
+      if (['rig', 'motion', 'direction'].some(up => isAtOrUnder(entry.path, outputRoot(up as RecordableKind)))) continue;
+      if (isAtOrUnder(entry.path, root)) continue;
+      if (lstatSync(join(dir, entry.path), { throwIfNoEntry: false })?.isFile()) {
+        rawBoundMap.set(entry.path, entry.sha256);
+      }
     }
+    const commitBoundPaths = eligibleBoundPaths([...rawBoundMap.keys()]);
+    const commitBoundHashes = new Map(commitBoundPaths.map(path => [path, rawBoundMap.get(path)!]));
 
     // Install by rename (never copy): old tree aside, new tree in place, record, then delete the old tree.
     if (from !== root && existsSync(join(dir, root)) && !lstatSync(join(dir, root)).isDirectory()) {
@@ -765,6 +832,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     } else {
       assertCleanProjectStep(dir, trackedOutput.filter(path => byPath.has(path) || priorPaths.has(path)), true);
     }
+    if (commitBoundPaths.length) assertCleanProjectStep(dir, commitBoundPaths, true);
     const ignoreFile = join(dir, '.gitignore');
     if (lstatSync(ignoreFile, { throwIfNoEntry: false })?.isFile() && /^\/outputs\/\r?$/m.test(readFileSync(ignoreFile, 'latin1'))) {
       assertCleanProjectStep(dir, ['.gitignore']);
@@ -793,6 +861,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       migration = migrateProjectGitignore(dir);
       // Check the installed bytes while the output trees and ignore file can still be restored.
       if (movedNew || migration.changed) after = checkCandidate();
+      verifyBoundInputs(true);
       verifyLedger?.();
       const stale = after.warnings.filter(f => f.code === 'OUTPUT_STALE' && !staleBefore.has(f.path))
         .map(f => f.path.slice('current.'.length));
@@ -800,7 +869,8 @@ export function recordCommand(args: string[], now: number): CommandResult {
       commitWarning = commitProjectStep(dir, kind, writer, 'project.json', root, stale, {
         migratedGitignore: migration.changed,
         ...(!migration.changed && migration.failed && migration.warning ? { gitignoreError: migration.warning } : {}),
-        exactPaths: [...files.map(f => f.path), ...removed],
+        exactPaths: [...files.map(f => f.path), ...removed, ...commitBoundPaths],
+        ...(commitBoundHashes.size ? { boundHashes: commitBoundHashes } : {}),
         filesSha256: String(node.files_sha256),
         builtFrom: node.built_from as FileHash[],
         ...(previousBuiltFrom ? { previousBuiltFrom } : {}),

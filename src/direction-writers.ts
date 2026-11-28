@@ -14,7 +14,9 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import type { CommandResult } from './interview.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { sha256 } from './current.ts';
 import type { JsonObject } from './templates.ts';
+import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const DIRECTION_HELP = `direction --adopt [<dir>]
 direction check <N> [<dir>] [--json]
@@ -82,10 +84,12 @@ function writeCurrentDirection(args: string[], now: number, hooks: DirectionWrit
   }
   if (!input) return usage('write requires --file <retained intent JSON>');
   const dir = resolve(root ?? process.cwd());
+  let intentSha256: string | undefined;
   const restoreTracked = writeDirectionSpec(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots => {
     const project = directionJson(sceneBytes(dir, 'project.json', 'DIRECTION_SOURCE_CHANGED', snapshots), 'project.json');
     if (project.schema !== 'rig-create/project@0') directionFail('DIRECTION_SCHEMA', 'project.json.schema', 'expected rig-create/project@0');
     const bytes = directionBytes(dir, input);
+    intentSha256 = sha256(bytes);
     snapshots.set(input, bytes);
     const repairs = supersededPlanAnswerRepairs(dir, project, collectItems(project, { collection: loadCollection(dir, project) }));
     if (repairs.length > 0) {
@@ -95,8 +99,13 @@ function writeCurrentDirection(args: string[], now: number, hooks: DirectionWrit
     }
     return prepareCurrentDirection(dir, project, directionJson(bytes, input), snapshots, now);
   }, hooks.beforeCommit);
-  const stderr = commitProjectStep(dir, 'direction', ['direction', 'write', ...args].join(' '), CURRENT_DIRECTION_PATH, undefined, [], {
+  const intentAssets = eligibleBoundPaths([input]);
+  const writer = ['direction', 'write', ...args.map(arg => (arg === input && /\s/.test(arg) ? JSON.stringify(arg) : arg))].join(' ');
+  const stderr = commitProjectStep(dir, 'direction', writer, CURRENT_DIRECTION_PATH, undefined, [], {
     ...(restoreTracked ? { rollback: restoreTracked } : {}),
+    ...(intentAssets.length && intentSha256
+      ? { exactPaths: intentAssets, boundHashes: new Map([[input, intentSha256]]) }
+      : {}),
   });
   return { stdout: `direction: ${CURRENT_DIRECTION_PATH} written`, exit: 0, ...(stderr ? { stderr } : {}) };
 }

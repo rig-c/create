@@ -1,7 +1,7 @@
 /** Bind the producer's published receipt bytes, without repeating its measurements. */
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync } from './check-reads.ts';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, type Ctx } from './check.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -135,6 +135,19 @@ export function maskReceiptSpec(receipt: Json | undefined): MaskReceiptSpec | un
 
 export function verifyMaskReceipt(dir: string, entry: JsonObject, spec: MaskReceiptSpec): void {
   verifyReceipt(dir, entry, spec);
+}
+
+/** Sibling files sealed by a derived receipt (such as matte's raw_output) that are not already top-level entry fields. */
+export function derivedReceiptExtraBindings(entry: JsonObject, report: JsonObject | undefined): ReceiptFile[] {
+  const receipt = entry.receipt;
+  if (!isObject(receipt) || typeof receipt.path !== 'string' || !relativePath(receipt.path)) return [];
+  if (report?.spec !== MATTE_RECEIPT_SPEC || !isObject(report.raw_output)) return [];
+  const raw = report.raw_output;
+  if (!relativePath(raw.path) || !lowercaseHash(raw.sha256)) return [];
+  const base = posix.dirname(receipt.path);
+  const resolved = posix.normalize(base === '.' ? raw.path : `${base}/${raw.path}`);
+  if (!resolved || resolved === '.' || resolved === '..' || resolved.startsWith('../') || posix.isAbsolute(resolved)) return [];
+  return [{ path: resolved, sha256: raw.sha256 }];
 }
 
 /** Matte leaves pixel, graph and transform derivation with Parts. */

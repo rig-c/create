@@ -1,5 +1,5 @@
 import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
-import { validateCameraOptions } from './camera-choice.ts';
+import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { overrideFindings } from './overrides.ts';
 import { intakeItem, intakeWarnings, INTAKE_QUESTION } from './intake.ts';
 import { prepareInterviewCommentClosure } from './interview-comment-closures.ts';
@@ -13,13 +13,14 @@ import { approvalStageOfGuide, currentStepPlan, planStepOfGuide, STEP_PLAN_SOURC
 import { SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { readProject } from './feedback.ts';
-import { assertCleanProjectStep, BASELINE_PATHS, commitToolWrite } from './project-step-commit.ts';
+import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
 import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
 
 export const CHOICE_HELP = `interview-options <question> [<dir>] --file <retained project-relative JSON>
 interview-options --adopt [<dir>]
@@ -135,17 +136,15 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   try {
     const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
-    const persist = (output: string, binding?: { path: string; sha256: string }): string => {
+    const persist = (output: string, assets: readonly string[] = [], revalidate?: () => void): string => {
       const recordPaths = ['project.json'];
       save(file, dir, project, next, now, [], [], undefined, () => {
         assertCleanProjectStep(dir, recordPaths);
         if (!readFileSync(file).equals(bytes)) refuse('INTERVIEW_OPTIONS_STALE', 'project.json: record changed during interview validation; retry against the current record');
-        if (binding) {
-          assertCleanProjectStep(dir, [binding.path], true);
-          optionFile(dir, binding);
-        }
+        if (assets.length) assertCleanProjectStep(dir, assets, true);
+        revalidate?.();
       });
-      const paths = binding ? [...recordPaths, binding.path] : recordPaths;
+      const paths = [...recordPaths, ...assets];
       commitToolWrite(dir, 'interview-options', paths, bytes);
       return output;
     };
@@ -166,13 +165,17 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
       return persist('interview: choices adopted; earlier answers preserved');
     }
     const item = itemAt(next,dir,opts.positional[0]); const path = opts.one['--file'];
-    if ([...BASELINE_PATHS, '.gitignore', 'collection.json', 'review-live.json'].includes(path) || /^(?:scratch\/|node_modules\/|\.rig-create-)/.test(path)) {
+    if (!isEligibleBoundPath(path)) {
       refuse('INTERVIEW_OPTIONS_FILE', `${item.path}: retain the option set in a separate file before registering it`);
     }
     let binding: { path: string; sha256: string };
     try { binding = {path,sha256:sha256(readFileSync(literalFile(dir,path)))}; } catch (e) { throw new ChoiceError('INTERVIEW_OPTIONS_FILE',String(e)); }
     const {set} = optionFile(dir,binding); validateSet(next,item,set,loadCollection(dir)); validateContext(dir,next,set,now,true);
-    validateCameraOptions(dir, set);
+    const cameraScenes = validateCameraOptions(dir, set);
+    const contextStructure = isObject(set.context) && set.context.kind === 'current-parts'
+      && isObject(set.context.structure) && typeof set.context.structure.path === 'string' && typeof set.context.structure.sha256 === 'string'
+      ? [{ path: set.context.structure.path, sha256: set.context.structure.sha256 }]
+      : [];
     if (choiceAdoption(next, item) === null) refuse('INTERVIEW_CHOICE_REQUIRED',`${item.path}: adopt choices before drafting a new question`);
     // A retained path/id may never be reused with a different hash, even after answer replacement.
     for (const other of [...collectItems(next,{collection:loadCollection(dir)}), ...(item.path === 'intake.choice.answer' ? [item] : [])]) {
@@ -185,7 +188,16 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     }
     if (equal(item.record.pending_options, binding)) return JSON.stringify(binding);
     item.record.pending_options = binding;
-    return persist(JSON.stringify(binding), binding);
+    const assets = eligibleBoundPaths([binding.path, ...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]);
+    return persist(JSON.stringify(binding), assets, () => {
+      optionFile(dir, binding);
+      validateCameraOptions(dir, set);
+      for (const entry of contextStructure) {
+        let actual: string | undefined;
+        try { actual = sha256(readFileSync(literalFile(dir, entry.path))); } catch { actual = undefined; }
+        if (actual !== entry.sha256) throw new ChoiceError('INTERVIEW_OPTIONS_STALE', `${entry.path}: context file changed or escaped; redraft against current retained context`);
+      }
+    });
   } finally { release(); }
 }); }
 
@@ -193,6 +205,7 @@ interface AnswerDraft {
   item: Item;
   answer: JsonObject;
   correction: boolean;
+  assets: string[];
 }
 
 function prepareInterviewAnswer(
@@ -224,6 +237,7 @@ function prepareInterviewAnswer(
     return pick;
   });
   for (const flag of ['--other','--other-fragment']) for (const ask of opts.many[flag]?.keys() ?? []) if (!picks.some(p => p.ask === ask && 'other_text' in p)) usage(`${flag} supplied for non-Other ask ${ask}`);
+  const otherScenes = validateOtherCameraFragments(dir, item.id, picks);
   const choice: JsonObject = {spec:CHOICE_SPEC,set:binding,picks};
   if (opts.one['--note-file']) choice.note = readText(opts.one['--note-file']);
   const result = selection(set,choice);
@@ -257,7 +271,7 @@ function prepareInterviewAnswer(
     });
   }
   validateChoice(dir,project,item,answer);
-  return { item, answer, correction };
+  return { item, answer, correction, assets: eligibleBoundPaths(otherScenes.map(scene => scene.path)) };
 }
 
 function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft): void {
@@ -334,8 +348,14 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     const next = structuredClone(project);
     assertTurnBody(draft.item.id, draft.answer, draft.item.path);
     applyInterviewAnswer(dir, next, draft);
-    save(file,dir,project,next,now,[],[{ id: draft.item.id, correction: draft.correction }],original,() => assertCleanProjectStep(dir, ['project.json']));
-    commitToolWrite(dir, 'interview-answer', ['project.json'], original);
+    save(file,dir,project,next,now,[],[{ id: draft.item.id, correction: draft.correction }],original,() => {
+      assertCleanProjectStep(dir, ['project.json']);
+      if (draft.assets.length) {
+        assertCleanProjectStep(dir, draft.assets, true);
+        validateOtherCameraFragments(dir, draft.item.id, asArray((draft.answer.choice as JsonObject).picks).filter(isObject));
+      }
+    });
+    commitToolWrite(dir, 'interview-answer', ['project.json', ...draft.assets], original);
     return JSON.stringify(draft.answer);
   } finally { release(); }
 }); }

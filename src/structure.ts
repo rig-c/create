@@ -15,6 +15,7 @@ import { validateRunRecord } from './run-record.ts';
 import { hasStageOrder, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { isEligibleBoundPath } from './writer-commit-paths.ts';
 
 export const STRUCTURE_SCHEMA = 'rig-create/structure-decisions@0';
 const hash = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
@@ -38,6 +39,10 @@ export function structurePathIsIgnored(dir: string, path: string): boolean {
   const ignored: readonly string[] = [...IGNORED_DIRS, 'node_modules', '.git'];
   return [relative(resolve(dir), resolve(dir, path)), relative(realpathSync(dir), realpathSync(resolve(dir, path)))]
     .some(rel => ignored.includes(rel.split(sep)[0] as string));
+}
+
+export function isRetainedBoundPath(dir: string, path: string): boolean {
+  return isEligibleBoundPath(path) && !structurePathIsIgnored(dir, path);
 }
 
 const PARTS_ROOT = 'outputs/parts';

@@ -406,7 +406,9 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
 
   await exercise('record', fullCurRepo, () => {
     cpSync(join(fullCurDir, 'outputs/direction'), join(fullCurDir, 'outputs/direction.next'), { recursive: true });
-    runCli(fullCurRepo, 'record', 'direction', fullCurDir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json');
+    // Keep the timing verdict open for the owner withdrawal exercised next.
+    runCli(fullCurRepo, 'record', 'direction', fullCurDir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json',
+      '--leaves-feedback', '1:0=owner:Confirm whether to change the camera timing.');
   })();
 
   writeFileSync(join(fullCurDir, 'scratch/withdraw-fb.txt'), 'Never mind that timing note; keep this take.\n');

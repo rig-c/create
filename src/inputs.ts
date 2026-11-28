@@ -6,6 +6,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { sameArtworkFor } from './init.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
@@ -201,7 +202,8 @@ export function inputCommand(args: string[], now: number): { stdout: string; exi
       if (error instanceof Refusal) throw error;
       refuse('INPUT_WRITE_FAILED', 'inputs: could not publish the staged project.json record; restore writable project storage and retry');
     }
-    commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json'], before);
+    const subject = toolSubject(`input ${mode}`, path, mode === 'add' && painting ? ' (painting)' : '');
+    commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json'], before, subject);
     const stdout = json ? JSON.stringify(entry, null, 2)
       : mode === 'add' ? `input: recorded '${path}' (${bytes.length} bytes)` : `input: declared '${path}' as the painting`;
     return { stdout, exit: 0 };

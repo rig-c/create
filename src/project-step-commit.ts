@@ -909,7 +909,7 @@ export function commitToolWrite(
   command: string,
   paths: readonly string[],
   originals: SharedOriginals,
-  subject?: string,
+  subject: string,
 ): void {
   if (!paths.length) return;
   try {
@@ -918,8 +918,11 @@ export function commitToolWrite(
     requireUnstaged(dir, scope);
     const changed = exactChanges(dir, scope);
     if (!changed.length) return;
-    commitChanges(dir, command, command, subject === undefined ? formatActionGroups(`${command}: `, changed.map(entry => ({ ...entry, name: entry.path })))
-      : clampSubject(cleanToken(subject)), changed, []);
+    const cleaned = clampSubject(cleanToken(subject));
+    if (command !== 'publish current' && (!cleaned.startsWith(`${command}: `) || cleaned.length <= command.length + 2)) {
+      throw new Error(`expected commit subject prefixed with '${command}: '`);
+    }
+    commitChanges(dir, command, command, cleaned, changed, []);
   } catch (error) {
     const restored = restoreSharedOriginals(dir, originals);
     const info = describeGitFailure(error);
@@ -933,7 +936,7 @@ export function commitKeptToolWrite(
   command: string,
   paths: readonly string[],
   keepReason: string,
-  subject?: string,
+  subject: string,
 ): string | undefined {
   if (!paths.length) return;
   try {
@@ -942,8 +945,11 @@ export function commitKeptToolWrite(
     requireUnstaged(dir, scope);
     const changed = exactChanges(dir, scope);
     if (!changed.length) return;
-    commitChanges(dir, command, command, subject === undefined ? formatActionGroups(`${command}: `, changed.map(entry => ({ ...entry, name: entry.path })))
-      : clampSubject(cleanToken(subject)), changed, []);
+    const cleaned = clampSubject(cleanToken(subject));
+    if (command !== 'publish current' && (!cleaned.startsWith(`${command}: `) || cleaned.length <= command.length + 2)) {
+      throw new Error(`expected commit subject prefixed with '${command}: '`);
+    }
+    commitChanges(dir, command, command, cleaned, changed, []);
   } catch (error) {
     return keptCommitWarning(dir, paths, keepReason, error);
   }

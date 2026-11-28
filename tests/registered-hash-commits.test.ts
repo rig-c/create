@@ -801,7 +801,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
   expect(historyEntries(adoptRepo, adoptAt)[0]).toMatchObject({
     sha: head(adoptRepo),
     command: 'record rig adopt',
-    subject: 'record rig adopt: update project.json',
+    subject: 'record rig adopt: v4',
   });
 
   // Even if project.json is dirtied and history baseline runs, adopted built_from stays out of baseline.

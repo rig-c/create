@@ -29,6 +29,7 @@ import {
   type WriterBinding,
 } from './job-outbox.ts';
 import { currentJobIdentity } from './job-publication.ts';
+import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitKeptToolWrite } from './project-step-commit.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -485,7 +486,7 @@ async function withBoundJobRecord(
     binding: WriterBinding;
     project: JsonObject;
     original: Buffer;
-  }) => Promise<{ next?: JsonObject | string; afterWrite?: () => void }>,
+  }) => Promise<{ next?: JsonObject | string; subject?: string; afterWrite?: () => void }>,
   beforeAttach?: (root: string) => void,
   lockWaitMs = 0,
 ): Promise<void> {
@@ -508,7 +509,7 @@ async function withBoundJobRecord(
       }
       const original = readFileSync(file);
       const project = JSON.parse(original.toString('utf8')) as JsonObject;
-      const { next, afterWrite } = await edit({ root, file, host, binding, project, original });
+      const { next, subject, afterWrite } = await edit({ root, file, host, binding, project, original });
       assertUnchangedBindingAndRecord(root, file, binding, original, verb, next !== undefined);
       if (next !== undefined) {
         assertCleanProjectStep(root, ['project.json']);
@@ -519,6 +520,7 @@ async function withBoundJobRecord(
           `job ${verb}`,
           ['project.json'],
           'the Review act disposition was recorded against the bound live job',
+          subject!,
         );
         if (warning !== undefined) process.stderr.write(`${warning}\n`);
       }
@@ -580,7 +582,10 @@ export async function withdrawCreateJobAct(
     }
     const receipt = buildDiscardActReceipt(binding.jobId, trimmedActId, evidence);
     appendDiscardedJobActs(root, project, [receipt], now);
-    return { next: appendWithdrawalReceipt(original, receipt) };
+    return {
+      next: appendWithdrawalReceipt(original, receipt),
+      subject: toolSubject('job withdraw-act', `act ${shortHistoryId(trimmedActId)}`),
+    };
   });
 }
 
@@ -693,7 +698,9 @@ export async function closeCreateJob(
       if (next !== undefined) {
         writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
         renameSync(temporary, file);
-        const warning = commitKeptToolWrite(root, 'job close', ['project.json'], 'the live Review job was already closed');
+        const closeSubject = toolListSubject('job close', `job ${shortHistoryId(binding.jobId)} discard `,
+          acts.map(act => shortHistoryId(act.actId)));
+        const warning = commitKeptToolWrite(root, 'job close', ['project.json'], 'the live Review job was already closed', closeSubject);
         if (warning !== undefined) process.stderr.write(`${warning}\n`);
       }
       if (retireRefused) retireRefusedPublications(root, failed);

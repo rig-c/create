@@ -6,6 +6,7 @@ import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCol
 import { readProject } from './feedback.ts';
 import { acquireAdvanceJobWrite, commitAdvance, isPublishAdvanceStage } from './job-advance.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -66,6 +67,7 @@ function save(
   before?: JsonObject,
   original?: Buffer,
   assets: readonly string[] = [],
+  stepSubject?: string,
 ): void {
   project.stage_values = [...(hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES)];
   const allowed = before === undefined ? new Map<string, number>() : carriedRefusals(dir, before, { now, forwardWrite });
@@ -88,7 +90,7 @@ function save(
   } finally {
     rmSync(tmp, { force: true });
   }
-  commitToolWrite(dir, 'step-status', ['project.json'], preWrite);
+  commitToolWrite(dir, 'step-status', ['project.json'], preWrite, stepSubject!);
 }
 
 export function advanceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
@@ -195,7 +197,8 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;
-    save(dir, file, project, now, false, before, original);
+    const subject = toolSubject('step-status', `${positional[0]!} ${String(entry.from_status)} -> ${String(entry.status)}`);
+    save(dir, file, project, now, false, before, original, [], subject);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `step-status: ${positional[0]} ${String(entry.status)}`,
       exit: 0,

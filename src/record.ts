@@ -21,6 +21,7 @@ import { tryJobDirectoryLock } from './job-outbox.ts';
 import type { CommandResult } from './interview.ts';
 import { hasMotionLoopSeam, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
 import { writeRecord } from './record-input.ts';
@@ -545,7 +546,8 @@ function backfillMotionProvenance(dir: string, file: string, original: Buffer, p
       refuse('RECORD_SOURCE_CHANGED', 'current.motion.provenance: the numbered model or motion bytes changed while recording; restore them and retry --adopt');
     }
     writeRecord(file, original, candidate, 'record-motion-adopt', 'RECORD_SOURCE_CHANGED');
-    commitToolWrite(dir, 'record motion adopt', ['project.json'], original);
+    commitToolWrite(dir, 'record motion adopt', ['project.json'], original,
+      toolSubject('record motion adopt', `v${String(provenance.version)} provenance`));
   }
   return { stdout: json ? JSON.stringify(node, null, 2) : `record motion: v${String(provenance.version)} provenance ${existing ? 'already recorded' : 'recorded in place'}`, exit: 0 };
 }
@@ -590,7 +592,8 @@ function recordAdoption(dir: string, file: string, original: Buffer, project: Js
     process.stderr.write('Adopting this output will stop numbered verdict moves from being offered for this project. To sign off on an adopted output, rebuild it and use rig-create record <kind> --from <producer out>.\n');
   }
   writeRecord(file, original, candidate, `record-${kind}-adopt`, 'RECORD_SOURCE_CHANGED');
-  commitToolWrite(dir, `record ${kind} adopt`, ['project.json'], original);
+  commitToolWrite(dir, `record ${kind} adopt`, ['project.json'], original,
+    toolSubject(`record ${kind} adopt`, `v${source.version}`));
   const stderr = source.bouncedDirectionVerdict === undefined ? undefined
     : `WARN [${ADOPT_DIRECTION_BOUNCED}]: current.direction adopted bounced v${source.version} in place (versions[v${source.version}].verdicts[${source.bouncedDirectionVerdict}]); run rig-create next to read the open direction feedback before rebuilding`;
   return { stdout: json ? JSON.stringify(node, null, 2) : `record ${kind}: adopted v${source.version} in place (${files.length} files)`, exit: 0, ...(stderr ? { stderr } : {}) };

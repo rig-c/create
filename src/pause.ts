@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { asArray, collectItems, collectSignoffs, isObject, loadCollection } from './check.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -95,7 +96,7 @@ function commit(
   const tmp = join(dirname(file), `.pause-${process.pid}-${crypto.randomUUID()}.tmp`);
   try { writeFileSync(tmp, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx' }); renameSync(tmp, file); }
   finally { rmSync(tmp, { force: true }); }
-  commitToolWrite(dir, command, ['project.json'], original);
+  commitToolWrite(dir, command, ['project.json'], original, toolSubject(command, `${String(entry.from_stage)} -> ${stage}`));
 }
 
 export function pauseCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {

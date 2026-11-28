@@ -14,6 +14,7 @@ import { readProject } from './feedback.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { OWNER_CHAT_SOURCE, ownerChatFinding } from './owner-chat.ts';
+import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, BASELINE_PATHS, commitToolWrite, trackedProjectStepPaths } from './project-step-commit.ts';
 import { readVerbatim, writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -227,7 +228,12 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       }
     }
     writeRecord(file, original, next, 'plan', 'PLAN_WRITE_CONFLICT');
-    commitToolWrite(dir, `plan ${action}`, ['project.json', ...assets], original);
+    const subject = action === 'propose'
+      ? toolSubject('plan propose', `${step} (${String(written.path)} ${String(written.sha256).slice(0, 8)})`)
+      : opts['--comment-id'] === undefined
+        ? toolSubject('plan feedback', `${step} ${String((opts['--sha256'] ?? currentStepPlan(next, step)?.sha256) ?? '').slice(0, 8)}`, ' (relayed)')
+        : toolSubject('plan feedback', `${step} comment ${shortHistoryId(opts['--comment-id']!)}`);
+    commitToolWrite(dir, `plan ${action}`, ['project.json', ...assets], original, subject);
     return { stdout: json ? JSON.stringify(written, null, 2) : `plan: ${action} ${step} by ${opts['--by']} at ${at}`, exit: 0 };
   } finally {
     try { releasePlan?.(); } finally { releaseJob(); }

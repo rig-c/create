@@ -9,6 +9,7 @@ import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite, jobRuntimeExecArgv } from './job-writer.ts';
 import { PACKAGE_NAMES, compareVersions, exactVersion, packageUpgradeFindings } from './package-upgrades.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from './pins.ts';
+import { toolListSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
@@ -276,7 +277,15 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
       counts.set(key(finding), count - 1);
     }
     writeRecord(join(dir, 'project.json'), recordBytes, candidate, 'packages', 'PACKAGE_UPGRADE_CONFLICT');
-    commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS, originals);
+    const changedPins = packages.filter(pin => pin.from !== pin.to).map(pin => `${pin.name} ${pin.to}`);
+    const subjectItems = changedPins.length > 0
+      ? changedPins
+      : [
+        ...(questionSet ? [`question_set ${questionSet.to}`] : []),
+        ...configs.map(move => `waypoints[${move.id}].config`),
+      ];
+    const subject = toolListSubject('packages upgrade', '', subjectItems, rehearsal ? ' (rehearsal)' : '');
+    commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS, originals, subject);
     saved = true;
     const moved = [...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []), ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`)];
     return `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]${rehearsal ? ' (rehearsal)' : ''}`;

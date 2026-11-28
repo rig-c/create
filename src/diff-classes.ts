@@ -6,6 +6,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import { checkProject, readJsonObject, type Finding } from './check.ts';
 import { diffReportBytes, diffReportShapeDetail, reportShape, resolveDiffMapPartsFile, validateDiffMapRecord } from './diff-map.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -214,7 +215,9 @@ export function diffClassesCommand(args: string[], now: number = Date.now()): { 
     assertCleanProjectStep(root, ['project.json']);
     assertCleanProjectStep(root, assets, true);
     writeRecord(projectFile, original, project, 'diff-classes', 'DIFF_MAP_REPORT');
-    commitToolWrite(root, 'diff-classes', ['project.json', ...assets], original);
+    const count = Array.isArray(diffMap.components) ? diffMap.components.length : 0;
+    commitToolWrite(root, 'diff-classes', ['project.json', ...assets], original,
+      toolSubject('diff-classes', `${reportRel} (${count} component${count === 1 ? '' : 's'})`));
     return { stdout: JSON.stringify({ diff_map: diffMap }, null, 2), exit: 0 };
   } finally {
     release();

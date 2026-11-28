@@ -13,6 +13,7 @@ import { assertDraftHasRig, draftRigDirectory } from './draft-layout.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { reviewActBy, reviewActVerbatim, reviewActVerdict, type CommentMeshAct, type DraftMeshVerdictAct, type MeshReviewVerdictAct } from './review-act.ts';
 import { commentSource } from './comment-record.ts';
+import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
@@ -92,7 +93,7 @@ function collectCorrectionBoundPaths(value: Json | undefined, out: string[] = []
   return out;
 }
 /** Like choice ingestion, tolerate unrelated pre-existing holes but never a new finding or this record's own invalidity. */
-function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, assets: readonly string[] = []): void {
+function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, subject: string, assets: readonly string[] = []): void {
   const own = localValidation(dir,next,now)[0]; if (own) refuse(own.code,own.message);
   const fresh = newFindings(baselineOf(checkProject(dir,original,{now})),checkProject(dir,next,{now}).refusals)[0];
   if (fresh) refuse(fresh.code,fresh.message);
@@ -104,7 +105,7 @@ function save(dir: string, file: string, beforeBytes: string, original: JsonObje
   const tmp = join(dirname(file),`.correction-${process.pid}-${crypto.randomUUID()}.tmp`);
   try { writeFileSync(tmp,`${JSON.stringify(next,null,2)}\n`,{flag:'wx'});renameSync(tmp,file); }
   finally { rmSync(tmp,{force:true}); }
-  commitToolWrite(dir, 'correction', ['project.json', ...bound], Buffer.from(beforeBytes, 'utf8'));
+  commitToolWrite(dir, 'correction', ['project.json', ...bound], Buffer.from(beforeBytes, 'utf8'), subject);
 }
 function openStage(project: JsonObject, stage: string): void {
   const reopens=collectReopens(project,[]);
@@ -261,8 +262,12 @@ export function recordMeshDeltaCorrections(
     const project = correctionJson(before);
     const on = meshDeltaSource(dir, project, act, now);
     const { appended, returned } = collectMeshDeltaCorrections(dir, project, act, on, results, now);
-    if (appended.length) save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
-      { ...project, corrections: [...asArray(project.corrections), ...appended] }, now);
+    if (appended.length) {
+      const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(act.actId)} (`,
+        appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
+      save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
+        { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
+    }
     return returned;
   } catch (error) { return rethrowCorrectionError(error); }
 }
@@ -335,8 +340,12 @@ export function applyMeshDeltaCorrections(
   const project = correctionJson(before);
   const { appended, returned, discard } = stageMeshDeltaCorrections(dir, project, act, paths, now);
   try {
-    if (appended.length) save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
-      { ...project, corrections: [...asArray(project.corrections), ...appended] }, now);
+    if (appended.length) {
+      const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(act.actId)} (`,
+        appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
+      save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
+        { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
+    }
   } catch (error) { discard(); return rethrowCorrectionError(error); }
   return returned;
 }
@@ -362,7 +371,7 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
       if(correctionsAdopted(next))return{stdout:'correction: already adopted; original adoption preserved',exit:0};
     }
     next.corrections_contract={schema:CORRECTIONS_SPEC,adopted_at:at};next.corrections=next.corrections??[];
-    save(dir,file,originalBytes,project,next,now);
+    save(dir,file,originalBytes,project,next,now,toolSubject('correction', `adopt ${CORRECTIONS_SPEC}`));
     return{stdout:json?JSON.stringify(next.corrections_contract):'correction: adopted; historical records preserved',exit:0};
   }
   if(!correctionsAdopted(next))throw new CorrectionError('CORRECTION_CONTRACT_INVALID','adopt corrections explicitly first');
@@ -475,7 +484,8 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
     ...(opts['--parts-file'] ? [opts['--parts-file']] : []),
     ...collectCorrectionBoundPaths(action === 'record' ? { on: record.on, artifact: record.artifact } : { artifact: record.artifact, outcome: record.outcome }),
   ];
-  save(dir,file,originalBytes,project,next,now,bound);
+  const subject = toolSubject('correction', `${action!} ${String(record.id)} (${String(record.stage)})`);
+  save(dir,file,originalBytes,project,next,now,subject,bound);
   const alphaReport = isObject(record.artifact) && record.artifact.kind === 'part-image' ? `; added-alpha texels: ${String(record.artifact.added_alpha_texels ?? 0)}` : '';
   return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${alphaReport}${coverage ? `\n${coverage}` : ''}`,exit:0};
   } finally { release(); }

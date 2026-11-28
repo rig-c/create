@@ -6,6 +6,7 @@ import { literalFile } from './choices.ts';
 import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
@@ -69,6 +70,9 @@ export function commitAdvance(
   original?: Buffer,
 ): void {
   const stage = String(project.stage);
+  const last = asArray(project.advances).filter(isObject).at(-1);
+  const from = last?.stage === stage && typeof last.from_stage === 'string' && last.from_stage ? last.from_stage : undefined;
+  const subject = toolSubject('advance', from ? `${from} -> ${stage}` : stage);
   const serialized = `${JSON.stringify(project, null, 2)}\n`;
   if (!isPublishAdvanceStage(stage) || !readWriterBinding(dir)) {
     assertCleanProjectStep(dir, ['project.json']);
@@ -80,7 +84,7 @@ export function commitAdvance(
     } finally {
       rmSync(temp, { force: true });
     }
-    commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite);
+    commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite, subject);
     return;
   }
   // Current stage approval happens in owner chat. The advance can leave the existing Review page open.
@@ -97,5 +101,5 @@ export function commitAdvance(
   } finally {
     rmSync(temp, { force: true });
   }
-  commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite);
+  commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite, subject);
 }

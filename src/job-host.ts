@@ -10,6 +10,7 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, type RecordPublicationResult } from './job-publication.ts';
 import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isRecordResult, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
+import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { draftPublicationResult } from './job-writer.ts';
 import { attachCreateJobForClose, refusePendingJobAsks } from './job-close.ts';
 import { actionablePendingAct, ingestedJobActs, ingestedSummary, pendingJobActs, readHostActsAndAsks, shellWord, type IngestedJobAct, type PendingJobAct } from './job-acts.ts';
@@ -183,7 +184,13 @@ export async function openCreateJob(
         writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
         renameSync(temporary, file);
         if (!git.warning) {
-          const warning = commitKeptToolWrite(root, 'job open', ['project.json'], 'the live Review job binding is already open');
+          const warning = commitKeptToolWrite(
+            root,
+            'job open',
+            ['project.json'],
+            'the live Review job binding is already open',
+            toolSubject('job open', `bind job ${shortHistoryId(host.session.jobId)}`),
+          );
           if (warning) {
             git.bindingCommitFailed = true;
             process.stderr.write(`${warning}\n`);

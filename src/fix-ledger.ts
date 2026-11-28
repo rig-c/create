@@ -15,6 +15,7 @@ import { readProject } from './feedback.ts';
 import { IGNORED_DIRS } from './init.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding } from './owner-chat.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim, writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -587,7 +588,10 @@ export function ledgerCommand(args: string[], now: number): { stdout: string; ex
     if (rejected !== undefined) refuse(rejected.code, rejected.message);
     assertCleanProjectStep(dir, ['project.json']);
     writeRecord(file, original, project, 'ledger', 'LEDGER_SOURCE_CHANGED');
-    commitToolWrite(dir, `ledger ${action}`, ['project.json'], original);
+    const subject = action === 'add'
+      ? toolSubject('ledger add', `${id} (${opts['--check']!})`)
+      : toolSubject('ledger retire', id);
+    commitToolWrite(dir, `ledger ${action}`, ['project.json'], original, subject);
     return { stdout: json ? JSON.stringify(row, null, 2) : `ledger: ${action === 'add' ? 'added' : 'retired'} ${id}`, exit: 0 };
   } finally { release(); }
 }

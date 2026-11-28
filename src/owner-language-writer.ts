@@ -4,6 +4,7 @@ import { PROJECT_SCHEMA } from './check.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -29,7 +30,7 @@ export function ownerLanguageCommand(args: string[]): string {
     }
     assertCleanProjectStep(dir, ['project.json']);
     writeRecord(file, original, withOwnerLanguage(project, language), 'owner-language', 'OWNER_LANGUAGE_SOURCE_CHANGED');
-    commitToolWrite(dir, 'owner-language set', ['project.json'], original);
+    commitToolWrite(dir, 'owner-language set', ['project.json'], original, toolSubject('owner-language set', language));
     return `owner.language: ${language}`;
   } finally { release(); }
 }

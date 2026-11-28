@@ -8,6 +8,7 @@ import { choiceAdoption, literalFile, optionFile, selection, sha256, validateCho
 import { structurePathIsIgnored } from './structure.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { Refusal, refuse } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -149,7 +150,8 @@ export function intakeReportCommand(args: string[], now: number): string {
     const binding: JsonObject = {path:opts['--report'] as string,sha256:opts['--sha256'] as string};
     const measurement = readIntakeReport(dir,binding);
     for (const k of ['spec','head_box','source_canvas','run_canvas']) binding[k] = measurement[k] as Json;
-    reports.push({id:opts['--id'] as string,report:binding,parts_version:opts['--parts-version'] as string,measurement,prediction:intakeHit(measurement)?'hit':'no-hit',by:opts['--by'] as string,at:new Date(now).toISOString(),...(opts['--supersedes']?{supersedes:opts['--supersedes']}:{})});
+    const prediction = intakeHit(measurement) ? 'hit' : 'no-hit';
+    reports.push({id:opts['--id'] as string,report:binding,parts_version:opts['--parts-version'] as string,measurement,prediction,by:opts['--by'] as string,at:new Date(now).toISOString(),...(opts['--supersedes']?{supersedes:opts['--supersedes']}:{})});
     const errors = intakeWarnings(dir,next).filter(w => w.code === 'INTAKE_REPORT_INVALID');
     if (errors.length) invalid(errors[0]?.message ?? 'invalid report');
     const assets = eligibleBoundPaths([relative(dir, resolve(dir, opts['--report'] as string)).split(sep).join('/')]);
@@ -157,7 +159,8 @@ export function intakeReportCommand(args: string[], now: number): string {
     assertCleanProjectStep(dir, assets, true);
     tmp = join(dirname(file),`.intake-${crypto.randomUUID()}.tmp`);
     writeFileSync(tmp,`${JSON.stringify(next,null,2)}\n`,{flag:'wx'}); renameSync(tmp,file);
-    commitToolWrite(dir, 'intake-report', ['project.json', ...assets], bytes);
+    commitToolWrite(dir, 'intake-report', ['project.json', ...assets], bytes,
+      toolSubject('intake-report', `${opts['--id'] as string} (${prediction})`));
     return intakeCommand([dir]);
   } catch (e) {
     if (e instanceof Refusal) throw e;

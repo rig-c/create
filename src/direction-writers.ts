@@ -12,6 +12,7 @@ import { supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import type { CommandResult } from './interview.ts';
+import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { sha256 } from './current.ts';
@@ -194,7 +195,11 @@ function adoptDirectionCommand(args: string[], now: number, hooks: DirectionWrit
     staged.push(temp);
     writeFileSync(temp, recordBytes, { flag: 'wx' });
     renameSync(temp, file);
-    commitToolWrite(dir, 'direction adopt', ['project.json'], original);
+    const grandfathered = (next.direction_contract as { grandfathered_posts: number[] }).grandfathered_posts;
+    const subject = grandfathered.length > 0
+      ? toolListSubject('direction adopt', `${DIRECTION_CONTRACT} (posts `, grandfathered.map(n => `v${n}`), ')')
+      : toolSubject('direction adopt', DIRECTION_CONTRACT);
+    commitToolWrite(dir, 'direction adopt', ['project.json'], original, subject);
     return {
       stdout: 'direction: adopted; historical posts preserved',
       exit: 0,

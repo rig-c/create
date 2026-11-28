@@ -13,6 +13,7 @@ import { approvalStageOfGuide, currentStepPlan, planStepOfGuide, STEP_PLAN_SOURC
 import { SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { readProject } from './feedback.ts';
+import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
@@ -136,7 +137,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   try {
     const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
-    const persist = (output: string, assets: readonly string[] = [], revalidate?: () => void): string => {
+    const persist = (output: string, subject: string, assets: readonly string[] = [], revalidate?: () => void): string => {
       const recordPaths = ['project.json'];
       save(file, dir, project, next, now, [], [], undefined, () => {
         assertCleanProjectStep(dir, recordPaths);
@@ -145,7 +146,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
         revalidate?.();
       });
       const paths = [...recordPaths, ...assets];
-      commitToolWrite(dir, 'interview-options', paths, bytes);
+      commitToolWrite(dir, 'interview-options', paths, bytes, subject);
       return output;
     };
     if (opts.adopt) {
@@ -157,12 +158,14 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
           return 'interview: post choices already adopted; original date preserved';
         }
         interview.post.choices_adopted_at = new Date(now).toISOString();
-        return persist('interview: post choices adopted; stage order and earlier answers preserved');
+        return persist('interview: post choices adopted; stage order and earlier answers preserved',
+          toolSubject('interview-options', 'adopt post choices'));
       }
       if (!interview || !isObject(interview.order) || !['rig-create/stage-order@1', CHOICE_ORDER_SPEC].includes(String(interview.order.spec))) refuse('INTERVIEW_CHOICE_INVALID','interview.order: first adopt the split stage order with a fresh parts/rigging interview; then adopt choices');
       if (interview.order.spec === CHOICE_ORDER_SPEC) return 'interview: choices already adopted; original dates preserved';
       interview.order = {...interview.order,spec:CHOICE_ORDER_SPEC,choices_adopted_at:new Date(now).toISOString()};
-      return persist('interview: choices adopted; earlier answers preserved');
+      return persist('interview: choices adopted; earlier answers preserved',
+        toolSubject('interview-options', `adopt ${CHOICE_ORDER_SPEC}`));
     }
     const item = itemAt(next,dir,opts.positional[0]); const path = opts.one['--file'];
     if (!isEligibleBoundPath(path)) {
@@ -189,7 +192,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     if (equal(item.record.pending_options, binding)) return JSON.stringify(binding);
     item.record.pending_options = binding;
     const assets = eligibleBoundPaths([binding.path, ...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]);
-    return persist(JSON.stringify(binding), assets, () => {
+    return persist(JSON.stringify(binding), toolSubject('interview-options', `${item.id} (${String(set.id)})`), assets, () => {
       optionFile(dir, binding);
       validateCameraOptions(dir, set);
       for (const entry of contextStructure) {
@@ -308,7 +311,8 @@ function closeInterviewComment(args: string[], now: number): string {
     if (!replay) {
       const next = { ...project, interview_comment_closures: [...asArray(project.interview_comment_closures), row] };
       save(file, dir, project, next, now, [], [], bytes, () => assertCleanProjectStep(dir, ['project.json']));
-      commitToolWrite(dir, 'interview-answer', ['project.json'], bytes);
+      commitToolWrite(dir, 'interview-answer', ['project.json'], bytes,
+        toolSubject('interview-answer', `close comment ${question} ${shortHistoryId(actId)}#${order}`));
     }
     return JSON.stringify(row);
   } finally { release(); }
@@ -355,7 +359,12 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
         validateOtherCameraFragments(dir, draft.item.id, asArray((draft.answer.choice as JsonObject).picks).filter(isObject));
       }
     });
-    commitToolWrite(dir, 'interview-answer', ['project.json', ...draft.assets], original);
+    const picks = asArray(isObject(draft.answer.choice) ? draft.answer.choice.picks : undefined).filter(isObject);
+    const pickTokens = picks.map(pick => picks.length === 1 && pick.ask === draft.item.id
+      ? String(pick.option_id)
+      : `${String(pick.ask)}:${String(pick.option_id)}`);
+    const answerSubject = toolListSubject('interview-answer', `${draft.item.id} = `, pickTokens, chat ? ' (relayed)' : '');
+    commitToolWrite(dir, 'interview-answer', ['project.json', ...draft.assets], original, answerSubject);
     return JSON.stringify(draft.answer);
   } finally { release(); }
 }); }
@@ -396,7 +405,8 @@ function stepPlanDecision(opts: Args, now: number): string {
     item.record[item.kind === 'framing' ? 'answer' : 'guide'] = answer;
     // Like every other answer writer: steps resting on the new value are marked for revision, not refused.
     save(file,dir,project,next,now,[],[{ id: item.id, correction: false }],bytes,() => assertCleanProjectStep(dir, ['project.json']));
-    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes);
+    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes,
+      toolSubject('interview-decision', `${item.id} (${step} plan ${String(plan.sha256).slice(0, 8)})`));
     return JSON.stringify(answer);
   } finally { release(); }
 }
@@ -424,7 +434,10 @@ export function interviewDecisionCommand(args: string[], now: number): string { 
     assertTurnBody(item.id,{agent_decision:item.raw.agent_decision},item.path);
     validateChoice(dir,next,item,item.raw);
     save(file,dir,project,next,now,baseline,[{id:item.id,correction:false}],bytes,() => assertCleanProjectStep(dir, ['project.json']));
-    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes);
+    const decisionSubject = result.autos.length === 1 && result.autos[0] === item.id
+      ? toolSubject('interview-decision', `${item.id} (auto)`)
+      : toolListSubject('interview-decision', `${item.id} (auto `, result.autos, ')');
+    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes, decisionSubject);
     return JSON.stringify(item.raw.agent_decision);
   } finally { release(); }
 }); }

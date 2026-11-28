@@ -5,6 +5,7 @@ import { checkProject, isObject } from './check.ts';
 import { parseCheckpointEvidence, parseCheckpointTable, readCheckpointEvidence } from './checkpoint-evidence.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { readVerbatim } from './record-input.ts';
@@ -84,7 +85,10 @@ export function checkpointEvidenceCommand(args: string[], now: number): { stdout
       readCheckpointEvidence(root, next);
       if (!readFileSync(file).equals(original)) refuse('CHECKPOINT_EVIDENCE_WRITE_CONFLICT', 'project.json: changed during checkpoint attachment; reload and retry');
       renameSync(temporary, file);
-      commitToolWrite(root, 'checkpoint-evidence', ['project.json', ...assets], original);
+      const subject = packets
+        ? toolListSubject('checkpoint-evidence', '', packets.map(packet => packet.checkpointId))
+        : toolSubject('checkpoint-evidence', 'clear');
+      commitToolWrite(root, 'checkpoint-evidence', ['project.json', ...assets], original, subject);
     }
     return {
       stdout: json ? JSON.stringify(packets ?? null, null, 2)

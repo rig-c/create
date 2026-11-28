@@ -649,7 +649,7 @@ test('durable ignored outbox survives a restart with another TMPDIR and preserve
   const entry = enqueuePublication(root, readWriterBinding(root)!, { path: 'review-live-v1.json', selector: { kind: 'rig', version: 1 } });
   failPublication(root, entry, { code: 'JOB_PUBLISH_PENDING', message: 'project.json: planted pending publish' });
   expect(readFileSync(join(root, '.gitignore'), 'utf8')).toBe(ignore);
-  expect(git(['log', '-1', '--format=%s']).stdout.toString().trim()).toBe('job open: update project.json');
+  expect(git(['log', '-1', '--format=%s']).stdout.toString().trim()).toBe(`job open: bind job ${host.session.jobId.replaceAll('-', '').slice(0, 8)}`);
   expect(git(['check-ignore', JOB_BINDING_FILE, '.rig-create-review/outbox/receipt.json']).exitCode).toBe(0);
   expect(git(['status', '--porcelain']).stdout.toString()).toBe('');
   expect(lstatSync(jobPrivateRoot(root)).mode & 0o077).toBe(0);

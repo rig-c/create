@@ -611,4 +611,11 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
 
   // Every single shared-file writer in the CLI command table was exercised and verified clean!
   expect([...exercisedSharedWriters].sort()).toEqual([...SHARED_WRITER_COMMANDS].sort());
+  for (const repo of [initRepo, pkgRepo, numRepo, partsStageRepo, cpRepo, curRepo, fullCurRepo, memberRepo, jobOpenRepo]) {
+    const out = run([process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'history', repo.dir, '--json'], repo.dir, repo.env);
+    expect(out.code).toBe(0);
+    const entries = JSON.parse(out.stdout) as { subject: string }[];
+    expect(entries.length).toBeGreaterThan(0);
+    for (const entry of entries) expect(entry.subject).not.toContain('update project.json');
+  }
 }, 120_000);

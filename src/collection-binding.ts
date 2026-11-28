@@ -26,6 +26,7 @@ import {
 } from './collection-binding-reader.ts';
 import { acquireJobLock, pendingPublications, readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite, trackedProjectStepPaths } from './project-step-commit.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
@@ -441,7 +442,8 @@ export function writeCollectionBinding(
       renameSync(tmpProject, projectFile);
       recordWritten = true;
 
-      commitToolWrite(realRoot, 'collection-binding', ['project.json', ...assets], originalProjectBytes);
+      commitToolWrite(realRoot, 'collection-binding', ['project.json', ...assets], originalProjectBytes,
+        toolSubject('collection-binding', `${collectionName}/${folderMemberName} (${snapshotSha256.slice(0, 8)})`));
       committed = true;
 
       return {

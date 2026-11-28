@@ -10,6 +10,7 @@ import { readProject } from './feedback.ts';
 import { publicationFile } from './job-publication.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { OWNER_CHAT_FLAGS, ownerChatAuthorityFinding, ownerChatFinding, readOwnerChat } from './owner-chat.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -332,7 +333,9 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     assertCleanProjectStep(dir, assets, true);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
     renameSync(tmp, file);
-    commitToolWrite(dir, 'amend', ['project.json', ...assets], original);
+    const subject = toolSubject('amend', `${String(positional[0])} ${String(opts['--kind'])} ${String(opts['--target'])}`,
+      chat ? ' (relayed)' : '');
+    commitToolWrite(dir, 'amend', ['project.json', ...assets], original, subject);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `amend: ${String(positional[0])} ${String(opts['--target'])} by ${String(entry.by)} at ${String(entry.at)}; stage retained`,
       exit: 0,

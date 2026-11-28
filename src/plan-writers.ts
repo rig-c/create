@@ -3,6 +3,7 @@ import { checkpointEnabled, checkpointGeneration, checkpointRequired, collectChe
   planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -192,7 +193,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       if (amendingBar && inputs.some(input => readVerbatim(input.file) !== input.text)) refuse('PLAN_WRITE_CONFLICT', 'plan.bar_amendments: input files changed before commit; restore the intended files and retry');
       renameSync(temporary, file);
     } finally { rmSync(temporary, { force: true }); }
-    commitToolWrite(dir, `plan ${action}`, ['project.json'], original);
+    commitToolWrite(dir, `plan ${action}`, ['project.json'], original, toolSubject(`plan ${action}`, `row ${id!}`));
     return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`, exit: 0 };
   } finally {
     closeSync(descriptor);

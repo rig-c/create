@@ -11,6 +11,7 @@ import { discardReviewActOutputs, readProject, retainReviewSidecar } from './fee
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
+import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { newRefusals } from './refusal-baseline.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -138,7 +139,8 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment closure validation; retry against the current record');
     }
     renameSync(temporary, file);
-    commitToolWrite(root, 'comment close', ['project.json', ...assets], original);
+    const closeSubject = toolListSubject('comment close', `comments[${row.comment}] (`, row.after.map(entry => entry.path), ')');
+    commitToolWrite(root, 'comment close', ['project.json', ...assets], original, closeSubject);
     const result = { closure: `comment_closures[${index}]`, comment: `comments[${row.comment}]`, entry: row };
     return {
       stdout: json ? JSON.stringify(result, null, 2)
@@ -261,7 +263,10 @@ export function commentCommand(args: string[], now: number, hooks: CommentHooks 
     if (!readFileSync(file).equals(original)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment validation; retry against the current record');
     renameSync(temporary, file);
     recordWritten = true;
-    commitToolWrite(root, 'comment ingest', ['project.json', ...assets], original);
+    const ingestSubject = receipt
+      ? toolSubject('comment ingest', `${path} bust-config ${String(bustConfig!.path)}`)
+      : toolSubject('comment ingest', `${path} (${shortHistoryId(act.actId)})`);
+    commitToolWrite(root, 'comment ingest', ['project.json', ...assets], original, ingestSubject);
     committed = true;
     const corrections = asArray(next.corrections).filter(row => isObject(row) && row.source === commentSource(act)).length;
     const warnings: CommentFinding[] = checked.warning ? [checked.warning] : [];

@@ -7,6 +7,7 @@ import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { sourceSha256, type FileBinding } from './parts-verdict.ts';
 import { checkDerivedReceipt, checkPlateRegistrations, derivedReceiptExtraBindings, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
@@ -325,8 +326,9 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     if (finding) refuse(finding.code, finding.message);
     project.derived = [...entries, entry];
     const extraReceiptFiles = derivedReceiptExtraBindings(entry, receiptReport);
+    const relSources = sources.map(toRel);
     const assets = eligibleBoundPaths([
-      ...sources.map(toRel),
+      ...relSources,
       ...outputPaths,
       ...(receipt === undefined ? [] : [toRel(String(receipt.path)), ...extraReceiptFiles.map(file => toRel(file.path))]),
     ]);
@@ -342,7 +344,9 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const original = readFileSync(file);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
     renameSync(tmp, file);
-    commitToolWrite(dir, 'derived add', ['project.json', ...assets], original);
+    const sourceLabel = relSources.length === 1 ? relSources[0]! : `${relSources[0]!} (+${relSources.length - 1})`;
+    commitToolWrite(dir, 'derived add', ['project.json', ...assets], original,
+      toolSubject('derived add', `${sourceLabel} -> ${toRel(output)}`));
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `derived: recorded '${sources.join("', '")}' → '${output}' (${operation ?? receipt?.spec ?? 'run'}); stage unchanged`,
       exit: 0,

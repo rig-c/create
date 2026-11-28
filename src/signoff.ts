@@ -19,6 +19,7 @@ import { refuseNumberedWriter } from './numbered-retirement.ts';
 
 import { asArray, checkProject, classify, collectItems, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
 import { readProject } from './feedback.ts';
+import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { assertCurrentPartsStructure, riggingContext } from './structure.ts';
 import { readVerbatim } from './record-input.ts';
@@ -314,7 +315,15 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
         rmSync(tmp, { force: true });
       }
     }
-    commitToolWrite(dir, 'signoff', ['project.json', ...assets], original!);
+    const suffix = chat ? ' (relayed)' : '';
+    const signoffSubject = checkpointId !== undefined
+      ? toolSubject('signoff', `${stage} checkpoint ${checkpointId}`, suffix)
+      : picks
+        ? toolSubject('signoff', `${stage} (from-picks)`)
+        : requested !== undefined
+          ? toolListSubject('signoff', `${stage} (`, requested, `)${suffix}`)
+          : toolSubject('signoff', stage, suffix);
+    commitToolWrite(dir, 'signoff', ['project.json', ...assets], original!, signoffSubject);
     return {
       stdout: json ? JSON.stringify(signoff, null, 2) : `signoff: recorded ${stage} by ${by} at ${at}; stage unchanged`,
       exit: 0,

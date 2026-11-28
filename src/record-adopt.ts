@@ -1,4 +1,5 @@
 import { asArray, isObject } from './check.ts';
+import { withdrawnDirectionVerdicts } from './feedback.ts';
 import type { CurrentKind } from './current.ts';
 import { humanReviewVerdicts, readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -141,6 +142,8 @@ export function resolveAdoptSource(project: JsonObject, kind: CurrentKind): Sour
     : kind === 'rig' ? find('out/check/check.json')
       : kind === 'direction' ? find('compose/check/check.json') : undefined;
   const directionVerdict = kind === 'direction' ? humanReviewVerdicts(source.verdicts, 'direction-review').at(-1) : undefined;
+  const openDirectionBounce = directionVerdict?.record.verdict === 'bounced'
+    && !withdrawnDirectionVerdicts(project).has(`${version}:${directionVerdict.index}`);
   return { ok: true, version, at: new Date(at).toISOString(), builtBy, builtWith, files, builtFrom: builtFrom.sort(byPath), run, report,
-    ...(directionVerdict?.record.verdict === 'bounced' ? { bouncedDirectionVerdict: directionVerdict.index } : {}) };
+    ...(openDirectionBounce ? { bouncedDirectionVerdict: directionVerdict.index } : {}) };
 }

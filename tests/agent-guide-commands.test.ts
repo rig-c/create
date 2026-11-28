@@ -47,6 +47,7 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
     args: ['record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'],
     code: missingProject,
   },
+  { args: ['feedback', 'withdraw', '1:0', '.', ...ownerChat], code: missingProject },
   { args: ['scene', 'write', '.', '--compose-scene', 'scene.json'], code: 'SCENE_MALFORMED' },
   { args: ['direction', 'write', '.', '--file', 'intent.json'], code: 'DIRECTION_SOURCE_CHANGED' },
   { args: ['step-status', 'assemble', 'done', '.', '--by', 'agent'], code: missingProject },

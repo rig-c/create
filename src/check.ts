@@ -1068,7 +1068,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
   if (!options.recordPublication) checkAppliedReview(ctx);
   const provenance = options.recordPublication ? [] : checkProvenance(ctx, parts);
-  const feedback = options.recordPublication ? [] : checkFeedback(ctx);
+  const feedback = options.recordPublication ? [] : checkFeedback(ctx, options.now);
   const picks: VerifiedInterviewPick[] | undefined = project.interview_comment_closures === undefined ? undefined : [];
   refusals.push(
     ...reviewActFindings(project, warnings, options.includeRoutedAnswerWarnings ? warnings : undefined, picks),
@@ -1102,10 +1102,11 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const checkChat = (value: Json | undefined, path: string): void => {
     if (Array.isArray(value)) value.forEach((entry, index) => checkChat(entry, `${path}[${index}]`));
     else if (isObject(value)) {
-      // Reopen, restart, amendment, derived pick signoff and discard records validate their own relay fields.
+      // Reopen, restart, amendment, derived pick signoff, feedback withdrawal and discard records validate their own relay fields.
       const checked = value.from === 'picks' && /^project\.json\.signoffs\[\d+\]\.evidence$/.test(path)
         || /^project\.json\.(reopens|restarts)\[\d+\]$/.test(path)
         || /^project\.json\.amendments\[\d+\]$/.test(path)
+        || /^project\.json\.feedback_withdrawals\[\d+\]$/.test(path)
         || /^project\.json\.interview\.step_plans\[\d+\]\.feedback\[\d+\]$/.test(path)
         || /^project\.json\.review_acts\[\d+\]$/.test(path) && isDiscardReceipt(value);
       const finding = checked ? undefined : ownerChatFinding(value, path);

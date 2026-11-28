@@ -377,6 +377,12 @@ Every verdict in `versions[].verdicts[]` is read against
   direction recordings. Check reports the explicit answer as
   `feedback[].answered_by_current_direction`. Output replacement alone leaves
   the bounce open.
+- **A relayed owner withdrawal closes an open direction bounce** on the current
+  path when `feedback_withdrawals[]` binds `versions[v<N>].verdicts[<K>]` with
+  the owner's relayed chat words (`rig-create feedback withdraw <N>:<K> [<dir>] --by <owner> --owner-chat <words file> --said-at <ISO> --relayed-by <operator>`).
+  Check reports `feedback[].withdrawn: true` and `withdrawn_by_owner: true` and
+  clears `FEEDBACK_OPEN` and `open_direction_comment` without writing a new
+  direction record or mutating `versions[]`.
 - **A `not-asked` item** needs an `additions[]` entry at that answer (current or
   `history[]`) with `source: "polish feedback, v<n>"` whose `verbatim` is a
   fragment of the verdict's `verbatim`.
@@ -403,6 +409,12 @@ no finding. These new refusals require an explicitly written field.
 | `FEEDBACK_ASK_UNRECORDED` | The guide does not record that ask. Record its delegation first. |
 | `FEEDBACK_ASK_STATE` | The ask is not recorded as delegated, or `--ask` accompanies feedback with another cause. Name the appropriate cause. |
 | `FEEDBACK_ASK_MISSING` (WARN) | A delegated item omits `ask` on a covered guide. Name the delegated ask. |
+| `FEEDBACK_WITHDRAW_USAGE` | `feedback withdraw` arguments, flags or `<N>:<K>` pair are missing, duplicated or malformed. Run `rig-create feedback withdraw <N>:<K> [<dir>] --by <owner> --owner-chat <words file> --said-at <ISO> --relayed-by <operator>`. |
+| `FEEDBACK_WITHDRAW_NOT_CURRENT` | `feedback withdraw` or a stored `feedback_withdrawals` entry is on a numbered project outside the current path. Adopt current outputs before withdrawing a direction verdict. |
+| `FEEDBACK_WITHDRAWAL_INVALID` | `project.json.feedback_withdrawals` is not an array, an entry has invalid fields or indices, or `at` precedes the verdict or is in the future. Restore the recorded journal or write entries with `rig-create feedback withdraw`. |
+| `FEEDBACK_ALREADY_ANSWERED` | The target direction verdict `versions[v<N>].verdicts[<K>]` is already answered by `versions[].answers_feedback` or `current.direction.answers_feedback`. Keep the recorded answer instead of withdrawing the verdict. |
+| `FEEDBACK_NOT_OPEN` | `<N>:<K>` does not name an open human `direction-review` bounce on a `post` version (missing version or verdict, non-direction or non-bounced verdict, agent verdict, later unanswered version, or already withdrawn). Name an open current-path direction bounce once. |
+| `FEEDBACK_WITHDRAW_SOURCE_CHANGED` | `project.json` changed while `feedback withdraw` was validating. Retry against the current project record. |
 
 ## CG gates
 

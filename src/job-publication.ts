@@ -1,4 +1,5 @@
 import { checkInputs } from './inputs.ts';
+import { withdrawnDirectionVerdicts } from './feedback.ts';
 import { pngDimensions } from './scene.ts';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
@@ -136,7 +137,8 @@ export function optionPublicationStage(project: JsonObject, stage: string | null
     const at = Date.parse(String(record.at));
     return at <= now && liveSignoff(reopens, stage, at);
   });
-  return verdict?.record.verdict === 'bounced' ? 'post-interview' : stage;
+  if (verdict?.record.verdict !== 'bounced') return stage;
+  return withdrawnDirectionVerdicts(project, now).has(`${String(post.n)}:${verdict.index}`) ? stage : 'post-interview';
 }
 
 export function optionPublicationRemedy(root: string, project: JsonObject, item: Item, stage: string | null, now: number, registered = false): string {

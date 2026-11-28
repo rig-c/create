@@ -26,6 +26,7 @@ import { PAUSE_HELP, pauseCommand, resumeCommand } from './pause.ts';
 import { AMEND_HELP, amendCommand } from './amend.ts';
 import { SIGNOFF_HELP, signoffCommand } from './signoff.ts';
 import { COMMENT_HELP, commentCommand } from './comment-act.ts';
+import { FEEDBACK_HELP, feedbackCommand } from './feedback-writers.ts';
 import { PLAN_HELP, planCommand } from './plan-writers.ts';
 import { HANDOFF_HELP, handoffCommand } from './review.ts';
 import { RECORD_HELP, recordCommand } from './record.ts';
@@ -93,6 +94,8 @@ ${INPUT_CLI}  rig-create init <dir> [--no-install]              create a project
                                                     record a Review comment-only act in comments[]; it pins nothing
   rig-create comment --close <index> [<dir>] --act-sha256 <sha256> --after <path>=<sha256>...
                                                     record a comment closure with the changed file hashes
+  rig-create feedback withdraw <N>:<K> [<dir>] ${OWNER_CHAT_USAGE}
+                                                    relay the owner's withdrawal of an open direction verdict
   rig-create signoff <stage> --by <who> [--steps <id,id,...>] [--verbatim-file <file>] [<project dir>]
                                                     record a signature without moving the stage
   rig-create signoff parts-review [<dir>] ${OWNER_CHAT_USAGE} [--structure-file <path>]
@@ -177,6 +180,8 @@ ${COLLECTION_BINDING_HELP}
 ${SIGNOFF_HELP}
 
 ${COMMENT_HELP}
+
+${FEEDBACK_HELP}
 
 ${DIFF_CLASSES_HELP}
 
@@ -280,6 +285,7 @@ const COMMANDS: Record<string, Command> = {
   'collection-binding': collectionBindingCommand,
   signoff: signoffCommand,
   comment: commentCommand,
+  feedback: feedbackCommand,
   'diff-classes': diffClassesCommand,
   plan: planCommand,
   'checkpoint-evidence': checkpointEvidenceCommand,

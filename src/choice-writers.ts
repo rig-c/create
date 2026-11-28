@@ -20,6 +20,7 @@ import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
 import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
 
@@ -191,7 +192,10 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     }
     if (equal(item.record.pending_options, binding)) return JSON.stringify(binding);
     item.record.pending_options = binding;
-    const assets = eligibleBoundPaths([binding.path, ...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]);
+    const assets = [
+      ...eligibleBoundPaths([binding.path]),
+      ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]),
+    ];
     return persist(JSON.stringify(binding), toolSubject('interview-options', `${item.id} (${String(set.id)})`), assets, () => {
       optionFile(dir, binding);
       validateCameraOptions(dir, set);
@@ -274,7 +278,7 @@ function prepareInterviewAnswer(
     });
   }
   validateChoice(dir,project,item,answer);
-  return { item, answer, correction, assets: eligibleBoundPaths(otherScenes.map(scene => scene.path)) };
+  return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)) };
 }
 
 function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft): void {

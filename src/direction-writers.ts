@@ -16,8 +16,8 @@ import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { sha256 } from './current.ts';
+import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
-import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const DIRECTION_HELP = `direction --adopt [<dir>]
 direction check <N> [<dir>] [--json]
@@ -100,7 +100,7 @@ function writeCurrentDirection(args: string[], now: number, hooks: DirectionWrit
     }
     return prepareCurrentDirection(dir, project, directionJson(bytes, input), snapshots, now);
   }, hooks.beforeCommit);
-  const intentAssets = eligibleBoundPaths([input]);
+  const intentAssets = trackableBoundPaths(dir, [input]);
   const writer = ['direction', 'write', ...args.map(arg => (arg === input && /\s/.test(arg) ? JSON.stringify(arg) : arg))].join(' ');
   const stderr = commitProjectStep(dir, 'direction', writer, CURRENT_DIRECTION_PATH, undefined, [], {
     ...(restoreTracked ? { rollback: restoreTracked } : {}),

@@ -11,6 +11,7 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
+import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
@@ -327,11 +328,14 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     project.derived = [...entries, entry];
     const extraReceiptFiles = derivedReceiptExtraBindings(entry, receiptReport);
     const relSources = sources.map(toRel);
-    const assets = eligibleBoundPaths([
-      ...relSources,
-      ...outputPaths,
-      ...(receipt === undefined ? [] : [toRel(String(receipt.path)), ...extraReceiptFiles.map(file => toRel(file.path))]),
-    ]);
+    const assets = [
+      ...eligibleBoundPaths([
+        ...relSources,
+        ...outputPaths,
+        ...(receipt === undefined ? [] : [toRel(String(receipt.path))]),
+      ]),
+      ...trackableBoundPaths(dir, extraReceiptFiles.map(file => toRel(file.path)), { allowPartsOutputs: true }),
+    ];
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
     for (const extra of extraReceiptFiles) {

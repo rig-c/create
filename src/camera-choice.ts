@@ -4,7 +4,7 @@ import { ChoiceError } from './choices.ts';
 import { sceneBinding, sceneBytes, SceneError } from './scene.ts';
 import { resolveAnswerValue } from './scene-authority.ts';
 import { directionHash, directionJson, objects } from './direction.ts';
-import { isRetainedBoundPath } from './structure.ts';
+import { boundPathExclusion } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const CAMERA_SCENE_BINDING_SINCE = '2026-11-28T00:00:00Z';
@@ -29,20 +29,26 @@ function unwrapCompose(value: Json | undefined): JsonObject | undefined {
 
 export function validateCameraSceneBinding(dir: string, path: string, binding: Json | undefined): CameraSceneBinding {
   const file = String(isObject(binding) ? binding.path : '(missing)');
-  const invalid = (): never => {
+  const invalid = (exclusion?: string): never => {
+    const detail = exclusion ? ` (excluded by ${exclusion})` : '';
     throw new ChoiceError('INTERVIEW_CAMERA_SCENE_INVALID',
-      `${path}.camera_scene: ${file} must bind a retained keyed Parts scene by path and sha256. Fix the option file and regenerate its preview from that scene`);
+      `${path}.camera_scene: ${file}${detail} must bind a retained keyed Parts scene by path and sha256. Fix the option file and regenerate its preview from that scene`);
   };
   if (!sceneBinding(binding)) return invalid();
+  const preExclusion = boundPathExclusion(dir, file);
+  if (preExclusion) return invalid(preExclusion);
+  let bytes: Buffer;
+  let scene: JsonObject;
   try {
-    const bytes = sceneBytes(dir, file, 'INTERVIEW_CAMERA_SCENE_INVALID');
-    if (!isRetainedBoundPath(dir, file)) invalid();
-    const scene = directionJson(bytes, file);
-    if (scene.spec !== 'spine-parts-scene/1' || !hasKeyedCamera(scene) || directionHash(bytes) !== binding.sha256) invalid();
-    return { path: file, sha256: String(binding.sha256) };
+    bytes = sceneBytes(dir, file, 'INTERVIEW_CAMERA_SCENE_INVALID');
+    scene = directionJson(bytes, file);
   } catch {
     return invalid();
   }
+  const exclusion = boundPathExclusion(dir, file);
+  if (exclusion) return invalid(exclusion);
+  if (scene.spec !== 'spine-parts-scene/1' || !hasKeyedCamera(scene) || directionHash(bytes) !== binding.sha256) invalid();
+  return { path: file, sha256: String(binding.sha256) };
 }
 
 export function validateCameraOptions(dir: string, set: JsonObject): CameraSceneBinding[] {

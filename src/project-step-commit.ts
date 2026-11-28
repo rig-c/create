@@ -690,6 +690,10 @@ function baselineRecordBindings(
         const node = project.current[kind];
         if (isObject(node) && !currentShapeFindings(kind, node, project).length) {
           for (const file of asArray(node.files)) add(file);
+          if (node.adopted === undefined) {
+            for (const input of asArray(node.built_from)) add(input);
+            if (kind === 'parts' && isObject(node.ledger)) add(node.ledger.report);
+          }
         }
       }
     }

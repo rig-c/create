@@ -439,9 +439,9 @@ Commit scopes:
 | Writer | Commits |
 | --- | --- |
 | `init`, `init --collection`, `init --member` | the initial project or collection files (or the new member's files and `collection.json`) |
-| `record parts`, `record rig`, `record motion`, `record direction` | `project.json`, eligible verified output paths and removals from the prior recorded output, `.gitignore` when first rewritten |
+| `record parts`, `record rig`, `record motion`, `record direction` | `project.json`, eligible verified output paths and removals from the prior recorded output, eligible trackable inputs and `--ledger-report` bound by that step, `.gitignore` when first rewritten |
 | `record --adopt`, `direction --adopt` | `project.json` |
-| `scene write`, `direction write` | each writer's generated spec (`specs/direction/scene.json` or `specs/direction/direction.json`), plus `--compose-scene` on `scene write` when trackable and changed |
+| `scene write`, `direction write` | each writer's generated spec (`specs/direction/scene.json` or `specs/direction/direction.json`), plus `--compose-scene` on `scene write` or `--file` on `direction write` when trackable and changed |
 | `job open`, `job withdraw-act`, `job close` (with disposition) | `project.json` when the live job binding or act disposition changes |
 | `job open --current` | its generated manifest when HEAD already contains the exact record and trackable inputs |
 | `packages upgrade` | `project.json`, `package.json` and `bun.lock` |

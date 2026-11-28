@@ -112,10 +112,12 @@ function writerFlagValue(writer: string, flag: string): string | undefined {
   }
 }
 
-function sceneAllowedPath(writer: string): string | undefined {
-  const composeScene = writerFlagValue(writer, '--compose-scene');
-  return composeScene && isEligibleBoundPath(composeScene) && composeScene !== CURRENT_SCENE_PATH && !composeScene.startsWith('outputs/')
-    ? composeScene
+function specAllowedPath(specKind: string, writer: string): string | undefined {
+  const flag = specKind === 'scene' ? '--compose-scene' : '--file';
+  const primary = specKind === 'scene' ? CURRENT_SCENE_PATH : CURRENT_DIRECTION_PATH;
+  const candidate = writerFlagValue(writer, flag);
+  return candidate && isEligibleBoundPath(candidate) && candidate !== primary && !candidate.startsWith('outputs/')
+    ? candidate
     : undefined;
 }
 
@@ -123,12 +125,12 @@ function commandScope(command: string, subject: string, writer: string): ((path:
   if (command === 'publish current') return LEGACY_PUBLISH.test(subject) ? path => path === CURRENT_LIVE_MANIFEST : undefined;
   const kind = CURRENT_KINDS.find(kind => command === `record ${kind}`);
   if (kind) return subject.startsWith(`${kind}: `)
-    ? path => path === 'project.json' || path === '.gitignore' || path.startsWith(`outputs/${kind}/`)
+    ? path => path === 'project.json' || path === '.gitignore' || path.startsWith(`outputs/${kind}/`) || isEligibleBoundPath(path)
     : undefined;
   const spec = Object.entries(SPEC_PATHS).find(([kind]) => command === `${kind} write`);
   if (spec) {
     if (!subject.startsWith(`${spec[0]}: `)) return undefined;
-    const extra = spec[0] === 'scene' ? sceneAllowedPath(writer) : undefined;
+    const extra = specAllowedPath(spec[0], writer);
     return path => path === spec[1] || path === extra;
   }
   if (!subject.startsWith(`${command}: `)) return;
@@ -155,7 +157,7 @@ function stepScope(message: string): StepScope | undefined {
   const specEntry = Object.entries(SPEC_PATHS).find(([command]) =>
     subject.startsWith(`${command}: `) && writer.startsWith(`writer: rig-create ${command} write `));
   const spec = specEntry?.[1];
-  const legacySceneExtra = specEntry?.[0] === 'scene' ? sceneAllowedPath(writer) : undefined;
+  const legacySpecExtra = specEntry ? specAllowedPath(specEntry[0], writer) : undefined;
   const allows = command ? commandScope(command, subject, writer) : undefined;
   if (command) {
     if (!allows) return;
@@ -170,7 +172,7 @@ function stepScope(message: string): StepScope | undefined {
     const path = changedPath(line);
     if (!path || posix.normalize(path) !== path || path.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) || paths.has(path)) return;
     if (allows && !allows(path)) return;
-    if (!command && (kind ? path !== 'project.json' && path !== '.gitignore' && !path.startsWith(`outputs/${kind}/`) : path !== spec && path !== legacySceneExtra)) return;
+    if (!command && (kind ? path !== 'project.json' && path !== '.gitignore' && !path.startsWith(`outputs/${kind}/`) : path !== spec && path !== legacySpecExtra)) return;
     if (baselineAssets && !SHARED_PATHS.has(path)) {
       const digest = / ([0-9a-f]{12})$/.exec(line)?.[1];
       if (!digest) return;

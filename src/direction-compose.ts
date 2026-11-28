@@ -128,7 +128,10 @@ export function composeRunMatchesAcceptedRig(dir: string, run: ComposeRun, chara
 }
 
 export function validateComposeRunInputs(run: ComposeRun, scene: JsonObject, sceneSha256: string, registered: JsonObject[], path: string): void {
-  if (run.scene.sha256 !== sceneSha256) directionFail('DIRECTION_COMPOSE_RUN_SCENE', `${path}.scene`, 'compose again from the exact retained scene bytes');
+  if (run.scene.sha256 !== sceneSha256) {
+    directionFail('DIRECTION_COMPOSE_RUN_SCENE', `${path}.scene`,
+      `${run.scene.path} sha256 ${sceneSha256} differs from ${run.scene.sha256} recorded by compose; compose again from the exact retained scene bytes`);
+  }
   const expected = objects(scene.plates).map(p => ({ name: p.name, path: p.image, sha256: registered.find(row => row.path === p.image)?.sha256 }));
   const sorted = <T extends { name: unknown }>(rows: T[]): T[] => [...rows].sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0);
   if (!equal(sorted(run.plates), sorted(expected)) || run.plate !== null && !registered.some(row => row.path === run.plate!.path && row.sha256 === run.plate!.sha256)) {

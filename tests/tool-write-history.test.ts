@@ -329,7 +329,7 @@ test('#1165 plan proposal records its literal retained file and leaves unrelated
   expect(unrelatedSnapshot(repo)).toEqual(unrelated);
 });
 
-test('#1165 P1-1 option commit failure keeps the registration and baseline includes the bound set', () => {
+test('#1165 P1-1 option commit failure rolls back project.json, keeps the option file untracked, and interrupted save recovers through baseline', () => {
   const repo = postInterview();
   seed(repo);
   const initial = head(repo);
@@ -342,17 +342,21 @@ test('#1165 P1-1 option commit failure keeps the registration and baseline inclu
   const args = ['interview-options', QUESTION, repo.dir, '--file', OPTION];
 
   const failed = cli(commitFault(repo, 'interview-options'), ...args);
-  expect(JSON.parse(success(failed))).toEqual(bound);
-  expect(failed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(failed.code).toBe(1);
+  expect(failed.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(failed.stderr).not.toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  expect(bytes(repo, PROJECT)).toEqual(original);
+  expect(git(repo, 'ls-files', '--stage', '--', OPTION)).toBe('');
+  expect(git(repo, 'status', '--porcelain', '--', OPTION, decoy)).toBe(`?? ${decoy}\n?? ${OPTION}\n`);
+  expect(head(repo)).toBe(initial);
+  expect(baselineMove(repo)).toBeUndefined();
+
+  interruptedCommit(repo, 'interview-options', cliArgv(args));
   const saved = bytes(repo, PROJECT);
   expect(saved).not.toEqual(original);
   expect(composition(repo).pending_options).toEqual(bound);
   expect(head(repo)).toBe(initial);
   expect(baselineMove(repo)).toBeDefined();
-
-  expect(JSON.parse(success(cli(repo, ...args)))).toEqual(bound);
-  expect(head(repo)).toBe(initial);
-  expect(bytes(repo, PROJECT)).toEqual(saved);
 
   success(cli(repo, 'history', 'baseline', repo.dir, '--by', OPERATOR));
   const baseline = step(repo, initial, /baseline/i, [OPTION, PROJECT], unrelated);
@@ -363,7 +367,7 @@ test('#1165 P1-1 option commit failure keeps the registration and baseline inclu
   expect(baselineMove(repo)).toBeUndefined();
 });
 
-test('#1165 P1-1 plan commit failure keeps the proposal and baseline includes the bound Markdown', () => {
+test('#1165 P1-1 plan commit failure rolls back project.json, keeps the Markdown untracked, and interrupted save recovers through baseline', () => {
   const repo = planFixture();
   seed(repo);
   const initial = head(repo);
@@ -376,17 +380,20 @@ test('#1165 P1-1 plan commit failure keeps the proposal and baseline includes th
   const args = ['plan', 'propose', 'parts', repo.dir, '--file', PLAN, '--by', OPERATOR, '--json'];
 
   const failed = cli(commitFault(repo, 'plan propose'), ...args);
-  expect(JSON.parse(success(failed))).toMatchObject(bound);
-  expect(failed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(failed.code).toBe(1);
+  expect(failed.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(failed.stderr).not.toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  expect(bytes(repo, PROJECT)).toEqual(original);
+  expect(git(repo, 'ls-files', '--stage', '--', PLAN)).toBe('');
+  expect(head(repo)).toBe(initial);
+  expect(baselineMove(repo)).toBeUndefined();
+
+  interruptedCommit(repo, 'plan propose', cliArgv(args));
   const saved = bytes(repo, PROJECT);
   expect(saved).not.toEqual(original);
   expect(arr(obj(json(repo, PROJECT).interview).step_plans)).toEqual([expect.objectContaining(bound)]);
   expect(head(repo)).toBe(initial);
   expect(baselineMove(repo)).toBeDefined();
-
-  expect(JSON.parse(success(cli(repo, ...args)))).toMatchObject(bound);
-  expect(head(repo)).toBe(initial);
-  expect(bytes(repo, PROJECT)).toEqual(saved);
 
   success(cli(repo, 'history', 'baseline', repo.dir, '--by', OPERATOR));
   const baseline = step(repo, initial, /baseline/i, [PLAN, PROJECT], unrelated);
@@ -772,9 +779,16 @@ test('#1168 baseline recovers bound assets across inputs, amendments, derived, i
   put(repo, decoy, '{"decoy":true}\n');
 
   const expectFailedThenBaseline = (faultWriter: string, args: string[], expectedPaths: string[]) => {
+    const beforeBytes = bytes(repo, PROJECT);
     const failed = cli(commitFault(repo, faultWriter), ...args);
-    expect(failed.code).toBe(0);
-    expect(failed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+    expect(failed.code).toBe(1);
+    expect(failed.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+    expect(failed.stderr).not.toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+    expect(bytes(repo, PROJECT)).toEqual(beforeBytes);
+    expect(head(repo)).toBe(parent);
+
+    interruptedCommit(repo, faultWriter, cliArgv(args));
+    expect(bytes(repo, PROJECT)).not.toEqual(beforeBytes);
     expect(head(repo)).toBe(parent);
 
     success(cli(repo, 'history', 'baseline', repo.dir, '--by', OPERATOR));
@@ -853,10 +867,14 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   const cpInitial = head(cpRepo);
 
   put(cpRepo, 'scratch/packets.json', `${JSON.stringify([cw.packet], null, 2)}\n`);
-  const cpFailed = cli(commitFault(cpRepo, 'checkpoint-evidence'), 'checkpoint-evidence', cpRepo.dir, '--file', 'scratch/packets.json');
-  expect(cpFailed.code).toBe(0);
-  expect(cpFailed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  const cpBefore = bytes(cpRepo, PROJECT);
+  const cpArgs = ['checkpoint-evidence', cpRepo.dir, '--file', 'scratch/packets.json'];
+  const cpFailed = cli(commitFault(cpRepo, 'checkpoint-evidence'), ...cpArgs);
+  expect(cpFailed.code).toBe(1);
+  expect(cpFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  expect(bytes(cpRepo, PROJECT)).toEqual(cpBefore);
   expect(head(cpRepo)).toBe(cpInitial);
+  interruptedCommit(cpRepo, 'checkpoint-evidence', cliArgv(cpArgs));
 
   success(cli(cpRepo, 'history', 'baseline', cpRepo.dir, '--by', OPERATOR));
   const cpRecovered = step(cpRepo, cpInitial, /^history baseline: attribution unverified$/, [PROJECT, ...cpAssets], cpUnrelated);
@@ -903,24 +921,31 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   const curUnrelated = plantUnrelatedChanges(curRepo);
   let curParent = head(curRepo);
 
-  const advFailed = cli(commitFault(curRepo, 'advance'), 'advance', 'parts-review', curRepo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig');
-  expect(advFailed.code).toBe(0);
-  expect(advFailed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  const advBefore = bytes(curRepo, PROJECT);
+  const advArgs = ['advance', 'parts-review', curRepo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig'];
+  const advFailed = cli(commitFault(curRepo, 'advance'), ...advArgs);
+  expect(advFailed.code).toBe(1);
+  expect(advFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  expect(bytes(curRepo, PROJECT)).toEqual(advBefore);
   expect(head(curRepo)).toBe(curParent);
+  interruptedCommit(curRepo, 'advance', cliArgv(advArgs));
 
   success(cli(curRepo, 'history', 'baseline', curRepo.dir, '--by', OPERATOR));
   curParent = step(curRepo, curParent, /^history baseline: attribution unverified$/, [PROJECT, 'evidence/parts-check.json'], curUnrelated);
   expect(historyEntries(curRepo)[0]).toMatchObject({ sha: curParent, command: 'history baseline', files: ['evidence/parts-check.json', PROJECT] });
 
   put(curRepo, 'scratch/sign-parts.txt', 'Parts approved.\n');
-  const signFailed = cli(
-    commitFault(curRepo, 'signoff'),
+  const signBefore = bytes(curRepo, PROJECT);
+  const signArgs = [
     'signoff', 'parts-review', curRepo.dir, '--by', 'owner',
     '--owner-chat', 'scratch/sign-parts.txt', '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', OPERATOR,
-  );
-  expect(signFailed.code).toBe(0);
-  expect(signFailed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  ];
+  const signFailed = cli(commitFault(curRepo, 'signoff'), ...signArgs);
+  expect(signFailed.code).toBe(1);
+  expect(signFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  expect(bytes(curRepo, PROJECT)).toEqual(signBefore);
   expect(head(curRepo)).toBe(curParent);
+  interruptedCommit(curRepo, 'signoff', cliArgv(signArgs));
 
   success(cli(curRepo, 'history', 'baseline', curRepo.dir, '--by', OPERATOR));
   curParent = step(curRepo, curParent, /^history baseline: attribution unverified$/, [PROJECT, structureRel], curUnrelated);
@@ -980,13 +1005,14 @@ test('#1168 baseline recovers bound assets across comment_closures, corrections,
   // 9) comment_closures.after[]
   put(repo, modelPath, '{"bones":["root"]}\n');
   const afterSha = sha256(bytes(repo, modelPath));
-  const closeFailed = cli(
-    commitFault(repo, 'comment close'),
-    'comment', '--close', '0', dir, '--act-sha256', jobHash(actBytes), '--after', `${modelPath}=${afterSha}`, '--reason', 'Fixed', '--by', 'agent',
-  );
-  expect(closeFailed.code).toBe(0);
-  expect(closeFailed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  const closeBefore = bytes(repo, PROJECT);
+  const closeArgs = ['comment', '--close', '0', dir, '--act-sha256', jobHash(actBytes), '--after', `${modelPath}=${afterSha}`, '--reason', 'Fixed', '--by', 'agent'];
+  const closeFailed = cli(commitFault(repo, 'comment close'), ...closeArgs);
+  expect(closeFailed.code).toBe(1);
+  expect(closeFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  expect(bytes(repo, PROJECT)).toEqual(closeBefore);
   expect(head(repo)).toBe(parent);
+  interruptedCommit(repo, 'comment close', cliArgv(closeArgs));
 
   success(cli(repo, 'history', 'baseline', dir, '--by', OPERATOR));
   parent = step(repo, parent, /^history baseline: attribution unverified$/, [PROJECT, modelPath], unrelated);
@@ -1004,16 +1030,19 @@ test('#1168 baseline recovers bound assets across comment_closures, corrections,
   const sortedInv = [manifestBinding, imageBinding].sort((a, b) => (a.path < b.path ? -1 : 1));
   put(repo, 'derived/parts-id.json', `${JSON.stringify({ kind: 'parts', manifest: manifestBinding, files: sortedInv })}\n`);
   put(repo, 'scratch/corr-words.txt', 'Trim the body silhouette edge.\n');
-  const corrFailed = cli(
-    commitFault(repo, 'correction'),
+  const corrBefore = bytes(repo, PROJECT);
+  const corrArgs = [
     'correction', 'record', dir, '--id', 'c-parts-1', '--path', 'described', '--stage', 'parts-review',
     '--parts-file', 'derived/parts-id.json', '--by', 'owner', '--verbatim-file', 'scratch/corr-words.txt',
-  );
+  ];
+  const corrFailed = cli(commitFault(repo, 'correction'), ...corrArgs);
   expect({ code: corrFailed.code, stderr: corrFailed.stderr }).toMatchObject({
-    code: 0,
-    stderr: expect.stringMatching(/WARN PROJECT_COMMIT_FAILED:/),
+    code: 1,
+    stderr: expect.stringMatching(/PROJECT_COMMIT_FAILED:/),
   });
+  expect(bytes(repo, PROJECT)).toEqual(corrBefore);
   expect(head(repo)).toBe(parent);
+  interruptedCommit(repo, 'correction', cliArgv(corrArgs));
 
   success(cli(repo, 'history', 'baseline', dir, '--by', OPERATOR));
   parent = step(repo, parent, /^history baseline: attribution unverified$/, [PROJECT, partsImageRel, partsManifestRel], unrelated);
@@ -1079,10 +1108,16 @@ test('#1168 baseline recovers bound assets across comment_closures, corrections,
   const colInitial = head(colRepo);
 
   const cbOut = 'evidence/recovered-binding.json';
-  const cbFailed = cli(commitFault(memberRepo, 'collection-binding'), 'collection-binding', memberDir, '--out', cbOut);
-  expect(cbFailed.code).toBe(0);
-  expect(cbFailed.stderr).toMatch(/WARN PROJECT_COMMIT_FAILED:/);
+  const cbBefore = bytes(memberRepo, PROJECT);
+  const cbArgs = ['collection-binding', memberDir, '--out', cbOut];
+  const cbFailed = cli(commitFault(memberRepo, 'collection-binding'), ...cbArgs);
+  expect(cbFailed.code).toBe(1);
+  expect(cbFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  expect(bytes(memberRepo, PROJECT)).toEqual(cbBefore);
+  expect(existsSync(join(memberDir, cbOut))).toBe(true);
+  expect(git(colRepo, 'ls-files', '--stage', '--', `members/alpha/${cbOut}`)).toBe('');
   expect(head(colRepo)).toBe(colInitial);
+  interruptedCommit(memberRepo, 'collection-binding', cliArgv(cbArgs));
 
   success(cli(memberRepo, 'history', 'baseline', memberDir, '--by', OPERATOR));
   const colRecovered = head(colRepo);

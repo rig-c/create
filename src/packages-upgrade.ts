@@ -128,10 +128,7 @@ export function packagesCommand(args: string[], now: number, options?: { running
   try {
     releasePackages = tryJobDirectoryLock(join(dir, '.rig-create-packages.lock'));
     if (!releasePackages) refuse('PACKAGE_UPGRADE_CONFLICT', 'project.json: cannot acquire the package writer lock; finish or recover the active package write before packages upgrade');
-    const result = upgradePackages(dir, by, rehearsal, now, options?.runningCreateVersion ?? runningCreateVersion());
-    const warning = commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
-    return result;
+    return upgradePackages(dir, by, rehearsal, now, options?.runningCreateVersion ?? runningCreateVersion());
   } finally {
     try { releasePackages?.(); } finally { release(); }
   }
@@ -278,6 +275,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
       counts.set(key(finding), count - 1);
     }
     writeRecord(join(dir, 'project.json'), recordBytes, candidate, 'packages', 'PACKAGE_UPGRADE_CONFLICT');
+    commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS, originals);
     saved = true;
     const moved = [...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []), ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`)];
     return `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]${rehearsal ? ' (rehearsal)' : ''}`;

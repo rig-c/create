@@ -227,9 +227,8 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       }
     }
     writeRecord(file, original, next, 'plan', 'PLAN_WRITE_CONFLICT');
-    const warning = commitToolWrite(dir, `plan ${action}`, ['project.json', ...assets]);
-    return { stdout: json ? JSON.stringify(written, null, 2) : `plan: ${action} ${step} by ${opts['--by']} at ${at}`, exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }) };
+    commitToolWrite(dir, `plan ${action}`, ['project.json', ...assets], original);
+    return { stdout: json ? JSON.stringify(written, null, 2) : `plan: ${action} ${step} by ${opts['--by']} at ${at}`, exit: 0 };
   } finally {
     try { releasePlan?.(); } finally { releaseJob(); }
   }

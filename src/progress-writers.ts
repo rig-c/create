@@ -66,7 +66,7 @@ function save(
   before?: JsonObject,
   original?: Buffer,
   assets: readonly string[] = [],
-): string | undefined {
+): void {
   project.stage_values = [...(hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES)];
   const allowed = before === undefined ? new Map<string, number>() : carriedRefusals(dir, before, { now, forwardWrite });
   if (forwardWrite && typeof project.stage === 'string' && isOpenInterviewArrivalStage(project.stage)) {
@@ -78,8 +78,9 @@ function save(
   }
   const first = newFindings(allowed, checkProject(dir, project, { now, forwardWrite }).refusals)[0];
   if (first !== undefined) refuse(first.code, first.message);
-  if (forwardWrite) return commitAdvance(dir, file, project, undefined, assets);
+  if (forwardWrite) { commitAdvance(dir, file, project, undefined, assets, original); return; }
   assertCleanProjectStep(dir, ['project.json']);
+  const preWrite = original ?? readFileSync(file);
   const tmp = join(dirname(file), `.step-status-${process.pid}-${randomUUID()}.tmp`);
   try {
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
@@ -87,7 +88,7 @@ function save(
   } finally {
     rmSync(tmp, { force: true });
   }
-  return commitToolWrite(dir, 'step-status', ['project.json']);
+  commitToolWrite(dir, 'step-status', ['project.json'], preWrite);
 }
 
 export function advanceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
@@ -99,7 +100,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
   // The first milestone waits for the job gate: a refused write leaves the project untouched.
   const progress = beginJobProgress(dir, 'other', 'Preparing to advance the project stage');
   try {
-    const { file, project } = readProject(dir);
+    const { file, project, bytes: original } = readProject(dir);
     const history: Finding[] = [];
     const reopens = collectReopens(project, history);
     const latest = furthestStageSignoff(collectSignoffs(project, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)));
@@ -134,13 +135,12 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const assets = isObject(entry.parts_check) && typeof entry.parts_check.path === 'string'
       ? eligibleBoundPaths([entry.parts_check.path])
       : [];
-    const warning = save(dir, file, project, now, true, undefined, undefined, assets);
+    save(dir, file, project, now, true, undefined, original, assets);
     if (!isPublishAdvanceStage(positional[0]!)) progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${String(entry.from_stage)} -> ${String(entry.stage)}`, ...lines].join('\n'),
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     releaseJob();
@@ -154,8 +154,7 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
   readProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);
   try {
-    const { file, project } = readProject(dir);
-    const original = readFileSync(file);
+    const { file, project, bytes: original } = readProject(dir);
     const before = structuredClone(project);
     const matches = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter((s): s is JsonObject => isObject(s) && s.id === positional[0]);
     const step = matches[0];
@@ -196,11 +195,10 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;
-    const warning = save(dir, file, project, now, false, before, original);
+    save(dir, file, project, now, false, before, original);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `step-status: ${positional[0]} ${String(entry.status)}`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     release();

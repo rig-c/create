@@ -204,7 +204,7 @@ export function restartCommand(args: string[], now: number): { stdout: string; e
     if (rejected !== undefined) refuse(rejected.code, rejected.message);
     assertCleanProjectStep(dir, ['project.json']);
     writeRecord(file, original, candidate, 'restart', 'RESTART_SOURCE_CHANGED');
-    const warning = commitToolWrite(dir, 'restart', ['project.json']);
+    commitToolWrite(dir, 'restart', ['project.json'], original);
     const rows = asArray(candidate.fix_ledger).length;
     const droppedText = dropped.map(row => `  ${String(row.path)} (source: ${JSON.stringify(row.source)})`);
     const leftOutText = leftOut.length
@@ -215,7 +215,6 @@ export function restartCommand(args: string[], now: number): { stdout: string; e
         : [`restart: project record restarted at stage ${String(candidate.stage)}; kept ${asArray(candidate.inputs).length} input(s) and ${rows} ledger row(s)${leftOutText}; the earlier record (sha256 ${String(entry.previous_record_sha256)}) is in git history`,
           `Dropped ${dropped.length} answer addition(s)`, ...droppedText].join('\n'),
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally { release(); }
 }

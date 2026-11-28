@@ -493,16 +493,15 @@ function backfillMotionProvenance(dir: string, file: string, original: Buffer, p
   if (!provenance) return undefined;
   const node = { ...motion, provenance };
   const existing = Object.hasOwn(motion, 'provenance');
-  let stderr: string | undefined;
   if (!existing) {
     const candidate = validateCandidate(dir, project, 'motion', node, now);
     if (!verifiedLegacyMotionProvenance(dir, candidate)) {
       refuse('RECORD_SOURCE_CHANGED', 'current.motion.provenance: the numbered model or motion bytes changed while recording; restore them and retry --adopt');
     }
     writeRecord(file, original, candidate, 'record-motion-adopt', 'RECORD_SOURCE_CHANGED');
-    stderr = commitToolWrite(dir, 'record motion adopt', ['project.json']);
+    commitToolWrite(dir, 'record motion adopt', ['project.json'], original);
   }
-  return { stdout: json ? JSON.stringify(node, null, 2) : `record motion: v${String(provenance.version)} provenance ${existing ? 'already recorded' : 'recorded in place'}`, exit: 0, ...(stderr ? { stderr } : {}) };
+  return { stdout: json ? JSON.stringify(node, null, 2) : `record motion: v${String(provenance.version)} provenance ${existing ? 'already recorded' : 'recorded in place'}`, exit: 0 };
 }
 
 function recordAdoption(dir: string, file: string, original: Buffer, project: JsonObject, kind: RecordableKind, now: number, json: boolean): CommandResult {
@@ -545,10 +544,9 @@ function recordAdoption(dir: string, file: string, original: Buffer, project: Js
     process.stderr.write('Adopting this output will stop numbered verdict moves from being offered for this project. To sign off on an adopted output, rebuild it and use rig-create record <kind> --from <producer out>.\n');
   }
   writeRecord(file, original, candidate, `record-${kind}-adopt`, 'RECORD_SOURCE_CHANGED');
-  const commitWarning = commitToolWrite(dir, `record ${kind} adopt`, ['project.json']);
-  const bounceWarning = source.bouncedDirectionVerdict === undefined ? undefined
+  commitToolWrite(dir, `record ${kind} adopt`, ['project.json'], original);
+  const stderr = source.bouncedDirectionVerdict === undefined ? undefined
     : `WARN [${ADOPT_DIRECTION_BOUNCED}]: current.direction adopted bounced v${source.version} in place (versions[v${source.version}].verdicts[${source.bouncedDirectionVerdict}]); run rig-create next to read the open direction feedback before rebuilding`;
-  const stderr = [bounceWarning, commitWarning].filter(Boolean).join('\n');
   return { stdout: json ? JSON.stringify(node, null, 2) : `record ${kind}: adopted v${source.version} in place (${files.length} files)`, exit: 0, ...(stderr ? { stderr } : {}) };
 }
 
@@ -771,10 +769,18 @@ export function recordCommand(args: string[], now: number): CommandResult {
     if (lstatSync(ignoreFile, { throwIfNoEntry: false })?.isFile() && /^\/outputs\/\r?$/m.test(readFileSync(ignoreFile, 'latin1'))) {
       assertCleanProjectStep(dir, ['.gitignore']);
     }
+    const staleBefore = new Set(before.warnings.filter(f => f.code === 'OUTPUT_STALE').map(f => f.path));
+    const writer = ['record', kind, '--from', from,
+      ...(sourceFlag ? [sourceFlag, config ?? options[sourceFlag]!] : []),
+      ...(ledgerReport ? ['--ledger-report', ledgerReport] : []),
+      ...(options['--by'] ? ['--by', options['--by']] : []),
+      ...feedbackPairs.flatMap(pair => ['--answers-feedback', pair]),
+    ].map(value => /^[\w./@+-]+$/.test(value) ? value : JSON.stringify(value)).join(' ');
     const aside = `${root}.old-${process.pid}-${randomUUID()}`;
     let movedOld = false;
     let movedNew = false;
     let recorded = false;
+    let commitWarning: string | undefined;
     let migration: ReturnType<typeof migrateProjectGitignore> | undefined;
     try {
       if (from !== root) {
@@ -788,7 +794,19 @@ export function recordCommand(args: string[], now: number): CommandResult {
       // Check the installed bytes while the output trees and ignore file can still be restored.
       if (movedNew || migration.changed) after = checkCandidate();
       verifyLedger?.();
+      const stale = after.warnings.filter(f => f.code === 'OUTPUT_STALE' && !staleBefore.has(f.path))
+        .map(f => f.path.slice('current.'.length));
       writeRecord(file, original, candidate, `record-${kind}`, 'RECORD_SOURCE_CHANGED');
+      commitWarning = commitProjectStep(dir, kind, writer, 'project.json', root, stale, {
+        migratedGitignore: migration.changed,
+        ...(!migration.changed && migration.failed && migration.warning ? { gitignoreError: migration.warning } : {}),
+        exactPaths: [...files.map(f => f.path), ...removed],
+        filesSha256: String(node.files_sha256),
+        builtFrom: node.built_from as FileHash[],
+        ...(previousBuiltFrom ? { previousBuiltFrom } : {}),
+        inPlace: from === root,
+        originals: original,
+      });
       recorded = true;
     } finally {
       if (!recorded) {
@@ -800,24 +818,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       }
     }
     if (movedOld) rmSync(join(dir, aside), { recursive: true, force: true });
-    const staleBefore = new Set(before.warnings.filter(f => f.code === 'OUTPUT_STALE').map(f => f.path));
-    const stale = after.warnings.filter(f => f.code === 'OUTPUT_STALE' && !staleBefore.has(f.path))
-      .map(f => f.path.slice('current.'.length));
-    const writer = ['record', kind, '--from', from,
-      ...(sourceFlag ? [sourceFlag, config ?? options[sourceFlag]!] : []),
-      ...(ledgerReport ? ['--ledger-report', ledgerReport] : []),
-      ...(options['--by'] ? ['--by', options['--by']] : []),
-      ...feedbackPairs.flatMap(pair => ['--answers-feedback', pair]),
-    ].map(value => /^[\w./@+-]+$/.test(value) ? value : JSON.stringify(value)).join(' ');
-    const migrationWarning = migration.changed ? undefined : migration.warning;
-    const commitWarning = !migration.changed && migration.failed ? undefined : commitProjectStep(dir, kind, writer, 'project.json', root, stale, {
-      migratedGitignore: migration.changed,
-      exactPaths: [...files.map(f => f.path), ...removed],
-      filesSha256: String(node.files_sha256),
-      builtFrom: node.built_from as FileHash[],
-      ...(previousBuiltFrom ? { previousBuiltFrom } : {}),
-      inPlace: from === root,
-    });
+    const migrationWarning = migration.changed || migration.failed ? undefined : migration.warning;
     // Keep machine-readable stdout a single JSON value.
     const notice = migration.changed ? GITIGNORE_MIGRATION_LINE : undefined;
     const stderr = [json ? notice : undefined, replacementWarning, migrationWarning, commitWarning].filter(Boolean).join('\n');

@@ -29,7 +29,7 @@ import {
   type WriterBinding,
 } from './job-outbox.ts';
 import { currentJobIdentity } from './job-publication.ts';
-import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
+import { assertCleanProjectStep, commitKeptToolWrite } from './project-step-commit.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { appendWithdrawalReceipt, buildDiscardActReceipt, reviewActFindings } from './review-act.ts';
@@ -514,7 +514,12 @@ async function withBoundJobRecord(
         assertCleanProjectStep(root, ['project.json']);
         writeFileSync(temporary, typeof next === 'string' ? next : `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
         renameSync(temporary, file);
-        const warning = commitToolWrite(root, `job ${verb}`, ['project.json']);
+        const warning = commitKeptToolWrite(
+          root,
+          `job ${verb}`,
+          ['project.json'],
+          'the Review act disposition was recorded against the bound live job',
+        );
         if (warning !== undefined) process.stderr.write(`${warning}\n`);
       }
       afterWrite?.();
@@ -688,7 +693,7 @@ export async function closeCreateJob(
       if (next !== undefined) {
         writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
         renameSync(temporary, file);
-        const warning = commitToolWrite(root, 'job close', ['project.json']);
+        const warning = commitKeptToolWrite(root, 'job close', ['project.json'], 'the live Review job was already closed');
         if (warning !== undefined) process.stderr.write(`${warning}\n`);
       }
       if (retireRefused) retireRefusedPublications(root, failed);

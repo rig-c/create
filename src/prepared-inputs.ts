@@ -326,13 +326,13 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     ]);
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
+    const original = readFileSync(file);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
     renameSync(tmp, file);
-    const warning = commitToolWrite(dir, 'derived add', ['project.json', ...assets]);
+    commitToolWrite(dir, 'derived add', ['project.json', ...assets], original);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `derived: recorded '${sources.join("', '")}' → '${output}' (${operation ?? receipt?.spec ?? 'run'}); stage unchanged`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     rmSync(tmp, { force: true });

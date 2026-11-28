@@ -214,8 +214,8 @@ export function diffClassesCommand(args: string[], now: number = Date.now()): { 
     assertCleanProjectStep(root, ['project.json']);
     assertCleanProjectStep(root, assets, true);
     writeRecord(projectFile, original, project, 'diff-classes', 'DIFF_MAP_REPORT');
-    const warning = commitToolWrite(root, 'diff-classes', ['project.json', ...assets]);
-    return { stdout: JSON.stringify({ diff_map: diffMap }, null, 2), exit: 0, ...(warning === undefined ? {} : { stderr: warning }) };
+    commitToolWrite(root, 'diff-classes', ['project.json', ...assets], original);
+    return { stdout: JSON.stringify({ diff_map: diffMap }, null, 2), exit: 0 };
   } finally {
     release();
   }

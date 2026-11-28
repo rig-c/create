@@ -314,11 +314,10 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
         rmSync(tmp, { force: true });
       }
     }
-    const warning = commitToolWrite(dir, 'signoff', ['project.json', ...assets]);
+    commitToolWrite(dir, 'signoff', ['project.json', ...assets], original!);
     return {
       stdout: json ? JSON.stringify(signoff, null, 2) : `signoff: recorded ${stage} by ${by} at ${at}; stage unchanged`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     release();

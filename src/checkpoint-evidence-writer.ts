@@ -73,7 +73,6 @@ export function checkpointEvidenceCommand(args: string[], now: number): { stdout
     const fresh = newFindings(baselineOf(checkProject(root, project, { now, readOnly: true })), checkProject(root, next, { now, readOnly: true }).refusals)[0];
     if (fresh) refuse(fresh.code, fresh.message);
     const previous = isObject(project.plan) ? project.plan.checkpoint_evidence : undefined;
-    let warning: string | undefined;
     if (JSON.stringify(previous) !== JSON.stringify(packets)) {
       const assets = packets
         ? eligibleBoundPaths(packets.flatMap(packet => [...packet.tiles.map(tile => tile.path), packet.table.path]))
@@ -85,13 +84,12 @@ export function checkpointEvidenceCommand(args: string[], now: number): { stdout
       readCheckpointEvidence(root, next);
       if (!readFileSync(file).equals(original)) refuse('CHECKPOINT_EVIDENCE_WRITE_CONFLICT', 'project.json: changed during checkpoint attachment; reload and retry');
       renameSync(temporary, file);
-      warning = commitToolWrite(root, 'checkpoint-evidence', ['project.json', ...assets]);
+      commitToolWrite(root, 'checkpoint-evidence', ['project.json', ...assets], original);
     }
     return {
       stdout: json ? JSON.stringify(packets ?? null, null, 2)
         : packets ? `checkpoint-evidence: retained ${packets.length} packet(s)` : 'checkpoint-evidence: cleared',
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     rmSync(temporary, { force: true });

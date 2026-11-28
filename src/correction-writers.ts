@@ -92,7 +92,7 @@ function collectCorrectionBoundPaths(value: Json | undefined, out: string[] = []
   return out;
 }
 /** Like choice ingestion, tolerate unrelated pre-existing holes but never a new finding or this record's own invalidity. */
-function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, assets: readonly string[] = []): string | undefined {
+function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, assets: readonly string[] = []): void {
   const own = localValidation(dir,next,now)[0]; if (own) refuse(own.code,own.message);
   const fresh = newFindings(baselineOf(checkProject(dir,original,{now})),checkProject(dir,next,{now}).refusals)[0];
   if (fresh) refuse(fresh.code,fresh.message);
@@ -104,7 +104,7 @@ function save(dir: string, file: string, beforeBytes: string, original: JsonObje
   const tmp = join(dirname(file),`.correction-${process.pid}-${crypto.randomUUID()}.tmp`);
   try { writeFileSync(tmp,`${JSON.stringify(next,null,2)}\n`,{flag:'wx'});renameSync(tmp,file); }
   finally { rmSync(tmp,{force:true}); }
-  return commitToolWrite(dir, 'correction', ['project.json', ...bound]);
+  commitToolWrite(dir, 'correction', ['project.json', ...bound], Buffer.from(beforeBytes, 'utf8'));
 }
 function openStage(project: JsonObject, stage: string): void {
   const reopens=collectReopens(project,[]);
@@ -362,8 +362,8 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
       if(correctionsAdopted(next))return{stdout:'correction: already adopted; original adoption preserved',exit:0};
     }
     next.corrections_contract={schema:CORRECTIONS_SPEC,adopted_at:at};next.corrections=next.corrections??[];
-    const warning=save(dir,file,originalBytes,project,next,now);
-    return{stdout:json?JSON.stringify(next.corrections_contract):'correction: adopted; historical records preserved',exit:0,...(warning===undefined?{}:{stderr:warning})};
+    save(dir,file,originalBytes,project,next,now);
+    return{stdout:json?JSON.stringify(next.corrections_contract):'correction: adopted; historical records preserved',exit:0};
   }
   if(!correctionsAdopted(next))throw new CorrectionError('CORRECTION_CONTRACT_INVALID','adopt corrections explicitly first');
   const records=objects(next.corrections);
@@ -475,9 +475,9 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
     ...(opts['--parts-file'] ? [opts['--parts-file']] : []),
     ...collectCorrectionBoundPaths(action === 'record' ? { on: record.on, artifact: record.artifact } : { artifact: record.artifact, outcome: record.outcome }),
   ];
-  const warning = save(dir,file,originalBytes,project,next,now,bound);
+  save(dir,file,originalBytes,project,next,now,bound);
   const alphaReport = isObject(record.artifact) && record.artifact.kind === 'part-image' ? `; added-alpha texels: ${String(record.artifact.added_alpha_texels ?? 0)}` : '';
-  return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${alphaReport}${coverage ? `\n${coverage}` : ''}`,exit:0,...(warning===undefined?{}:{stderr:warning})};
+  return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${alphaReport}${coverage ? `\n${coverage}` : ''}`,exit:0};
   } finally { release(); }
 }
 

@@ -139,7 +139,7 @@ export function intakeReportCommand(args: string[], now: number): string {
   const release = acquireBoundJobWrite(dir, undefined, true);
   let tmp: string | undefined;
   try {
-    const {file,project} = readProject(dir);
+    const {file,project,bytes} = readProject(dir);
     const next = structuredClone(project);
     if (project.stage !== 'parts') invalid('offer intake only in the parts stage at report time');
     if (next.intake !== undefined && intakeWarnings(dir,next).some(w => w.code === 'INTAKE_REPORT_INVALID')) invalid('restore existing retained intake reports before appending');
@@ -157,8 +157,7 @@ export function intakeReportCommand(args: string[], now: number): string {
     assertCleanProjectStep(dir, assets, true);
     tmp = join(dirname(file),`.intake-${crypto.randomUUID()}.tmp`);
     writeFileSync(tmp,`${JSON.stringify(next,null,2)}\n`,{flag:'wx'}); renameSync(tmp,file);
-    const warning = commitToolWrite(dir, 'intake-report', ['project.json', ...assets]);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
+    commitToolWrite(dir, 'intake-report', ['project.json', ...assets], bytes);
     return intakeCommand([dir]);
   } catch (e) {
     if (e instanceof Refusal) throw e;

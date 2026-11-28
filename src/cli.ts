@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { CANDIDATE_HELP, candidateCommand } from './candidate-command.ts';
 import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE } from './owner-chat.ts';
 import { packagesCommand } from './packages-upgrade.ts';
 import { DIFF_CLASSES_HELP, diffClassesCommand } from './diff-classes.ts';
@@ -102,6 +103,7 @@ ${JOB_OPTIONS}`;
 const HELP = `rig-create — create and run a rig project
 
 Usage:
+${CANDIDATE_HELP}
 ${JOB_USAGE}
 ${INPUT_CLI}${INIT_PROJECT_USAGE}
 ${OWNER_LANGUAGE_USAGE}
@@ -234,7 +236,7 @@ ${SPLIT_CAPTIONS_HELP}
  * A command prints what it returns; a string exits 0, a CommandResult chooses its exit code (a report with refusals exits 1).
  * `now` is the instant the command runs at, which every written date and every "not in the future" check uses.
  */
-type Command = (args: string[], now: number) => string | CommandResult;
+type Command = (args: string[], now: number) => string | number | CommandResult;
 
 function initCommand(args: string[], now: number): string {
   if (args.includes('--collection') || args.includes('--member')) {
@@ -287,6 +289,7 @@ function initCommand(args: string[], now: number): string {
 
 /** Subcommands by name. */
 const COMMANDS: Record<string, { run: Command; help: string }> = {
+  candidate: { run: candidateCommand, help: CANDIDATE_HELP },
   packages: { run: packagesCommand, help: PACKAGES_USAGE },
   input: { run: inputCommand, help: INPUT_HELP },
   init: { run: initCommand, help: INIT_HELP },
@@ -484,6 +487,7 @@ export function main(argv: string[], now: number): number {
     takePublishedLines();
     takePendingNotices();
     const result = command.run(rest, now);
+    if (typeof result === 'number') return result;
     const jobLines = takePublishedLines();
     const text = typeof result === 'string' ? result : result.stdout;
     const output = !rest.includes('--json') && jobLines.length ? `${text}\n${jobLines.join('\n')}` : text;

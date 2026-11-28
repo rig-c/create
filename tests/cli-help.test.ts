@@ -5,6 +5,8 @@ import { cli, gitEnv, tempDir } from './helpers.ts';
 
 const helpCases = [
   ...CLI_COMMAND_NAMES.map(name => ({ command: [name], flag: '--help' })),
+  { command: ['candidate', 'open'], flag: '--help' },
+  { command: ['candidate', 'close'], flag: '--help' },
   { command: ['job'], flag: '--help' },
   ...JOB_SUBCOMMANDS.map(name => ({ command: ['job', name], flag: '--help' })),
   { command: ['init'], flag: '-h' },

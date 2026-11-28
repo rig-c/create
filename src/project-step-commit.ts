@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix, sep } from 'node:path';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
+import { answerCameraScenes, optionSetCameraScenes } from './camera-choice.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
 import { CURRENT_KINDS, currentShapeFindings, type CurrentKind } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
+import { derivedReceiptExtraBindings } from './plate-receipt.ts';
 import { refuse } from './refusal.ts';
 import { PLAN_STEPS, STEP_PLAN_SCHEMA } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -100,6 +102,7 @@ export interface RecordCommitOptions {
   inPlace?: boolean;
   originals?: SharedOriginals;
   rollback?: () => void;
+  boundHashes?: ReadonlyMap<string, string>;
 }
 
 function clampSubject(text: string, max = MAX_SUBJECT): string {
@@ -611,15 +614,11 @@ const BASELINE_RECORD_BINDING_SPECS: readonly BaselineRecordBindingSpec[] = [
   { kind: 'advances', select: project => asArray(project.advances).filter(isObject).map(row => row.parts_check) },
 ];
 
-function baselineRecordBindings(...records: (JsonObject | undefined)[]): Map<string, BaselineBinding[]> {
-  const bindings = new Map<string, BaselineBinding[]>();
-  const add = (value: Json | undefined, question?: string): void => {
+function baselineSecondaryPaths(...records: (JsonObject | undefined)[]): string[] {
+  const paths = new Set<string>();
+  const collect = (value: Json | undefined): void => {
     const binding = baselineBinding(value);
-    if (!binding || !baselineAssetPath(binding.path)) return;
-    if (question !== undefined && /^(?:derived|outputs)(?:\/|$)/i.test(binding.path)) return;
-    const entries = bindings.get(binding.path) ?? [];
-    entries.push({ ...binding, question });
-    bindings.set(binding.path, entries);
+    if (binding && baselineAssetPath(binding.path)) paths.add(binding.path);
   };
   for (const project of records) {
     if (!project) continue;
@@ -627,9 +626,53 @@ function baselineRecordBindings(...records: (JsonObject | undefined)[]): Map<str
     const intake = intakeItem(project);
     if (intake) items.push(intake);
     for (const item of items) {
-      add(item.record.pending_options, item.id);
+      collect(item.record.pending_options);
       for (const answer of [item.raw, ...asArray(item.record.history)].filter(isObject)) {
-        if (isObject(answer.choice) && answer.choice.spec === CHOICE_SPEC) add(answer.choice.set, item.id);
+        if (isObject(answer.choice) && answer.choice.spec === CHOICE_SPEC) collect(answer.choice.set);
+      }
+    }
+    for (const entry of asArray(project.derived).filter(isObject)) collect(entry.receipt);
+  }
+  return [...paths];
+}
+
+function baselineRecordBindings(
+  records: readonly (JsonObject | undefined)[],
+  readBlob?: (path: string) => Buffer | undefined,
+): Map<string, BaselineBinding[]> {
+  const bindings = new Map<string, BaselineBinding[]>();
+  const add = (value: Json | undefined, question?: string): StepBinding | undefined => {
+    const binding = baselineBinding(value);
+    if (!binding || !baselineAssetPath(binding.path)) return;
+    if (question !== undefined && /^(?:derived|outputs)(?:\/|$)/i.test(binding.path)) return;
+    const entries = bindings.get(binding.path) ?? [];
+    entries.push({ ...binding, question });
+    bindings.set(binding.path, entries);
+    return binding;
+  };
+  const verifiedJson = (binding: StepBinding | undefined): JsonObject | undefined => {
+    if (!binding || !readBlob) return;
+    const bytes = readBlob(binding.path);
+    if (!bytes || createHash('sha256').update(bytes).digest('hex') !== binding.sha256) return;
+    return jsonObject(bytes);
+  };
+  const addOptionSetChildren = (value: Json | undefined, question: string): void => {
+    const binding = add(value, question);
+    const set = verifiedJson(binding);
+    if (set?.schema !== OPTIONS_SPEC || set.question !== question) return;
+    for (const scene of optionSetCameraScenes(set)) add(scene);
+    if (isObject(set.context) && set.context.kind === 'current-parts') add(set.context.structure);
+  };
+  for (const project of records) {
+    if (!project) continue;
+    const items = collectItems(project, { collection: null });
+    const intake = intakeItem(project);
+    if (intake) items.push(intake);
+    for (const item of items) {
+      addOptionSetChildren(item.record.pending_options, item.id);
+      for (const answer of [item.raw, ...asArray(item.record.history)].filter(isObject)) {
+        if (isObject(answer.choice) && answer.choice.spec === CHOICE_SPEC) addOptionSetChildren(answer.choice.set, item.id);
+        if (item.id === 'post_composition') for (const scene of answerCameraScenes(answer)) add(scene);
       }
     }
     const interview = project.interview;
@@ -652,6 +695,11 @@ function baselineRecordBindings(...records: (JsonObject | undefined)[]): Map<str
     }
     for (const { select } of BASELINE_RECORD_BINDING_SPECS) {
       for (const candidate of select(project)) add(candidate);
+    }
+    for (const entry of asArray(project.derived).filter(isObject)) {
+      const receipt = baselineBinding(entry.receipt);
+      const parsed = verifiedJson(receipt && baselineAssetPath(receipt.path) ? receipt : undefined);
+      for (const extra of derivedReceiptExtraBindings(entry, parsed)) add(extra);
     }
   }
   return bindings;
@@ -702,8 +750,20 @@ export function baselineCommitMatches(dir: string, commit: string, parent: strin
   if (!assets.size) return true;
   if ([...assets.keys()].some(path => !baselineAssetPath(path))) return false;
   const tree = baselineTreeEntries(dir, commit, ['project.json', ...assets.keys()]);
-  const previous = parent ? baselineTreeEntries(dir, parent, ['project.json']).get('project.json') : undefined;
-  const bindings = baselineRecordBindings(baselineRecord(baselineBlob(dir, tree.get('project.json'))), baselineRecord(baselineBlob(dir, previous)));
+  const parentTree = parent ? baselineTreeEntries(dir, parent, ['project.json']) : new Map<string, { mode: string; oid: string }>();
+  const currentRecord = baselineRecord(baselineBlob(dir, tree.get('project.json')));
+  const previousRecord = baselineRecord(baselineBlob(dir, parentTree.get('project.json')));
+  const secondary = baselineSecondaryPaths(currentRecord, previousRecord).filter(path => !tree.has(path));
+  const extraCommitTree = secondary.length ? baselineTreeEntries(dir, commit, secondary) : new Map<string, { mode: string; oid: string }>();
+  const extraParentTree = parent && secondary.length ? baselineTreeEntries(dir, parent, secondary) : new Map<string, { mode: string; oid: string }>();
+  const blobCache = new Map<string, Buffer | undefined>();
+  const readBlob = (path: string): Buffer | undefined => {
+    if (blobCache.has(path)) return blobCache.get(path);
+    const bytes = baselineBlob(dir, tree.get(path) ?? extraCommitTree.get(path) ?? extraParentTree.get(path));
+    blobCache.set(path, bytes);
+    return bytes;
+  };
+  const bindings = baselineRecordBindings([currentRecord, previousRecord], readBlob);
   for (const [path, declared] of assets) {
     const candidates = bindings.get(path);
     const bytes = candidates && baselineBlob(dir, tree.get(path));
@@ -727,7 +787,16 @@ function baselineWorktreeFile(dir: string, path: string): string | undefined {
 function baselineBoundAssetHashes(dir: string, head: string | undefined): Map<string, string> {
   const working = baselineWorktreeFile(dir, 'project.json');
   const previous = head ? baselineTreeEntries(dir, head, ['project.json']).get('project.json') : undefined;
-  const bindings = baselineRecordBindings(baselineRecord(working ? readFileSync(working) : undefined), baselineRecord(baselineBlob(dir, previous)));
+  const currentRecord = baselineRecord(working ? readFileSync(working) : undefined);
+  const previousRecord = baselineRecord(baselineBlob(dir, previous));
+  const secondary = baselineSecondaryPaths(currentRecord, previousRecord);
+  const headSecondary = head && secondary.length ? baselineTreeEntries(dir, head, secondary) : new Map<string, { mode: string; oid: string }>();
+  const readBlob = (path: string): Buffer | undefined => {
+    const full = baselineWorktreeFile(dir, path);
+    if (full) return readFileSync(full);
+    return baselineBlob(dir, headSecondary.get(path));
+  };
+  const bindings = baselineRecordBindings([currentRecord, previousRecord], readBlob);
   const files = new Map([...bindings.keys()].flatMap(path => {
     const full = baselineWorktreeFile(dir, path);
     return full ? [[path, full] as const] : [];
@@ -921,7 +990,7 @@ export function commitProjectStep(
     }
     if (!changed.length) return;
     const command = trackedTree ? `record ${kind}` : `${kind} write`;
-    commitChanges(dir, command, cleanToken(writer), stepCommitSubject(kind, path, trackedTree, changed, options), changed, stale);
+    commitChanges(dir, command, cleanToken(writer), stepCommitSubject(kind, path, trackedTree, changed, options), changed, stale, undefined, options.boundHashes);
   } catch (error) {
     const restored = options.originals ? restoreSharedOriginals(dir, options.originals) : [];
     options.rollback?.();

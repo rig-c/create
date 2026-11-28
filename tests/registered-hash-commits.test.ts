@@ -1,0 +1,486 @@
+import { expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { delimiter, dirname, join } from 'node:path';
+import { checkProject, collectItems } from '../src/check.ts';
+import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
+import { GITIGNORE } from '../src/init.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { runningCreateVersion } from '../src/pins.ts';
+import { CURRENT_SCENE_PATH } from '../src/scene.ts';
+import type { JsonObject } from '../src/templates.ts';
+import { TEST_NOW } from './clock.ts';
+import { arr, fixture, obj } from './fixtures.ts';
+import { gitEnv, run, tempDir, type Run } from './helpers.ts';
+
+const load = createRequire(import.meta.url);
+const { newRaster } = load('@rig-c/parts/src/raster/types.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/types.ts');
+const { encodePngBytes } = load('@rig-c/parts/src/raster/png.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/png.ts');
+const { MATTE_GRAPH_ID, MATTE_MODEL, MATTE_NODE, matteGraph, matteGraphHash, matteParams, publishMatte } =
+  load('@rig-c/parts/src/matte.ts') as typeof import('../node_modules/@rig-c/parts/src/matte.ts');
+
+const PROJECT = 'project.json';
+const UNRELATED = 'unrelated.txt';
+const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
+const OPERATOR = 'synthetic-operator';
+
+type Repo = { dir: string; env: Record<string, string> };
+type HistoryEntry = { sha: string; subject: string; command?: string; attribution?: string; operator?: string; files?: string[] };
+
+function success(result: Run): string {
+  expect({ code: result.code, stderr: result.code === 0 ? '' : result.stderr }).toEqual({ code: 0, stderr: '' });
+  return result.stdout;
+}
+
+function git(repo: Repo, ...args: string[]): string {
+  return success(run(['git', '--literal-pathspecs', ...args], repo.dir, repo.env));
+}
+
+function cliArgv(atMs: number, ...args: string[]): string[] {
+  return [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, new Date(atMs).toISOString(), ...args];
+}
+
+function cli(repo: Repo, atMs: number, ...args: string[]): Run {
+  return run(cliArgv(atMs, ...args), repo.dir, repo.env);
+}
+
+function bytes({ dir }: Repo, path: string): Buffer {
+  return readFileSync(join(dir, path));
+}
+
+function json(repo: Repo, path: string): JsonObject {
+  return JSON.parse(bytes(repo, path).toString('utf8')) as JsonObject;
+}
+
+function put({ dir }: Repo, path: string, content: string | Buffer): void {
+  mkdirSync(dirname(join(dir, path)), { recursive: true });
+  writeFileSync(join(dir, path), content);
+}
+
+function putJson(repo: Repo, path: string, value: JsonObject): void {
+  put(repo, path, `${JSON.stringify(value, null, 2)}\n`);
+}
+
+function head(repo: Repo): string {
+  return git(repo, 'rev-parse', 'HEAD').trim();
+}
+
+function committedPaths(repo: Repo, rev = 'HEAD'): string[] {
+  return git(repo, 'show', '--format=', '--name-only', '--no-renames', '-z', rev).split('\0').filter(Boolean).sort();
+}
+
+function historyEntries(repo: Repo, atMs = TEST_NOW): HistoryEntry[] {
+  return JSON.parse(success(cli(repo, atMs, 'history', repo.dir, '--json'))) as HistoryEntry[];
+}
+
+function commitFault(repo: Repo, writer: string, killMarker?: string): Repo {
+  const bin = tempDir();
+  const actualGit = Bun.which('git');
+  if (!actualGit) throw new Error('fixture needs Git');
+  writeFileSync(join(bin, 'git'), `#!/bin/sh
+commit=false
+only=false
+writer=false
+for arg do
+  case "$arg" in
+    commit) commit=true ;;
+    --only) only=true ;;
+    *"writer: rig-create $RIG_TEST_WRITER"*) writer=true ;;
+  esac
+done
+if "$commit" && "$only" && "$writer"; then
+  if [ -n "$RIG_TEST_KILL_MARKER" ]; then
+    test "$PPID" = "$RIG_TEST_WRITER_PID" || exit 71
+    printf '%s\\n' "$PPID" > "$RIG_TEST_KILL_MARKER" || exit 72
+    kill -KILL "$PPID" || exit 73
+    exit 74
+  fi
+  printf '%s\\n' 'fatal: synthetic scoped commit failure' >&2
+  exit 128
+fi
+exec "$RIG_TEST_REAL_GIT" "$@"
+`, { mode: 0o755 });
+  return {
+    dir: repo.dir,
+    env: {
+      ...repo.env,
+      PATH: `${bin}${delimiter}${repo.env.PATH}`,
+      RIG_TEST_REAL_GIT: actualGit,
+      RIG_TEST_WRITER: writer,
+      RIG_TEST_KILL_MARKER: killMarker ?? '',
+    },
+  };
+}
+
+function interruptedCommit(repo: Repo, writer: string, atMs: number, ...args: string[]): void {
+  const marker = join(tempDir(), 'killed-writer');
+  const faulty = commitFault(repo, writer, marker);
+  const interrupted = Bun.spawnSync(['/bin/sh', '-c', 'export RIG_TEST_WRITER_PID=$$; exec "$@"', 'writer', ...cliArgv(atMs, ...args)], {
+    cwd: repo.dir, env: faulty.env, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
+  });
+  expect(interrupted.exitedDueToTimeout).not.toBe(true);
+  expect(['SIGKILL', 9]).toContain(interrupted.signalCode ?? '<none>');
+  expect(readFileSync(marker, 'utf8')).toBe(`${interrupted.pid}\n`);
+}
+
+function keyedSceneDoc(zoom = 1.25): JsonObject {
+  return {
+    spec: 'spine-parts-scene/1',
+    canvas: { width: 128, height: 128 },
+    plates: [{ name: 'backdrop', image: '../../inputs/background.png', at: [0, 0], opaque_backdrop: true, provenance: 'generated' }],
+    characters: [{ id: 'actor', build: '../../derived/compose-character', offset: [0, 0] }],
+    order: ['backdrop', 'actor'],
+    animations: { idle: { duration: 4, tracks: [] } },
+    camera: { tracks: { zoom: [{ t: 0, v: zoom }, { t: 4, v: zoom }] } },
+  };
+}
+
+function composeFragment(cameraScene?: JsonObject, offsetX = 0): JsonObject {
+  return {
+    compose: {
+      canvas: { width: 128, height: 128 },
+      plates: [{ name: 'backdrop', image: 'inputs/background.png', at: [0, 0], opaque_backdrop: true }],
+      order: ['backdrop', 'actor'],
+      character: { offset: [offsetX, 0] },
+      idle_tracks: [],
+      ...(cameraScene ? { camera_scene: cameraScene } : {}),
+    },
+  };
+}
+
+function seedPostInterviewRepo(): Repo {
+  const dir = fixture(() => {}, 'example-current/project.json');
+  const repo: Repo = { dir, env: gitEnv({ name: 'Hash Census', email: 'census@example.test' }) };
+  const project = json(repo, PROJECT);
+  project.stage = 'post-interview';
+  project.advances = arr(project.advances).slice(0, 7);
+  project.signoffs = arr(project.signoffs).slice(0, 5);
+  for (const item of arr(obj(obj(project.interview).post).items).map(obj)) {
+    if (item.id === 'post_composition') item.guide = null;
+  }
+  delete obj(project.current).direction;
+  obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
+  put(repo, '.gitignore', GITIGNORE);
+  putJson(repo, PROJECT, project);
+  put(repo, UNRELATED, 'initial\n');
+  git(repo, 'init', '-q');
+  git(repo, 'config', '--local', 'user.name', 'Hash Census');
+  git(repo, 'config', '--local', 'user.email', 'census@example.test');
+  git(repo, 'add', '--', '.');
+  git(repo, 'rm', '-f', '--cached', '--', 'specs/direction/compose-scene.json', 'specs/direction/scene.json', 'specs/direction/direction.json');
+  git(repo, 'commit', '-qm', 'Seed post-interview project');
+  return repo;
+}
+
+test('#1180 interview-options commits registered camera_scene files, refuses ignored/staged paths, and baseline recovers pending and answered sets', () => {
+  const repo = seedPostInterviewRepo();
+  let t = Date.parse('2026-11-28T01:00:00Z');
+  const camA = 'specs/direction/cam-a.scene.json';
+  const camB = 'specs/direction/cam-b.scene.json';
+  const unreferencedSpec = 'specs/direction/unrelated.scene.json';
+  const setPath = 'evidence/interview/post-cam-001.json';
+  putJson(repo, camA, keyedSceneDoc(1.2));
+  putJson(repo, camB, keyedSceneDoc(1.35));
+  putJson(repo, unreferencedSpec, keyedSceneDoc(1.5));
+  put(repo, UNRELATED, 'staged unrelated\n');
+  git(repo, 'add', '--', UNRELATED);
+  put(repo, UNRELATED, 'unstaged unrelated\n');
+
+  const bindingA = { path: camA, sha256: sha256(bytes(repo, camA)) };
+  const bindingB = { path: camB, sha256: sha256(bytes(repo, camB)) };
+  const makeSet = (id: string, firstScene?: JsonObject, secondScene?: JsonObject): JsonObject => ({
+    schema: OPTIONS_SPEC,
+    id,
+    question: 'post_composition',
+    stage: 'post-interview',
+    drafted_by: 'agent',
+    drafted_at: new Date(t).toISOString(),
+    context: optionContext(json(repo, PROJECT), 'post-interview', t, repo.dir),
+    assembly: { rule: 'single' },
+    asks: [{
+      id: 'post_composition',
+      prompt: 'Choose the camera composition.',
+      options: [
+        { id: 'orbit_a', kind: 'value', label: 'Orbit A', effect: 'Gentle zoom.', fragment: composeFragment(firstScene, 0), recommended: true, reason: 'Balanced.' },
+        { id: 'orbit_b', kind: 'value', label: 'Orbit B', effect: 'Strong zoom.', fragment: composeFragment(secondScene, 4), recommended: false },
+        { id: 'other', kind: 'other', label: 'Other', effect: 'Custom.', recommended: false },
+        { id: 'auto', kind: 'auto', label: 'Auto', effect: 'Delegate.', recommended: false },
+      ],
+    }],
+  });
+
+  // 3a: camera_scene under gitignored derived/ or excluded path is refused at writer time with INTERVIEW_CAMERA_SCENE_INVALID.
+  const ignoredScene = 'derived/ignored-cam.scene.json';
+  putJson(repo, ignoredScene, keyedSceneDoc(1.1));
+  const badSetPath = 'evidence/interview/post-cam-ignored.json';
+  putJson(repo, badSetPath, makeSet('set-ignored-cam', { path: ignoredScene, sha256: sha256(bytes(repo, ignoredScene)) }));
+  const beforeProject = bytes(repo, PROJECT);
+  const startHead = head(repo);
+  const ignoredRefusal = cli(repo, (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', badSetPath);
+  expect(ignoredRefusal.code).toBe(1);
+  expect(ignoredRefusal.stderr).toContain('INTERVIEW_CAMERA_SCENE_INVALID');
+  expect(bytes(repo, PROJECT)).toEqual(beforeProject);
+  expect(head(repo)).toBe(startHead);
+
+  const excludedScene = 'review-live.json';
+  putJson(repo, excludedScene, keyedSceneDoc(1.15));
+  putJson(repo, badSetPath, makeSet('set-excluded-cam', { path: excludedScene, sha256: sha256(bytes(repo, excludedScene)) }));
+  const excludedRefusal = cli(repo, (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', badSetPath);
+  expect(excludedRefusal.code).toBe(1);
+  expect(excludedRefusal.stderr).toContain('INTERVIEW_CAMERA_SCENE_INVALID');
+  expect(bytes(repo, PROJECT)).toEqual(beforeProject);
+
+  // Writer-time check only: a stored record already holding an ignored camera_scene path is not newly refused by checkProject.
+  const storedProject = json(repo, PROJECT);
+  const postItem = arr(obj(obj(storedProject.interview).post).items).map(obj).find(i => i.id === 'post_composition')!;
+  postItem.pending_options = { path: badSetPath, sha256: sha256(bytes(repo, badSetPath)) };
+  putJson(repo, badSetPath, makeSet('set-ignored-cam', { path: ignoredScene, sha256: sha256(bytes(repo, ignoredScene)) }));
+  postItem.pending_options = { path: badSetPath, sha256: sha256(bytes(repo, badSetPath)) };
+  expect(checkProject(repo.dir, storedProject, { now: t + 1000 }).refusals.map(f => f.code)).not.toContain('INTERVIEW_CAMERA_SCENE_INVALID');
+
+  // Staged camera_scene refuses with PROJECT_COMMIT_DIRTY before mutating project.json.
+  putJson(repo, setPath, makeSet('set-cam-001', bindingA, bindingB));
+  git(repo, 'add', '--', camA);
+  const stagedRefusal = cli(repo, (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', setPath);
+  expect(stagedRefusal.code).toBe(1);
+  expect(stagedRefusal.stderr).toContain('PROJECT_COMMIT_DIRTY');
+  expect(bytes(repo, PROJECT)).toEqual(beforeProject);
+  git(repo, 'rm', '--cached', '-q', '--', camA);
+
+  // Core: interview-options commits project.json, the option set file, and every registered camera_scene.
+  success(cli(repo, (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', setPath));
+  expect(committedPaths(repo)).toEqual([PROJECT, setPath, camA, camB].sort());
+  expect(git(repo, 'status', '--porcelain', '--', unreferencedSpec)).toBe(`?? ${unreferencedSpec}\n`);
+  expect(git(repo, 'status', '--porcelain', '--', UNRELATED)).toBe(`MM ${UNRELATED}\n`);
+
+  // #1175 + #1180: failed interview-options commit rolls back project.json, and interrupted save recovers camera_scene via baseline.
+  const camC = 'specs/direction/cam-c.scene.json';
+  const setPath2 = 'evidence/interview/post-cam-002.json';
+  putJson(repo, camC, keyedSceneDoc(1.4));
+  t += 1000;
+  putJson(repo, setPath2, makeSet('set-cam-002', { path: camC, sha256: sha256(bytes(repo, camC)) }));
+  const parentBeforeFault = head(repo);
+  const preFaultBytes = bytes(repo, PROJECT);
+  const faulted = cli(commitFault(repo, 'interview-options'), (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', setPath2);
+  expect(faulted.code).toBe(1);
+  expect(faulted.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(bytes(repo, PROJECT)).toEqual(preFaultBytes);
+  expect(head(repo)).toBe(parentBeforeFault);
+
+  interruptedCommit(repo, 'interview-options', (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', setPath2);
+  expect(bytes(repo, PROJECT)).not.toEqual(preFaultBytes);
+  expect(head(repo)).toBe(parentBeforeFault);
+
+  success(cli(repo, (t += 1000), 'history', 'baseline', repo.dir, '--by', OPERATOR));
+  const baselineSha = head(repo);
+  expect(baselineSha).not.toBe(parentBeforeFault);
+  expect(committedPaths(repo)).toEqual([PROJECT, setPath2, camC].sort());
+  expect(historyEntries(repo, t)[0]).toMatchObject({
+    sha: baselineSha,
+    command: 'history baseline',
+    attribution: 'unverified',
+    operator: OPERATOR,
+    files: [PROJECT, setPath2, camC].sort(),
+  });
+
+  // 3c: interview-answer --other-fragment validates camera_scene with the same predicate and commits it (+ baseline recovery).
+  put(repo, 'scratch/other-words.txt', 'Use a custom tighter camera orbit.\n');
+  put(repo, 'scratch/owner-chat.txt', 'Custom tighter orbit please.\n');
+  putJson(repo, 'scratch/bad-other.json', composeFragment({ path: ignoredScene, sha256: sha256(bytes(repo, ignoredScene)) }));
+  const preAnswerBytes = bytes(repo, PROJECT);
+  const badOther = cli(
+    repo, (t += 1000), 'interview-answer', 'post_composition', repo.dir,
+    '--set', setPath2, '--sha256', sha256(bytes(repo, setPath2)),
+    '--pick', 'post_composition=other', '--other', 'post_composition=scratch/other-words.txt',
+    '--other-fragment', 'post_composition=scratch/bad-other.json',
+    '--by', 'owner', '--owner-chat', 'scratch/owner-chat.txt', '--said-at', new Date(t).toISOString(), '--relayed-by', OPERATOR,
+  );
+  expect(badOther.code).toBe(1);
+  expect(badOther.stderr).toContain('INTERVIEW_CAMERA_SCENE_INVALID');
+  expect(bytes(repo, PROJECT)).toEqual(preAnswerBytes);
+
+  const camOther = 'specs/direction/cam-other.scene.json';
+  putJson(repo, camOther, keyedSceneDoc(1.45));
+  putJson(repo, 'scratch/good-other.json', composeFragment({ path: camOther, sha256: sha256(bytes(repo, camOther)) }));
+  success(cli(
+    repo, (t += 1000), 'interview-answer', 'post_composition', repo.dir,
+    '--set', setPath2, '--sha256', sha256(bytes(repo, setPath2)),
+    '--pick', 'post_composition=other', '--other', 'post_composition=scratch/other-words.txt',
+    '--other-fragment', 'post_composition=scratch/good-other.json',
+    '--by', 'owner', '--owner-chat', 'scratch/owner-chat.txt', '--said-at', new Date(t).toISOString(), '--relayed-by', OPERATOR,
+  ));
+  const answerSha = head(repo);
+  expect(committedPaths(repo)).toEqual([PROJECT, camOther].sort());
+  expect(historyEntries(repo, t).find(e => e.sha === answerSha)).toMatchObject({ sha: answerSha, command: 'interview-answer' });
+
+  // Q2: scene write --compose-scene commits doc.compose.path when trackable and changed, and history scopes scene write to that one path.
+  const setPath3 = 'evidence/interview/post-unkeyed.json';
+  t += 1000;
+  putJson(repo, setPath3, makeSet('set-unkeyed', undefined, undefined));
+  success(cli(repo, (t += 1000), 'interview-options', 'post_composition', repo.dir, '--file', setPath3));
+  put(repo, 'scratch/pick-unkeyed.txt', 'Keep orbit_a without camera keys.\n');
+  success(cli(
+    repo, (t += 1000), 'interview-answer', 'post_composition', repo.dir,
+    '--set', setPath3, '--sha256', sha256(bytes(repo, setPath3)),
+    '--pick', 'post_composition=orbit_a',
+    '--by', 'owner', '--owner-chat', 'scratch/pick-unkeyed.txt', '--said-at', new Date(t).toISOString(), '--relayed-by', OPERATOR,
+  ));
+  const unkeyedScene = 'specs/direction/compose-scene.json';
+  const unkeyedDoc = keyedSceneDoc(1);
+  delete unkeyedDoc.camera;
+  putJson(repo, unkeyedScene, unkeyedDoc);
+  success(cli(repo, (t += 1000), 'scene', 'write', repo.dir, '--compose-scene', unkeyedScene));
+  const sceneSha = head(repo);
+  expect(committedPaths(repo)).toEqual([CURRENT_SCENE_PATH, unkeyedScene].sort());
+  expect(historyEntries(repo, t).find(e => e.sha === sceneSha)).toMatchObject({ sha: sceneSha, command: 'scene write' });
+
+  // A forged scene write commit touching a path other than scene.json and the named --compose-scene is rejected by history.
+  const rogue = 'specs/direction/rogue.json';
+  put(repo, rogue, '{}\n');
+  git(repo, 'add', '--', rogue);
+  const rogueSha = createHash('sha256').update('{}\n').digest('hex').slice(0, 12);
+  git(repo, 'commit', '--only', '-qm', [
+    `scene: write ${CURRENT_SCENE_PATH}`,
+    '',
+    `writer: rig-create scene write --compose-scene ${unkeyedScene}`,
+    'command: scene write',
+    `changed: ${rogue} ${rogueSha}`,
+    'stale: none',
+    `create: @rig-c/create ${runningCreateVersion()}`,
+  ].join('\n'), '--', rogue);
+  const forgedSha = head(repo);
+  expect(historyEntries(repo, t + 1000).some(e => e.sha === forgedSha)).toBe(false);
+});
+
+test('#1180 interview-options commits unsigned current-parts context.structure and derived add commits trackable matte raw_output (+ baseline)', () => {
+  const dir = join(tempDir(), 'unsigned-parts');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const repo: Repo = { dir, env: gitEnv({ name: 'Hash Census', email: 'census@example.test' }) };
+  const project = json(repo, PROJECT);
+  project.stage = 'rigging-interview';
+  // Drop parts-review and later signoffs so rigging-interview uses unsigned current-parts structure snapshot.
+  project.signoffs = arr(project.signoffs).filter(s => ['interview', 'plan-approved'].includes(String(obj(s).stage)));
+  project.advances = arr(project.advances).slice(0, 4);
+  delete obj(project.current).rig;
+  delete obj(project.current).motion;
+  delete obj(project.current).direction;
+  for (const item of arr(obj(obj(project.interview).post).items).map(obj)) item.guide = null;
+  for (const wp of arr(obj(project.interview).waypoints).map(obj)) {
+    if (['turn', 'meshes'].includes(String(wp.id))) wp.guide = null;
+  }
+  obj(project.interview).step_plans = arr(obj(project.interview).step_plans).filter(p => obj(p).step === 'parts');
+  obj(project.plan).steps = arr(obj(project.plan).steps).filter(s => ['seethrough', 'assemble'].includes(String(obj(s).id)));
+  put(repo, '.gitignore', GITIGNORE);
+  putJson(repo, PROJECT, project);
+
+  const structureRel = readdirSync(join(dir, 'evidence/structure/current-parts'))
+    .map(name => `evidence/structure/current-parts/${name}`)[0]!;
+  const structureSaved = bytes(repo, structureRel);
+
+  git(repo, 'init', '-q');
+  git(repo, 'config', '--local', 'user.name', 'Hash Census');
+  git(repo, 'config', '--local', 'user.email', 'census@example.test');
+  git(repo, 'add', '--', '.');
+  git(repo, 'rm', '-f', '--cached', '--', structureRel);
+  git(repo, 'commit', '-qm', 'Seed unsigned rigging-interview project');
+  put(repo, structureRel, structureSaved);
+
+  let t = Date.parse('2026-11-28T00:10:00Z');
+  const turnSetPath = 'evidence/interview/turn-001.json';
+  const turnSet: JsonObject = {
+    schema: OPTIONS_SPEC,
+    id: 'turn-unsigned-001',
+    question: 'turn',
+    stage: 'rigging-interview',
+    drafted_by: 'agent',
+    drafted_at: new Date(t).toISOString(),
+    context: optionContext(json(repo, PROJECT), 'rigging-interview', t, repo.dir),
+    assembly: { rule: 'single' },
+    asks: [{
+      id: 'view',
+      prompt: 'Choose view mode.',
+      options: [
+        { id: 'fixed', kind: 'value', label: 'Fixed', effect: 'Keep painted view.', fragment: { mode: 'fixed' }, recommended: true, reason: 'Simple.' },
+        { id: 'depth', kind: 'value', label: 'Depth', effect: 'Turn with depth.', fragment: { mode: '2.5d', groups: ['head'] }, recommended: false },
+        { id: 'other', kind: 'other', label: 'Other', effect: 'Other.', recommended: false },
+        { id: 'auto', kind: 'auto', label: 'Auto', effect: 'Delegate.', recommended: false },
+      ],
+    }],
+  };
+  putJson(repo, turnSetPath, turnSet);
+
+  // Faulted commit rolls back project.json; interrupted commit then baseline recovers project.json + option file + unsigned structure snapshot.
+  const seedHead = head(repo);
+  const seedProjectBytes = bytes(repo, PROJECT);
+  const faulted = cli(commitFault(repo, 'interview-options'), (t += 1000), 'interview-options', 'turn', repo.dir, '--file', turnSetPath);
+  expect(faulted.code).toBe(1);
+  expect(faulted.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(bytes(repo, PROJECT)).toEqual(seedProjectBytes);
+  expect(head(repo)).toBe(seedHead);
+
+  interruptedCommit(repo, 'interview-options', (t += 1000), 'interview-options', 'turn', repo.dir, '--file', turnSetPath);
+  success(cli(repo, (t += 1000), 'history', 'baseline', repo.dir, '--by', OPERATOR));
+  expect(committedPaths(repo)).toEqual([PROJECT, structureRel, turnSetPath].sort());
+
+  // Direct commit on redraft when structure snapshot is untracked also commits structureRel.
+  git(repo, 'reset', '--hard', seedHead);
+  put(repo, structureRel, structureSaved);
+  putJson(repo, turnSetPath, turnSet);
+  success(cli(repo, (t += 1000), 'interview-options', 'turn', repo.dir, '--file', turnSetPath));
+  expect(committedPaths(repo)).toEqual([PROJECT, structureRel, turnSetPath].sort());
+
+  // 3c: derived add with trackable matte receipt commits source (if changed), output mask, receipt, AND raw_output (model-mask.png).
+  const paintingBytes = bytes(repo, 'inputs/painting.png');
+  const modelMask = newRaster(128, 128);
+  for (let i = 0; i < modelMask.data.length; i += 4) {
+    const shade = i < modelMask.data.length / 2 ? 0 : 200;
+    modelMask.data[i] = shade;
+    modelMask.data[i + 1] = shade;
+    modelMask.data[i + 2] = shade;
+    modelMask.data[i + 3] = 255;
+  }
+  const matteDir = join(dir, 'evidence/figure-mask');
+  const graph = matteGraph('painting.png', 'synthetic');
+  publishMatte(matteDir, join(dir, 'inputs/painting.png'), paintingBytes, encodePngBytes(modelMask), {
+    model: { node: MATTE_NODE, name: MATTE_MODEL, checkpoint_sha256: 'a'.repeat(64), checkpoint_sha256_from: 'declared' },
+    params: matteParams(64, 10),
+    graph: { id: MATTE_GRAPH_ID, api: graph, sha256: matteGraphHash(graph) },
+    gpu: 'synthetic',
+    input_transform: null,
+    input_sha256: sha256(paintingBytes),
+  });
+  const matteOut = 'evidence/figure-mask/mask.png';
+  const matteRaw = 'evidence/figure-mask/model-mask.png';
+  const matteReceipt = 'evidence/figure-mask/receipt.json';
+  const beforeMatte = head(repo);
+  const beforeMatteBytes = bytes(repo, PROJECT);
+  const matteFault = cli(
+    commitFault(repo, 'derived add'), (t += 1000),
+    'derived', 'add', repo.dir, '--source', 'inputs/painting.png', '--file', matteOut, '--receipt', matteReceipt,
+  );
+  expect(matteFault.code).toBe(1);
+  expect(matteFault.stderr).toMatch(/PROJECT_COMMIT_FAILED:.*synthetic scoped commit failure/);
+  expect(bytes(repo, PROJECT)).toEqual(beforeMatteBytes);
+  expect(head(repo)).toBe(beforeMatte);
+
+  interruptedCommit(
+    repo, 'derived add', (t += 1000),
+    'derived', 'add', repo.dir, '--source', 'inputs/painting.png', '--file', matteOut, '--receipt', matteReceipt,
+  );
+  success(cli(repo, (t += 1000), 'history', 'baseline', repo.dir, '--by', OPERATOR));
+  expect(committedPaths(repo)).toEqual([PROJECT, matteOut, matteRaw, matteReceipt].sort());
+
+  // Direct commit of trackable matte receipt also commits model-mask.png.
+  git(repo, 'reset', '--hard', beforeMatte);
+  publishMatte(matteDir, join(dir, 'inputs/painting.png'), paintingBytes, encodePngBytes(modelMask), {
+    model: { node: MATTE_NODE, name: MATTE_MODEL, checkpoint_sha256: 'a'.repeat(64), checkpoint_sha256_from: 'declared' },
+    params: matteParams(64, 10),
+    graph: { id: MATTE_GRAPH_ID, api: graph, sha256: matteGraphHash(graph) },
+    gpu: 'synthetic',
+    input_transform: null,
+    input_sha256: sha256(paintingBytes),
+  });
+  success(cli(repo, (t += 1000), 'derived', 'add', repo.dir, '--source', 'inputs/painting.png', '--file', matteOut, '--receipt', matteReceipt));
+  expect(committedPaths(repo)).toEqual([PROJECT, matteOut, matteRaw, matteReceipt].sort());
+});

@@ -13,6 +13,7 @@ import { refuse, USAGE_EXIT } from './refusal.ts';
 import { SCENE_CHOICE_MISMATCH, resolveAgentCitationSpec } from './scene-authority.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, currentSceneRig, validateCurrentScene, SceneError, plateRegistration, pngDimensions, sceneBytes, sceneFail } from './scene.ts';
 import type { JsonObject } from './templates.ts';
+import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const SCENE_HELP = `scene write --background <path> [--foreground <path>] [--animation <name>]
   [--background-rect x,y,w,h] [--foreground-rect x,y,w,h] --citations-file <file> [<dir>]
@@ -102,6 +103,7 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
     : !opts['--background'] || !opts['--citations-file'] || opts['--foreground-rect'] && !opts['--foreground'])) return usage();
   const dir = resolve(positional[0] ?? process.cwd());
   let warning: string | undefined;
+  let composeSha256: string | undefined;
   const restoreTracked = writeDirectionSpec(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED', snapshots => {
     const original = sceneBytes(dir, 'project.json', 'SCENE_MALFORMED', snapshots);
     let project: JsonObject;
@@ -118,7 +120,8 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
       catch { return sceneFail('SCENE_MALFORMED', composePath, 'expected a Parts spine-parts-scene/1 JSON object'); }
       if (!isObject(source) || source.spec !== 'spine-parts-scene/1') sceneFail('SCENE_MALFORMED', composePath, 'expected a Parts spine-parts-scene/1 scene');
       if (composePath === CURRENT_SCENE_PATH || composePath.startsWith('outputs/')) sceneFail('SCENE_MALFORMED', composePath, 'retain the Parts input under specs/direction/ before scene write');
-      doc.compose = { path: composePath, sha256: directionHash(bytes) };
+      composeSha256 = directionHash(bytes);
+      doc.compose = { path: composePath, sha256: composeSha256 };
       keyed = hasKeyedCamera(source);
     } else {
       doc.plates = scenePlates(dir, project, opts, stage, snapshots);
@@ -138,8 +141,14 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
     }
     return doc;
   }, hooks.beforeCommit);
-  const stderr = [warning, commitProjectStep(dir, 'scene', ['scene', ...args].join(' '), CURRENT_SCENE_PATH, undefined, [], {
+  const composeAssets = composePath ? eligibleBoundPaths([composePath]) : [];
+  const writer = ['scene', ...args.map(arg => (arg === composePath && /\s/.test(arg) ? JSON.stringify(arg) : arg))].join(' ');
+  const commitWarning = commitProjectStep(dir, 'scene', writer, CURRENT_SCENE_PATH, undefined, [], {
     ...(restoreTracked ? { rollback: restoreTracked } : {}),
-  })].filter(Boolean).join('\n');
+    ...(composeAssets.length && composeSha256
+      ? { exactPaths: composeAssets, boundHashes: new Map([[composePath!, composeSha256]]) }
+      : {}),
+  });
+  const stderr = [warning, commitWarning].filter(Boolean).join('\n');
   return { stdout: `scene: ${CURRENT_SCENE_PATH} written`, exit: 0, ...(stderr ? { stderr } : {}) };
 }

@@ -209,6 +209,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'post_composition', file: 'direction-compose.ts', empty: 'composed direction has no composition values' },
   { question: 'post_composition', file: 'current-direction.ts', empty: 'the compose citation reader refuses DIRECTION_COMPOSE_CITATION without resolved composition, or current direction refuses DIRECTION_COMPOSE_CHOICE_MISMATCH without a compose value' },
   { question: 'post_composition', file: 'next.ts', empty: 'next prints no scene command citation' },
+  { question: 'post_composition', file: 'project-step-commit.ts', empty: 'history baseline binds no answer camera_scene' },
   { question: 'post_composition', file: 'scene-authority.ts', empty: 'scene write refuses SCENE_CITATION_MISSING' },
   { question: 'post_composition', file: 'scene.ts', empty: 'scene check finds no citable answer' },
   { question: 'post_composition', file: 'stage-progress.ts', empty: 'composeChoice is false, so post progress treats the project as having no compose value' },

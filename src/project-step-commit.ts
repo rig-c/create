@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads
 import { asArray, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
 import { CURRENT_KINDS, currentShapeFindings, type CurrentKind } from './current.ts';
+import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
@@ -661,7 +662,8 @@ function commitChanges(
   const scope = new Set(paths);
   const additions = listPaths(dir, ['--others', '--exclude-standard'], paths).filter(path => scope.has(path));
   if (additions.length) gitRead(dir, ['add', '--intent-to-add', '--', ...additions]);
-  gitRead(dir, ['commit', '--only', '-m', message, '--', ...paths]);
+  const identity = gitIdentityArgs(dir);
+  gitRead(dir, [...identity.args, 'commit', '--only', '-m', message, '--', ...paths]);
 }
 
 function requireUnstaged(dir: string, paths: readonly string[]): void {

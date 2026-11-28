@@ -22,7 +22,7 @@ export const IGNORED_DIRS = ['derived', 'outputs', 'scratch'] as const;
 
 export const GITIGNORE = ['/derived/', ...OUTPUTS_IGNORE, '/scratch/', 'node_modules/', `/${JOB_BINDING_FILE}`, `/${JOB_OUTBOX_DIRECTORY}/`, ''].join('\n');
 
-/** Used for the first commit only, and only when git has no identity configured. */
+/** Used for a commit only, when git has no identity configured in the repository. */
 export const FALLBACK_IDENTITY = { name: 'rig-create', email: 'rig-create@localhost' } as const;
 
 export interface InitOptions {
@@ -154,8 +154,17 @@ export function writePackageJson(dir: string, name: string): void {
   writeFileSync(join(dir, 'package.json'), `${JSON.stringify(pkg, null, 2)}\n`);
 }
 
+export function gitIdentityArgs(dir: string): { args: string[]; fallback: boolean } {
+  const name = run(['git', '--no-optional-locks', 'config', 'user.name'], dir);
+  const email = run(['git', '--no-optional-locks', 'config', 'user.email'], dir);
+  const args: string[] = [];
+  if (!name.ok || name.out.length === 0) args.push('-c', `user.name=${FALLBACK_IDENTITY.name}`);
+  if (!email.ok || email.out.length === 0) args.push('-c', `user.email=${FALLBACK_IDENTITY.email}`);
+  return { args, fallback: args.length > 0 };
+}
+
 export function hasGitIdentity(dir: string): boolean {
-  return run(['git', 'config', 'user.name'], dir).ok && run(['git', 'config', 'user.email'], dir).ok;
+  return !gitIdentityArgs(dir).fallback;
 }
 
 /**
@@ -218,11 +227,8 @@ export function initProject(target: string, options: InitOptions): InitResult {
   const add = run(['git', 'add', '--', ...written], dir);
   if (!add.ok) refuse('INIT_GIT_FAILED', `git add failed in ${dir}\n${add.out}`);
 
-  const fallbackIdentity = !hasGitIdentity(dir);
-  const identity = fallbackIdentity
-    ? ['-c', `user.name=${FALLBACK_IDENTITY.name}`, '-c', `user.email=${FALLBACK_IDENTITY.email}`]
-    : [];
-  const commit = run(['git', ...identity, 'commit', '-q', '-m', `Create project ${name}`], dir);
+  const identity = gitIdentityArgs(dir);
+  const commit = run(['git', ...identity.args, 'commit', '-q', '-m', `Create project ${name}`], dir);
   if (!commit.ok) refuse('INIT_GIT_FAILED', `git commit failed in ${dir}\n${commit.out}`);
 
   const head = run(['git', 'rev-parse', '--short', 'HEAD'], dir);
@@ -233,7 +239,7 @@ export function initProject(target: string, options: InitOptions): InitResult {
     installError,
     committed: written,
     commit: head.out,
-    fallbackIdentity,
+    fallbackIdentity: identity.fallback,
   };
 }
 

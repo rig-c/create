@@ -2,8 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
+import { commentEntry } from '../src/comment-record.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { CURRENT_MOTION_FRAMES, CURRENT_RIG_MODEL, currentShapeFindings, outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
@@ -12,13 +14,14 @@ import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { seedStoredVerdict } from './historical-review-fixture.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
+import { decodeReviewAct, reviewActBy } from '../src/review-act.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, testClock } from './clock.ts';
 import { composeFixture } from './direction-compose-fixture.ts';
 import { fixture } from './fixtures.ts';
-import { keepTempDirs, ownerChatArgs, run } from './helpers.ts';
+import { clockedCli, gitEnv, keepTempDirs, ownerChatArgs, run } from './helpers.ts';
 import { sceneFixture } from './scene-fixture.ts';
 
 afterEach(() => testClock.reset());
@@ -472,6 +475,52 @@ test('#1178 malformed and conflicting dispositions preserve both record and stag
   expect(raw(f.dir, 'project.json')).toEqual(original);
   expect(treeFiles(f.dir, directionFrom)).toEqual(staged);
   expect(existsSync(join(f.dir, 'outputs/direction'))).toBe(false);
+});
+
+test.each(['Review comment', 'new verdict'])('#1182 next records a replacement after a %s and carries the prior leave', trigger => {
+  const f = stagedDirectionAfterBounce();
+  const reason = "Keep the owner's question open: compare 'wide'=$wide.";
+  expect(recordDirection(f.dir, '--answers-feedback', '2:0', '--leaves-feedback', `2:1=owner:${reason}`).exit).toBe(0);
+  testClock.set(testClock.now() + 1000);
+  if (trigger === 'Review comment') {
+    const record = f.load();
+    const act = {
+      schema: JOB_COMMENT_ONLY_ACT_SCHEMA, actId: 'comment-direction', jobId: 'synthetic-job',
+      publicationId: 'synthetic-publication', kind: 'comments', at: testClock.iso(),
+      authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'synthetic-owner', role: 'owner' } },
+      source: {
+        sourceHash: '1'.repeat(64), projectHash: sha256(raw(f.dir, 'project.json')),
+        package: { id: 'synthetic-package', revision: 'one' }, selector: null,
+        direction: binding(f.dir, CURRENT_DIRECTION_PATH), model: null, optionSet: null, appliedResult: null, plan: null, parts: null,
+      },
+      value: { comments: [{ text: 'Hold the opening shot.' }] },
+    } as const;
+    const bytes = JSON.stringify(act);
+    const decoded = decodeReviewAct(bytes, 'comments');
+    record.comments = [commentEntry(decoded, reviewActBy(decoded), null)];
+    record.review_acts = [{ schema: 'rig-create/review-act@1', kind: 'comments', actId: act.actId, jobId: act.jobId,
+      bytes, sha256: sha256(bytes), comment: 0 }];
+    write(f.dir, 'project.json', record);
+  } else {
+    seedStoredVerdict(f.dir, 2, { review: 'direction-review', verdict: 'bounced', at: testClock.now(),
+      verbatim: 'Hold the opening shot.' });
+  }
+  cpSync(join(f.dir, 'outputs/direction'), join(f.dir, directionFrom), { recursive: true });
+  const next = nextProject(f.dir, testClock.now());
+  expect(next.refusals).toEqual([]);
+  const move = next.moves.find(move => move.command?.startsWith('rig-create record direction '));
+  expect(move).toBeDefined();
+  const result = run(['bash', '-c', `function rig-create { "$exe" "$cli" "$instant" "$@"; }
+    exe=$1
+    cli=$2
+    instant=$3
+    ${move!.command}`, 'test', process.execPath, ...clockedCli()], f.dir, gitEnv());
+  expect(result.code, result.stderr).toBe(0);
+  expect(move?.act).toContain('If this take answers 2:1, replace its --leaves-feedback flag with --answers-feedback 2:1.');
+  const recorded = (f.load().current as JsonObject).direction as JsonObject;
+  expect(recorded.leaves_feedback).toEqual([{ version: 2, verdict: 1, next: 'owner', reason }]);
+  expect(recorded.answers_feedback).toEqual(trigger === 'new verdict'
+    ? [{ version: 2, verdict: 0 }, { version: 2, verdict: 2 }] : [{ version: 2, verdict: 0 }]);
 });
 
 test('a malformed or non-open feedback pair refuses before changing the direction record or output', () => {

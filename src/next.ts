@@ -1696,11 +1696,23 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       ];
       const reviseDirection = feedbackFields.length > 0;
       const directionField = 'current.direction';
-      const directionRecord = currentOutputMove(dir, 'direction', shellWord);
-      const recordCommand = [directionRecord.command, ...directionVerdicts.map(feedback =>
-        `--answers-feedback ${feedback.version}:${feedback.index}`)].join(' ');
+      const leftPairs: string[] = [];
+      const dispositionFlags = openDirectionVerdicts.map(feedback => {
+        const pair = `${feedback.version}:${feedback.index}`;
+        const leave = feedback.left_open_by_current_direction;
+        if (!leave) return `--answers-feedback ${pair}`;
+        leftPairs.push(pair);
+        return `--leaves-feedback ${shellWord(`${pair}=${leave.next}:${leave.reason}`)}`;
+      });
+      const answerHints = leftPairs.map(pair =>
+        `If this take answers ${pair}, replace its --leaves-feedback flag with --answers-feedback ${pair}.`).join(' ');
+      const baseDirectionRecord = currentOutputMove(dir, 'direction', shellWord);
+      const recordCommand = [baseDirectionRecord.command, ...dispositionFlags].join(' ');
+      const directionRecord = { ...baseDirectionRecord, command: recordCommand,
+        act: [baseDirectionRecord.act, answerHints].filter(Boolean).join(' ') };
+      const recordAfterCompose = [answerHints, `After compose succeeds, run\n    ${recordCommand}`].filter(Boolean).join(' ');
       const pendingDirection: NextMove = { role: 'agent', field: directionField, awaits: directionField, command: null,
-        act: `Prepare the current rig and motion first. Run next again for the scene and direction writers, then compose the revised take. After compose succeeds, run\n    ${recordCommand}` };
+        act: `Prepare the current rig and motion first. Run next again for the scene and direction writers, then compose the revised take. ${recordAfterCompose}` };
       const reopens = collectReopens(project, []);
       const direction = current.direction;
       const preCutoffDirection = currentPath && isObject(direction) && !liveSignoff(reopens, 'post', Date.parse(String(direction.at)));
@@ -1718,8 +1730,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const blocked = stale('parts') || stale('rig') || stale('motion');
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
           const producer = blocked ? pendingDirection
-            : problem ? { ...pendingDirection, act: `${problem} After compose succeeds, run\n    ${recordCommand}` }
-              : currentPostOutputMove(dir, project, kind, { ...directionRecord, command: recordCommand }, adoptedRig) ?? pendingDirection;
+            : problem ? { ...pendingDirection, act: `${problem} ${recordAfterCompose}` }
+              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig) ?? pendingDirection;
           const adoption = reviseDirection ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
@@ -1732,10 +1744,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
             producer = currentBuildMove(dir, project, kind, now);
           }
         } else if (derived.effective_stage === 'post') {
-          producer = currentPostOutputMove(dir, project, kind);
+          producer = currentPostOutputMove(dir, project, kind, directionRecord);
         }
         // Numbered inventory can supply an adoptable output even before its producer stage.
-        if (producer === undefined && hasAdoptionSources) producer = currentOutputMove(dir, kind, shellWord);
+        if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
       const outputWarnings = prepareDirection
@@ -1746,7 +1758,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
         const needsPending = !next.moves.some(isDirectionMove);
-        const waiting: NextMove = adoptedInputs ? { ...pendingDirection, act: `Resolve the upstream output findings, then run next for direction. After compose succeeds, run\n    ${recordCommand}` } : pendingDirection;
+        const waiting: NextMove = adoptedInputs ? { ...pendingDirection, act: `Resolve the upstream output findings, then run next for direction. ${recordAfterCompose}` } : pendingDirection;
         const forward = next.moves.filter(move => move.field !== 'stage' || !move.command?.startsWith('rig-create advance accepted '));
         const moves = needsPending ? [...forward, waiting] : forward;
         next = {

@@ -249,7 +249,7 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
   const release = acquireBoundJobWrite(dir, undefined, true);
   const tmp = join(dirname(resolve(dir, 'project.json')), `.amend-${process.pid}-${randomUUID()}.tmp`);
   try {
-    const { file, project } = readProject(dir);
+    const { file, project, bytes: original } = readProject(dir);
     const before = structuredClone(project);
     const errors: Finding[] = [];
     collectAmendments(project, errors);
@@ -332,11 +332,10 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     assertCleanProjectStep(dir, assets, true);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
     renameSync(tmp, file);
-    const warning = commitToolWrite(dir, 'amend', ['project.json', ...assets]);
+    commitToolWrite(dir, 'amend', ['project.json', ...assets], original);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `amend: ${String(positional[0])} ${String(opts['--target'])} by ${String(entry.by)} at ${String(entry.at)}; stage retained`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     rmSync(tmp, { force: true });

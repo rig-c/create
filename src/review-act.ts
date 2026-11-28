@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnCommandSync } from './git-spawn.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { JOB_CHEST_LANDMARKS_ACT_SCHEMA, JOB_COMMENT_CONTEXT_ACT_SCHEMA, JOB_COMMENT_ONLY_ACT_SCHEMA, JOB_COMMENTS_ACT_SCHEMA, JOB_MESH_EDITS_ACT_SCHEMA, JOB_RECORD_ACT_SCHEMA,
@@ -594,8 +595,8 @@ export function fetchBustPublicationSeeds(root: string, act: Pick<ChestReviewVer
 }
 
 function reviewActRuntime<Result>(input: ReviewActTransport | BustPublicationQuery, action?: 'bust-publication'): Result {
-  const child = Bun.spawnSync([process.execPath, ...jobRuntimeExecArgv(), fileURLToPath(new URL('./review-act-runtime.ts', import.meta.url)),
-    ...(action ? [action] : [])], { stdin: Buffer.from(JSON.stringify(input)), stdout: 'pipe', stderr: 'pipe' });
+  const child = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), fileURLToPath(new URL('./review-act-runtime.ts', import.meta.url)),
+    ...(action ? [action] : [])], { stdin: Buffer.from(JSON.stringify(input)) });
   let response: ({ ok: true } & Result) | { ok: false; code: string; message: string };
   try { response = JSON.parse(child.stdout.toString()); }
   catch { return failure('REVIEW_ACT_FETCH_REFUSED', 'fetch adapter failed'); }

@@ -8,6 +8,7 @@ import { commentEntry, commentSource, type CommentOnlyAct } from './comment-reco
 import { prepareCommentClosure } from './comment-closures.ts';
 import { stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -43,8 +44,12 @@ export interface CommentFinding { code: string; path: string; message: string }
 
 function gitShowProject(root: string, commit: string): Buffer | null {
   // `./` resolves the path against the project folder, so a collection member reads its own record.
-  const child = Bun.spawnSync(['git', 'show', `${commit}:./project.json`], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
-  return child.exitCode === 0 ? Buffer.from(child.stdout) : null;
+  const child = spawnGitSync(['show', `${commit}:./project.json`], { cwd: root });
+  const spawnErr = gitSpawnError(child);
+  if (spawnErr) {
+    refuse('PROJECT_COMMIT_FAILED', `project.json: cannot read ${commit}:./project.json from Git (${spawnErr}); repair the project Git work tree and retry`);
+  }
+  return child.status === 0 ? child.stdout : null;
 }
 
 /**
@@ -133,13 +138,12 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment closure validation; retry against the current record');
     }
     renameSync(temporary, file);
-    const commitWarning = commitToolWrite(root, 'comment close', ['project.json', ...assets]);
+    commitToolWrite(root, 'comment close', ['project.json', ...assets], original);
     const result = { closure: `comment_closures[${index}]`, comment: `comments[${row.comment}]`, entry: row };
     return {
       stdout: json ? JSON.stringify(result, null, 2)
         : `comment: closed comments[${row.comment}] at ${result.closure} (${row.after.length} file hash(es))`,
       exit: 0,
-      ...(commitWarning === undefined ? {} : { stderr: commitWarning }),
     };
   } finally {
     rmSync(temporary, { force: true });
@@ -169,6 +173,7 @@ export function commentCommand(args: string[], now: number, hooks: CommentHooks 
   const temporary = join(root, `.rig-create-comment-${randomUUID()}.tmp`);
   const created: string[] = [];
   let discardMesh: (() => void) | undefined;
+  let recordWritten = false;
   let committed = false;
   try {
     const transport = { ...reviewActTransport(root, actId!), kind: 'comments' as const };
@@ -255,8 +260,9 @@ export function commentCommand(args: string[], now: number, hooks: CommentHooks 
     try { writeFileSync(fd, `${JSON.stringify(next, null, 2)}\n`); fsyncSync(fd); } finally { closeSync(fd); }
     if (!readFileSync(file).equals(original)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment validation; retry against the current record');
     renameSync(temporary, file);
+    recordWritten = true;
+    commitToolWrite(root, 'comment ingest', ['project.json', ...assets], original);
     committed = true;
-    const commitWarning = commitToolWrite(root, 'comment ingest', ['project.json', ...assets]);
     const corrections = asArray(next.corrections).filter(row => isObject(row) && row.source === commentSource(act)).length;
     const warnings: CommentFinding[] = checked.warning ? [checked.warning] : [];
     progress?.('Review comment recorded');
@@ -265,9 +271,12 @@ export function commentCommand(args: string[], now: number, hooks: CommentHooks 
     return { stdout: json ? JSON.stringify(result, null, 2)
       : [...warnings.map(w => `WARN ${w.code}: ${w.message}`),
         `comment: ${act.actId} recorded at ${path} (${act.value.comments.length} comment(s), ${corrections} mesh correction(s), commit ${checked.commit ?? 'null'})`,
-        ...(commands ?? [])].join('\n'), exit: 0, ...(commitWarning === undefined ? {} : { stderr: commitWarning }) };
+        ...(commands ?? [])].join('\n'), exit: 0 };
   } finally {
-    if (!committed) discardReviewActOutputs(created, discardMesh);
+    if (!committed) {
+      if (!recordWritten) discardReviewActOutputs(created, discardMesh);
+      else discardMesh?.();
+    }
     rmSync(temporary, { force: true });
     release();
   }

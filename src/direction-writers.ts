@@ -81,14 +81,16 @@ function writeCurrentDirection(args: string[], now: number, hooks: DirectionWrit
   }
   if (!input) return usage('write requires --file <retained intent JSON>');
   const dir = resolve(root ?? process.cwd());
-  writeDirectionSpec(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots => {
+  const restoreTracked = writeDirectionSpec(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots => {
     const project = directionJson(sceneBytes(dir, 'project.json', 'DIRECTION_SOURCE_CHANGED', snapshots), 'project.json');
     if (project.schema !== 'rig-create/project@0') directionFail('DIRECTION_SCHEMA', 'project.json.schema', 'expected rig-create/project@0');
     const bytes = directionBytes(dir, input);
     snapshots.set(input, bytes);
     return prepareCurrentDirection(dir, project, directionJson(bytes, input), snapshots, now);
   }, hooks.beforeCommit);
-  const stderr = commitProjectStep(dir, 'direction', ['direction', 'write', ...args].join(' '), CURRENT_DIRECTION_PATH);
+  const stderr = commitProjectStep(dir, 'direction', ['direction', 'write', ...args].join(' '), CURRENT_DIRECTION_PATH, undefined, [], {
+    ...(restoreTracked ? { rollback: restoreTracked } : {}),
+  });
   return { stdout: `direction: ${CURRENT_DIRECTION_PATH} written`, exit: 0, ...(stderr ? { stderr } : {}) };
 }
 
@@ -176,11 +178,10 @@ function adoptDirectionCommand(args: string[], now: number, hooks: DirectionWrit
     staged.push(temp);
     writeFileSync(temp, recordBytes, { flag: 'wx' });
     renameSync(temp, file);
-    const warning = commitToolWrite(dir, 'direction adopt', ['project.json']);
+    commitToolWrite(dir, 'direction adopt', ['project.json'], original);
     return {
       stdout: 'direction: adopted; historical posts preserved',
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     for (const path of staged) rmSync(path, { force: true });

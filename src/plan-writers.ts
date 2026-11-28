@@ -192,9 +192,8 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       if (amendingBar && inputs.some(input => readVerbatim(input.file) !== input.text)) refuse('PLAN_WRITE_CONFLICT', 'plan.bar_amendments: input files changed before commit; restore the intended files and retry');
       renameSync(temporary, file);
     } finally { rmSync(temporary, { force: true }); }
-    const warning = commitToolWrite(dir, `plan ${action}`, ['project.json']);
-    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`, exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }) };
+    commitToolWrite(dir, `plan ${action}`, ['project.json'], original);
+    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`, exit: 0 };
   } finally {
     closeSync(descriptor);
     rmSync(lock);

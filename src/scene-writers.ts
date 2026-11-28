@@ -102,7 +102,7 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
     : !opts['--background'] || !opts['--citations-file'] || opts['--foreground-rect'] && !opts['--foreground'])) return usage();
   const dir = resolve(positional[0] ?? process.cwd());
   let warning: string | undefined;
-  writeDirectionSpec(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED', snapshots => {
+  const restoreTracked = writeDirectionSpec(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED', snapshots => {
     const original = sceneBytes(dir, 'project.json', 'SCENE_MALFORMED', snapshots);
     let project: JsonObject;
     try { project = JSON.parse(original.toString('utf8')) as JsonObject; }
@@ -138,6 +138,8 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
     }
     return doc;
   }, hooks.beforeCommit);
-  const stderr = [warning, commitProjectStep(dir, 'scene', ['scene', ...args].join(' '), CURRENT_SCENE_PATH)].filter(Boolean).join('\n');
+  const stderr = [warning, commitProjectStep(dir, 'scene', ['scene', ...args].join(' '), CURRENT_SCENE_PATH, undefined, [], {
+    ...(restoreTracked ? { rollback: restoreTracked } : {}),
+  })].filter(Boolean).join('\n');
   return { stdout: `scene: ${CURRENT_SCENE_PATH} written`, exit: 0, ...(stderr ? { stderr } : {}) };
 }

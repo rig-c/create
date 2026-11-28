@@ -19,6 +19,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { classify, collectSignoffs, COLLECTION_SCHEMA, PROJECT_SCHEMA, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_STAGES, COLLECTION_STAGE_VALUES } from './collection.ts';
 import { currentShapeFindings, isCurrentProject, sha256 } from './current.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { CommandResult } from './interview.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -220,7 +221,7 @@ function liveCurrentMemberProblem(dir: string, member: MemberLocation): string |
   }
 }
 
-type CollectionGit = (args: string[]) => Buffer | undefined;
+type CollectionGit = ((args: string[]) => Buffer | undefined) & { spawnError?: string };
 
 function openCollectionGit(dir: string): CollectionGit | undefined {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0' };
@@ -232,11 +233,21 @@ function openCollectionGit(dir: string): CollectionGit | undefined {
   delete env.GIT_ALTERNATE_OBJECT_DIRECTORIES;
   const git: CollectionGit = (args) => {
     try {
-      const result = Bun.spawnSync(['git', '--no-replace-objects', '--literal-pathspecs', ...args], { cwd: dir, env, stdout: 'pipe', stderr: 'ignore' });
-      return result.exitCode === 0 ? Buffer.from(result.stdout) : undefined;
-    } catch { return undefined; }
+      const result = spawnGitSync(args, { cwd: dir, env, replaceObjects: false, stdio: ['ignore', 'pipe', 'pipe'] });
+      const err = gitSpawnError(result);
+      if (err) {
+        git.spawnError = err;
+        return undefined;
+      }
+      return result.status === 0 ? result.stdout : undefined;
+    } catch (error) {
+      git.spawnError = error instanceof Error ? error.message : String(error);
+      return undefined;
+    }
   };
-  return git(['rev-parse', '--show-prefix'])?.toString('utf8').replace(/\r?\n$/, '') === '' ? git : undefined;
+  const prefix = git(['rev-parse', '--show-prefix']);
+  if (git.spawnError) return git;
+  return prefix?.toString('utf8').replace(/\r?\n$/, '') === '' ? git : undefined;
 }
 
 function parseRecord(bytes: Buffer): JsonObject | undefined {
@@ -254,11 +265,16 @@ function currentPinProblem(member: MemberLocation, pin: CurrentRigPin, git: Coll
   const { path, commit } = pin.record;
   if (registeredCurrentPath(member) !== path) return `record.path ${JSON.stringify(path)} does not match the literal registered member path`;
   if (git === undefined) return 'the collection root is not a readable Git work tree';
-  if (git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])?.toString('utf8').trim() !== commit) return `commit ${commit} cannot be resolved as the named commit object`;
+  if (git.spawnError) return `Git failed while reading collection history (${git.spawnError})`;
+  const resolved = git(['rev-parse', '--verify', '--quiet', `${commit}^{commit}`])?.toString('utf8').trim();
+  if (git.spawnError) return `Git failed while reading collection history (${git.spawnError})`;
+  if (resolved !== commit) return `commit ${commit} cannot be resolved as the named commit object`;
   const tree = git(['ls-tree', '--full-tree', '-z', commit, '--', path])?.toString('utf8');
+  if (git.spawnError) return `Git failed while reading collection history (${git.spawnError})`;
   const entry = /^(?:100644|100755) blob ([a-f0-9]+)\t([^\0]+)\0$/.exec(tree ?? '');
   if (!entry || entry[2] !== path) return `commit ${commit} does not contain a regular tracked blob at ${path}`;
   const blob = git(['cat-file', 'blob', entry[1]!]);
+  if (git.spawnError) return `Git failed while reading collection history (${git.spawnError})`;
   if (blob === undefined) return `commit ${commit} has an unreadable blob at ${path}`;
   if (working !== undefined && !blob.equals(working)) return `commit ${commit} does not contain the exact working bytes of ${path}`;
   if (sha256(blob) !== pin.record.sha256) return `the committed ${path} differs from record.sha256`;
@@ -293,6 +309,7 @@ function captureCurrentPin(dir: string, member: Member, git: CollectionGit | und
   if (shape !== undefined) {
     return { code: 'PIN_NO_BUILD', path: member.path, message: `${member.path}: no valid recorded rig (${shape.path}). Build and run rig-create record rig before pinning.` };
   }
+  if (git?.spawnError) return unverifiedCurrentPin(member.path, member.name, `Git failed while reading collection history (${git.spawnError})`);
   if (head === undefined || !GIT_OID.test(head)) return unverifiedCurrentPin(member.path, member.name, 'the collection HEAD is not a readable commit');
   const pin: CurrentRigPin = {
     member: member.name, kind: 'current-rig',

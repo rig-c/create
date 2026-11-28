@@ -29,8 +29,7 @@ export function ownerLanguageCommand(args: string[]): string {
     }
     assertCleanProjectStep(dir, ['project.json']);
     writeRecord(file, original, withOwnerLanguage(project, language), 'owner-language', 'OWNER_LANGUAGE_SOURCE_CHANGED');
-    const warning = commitToolWrite(dir, 'owner-language set', ['project.json']);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
+    commitToolWrite(dir, 'owner-language set', ['project.json'], original);
     return `owner.language: ${language}`;
   } finally { release(); }
 }

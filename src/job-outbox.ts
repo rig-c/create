@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync, realpathSync } from './check-reads.ts';
@@ -6,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import type { Finding } from './check.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
 
 export type PublicationSubject = JobSubject | RecordSubject;
@@ -149,16 +149,16 @@ export function jobHostStateRoot(root: string): string {
  */
 export function ensureJobPrivateIgnores(root: string): Finding | undefined {
   const names = [JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY];
-  const git = (...args: string[]) => spawnSync('git', args, {
-    cwd: root, encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' },
+  const git = (...args: string[]) => spawnGitSync(args, {
+    cwd: root, encoding: 'utf8', literalPathspecs: false, env: { ...process.env, LC_ALL: 'C' },
   });
   const failed = (result: ReturnType<typeof git>): Finding => ({
     code: 'PROJECT_COMMIT_FAILED',
     path: 'project.json',
-    message: `project.json: cannot verify the Git excludes for the private job files (${result.error?.message || result.stderr?.trim() || 'Git exited unsuccessfully'}); repair the project Git work tree`,
+    message: `project.json: cannot verify the Git excludes for the private job files (${gitSpawnError(result) || result.stderr?.trim() || 'Git exited unsuccessfully'}); repair the project Git work tree`,
   });
   const gitPath = git('rev-parse', '--git-path', 'info/exclude');
-  if (gitPath.error || (gitPath.status !== 0 && !/^fatal: not a git repository\b/m.test(gitPath.stderr))) return failed(gitPath);
+  if (gitSpawnError(gitPath) || (gitPath.status !== 0 && !/^fatal: not a git repository\b/m.test(gitPath.stderr))) return failed(gitPath);
   const hasGit = gitPath.status === 0;
   const ignored = (name: string) => git('check-ignore', '--quiet', '--no-index', '--',
     name === JOB_OUTBOX_DIRECTORY ? `${name}/receipt.json` : name);

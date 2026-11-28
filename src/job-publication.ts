@@ -1067,9 +1067,14 @@ function readCurrentPublished(
     pendingEntry = pendingPublications(root).find(entry => !isRecordResult(entry.result)
       && entry.recordHash === recordHash && isDeepStrictEqual(entry.result.selector, selector));
   } catch { /* Read-only publication contexts without private outbox access fall back to HEAD below. */ }
-  const commit = pendingEntry !== undefined
-    ? (pendingEntry.commit ? resolvePublishedRecordCommit(root, recordHash, pendingEntry.commit) : undefined)
-    : resolvePublishedRecordCommit(root, recordHash);
+  let commit: string | undefined;
+  try {
+    commit = pendingEntry !== undefined
+      ? (pendingEntry.commit ? resolvePublishedRecordCommit(root, recordHash, pendingEntry.commit) : undefined)
+      : resolvePublishedRecordCommit(root, recordHash);
+  } catch (error) {
+    refuse('PROJECT_COMMIT_FAILED', `project.json: ${error instanceof Error ? error.message : String(error)}; repair the project Git work tree and rerun rig-create job open --current ${selector.output}`);
+  }
   return {
     selector: selector as unknown as JobSelector,
     plan: null,

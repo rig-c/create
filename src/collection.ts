@@ -23,7 +23,7 @@ import {
   checkTarget,
   FALLBACK_IDENTITY,
   GITIGNORE,
-  hasGitIdentity,
+  gitIdentityArgs,
   IGNORED_DIRS,
   INTERVIEW_DOC_URL,
   run,
@@ -89,18 +89,10 @@ function isObject(v: Json | undefined): v is JsonObject {
   return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v);
 }
 
-function identityArgs(dir: string): { args: string[]; fallback: boolean } {
-  const fallback = !hasGitIdentity(dir);
-  return {
-    fallback,
-    args: fallback ? ['-c', `user.name=${FALLBACK_IDENTITY.name}`, '-c', `user.email=${FALLBACK_IDENTITY.email}`] : [],
-  };
-}
-
 function commitPaths(dir: string, paths: string[], message: string): { commit: string; fallback: boolean } {
   const add = run(['git', 'add', '--', ...paths], dir);
   if (!add.ok) refuse('INIT_GIT_FAILED', `git add failed in ${dir}\n${add.out}`);
-  const identity = identityArgs(dir);
+  const identity = gitIdentityArgs(dir);
   const commit = run(['git', ...identity.args, 'commit', '-q', '-m', message, '--', ...paths], dir);
   if (!commit.ok) refuse('INIT_GIT_FAILED', `git commit failed in ${dir}\n${commit.out}`);
   return { commit: run(['git', 'rev-parse', '--short', 'HEAD'], dir).out, fallback: identity.fallback };

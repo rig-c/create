@@ -201,10 +201,10 @@ export function inputCommand(args: string[], now: number): { stdout: string; exi
       if (error instanceof Refusal) throw error;
       refuse('INPUT_WRITE_FAILED', 'inputs: could not publish the staged project.json record; restore writable project storage and retry');
     }
-    const warning = commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json']);
+    commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json'], before);
     const stdout = json ? JSON.stringify(entry, null, 2)
       : mode === 'add' ? `input: recorded '${path}' (${bytes.length} bytes)` : `input: declared '${path}' as the painting`;
-    return { stdout, exit: 0, ...(warning === undefined ? {} : { stderr: warning }) };
+    return { stdout, exit: 0 };
   } finally {
     try { closeSync(fd); if (!published) unlinkSync(lock); }
     finally { releaseJob(); }

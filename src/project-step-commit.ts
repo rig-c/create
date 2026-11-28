@@ -1,11 +1,13 @@
-import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, closeSync, constants, fstatSync, openSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, posix, sep } from 'node:path';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
 import { CURRENT_KINDS, currentShapeFindings, type CurrentKind } from './current.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
+import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
 import { refuse } from './refusal.ts';
@@ -85,14 +87,19 @@ export interface ChangedStepPath {
   path: string;
 }
 
+export type SharedOriginals = Buffer | ReadonlyMap<string, Buffer | null>;
+
 export interface RecordCommitOptions {
   exactPaths?: readonly string[];
   migratedGitignore?: boolean;
+  gitignoreError?: string;
   partsFiles?: readonly string[];
   filesSha256?: string;
   builtFrom?: readonly StepBinding[];
   previousBuiltFrom?: readonly StepBinding[];
   inPlace?: boolean;
+  originals?: SharedOriginals;
+  rollback?: () => void;
 }
 
 function clampSubject(text: string, max = MAX_SUBJECT): string {
@@ -256,20 +263,130 @@ function changedPathsFromStatus(stdout: string): ChangedStepPath[] {
   return entries;
 }
 
-function projectGit(dir: string, args: string[], input?: string) {
-  return spawnSync('git', ['--no-optional-locks', '--literal-pathspecs', ...args], {
-    cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, input,
+export type GitFailureCause = 'identity' | 'hook' | 'lock' | 'other';
+
+export interface GitFailureInfo {
+  readonly cause: GitFailureCause;
+  readonly detail: string;
+  readonly hookName?: string;
+}
+
+export class GitCommitError extends Error implements GitFailureInfo {
+  readonly cause: GitFailureCause;
+  readonly detail: string;
+  readonly hookName?: string;
+
+  constructor(info: GitFailureInfo) {
+    super(info.detail);
+    this.name = 'GitCommitError';
+    this.cause = info.cause;
+    this.detail = info.detail;
+    if (info.hookName !== undefined) this.hookName = info.hookName;
+  }
+}
+
+export function classifyGitFailure(rawDetail: string, hookFailure?: { name: string; code: number | null }): GitFailureInfo {
+  const trimmed = rawDetail.trim();
+  if (hookFailure) {
+    const detail = !trimmed || trimmed === 'Git exited unsuccessfully'
+      ? `Git hook '${hookFailure.name}' exited with status ${hookFailure.code ?? 'non-zero'}`
+      : trimmed;
+    return { cause: 'hook', detail, hookName: hookFailure.name };
+  }
+  const detail = trimmed || 'Git exited unsuccessfully';
+  if (/index\.lock|\.lock['":\s].*file exists|another git process seems to be running|cannot lock ref\b|unable to create '[^']*\.lock'/i.test(detail)) {
+    return { cause: 'lock', detail };
+  }
+  if (/\b(?:pre-commit|prepare-commit-msg|commit-msg|post-commit)\b.*hook|\bhook\b.*(?:failed|declined|ignored|rejected|exited)|cannot spawn .*hooks\//i.test(detail)) {
+    return { cause: 'hook', detail };
+  }
+  if (/author identity unknown|committer identity unknown|unable to auto-detect email address|empty ident name|please tell me who you are/i.test(detail)) {
+    return { cause: 'identity', detail };
+  }
+  return { cause: 'other', detail };
+}
+
+export function describeGitFailure(error: unknown): GitFailureInfo {
+  if (error instanceof GitCommitError) return error;
+  return classifyGitFailure(error instanceof Error ? error.message : String(error));
+}
+
+export function baselineCauseRemedy(cause: GitFailureCause, dir?: string): string {
+  const target = dir === undefined ? 'history baseline' : `rig-create history baseline ${quote(dir)} --by <operator>`;
+  switch (cause) {
+    case 'lock':
+      return `remove .git/index.lock (or the named .lock file) once no git process is running, then retry ${target}`;
+    case 'hook':
+      return `fix or bypass the failing Git hook in .git/hooks, then retry ${target}`;
+    case 'identity':
+      return `configure git user.name and user.email in this repository (or clear empty GIT_AUTHOR_*/GIT_COMMITTER_* variables), then retry ${target}`;
+    case 'other':
+      return dir === undefined
+        ? 'correct the reported Git error and review the baseline files before retrying history baseline'
+        : `correct the reported Git error and review the saved shared changes with ${target}`;
+  }
+}
+
+function writerCauseRemedy(cause: GitFailureCause): string {
+  switch (cause) {
+    case 'lock':
+      return 'remove .git/index.lock (or the named .lock file) once no git process is running and retry';
+    case 'hook':
+      return 'fix or bypass the failing Git hook in .git/hooks and retry';
+    case 'identity':
+      return 'configure git user.name and user.email in this repository and retry';
+    case 'other':
+      return 'correct the reported Git error and retry';
+  }
+}
+
+function projectGit(dir: string, args: string[], input?: string, extraEnv?: Record<string, string>) {
+  return spawnGitSync(args, {
+    cwd: dir,
+    encoding: 'utf8',
+    optionalLocks: false,
+    input,
+    env: { ...process.env, LC_MESSAGES: 'C', ...extraEnv },
   });
 }
 
 function gitFailure(result: ReturnType<typeof projectGit>): string {
-  return result.error?.message || result.stderr?.trim() || result.stdout?.trim() || 'Git exited unsuccessfully';
+  return gitSpawnError(result) || result.stderr?.trim() || result.stdout?.trim() || 'Git exited unsuccessfully';
 }
 
 function gitRead(dir: string, args: string[], input?: string): string {
   const result = projectGit(dir, args, input);
-  if (result.status !== 0) throw new Error(gitFailure(result));
+  if (gitSpawnError(result) || result.status !== 0) throw new GitCommitError(classifyGitFailure(gitFailure(result)));
   return result.stdout;
+}
+
+function parseTraceHookFailure(tracePath: string): { name: string; code: number | null } | undefined {
+  try {
+    if (!existsSync(tracePath)) return;
+    const hooks = new Map<number, string>();
+    for (const line of readFileSync(tracePath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line) as { event?: unknown; child_id?: unknown; child_class?: unknown; hook_name?: unknown; code?: unknown };
+      if (event.event === 'child_start' && event.child_class === 'hook' && typeof event.child_id === 'number' && typeof event.hook_name === 'string') {
+        hooks.set(event.child_id, event.hook_name);
+      } else if (event.event === 'child_exit' && typeof event.child_id === 'number' && hooks.has(event.child_id) && event.code !== 0) {
+        return { name: hooks.get(event.child_id)!, code: typeof event.code === 'number' ? event.code : null };
+      }
+    }
+  } catch { /* Fall back to stderr classification when trace output is unavailable. */ }
+}
+
+function gitCommitOnly(dir: string, args: string[]): void {
+  const traceDir = mkdtempSync(join(tmpdir(), 'rig-create-git-trace-'));
+  const traceFile = join(traceDir, 'trace.jsonl');
+  try {
+    const result = projectGit(dir, args, undefined, { GIT_TRACE2_EVENT: traceFile });
+    if (result.status !== 0) {
+      throw new GitCommitError(classifyGitFailure(gitFailure(result), parseTraceHookFailure(traceFile)));
+    }
+  } finally {
+    rmSync(traceDir, { recursive: true, force: true });
+  }
 }
 
 function hasProjectGit(dir: string): boolean {
@@ -360,12 +477,42 @@ export function assertCleanProjectStep(dir: string, paths: readonly string[], in
 
 const NO_PROJECT_GIT = 'rig-create: WARN PROJECT_NOT_IN_GIT: project.json: the project and its collection have no Git work tree; saved the files without a commit';
 
-function commitWarning(dir: string, paths: readonly string[], error: unknown): string {
+function restoreSingleFile(full: string, bytes: Buffer | null): void {
+  if (bytes === null) {
+    rmSync(full, { force: true });
+    return;
+  }
+  const temp = join(dirname(full), `.restore-${basename(full)}-${randomUUID()}.tmp`);
+  try {
+    const mode = lstatSync(full, { throwIfNoEntry: false })?.mode;
+    writeFileSync(temp, bytes, { flag: 'wx', mode: 0o600 });
+    if (mode !== undefined) chmodSync(temp, mode & 0o777);
+    renameSync(temp, full);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
+export function restoreSharedOriginals(dir: string, originals: SharedOriginals): string[] {
+  if (Buffer.isBuffer(originals)) {
+    restoreSingleFile(join(dir, 'project.json'), originals);
+    return ['project.json'];
+  }
+  const restored: string[] = [];
+  for (const [path, bytes] of originals) {
+    restoreSingleFile(join(dir, path), bytes);
+    restored.push(path);
+  }
+  return restored;
+}
+
+function keptCommitWarning(dir: string, paths: readonly string[], keepReason: string, error: unknown): string {
+  const info = describeGitFailure(error);
   const baseline = new Set<string>(BASELINE_PATHS);
-  const remedy = paths.some(path => baseline.has(path))
-    ? `review the saved shared changes with rig-create history baseline ${quote(dir)} --by <operator>`
-    : 'review the saved changes before committing';
-  return `rig-create: WARN PROJECT_COMMIT_FAILED: project.json: ${error instanceof Error ? error.message : String(error)}; correct the Git error and ${remedy}`;
+  const action = paths.some(path => baseline.has(path))
+    ? baselineCauseRemedy(info.cause, dir)
+    : writerCauseRemedy(info.cause);
+  return `rig-create: WARN PROJECT_COMMIT_FAILED: project.json (cause: ${info.cause}): ${info.detail}; kept the saved changes because ${keepReason} — ${action}`;
 }
 
 function projectHead(dir: string): string | undefined {
@@ -542,8 +689,11 @@ function baselineTreeEntries(dir: string, commit: string, paths: readonly string
 
 function baselineBlob(dir: string, entry: { mode: string; oid: string } | undefined): Buffer | undefined {
   if (!entry || !/^100(?:644|755)$/.test(entry.mode)) return;
-  const result = spawnSync('git', ['--no-optional-locks', 'cat-file', 'blob', entry.oid], { cwd: dir, maxBuffer: 256 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(result.error?.message || result.stderr?.toString().trim() || 'Git could not read the baseline blob');
+  const result = spawnGitSync(['cat-file', 'blob', entry.oid], { cwd: dir, optionalLocks: false });
+  const spawnErr = gitSpawnError(result);
+  if (spawnErr || result.status !== 0) {
+    throw new Error(spawnErr || result.stderr?.toString('utf8').trim() || 'Git could not read the baseline blob');
+  }
   return result.stdout;
 }
 
@@ -661,7 +811,18 @@ function commitChanges(
   const scope = new Set(paths);
   const additions = listPaths(dir, ['--others', '--exclude-standard'], paths).filter(path => scope.has(path));
   if (additions.length) gitRead(dir, ['add', '--intent-to-add', '--', ...additions]);
-  gitRead(dir, ['commit', '--only', '-m', message, '--', ...paths]);
+  try {
+    const identity = gitIdentityArgs(dir);
+    gitCommitOnly(dir, [...identity.args, 'commit', '--only', '-m', message, '--', ...paths]);
+  } catch (error) {
+    if (additions.length) {
+      try {
+        const head = projectHead(dir);
+        projectGit(dir, head ? ['reset', '-q', head, '--', ...additions] : ['rm', '--cached', '-q', '--', ...additions]);
+      } catch { /* Preserve the original commit error. */ }
+    }
+    throw error;
+  }
 }
 
 function requireUnstaged(dir: string, paths: readonly string[]): void {
@@ -669,8 +830,14 @@ function requireUnstaged(dir: string, paths: readonly string[]): void {
   if (staged.length) throw new Error(`${staged.map(entry => quote(entry.path)).join(', ')} has staged changes`);
 }
 
-/** Save one command's already-validated writes. The caller holds the writer lock. */
-export function commitToolWrite(dir: string, command: string, paths: readonly string[], subject?: string): string | undefined {
+/** Save one command's already-validated writes, rolling back shared paths if the commit fails. */
+export function commitToolWrite(
+  dir: string,
+  command: string,
+  paths: readonly string[],
+  originals: SharedOriginals,
+  subject?: string,
+): void {
   if (!paths.length) return;
   try {
     if (!hasProjectGit(dir)) return;
@@ -681,7 +848,31 @@ export function commitToolWrite(dir: string, command: string, paths: readonly st
     commitChanges(dir, command, command, subject === undefined ? formatActionGroups(`${command}: `, changed.map(entry => ({ ...entry, name: entry.path })))
       : clampSubject(cleanToken(subject)), changed, []);
   } catch (error) {
-    return commitWarning(dir, paths, error);
+    const restored = restoreSharedOriginals(dir, originals);
+    const info = describeGitFailure(error);
+    refuse('PROJECT_COMMIT_FAILED', `project.json: ${info.detail}; restored ${restored.join(', ')} to pre-write bytes and left any other produced files untracked — ${writerCauseRemedy(info.cause)}`);
+  }
+}
+
+/** Commit writes whose external side effects already happened, keeping the saved record for history baseline on failure. */
+export function commitKeptToolWrite(
+  dir: string,
+  command: string,
+  paths: readonly string[],
+  keepReason: string,
+  subject?: string,
+): string | undefined {
+  if (!paths.length) return;
+  try {
+    if (!hasProjectGit(dir)) return;
+    const scope = projectPaths(paths);
+    requireUnstaged(dir, scope);
+    const changed = exactChanges(dir, scope);
+    if (!changed.length) return;
+    commitChanges(dir, command, command, subject === undefined ? formatActionGroups(`${command}: `, changed.map(entry => ({ ...entry, name: entry.path })))
+      : clampSubject(cleanToken(subject)), changed, []);
+  } catch (error) {
+    return keptCommitWarning(dir, paths, keepReason, error);
   }
 }
 
@@ -709,12 +900,13 @@ export function commitProjectBaseline(dir: string, operator: string): string[] {
   return changed.map(entry => entry.path);
 }
 
-/** After a successful write, commit just its paths. Any Git failure leaves the saved data usable. */
+/** After a successful write, commit just its paths, rolling back tracked changes if the commit fails. */
 export function commitProjectStep(
   dir: string, kind: Step, writer: string, path: string, trackedTree?: string, stale: string[] = [], options: RecordCommitOptions = {},
 ): string | undefined {
   try {
     if (!hasProjectGit(dir)) return NO_PROJECT_GIT;
+    if (options.gitignoreError) throw new Error(options.gitignoreError);
     const written = [path, ...(options.migratedGitignore ? ['.gitignore'] : [])];
     const scopes = [...written, ...(trackedTree ? [trackedTree] : [])];
     const exact = trackedTree && options.exactPaths === undefined ? undefined : projectPaths([...written, ...(options.exactPaths ?? [])]);
@@ -731,7 +923,13 @@ export function commitProjectStep(
     const command = trackedTree ? `record ${kind}` : `${kind} write`;
     commitChanges(dir, command, cleanToken(writer), stepCommitSubject(kind, path, trackedTree, changed, options), changed, stale);
   } catch (error) {
-    return commitWarning(dir, [path, ...(options.exactPaths ?? [])], error);
+    const restored = options.originals ? restoreSharedOriginals(dir, options.originals) : [];
+    options.rollback?.();
+    const info = describeGitFailure(error);
+    const summary = restored.length > 0
+      ? `restored ${restored.join(', ')} to pre-write bytes and left any other produced files untracked`
+      : 'left newly produced files untracked';
+    return refuse('PROJECT_COMMIT_FAILED', `${path}: ${info.detail}; ${summary} — ${writerCauseRemedy(info.cause)}`);
   }
 }
 
@@ -744,16 +942,18 @@ function findProjectRepo(dir: string): string | undefined {
 /** Verify that `commit` in the project or collection Git repository holds `project.json` with `recordHash`. */
 export function resolvePublishedRecordCommit(dir: string, recordHash: string, candidate?: string): string | undefined {
   if (!findProjectRepo(dir)) return undefined;
-  const git = (args: string[], encoding?: BufferEncoding) =>
-    spawnSync('git', ['--literal-pathspecs', ...args], { cwd: dir, ...(encoding ? { encoding } : {}) });
   let sha = candidate;
   if (!sha) {
-    const rev = git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], 'utf8');
+    const rev = spawnGitSync(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: dir, encoding: 'utf8' });
+    const revErr = gitSpawnError(rev);
+    if (revErr) throw new Error(revErr);
     if (rev.status !== 0 || typeof rev.stdout !== 'string') return undefined;
     sha = rev.stdout.trim();
   }
   if (!/^[a-f0-9]{40}$/.test(sha)) return undefined;
-  const shown = git(['show', `${sha}:./project.json`]);
+  const shown = spawnGitSync(['show', `${sha}:./project.json`], { cwd: dir });
+  const showErr = gitSpawnError(shown);
+  if (showErr) throw new Error(showErr);
   if (shown.status !== 0 || !Buffer.isBuffer(shown.stdout)) return undefined;
   return createHash('sha256').update(shown.stdout).digest('hex') === recordHash ? sha : undefined;
 }
@@ -775,7 +975,7 @@ export function commitCurrentPublication(
       },
     };
   }
-  const git = (args: string[]) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: dir, encoding: 'utf8' });
+  const git = (args: string[]) => spawnGitSync(args, { cwd: dir, encoding: 'utf8' });
   const failed = (why: string): { warning: Finding } => ({
     warning: {
       code: 'PROJECT_COMMIT_FAILED',
@@ -785,14 +985,21 @@ export function commitCurrentPublication(
   });
   const manifest = 'review-live.json';
   const parents = [...new Set(closurePaths.filter(path => path !== manifest && path !== 'project.json'))];
-  const parent = resolvePublishedRecordCommit(dir, recordHash);
+  let parent: string | undefined;
+  try {
+    parent = resolvePublishedRecordCommit(dir, recordHash);
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error));
+  }
   if (!parent) return failed('HEAD does not hold the frozen publication record; review pending shared edits with rig-create history baseline --by <operator>');
   if (!mayCommitManifest) return failed(`${manifest} already had pending edits before publication`);
   if (parents.length > 0) {
     const visible = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...parents]);
-    if (visible.status !== 0) return failed(visible.error?.message ?? visible.stderr);
+    const visibleErr = gitSpawnError(visible);
+    if (visibleErr || visible.status !== 0) return failed(visibleErr || visible.stderr);
     const tree = git(['ls-tree', '-r', '-z', parent, '--', ...parents]);
-    if (tree.status !== 0) return failed(tree.error?.message ?? tree.stderr);
+    const treeErr = gitSpawnError(tree);
+    if (treeErr || tree.status !== 0) return failed(treeErr || tree.stderr);
     const blobs = new Map(pathsFrom(tree.stdout).flatMap(entry => {
       const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
       return match ? [[match[2]!, match[1]!] as const] : [];
@@ -807,8 +1014,19 @@ export function commitCurrentPublication(
       return failed(`${path} differs from the publication input at HEAD`);
     }
   }
-  const warning = commitToolWrite(dir, 'publish current', [manifest], `publish: current ${output} ${recordHash.slice(0, 12)}`);
+  const warning = commitKeptToolWrite(
+    dir,
+    'publish current',
+    [manifest],
+    'the current Review publication proceeds without a commit',
+    `publish: current ${output} ${recordHash.slice(0, 12)}`,
+  );
   if (warning) return failed(warning);
-  const commit = resolvePublishedRecordCommit(dir, recordHash);
+  let commit: string | undefined;
+  try {
+    commit = resolvePublishedRecordCommit(dir, recordHash);
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error));
+  }
   return commit ? { commit } : failed('the publication record changed while saving the manifest');
 }

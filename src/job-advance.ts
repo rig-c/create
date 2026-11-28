@@ -66,19 +66,22 @@ export function commitAdvance(
   project: JsonObject,
   writeRecord: (temp: string, target: string, bytes: Buffer) => void = defaultWriteRecord,
   assets: readonly string[] = [],
-): string | undefined {
+  original?: Buffer,
+): void {
   const stage = String(project.stage);
   const serialized = `${JSON.stringify(project, null, 2)}\n`;
   if (!isPublishAdvanceStage(stage) || !readWriterBinding(dir)) {
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
+    const preWrite = original ?? readFileSync(file);
     const temp = join(dir, `.project.json.advance-${process.pid}-${crypto.randomUUID()}`);
     try {
       defaultWriteRecord(temp, file, Buffer.from(serialized));
     } finally {
       rmSync(temp, { force: true });
     }
-    return commitToolWrite(dir, 'advance', ['project.json', ...assets]);
+    commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite);
+    return;
   }
   // Current stage approval happens in owner chat. The advance can leave the existing Review page open.
   if (isCurrentProject(project)) {
@@ -87,11 +90,12 @@ export function commitAdvance(
   }
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, assets, true);
+  const preWrite = original ?? readFileSync(file);
   const temp = join(dir, `.project.json.advance-${process.pid}-${Date.now()}`);
   try {
     writeRecord(temp, file, Buffer.from(serialized));
   } finally {
     rmSync(temp, { force: true });
   }
-  return commitToolWrite(dir, 'advance', ['project.json', ...assets]);
+  commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite);
 }

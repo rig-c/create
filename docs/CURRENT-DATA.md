@@ -465,8 +465,12 @@ Commit rules for the final design:
   warn with `PROJECT_NOT_IN_GIT` when Git is unavailable.
 - A collection member commits in its collection's repository
   (`docs/PROJECT.md:36-38`).
-- A failed commit keeps the written record. It raises WARN
-  `PROJECT_COMMIT_FAILED` with a recovery command.
+- A failed commit rolls back the shared paths it wrote (`project.json`,
+  `package.json`, `bun.lock`) to their pre-write bytes, keeps other newly
+  produced files untracked, and refuses with `PROJECT_COMMIT_FAILED`. Writers
+  whose external Review host side effects already happened (`job open`,
+  `job withdraw-act`, `job close` with a disposition) keep the saved record and
+  raise WARN `PROJECT_COMMIT_FAILED` naming the cause and `history baseline`.
 - **A failed Git commit never blocks looking at the work.** `job open --current`
   checks for an exact committed closure before attempting the manifest commit. If
   either Git step fails, it raises WARN

@@ -587,8 +587,7 @@ export function ledgerCommand(args: string[], now: number): { stdout: string; ex
     if (rejected !== undefined) refuse(rejected.code, rejected.message);
     assertCleanProjectStep(dir, ['project.json']);
     writeRecord(file, original, project, 'ledger', 'LEDGER_SOURCE_CHANGED');
-    const warning = commitToolWrite(dir, `ledger ${action}`, ['project.json']);
-    return { stdout: json ? JSON.stringify(row, null, 2) : `ledger: ${action === 'add' ? 'added' : 'retired'} ${id}`, exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }) };
+    commitToolWrite(dir, `ledger ${action}`, ['project.json'], original);
+    return { stdout: json ? JSON.stringify(row, null, 2) : `ledger: ${action === 'add' ? 'added' : 'retired'} ${id}`, exit: 0 };
   } finally { release(); }
 }

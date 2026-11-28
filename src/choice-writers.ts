@@ -146,8 +146,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
         }
       });
       const paths = binding ? [...recordPaths, binding.path] : recordPaths;
-      const warning = commitToolWrite(dir, 'interview-options', paths);
-      if (warning !== undefined) process.stderr.write(`${warning}\n`);
+      commitToolWrite(dir, 'interview-options', paths, bytes);
       return output;
     };
     if (opts.adopt) {
@@ -295,8 +294,7 @@ function closeInterviewComment(args: string[], now: number): string {
     if (!replay) {
       const next = { ...project, interview_comment_closures: [...asArray(project.interview_comment_closures), row] };
       save(file, dir, project, next, now, [], [], bytes, () => assertCleanProjectStep(dir, ['project.json']));
-      const warning = commitToolWrite(dir, 'interview-answer', ['project.json']);
-      if (warning !== undefined) process.stderr.write(`${warning}\n`);
+      commitToolWrite(dir, 'interview-answer', ['project.json'], bytes);
     }
     return JSON.stringify(row);
   } finally { release(); }
@@ -337,8 +335,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     assertTurnBody(draft.item.id, draft.answer, draft.item.path);
     applyInterviewAnswer(dir, next, draft);
     save(file,dir,project,next,now,[],[{ id: draft.item.id, correction: draft.correction }],original,() => assertCleanProjectStep(dir, ['project.json']));
-    const warning = commitToolWrite(dir, 'interview-answer', ['project.json']);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
+    commitToolWrite(dir, 'interview-answer', ['project.json'], original);
     return JSON.stringify(draft.answer);
   } finally { release(); }
 }); }
@@ -379,8 +376,7 @@ function stepPlanDecision(opts: Args, now: number): string {
     item.record[item.kind === 'framing' ? 'answer' : 'guide'] = answer;
     // Like every other answer writer: steps resting on the new value are marked for revision, not refused.
     save(file,dir,project,next,now,[],[{ id: item.id, correction: false }],bytes,() => assertCleanProjectStep(dir, ['project.json']));
-    const warning = commitToolWrite(dir, 'interview-decision', ['project.json']);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
+    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes);
     return JSON.stringify(answer);
   } finally { release(); }
 }
@@ -408,8 +404,7 @@ export function interviewDecisionCommand(args: string[], now: number): string { 
     assertTurnBody(item.id,{agent_decision:item.raw.agent_decision},item.path);
     validateChoice(dir,next,item,item.raw);
     save(file,dir,project,next,now,baseline,[{id:item.id,correction:false}],bytes,() => assertCleanProjectStep(dir, ['project.json']));
-    const warning = commitToolWrite(dir, 'interview-decision', ['project.json']);
-    if (warning !== undefined) process.stderr.write(`${warning}\n`);
+    commitToolWrite(dir, 'interview-decision', ['project.json'], bytes);
     return JSON.stringify(item.raw.agent_decision);
   } finally { release(); }
 }); }

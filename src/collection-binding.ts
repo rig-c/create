@@ -26,7 +26,7 @@ import {
 } from './collection-binding-reader.ts';
 import { acquireJobLock, pendingPublications, readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
-import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
+import { assertCleanProjectStep, commitToolWrite, trackedProjectStepPaths } from './project-step-commit.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
@@ -275,6 +275,8 @@ export function writeCollectionBinding(
   const outAbs = join(realRoot, outPath);
   let previousBindingBytes: Buffer | null = null;
   let bindingWritten = false;
+  let recordWritten = false;
+  let wasTrackedBinding = false;
   const createdDirs: string[] = [];
   let committed = false;
 
@@ -409,6 +411,7 @@ export function writeCollectionBinding(
       const assets = eligibleBoundPaths([outPath]);
       assertCleanProjectStep(realRoot, ['project.json']);
       assertCleanProjectStep(realRoot, assets, true);
+      wasTrackedBinding = hadExistingBinding && trackedProjectStepPaths(realRoot, [outPath]).length > 0;
 
       const parentDir = dirname(outAbs);
       if (!existsSync(parentDir)) {
@@ -436,10 +439,10 @@ export function writeCollectionBinding(
       const tmpProject = join(realRoot, `.project-${process.pid}-${randomUUID()}.tmp`);
       writeFileSync(tmpProject, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx' });
       renameSync(tmpProject, projectFile);
-      committed = true;
+      recordWritten = true;
 
-      const warning = commitToolWrite(realRoot, 'collection-binding', ['project.json', ...assets]);
-      if (warning !== undefined) process.stderr.write(`${warning}\n`);
+      commitToolWrite(realRoot, 'collection-binding', ['project.json', ...assets], originalProjectBytes);
+      committed = true;
 
       return {
         dir: realRoot,
@@ -450,20 +453,24 @@ export function writeCollectionBinding(
     }
   } finally {
     if (!committed && bindingWritten) {
-      try {
-        if (previousBindingBytes !== null) {
-          writeFileSync(outAbs, previousBindingBytes);
-        } else {
-          rmSync(outAbs, { force: true });
-        }
-      } catch {
-        /* Best-effort rollback of unstaged binding file. */
-      }
-      for (const d of [...createdDirs].reverse()) {
+      if (!recordWritten || wasTrackedBinding) {
         try {
-          rmdirSync(d);
+          if (previousBindingBytes !== null) {
+            writeFileSync(outAbs, previousBindingBytes);
+          } else {
+            rmSync(outAbs, { force: true });
+          }
         } catch {
-          /* Best-effort cleanup of newly created parent directories. */
+          /* Best-effort rollback of unstaged binding file. */
+        }
+        if (!recordWritten) {
+          for (const d of [...createdDirs].reverse()) {
+            try {
+              rmdirSync(d);
+            } catch {
+              /* Best-effort cleanup of newly created parent directories. */
+            }
+          }
         }
       }
     }

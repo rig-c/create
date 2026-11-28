@@ -1,19 +1,19 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { CURRENT_KINDS } from './current.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { CURRENT_SCENE_PATH } from './scene.ts';
 import type { CommandResult } from './interview.ts';
 import { acquireJobLock, tryJobDirectoryLock } from './job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST } from './job-publication.ts';
-import { baselineCommitMatches, commitProjectBaseline } from './project-step-commit.ts';
-import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
+import { baselineCauseRemedy, baselineCommitMatches, commitProjectBaseline, describeGitFailure } from './project-step-commit.ts';
+import { formatRefusal, Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { BASELINE_PATHS } from './writer-commit-paths.ts';
 
 const USAGE = 'history [<dir>] [--json]';
 const SPEC_PATHS = { scene: CURRENT_SCENE_PATH, direction: CURRENT_DIRECTION_PATH } as const;
-const BASELINE_USAGE = 'history baseline [<dir>] --by <operator>';
+const BASELINE_USAGE = 'history baseline [<dir>] --by <operator> [--json]';
 const LEGACY_PUBLISH = /^publish: current (?:parts|rig|motion|direction) [0-9a-f]{12}$/;
 const quote = (arg: string): string => "'" + arg.replaceAll("'", "'\\''") + "'";
 
@@ -25,14 +25,13 @@ type Entry = {
 type StepScope = { paths: Set<string>; command?: string; operator?: string; baselineAssets?: Map<string, string> };
 
 function git(dir: string, ...args: string[]) {
-  return spawnSync('git', ['--literal-pathspecs', ...args], {
-    cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-  });
+  return spawnGitSync(args, { cwd: dir, encoding: 'utf8' });
 }
 
 function gitOutput(result: ReturnType<typeof git>, dir: string): string {
-  if (result.status !== 0) {
-    const why = result.error?.message ?? result.stderr?.trim();
+  const spawnErr = gitSpawnError(result);
+  if (spawnErr || result.status !== 0) {
+    const why = spawnErr || result.stderr?.trim();
     refuse('HISTORY_READ_FAILED', `${join(dir, 'project.json')}: ${why || 'Git could not read the history'}. Repair or fetch the project Git history and retry history.`);
   }
   return result.stdout;
@@ -198,7 +197,17 @@ function readHistory(dir: string, repo: string, head: string): Entry[] {
 }
 
 function historyBaseline(args: string[]): CommandResult {
-  const [first, second, third, ...extra] = args;
+  let json = false;
+  const filtered: string[] = [];
+  for (const arg of args) {
+    if (arg === '--json') {
+      if (json) refuse('HISTORY_USAGE', `history baseline: use rig-create ${BASELINE_USAGE}`, USAGE_EXIT);
+      json = true;
+    } else {
+      filtered.push(arg);
+    }
+  }
+  const [first, second, third, ...extra] = filtered;
   const target = first === '--by' ? third : first;
   const flag = first === '--by' ? first : second;
   const operator = first === '--by' ? second : third;
@@ -210,6 +219,7 @@ function historyBaseline(args: string[]): CommandResult {
     refuse('PROJECT_JSON_MISSING', `${requested}: name a project or collection to establish a baseline`);
   }
   const dir = realpathSync(requested);
+  const cleanOperator = operator.replace(/[\r\n\t\0]+/g, ' ').replace(/\s+/g, ' ').trim();
   let releaseRecord: (() => void) | null = null;
   let releaseJob: (() => void) | null = null;
   let releasePlan: (() => void) | null = null;
@@ -219,11 +229,39 @@ function historyBaseline(args: string[]): CommandResult {
     releaseJob = acquireJobLock(dir);
     releasePlan = tryJobDirectoryLock(join(dir, '.plan.lock'));
     if (!releasePlan) refuse('PLAN_WRITE_CONFLICT', 'project.json: finish the active plan writer before retrying history baseline');
-    const paths = commitProjectBaseline(dir, operator);
-    return { stdout: paths.length ? `history baseline: attribution unverified (${paths.join(', ')})` : 'history baseline: baseline paths are clean', exit: 0 };
+    const paths = commitProjectBaseline(dir, cleanOperator);
+    return {
+      stdout: json
+        ? JSON.stringify({
+          ok: true,
+          committed: paths.length > 0,
+          attribution: 'unverified',
+          operator: cleanOperator,
+          files: paths,
+        }, null, 2)
+        : (paths.length ? `history baseline: attribution unverified (${paths.join(', ')})` : 'history baseline: baseline paths are clean'),
+      exit: 0,
+    };
   } catch (error) {
     if (error instanceof Refusal) throw error;
-    return refuse('HISTORY_BASELINE_FAILED', `project.json: ${error instanceof Error ? error.message : String(error)}; correct the Git error and review the baseline files before retrying history baseline`);
+    const { cause, detail } = describeGitFailure(error);
+    const remedy = baselineCauseRemedy(cause);
+    const message = `project.json (cause: ${cause}): ${detail}\nremedy: ${remedy}`;
+    if (json) {
+      return {
+        stdout: JSON.stringify({
+          ok: false,
+          code: 'HISTORY_BASELINE_FAILED',
+          cause,
+          path: 'project.json',
+          message,
+          remedy,
+        }, null, 2),
+        stderr: formatRefusal(new Refusal('HISTORY_BASELINE_FAILED', message)),
+        exit: 1,
+      };
+    }
+    return refuse('HISTORY_BASELINE_FAILED', message);
   } finally {
     try { releasePlan?.(); }
     finally {
@@ -249,7 +287,7 @@ export function historyCommand(args: string[]): CommandResult {
   const repo = projectRepo(dir);
   if (!repo) return empty('no project or collection work tree');
   const root = git(dir, 'rev-parse', '--show-toplevel');
-  if (root.error) gitOutput(root, dir);
+  if (gitSpawnError(root)) gitOutput(root, dir);
   if (root.status !== 0 || realpathSync(root.stdout.replace(/\n$/, '')) !== repo) {
     return empty('no project or collection work tree');
   }

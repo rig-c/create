@@ -80,12 +80,13 @@ function options(args: string[], command: 'pause' | 'resume'): { positional: str
 function commit(
   dir: string,
   file: string,
+  original: Buffer,
   project: JsonObject,
   entry: JsonObject,
   stage: string,
   now: number,
   command: 'pause' | 'resume',
-): string | undefined {
+): void {
   if (project.pauses !== undefined && !Array.isArray(project.pauses)) refuse('PAUSE_MALFORMED', 'pauses: must be a list; preserve existing history');
   const candidate: JsonObject = { ...project, pauses: [...asArray(project.pauses), entry], stage };
   const rejected = newRefusals(dir, project, candidate, { now, resumeStage: stage === PAUSED_STAGE ? undefined : stage })[0];
@@ -94,7 +95,7 @@ function commit(
   const tmp = join(dirname(file), `.pause-${process.pid}-${crypto.randomUUID()}.tmp`);
   try { writeFileSync(tmp, `${JSON.stringify(candidate, null, 2)}\n`, { flag: 'wx' }); renameSync(tmp, file); }
   finally { rmSync(tmp, { force: true }); }
-  return commitToolWrite(dir, command, ['project.json']);
+  commitToolWrite(dir, command, ['project.json'], original);
 }
 
 export function pauseCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
@@ -103,7 +104,7 @@ export function pauseCommand(args: string[], now: number): { stdout: string; exi
   readProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);
   try {
-    const { file, project } = readProject(dir);
+    const { file, project, bytes: original } = readProject(dir);
     const from = String(project.stage);
     if (from === PAUSED_STAGE) refuse('PAUSE_ALREADY_PAUSED', 'stage: already paused; resume from the recorded stage, then use amend if an artifact needs changing');
     if (!pausable(from)) refuse('PAUSE_STAGE_INVALID', `stage: ${from} is not a stage in the order before accepted; only work in progress can be paused`);
@@ -119,11 +120,10 @@ export function pauseCommand(args: string[], now: number): { stdout: string; exi
     }
     entry.verbatim = readVerbatim(opts['--verbatim-file'] ?? '-');
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
-    const warning = commit(dir, file, project, entry, PAUSED_STAGE, now, 'pause');
+    commit(dir, file, original, project, entry, PAUSED_STAGE, now, 'pause');
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `pause: ${from} -> ${PAUSED_STAGE}`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     release();
@@ -137,17 +137,16 @@ export function resumeCommand(args: string[], now: number): { stdout: string; ex
   readProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);
   try {
-    const { file, project } = readProject(dir);
+    const { file, project, bytes: original } = readProject(dir);
     if (project.stage !== PAUSED_STAGE) refuse('RESUME_NOT_PAUSED', `stage: ${String(project.stage)} is not paused; there is nothing to resume`);
     const from = pausedFrom(project);
     if (target !== from) refuse('RESUME_STAGE_MISMATCH', `stage: the project was paused from ${from}, not ${target}; resume ${from}, then advance when ready or use amend if an artifact needs changing`);
     const entry: JsonObject = { from_stage: PAUSED_STAGE, stage: target, by: opts['--by']!, at: new Date(now).toISOString(), verbatim: readVerbatim(opts['--verbatim-file'] ?? '-') };
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
-    const warning = commit(dir, file, project, entry, target, now, 'resume');
+    commit(dir, file, original, project, entry, target, now, 'resume');
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `resume: ${PAUSED_STAGE} -> ${target}`,
       exit: 0,
-      ...(warning === undefined ? {} : { stderr: warning }),
     };
   } finally {
     release();

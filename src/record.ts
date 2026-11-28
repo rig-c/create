@@ -29,8 +29,8 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
+import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
-import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const RECORD_HELP = `record:
   rig-create record parts [<dir>] --from <producer out> --config <rig config> [--ledger-report <file>] [--by <who>] [--json]
@@ -820,7 +820,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
         rawBoundMap.set(entry.path, entry.sha256);
       }
     }
-    const commitBoundPaths = eligibleBoundPaths([...rawBoundMap.keys()]);
+    const commitBoundPaths = trackableBoundPaths(dir, [...rawBoundMap.keys()], { allowPartsOutputs: true });
     const commitBoundHashes = new Map(commitBoundPaths.map(path => [path, rawBoundMap.get(path)!]));
 
     // Install by rename (never copy): old tree aside, new tree in place, record, then delete the old tree.

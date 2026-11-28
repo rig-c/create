@@ -12,8 +12,8 @@ import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { SCENE_CHOICE_MISMATCH, resolveAgentCitationSpec } from './scene-authority.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, currentSceneRig, validateCurrentScene, SceneError, plateRegistration, pngDimensions, sceneBytes, sceneFail } from './scene.ts';
+import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
-import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const SCENE_HELP = `scene write --background <path> [--foreground <path>] [--animation <name>]
   [--background-rect x,y,w,h] [--foreground-rect x,y,w,h] --citations-file <file> [<dir>]
@@ -141,7 +141,7 @@ function writeCurrentScene(args: string[], now: number, hooks: SceneWriteHooks):
     }
     return doc;
   }, hooks.beforeCommit);
-  const composeAssets = composePath ? eligibleBoundPaths([composePath]) : [];
+  const composeAssets = composePath ? trackableBoundPaths(dir, [composePath]) : [];
   const writer = ['scene', ...args.map(arg => (arg === composePath && /\s/.test(arg) ? JSON.stringify(arg) : arg))].join(' ');
   const commitWarning = commitProjectStep(dir, 'scene', writer, CURRENT_SCENE_PATH, undefined, [], {
     ...(restoreTracked ? { rollback: restoreTracked } : {}),

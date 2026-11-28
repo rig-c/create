@@ -41,26 +41,25 @@ Feedback and approval never gate writes. Machine-read values:
 3. **Rig and animation (`motion`).** Build and check via next, run
    `rig-create record rig --from <dir> --config <file>`, and check the rig and
    motion against the painting at a fixed view.
-4. **Direction (`direction`).** Ask camera/depth, timing and
-   composition in chat against the recorded rig. Use `templates/example-current` option JSON as a specimen. For a new rig, refresh `drafted_at` and the `current-rig`
-   context's run and config paths and hashes. Set `target.files_sha256` from the rig
-   and `target.record_sha256` to the SHA-256 of its compact recursively key-sorted JSON.
-   Omit `signoff_at` without a signoff. Retain each shown set with
-   `rig-create interview-options <question> --file <set.json>`. Relay the
-   owner's actual pick with
+4. **Direction (`direction`).** Ask camera/depth, timing and composition in chat
+   against the recorded rig. See `templates/example-current` for option sets.
+   For a new rig, refresh `drafted_at`,
+   `current-rig` run/config paths and hashes, and `target.files_sha256`.
+   Hash compact, recursively key-sorted rig JSON for `target.record_sha256`.
+   Include `signoff_at` only with a signoff. Retain each set with
+   `rig-create interview-options <question> --file <set.json>`. Relay picks with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
-   After each pick, read next while still at post-interview. Follow its
-   remaining work before advancing. Register any background with
-   `rig-create input add <path> --origin <words>`. Render with the producer
-   command from next, then use `rig-create record motion --from <dir>`.
-   Bind keyed options to the shown Parts scene in
-   `value.compose.camera_scene: {path,sha256}`. Use
+   After each pick, finish next's post-interview work before advancing.
+   Register backgrounds with `rig-create input add <path> --origin <words>`.
+   Render as next directs, then run `rig-create record motion --from <dir>`.
+   Bind options to their Parts scene in `value.compose.camera_scene: {path,sha256}`.
    `rig-create scene write --compose-scene <file>` and
-   `rig-create direction write --file <json>` with the take and citations
-   to the recorded choices. Run the compose command from next and
-   `rig-create record direction --from <dir> --direction specs/direction/direction.json`.
-   Inspect the take, check it and follow next to
-   `rig-create advance accepted`. To close a bounce withdrawn in chat, run
+   `rig-create direction write --file <json>` with the take and choice citations.
+   Compose as next directs and run
+   `rig-create record direction --from <dir> --direction specs/direction/direction.json [--answers-feedback <ref> | --leaves-feedback <value>]`.
+   Answer or leave each open verdict. Use the owner's language for reasons.
+   Inspect and check the take. `rig-create advance accepted` needs no approval.
+   Resolve open objections first. Relay withdrawals with
    `rig-create feedback withdraw <N>:<K> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
 
 **Live Review loop**

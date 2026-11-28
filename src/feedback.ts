@@ -7,7 +7,7 @@ import { closeSync, fsyncSync, mkdirSync, openSync, rmdirSync, rmSync, writeFile
 import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
 import { dirname, join } from 'node:path';
 import { validCarriedRigDraftVerdict } from './rig-draft-verdict.ts';
-import { asArray, asString, collectItems, isCurrentPathProject, isObject, itemFor, type Ctx, type Finding, type Item } from './check.ts';
+import { asArray, asString, collectItems, isCurrentPathProject, isObject, itemFor, type CheckReport, type Ctx, type Finding, type Item } from './check.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { answersOf, askAnswers } from './provenance.ts';
 import { refuse } from './refusal.ts';
@@ -63,11 +63,19 @@ export interface FeedbackSummary {
   /** The versions whose `answers_feedback` lists this verdict. */
   readonly answered_by: number[];
   readonly answered_by_current_direction?: true;
+  readonly left_open_by_current_direction?: DirectionFeedbackLeave;
   /** `true` once a later human acceptance of the same review on the same version or a relayed withdrawal withdrew it. */
   readonly withdrawn: boolean;
   readonly withdrawn_by_owner?: true;
   /** Read through the adopted version binding while this bounce is open. */
   readonly open_direction_comment?: OpenDirectionComment;
+}
+
+export type DirectionFeedbackLeave = { version: number; verdict: number; next: 'owner' | 'agent'; reason: string };
+
+export function openDirectionFeedback(report: Pick<CheckReport, 'warnings' | 'feedback'>): FeedbackSummary[] {
+  const paths = new Set(report.warnings.filter(finding => finding.code === 'FEEDBACK_OPEN').map(finding => finding.path));
+  return report.feedback.filter(row => row.review === 'direction-review' && paths.has(row.verdict));
 }
 
 interface VersionRec {
@@ -117,6 +125,12 @@ export function feedbackReferenceFinding(project: JsonObject, n: number, ref: Js
 export function parseFeedbackPair(value: string): { version: number; verdict: number } | null {
   const match = /^(\d+):(\d+)$/.exec(value);
   return match ? { version: Number(match[1]), verdict: Number(match[2]) } : null;
+}
+
+export function directionFeedbackLeaveDetails(next: unknown, reason: unknown): Pick<DirectionFeedbackLeave, 'next' | 'reason'> | undefined {
+  if ((next === 'owner' || next === 'agent') && typeof reason === 'string' && reason.trim().length > 0 && [...reason].length <= 300) {
+    return { next, reason };
+  }
 }
 
 const DIRECTION_FEEDBACK_PATH = 'current.direction.answers_feedback';
@@ -284,6 +298,7 @@ export function checkFeedback(ctx: Ctx, now = Infinity): FeedbackSummary[] {
   const direction = isObject(directionNode) ? directionNode : undefined;
   const adopted = isObject(direction?.adopted) ? direction.adopted.version : undefined;
   const currentRefs = currentDirectionFeedbackRefs(direction, ctx.refusals);
+  const currentLeaves = adopted === undefined ? asArray(direction?.leaves_feedback).filter(isObject) : [];
   const directionAt = Date.parse(asString(direction?.at) ?? '');
   const summaries: FeedbackSummary[] = [];
   const push = (code: string, path: string, message: string): void => {
@@ -404,6 +419,12 @@ export function checkFeedback(ctx: Ctx, now = Infinity): FeedbackSummary[] {
         && versions.filter(version => version.n === v.n).length === 1
         && Date.parse(asString(d.at) ?? '') <= directionAt;
       if (answeredByCurrent) currentRefs.delete(key);
+      const matchingLeaves = openDirection && !answeredByCurrent && Date.parse(asString(d.at) ?? '') <= directionAt
+        && versions.filter(version => version.n === v.n).length === 1
+        ? currentLeaves.filter(row => row.version === v.n && row.verdict === index) : [];
+      const leave = matchingLeaves.length === 1 ? matchingLeaves[0] : undefined;
+      const details = directionFeedbackLeaveDetails(leave?.next, leave?.reason);
+      const leftOpen = details && { version: v.n, verdict: index, ...details };
       const openDirectionComment: OpenDirectionComment | undefined =
         openDirection && !answeredByCurrent && v.n === adopted && typeof d.verbatim === 'string'
           ? { field: 'current.direction', verdict: path, by: asString(d.by), at: asString(d.at),
@@ -419,6 +440,7 @@ export function checkFeedback(ctx: Ctx, now = Infinity): FeedbackSummary[] {
         items: counts,
         answered_by: by,
         ...(answeredByCurrent ? { answered_by_current_direction: true } as const : {}),
+        ...(leftOpen ? { left_open_by_current_direction: leftOpen } : {}),
         withdrawn,
         ...(withdrawnByOwner ? { withdrawn_by_owner: true } as const : {}),
         ...(openDirectionComment ? { open_direction_comment: openDirectionComment } : {}),
@@ -431,10 +453,16 @@ export function checkFeedback(ctx: Ctx, now = Infinity): FeedbackSummary[] {
           `${path}: v${v.n} was bounced, and ${later.join(', ')} ${later.length === 1 ? 'was' : 'were'} built since without listing it in answers_feedback ({ "version": ${v.n}, "verdict": ${index} }); the next version answers the feedback it was built from`,
         );
       } else {
-        const message = openDirectionComment
+        const message = leftOpen
+          ? `${path}: the current take leaves this verdict open for the ${leftOpen.next}. Agent's reason: ${JSON.stringify(leftOpen.reason)}`
+          : openDirectionComment
           ? `${path}: current.direction uses bounced v${v.n}. Open comment from ${openDirectionComment.by}: ${JSON.stringify(openDirectionComment.verbatim)}. Use this feedback when rebuilding current.direction.`
           : `${path}: v${v.n} was bounced and no later version is built yet; the next version lists { "version": ${v.n}, "verdict": ${index} } in answers_feedback`;
         ctx.warnings.push({ code: 'FEEDBACK_OPEN', path, message });
+        if (openDirection && ctx.stage === 'accepted') {
+          ctx.warnings.push({ code: 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED', path,
+            message: `${path}: the recorded stage is accepted with this verdict still open. Record a take that answers it with --answers-feedback ${key}, or relay the owner's withdrawal with rig-create feedback withdraw ${key}` });
+        }
       }
     });
   }

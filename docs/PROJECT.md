@@ -939,8 +939,19 @@ through `record parts`, `record rig`, `record motion` and `record direction`.
 
 After a human bounce on a numbered post adopted into `current.direction`,
 `next` reads check's `FEEDBACK_OPEN` finding and names the rebuild route.
-`record direction` accepts repeatable `--answers-feedback <version>:<verdict-index>`
-options, recording those entries in `current.direction.answers_feedback`.
+For each open numbered direction-review verdict, `record direction --from`
+requires either `--answers-feedback <version>:<verdict-index>` or
+`--leaves-feedback '<version>:<verdict-index>=<owner|agent>:<reason>'`.
+The first option records an answer to the whole verdict in
+`current.direction.answers_feedback`. The second records the remaining issue in
+`current.direction.leaves_feedback` as `{version, verdict, next, reason}`. Use
+it when the take addresses only part of the verdict. Write the reason in the
+owner's language. The leave value splits at the first `=` and the first `:`
+after it. The rest is the agent's verbatim reason, up to 300 characters.
+Check keeps a left verdict open. Next names who acts and relays the agent's
+reason without routing straight back to compose. `advance accepted` needs no
+approval. It refuses while an existing direction verdict remains open, until
+a take answers the verdict or the owner withdraws it in chat.
 In stored numbered `versions[]`, `answers_feedback` entries name an earlier
 human bounced verdict at most once (without the needed entries check reports
 `FEEDBACK_UNANSWERED`), while earlier verdict-appended references retain their
@@ -2036,8 +2047,8 @@ writes `project.json` or invokes create.
 On the current path, direction revisions update the scene and direction specs
 (`direction write [<dir>] --file <intent.json>`) and record the composed output
 with `record direction --from <dir> --direction specs/direction/direction.json`
-(passing `--answers-feedback <version>:<verdict>` when answering an adopted
-numbered post bounce). Earlier numbered direction patch routes were retired
+(using `--answers-feedback` or `--leaves-feedback` for each open numbered
+direction-review verdict). Earlier numbered direction patch routes were retired
 (create#271): `--direction-patch-file` (and resolving an existing
 direction-patch record) refuses with `CORRECTION_DIRECTION_PATCH_FILE_REMOVED`,
 and numbered `direction write` / `direction` patch flags refuse with

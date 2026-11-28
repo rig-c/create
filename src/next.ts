@@ -56,7 +56,7 @@ import { carriedRefusals, findingKey, newFindings } from './refusal-baseline.ts'
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
-import type { OpenDirectionComment } from './feedback.ts';
+import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts';
 import { resolveAdoptSource } from './record-adopt.ts';
 import { humanReviewVerdicts, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
@@ -1678,6 +1678,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const currentPath = isCurrentPathProject(project, allItems);
   const answerRepairs = supersededPlanAnswerRepairs(dir, project, allItems);
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
+  const openDirectionVerdicts = openDirectionFeedback(report);
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
   const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems);
   let next = derived;
@@ -1687,19 +1688,31 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const postQuestionsPending = optionPublicationStage(project, derived.effective_stage, now) === 'post-interview'
         && allItems.some(item => item.kind === 'post' && pendingInterviewOptions(item));
       const canReviseDirection = stageIndex(derived.effective_stage) >= stageIndex('post') && !postQuestionsPending;
-      const directionVerdicts = canReviseDirection ? report.feedback.filter(feedback =>
-        feedback.review === 'direction-review' && openVerdicts.has(feedback.verdict)) : [];
+      const directionVerdicts = canReviseDirection ? openDirectionVerdicts.filter(feedback =>
+        !feedback.left_open_by_current_direction) : [];
       const feedbackFields = [
         ...directionVerdicts.map(feedback => feedback.verdict),
         ...(canReviseDirection ? directionCommentFields(current.direction, openComments) : []),
       ];
       const reviseDirection = feedbackFields.length > 0;
       const directionField = 'current.direction';
-      const directionRecord = currentOutputMove(dir, 'direction', shellWord);
-      const recordCommand = [directionRecord.command, ...directionVerdicts.map(feedback =>
-        `--answers-feedback ${feedback.version}:${feedback.index}`)].join(' ');
+      const leftPairs: string[] = [];
+      const dispositionFlags = openDirectionVerdicts.map(feedback => {
+        const pair = `${feedback.version}:${feedback.index}`;
+        const leave = feedback.left_open_by_current_direction;
+        if (!leave) return `--answers-feedback ${pair}`;
+        leftPairs.push(pair);
+        return `--leaves-feedback ${shellWord(`${pair}=${leave.next}:${leave.reason}`)}`;
+      });
+      const answerHints = leftPairs.map(pair =>
+        `If this take answers ${pair}, replace its --leaves-feedback flag with --answers-feedback ${pair}.`).join(' ');
+      const baseDirectionRecord = currentOutputMove(dir, 'direction', shellWord);
+      const recordCommand = [baseDirectionRecord.command, ...dispositionFlags].join(' ');
+      const directionRecord = { ...baseDirectionRecord, command: recordCommand,
+        act: [baseDirectionRecord.act, answerHints].filter(Boolean).join(' ') };
+      const recordAfterCompose = [answerHints, `After compose succeeds, run\n    ${recordCommand}`].filter(Boolean).join(' ');
       const pendingDirection: NextMove = { role: 'agent', field: directionField, awaits: directionField, command: null,
-        act: `Prepare the current rig and motion first. Run next again for the scene and direction writers, then compose the revised take. After compose succeeds, run\n    ${recordCommand}` };
+        act: `Prepare the current rig and motion first. Run next again for the scene and direction writers, then compose the revised take. ${recordAfterCompose}` };
       const reopens = collectReopens(project, []);
       const direction = current.direction;
       const preCutoffDirection = currentPath && isObject(direction) && !liveSignoff(reopens, 'post', Date.parse(String(direction.at)));
@@ -1717,8 +1730,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const blocked = stale('parts') || stale('rig') || stale('motion');
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
           const producer = blocked ? pendingDirection
-            : problem ? { ...pendingDirection, act: `${problem} After compose succeeds, run\n    ${recordCommand}` }
-              : currentPostOutputMove(dir, project, kind, { ...directionRecord, command: recordCommand }, adoptedRig) ?? pendingDirection;
+            : problem ? { ...pendingDirection, act: `${problem} ${recordAfterCompose}` }
+              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig) ?? pendingDirection;
           const adoption = reviseDirection ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
@@ -1731,10 +1744,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
             producer = currentBuildMove(dir, project, kind, now);
           }
         } else if (derived.effective_stage === 'post') {
-          producer = currentPostOutputMove(dir, project, kind);
+          producer = currentPostOutputMove(dir, project, kind, directionRecord);
         }
         // Numbered inventory can supply an adoptable output even before its producer stage.
-        if (producer === undefined && hasAdoptionSources) producer = currentOutputMove(dir, kind, shellWord);
+        if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
       const outputWarnings = prepareDirection
@@ -1745,7 +1758,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
         const needsPending = !next.moves.some(isDirectionMove);
-        const waiting: NextMove = adoptedInputs ? { ...pendingDirection, act: `Resolve the upstream output findings, then run next for direction. After compose succeeds, run\n    ${recordCommand}` } : pendingDirection;
+        const waiting: NextMove = adoptedInputs ? { ...pendingDirection, act: `Resolve the upstream output findings, then run next for direction. ${recordAfterCompose}` } : pendingDirection;
         const forward = next.moves.filter(move => move.field !== 'stage' || !move.command?.startsWith('rig-create advance accepted '));
         const moves = needsPending ? [...forward, waiting] : forward;
         next = {
@@ -1756,6 +1769,23 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         };
       }
     }
+  }
+  if (openDirectionVerdicts.length > 0 && next.stage !== PAUSED_STAGE) {
+    const deferred = openDirectionVerdicts.flatMap((feedback): NextMove[] => {
+      const leave = feedback.left_open_by_current_direction;
+      if (!leave) return [];
+      const pair = `${feedback.version}:${feedback.index}`;
+      const withdraw = `rig-create feedback withdraw ${pair} ${shellWord(dir)} --by owner --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'`;
+      const action = leave.next === 'owner'
+        ? `The owner can reply in chat so the agent can redo the take. If the owner says it can stay, the agent relays that withdrawal with ${withdraw}.`
+        : `Plan the remaining change and record a new take with --answers-feedback ${pair} when it addresses the verdict.`;
+      return [{ role: leave.next === 'owner' ? 'human' : 'agent', field: feedback.verdict, awaits: feedback.verdict, command: null,
+        act: `Direction feedback remains open. Agent's reason: ${JSON.stringify(leave.reason)}. ${action}` }];
+    });
+    const moves = next.moves.filter(move => move.field !== 'stage' || !move.command?.startsWith('rig-create advance accepted '));
+    next = { ...next, accepted: false, moves: [...moves, ...deferred],
+      awaits: [...new Set([...next.awaits.filter(target => target !== 'project.stage' || moves.some(move => move.awaits === target)),
+        ...deferred.map(move => move.awaits)])] };
   }
   if (currentPath && next.stage !== PAUSED_STAGE && !next.accepted
     && stageIndex(next.effective_stage) >= stageIndex('post') && !postNotPassed({ items: allItems })) {
@@ -1900,7 +1930,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'STRUCTURE_DELTA_REVIEW' || w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
-    || w.code === 'OUTPUT_STALE' || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
+    || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
+    || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);
   const stageItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
   const answers = allItems.flatMap(item => {

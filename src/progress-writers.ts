@@ -3,7 +3,7 @@ import { checkpointRequired } from './plan-history.ts';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
-import { readProject } from './feedback.ts';
+import { openDirectionFeedback, readProject } from './feedback.ts';
 import { acquireAdvanceJobWrite, commitAdvance, isPublishAdvanceStage } from './job-advance.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -78,7 +78,15 @@ function save(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const first = newFindings(allowed, checkProject(dir, project, { now, forwardWrite }).refusals)[0];
+  const checked = checkProject(dir, project, { now, forwardWrite });
+  if (forwardWrite && project.stage === 'accepted') {
+    const open = openDirectionFeedback(checked);
+    if (open.length > 0) {
+      const exits = open.map(row => `${row.verdict}: record a take that answers it with --answers-feedback ${row.version}:${row.index} or relay the owner's withdrawal with rig-create feedback withdraw ${row.version}:${row.index}`);
+      refuse('ADVANCE_DIRECTION_FEEDBACK_OPEN', `project.json.stage: existing direction feedback is still open.\n  ${exits.join('\n  ')}`);
+    }
+  }
+  const first = newFindings(allowed, checked.refusals)[0];
   if (first !== undefined) refuse(first.code, first.message);
   if (forwardWrite) { commitAdvance(dir, file, project, undefined, assets, original); return; }
   assertCleanProjectStep(dir, ['project.json']);

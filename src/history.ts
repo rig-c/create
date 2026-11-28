@@ -58,6 +58,7 @@ function changedPath(line: string): string | undefined {
 
 const PROJECT_WRITERS = new Set([
   'direction adopt',
+  'feedback withdraw',
   'input painting',
   'interview-decision',
   'job close',

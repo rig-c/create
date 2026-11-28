@@ -107,6 +107,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     'collection-binding',
     'signoff',
     'comment',
+    'feedback',
     'diff-classes',
     'plan',
     'checkpoint-evidence',
@@ -375,6 +376,27 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     p.signoffs = (p.signoffs as JsonObject[]).filter(s => String(s.stage) !== 'direction-review');
     p.advances = (p.advances as JsonObject[]).filter(a => String(a.stage) !== 'accepted');
     delete p.corrections_contract;
+    p.versions = [{
+      n: 1,
+      kind: 'post',
+      pre_interview: true,
+      original_n: 1,
+      original_verdicts: ['bounced'],
+      at: '2026-11-01T00:00:00.000Z',
+      built_by: 'agent',
+      built_with: {},
+      outputs: [],
+      verdicts: [{
+        by: 'owner',
+        at: '2026-11-01T00:00:00.000Z',
+        review: 'direction-review',
+        verdict: 'bounced',
+        verbatim: 'Hold the camera move slightly longer.',
+        source: 'synthetic review',
+        on_items: [],
+        as_recorded: 'bounced',
+      }],
+    }];
   }, 'example-current/project.json'));
   const fullCurRepo: Repo = { dir: fullCurDir, env };
   git(fullCurRepo, 'init', '-q');
@@ -385,6 +407,11 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   await exercise('record', fullCurRepo, () => {
     cpSync(join(fullCurDir, 'outputs/direction'), join(fullCurDir, 'outputs/direction.next'), { recursive: true });
     runCli(fullCurRepo, 'record', 'direction', fullCurDir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json');
+  })();
+
+  writeFileSync(join(fullCurDir, 'scratch/withdraw-fb.txt'), 'Never mind that timing note; keep this take.\n');
+  await exercise('feedback', fullCurRepo, () => {
+    runCli(fullCurRepo, 'feedback', 'withdraw', '1:0', fullCurDir, '--by', 'owner', '--owner-chat', 'scratch/withdraw-fb.txt', '--said-at', new Date(clockTick).toISOString(), '--relayed-by', 'agent');
   })();
 
   writeFileSync(join(fullCurDir, 'scratch/corr.txt'), 'Adjust camera settle at seam.\n');

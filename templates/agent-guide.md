@@ -24,26 +24,23 @@ owner words with attribution.
 
 ## The user's four steps
 
-One plan per step with
-`rig-create plan propose <step> --file <plan.md> --by agent`. Summarize the work,
-why, exclusions and direction questions. Tell the owner once in chat and
-proceed. Record feedback with
-`rig-create plan feedback <step> --words-file <file> --by <owner> --said-at <ISO> --relayed-by <operator>`.
-Feedback and approval never gate writes. For machine-read parts and rigging values use
+One plan per step: `rig-create plan propose <step> --file <plan.md> --by agent`
+(work, why, exclusions, questions). Tell the owner once in chat and proceed.
+Relay notes with `rig-create plan feedback <step> --words-file <file> --by <owner> --said-at <ISO> --relayed-by <operator>`.
+Feedback and approval never gate writes. Machine-read values:
 `rig-create interview-decision <question> --by agent --reasoning-file <file> --value-file <json> --plan-quote-file <file>`.
 
-1. **Parts and meshes (`parts`).** Prepare layers. Run assemble and the
-   parts check from next, then `rig-create record parts --from <dir> --config <file>` with
-   the checked output. Retain the boundary report in evidence for
+1. **Parts and meshes (`parts`).** Prepare layers, assemble and check via
+   next, then `rig-create record parts --from <dir> --config <file>`. Keep the
+   report in evidence for
    `rig-create advance parts-review --parts-check <report> --parts <assembled-dir>`
-   ({{PARTS_CHECK_LINK}}). Inspect the parts and run `rig-create structure-snapshot`
-   when next calls for it. Use {{RETOUCH_HANDOFF_LINK}} for receipted retouches;
-   keep `assemble.edited_parts` in the config used by the producer.
-2. **Rigging interview (`rigging`).** Use the recorded parts and structure to
-   plan bones, deformation and physics. Follow next for work rows and plan values.
-3. **Rig and animation (`motion`).** Build and check with next, then
-   `rig-create record rig --from <dir> --config <file>`. Look at the rig and
-   its motion against the painting at a fixed view before adding direction.
+   ({{PARTS_CHECK_LINK}}). Run `rig-create structure-snapshot` when next asks.
+   Use {{RETOUCH_HANDOFF_LINK}} for retouches; keep `assemble.edited_parts` in config.
+2. **Rigging interview (`rigging`).** Plan bones, deformation and physics from
+   recorded parts and structure; follow next.
+3. **Rig and animation (`motion`).** Build and check via next, run
+   `rig-create record rig --from <dir> --config <file>`, and check the rig and
+   motion against the painting at a fixed view.
 4. **Direction (`direction`).** Ask camera/depth, timing and
    composition in chat against the recorded rig. Use `templates/example-current` option JSON as a specimen. For a new rig, refresh `drafted_at` and the `current-rig`
    context's run and config paths and hashes. Set `target.files_sha256` from the rig
@@ -63,7 +60,8 @@ Feedback and approval never gate writes. For machine-read parts and rigging valu
    to the recorded choices. Run the compose command from next and
    `rig-create record direction --from <dir> --direction specs/direction/direction.json`.
    Inspect the take, check it and follow next to
-   `rig-create advance accepted`.
+   `rig-create advance accepted`. To close a bounce withdrawn in chat, run
+   `rig-create feedback withdraw <N>:<K> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
 
 **Live Review loop**
 

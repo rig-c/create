@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { isObject, type CheckReport } from './check.ts';
+import { spawnCommandSync } from './git-spawn.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite, jobRuntimeExecArgv } from './job-writer.ts';
 import { PACKAGE_NAMES, compareVersions, exactVersion, packageUpgradeFindings } from './package-upgrades.ts';
@@ -66,7 +67,7 @@ function waypointConfigMoves(project: JsonObject, placed: Record<string, string[
   });
 }
 function checked(dir: string, project: JsonObject, now: number): UpgradeCheck {
-  const child = Bun.spawnSync([process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'packages-upgrade-check.ts')], { stdin: Buffer.from(JSON.stringify({ dir, project, now })), stdout: 'pipe', stderr: 'pipe' });
+  const child = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'packages-upgrade-check.ts')], { stdin: Buffer.from(JSON.stringify({ dir, project, now })) });
   if (child.exitCode !== 0) refuse('PACKAGE_UPGRADE_CHECK_FAILED', 'project.json: check process failed; restore the installed packages and retry packages upgrade');
   return JSON.parse(child.stdout.toString()) as UpgradeCheck;
 }
@@ -211,7 +212,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
     writeFileSync(join(scratch, 'package.json'), manifest);
     const oldLock = originals.get('bun.lock');
     if (oldLock) writeFileSync(join(scratch, 'bun.lock'), oldLock);
-    const install = Bun.spawnSync([process.execPath, 'install', '--ignore-scripts'], { cwd: scratch, stdout: 'pipe', stderr: 'pipe' });
+    const install = spawnCommandSync([process.execPath, 'install', '--ignore-scripts'], { cwd: scratch });
     if (install.exitCode !== 0 || !existsSync(join(scratch, 'bun.lock'))) {
       const unpublished = rehearsedDeps.has(CREATE_PACKAGE) ? null : unpublishedRunningCreate(install.stderr.toString(), createVersion);
       if (unpublished) {

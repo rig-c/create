@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, closeSync, constants, fstatSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync, type Stats } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,6 +6,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads
 import { asArray, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
 import { CURRENT_KINDS, currentShapeFindings, type CurrentKind } from './current.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
@@ -341,22 +341,22 @@ function writerCauseRemedy(cause: GitFailureCause): string {
 }
 
 function projectGit(dir: string, args: string[], input?: string, extraEnv?: Record<string, string>) {
-  return spawnSync('git', ['--no-optional-locks', '--literal-pathspecs', ...args], {
+  return spawnGitSync(args, {
     cwd: dir,
     encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
+    optionalLocks: false,
     input,
     env: { ...process.env, LC_MESSAGES: 'C', ...extraEnv },
   });
 }
 
 function gitFailure(result: ReturnType<typeof projectGit>): string {
-  return result.error?.message || result.stderr?.trim() || result.stdout?.trim() || 'Git exited unsuccessfully';
+  return gitSpawnError(result) || result.stderr?.trim() || result.stdout?.trim() || 'Git exited unsuccessfully';
 }
 
 function gitRead(dir: string, args: string[], input?: string): string {
   const result = projectGit(dir, args, input);
-  if (result.status !== 0) throw new GitCommitError(classifyGitFailure(gitFailure(result)));
+  if (gitSpawnError(result) || result.status !== 0) throw new GitCommitError(classifyGitFailure(gitFailure(result)));
   return result.stdout;
 }
 
@@ -689,8 +689,11 @@ function baselineTreeEntries(dir: string, commit: string, paths: readonly string
 
 function baselineBlob(dir: string, entry: { mode: string; oid: string } | undefined): Buffer | undefined {
   if (!entry || !/^100(?:644|755)$/.test(entry.mode)) return;
-  const result = spawnSync('git', ['--no-optional-locks', 'cat-file', 'blob', entry.oid], { cwd: dir, maxBuffer: 256 * 1024 * 1024 });
-  if (result.status !== 0) throw new Error(result.error?.message || result.stderr?.toString().trim() || 'Git could not read the baseline blob');
+  const result = spawnGitSync(['cat-file', 'blob', entry.oid], { cwd: dir, optionalLocks: false });
+  const spawnErr = gitSpawnError(result);
+  if (spawnErr || result.status !== 0) {
+    throw new Error(spawnErr || result.stderr?.toString('utf8').trim() || 'Git could not read the baseline blob');
+  }
   return result.stdout;
 }
 
@@ -939,16 +942,18 @@ function findProjectRepo(dir: string): string | undefined {
 /** Verify that `commit` in the project or collection Git repository holds `project.json` with `recordHash`. */
 export function resolvePublishedRecordCommit(dir: string, recordHash: string, candidate?: string): string | undefined {
   if (!findProjectRepo(dir)) return undefined;
-  const git = (args: string[], encoding?: BufferEncoding) =>
-    spawnSync('git', ['--literal-pathspecs', ...args], { cwd: dir, ...(encoding ? { encoding } : {}) });
   let sha = candidate;
   if (!sha) {
-    const rev = git(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], 'utf8');
+    const rev = spawnGitSync(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { cwd: dir, encoding: 'utf8' });
+    const revErr = gitSpawnError(rev);
+    if (revErr) throw new Error(revErr);
     if (rev.status !== 0 || typeof rev.stdout !== 'string') return undefined;
     sha = rev.stdout.trim();
   }
   if (!/^[a-f0-9]{40}$/.test(sha)) return undefined;
-  const shown = git(['show', `${sha}:./project.json`]);
+  const shown = spawnGitSync(['show', `${sha}:./project.json`], { cwd: dir });
+  const showErr = gitSpawnError(shown);
+  if (showErr) throw new Error(showErr);
   if (shown.status !== 0 || !Buffer.isBuffer(shown.stdout)) return undefined;
   return createHash('sha256').update(shown.stdout).digest('hex') === recordHash ? sha : undefined;
 }
@@ -970,7 +975,7 @@ export function commitCurrentPublication(
       },
     };
   }
-  const git = (args: string[]) => spawnSync('git', ['--literal-pathspecs', ...args], { cwd: dir, encoding: 'utf8' });
+  const git = (args: string[]) => spawnGitSync(args, { cwd: dir, encoding: 'utf8' });
   const failed = (why: string): { warning: Finding } => ({
     warning: {
       code: 'PROJECT_COMMIT_FAILED',
@@ -980,14 +985,21 @@ export function commitCurrentPublication(
   });
   const manifest = 'review-live.json';
   const parents = [...new Set(closurePaths.filter(path => path !== manifest && path !== 'project.json'))];
-  const parent = resolvePublishedRecordCommit(dir, recordHash);
+  let parent: string | undefined;
+  try {
+    parent = resolvePublishedRecordCommit(dir, recordHash);
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error));
+  }
   if (!parent) return failed('HEAD does not hold the frozen publication record; review pending shared edits with rig-create history baseline --by <operator>');
   if (!mayCommitManifest) return failed(`${manifest} already had pending edits before publication`);
   if (parents.length > 0) {
     const visible = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...parents]);
-    if (visible.status !== 0) return failed(visible.error?.message ?? visible.stderr);
+    const visibleErr = gitSpawnError(visible);
+    if (visibleErr || visible.status !== 0) return failed(visibleErr || visible.stderr);
     const tree = git(['ls-tree', '-r', '-z', parent, '--', ...parents]);
-    if (tree.status !== 0) return failed(tree.error?.message ?? tree.stderr);
+    const treeErr = gitSpawnError(tree);
+    if (treeErr || tree.status !== 0) return failed(treeErr || tree.stderr);
     const blobs = new Map(pathsFrom(tree.stdout).flatMap(entry => {
       const match = /^100(?:644|755) blob ([a-f0-9]+)\t([\s\S]+)$/.exec(entry);
       return match ? [[match[2]!, match[1]!] as const] : [];
@@ -1010,6 +1022,11 @@ export function commitCurrentPublication(
     `publish: current ${output} ${recordHash.slice(0, 12)}`,
   );
   if (warning) return failed(warning);
-  const commit = resolvePublishedRecordCommit(dir, recordHash);
+  let commit: string | undefined;
+  try {
+    commit = resolvePublishedRecordCommit(dir, recordHash);
+  } catch (error) {
+    return failed(error instanceof Error ? error.message : String(error));
+  }
   return commit ? { commit } : failed('the publication record changed while saving the manifest');
 }

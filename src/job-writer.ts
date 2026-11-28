@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
+import { spawnCommandSync } from './git-spawn.ts';
 import { acquireJobLock, enqueuePublication, failPublication, jobPrivateRoot, pendingPublications, readWriterBinding, type PendingPublication, type WriterBinding } from './job-outbox.ts';
 import { draftPackageIdentity, inspectDraftPublication, prepareDraftManifest } from './job-publication.ts';
 import { type Finding } from './check.ts';
@@ -26,10 +27,10 @@ function assertBoundJobAskReady(root: string, binding: WriterBinding, askTarget:
   const target = { root: canonicalRoot, jobId: binding.jobId, askTarget };
   if (checkedBoundTarget && isDeepStrictEqual(checkedBoundTarget.target, target)) return checkedBoundTarget.head;
   if (isSameProcessHost(binding) || !existsSync(join(jobPrivateRoot(canonicalRoot), 'acknowledged-publications'))) return null;
-  let child: ReturnType<typeof Bun.spawnSync<'pipe', 'pipe'>>;
+  let child: ReturnType<typeof spawnCommandSync>;
   try {
-    child = Bun.spawnSync(jobRuntimeCommand('check-ask'), {
-      stdin: Buffer.from(JSON.stringify({ root: canonicalRoot, askTarget })), stdout: 'pipe', stderr: 'pipe',
+    child = spawnCommandSync(jobRuntimeCommand('check-ask'), {
+      stdin: Buffer.from(JSON.stringify({ root: canonicalRoot, askTarget })),
     });
   } catch {
     return null;
@@ -170,10 +171,10 @@ export function publishCommittedVersion(root: string, id: string): string[] {
   }
   // A separate Bun process runs asynchronous Review while this synchronous writer
   // keeps its existing call contract and retains both write locks.
-  let child: ReturnType<typeof Bun.spawnSync<'pipe', 'pipe'>>;
+  let child: ReturnType<typeof spawnCommandSync>;
   try {
-    child = Bun.spawnSync(jobRuntimeCommand('publish'), {
-      stdin: Buffer.from(JSON.stringify({ root, id: entry.id })), stdout: 'pipe', stderr: 'pipe',
+    child = spawnCommandSync(jobRuntimeCommand('publish'), {
+      stdin: Buffer.from(JSON.stringify({ root, id: entry.id })),
     });
   } catch {
     deferPublication(id, entry, { code: 'JOB_PUBLISH_PENDING', message: 'project.json: the publication process could not start; restore the runtime' });

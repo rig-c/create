@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { REVIEW_COMMENTS_SESSION_SCHEMA, REVIEW_COMMENTS_COMPARE_SESSION_SCHEMA,
     parseCommentsSession, parseCommentsCompareSession, projectSelectedCommentsFeedback } from '@rig-c/review/job-host';
 import { jobRuntimeExecArgv } from './job-writer.ts';
+import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import type { JsonObject } from './templates.ts';
 export const REVIEW_READ_SINCE = '2026-11-08T00:00:00Z';
 /** `unavailable`: the stored file is missing or not a regular file; `changed`: its bytes differ from the binding. */
@@ -108,8 +109,10 @@ function runReview(dir: string, argv: string[]): ReviewReadResult {
     };
     if (pkg.name !== '@rig-c/review' || typeof pkg.version !== 'string' || typeof pkg.bin?.['rig-review'] !== 'string')
         return invalid('installed Review has no rig-review CLI');
-    const result = Bun.spawnSync([process.execPath, ...jobRuntimeExecArgv(), join(root, pkg.bin['rig-review']), ...argv.slice(1)], { cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 60_000 });
-    return { stdout: result.stdout, stderr: result.stderr.toString('utf8'), exitCode: result.exitCode, tool: { name: pkg.name, version: pkg.version } };
+    const result = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), join(root, pkg.bin['rig-review']), ...argv.slice(1)], { cwd: dir, timeout: 60_000 });
+    const spawnErr = commandSpawnError(result);
+    if (spawnErr) return invalid(`${argv[1]} could not run: ${spawnErr}`);
+    return { stdout: Buffer.from(result.stdout), stderr: result.stderr.toString('utf8'), exitCode: result.exitCode, tool: { name: pkg.name, version: pkg.version } };
 }
 /** The one spawn path: resolve Review, run `rig-review <argv>`, then check its exit code and tool identity. */
 function runReviewCli(dir: string, argv: string[], runner: ReviewReadRunner): ReviewReadResult {

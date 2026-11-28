@@ -8,6 +8,7 @@ import { commentEntry, commentSource, type CommentOnlyAct } from './comment-reco
 import { prepareCommentClosure } from './comment-closures.ts';
 import { stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -43,8 +44,12 @@ export interface CommentFinding { code: string; path: string; message: string }
 
 function gitShowProject(root: string, commit: string): Buffer | null {
   // `./` resolves the path against the project folder, so a collection member reads its own record.
-  const child = Bun.spawnSync(['git', 'show', `${commit}:./project.json`], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
-  return child.exitCode === 0 ? Buffer.from(child.stdout) : null;
+  const child = spawnGitSync(['show', `${commit}:./project.json`], { cwd: root });
+  const spawnErr = gitSpawnError(child);
+  if (spawnErr) {
+    refuse('PROJECT_COMMIT_FAILED', `project.json: cannot read ${commit}:./project.json from Git (${spawnErr}); repair the project Git work tree and retry`);
+  }
+  return child.status === 0 ? child.stdout : null;
 }
 
 /**

@@ -1,8 +1,8 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { CURRENT_KINDS } from './current.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { CURRENT_SCENE_PATH } from './scene.ts';
 import type { CommandResult } from './interview.ts';
 import { acquireJobLock, tryJobDirectoryLock } from './job-outbox.ts';
@@ -25,14 +25,13 @@ type Entry = {
 type StepScope = { paths: Set<string>; command?: string; operator?: string; baselineAssets?: Map<string, string> };
 
 function git(dir: string, ...args: string[]) {
-  return spawnSync('git', ['--literal-pathspecs', ...args], {
-    cwd: dir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
-  });
+  return spawnGitSync(args, { cwd: dir, encoding: 'utf8' });
 }
 
 function gitOutput(result: ReturnType<typeof git>, dir: string): string {
-  if (result.status !== 0) {
-    const why = result.error?.message ?? result.stderr?.trim();
+  const spawnErr = gitSpawnError(result);
+  if (spawnErr || result.status !== 0) {
+    const why = spawnErr || result.stderr?.trim();
     refuse('HISTORY_READ_FAILED', `${join(dir, 'project.json')}: ${why || 'Git could not read the history'}. Repair or fetch the project Git history and retry history.`);
   }
   return result.stdout;
@@ -288,7 +287,7 @@ export function historyCommand(args: string[]): CommandResult {
   const repo = projectRepo(dir);
   if (!repo) return empty('no project or collection work tree');
   const root = git(dir, 'rev-parse', '--show-toplevel');
-  if (root.error) gitOutput(root, dir);
+  if (gitSpawnError(root)) gitOutput(root, dir);
   if (root.status !== 0 || realpathSync(root.stdout.replace(/\n$/, '')) !== repo) {
     return empty('no project or collection work tree');
   }

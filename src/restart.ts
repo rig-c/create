@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
 import { ledgerRows } from './fix-ledger.ts';
+import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { freshProjectRecord, run } from './init.ts';
 import { checkInputs } from './inputs.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -45,12 +46,16 @@ export function committedRecord(dir: string, file: string): Buffer {
   const prefix = run(['git', 'rev-parse', '--show-prefix'], dir);
   if (!prefix.ok) refuse('RESTART_NOT_IN_GIT', `${file}: git cannot resolve the folder's path in its work tree (${prefix.out}); ${remedy}`);
   const path = `${prefix.out}project.json`;
-  const head = Bun.spawnSync(['git', 'show', `HEAD:${path}`], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-  if (head.exitCode !== 0) {
+  const head = spawnGitSync(['show', `HEAD:${path}`], { cwd: dir });
+  const headErr = gitSpawnError(head);
+  if (headErr) {
+    refuse('RESTART_NOT_IN_GIT', `${file}: git could not read HEAD:${path} (${headErr}); ${remedy}`);
+  }
+  if (head.status !== 0) {
     const tracked = run(['git', 'ls-files', '--error-unmatch', '--', 'project.json'], dir).ok;
     refuse('RESTART_RECORD_UNCOMMITTED', `${file}: ${tracked ? 'is staged but was never committed' : 'is untracked'}, so git history does not hold the record restart replaces; ${remedy}`);
   }
-  const bytes = Buffer.from(head.stdout);
+  const bytes = head.stdout;
   if (!readFileSync(file).equals(bytes)) {
     refuse('RESTART_RECORD_UNCOMMITTED', `${file}: differs from HEAD:${path} (uncommitted changes), so git history does not hold the record restart replaces; ${remedy}`);
   }

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from './check-reads.t
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { writeAgentGuide } from './agent-guide.ts';
+import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import { initDependencies } from './pins.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -115,8 +116,8 @@ export function packageNameFor(folder: string): string {
 }
 
 export function run(cmd: string[], cwd: string): { ok: boolean; out: string } {
-  const proc = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' });
-  const out = `${proc.stdout.toString()}${proc.stderr.toString()}`.trim();
+  const proc = spawnCommandSync(cmd, { cwd });
+  const out = `${proc.stdout.toString()}${proc.stderr.toString()}`.trim() || commandSpawnError(proc) || '';
   return { ok: proc.exitCode === 0, out };
 }
 

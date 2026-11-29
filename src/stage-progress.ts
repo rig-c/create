@@ -292,18 +292,18 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
     for (const step of steps.filter(isObject)) {
       if (step.phase === 'post' && step.status !== 'done') {
         const id = String(step.id);
-        missing.push(`plan.steps[${id}].status is ${String(step.status ?? 'pending')}; finish the step and use rig-create step-status ${id} done --by agent`);
+        missing.push(`plan.steps[${id}].status is ${String(step.status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
       }
     }
     const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
-    const directionFindings = {
-      refusals: ctx.refusals.filter(f => f.path === 'current.direction' || f.path.startsWith('current.direction.')),
-      warnings: ctx.warnings,
-    };
+    // Today's bytes and input bindings can change after a valid historical move.
     if (!isObject(direction)) {
       missing.push('current.direction is absent; compose and run rig-create record direction');
-    } else if (!liveSignoff(reopens, 'post', Date.parse(String(direction.at)))
-      || currentAdvanceOutputFinding(ctx.dir, ctx.project, 'direction-review', directionFindings)) {
+    } else if (!liveSignoff(reopens, 'post', Date.parse(String(direction.at))) || (forwardWrite
+      && currentAdvanceOutputFinding(ctx.dir, ctx.project, 'direction-review', {
+        refusals: ctx.refusals.filter(f => f.path === 'current.direction' || f.path.startsWith('current.direction.')),
+        warnings: ctx.warnings,
+      }))) {
       missing.push('current.direction is stale or invalid; rebuild and run rig-create record direction');
     }
   }

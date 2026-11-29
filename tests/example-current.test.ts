@@ -130,6 +130,27 @@ test('#1238 check dates incomplete recorded current acceptance by the move', () 
   expect(historical.warnings).toContainEqual(finding);
 });
 
+test('#1238 a later direction edit preserves historical acceptance and refuses a new accepted move', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-accepted-direction-edit-'));
+  const now = EXAMPLE_ANCHOR + 5 * 60_000;
+  try {
+    cpSync(retained, dir, { recursive: true });
+    const direction = join(dir, 'specs/direction/direction.json');
+    writeFileSync(direction, `${readFileSync(direction, 'utf8')}\n`);
+    const report = checkProject(dir, undefined, { now, readOnly: true });
+    expect(report.refusals.map(f => f.code)).not.toContain('ADVANCE_ACCEPTED_INCOMPLETE');
+    expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+    const project = join(dir, 'project.json');
+    const before = readFileSync(project);
+    expect(() => advanceCommand(['accepted', dir], now)).toThrow(expect.objectContaining({
+      code: 'ADVANCE_ACCEPTED_INCOMPLETE', message: expect.stringContaining('current.direction is stale'),
+    }));
+    expect(readFileSync(project)).toEqual(before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('handoff uses the writer-built replacement of an adopted numbered rig', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-adopted-handoff-'));
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;

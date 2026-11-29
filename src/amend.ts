@@ -58,11 +58,24 @@ export interface AmendmentSummary {
   readonly keep_by_binding: AmendmentApproval[];
 }
 
-/**
- * Approvals an amendment leaves live because a binding proves independence. An interview-answer
- * amendment keeps the checkpoint approval of a step that does not rest on the changed answer.
- */
+export function isRiggingMotionAmendment(target: JsonObject | undefined): boolean {
+  return target?.kind === 'motion-track' && target.stage === 'rigging';
+}
+
+function keepsRiggingCheckpoint(target: JsonObject | undefined, stage: string, checkpoint: string | null): boolean {
+  return isRiggingMotionAmendment(target) && stage === 'rigging' && checkpoint !== null && checkpoint !== 'motion';
+}
+
+/** A rigging motion amendment cuts the motion checkpoint and downstream approvals. */
+export function liveRecordedSignoff(events: readonly Reopen[], signoff: { stage: string; at: number; checkpoint: string | null }): boolean {
+  const { stage, at, checkpoint } = signoff;
+  const cutoffs = events.filter(event => !keepsRiggingCheckpoint((event as Partial<Amendment>).target, stage, checkpoint));
+  return liveSignoff(cutoffs, stage, at);
+}
+
+/** Approvals an amendment leaves live because a checkpoint identifies an independent step. */
 export function keepByBinding(project: JsonObject, target: JsonObject, approval: { stage: string; checkpoint?: string }): boolean {
+  if (keepsRiggingCheckpoint(target, approval.stage, approval.checkpoint ?? null)) return true;
   if (target.kind !== 'interview-answer' || approval.checkpoint === undefined) return false;
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject)
     .filter(step => step.id === approval.checkpoint && stageOfStep(step.phase as 'rig' | 'post', approval.checkpoint) === approval.stage);
@@ -75,8 +88,9 @@ export function amendedAnswerId(target: JsonObject): string {
   return /^interview\.(?:framing|waypoints|post\.items)\[([^\]]+)\]\.(?:answer|guide)$/.exec(id)?.[1] ?? id;
 }
 
-/** An amendment resets a rig or post step at or after its owning stage; an interview-answer only one resting on that answer. */
+/** A reset follows the amendment's owning stage and any narrower step scope. */
 export function amendmentResetsStep(target: JsonObject, phase: Json | undefined, id: Json | undefined, restsOn: Json | undefined): boolean {
+  if (isRiggingMotionAmendment(target)) return phase === 'rig' && id === 'motion';
   return typeof id === 'string' && (phase === 'rig' || phase === 'post')
     && stageIndex(stageOfStep(phase, id)) >= stageIndex(String(target.stage))
     && (target.kind !== 'interview-answer' || asArray(restsOn).includes(amendedAnswerId(target)));
@@ -199,8 +213,15 @@ export function amendmentSummaries(project: JsonObject, amendments: readonly Ame
     for (const approval of approvals) {
       if (approval.at > a.at || stageIndex(approval.stage) < 0) continue;
       const named = { path: approval.path, stage: approval.stage, ...('checkpoint' in approval ? { checkpoint: approval.checkpoint } : {}) };
+      const checkpoint = named.checkpoint ?? null;
       if (stageIndex(approval.stage) >= stageIndex(a.stage) && keepByBinding(project, a.target, named)) {
-        kept.push({ ...named, reason: `step does not rest on ${amendedAnswerId(a.target)}` });
+        if (isRiggingMotionAmendment(a.target)) {
+          if (liveRecordedSignoff(events, { ...approval, checkpoint })) {
+            kept.push({ ...named, reason: `checkpoint covers ${checkpoint}, a separate rigging step` });
+          }
+        } else {
+          kept.push({ ...named, reason: `step does not rest on ${amendedAnswerId(a.target)}` });
+        }
       } else if (stageIndex(approval.stage) >= stageIndex(a.stage)) {
         lapsed.push({ ...named, reason: 'no binding proves independence', gap: AMENDMENT_APPROVAL_GAPS[approval.stage] });
       } else if (liveSignoff(events, approval.stage, approval.at)) {
@@ -222,9 +243,11 @@ export const AMEND_HELP = `amend:
   --owner-chat <file> --said-at <ISO> --relayed-by <who>
                           required for a registered draft at parts-review or changed parts at rigging
   --json                  print the amendment record
-  The clock supplies at. The owning stage and every later approval lapse.
+  The clock supplies at. Approval cutoffs start at the owning stage.
   Upstream steps keep their state. An interview-answer amendment resets only
-  the steps that rest on that answer and keeps the other steps' checkpoints.`;
+  the steps that rest on that answer and keeps the other steps' checkpoints.
+  A motion-track amendment at rigging resets only motion and keeps the other
+  rigging checkpoints.`;
 
 export function amendCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   const opts: Record<string, string> = {};

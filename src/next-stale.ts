@@ -6,13 +6,13 @@ import { collectAmendments } from './amend.ts';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
-import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
-import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, sceneBinding, sceneBytes } from './scene.ts';
+import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 type ShellWord = (value: string) => string;
@@ -21,7 +21,7 @@ const CURRENT_OUTPUT_PREPARATION: Record<CurrentKind, string> = {
   parts: 'assemble and check the parts with the producer config',
   rig: 'build and check the rig with the producer config',
   motion: 'render the motion from the recorded rig',
-  direction: 'write the current scene and direction specs and compose from the recorded rig and motion',
+  direction: 'write the current scene and direction specs, run rig-create scene stage-compose for the Parts scene, then run rig-parts compose',
 };
 
 const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
@@ -213,28 +213,23 @@ function currentComposeCharacter(dir: string): { scene: string; build: string } 
     if (authored.schema !== CURRENT_SCENE_SPEC || !sceneBinding(authored.compose)) return;
     const scene = String(authored.compose.path);
     const source = directionJson(sceneBytes(dir, scene, 'SCENE_FILE_CHANGED'), scene);
-    const [character] = asArray(source.characters);
-    if (source.spec !== 'spine-parts-scene/1' || !isObject(character) || typeof character.build !== 'string'
-      || !character.build.trim() || posix.isAbsolute(character.build) || /[\\:]/.test(character.build)) return;
-    const build = posix.join(posix.dirname(scene), character.build).replace(/\/$/, '');
-    if (build && build !== '.' && build !== '..' && !build.startsWith('../')) return { scene, build };
+    const build = partsSceneBuildPath(scene, source);
+    if (build) return { scene, build };
   } catch { /* The operator can resolve the build from the Parts scene before rebinding it. */ }
 }
 
 function directionRebuildSteps(dir: string, target: string, quote: ShellWord): string {
   const character = currentComposeCharacter(dir);
-  const restage = `rig/rig.json, rig/motion.json, ${COMPOSE_CHECK_PATH} and rig/images from the current rig, along with the current Parts inputs (including parts.json)`;
-  const rig = outputRoot('rig');
   const steps = ['Record the current rig and motion first.'];
   if (!character) {
-    steps.push(`Resolve characters[0].build relative to the Parts scene referenced by ${CURRENT_SCENE_PATH}. Restage ${restage} in that character build folder (for example, derived/compose-character).`);
-  } else {
-    const binding = `(characters[0].build in ${quote(character.scene)})`;
-    steps.push(character.build === rig
-      ? `Use ${rig} directly if it already supplies the Parts compose layout ${binding}. Otherwise restage ${restage} in a separate in-project build folder and update characters[0].build relative to the Parts scene.`
-      : `Restage ${restage} in ${quote(character.build)} ${binding}.`);
+    steps.push(`Resolve characters[0].build relative to the Parts scene referenced by ${CURRENT_SCENE_PATH} (for example, to derived/compose-character).`);
+  } else if (character.build === outputRoot('rig')) {
+    steps.push(`Use outputs/rig directly if it already supplies the Parts compose layout (characters[0].build in ${quote(character.scene)}). For split outputs, point characters[0].build at a separate in-project staging folder.`);
   }
-  steps.push(`Run rig-create scene write ${quote(dir)} --compose-scene ${quote(character?.scene ?? '<Parts scene file>')}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
+  const scene = quote(character?.scene ?? '<Parts scene file>');
+  const build = character && character.build !== outputRoot('rig') ? ` at ${quote(character.build)}` : '';
+  steps.push(`Run rig-create scene stage-compose ${quote(dir)} --compose-scene ${scene} to verify and stage the recorded Parts and rig files${build}. Preserve any occupied staging build with different bytes at an unused path first.`);
+  steps.push(`Run rig-create scene write ${quote(dir)} --compose-scene ${scene}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
   steps.push(`Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target}.`);
   return steps.join(' ');
 }

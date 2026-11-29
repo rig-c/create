@@ -275,12 +275,12 @@ and relay any owner chat sign-off with `rig-create signoff parts-review
 For historical changed-parts signatures recorded at `rigging`, see the
 [recorded approval exception](#signing-amended-parts-at-rigging).
 
-An amendment invalidates every approval at its owning stage or later, using
-the same stage and time cutoff as a historical reopen. The reason for each is exactly
+An amendment invalidates approvals at its owning stage or later, subject to the
+checkpoint bindings below. The time cutoff is the same as for a historical
+reopen. The reason for each lapse is exactly
 `no binding proves independence`, with the fixed gap row below. Upstream means
 every ordered stage preceding the amended stage. Its live approvals remain
-live and its plan-step states are preserved. There is no additional unrelated
-category. A downstream approval cannot stay live on this contract.
+live and its plan-step states are preserved.
 
 | Approval kind | Missing proof from the step-0 census |
 | --- | --- |
@@ -311,8 +311,14 @@ Stage signatures and verdicts at or after the amended stage still lapse.
 `next` names each reset step outside the effective stage
 (`AMENDED_STEP`, `plan.steps[<id>]`) until it is done again. A record from the
 earlier writer, which reset every later step, still checks.
-Every other kind keeps the empty list, and its stage and downstream approvals
-all lapse.
+
+A `motion-track` amendment at `rigging` resets only the `motion` step. Other
+plan-step statuses are retained. The amendment lapses the `motion` checkpoint
+and approvals for the rig and subsequent stages. Checkpoints for other rigging
+steps stay live and appear in `keep_by_binding` if no other cutoff lapsed them.
+Records from the earlier writer may still contain a full suffix reset.
+Other amendment scopes lapse all approvals in their stage suffix and leave
+`keep_by_binding` empty.
 
 `interview --check` adds `amendments[]` only on amended records. Each entry
 names the target, every invalidated signature and accepted verdict by record
@@ -321,9 +327,8 @@ and the keep-by-binding list. A new signature remains a separate act
 from the lapsed historical one. Multiple amendments and reopens accumulate
 cutoffs, so a narrower amendment cannot revive an earlier invalidation.
 
-The writer leaves `project.stage` in place, sets plan steps running at or after
-the amended stage to `pending` (for `interview-answer`, only those resting on
-the answer), and retains all previous approvals and versions.
+The writer leaves `project.stage` in place, sets the affected plan steps to
+`pending`, and retains all previous approvals and versions.
 The check's `effective_stage` is the first unfinished stage while re-approval
 is pending, bounded by the stored stage. `step-status` records progress
 on a reset step in any stage (#981).
@@ -656,8 +661,12 @@ includes the starting budget and both producer reports.
 Author `specs/direction/compose-scene.json` as a Parts `spine-parts-scene/1`
 with one character, named plates and an explicit idle animation. The
 character build and plate image paths are relative to the Parts scene.
-Use the recorded rig's producer bytes or an exact in-project staging copy,
-and register the plate bytes as inputs or through the prepared-input chain.
+For split Parts and rig outputs, point `characters[0].build` at a separate
+staging folder inside the project, such as `../../outputs/compose-character`.
+The writer assembles that folder from the recorded Parts and rig files.
+If `outputs/rig` already has the combined Parts compose layout, point the
+character there and the writer verifies it in place. Register plate bytes
+as inputs or through the prepared-input chain.
 
 Put exactly `{take:{duration,loop:true},citations:{camera,timing,composition}}`
 in `specs/direction/intent.json`. Duration must be positive and finite and
@@ -676,6 +685,7 @@ their original `delegated:true` evidence.
 ```text
 rig-create scene write . --compose-scene specs/direction/compose-scene.json
 rig-create direction write . --file specs/direction/intent.json
+rig-create scene stage-compose . --compose-scene specs/direction/compose-scene.json
 rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next
 rig-create record direction --from outputs/direction.next --direction specs/direction/direction.json
 ```

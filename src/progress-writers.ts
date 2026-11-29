@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { checkpointRequired } from './plan-history.ts';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { liveRecordedSignoff } from './amend.ts';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { acquireAdvanceJobWrite, commitAdvance, isPublishAdvanceStage } from './job-advance.ts';
@@ -201,7 +202,7 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
       const stages = [stageOfStep(step.phase, String(step.id)), ...(legacy ? [stageOfStep(step.phase, '')] : [])];
       const signature = collectSignoffs(project, []).filter(s => s.checkpoint === step.id && stages.includes(s.stage)
         && typeof s.record.by === 'string' && s.record.by.toLowerCase() !== 'agent'
-        && liveSignoff(reopens, s.stage, s.at) && s.at <= now).sort((a, b) => b.at - a.at || b.index - a.index)[0];
+        && liveRecordedSignoff(reopens, s) && s.at <= now).sort((a, b) => b.at - a.at || b.index - a.index)[0];
       if (signature !== undefined) entry.signoff = signoffIdentity(signature.record);
     }
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);

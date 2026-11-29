@@ -1,4 +1,5 @@
 /** Create-owned composition declarations. Producer measurements are only read. */
+import { posix } from 'node:path';
 import { readFileSync } from './check-reads.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, collectSignoffs, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
@@ -25,6 +26,17 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const pathShape = (value: unknown): value is string => text(value) && !value.startsWith('/') && !value.includes('\\') && !/^[A-Za-z]:/.test(value) && value.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 export const sceneBinding = (value: unknown): value is JsonObject => closed(value, ['path', 'sha256']) && pathShape(value.path) && hex(value.sha256);
+
+/** Resolve the single character's Parts build path relative to the authored scene. */
+export function partsSceneBuildPath(scenePath: string, scene: JsonObject): string | undefined {
+  const characters = asArray(scene.characters);
+  const [character] = characters;
+  if (scene.spec !== 'spine-parts-scene/1' || characters.length !== 1 || !isObject(character)
+    || !text(character.build) || posix.isAbsolute(character.build) || /[\\:\0]/.test(character.build)) return;
+  const path = posix.join(posix.dirname(scenePath), character.build).replace(/\/$/, '');
+  if (pathShape(path)) return path;
+}
+
 export class SceneError extends Error {
   constructor(
     readonly code: string,

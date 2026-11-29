@@ -114,6 +114,10 @@ function directionWriters(dir: string, scene: string): string {
     + `After rebuilding, run rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json.`;
 }
 
+function stageCompose(dir: string, scene: string, build?: string): string {
+  return `Run rig-create scene stage-compose ${dir} --compose-scene ${scene} to verify and stage the recorded Parts and rig files${build ? ` at ${build}` : ''}. Preserve any occupied staging build with different bytes at an unused path first. `;
+}
+
 test('next offers the stale cascade after parts is replaced, while check still warns and the stage stays accepted', () => {
   const dir = staleFixture();
   const report = checkProject(dir, undefined, { now: testClock.now(), readOnly: true });
@@ -133,8 +137,8 @@ test('next offers the stale cascade after parts is replaced, while check still w
     act: 'current.motion: stale, upstream rig is stale. Use the current upstream inputs. Rebuild in outputs/motion.next, then record the green output.',
   });
   expect(direction?.command).toBeNull();
-  const directionSteps = 'Record the current rig and motion first. Resolve characters[0].build relative to the Parts scene referenced by specs/direction/scene.json. '
-    + 'Restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in that character build folder (for example, derived/compose-character). '
+  const directionSteps = 'Record the current rig and motion first. Resolve characters[0].build relative to the Parts scene referenced by specs/direction/scene.json (for example, to derived/compose-character). '
+    + stageCompose(dir, "'<Parts scene file>'")
     + directionWriters(dir, "'<Parts scene file>'");
   expect(direction?.act).toEndWith(directionSteps);
   const human = nextCommand([dir], testClock.now());
@@ -144,10 +148,7 @@ test('next offers the stale cascade after parts is replaced, while check still w
   expect(human.stdout).not.toContain('when the installed version provides it');
 });
 
-test.each([
-  ['derived/compose-input', 'Restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in derived/compose-input (characters[0].build in specs/custom/shot.json).'],
-  ['outputs/rig', 'Use outputs/rig directly if it already supplies the Parts compose layout (characters[0].build in specs/custom/shot.json). Otherwise restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in a separate in-project build folder and update characters[0].build relative to the Parts scene.'],
-] as const)('stale direction follows the Parts scene character build at %s', (build, restage) => {
+test.each([['derived/compose-input'], ['outputs/rig']])('stale direction follows the Parts scene character build at %s', build => {
   const dir = staleFixture();
   const scene = 'specs/custom/shot.json';
   put(dir, scene, { spec: 'spine-parts-scene/1', characters: [{ id: 'actor', build: `../../${build}` }] });
@@ -158,7 +159,9 @@ test.each([
   expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
   const move = report.moves.find(move => move.field === 'current.direction');
   expect(move).toMatchObject({ role: 'agent', awaits: 'current.direction', command: null });
-  expect(move?.act).toEndWith(`Record the current rig and motion first. ${restage} ${directionWriters(dir, scene)}`);
+  const direct = build === 'outputs/rig';
+  const hint = direct ? 'Use outputs/rig directly if it already supplies the Parts compose layout (characters[0].build in specs/custom/shot.json). For split outputs, point characters[0].build at a separate in-project staging folder. ' : '';
+  expect(move?.act).toEndWith(`Record the current rig and motion first. ${hint}${stageCompose(dir, scene, direct ? undefined : build)}${directionWriters(dir, scene)}`);
   expect(move?.act).not.toContain('derived/compose-character');
 });
 

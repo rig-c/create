@@ -11,6 +11,7 @@ import type { CommandResult } from './interview.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { SCENE_CHOICE_MISMATCH, resolveAgentCitationSpec } from './scene-authority.ts';
+import { STAGE_COMPOSE_HELP, stageCompose } from './scene-stage-compose.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, currentSceneRig, validateCurrentScene, SceneError, plateRegistration, pngDimensions, sceneBytes, sceneFail } from './scene.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
@@ -20,6 +21,8 @@ export const SCENE_HELP = `scene write --background <path> [--foreground <path>]
 scene write --compose-scene <Parts scene file> [--animation <name>] [<dir>]
   Write specs/direction/scene.json binding current.rig and current.motion by hash.
   Retain citations or the Parts scene inside the project; absolute paths and typed --by are refused.
+${STAGE_COMPOSE_HELP}
+  Verify the recorded Parts and rig files and stage the character build named by the Parts scene.
 scene stage-adopted [<dir>]
   Copy and verify the retained adopted rig inputs under derived/direction-adopted-build.`;
 
@@ -28,6 +31,7 @@ export interface SceneWriteHooks { beforeCommit?: () => void; }
 export function sceneCommand(args: string[], now = Date.now(), hooks: SceneWriteHooks = {}): CommandResult {
   try {
     if (args[0] === 'stage-adopted') return stageAdoptedCompose(args.slice(1));
+    if (args[0] === 'stage-compose') return stageCompose(args.slice(1));
     if (args.some(arg => arg === '--rig' || arg.startsWith('--rig='))) {
       refuseNumberedWriter('scene write --rig', {
         path: 'project.json.scenes',

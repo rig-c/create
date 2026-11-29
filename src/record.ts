@@ -12,7 +12,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads
 import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
 import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
-import { readDirectionOutput } from './current-direction.ts';
+import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
@@ -88,6 +88,12 @@ function projectPath(dir: string, arg: string, flag: string, code: string, kind:
     refuse(code, `record ${kind} ${flag} ${arg}: name a path inside the project`);
   }
   return rel;
+}
+
+/** The output parent may be missing too. An existing parent must itself be a directory. */
+function literalOutputParent(dir: string, from: string): boolean {
+  try { return lstatSync(join(dir, posix.dirname(from))).isDirectory(); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
 function runAt(
@@ -772,7 +778,16 @@ export function recordCommand(args: string[], now: number): CommandResult {
 
     // The producer's tree, read in place: every regular file, recorded at its path after the rename.
     let fromIsDir = false;
-    try { fromIsDir = realpathSync(join(dir, from)) === join(realpathSync(dir), from) && lstatSync(join(dir, from)).isDirectory(); } catch { fromIsDir = false; }
+    const fromPath = join(dir, from);
+    let fromStat: ReturnType<typeof lstatSync> | undefined;
+    try { fromStat = lstatSync(fromPath); }
+    catch (error) {
+      if (kind === 'direction' && (error as NodeJS.ErrnoException).code === 'ENOENT' && literalOutputParent(dir, from)) {
+        throw missingComposeRunError(from);
+      }
+    }
+    try { fromIsDir = fromStat?.isDirectory() === true && realpathSync(fromPath) === join(realpathSync(dir), from); }
+    catch { /* The folder must still be literal when resolved. */ }
     if (!fromIsDir) refuse('RECORD_FROM_INVALID', `record ${kind} --from ${from}: expected a real folder inside the project, with no symlink on the way`);
     let files: { path: string; sha256: string; bytes: number }[];
     try { files = treeFiles(dir, from, root); }

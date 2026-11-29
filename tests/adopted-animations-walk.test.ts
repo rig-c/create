@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { optionContext, OPTIONS_SPEC } from '../src/choices.ts';
+import type { NextReport } from '../src/next.ts';
 import type { Handoff } from '../src/review.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 
@@ -169,16 +170,6 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
     create('record', 'motion', '.', '--from', 'outputs/motion.next');
 
     const characterBuild = 'derived/compose-character';
-    // The adopted Parts root also contains the old rig. Stage only the Parts inputs and the rebuilt rig.
-    mkdirSync(join(dir, characterBuild, 'rig'), { recursive: true });
-    mkdirSync(join(dir, characterBuild, 'check'), { recursive: true });
-    for (const path of ['parts.json', 'painting_in_rig.png', 'parts']) {
-      cpSync(join(dir, partsRoot, path), join(dir, characterBuild, path), { recursive: true });
-    }
-    for (const path of ['rig.json', 'motion.json', 'images']) {
-      cpSync(join(dir, 'outputs/rig', path), join(dir, characterBuild, 'rig', path), { recursive: true });
-    }
-    cpSync(join(dir, 'outputs/rig/check/check.json'), join(dir, characterBuild, 'check/check.json'));
     const scene = put('specs/direction/compose-scene.json', jsonBytes({
       spec: 'spine-parts-scene/1', canvas, order,
       plates: plates.map(value => ({ ...value, image: `../../${value.image}`, provenance: 'generated' })),
@@ -188,6 +179,17 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
     create('scene', 'write', '.', '--compose-scene', scene);
     const intent = put('specs/direction/intent.json', jsonBytes({ take: { duration: 4, loop: true }, citations }));
     create('direction', 'write', '.', '--file', intent);
+    const next = JSON.parse(create('next', dir, '--json').stdout) as NextReport;
+    expect(next.moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
+      command: `rig-create scene stage-compose ${dir} --compose-scene ${scene}` }));
+    expect(existsSync(join(dir, characterBuild))).toBe(false);
+    const beforeStaging = read('project.json');
+    create('scene', 'stage-compose', '.', '--compose-scene', scene);
+    expect(read('project.json')).toEqual(beforeStaging);
+    expect(read(`${characterBuild}/parts.json`)).toEqual(read(`${partsRoot}/parts.json`));
+    expect(read(`${characterBuild}/rig/motion.json`)).toEqual(read('outputs/rig/motion.json'));
+    expect(read(`${characterBuild}/rig/motion.json`)).not.toEqual(read(`${partsRoot}/rig/motion.json`));
+    expect(read(`${characterBuild}/check/check.json`)).toEqual(read('outputs/rig/check/check.json'));
     parts('compose', '--scene', scene, '--out', 'outputs/direction.next', ...seamFlags);
     create('record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json');
     status(postSteps, 'done');

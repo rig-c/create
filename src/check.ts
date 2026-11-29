@@ -24,7 +24,7 @@ import { checkScenes } from './scene.ts';
 import { checkCorrections } from './corrections.ts';
 import { partEditHoles } from './part-edit-coverage.ts';
 import type { PartImageIdentity } from './edited-part-inputs.ts';
-import { amendmentSummaries, collectAmendments, stepLapseEvents, type Amendment, type AmendmentSummary } from './amend.ts';
+import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEvents, type Amendment, type AmendmentSummary } from './amend.ts';
 /**
  * `interview --check`: reads a project's `project.json` and reports, by name,
  * every place the record breaks the contract in docs/INTERVIEW.md and
@@ -728,7 +728,7 @@ function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: b
     // An interview-answer amendment cuts only the approvals of steps resting on the changed answer.
     const stepEvents = stepLapseEvents(events, record.rests_on);
     const approving: Ctx = stepEvents.length === events.length ? ctx
-      : { ...ctx, signoffs: history.filter(s => STAGE_VALUES.includes(s.stage) && liveSignoff(stepEvents, s.stage, s.at)) };
+      : { ...ctx, signoffs: history.filter(s => STAGE_VALUES.includes(s.stage) && liveRecordedSignoff(stepEvents, s)) };
     if (seen.has(step.id)) ctx.refusals.push({ code: 'STEP_MALFORMED', path, message: `${path}: id '${step.id}' is used by more than one step` });
     seen.add(step.id);
     if (step.phase === 'rig' && !recordWaypointIds.has(step.id)) {
@@ -989,7 +989,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: unknown stage ${s.stage}; use a known stage` });
     return false;
   });
-  const signoffs = historySignoffs.filter(s => liveSignoff(reopens, s.stage, s.at));
+  const signoffs = historySignoffs.filter(s => liveRecordedSignoff(reopens, s));
   const currentSignoffs = currentTargetSignoffs(signoffs);
   const activeReviewSignoffs = new Set([PARTS_REVIEW, 'rig-review', 'direction-review'].map(review => latestSignoff({ signoffs: currentSignoffs }, review)));
   for (const s of historySignoffs) {
@@ -1006,7 +1006,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const planApprovedAt = planApprovedBeforePartsReview(historySignoffs);
   // Superseded signatures grant no authority, but malformed checkpoint history is still reported.
   for (const s of historySignoffs) {
-    if (liveSignoff(reopens, s.stage, s.at) || s.checkpoint === null) continue;
+    if (s.checkpoint === null || liveRecordedSignoff(reopens, s)) continue;
     const found = [...steps, ...previousSteps].some(step => step.id === s.checkpoint
       && (s.stage === stageOfStep(step.phase, step.id) || (planApprovedAt !== null && s.stage === stageOfStep(step.phase, ''))));
     if (!found) {

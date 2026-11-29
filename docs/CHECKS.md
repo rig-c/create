@@ -797,12 +797,19 @@ historical reopens. Approvals lapsed by an amendment appear in
 ## Forward amendments
 
 `rig-create amend` records a human correction against an artifact and its
-owning stage. It shares approval cutoff rules with historical reopens, retains the current
-stage, and checks the complete candidate before writing. New records carry
+owning stage. An approval covered by an amendment or historical reopen is
+historical when it is dated at or before the event's cutoff. The writer
+retains the current stage and checks the complete candidate before writing. New records carry
 `target`, `by`, clock-supplied `at`, unchanged `verbatim`, optional `source`
 and new input `changes` hashed by the writer. Existing records acquire no new
 obligation. Amended reports add the named lapse and upstream lists and the
-`keep_by_binding` list, which only an `interview-answer` amendment fills. The fixed G table and re-signing contract are in
+`keep_by_binding` list for approvals bound to independent work.
+
+A `motion-track` amendment at `rigging` resets only the `motion` plan step.
+It lapses the motion checkpoint, the rigging stage approval and downstream
+approvals covered by its cutoff. Other live rigging checkpoints stay live and
+appear in `keep_by_binding`. Earlier whole-suffix reset histories remain valid.
+The fixed G table and re-signing contract are in
 [PROJECT.md](PROJECT.md#forward-amendments).
 
 | Code | Fires when | Clear it by |
@@ -2037,7 +2044,7 @@ the retained scene and every consumed character and plate to registered bytes.
 | `DIRECTION_COMPOSE_FILE` | a compose or plate source is missing, unreadable, symlinked, nonregular, or an immutable destination exists | restore the regular producer files on the stored post, or compose and record current direction with `record direction` |
 | `DIRECTION_COMPOSE_HASH` | a bound compose/model/scene file differs from its recorded raw-byte SHA256 | restore the frozen bytes on the stored post, or compose and record current direction with `record direction` |
 | `DIRECTION_COMPOSE_INVENTORY` | a post does not bind its own compose tree and retained scene, or files differ from its inventory | restore the exact `outputs` inventory and bytes on the stored post (or record new compose output with `record direction`) |
-| `DIRECTION_COMPOSE_RUN` | `compose-run.json` is missing and the Parts `rig-parts-check/1` report at `check/check.json` names failed checks, or the run record is not the closed `rig-compose-run/1` shape, has invalid SHA256 bindings, duplicate character ids/file paths/plate names, unknown consumed file roles, lacks the consumed `check/check.json` binding, or `characters[i].placement` (`{canvas_clip,bounds,clipped_bounds}` in that key order) disagrees with the scene character's `canvas_clip: true` opt-in | for the failures named by the Parts report, fix the rig, rebuild and repeat the rig step before composing again. For a malformed run record, retain the complete Parts compose run record with scene, characters, plate and plates; compose again |
+| `DIRECTION_COMPOSE_RUN` | the literal direction output folder or its `compose-run.json` is missing, or the run record is not the closed `rig-compose-run/1` shape, has invalid SHA256 bindings, duplicate character ids/file paths/plate names, unknown consumed file roles, lacks the consumed `check/check.json` binding, or `characters[i].placement` (`{canvas_clip,bounds,clipped_bounds}` in that key order) disagrees with the scene character's `canvas_clip: true` opt-in | when the Parts `rig-parts-check/1` report names failed checks, fix the rig, rebuild and repeat the rig step before composing again. For a missing current run without such a report, use `rig-create scene stage-compose --compose-scene <Parts scene file>` and run `rig-parts compose` into a fresh output before recording. For a malformed run record, compose again and retain the complete Parts run |
 | `DIRECTION_COMPOSE_RUN_SCENE` | the producer scene SHA256 differs from the exact retained scene bytes | restore the retained scene bytes, or compose again and record with `scene write --compose-scene` and `record direction` |
 | `DIRECTION_COMPOSE_RUN_RIG` | a consumed character id/build differs from the scene; the accepted review_package.from or frozen inventory is absent; mandatory parts.json, rig/rig.json or rig/motion.json entries are missing or hash-mismatched in either direction; a consumed rig/images/* entry is absent or hash-mismatched in the frozen or sealed inventory; frozen outputs differ from the sealed package or their retained bytes | restore the accepted rig's frozen build and compose outputs; unused accepted images may be absent from the run because Parts records only distinct default-skin images it consumed; check/check.json is recorded by Parts but is not compared to the rig record |
 | `DIRECTION_COMPOSE_RUN_PLATE` | consumed named plate names, paths or hashes differ from the registered scene plates, a plate is missing or extra, or a nonnull legacy plate does not bind registered plate bytes | restore the registered plate bytes on the stored post, or compose again using the registered plates and record with `record direction` |
@@ -2164,6 +2171,16 @@ inputs including the model-bound producer check into
 in `adopted-copy.json` there. The adopted output folders and their
 `project.json` entries keep their original bytes.
 
+For a producer-backed current rig, run
+`rig-create scene stage-compose [<dir>] --compose-scene <Parts scene file>`
+before `rig-parts compose`. It resolves `characters[0].build` relative to the
+Parts scene and stages the Parts files, rig, motion, images and check
+report at their Parts compose paths. It verifies the source and staged
+bytes against the recorded file SHA256s. An existing tree can be reused
+when its inventory and hashes match. Choose a separate literal in-project
+path for split outputs. An already combined `outputs/rig` can be verified
+in place. The writer leaves the record and recorded outputs untouched.
+
 `rig-create record direction [<dir>] --from <compose out>
 --direction specs/direction/direction.json` writes `current.direction`.
 It validates the Parts producer evidence and binds `compose-run.json` and
@@ -2200,7 +2217,7 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 | `CURRENT_MOTION_PROVENANCE_VERIFIED` | INFO when `check` verifies legacy co-registration for adopted motion. JSON carries the same facts in `current_motion_provenance` | use this evidence for accepted legacy reuse. When a workflow requires a render receipt, supply its own recorded producer receipt |
 | `RECORD_ADOPTED_RIG_OUTPUT_CHANGED` | a new rig would replace the accepted adopted model, atlas or atlas page with different bytes without evidence of a changed or previously unrecorded current Parts or config input. The comparison uses the adopted rig's input bindings, the retained numbered Parts inventory and config-file hashes retained by the numbered Review package, matched by config field | keep the accepted adopted rig or rebuild from the intended changed inputs |
 | `RECORD_ADOPTED_RIG_INPUT_CHANGED` | WARN when recording a changed model, atlas or atlas page over an accepted adopted rig and the rebuild names a current Parts input, config or config-named file that changed or has no retained binding | inspect the named input and artifact differences, then revisit downstream outputs that depend on the old rig |
-| `RECORD_FROM_INVALID` | `--from` is outside the project, is neither `outputs/<kind>` nor a sibling folder beside `outputs/<kind>/`, is not a real folder, or holds a symlink or other non-regular entry | point `--from` at a folder beside `outputs/<kind>/` (normally `outputs/<kind>.next`) or `outputs/<kind>` itself |
+| `RECORD_FROM_INVALID` | `--from` is outside the project, is neither `outputs/<kind>` nor a sibling folder beside `outputs/<kind>/`, is not a real folder, or holds a symlink or other non-regular entry. A genuinely absent direction folder reports `DIRECTION_COMPOSE_RUN` | point `--from` at a folder beside `outputs/<kind>/` (normally `outputs/<kind>.next`) or `outputs/<kind>` itself |
 | `RECORD_CONFIG_MISMATCH` | `--config` is outside the project, inside the output, not a regular file, or its sha256 differs from the config the `rig-run/1` record or the `rig-run/2` or `rig-run/3` build record names | pass the config the parts or rig output was built from, kept under `specs/rig/` |
 | `RECORD_MOTION_RIG_INVALID` | the current rig lacks a valid compiled-model binding, those model bytes are missing or changed, or the render run's skeleton or any supplied atlas or model input differs in path or hash from the recorded rig | restore or record the current rig, render from its bound build and record motion again |
 | `RECORD_MOTION_FRAMES_INVALID` | the render folder lacks a readable `rigc-frames/1` `frames.json` with a nonempty `sets` array, or the supplied render run omits its `frames.json` output | render again into a clean output folder and record motion |
@@ -2216,6 +2233,7 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 | `DIRECTION_LOOP_SEAM_OVER_BAR` | the embedded producer verdict reports more pixels above the delta than the bar allows | adjust the take until it meets the declared budget, then compose and record direction again |
 | `SCENE_CURRENT_RIG_REQUIRED` | current scene or direction validation cannot find a valid compiled model binding in `current.rig.files`, or the adopted rig no longer matches its retained inventory | restore the recorded compiled rig or record a verified replacement before writing the current specs or recording direction |
 | `SCENE_CURRENT_MOTION_REQUIRED` | the scene lacks bound motion frames from the current model, the sidecar lacks a frame set for the selected animation, the on-disk motion inventory differs from its recorded hash, legacy co-registration cannot be verified, or the sealed scene cites a different motion binding | restore the recorded frame tree and its evidence, or render and record motion for the current model and selected animation before writing the scene again |
+| `SCENE_COMPOSE_STAGE_INVALID` | `scene stage-compose` cannot resolve the single Parts character build, its destination overlaps protected metadata or a recorded or reserved producer tree, a required Parts or rig file is unbound or differs from its recorded SHA256, an input changed during staging, or the destination is occupied by a different tree or a symlink | point `characters[0].build` at a separate literal in-project staging folder or an already combined `outputs/rig`. Restore the recorded Parts inputs, `rig.json`, `motion.json`, images and `check/check.json`, or record the corrected producer outputs. Preserve any occupied staging tree with different bytes at an unused path before rerunning `rig-create scene stage-compose --compose-scene <Parts scene file>` |
 | `ADOPTED_COMPOSE_STAGE_INVALID` | `scene stage-adopted` cannot verify the accepted rig's retained files and model-bound check report, or the derived staging tree differs from the verified copy | restore the hash-bound originals or preserve the occupied staging tree at a separate path, then run `scene stage-adopted` again |
 | `DIRECTION_CURRENT_SPEC_INVALID` | the direction intent or current spec object has the wrong shape or citation fields, the current spec or its sealed scene is unreadable, the sealed scene has changed, the spec lacks the matching model and idle compose-scene binding, or `record direction --direction` names a different path | write the current compose scene, then write direction with the cited looping intent and pass `--direction specs/direction/direction.json` to record it |
 | `RECORD_RUN_INVALID` | a required run record is missing, a run record is malformed, has the wrong spec or command, lacks `inputs` for `assemble` or a `rig-run/3` build, mixes conflicting run records or producer versions, or one of its outputs is missing from the folder or differs from its sha256 | re-run the producer into the folder and record again |

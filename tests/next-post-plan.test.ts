@@ -7,7 +7,7 @@ import { sha256 } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
+import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -347,4 +347,62 @@ test('#1228 DIRECTION_COMPOSE_CHOICE_MISMATCH and next name the accepted post_co
   const authorMove = freshSceneNext.moves.find(move => move.command === `rig-create scene write ${dir} --compose-scene ${sourcePath}`);
   expect(authorMove?.act).toContain('accepted-shift');
   expect(authorMove?.act).toContain(setPath);
+});
+
+test('#1230 next offers step-status composition done only after direction output is recorded', () => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  delete obj(project.current).direction;
+  for (const postStep of arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
+    postStep.status = 'pending';
+    delete postStep.status_history;
+  }
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  renameSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.saved'));
+  unlinkSync(join(dir, 'specs/direction/scene.json'));
+  unlinkSync(join(dir, 'specs/direction/direction.json'));
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+
+  for (const id of ['camera', 'timing', 'composition']) {
+    expect(stepStatusCommand([id, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
+  }
+  const doneCommand = `rig-create step-status composition done ${dir} --by agent`;
+  const sourcePath = 'specs/direction/compose-scene.json';
+  const intentPath = 'specs/direction/intent.json';
+
+  const afterInProgress = nextProject(dir, now);
+  expect(afterInProgress.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(afterInProgress.moves).toContainEqual(expect.objectContaining({
+    command: `rig-create scene write ${dir} --compose-scene ${sourcePath}`,
+  }));
+
+  expect(sceneCommand(['write', dir, '--compose-scene', sourcePath], now++).exit).toBe(0);
+  const afterScene = nextProject(dir, now);
+  expect(afterScene.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(afterScene.moves).toContainEqual(expect.objectContaining({
+    command: `rig-create direction write ${dir} --file ${intentPath}`,
+  }));
+
+  expect(directionCommand(['write', dir, '--file', intentPath], now++).exit).toBe(0);
+  const afterDirectionSpec = nextProject(dir, now);
+  expect(afterDirectionSpec.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(afterDirectionSpec.moves).toContainEqual(expect.objectContaining({
+    command: `(cd ${dir} && rig-parts compose --scene ${sourcePath} --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`,
+  }));
+
+  renameSync(join(dir, 'outputs/direction.saved'), join(dir, 'outputs/direction.next'));
+  const afterCompose = nextProject(dir, now);
+  expect(afterCompose.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(afterCompose.moves).toContainEqual(expect.objectContaining({
+    command: `rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json`,
+  }));
+
+  expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now++).exit).toBe(0);
+  const afterRecorded = nextProject(dir, now);
+  expect(afterRecorded.moves.some(move => move.command === doneCommand)).toBe(true);
 });

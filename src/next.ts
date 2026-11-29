@@ -3102,12 +3102,23 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
 
     if (effectiveStage === 'post' && openPostSteps.length > 0) {
+      const currentDirection = isObject(project.current) ? project.current.direction : undefined;
+      const directionAt = isObject(currentDirection) ? Date.parse(String(currentDirection.at)) : NaN;
+      const postAnswerNewer = Number.isFinite(directionAt) && allItems.some(item =>
+        item.kind === 'post' && !pendingInterviewOptions(item)
+        && (item.state.state === 'user' || item.state.state === 'delegated')
+        && Date.parse(String(item.state.answer.at)) > directionAt);
+      const postOutputRecorded = numberedReadOnly
+        || (isObject(currentDirection)
+          && liveSignoff(reopens, 'post', directionAt)
+          && !postAnswerNewer
+          && currentAdvanceOutputFinding(dir, project, 'direction-review', report) === undefined);
       for (const step of openPostSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
         const checkpointEnabled = checkpointRequired(project, step, now);
         const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
-        if (nextStatus === undefined) continue;
+        if (nextStatus === undefined || (nextStatus === 'done' && !postOutputRecorded)) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {
           const statusField = `plan.steps[${stepId}].status`;

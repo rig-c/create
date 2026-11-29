@@ -481,8 +481,7 @@ if (process.argv[2] === '--replay-current-example') {
     for (const id of ['camera', 'timing', 'composition']) {
       expect(nextProject(rigDir, t).moves.some(m => m.command === `rig-create step-status ${id} in-progress ${rigDir} --by agent`)).toBe(true);
       expect(stepStatusCommand([id, 'in-progress', rigDir, '--by', 'agent'], t += 1000).exit).toBe(0);
-      expect(nextProject(rigDir, t).moves.some(m => m.command === `rig-create step-status ${id} done ${rigDir} --by agent`)).toBe(true);
-      expect(stepStatusCommand([id, 'done', rigDir, '--by', 'agent'], t += 1000).exit).toBe(0);
+      expect(nextProject(rigDir, t).moves.some(m => m.command === `rig-create step-status ${id} done ${rigDir} --by agent`)).toBe(false);
     }
 
     expect(nextProject(rigDir, t += 1000).moves[0]?.command).toBe(
@@ -493,6 +492,11 @@ if (process.argv[2] === '--replay-current-example') {
       `rig-create record direction ${rigDir} --from outputs/direction.next --direction specs/direction/direction.json`,
     );
     expect(recordCommand(['direction', rigDir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], t += 1000).exit).toBe(0);
+
+    for (const id of ['camera', 'timing', 'composition']) {
+      expect(nextProject(rigDir, t).moves.some(m => m.command === `rig-create step-status ${id} done ${rigDir} --by agent`)).toBe(true);
+      expect(stepStatusCommand([id, 'done', rigDir, '--by', 'agent'], t += 1000).exit).toBe(0);
+    }
 
     expect(nextProject(rigDir, t += 1000).moves[0]?.command).toBe(`rig-create advance direction-review ${rigDir}`);
     expect(advanceCommand(['direction-review', rigDir], t += 1000).exit).toBe(0);

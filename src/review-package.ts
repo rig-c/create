@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { asArray, isObject, type Ctx } from './check.ts';
+import { literalFile } from './choices.ts';
 import { refuse } from './refusal.ts';
 import { rigVersionDateFinding } from './rig-version-date.ts';
 import type { JsonObject } from './templates.ts';
@@ -38,6 +39,7 @@ const inside = (root: string, file: string): boolean => {
 };
 
 interface FileHash { path: string; sha256: string }
+const reviewRefPath = (base: string, value: string): string => relative(base, resolve(base, value)).split(sep).join('/');
 
 /** Named files are separate from producer outputs and required by their reader's date. */
 export function reviewConfigInputs(record: JsonObject, dir: string, n: number, missing?: (path: string) => void, unavailable?: ConfigInputsWarning, pkgDir = join(dir, packagePath(n))): JsonObject[] {
@@ -46,7 +48,7 @@ export function reviewConfigInputs(record: JsonObject, dir: string, n: number, m
   const config = JSON.parse(readFileSync(path, 'utf8'));
   const refs = configInputReferences(dir, config, unavailable);
   const declared = new Set(refs.flatMap(ref => {
-    const name = relative(dirname(path), resolve(dirname(path), ref.value)).split(sep).join('/');
+    const name = reviewRefPath(pkgDir, ref.value);
     return [name, `${name}/${DIRECTORY_INPUT_RECEIPT}`];
   }));
   if (isObject(config) && typeof config.requirements === 'string') {
@@ -65,7 +67,7 @@ export function reviewConfigInputs(record: JsonObject, dir: string, n: number, m
     }
   }
   return refs.flatMap(ref => {
-    const name = relative(dirname(path), resolve(dirname(path), ref.value)).split(sep).join('/');
+    const name = reviewRefPath(pkgDir, ref.value);
     const file = asArray(record.files).find(f => isObject(f) && f.path === name);
     if (isObject(file)) return [file];
     const bound = `${name}/${DIRECTORY_INPUT_RECEIPT}`;
@@ -111,6 +113,32 @@ function validFiles(value: JsonObject['files']): boolean {
     previous = entry.path;
   }
   return value.some((entry) => isObject(entry) && entry.path === 'config.json');
+}
+
+/** Match retained inputs by config field, since the numbered config may have been rebased. */
+export function retainedReviewConfigInputHashes(dir: string, version: JsonObject): Map<string, string> {
+  const record = version.review_package;
+  if (!isObject(record) || !isObject(record.config) || !validFiles(record.files)) return new Map();
+  const files = new Map((record.files as unknown as FileHash[]).map(file => [file.path, file.sha256]));
+  const configHash = files.get('config.json');
+  if (configHash !== record.config.sha256) return new Map();
+  for (const path of [`${packagePath(Number(version.n))}/config.json`, record.config.path]) {
+    if (typeof path !== 'string') continue;
+    try {
+      const bytes = readFileSync(literalFile(dir, path));
+      if (hash(bytes) !== configHash) continue;
+      const root = join(dir, packagePath(Number(version.n)));
+      const refs = configInputReferences(dir, JSON.parse(bytes.toString('utf8')));
+      const retained = new Map<string, string>();
+      for (const ref of refs) {
+        const name = reviewRefPath(root, ref.value);
+        const sha256 = files.get(name) ?? files.get(`${name}/${DIRECTORY_INPUT_RECEIPT}`);
+        if (sha256 !== undefined) retained.set(ref.at, sha256);
+      }
+      return retained;
+    } catch { /* Historical package bytes may be absent. Try the retained source config. */ }
+  }
+  return new Map();
 }
 
 /** Reject symlinks throughout the copied tree, including otherwise-contained ones. */

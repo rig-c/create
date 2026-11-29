@@ -131,7 +131,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "592f35f36c964b30f4ad05b3f0845019bd434bf9aff0935f623c1be49e3b49df",
+        "record_sha256": "f63b0a3a306fdef3ef3c2ae12b130f23fd67a628ffcc46e5bfc349bb6cc65843",
         "files_sha256": "58cf4dc9dcbe9126788c8ee4c588ba3927d4f2cc9984647032a701ce5c5fcde9"
       }
     },
@@ -155,9 +155,9 @@
         "composition": "120ca98b000865518fc2b84575258ea3ceb749ad73312ee520ea257cb1c26ba9"
       },
       "answer_hashes": {
-        "camera_depth": "2ebc06da751fba274f39bc6164300fa2cdda0314fbb223abcf2d14e025893756",
-        "post_timing": "bdf0e661923de851a10f4890e32daaed4a896ebc8b3e4babd5239a82c9276356",
-        "post_composition": "b542e471bf7de74fb8d9a52a26b11fc2b53784b2faaeaff5169623786962d370"
+        "camera_depth": "392156b381a03b1b175a686b7360c79322590f54c0b355ef7f170c67860e4c62",
+        "post_timing": "2ed09f7fab5be0bce2e5fb508cce49f1223414b98716b39ea1302fc2ca07d5f5",
+        "post_composition": "dd81233bab026c2b75c3584a5ecacfe62b7f0d7c546a805d133aa44e09c896fc"
       }
     },
     {
@@ -496,7 +496,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/camera_depth.json",
-                "sha256": "3b994edc8c6251806806bd8f472364581bfdfd1fbb814cdbe945f670ebaa840e"
+                "sha256": "0e74f7dbbb40dcbe685a7644a61e182b7998d9854fed5607491e561638443314"
               },
               "picks": [
                 {
@@ -540,7 +540,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_timing.json",
-                "sha256": "14e06ed890b70f219e619c478a97e849b7a55e14cbb4c1965c4982189763b37e"
+                "sha256": "4287ccb35c2e732392966b1f3b5c1159be502e22db6719d4bb01153b22fc20cb"
               },
               "picks": [
                 {
@@ -584,7 +584,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "184f14ba2e6232ec00f4866115bb8f4d19a1f928490d799d3f0d4a201f5e61cc"
+                "sha256": "c523461167a013f15cc7ec7da20999c17fcba987d61a64a01af0c6a81c99d9df"
               },
               "picks": [
                 {
@@ -2273,6 +2273,10 @@
         {
           "path": "specs/rig/config.json",
           "sha256": "03bcce31341844dc3cffff836caa947720748dc8741be404be90af07b0090290"
+        },
+        {
+          "path": "specs/rig/interview-requirements.json",
+          "sha256": "9cbae4e4804fc055aa598852dd7cb2957483b566b764a96a095bb066758f819f"
         }
       ],
       "run": {

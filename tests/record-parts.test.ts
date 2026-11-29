@@ -407,6 +407,7 @@ test('record parts refuses invalid flags or paths outside the project before rea
 
 /** Record current.rig bound to outputs/parts/rig/parts.json so downstream staleness goes through real record writers. */
 function recordDownstreamRig(dir: string, rigConfigPath = 'specs/rig/rig-only.json'): void {
+  write(dir, 'specs/rig/interview-requirements.json', readFileSync(join(RIG_PRODUCER, 'interview-requirements.json')));
   if (rigConfigPath === 'specs/rig/rig-only.json') {
     write(dir, rigConfigPath, readFileSync(join(RIG_PRODUCER, 'config.json')));
   }
@@ -492,9 +493,9 @@ test('#1029 parts then rig commit exact scoped paths and preserve unrelated stag
   const partsManifestSha = sha(readFileSync(join(dir, 'outputs/parts/rig/parts.json'))).slice(0, 8);
   const configSha = sha(readFileSync(join(dir, CONFIG))).slice(0, 8);
   const rigMessage = [
-    `rig: build from parts ${partsManifestSha}, config.json ${configSha}`, '', `writer: rig-create record rig --from ${RIG_NEXT} --config ${CONFIG}`,
+    `rig: build from parts ${partsManifestSha}, config.json ${configSha} (+1)`, '', `writer: rig-create record rig --from ${RIG_NEXT} --config ${CONFIG}`,
     'command: record rig',
-    ...changes(['project.json']), ...trailer,
+    ...changes(['project.json', 'specs/rig/interview-requirements.json']), ...trailer,
   ].join('\n');
   expect(git('log', '-2', '--format=%B')).toBe(`${rigMessage}\n\n${partMessage}\n\n`);
   expect(git('ls-files', '--', 'outputs/rig')).toBe('');

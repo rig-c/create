@@ -47,6 +47,7 @@ function relay(dir: string, words: string) {
 function recordFirstRig(dir: string): void {
   mkdirSync(join(dir, 'specs/rig'), { recursive: true });
   cpSync(join(producer, 'config.json'), join(dir, config));
+  cpSync(join(producer, 'interview-requirements.json'), join(dir, 'specs/rig/interview-requirements.json'));
   testClock.set('2026-11-26T00:00:00Z');
   stageProducerOutput(dir, 1);
   expect(record(dir).exit).toBe(0);

@@ -14,6 +14,7 @@ import { cli, gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 const PRODUCER = join(TEMPLATES_DIR, 'example-draft');
 const NEXT = 'outputs/rig.next';
 const CONFIG = 'specs/rig/config.json';
+const CONFIG_REQUIREMENTS = 'specs/rig/interview-requirements.json';
 const sha = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 const rig = (dir: string): JsonObject => (read(dir).current as JsonObject).rig as JsonObject;
@@ -40,12 +41,14 @@ function redReport(dir: string, outcomes: JsonObject): void {
 function project(): string {
   const dir = fixture(() => {}, 'example-numbered/example-project.json');
   write(dir, CONFIG, readFileSync(join(PRODUCER, 'config.json')));
+  write(dir, CONFIG_REQUIREMENTS, readFileSync(join(PRODUCER, 'interview-requirements.json')));
   producerOut(dir);
   return dir;
 }
 
 const args = (dir: string, extra: string[] = []): string[] => ['rig', dir, '--from', NEXT, '--config', CONFIG, ...extra];
 const record = (dir: string, extra: string[] = []) => recordCommand(args(dir, extra), testClock.now());
+const configBindings = (dir: string) => [CONFIG, CONFIG_REQUIREMENTS].map(path => ({ path, sha256: sha(readFileSync(join(dir, path))) }));
 
 function refused(fn: () => unknown, code: string): void {
   try { fn(); } catch (error) {
@@ -66,7 +69,7 @@ test('record rig writes current.rig with the §1.3 shape and renames the produce
   const node = rig(dir);
   expect(Object.keys(node)).toEqual(['at', 'built_by', 'built_with', 'files', 'files_sha256', 'built_from', 'run', 'report', 'rebuild']);
   expect(node.built_with).toEqual({ '@rig-c/parts': PINNED_PACKAGES['@rig-c/parts'], '@rig-c/core': '3.11.0' });
-  expect(node.built_from).toEqual([{ path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) }]);
+  expect(node.built_from).toEqual(configBindings(dir));
   expect(node.run).toEqual({ path: 'outputs/rig/run.json', sha256: sha(readFileSync(join(dir, 'outputs/rig/run.json'))) });
   expect((node.report as JsonObject).path).toBe('outputs/rig/check/check.json');
   expect(node.rebuild).toEqual({ recorded: false, note: expect.any(String) });
@@ -96,6 +99,7 @@ test('a second record replaces outputs/rig and deletes the old tree, leaving no 
 
 test.each([
   ['config differs from the run', (dir: string) => write(dir, CONFIG, '{"changed":true}\n'), 'RECORD_CONFIG_MISMATCH'],
+  ['config-named file missing', (dir: string) => rmSync(join(dir, CONFIG_REQUIREMENTS)), 'RECORD_INPUT_CHANGED'],
   ['run record missing', (dir: string) => rmSync(join(dir, NEXT, 'run.json')), 'RECORD_RUN_INVALID'],
   ['output differs from the run', (dir: string) => write(dir, `${NEXT}/rig.json`, '{}'), 'RECORD_RUN_INVALID'],
   ['report names another model', (dir: string) => write(dir, `${NEXT}/check/check.json`, JSON.stringify({ spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: '0'.repeat(64) } })), 'RECORD_REPORT_INVALID'],
@@ -410,7 +414,7 @@ test('record rig reads rig-run/2 and rigc-run/2 argv, binds each run by sha256, 
     ],
   });
   expect(node.built_from).toEqual([
-    { path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) },
+    ...configBindings(dir),
     { path: 'specs/rig/wind.json', sha256: sha(readFileSync(join(dir, 'specs/rig/wind.json'))) },
   ]);
 
@@ -551,7 +555,7 @@ test('record rig binds /3 build inputs and argv, and main, auxiliary, and altern
   const node = rig(dir);
   expect(node.built_from).toEqual([
     ...bindings.map(({ path, sha256 }) => ({ path, sha256 })),
-    { path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) },
+    ...configBindings(dir),
   ].sort((a, b) => a.path < b.path ? -1 : 1));
   const runPath = 'outputs/rig/build-run.json';
   const runSha = sha(readFileSync(join(dir, runPath)));
@@ -642,7 +646,7 @@ test('record rig records a rig-parts build output: build-run.json at the top, ri
     recorded: true,
     runs: [{ path: 'outputs/rig/build-run.json', sha256: buildRunSha, spec: 'rig-run/2', argv: buildArgv }],
   });
-  expect(node.built_from).toEqual([{ path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) }]);
+  expect(node.built_from).toEqual(configBindings(dir));
   const after = checkProject(dir);
   expect(codes(after.refusals, 'CURRENT_MALFORMED')).toBe(0);
   expect(codes(after.warnings, 'REBUILD_ARGS_UNRECORDED')).toBe(0);

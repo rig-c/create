@@ -122,35 +122,35 @@ function containedInputPath(root: string, file: string, at: string): string {
   return path.split(sep).join('/');
 }
 /**
- * One binding per config-named input. A file binds `{path, sha256}`; a
- * directory binds `{path: <dir>/receipt.json, sha256, directory: <dir>, spec}`,
- * so every reader that hashes `path` reads a regular file either way. The
- * receipt must declare the installed parts' plate-receipt spec; its siblings
- * and measurements are parts' to verify, not create's.
+ * A directory input binds its producer's receipt. Its sibling files and
+ * measurements are Parts' to verify.
  */
+export function configInputBinding(dir: string, configPath: string, ref: { at: string; value: string },
+  allowMissing = false, root = realpathSync(dir)): { path: string; sha256: string | null; directory?: string; spec?: string } {
+  const { file, path, missing } = resolveConfigInput(dir, configPath, ref, root);
+  if (missing !== undefined) {
+    if (allowMissing) return { path, sha256: null };
+    throw missing;
+  }
+  if (lstatSync(file).isDirectory()) {
+    const receipt = join(file, DIRECTORY_INPUT_RECEIPT);
+    const bound = `${path}/${DIRECTORY_INPUT_RECEIPT}`;
+    if (allowMissing && !existsSync(receipt)) return { path: bound, sha256: null, directory: path };
+    if (!existsSync(receipt) || !lstatSync(receipt).isFile()) throw new Error(`${ref.at}: named input directory ${path} holds no regular-file ${DIRECTORY_INPUT_RECEIPT}; a directory input binds its producer's receipt, such as a comfy plate --mode occluder output`);
+    const bytes = readFileSync(receipt);
+    const spec = plateReceiptSpec(dir);
+    const declared = receiptSpec(bytes);
+    if (declared !== spec) throw new Error(`${ref.at}: ${bound} declares spec ${JSON.stringify(declared)}; a directory input binds a ${spec} receipt, such as a comfy plate --mode occluder output`);
+    return { path: bound, sha256: createHash('sha256').update(bytes).digest('hex'), directory: path, spec };
+  }
+  if (!lstatSync(file).isFile()) throw new Error(`${ref.at}: named input ${path} is not a regular file`);
+  return { path, sha256: createHash('sha256').update(readFileSync(file)).digest('hex') };
+}
+
 export function configInputBindings(dir: string, configPath: string, allowMissing = false, unavailable?: ConfigInputsWarning): JsonObject[] {
   const config = JSON.parse(readFileSync(resolve(dir, configPath), 'utf8'));
   const root = realpathSync(dir);
-  return configInputReferences(dir, config, unavailable).map((ref): JsonObject => {
-    const { file, path, missing } = resolveConfigInput(dir, configPath, ref, root);
-    if (missing !== undefined) {
-      if (allowMissing) return { path, sha256: null };
-      throw missing;
-    }
-    if (lstatSync(file).isDirectory()) {
-      const receipt = join(file, DIRECTORY_INPUT_RECEIPT);
-      const bound = `${path}/${DIRECTORY_INPUT_RECEIPT}`;
-      if (allowMissing && !existsSync(receipt)) return { path: bound, sha256: null, directory: path };
-      if (!existsSync(receipt) || !lstatSync(receipt).isFile()) throw new Error(`${ref.at}: named input directory ${path} holds no regular-file ${DIRECTORY_INPUT_RECEIPT}; a directory input binds its producer's receipt, such as a comfy plate --mode occluder output`);
-      const bytes = readFileSync(receipt);
-      const spec = plateReceiptSpec(dir);
-      const declared = receiptSpec(bytes);
-      if (declared !== spec) throw new Error(`${ref.at}: ${bound} declares spec ${JSON.stringify(declared)}; a directory input binds a ${spec} receipt, such as a comfy plate --mode occluder output`);
-      return { path: bound, sha256: createHash('sha256').update(bytes).digest('hex'), directory: path, spec };
-    }
-    if (!lstatSync(file).isFile()) throw new Error(`${ref.at}: named input ${path} is not a regular file`);
-    return { path, sha256: createHash('sha256').update(readFileSync(file)).digest('hex') };
-  });
+  return configInputReferences(dir, config, unavailable).map(ref => configInputBinding(dir, configPath, ref, allowMissing, root));
 }
 export function configInputsLegacy(at: unknown): boolean {
   return typeof at !== 'string' || !Number.isFinite(Date.parse(at)) || Date.parse(at) < Date.parse(CONFIG_INPUTS_SINCE);

@@ -122,7 +122,9 @@ What the writer does, in order:
    Direction binds the producer's actual compose run and check report.
    Parts `assemble` and standalone `rig` use `rig-run/1`. The writer accepts
    `rig-run/2` or `rig-run/3` for Parts `build`. Parts `check` uses `rig-run/2`.
-   Core run records use `rigc-run/1` or `rigc-run/2`. For a
+   Core run records use `rigc-run/1` or `rigc-run/2`. Each new rig record
+   also binds every config-named file at recording time. Directory inputs
+   bind the producer's `receipt.json`. For a
    `rig-run/3` build, `record rig` adds each build input to
    `current.rig.built_from` as a project-relative file path with the exact
    SHA-256 from the producer. Create checks that the file matches the digest.

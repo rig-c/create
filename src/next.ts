@@ -13,7 +13,7 @@ import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
 import { CURRENT_KINDS, currentRigFileBinding, hasNumberedOutputs, isCurrentProject, outputRoot, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
-import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, currentDirectionSource } from './current-direction.ts';
+import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
@@ -1450,6 +1450,11 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
+  const composeFailure = missingComposeRunFinding(dir, from);
+  if (composeFailure) return {
+    role: 'producer', field, awaits: field, command: null,
+    act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
+  };
   if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(`rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`),

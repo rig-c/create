@@ -1830,10 +1830,12 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const revisionMoves = staleSteps.filter(({ finding }) => !supersededPaths.has(finding.path)).map(({ finding, step }): NextMove => {
     if (planStepCompleted(project, step)) {
       const needsAmendment = !currentPath && completedPlanStepNeedsAmendment(project, step, now);
-      const command = needsAmendment ? null : completedPlanRepairCommand(step, dir);
+      const command = needsAmendment ? null : completedPlanRepairCommand(step, dir, { placeholderText: currentPath });
       return { role: needsAmendment ? 'human' : 'agent', field: finding.path, awaits: finding.path, command,
         act: `${finding.message}. Retain the completed definition and its execution history in plan.replaced.`
-          + (command === null ? '' : ' Before executing the shown plan replace command, review the replacement definition against the recorded answer and update any fields that need to change.') };
+          + (command === null ? '' : currentPath
+            ? ' Before executing the shown plan replace command, replace the --does, --produces and --bar placeholders for the recorded answer.'
+            : ' Before executing the shown plan replace command, review the replacement definition against the recorded answer and update any fields that need to change.') };
     }
     const id = String(step.id);
     return { role: 'agent', field: finding.path, awaits: finding.path,

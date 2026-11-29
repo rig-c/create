@@ -472,9 +472,13 @@ test.each([
   ['remove', 'camera', '--by', 'agent', '--bar', 'Changed.'],
   ['add', 'camera', '--by', 'agent', ...fields, '--phase', 'post'],
   ['add', 'camera', '--by', 'agent', ...fields.map(value => value === 'false' ? 'yes' : value)],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', '<describe the step for the new pick>', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', 'Bar.', '--checkpoint-proposed', 'false'],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', '<describe the output for the new pick>', '--rests-on', 'camera_depth', '--bar', 'Bar.', '--checkpoint-proposed', 'false'],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', '<acceptance bar for the new pick>', '--checkpoint-proposed', 'false'],
+  ['revise', 'camera', '--by', 'agent', '--reason', '<why the revised row fits the current answer>'],
 ])('invalid %s command leaves bytes unchanged', (...args: string[]) => {
   const dir = draft();
-  unchanged(dir, args[0] === 'revise' ? 'PLAN_STEP_INVALID' : 'PLAN_OPTION_INVALID', () => planCommand([...args, dir]));
+  unchanged(dir, args[1] === 'missing' ? 'PLAN_STEP_INVALID' : 'PLAN_OPTION_INVALID', () => planCommand([...args, dir]));
 });
 
 test('normal CLI entry adds, revises and removes, returning JSON and named usage errors', () => {

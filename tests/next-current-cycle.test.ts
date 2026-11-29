@@ -601,6 +601,33 @@ function assertCompositionRepick(withSignoff: boolean): void {
     replace: expect.stringContaining(`--rests-on ${question}`),
     revise: expect.stringContaining(`--rests-on ${question}`),
   });
+  for (const staleText of [String(completed.does), String(completed.produces), String(completed.bar)]) {
+    expect(replace).not.toContain(staleText);
+  }
+  const parseShellWords = (command: string): string[] => {
+    const out: string[] = [];
+    let current = '', quote = '', started = false;
+    for (let i = 0; i < command.length; i++) {
+      const ch = command[i]!;
+      if (quote) {
+        if (ch === quote) quote = '';
+        else current += ch;
+        started = true;
+      } else if (ch === "'" || ch === '"') { quote = ch; started = true; }
+      else if (ch === '\\') { current += command[++i]!; started = true; }
+      else if (/\s/.test(ch)) { if (started) { out.push(current); current = ''; started = false; } }
+      else { current += ch; started = true; }
+    }
+    if (started) out.push(current);
+    return out;
+  };
+  const beforePaste = treeDigest(dir);
+  for (const offered of [replace!, revise!]) {
+    expect(() => planCommand(parseShellWords(offered).slice(2), now + 500)).toThrow(
+      expect.objectContaining({ code: 'PLAN_OPTION_INVALID' }),
+    );
+    expect(treeDigest(dir)).toEqual(beforePaste);
+  }
   expect(commands(next, 'rig-create scene write')).toEqual([]);
   expect(commands(next, 'rig-create direction write')).toEqual([]);
   expect(checkProject(dir, undefined, { now, readOnly: true }).refusals).toEqual([]);

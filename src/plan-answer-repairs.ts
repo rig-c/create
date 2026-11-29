@@ -4,19 +4,32 @@ import { shellWord } from './job-acts.ts';
 import { planStepCompleted } from './plan-history.ts';
 import type { JsonObject } from './templates.ts';
 
-export function completedPlanRepairCommand(step: JsonObject, dir: string): string | null {
+export const PLAN_REPLACE_PLACEHOLDERS = {
+  does: '<describe the step for the new pick>',
+  produces: '<describe the output for the new pick>',
+  bar: '<acceptance bar for the new pick>',
+} as const;
+
+export function completedPlanRepairCommand(
+  step: JsonObject,
+  dir: string,
+  options: { placeholderText?: boolean } = {},
+): string | null {
   const { id, phase, order, does, produces, bar, checkpoint_proposed: checkpoint } = step;
   const restsOn = asArray(step.rests_on);
+  const nextDoes = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.does : does;
+  const nextProduces = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.produces : produces;
+  const nextBar = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.bar : bar;
   if (typeof id !== 'string' || !id.trim() || id.startsWith('-') || (phase !== 'rig' && phase !== 'post')
     || typeof order !== 'number' || !Number.isFinite(order) || typeof checkpoint !== 'boolean'
     || restsOn.length === 0 || new Set(restsOn).size !== restsOn.length
     || restsOn.some(value => typeof value !== 'string' || !value.trim() || value.includes(','))
-    || [does, produces, restsOn.join(','), bar].some(value => typeof value !== 'string' || !value.trim() || value.startsWith('--'))) {
+    || [nextDoes, nextProduces, restsOn.join(','), nextBar].some(value => typeof value !== 'string' || !value.trim() || value.startsWith('--'))) {
     return null;
   }
   const target = `${shellWord(id)} ${shellWord(dir)} --by agent`;
-  const definition = ['--phase', phase, '--order', String(order), '--does', String(does), '--produces', String(produces),
-    '--rests-on', restsOn.join(','), '--bar', String(bar), '--checkpoint-proposed', String(checkpoint)].map(shellWord).join(' ');
+  const definition = ['--phase', phase, '--order', String(order), '--does', String(nextDoes), '--produces', String(nextProduces),
+    '--rests-on', restsOn.join(','), '--bar', String(nextBar), '--checkpoint-proposed', String(checkpoint)].map(shellWord).join(' ');
   return `rig-create plan replace ${target} ${definition}`;
 }
 
@@ -44,11 +57,12 @@ export function supersededPlanAnswerRepairs(dir: string, project: JsonObject, it
 
     const path = `plan.steps[${step.id}]`;
     const completed = planStepCompleted(project, step);
-    const command = completed ? completedPlanRepairCommand(step, dir)
+    const command = completed ? completedPlanRepairCommand(step, dir, { placeholderText: true })
       : `rig-create plan revise ${shellWord(step.id)} ${shellWord(dir)} --by agent --rests-on ${shellWord(basis.join(','))} --reason '<why the revised row fits the current answer>'`;
-    const review = `Review ${path} against the current answer for ${stale.join(', ')} and update any definition fields that need to change.`;
+    const review = `Review ${path} against the current answer for ${stale.join(', ')} and rewrite --does, --produces and --bar where the new pick changes the step.`;
     const message = command === null ? `${review} Restore the required fields so next can give a complete plan replace command.`
-      : `${review} Run the shown command with the reviewed definition.`;
+      : completed ? `${review} Replace the --does, --produces and --bar placeholders before running the shown command.`
+        : `${review} Pass any updated --does, --produces or --bar flags and replace the --reason placeholder before running the shown command.`;
     return [{ path, command, message }];
   });
 }

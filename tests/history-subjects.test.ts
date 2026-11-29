@@ -103,6 +103,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(run([process.execPath, 'install', '--ignore-scripts'], walkDir, walkRepo.env).code).toBe(0);
 
   rmSync(join(walkDir, 'specs/direction/scene.json'), { force: true });
+  const commentTarget = put(walkDir, 'evidence/loop-note.json', '{"loop":"needs review"}\n');
   git(walkRepo, 'init', '-q');
   git(walkRepo, 'config', '--local', 'user.name', 'Walk Runner');
   git(walkRepo, 'config', '--local', 'user.email', 'walk@example.test');
@@ -231,8 +232,8 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   const commentActId = '8a1b2c3d-1111-4222-8333-444455556666';
   const headCommit = git(walkRepo, 'rev-parse', 'HEAD^').trim();
   const publishedProjectBytes = Buffer.from(git(walkRepo, 'show', `${headCommit}:project.json`), 'utf8');
-  const modelPath = 'specs/rig/config.json';
-  const beforeConfigSha = sha256(readFileSync(join(walkDir, modelPath)));
+  const targetPath = join(walkDir, commentTarget);
+  const beforeTargetSha = sha256(readFileSync(targetPath));
   const commentActBytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA,
     jobId: boundJobId,
@@ -246,7 +247,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
       projectHash: jobHash(publishedProjectBytes),
       package: { id: 'pkg', revision: '1' },
       selector: null,
-      model: { path: modelPath, sha256: beforeConfigSha },
+      model: { path: commentTarget, sha256: beforeTargetSha },
       direction: null,
       optionSet: null,
       appliedResult: null,
@@ -260,11 +261,11 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
     fetch: () => ({ bytes: commentActBytes }),
   }).exit).toBe(0);
 
-  writeFileSync(join(walkDir, modelPath), `${readFileSync(join(walkDir, modelPath), 'utf8').trimEnd()}\n\n`);
-  const afterConfigSha = sha256(readFileSync(join(walkDir, modelPath)));
+  writeFileSync(targetPath, `${readFileSync(targetPath, 'utf8').trimEnd()}\n\n`);
+  const afterTargetSha = sha256(readFileSync(targetPath));
   expect(main([
     'comment', '--close', '0', walkDir, '--act-sha256', jobHash(commentActBytes),
-    '--after', `${modelPath}=${afterConfigSha}`, '--reason', `${SENTINEL} settled.`, '--by', 'agent',
+    '--after', `${commentTarget}=${afterTargetSha}`, '--reason', `${SENTINEL} settled.`, '--by', 'agent',
   ], (clock += 1_000))).toBe(0);
 
   runCli(walkRepo, 'correction', 'resolve', 'c-seam', walkDir, '--by', 'agent', '--reasoning-file', reasonRel);
@@ -370,7 +371,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(subjects).toContain(`job open: bind job ${shortBoundJob}`);
   expect(subjects).toContain(`publish: current direction ${jobHash(publishedProjectBytes).slice(0, 12)}`);
   expect(subjects).toContain('comment ingest: comments[0] (8a1b2c3d)');
-  expect(subjects).toContain('comment close: comments[0] (specs/rig/config.json)');
+  expect(subjects).toContain(`comment close: comments[0] (${commentTarget})`);
   expect(subjects).toContain('correction: adopt rig-create/corrections@1');
   expect(subjects).toContain('correction: record c-seam (direction-review)');
   expect(subjects).toContain('ledger add: L-seam (seam)');

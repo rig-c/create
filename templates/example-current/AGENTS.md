@@ -9,7 +9,7 @@ Read `project.json` and run `rig-create next` in the project folder. Run it agai
 ### Pause
 
 To stop work, use `rig-create pause --by <who>`. Current-path pauses need no
-signature. While paused, follow the resume move from next.
+signature.
 
 ## The order, and what you may not do
 
@@ -26,9 +26,7 @@ owner words with attribution.
 
 One plan per step: `rig-create plan propose <step> --file <plan.md> --by agent`
 (work, why, exclusions, questions). Tell the owner once in chat and proceed.
-Relay notes with `rig-create plan feedback <step> --words-file <file> --by <owner> --said-at <ISO> --relayed-by <operator>`.
-Feedback and approval never gate writes. Machine-read values:
-`rig-create interview-decision <question> --by agent --reasoning-file <file> --value-file <json> --plan-quote-file <file>`.
+Feedback and approval never gate writes.
 
 1. **Parts and meshes (`parts`).** Prepare layers, assemble and check via
    next, then `rig-create record parts --from <dir> --config <file>`. Keep the
@@ -64,16 +62,15 @@ Feedback and approval never gate writes. Machine-read values:
 
 Start `rig-create job open --reviewer <id> --role owner --current <parts|rig|direction>`
 to show a recorded result for looking and comments (Review refuses verdicts,
-signoffs, checkpoints and picks). Share its private URL once; rerun it to
-update. Reused opens exit. The page updates in place.
+signoffs, checkpoints and picks). Reused opens exit. The page updates in place.
 
 `rig-create job acts --json` lists finalized acts; wait with
 `rig-create job acts --wait`, then record comment acts with
-`rig-create comment --from-review <actId>`. Comments bind files by hash. For an
+`rig-create comment --from-review <actId>`. For an
 optional signoff in chat, use its relay move from next.
 
 If the host stops, repeat the same open with its reviewer and role, then
-run `rig-create job reconcile`. Close with `rig-create job close`. See the [live Review loop](https://github.com/rig-c/create/blob/main/docs/LIVE-REVIEW.md).
+run `rig-create job reconcile`. See the [live Review loop](https://github.com/rig-c/create/blob/main/docs/LIVE-REVIEW.md).
 
 ## Before you ask, plan or show
 
@@ -90,11 +87,9 @@ See [Before you ask, plan or show](AGENT-REFERENCE.md).
 ## Where things go
 
 Keep one current output for each of parts, rig, motion and direction under
-`outputs/`. Keep inputs, plans, authored specs and retained evidence in the
-project. When an input or earlier output changes, follow next to rebuild
+`outputs/`. When an input or earlier output changes, follow next to rebuild
 dependent outputs in order. Recognize `OUTPUT_STALE` and check again after
-each replacement. Use `rig-create history` for project git history and its
-restore instructions. See [PROJECT.md § Data is split by lifetime](https://github.com/rig-c/create/blob/main/docs/PROJECT.md#data-is-split-by-lifetime).
+each replacement. See [PROJECT.md § Data is split by lifetime](https://github.com/rig-c/create/blob/main/docs/PROJECT.md#data-is-split-by-lifetime).
 
 ## What to read, and why
 

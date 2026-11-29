@@ -938,10 +938,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const migrationWarning = migration.changed || migration.failed ? undefined : migration.warning;
     // Keep machine-readable stdout a single JSON value.
     const notice = migration.changed ? GITIGNORE_MIGRATION_LINE : undefined;
-    const stderr = [json ? notice : undefined, replacementWarning, migrationWarning, commitWarning].filter(Boolean).join('\n');
+    const stderr = [notice, replacementWarning, migrationWarning, commitWarning].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
     const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes); built from ${details.built_from.map(b => b.path).join(', ')}`;
-    return { stdout: json ? JSON.stringify(node, null, 2) : [summary, notice].filter(Boolean).join('\n'),
+    return { stdout: json ? JSON.stringify(node, null, 2) : summary,
       exit: 0, ...(stderr ? { stderr } : {}) };
   } catch (error) {
     if (error instanceof Refusal) throw error;

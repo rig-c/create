@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
@@ -14,7 +15,8 @@ import { checkProject } from '../src/check.ts';
 import { currentRigFileBinding, sha256 } from '../src/current.ts';
 import { objects } from '../src/direction.ts';
 import type { NextReport } from '../src/next.ts';
-import { jobPrivateRoot, readWriterBinding } from '../src/job-outbox.ts';
+import { jobPrivateRoot, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
+import { candidateAttachFailure } from '../src/job-runtime.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
 import {
@@ -627,6 +629,49 @@ test('#1209 job acts lists and imports finalized candidate comments after candid
     expect(direct).toEqual({ jobId: expect.any(String), acts: [] });
   } finally {
     for (const host of hosts) host.stop();
+    await batch.stop();
+  }
+}, 15_000);
+
+test('#1216 job acts reports JOB_HOST_ATTACH_REFUSED when a candidate host binding cannot attach', async () => {
+  const { root } = retirementProject();
+  const batch = await startBatch(root, join(root, 'mismatched-open-trace'));
+  try {
+    expect(readWriterBinding(root)).toBeNull();
+    const projectBytes = readFileSync(join(root, 'project.json'));
+    const rows = candidateBatchPaths(storage(root)).flatMap(candidateOptionPaths);
+    expect(rows).toHaveLength(2);
+    const binding = candidateHostBinding(rows[0]!)!;
+    const hostFile = join(rows[0]!, 'host.json');
+    const savedHost = readFileSync(hostFile);
+    let mismatched = randomUUID();
+    while (mismatched === binding.jobId) mismatched = randomUUID();
+    writePrivateJson(hostFile, { ...binding, jobId: mismatched });
+
+    const refused = await runCli(root, ['job', 'acts', '.', '--json']);
+    expect(refused.exit).toBe(1);
+    expect(refused.stdout).toBe('');
+    expect(refused.stderr).toMatch(/^JOB_HOST_ATTACH_REFUSED: scratch\/candidates:/);
+    expect(refused.stderr).not.toContain('JOB_PUBLISH_PENDING');
+    expect(refused.stderr).toContain('candidate close');
+    expect(readFileSync(join(root, 'project.json'))).toEqual(projectBytes);
+
+    const mapped = candidateAttachFailure(
+      Object.assign(Error('private producer text'), { code: 'JOB_HOST_ATTACH_REFUSED', reason: 'private-reason', phase: 'private-phase' }),
+      'synthetic-project',
+    );
+    expect(mapped?.code).toBe('JOB_HOST_ATTACH_REFUSED');
+    expect(mapped?.message).not.toContain('private producer text');
+    expect(mapped?.message).not.toContain('private-reason');
+    expect(mapped?.message).not.toContain('private-phase');
+    expect(candidateAttachFailure(
+      Object.assign(Error('private producer text'), { code: 'JOB_HOST_REUSE_MISMATCH' }),
+      'synthetic-project',
+    )).toBeUndefined();
+
+    writeFileSync(hostFile, savedHost, { mode: 0o600 });
+    expect(await runCli(root, closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
+  } finally {
     await batch.stop();
   }
 }, 15_000);

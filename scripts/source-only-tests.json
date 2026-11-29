@@ -78,5 +78,10 @@
     "file": "tests/candidate-wait.test.ts",
     "name": "#1171 job acts times out on idle candidate-only jobs without leaving a waiter",
     "reason": "Waits for candidate comments on the pinned sibling Review job host."
+  },
+  {
+    "file": "tests/candidate-retirement.test.ts",
+    "name": "#1171 candidate open verifies a check retained only in adopted rig registration",
+    "reason": "Exercises live candidate publication and the changed adopted check seal on the pinned Review source."
   }
 ]

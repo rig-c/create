@@ -11,6 +11,7 @@ import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from './
 import { ingestReviewComment } from './comment-act.ts';
 import { candidateCommentSubject, type CommentOnlyAct } from './comment-record.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
+import { adoptedComposeBindings, COMPOSE_CHECK_PATH } from './current-direction.ts';
 import { directionJson, objects } from './direction.ts';
 import { actionablePendingAct, agentCall, ingestedSummary, pendingJobActs, readHostActsAndAsks, type PendingJobAct } from './job-acts.ts';
 import { acquireJobLock, privateJson, tryJobDirectoryLock, writePrivateJson } from './job-outbox.ts';
@@ -115,14 +116,16 @@ function candidateSourceChanged(root: string, project: JsonObject, proof: Candid
   const [character] = objects(directionJson(run, proof.run.path).characters);
   return objects(character?.files).some(file => {
     if (typeof file.path !== 'string') return false;
+    if (file.path === COMPOSE_CHECK_PATH && isObject(rig.adopted) && typeof rig.adopted.version === 'number') {
+      const report = adoptedComposeBindings(project, rig.adopted.version).get(COMPOSE_CHECK_PATH);
+      return !report || report.sha256 !== file.sha256
+        || sha256(sceneBytes(root, report.path, 'CANDIDATE_RECEIPT_MISMATCH')) !== report.sha256;
+    }
     const binding = currentRigFileBinding(project, file.path)
       ?? (file.path.startsWith('rig/') ? currentRigFileBinding(project, file.path.slice('rig/'.length)) : undefined);
     if (binding) return binding.sha256 !== file.sha256;
     // A standalone or numbered build can hold these inputs outside the rig inventory.
     if (file.path === 'parts.json') return false;
-    if (file.path === 'check/check.json' && isObject(rig.adopted) && isObject(rig.report)) {
-      return rig.report.sha256 !== file.sha256;
-    }
     return true;
   });
 }

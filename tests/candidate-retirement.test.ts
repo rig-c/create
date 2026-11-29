@@ -1,6 +1,10 @@
 import { expect } from 'bun:test';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
+import { optionContext } from '../src/choices.ts';
+import { recordCommand } from '../src/record.ts';
+import { stageAdoptedCompose } from '../src/adopted-compose.ts';
 import type { JobCommentOnlyAct, JobOwnerHost } from '@rig-c/review/job-host';
 import { attachCandidateHost, candidateHostBinding } from '../src/candidate-host.ts';
 import { CANDIDATE_PROOF_FILE } from '../src/candidate-proof.ts';
@@ -10,12 +14,12 @@ import { currentRigFileBinding, sha256 } from '../src/current.ts';
 import { objects } from '../src/direction.ts';
 import { jobPrivateRoot } from '../src/job-outbox.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
-import { CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
+import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
 import {
   finalizeComment, NOW, openArgs, question, record, retirementProject, runCli, stageRecord, standingQuestion, startCli, TIMING, type TraceRow,
 } from './candidate-retirement-fixture.ts';
 import { obj } from './fixtures.ts';
-import { treeDigest } from './helpers.ts';
+import { tempDir, treeDigest } from './helpers.ts';
 import { sourceOnlyTest } from './source-only.ts';
 
 const NOTES = ['Keep the baseline framing.', 'Compare this framing against the baseline.'];
@@ -476,3 +480,55 @@ sourceOnlyTest('#1171 candidate open reuses the same links and a partial publish
     standing.stop();
   }
 }, 12_000);
+
+sourceOnlyTest('#1171 candidate open verifies a check retained only in adopted rig registration', async () => {
+  const root = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-remesh'), root, { recursive: true });
+  repinNumberedCopy(root);
+  const recordPath = join(root, 'project.json');
+  const original = record(root);
+  delete original.amendments;
+  writeFileSync(recordPath, JSON.stringify(original));
+  for (const kind of ['rig', 'motion']) {
+    expect(recordCommand([kind, root, '--adopt'], NOW).exit).toBe(0);
+  }
+  const project = record(root);
+  expect(obj(obj(project.current).rig)).toMatchObject({ adopted: { version: 3 } });
+  expect(obj(obj(project.current).rig)).not.toHaveProperty('report');
+  expect(currentRigFileBinding(project, 'check/check.json')).toBeUndefined();
+  expect(stageAdoptedCompose([root]).exit).toBe(0);
+
+  const path = 'evidence/interview/adopted-candidate.json';
+  const set = candidateFixture().read(CANDIDATE_SET_PATH);
+  set.context = optionContext(project, 'post-interview', NOW, root);
+  set.drafted_at = new Date(NOW).toISOString();
+  const option = objects(objects(set.asks)[0]!.options).find(option => option.id === 'alternative')!;
+  // Keep a second answer choice without a preview, so the report can change after the only compose.
+  delete obj(option.fragment).compose;
+  const bytes = JSON.stringify(set);
+  writeFileSync(join(root, path), bytes);
+  const item = objects(obj(obj(project.interview).post).items).find(item => item.id === CANDIDATE_QUESTION)!;
+  item.pending_options = { path, sha256: sha256(bytes) };
+  writeFileSync(recordPath, JSON.stringify(project));
+  const before = readFileSync(recordPath);
+  const checkOutput = join(root, 'outputs/direction/check');
+  mkdirSync(join(root, 'outputs/direction'), { recursive: true });
+  cpSync(join(import.meta.dir, '../templates/example-current/outputs/direction/check'), checkOutput, { recursive: true });
+
+  const trace = join(root, 'adopted-open.trace');
+  const batch = await startBatch(root, trace, 1);
+  try {
+    expect(traceRows(trace).filter(row => row.event === 'publish').map(row => row.code)).toEqual(['ok']);
+    expect(batch.stdout).toMatch(/http:\/\/127\.0\.0\.1:/);
+    expect(readFileSync(recordPath)).toEqual(before);
+    expect(await runCli(root, closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
+  } finally { await batch.stop(); }
+
+  const refusalTrace = join(root, 'adopted-refusal.trace');
+  const refused = await runCli(root, openArgs(root), 'change-adopted-check', refusalTrace);
+  expect(refused.exit).toBe(1);
+  expect(refused.stderr).toMatch(/^rig-create: CANDIDATE_RECEIPT_MISMATCH:/m);
+  expect(refused.stdout).toBe('');
+  expect(traceRows(refusalTrace).map(row => row.event)).toEqual(['compose']);
+  expect(readFileSync(recordPath)).toEqual(before);
+}, 20_000);

@@ -28,7 +28,7 @@ function transitionError(error: unknown): never {
 }
 
 /** Compose-relative paths map to the same numbered rig and parts inventory. */
-function adoptedComposeBindings(project: JsonObject, version: number): Map<string, Binding> {
+export function adoptedComposeBindings(project: JsonObject, version: number): Map<string, Binding> {
   const rig = adoptedOutputBindings(project, 'rig', version);
   const parts = adoptedOutputBindings(project, 'parts', version);
   const bad = (path: string): never => directionFail('DIRECTION_COMPOSE_RUN_RIG', path,

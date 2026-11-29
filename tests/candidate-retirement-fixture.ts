@@ -12,6 +12,7 @@ import { openCreateJob, openRecordPublication } from '../src/job-host.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
+import { obj } from './fixtures.ts';
 
 export const TIMING = 'post_timing';
 export const REVIEWER = { id: 'owner', role: 'owner' } as const;
@@ -60,7 +61,7 @@ export async function standingQuestion(root: string): Promise<JobOwnerHost> {
   }
 }
 
-type TestMode = 'prepared' | 'reject-second' | 'close-race' | 'hold-compose';
+type TestMode = 'prepared' | 'reject-second' | 'close-race' | 'hold-compose' | 'change-adopted-check';
 
 export function stageRecord(root: string, kind: 'rig' | 'motion', change?: 'model' | 'rig-check' | 'frames', by = 'synthetic-rerecord') {
   const from = `outputs/${kind}.next`;
@@ -196,7 +197,13 @@ function installChildControls(mode: TestMode, tracePath: string) {
       if (mode === 'hold-compose') {
         while (!existsSync(`${tracePath}.release`)) await Bun.sleep(20);
       }
-      return preparedCompose(...args);
+      const result = await preparedCompose(...args);
+      if (mode === 'change-adopted-check') {
+        const [root, project] = args;
+        const version = obj(obj(obj(project.current).rig).adopted).version;
+        appendFileSync(join(root, `evidence/v${String(version)}/registration/check.json`), '\n');
+      }
+      return result;
     },
   }));
 

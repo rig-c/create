@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, materializeFixture, obj, retainSignoffs, version, withdrawSignature } from '../tests/fixtures.ts';
+import { generatorArgs } from './generator-args.ts';
 
 const repo = join(import.meta.dir, '..');
 const frozen = join(repo, 'tests/fixtures/historical-review/main');
@@ -16,12 +17,14 @@ function generate(out: string, scratch: string): void {
   mkdirSync(bin);
   const clock = join(scratch, 'clock.js');
   // The published bin takes its time from Date.now(). Inject just that clock in the child.
+  writeFileSync(clock, 'Date.now = () => Date.parse(process.env.FIXTURE_NOW);\n');
   writeFileSync(join(bin, 'bun'), '#!/bin/sh\nexec "$FIXTURE_BUN" --preload "$FIXTURE_CLOCK" "$@"\n', { mode: 0o700 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, FIXTURE_BUN: process.execPath,
     FIXTURE_CLOCK: clock, npm_config_cache: join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
   function run(at: string, ...args: string[]): Buffer {
-    writeFileSync(clock, `Date.now = () => Date.parse(${JSON.stringify(at)});\n`);
-    const result = Bun.spawnSync(['npx', '-y', release, ...args], { cwd: scratch, env, stdout: 'pipe', stderr: 'pipe' });
+    const result = Bun.spawnSync(['npx', '-y', release, ...args], {
+      cwd: scratch, env: { ...env, FIXTURE_NOW: at }, stdout: 'pipe', stderr: 'pipe',
+    });
     if (result.exitCode !== 0) throw Error(`${release} ${args.slice(0, 2).join(' ')} exited ${result.exitCode}\n${result.stderr}`);
     return result.stdout;
   }
@@ -70,23 +73,22 @@ function generate(out: string, scratch: string): void {
   writeFileSync(join(out, 'pre-interview-v3-provisional.json'), bytes({ verdict: arr(v3.verdicts).at(-1), answers_feedback: v3.answers_feedback }));
 }
 
-const [destination, mode, ...extra] = process.argv.slice(2);
-if (!destination || destination.startsWith('-') || (mode !== undefined && mode !== '--check') || extra.length) {
-  throw Error('usage: bun scripts/generate-historical-review-fixture.ts <fresh dir> [--check]');
-}
+const { destination, check } = generatorArgs(
+  import.meta.file, 'usage: bun scripts/generate-historical-review-fixture.ts <fresh dir> [--check]',
+);
 const out = resolve(destination);
 mkdirSync(out);
 const scratch = mkdtempSync(join(tmpdir(), 'rig-create-historical-review-'));
 try {
   generate(out, scratch);
   const files = readdirSync(out).sort();
-  if (mode === '--check') {
+  if (check) {
     if (files.join('\n') !== readdirSync(frozen).sort().join('\n')) throw Error('historical Review fixture inventory differs');
     for (const file of files) {
       if (!readFileSync(join(out, file)).equals(readFileSync(join(frozen, file)))) throw Error(`historical Review fixture differs: ${file}`);
     }
   }
-  console.log(`${mode === '--check' ? 'Verified' : 'Generated'} ${files.length} historical Review fixtures using ${release}`);
+  console.log(`${check ? 'Verified' : 'Generated'} ${files.length} historical Review fixtures using ${release}`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

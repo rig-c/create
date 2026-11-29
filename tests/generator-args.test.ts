@@ -38,8 +38,8 @@ describe.each(scripts)('%s argument refusals', script => {
   });
 });
 
-test('all twelve generators are covered', () => {
-  expect(scripts).toHaveLength(12);
+test('all fourteen generators are covered', () => {
+  expect(scripts).toHaveLength(14);
 });
 
 test('valid write and check arguments retain their meaning', () => {

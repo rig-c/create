@@ -1,0 +1,119 @@
+{
+  "spec": "rigc-run/2",
+  "package": {
+    "name": "@rig-c/core",
+    "version": "3.11.0"
+  },
+  "command": "render",
+  "argv": [
+    "--candidate",
+    "../build",
+    "--animation",
+    "idle",
+    "--fps",
+    "4",
+    "--max",
+    "128",
+    "--poser",
+    "core",
+    "--out",
+    "."
+  ],
+  "started_at": "2026-11-29T00:01:00.000Z",
+  "finished_at": "2026-11-29T00:01:00.000Z",
+  "inputs": [
+    {
+      "role": "skeleton",
+      "path": "../build/skeleton.json",
+      "sha256": "77acea8446b0d7f7baf2f825351d15c3edb54b39d2c0c43c1ea05b408f5e6b70"
+    },
+    {
+      "role": "atlas",
+      "path": "../build/skeleton.atlas",
+      "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+    },
+    {
+      "role": "model",
+      "path": "../build/skeleton.model.json",
+      "sha256": "47d373297bf9c46f700608764141a5dae11e71d106fc620bf32be9f339daed29"
+    }
+  ],
+  "outputs": [
+    {
+      "path": "frames.json",
+      "sha256": "82378b99d60bcfe45ad6f9fca0e71247f8778bbffa0daeb03e49207c7ce631ba"
+    },
+    {
+      "path": "idle@4fps/contact.png",
+      "sha256": "fa39eda837cf37763611c4d391448a9642e0845d493e1465b4f6f22b5b28c44e"
+    },
+    {
+      "path": "idle@4fps/f0000.png",
+      "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3"
+    },
+    {
+      "path": "idle@4fps/f0001.png",
+      "sha256": "266b363eed7bef2b38c168d2f0177dbb7e69859fb1ed9ae5bb7d21a3fb190378"
+    },
+    {
+      "path": "idle@4fps/f0002.png",
+      "sha256": "411324b192bd71450b8edc4a3a04d0d058daa933f88e65aa1dff9ee16750c392"
+    },
+    {
+      "path": "idle@4fps/f0003.png",
+      "sha256": "b560eecd70dc69b0684a64bc5655aa0daee945e7798be66df858d77b944d4010"
+    },
+    {
+      "path": "idle@4fps/f0004.png",
+      "sha256": "4d482a3371720e22725da671328524410507cbe50c46d86713c0acbd5b15d672"
+    },
+    {
+      "path": "idle@4fps/f0005.png",
+      "sha256": "b560eecd70dc69b0684a64bc5655aa0daee945e7798be66df858d77b944d4010"
+    },
+    {
+      "path": "idle@4fps/f0006.png",
+      "sha256": "411324b192bd71450b8edc4a3a04d0d058daa933f88e65aa1dff9ee16750c392"
+    },
+    {
+      "path": "idle@4fps/f0007.png",
+      "sha256": "266b363eed7bef2b38c168d2f0177dbb7e69859fb1ed9ae5bb7d21a3fb190378"
+    },
+    {
+      "path": "idle@4fps/f0008.png",
+      "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3"
+    },
+    {
+      "path": "idle@4fps/f0009.png",
+      "sha256": "a24131b6459b71f7cc0111639618cdd4cb1bd24bf18f6e7762185742d087cb50"
+    },
+    {
+      "path": "idle@4fps/f0010.png",
+      "sha256": "6d2ef8ec2a4fee75df43cb7920c8b68d73074afe8051a448ceb2a58cfc5349be"
+    },
+    {
+      "path": "idle@4fps/f0011.png",
+      "sha256": "c20dcda2083de342d0a1f2c6d0409204c460e9a88adb0fcef2f72db605cb3732"
+    },
+    {
+      "path": "idle@4fps/f0012.png",
+      "sha256": "75737d30c1d5336168fc4147efd009d32fbef3f273dea018ffd2e9a22e124176"
+    },
+    {
+      "path": "idle@4fps/f0013.png",
+      "sha256": "c20dcda2083de342d0a1f2c6d0409204c460e9a88adb0fcef2f72db605cb3732"
+    },
+    {
+      "path": "idle@4fps/f0014.png",
+      "sha256": "6d2ef8ec2a4fee75df43cb7920c8b68d73074afe8051a448ceb2a58cfc5349be"
+    },
+    {
+      "path": "idle@4fps/f0015.png",
+      "sha256": "a24131b6459b71f7cc0111639618cdd4cb1bd24bf18f6e7762185742d087cb50"
+    },
+    {
+      "path": "idle@4fps/f0016.png",
+      "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3"
+    }
+  ]
+}

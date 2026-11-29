@@ -1,0 +1,2650 @@
+{
+  "schema": "rig-create/project@0",
+  "corrections_contract": {
+    "schema": "rig-create/corrections@1",
+    "adopted_at": "2026-11-06T01:00:01.000Z"
+  },
+  "corrections": [],
+  "name": "project",
+  "title": null,
+  "stage": "rig-review",
+  "stage_values": [
+    "interview",
+    "plan-approved",
+    "parts",
+    "parts-review",
+    "rigging-interview",
+    "rigging",
+    "rig-review",
+    "post-interview",
+    "post",
+    "direction-review",
+    "accepted",
+    "paused"
+  ],
+  "signoffs": [
+    {
+      "stage": "interview",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:21.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "answer_hashes": {
+        "rig_type": "5f741d7c36a11897a1f1e8f108ec1a089258a6390f837915fad94301d87fe3f3",
+        "reference": "08d709d680d4f1e8a178f14fbc80330f11fe6ced49c7a7a0b087eed37b47feba",
+        "seethrough": "8da1be870160a01fd156628fcc5ce0ee6f0ad56b7ff90886fd2303133a2a3fe7",
+        "assemble": "a022d00700a4437c3f976225d12aefff2f47bf31c46bde1853b2336832ffa91b"
+      }
+    },
+    {
+      "stage": "plan-approved",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:23.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "steps": [
+        "seethrough",
+        "assemble"
+      ],
+      "step_hashes": {
+        "seethrough": "6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278",
+        "assemble": "7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752"
+      },
+      "answer_hashes": {
+        "seethrough": "8da1be870160a01fd156628fcc5ce0ee6f0ad56b7ff90886fd2303133a2a3fe7",
+        "assemble": "a022d00700a4437c3f976225d12aefff2f47bf31c46bde1853b2336832ffa91b"
+      }
+    },
+    {
+      "stage": "parts",
+      "checkpoint": "assemble",
+      "by": "user",
+      "at": "2026-11-06T01:00:30.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n"
+    },
+    {
+      "stage": "parts-review",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:37.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "evidence": {
+        "kind": "parts-verdict",
+        "path": "evidence/review-reads/1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7.json",
+        "sha256": "1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7",
+        "spec": "rig-create/parts-verdict-cli@1"
+      },
+      "draft_id": "chain",
+      "structure": {
+        "path": "evidence/structure-chain.json",
+        "sha256": "1d16fcca5df28d353f44dd4645be1a8ab2f886ed95caa846444085339824d720"
+      }
+    },
+    {
+      "stage": "rigging-interview",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:01:04.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "steps": [
+        "bones",
+        "meshes",
+        "constraints",
+        "motion"
+      ],
+      "step_hashes": {
+        "bones": "19cd6db29fbe9dfa851b4104432d2bd3c98418ace89478af87588711d30fa10d",
+        "meshes": "14da58b8e2a8f41552d228b37625f25453e9901f234cb68de8daa841863a2856",
+        "constraints": "dad2592b6863f611d2ad750709f1ada45df87197c48298a9a3b8ad385424c94c",
+        "motion": "1ae3d7c60adea1d7815547be49905afaa7bfd165af6fd4f1b0dde65b66d5e8f8"
+      },
+      "answer_hashes": {
+        "bones": "b689a3c3a66ed21ad5b7e0fb8aa69db8cb79af7b9a321ce676f5cdffd35a8529",
+        "meshes": "91766db2d3f82e90839a003760f613487bfc63a3c7dedb0fa08ec4fcdf129efc",
+        "constraints": "92dfb26680f771b8b6212571bfdba8e007adf8e0dd5ad1aba56f3588a44c7b0a",
+        "motion": "06ada2b22a740aad806d7876974e1e4d490297646b023807e44f8caf2734033d"
+      },
+      "accepted_parts": {
+        "signoff_at": "2026-11-06T01:00:37.000Z",
+        "evidence": {
+          "kind": "parts-verdict",
+          "path": "evidence/review-reads/1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7.json",
+          "sha256": "1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7",
+          "spec": "rig-create/parts-verdict-cli@1"
+        }
+      },
+      "structure": {
+        "path": "evidence/structure-chain.json",
+        "sha256": "1d16fcca5df28d353f44dd4645be1a8ab2f886ed95caa846444085339824d720"
+      }
+    },
+    {
+      "stage": "rig-review",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-29T00:02:22.000Z",
+      "verbatim": "I accept the synthetic rig and its gesture animation.\n",
+      "target": {
+        "version": 1,
+        "verdict": "versions[0].verdicts[0]",
+        "review_package": {
+          "path": "versions[0].review_package",
+          "sha256": "70249667204d2a970843a01c5b4b0ea6e471c50ad3dcab2a420670cf71c97efa"
+        }
+      }
+    }
+  ],
+  "interview": {
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.63.1)",
+    "turn_question": "rig-create/turn-question@1",
+    "held": false,
+    "date": null,
+    "interviewer": null,
+    "respondent": null,
+    "framing": [
+      {
+        "id": "rig_type",
+        "text": "What is this: a character rig (standing idle / complex motion / a monster with its own moves) or a full-screen scene (minimal motion: breath, blink / motion tied to game logic)?",
+        "source": "rig-create",
+        "required_for": [
+          "all"
+        ],
+        "answer": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:05.000Z",
+          "verbatim": "Use the synthetic rig_type\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/rig_type.json",
+              "sha256": "be6ce065cede003d5df3dc2d1392b403e7bec174a90182afe7280e7b926bc931"
+            },
+            "picks": [
+              {
+                "ask": "rig_type",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic rig_type",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "rig_type",
+              "state": "user"
+            }
+          ],
+          "value": "character.idle"
+        },
+        "history": []
+      },
+      {
+        "id": "reference",
+        "text": "'Make it feel like this': a video, an existing demo, a game you have in mind?",
+        "source": "rig-create",
+        "required_for": [
+          "all"
+        ],
+        "answer": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:08.000Z",
+          "verbatim": "Use the synthetic reference\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/reference.json",
+              "sha256": "00fd672f2125a1879249a57726f7fbc2f0ec9510587b7c6433caae1686ec6b9a"
+            },
+            "picks": [
+              {
+                "ask": "reference",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic reference",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "reference",
+              "state": "user"
+            }
+          ],
+          "value": "none"
+        },
+        "history": []
+      }
+    ],
+    "waypoints": [
+      {
+        "id": "seethrough",
+        "config": [
+          "seethrough"
+        ],
+        "prompts": [
+          {
+            "id": "x_layers",
+            "text": "Is there anything the layer split must keep together or keep apart: a hat with the head, a held object on its own?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:11.000Z",
+          "verbatim": "Use the synthetic layers\nKeep the declared geometric example.\n\nUse the synthetic resolution\nKeep the declared geometric example.\n\nUse the synthetic head_crop\nKeep the declared geometric example.\n\nUse the synthetic seed\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/seethrough.json",
+              "sha256": "2f66f51b295c2fab3a362ff48df3322c346b9f2f84de23c9b736226c2fb030d0"
+            },
+            "picks": [
+              {
+                "ask": "layers",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic layers",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "resolution",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic resolution",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "head_crop",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic head_crop",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "seed",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic seed",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "layers",
+              "state": "user"
+            },
+            {
+              "id": "resolution",
+              "state": "user"
+            },
+            {
+              "id": "head_crop",
+              "state": "user"
+            },
+            {
+              "id": "seed",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "layers": "synthetic layers",
+            "resolution": "synthetic resolution",
+            "head_crop": "synthetic head_crop",
+            "seed": "synthetic seed"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "assemble",
+        "config": [
+          "assemble",
+          "limbs",
+          "scene",
+          "waist"
+        ],
+        "prompts": [
+          {
+            "id": "split_granularity",
+            "text": "How finely should it be cut?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          },
+          {
+            "id": "split_emphasis",
+            "text": "Which parts matter most: more detail, or kept exactly as painted?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:14.000Z",
+          "verbatim": "Use the synthetic projection\nKeep the declared geometric example.\n\nUse the synthetic cut\nKeep the declared geometric example.\n\nUse the synthetic emphasis\nKeep the declared geometric example.\n\nUse the synthetic draw_order\nKeep the declared geometric example.\n\nUse the synthetic authored\nKeep the declared geometric example.\n\nUse the synthetic occluders\nKeep the declared geometric example.\n\nUse the synthetic outfits\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/assemble.json",
+              "sha256": "ad043df33c7ca22710d61b7f26676ead657cfbbd76c57d5c56a255340f3ddc38"
+            },
+            "picks": [
+              {
+                "ask": "projection",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic projection",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "cut",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic cut",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "emphasis",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic emphasis",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "draw_order",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic draw_order",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "authored",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic authored",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "occluders",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic occluders",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "outfits",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic outfits",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "projection",
+              "state": "user"
+            },
+            {
+              "id": "cut",
+              "state": "user"
+            },
+            {
+              "id": "emphasis",
+              "state": "user"
+            },
+            {
+              "id": "draw_order",
+              "state": "user"
+            },
+            {
+              "id": "authored",
+              "state": "user"
+            },
+            {
+              "id": "occluders",
+              "state": "user"
+            },
+            {
+              "id": "outfits",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "project": "core",
+            "cut": "synthetic cut",
+            "emphasis": "synthetic emphasis",
+            "draw_order": "synthetic draw_order",
+            "authored": "synthetic authored",
+            "occluders": "synthetic occluders",
+            "outfits": "synthetic outfits"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "bones",
+        "config": [
+          "bones"
+        ],
+        "prompts": [
+          {
+            "id": "x_chains",
+            "text": "What moves on its own: hair strands, coat tails, sleeves, held things?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:39.500Z",
+          "verbatim": "Use the synthetic chains\nKeep the declared geometric example.\n\nUse the synthetic placement\nKeep the declared geometric example.\n\nUse the synthetic length\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/bones.json",
+              "sha256": "5c18203574f470de16c06882a3f63b507e864de7d75d8f1bde0b18bb86db7f78"
+            },
+            "picks": [
+              {
+                "ask": "chains",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic chains",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "placement",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic placement",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "length",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic length",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "chains",
+              "state": "user"
+            },
+            {
+              "id": "placement",
+              "state": "user"
+            },
+            {
+              "id": "length",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "chains": "synthetic chains",
+            "placement": "synthetic placement",
+            "length": "synthetic length"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "meshes",
+        "config": [
+          "meshes",
+          "regions"
+        ],
+        "prompts": [
+          {
+            "id": "x_deform",
+            "text": "What must bend smoothly as one piece, and what must stay rigid?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:42.500Z",
+          "verbatim": "Use the synthetic bend\nKeep the declared geometric example.\n\nUse the synthetic rigid\nKeep the declared geometric example.\n\nUse the synthetic density\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/meshes.json",
+              "sha256": "f53fa00052db53b5f5ac6fb692af305a170433513e9bc270d1fdb83c8e4a4796"
+            },
+            "picks": [
+              {
+                "ask": "bend",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic bend",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "rigid",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic rigid",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "density",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic density",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "bend",
+              "state": "user"
+            },
+            {
+              "id": "rigid",
+              "state": "user"
+            },
+            {
+              "id": "density",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "bend": "synthetic bend",
+            "rigid": "synthetic rigid",
+            "density": "synthetic density"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "constraints",
+        "config": [
+          "constraints",
+          "stops",
+          "cloth"
+        ],
+        "prompts": [
+          {
+            "id": "split_effects",
+            "text": "Which parts have special effects (sway on physics, move in wind, jiggle, glow, flicker), and how far do they move?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:45.500Z",
+          "verbatim": "Use the synthetic effects\nKeep the declared geometric example.\n\nUse the synthetic strength\nKeep the declared geometric example.\n\nUse the synthetic extent\nKeep the declared geometric example.\n\nUse the synthetic gravity\nKeep the declared geometric example.\n\nUse the synthetic stops\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/constraints.json",
+              "sha256": "cdd1defcc875c40e59f9b5bc78bfca4799de9d87259b46d8032758aea862b650"
+            },
+            "picks": [
+              {
+                "ask": "effects",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic effects",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "strength",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic strength",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "extent",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic extent",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "gravity",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic gravity",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "stops",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic stops",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "effects",
+              "state": "user"
+            },
+            {
+              "id": "strength",
+              "state": "user"
+            },
+            {
+              "id": "extent",
+              "state": "user"
+            },
+            {
+              "id": "gravity",
+              "state": "user"
+            },
+            {
+              "id": "stops",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "effects": "synthetic effects",
+            "strength": "synthetic strength",
+            "extent": "synthetic extent",
+            "gravity": "synthetic gravity",
+            "stops": "synthetic stops"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "turn",
+        "config": [
+          "turn",
+          "depth"
+        ],
+        "prompts": [
+          {
+            "id": "view",
+            "text": "Should this rig keep the painted view, or turn its head with depth?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:48.500Z",
+          "verbatim": "Fixed view\nKeep the painted view.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/turn.json",
+              "sha256": "74d9a151752f8bf5d7986bbc6d20b025cc92d524260174ede445dcb8c8288343"
+            },
+            "picks": [
+              {
+                "ask": "view",
+                "option_id": "fixed",
+                "shown": {
+                  "label": "Fixed view",
+                  "effect": "Keep the painted view."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "view",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "mode": "fixed"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "motion",
+        "config": [
+          "motion"
+        ],
+        "prompts": [
+          {
+            "id": "motions",
+            "text": "Which moves? Name each one.",
+            "source": "rig-create",
+            "required_for": [
+              "character.idle",
+              "character.complex",
+              "character.monster",
+              "fullscreen.minimal"
+            ]
+          },
+          {
+            "id": "game_states",
+            "text": "Which states, and what moves it from one to the next?",
+            "source": "rig-create",
+            "required_for": [
+              "fullscreen.game_logic"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:51.500Z",
+          "verbatim": "Use the synthetic tracks\nKeep the declared geometric example.\n\nUse the synthetic extent\nKeep the declared geometric example.\n\nUse the synthetic speed\nKeep the declared geometric example.\n\nUse the synthetic loop\nKeep the declared geometric example.\n\nUse the synthetic blink\nKeep the declared geometric example.",
+          "source": "review questionnaire",
+          "choice": {
+            "spec": "rig-create/interview-choice@1",
+            "set": {
+              "path": "evidence/interview/motion.json",
+              "sha256": "4002cc5ea502543bc1936dfc3b42766427de89fd6ff8ff9c3b7ad4944e2ec292"
+            },
+            "picks": [
+              {
+                "ask": "tracks",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic tracks",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "extent",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic extent",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "speed",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic speed",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "loop",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic loop",
+                  "effect": "Keep the declared geometric example."
+                }
+              },
+              {
+                "ask": "blink",
+                "option_id": "keep",
+                "shown": {
+                  "label": "Use the synthetic blink",
+                  "effect": "Keep the declared geometric example."
+                }
+              }
+            ]
+          },
+          "asks": [
+            {
+              "id": "tracks",
+              "state": "user"
+            },
+            {
+              "id": "extent",
+              "state": "user"
+            },
+            {
+              "id": "speed",
+              "state": "user"
+            },
+            {
+              "id": "loop",
+              "state": "user"
+            },
+            {
+              "id": "blink",
+              "state": "user"
+            }
+          ],
+          "value": {
+            "tracks": "synthetic tracks",
+            "extent": "synthetic extent",
+            "speed": "synthetic speed",
+            "loop": "synthetic loop",
+            "blink": "synthetic blink"
+          }
+        },
+        "history": []
+      }
+    ],
+    "post": {
+      "held": false,
+      "date": null,
+      "items": [
+        {
+          "id": "camera_depth",
+          "config": [],
+          "text": "Is the view fixed, or does it move along a camera-box path such as a push-in?",
+          "source": "rig-create",
+          "guide": null,
+          "history": []
+        },
+        {
+          "id": "post_timing",
+          "config": [],
+          "text": "How long, does it loop, and where are the beats?",
+          "source": "rig-create",
+          "guide": null,
+          "history": []
+        },
+        {
+          "id": "post_composition",
+          "config": [],
+          "text": "What is around the figure: background, framing, other figures, light?",
+          "source": "rig-create",
+          "guide": null,
+          "history": []
+        }
+      ]
+    },
+    "order": {
+      "spec": "rig-create/stage-order@2",
+      "adopted_at": "2026-11-06T01:00:01.000Z",
+      "choices_adopted_at": "2026-11-06T01:00:01.000Z"
+    },
+    "rigging_context": {
+      "accepted_parts": {
+        "signoff_at": "2026-11-06T01:00:37.000Z",
+        "evidence": {
+          "kind": "parts-verdict",
+          "path": "evidence/review-reads/1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7.json",
+          "sha256": "1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7",
+          "spec": "rig-create/parts-verdict-cli@1"
+        }
+      },
+      "structure": {
+        "path": "evidence/structure-chain.json",
+        "sha256": "1d16fcca5df28d353f44dd4645be1a8ab2f886ed95caa846444085339824d720"
+      }
+    }
+  },
+  "plan": {
+    "drafted_by": "agent",
+    "drafted_at": "2026-11-06T01:00:16.000Z",
+    "steps": [
+      {
+        "id": "seethrough",
+        "phase": "rig",
+        "order": 1,
+        "does": "Execute synthetic seethrough",
+        "produces": "Synthetic seethrough output",
+        "rests_on": [
+          "seethrough"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": false,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:23.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": false
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:00:15.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-06T01:00:25.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "at-checkpoint",
+            "by": "agent",
+            "at": "2026-11-06T01:00:26.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "at-checkpoint",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-06T01:00:27.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          }
+        ]
+      },
+      {
+        "id": "assemble",
+        "phase": "rig",
+        "order": 2,
+        "does": "Execute synthetic assemble",
+        "produces": "Synthetic assemble output",
+        "rests_on": [
+          "assemble"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": true,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:00:23.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": true
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:00:16.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-06T01:00:28.000Z",
+            "checkpoint_required": true,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "at-checkpoint",
+            "by": "agent",
+            "at": "2026-11-06T01:00:29.000Z",
+            "checkpoint_required": true,
+            "signoff": null
+          },
+          {
+            "from_status": "at-checkpoint",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-06T01:00:31.000Z",
+            "checkpoint_required": true,
+            "signoff": {
+              "stage": "parts",
+              "checkpoint": "assemble",
+              "at": "2026-11-06T01:00:30.000Z"
+            }
+          }
+        ]
+      },
+      {
+        "id": "bones",
+        "phase": "rig",
+        "order": 3,
+        "does": "Execute synthetic bones",
+        "produces": "Synthetic bones output",
+        "rests_on": [
+          "bones"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": false,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:01:04.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": false
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:01:00.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-29T00:00:10.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-29T00:02:10.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          }
+        ]
+      },
+      {
+        "id": "meshes",
+        "phase": "rig",
+        "order": 4,
+        "does": "Execute synthetic meshes",
+        "produces": "Synthetic meshes output",
+        "rests_on": [
+          "meshes"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": false,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:01:04.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": false
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:01:01.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-29T00:00:11.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-29T00:02:11.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          }
+        ]
+      },
+      {
+        "id": "constraints",
+        "phase": "rig",
+        "order": 5,
+        "does": "Execute synthetic constraints",
+        "produces": "Synthetic constraints output",
+        "rests_on": [
+          "constraints"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": false,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:01:04.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": false
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:01:02.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-29T00:00:12.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-29T00:02:12.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          }
+        ]
+      },
+      {
+        "id": "motion",
+        "phase": "rig",
+        "order": 6,
+        "does": "Execute synthetic motion",
+        "produces": "Synthetic motion output",
+        "rests_on": [
+          "motion"
+        ],
+        "bar": "The synthetic output matches its declared input.",
+        "checkpoint_proposed": false,
+        "checkpoint": {
+          "delegated": false,
+          "by": "user",
+          "at": "2026-11-06T01:01:04.000Z",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "value": false
+        },
+        "status": "done",
+        "drafted_at": "2026-11-06T01:01:03.000Z",
+        "status_history": [
+          {
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-11-29T00:00:13.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          },
+          {
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-11-29T00:02:13.000Z",
+            "checkpoint_required": false,
+            "signoff": null
+          }
+        ]
+      }
+    ],
+    "rigging_drafted_at": "2026-11-06T01:01:03.000Z",
+    "replaced": [
+      {
+        "step": {
+          "id": "bones",
+          "phase": "rig",
+          "order": 3,
+          "does": "Execute synthetic bones",
+          "produces": "Synthetic bones output",
+          "rests_on": [
+            "bones"
+          ],
+          "bar": "The synthetic output matches its declared input.",
+          "checkpoint_proposed": false,
+          "checkpoint": null,
+          "status": "pending",
+          "drafted_at": "2026-11-06T01:00:17.000Z"
+        },
+        "sha256": "d99b67ae15e9652e3f23701aeb271b798356923c9094f1493a7af7d61c8a786d",
+        "action": "revised",
+        "at": "2026-11-06T01:01:00.000Z",
+        "by": "agent",
+        "reason": "The synthetic step matches the recorded guides."
+      },
+      {
+        "step": {
+          "id": "meshes",
+          "phase": "rig",
+          "order": 4,
+          "does": "Execute synthetic meshes",
+          "produces": "Synthetic meshes output",
+          "rests_on": [
+            "meshes"
+          ],
+          "bar": "The synthetic output matches its declared input.",
+          "checkpoint_proposed": false,
+          "checkpoint": null,
+          "status": "pending",
+          "drafted_at": "2026-11-06T01:00:18.000Z"
+        },
+        "sha256": "03af9c46dfc76201d14d9a439b2839405d129b0a7cf0b6cdf5c0753e4e575a8c",
+        "action": "revised",
+        "at": "2026-11-06T01:01:01.000Z",
+        "by": "agent",
+        "reason": "The synthetic step matches the recorded guides."
+      },
+      {
+        "step": {
+          "id": "constraints",
+          "phase": "rig",
+          "order": 5,
+          "does": "Execute synthetic constraints",
+          "produces": "Synthetic constraints output",
+          "rests_on": [
+            "constraints"
+          ],
+          "bar": "The synthetic output matches its declared input.",
+          "checkpoint_proposed": false,
+          "checkpoint": null,
+          "status": "pending",
+          "drafted_at": "2026-11-06T01:00:19.000Z"
+        },
+        "sha256": "46493c6aa6e863f513accd88480e59e80843c37f9b9225bbd54a04ac4b629a7e",
+        "action": "revised",
+        "at": "2026-11-06T01:01:02.000Z",
+        "by": "agent",
+        "reason": "The synthetic step matches the recorded guides."
+      },
+      {
+        "step": {
+          "id": "motion",
+          "phase": "rig",
+          "order": 6,
+          "does": "Execute synthetic motion",
+          "produces": "Synthetic motion output",
+          "rests_on": [
+            "motion"
+          ],
+          "bar": "The synthetic output matches its declared input.",
+          "checkpoint_proposed": false,
+          "checkpoint": null,
+          "status": "pending",
+          "drafted_at": "2026-11-06T01:00:20.000Z"
+        },
+        "sha256": "1b5638281e508e9907ad5e9ee2aff2d7103928698a7f036a94d3afe16dab54e1",
+        "action": "revised",
+        "at": "2026-11-06T01:01:03.000Z",
+        "by": "agent",
+        "reason": "The synthetic step matches the recorded guides."
+      }
+    ]
+  },
+  "split": {
+    "label_values": [
+      "physics",
+      "wind",
+      "jiggle",
+      "rigid",
+      "still"
+    ],
+    "proposal_image": null,
+    "proposed_by": null,
+    "proposed_at": null,
+    "parts": [
+      {
+        "name": "background",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      },
+      {
+        "name": "torso",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      },
+      {
+        "name": "lantern",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      },
+      {
+        "name": "face",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      },
+      {
+        "name": "eye_r",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      },
+      {
+        "name": "eye_l",
+        "label": "rigid",
+        "note": "Synthetic geometric block."
+      }
+    ]
+  },
+  "inputs": [
+    {
+      "path": "inputs/painting.png",
+      "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+      "bytes": 421,
+      "origin": "synthetic, generated by generateExampleParts",
+      "at": "2026-11-06T01:00:02.000Z"
+    }
+  ],
+  "fix_ledger": [],
+  "derived": [],
+  "versions": [
+    {
+      "n": 1,
+      "kind": "rig",
+      "rig_version": null,
+      "at": "2026-11-29T00:01:00.000Z",
+      "at_basis": "not-after",
+      "at_source": {
+        "path": "evidence/v1/registration/at-source.json",
+        "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc",
+        "bytes": 1202,
+        "pointer": "/finished_at"
+      },
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.63.1",
+        "@rig-c/core": "3.11.0"
+      },
+      "outputs": [
+        {
+          "path": "outputs/v1/out/parts.json",
+          "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca",
+          "bytes": 5121
+        },
+        {
+          "path": "outputs/v1/out/parts/background.png",
+          "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
+          "bytes": 300
+        },
+        {
+          "path": "outputs/v1/out/parts/eye_l.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/v1/out/parts/eye_r.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/v1/out/parts/face.png",
+          "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7",
+          "bytes": 109
+        },
+        {
+          "path": "outputs/v1/out/parts/lantern.png",
+          "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a",
+          "bytes": 87
+        },
+        {
+          "path": "outputs/v1/out/parts/torso.png",
+          "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912",
+          "bytes": 137
+        },
+        {
+          "path": "outputs/v1/out/painting_in_rig.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+          "bytes": 421
+        },
+        {
+          "path": "outputs/v1/out/rig/images/background.png",
+          "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8",
+          "bytes": 332
+        },
+        {
+          "path": "outputs/v1/out/rig/images/eye_l.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/v1/out/rig/images/eye_r.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/v1/out/rig/images/face.png",
+          "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c",
+          "bytes": 122
+        },
+        {
+          "path": "outputs/v1/out/rig/images/lantern.png",
+          "sha256": "733d1cc36c0d1a01f1d330085316f8bcccb8d4331e2f20b9a3dfe2a3407a7041",
+          "bytes": 101
+        },
+        {
+          "path": "outputs/v1/out/rig/images/torso.png",
+          "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5",
+          "bytes": 150
+        },
+        {
+          "path": "outputs/v1/out/rig/mesh_report.json",
+          "sha256": "06a55efc24facba602ba370a225f5835ce6a95e210a3760707977d2f1a8e36db",
+          "bytes": 189
+        },
+        {
+          "path": "outputs/v1/out/rig/motion.json",
+          "sha256": "5d2f3c93e5d15968fed1ae2d24e0858f08d5833389e1f80d965cefc5643d699f",
+          "bytes": 2266
+        },
+        {
+          "path": "outputs/v1/out/rig/rig.json",
+          "sha256": "d266d58324d252e7c932ad41f856284a277e3c84204f7a081de7a5e1d3935de3",
+          "bytes": 6967
+        },
+        {
+          "path": "outputs/v1/out/rig/run.json",
+          "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485",
+          "bytes": 1424
+        },
+        {
+          "path": "outputs/v1/out/check/build/run.json",
+          "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc",
+          "bytes": 1202
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.atlas",
+          "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3",
+          "bytes": 442
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.json",
+          "sha256": "77acea8446b0d7f7baf2f825351d15c3edb54b39d2c0c43c1ea05b408f5e6b70",
+          "bytes": 12712
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.model.json",
+          "sha256": "47d373297bf9c46f700608764141a5dae11e71d106fc620bf32be9f339daed29",
+          "bytes": 23567
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.png",
+          "sha256": "1b1836dc1a2700302723ebfebc8fd2be918ba69dff41029788a90595c426c6b2",
+          "bytes": 571
+        },
+        {
+          "path": "outputs/v1/idle/frames.json",
+          "sha256": "82378b99d60bcfe45ad6f9fca0e71247f8778bbffa0daeb03e49207c7ce631ba",
+          "bytes": 492
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/contact.png",
+          "sha256": "fa39eda837cf37763611c4d391448a9642e0845d493e1465b4f6f22b5b28c44e",
+          "bytes": 7839
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0000.png",
+          "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3",
+          "bytes": 532
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0001.png",
+          "sha256": "266b363eed7bef2b38c168d2f0177dbb7e69859fb1ed9ae5bb7d21a3fb190378",
+          "bytes": 589
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0002.png",
+          "sha256": "411324b192bd71450b8edc4a3a04d0d058daa933f88e65aa1dff9ee16750c392",
+          "bytes": 584
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0003.png",
+          "sha256": "b560eecd70dc69b0684a64bc5655aa0daee945e7798be66df858d77b944d4010",
+          "bytes": 600
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0004.png",
+          "sha256": "4d482a3371720e22725da671328524410507cbe50c46d86713c0acbd5b15d672",
+          "bytes": 584
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0005.png",
+          "sha256": "b560eecd70dc69b0684a64bc5655aa0daee945e7798be66df858d77b944d4010",
+          "bytes": 600
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0006.png",
+          "sha256": "411324b192bd71450b8edc4a3a04d0d058daa933f88e65aa1dff9ee16750c392",
+          "bytes": 584
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0007.png",
+          "sha256": "266b363eed7bef2b38c168d2f0177dbb7e69859fb1ed9ae5bb7d21a3fb190378",
+          "bytes": 589
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0008.png",
+          "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3",
+          "bytes": 532
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0009.png",
+          "sha256": "a24131b6459b71f7cc0111639618cdd4cb1bd24bf18f6e7762185742d087cb50",
+          "bytes": 599
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0010.png",
+          "sha256": "6d2ef8ec2a4fee75df43cb7920c8b68d73074afe8051a448ceb2a58cfc5349be",
+          "bytes": 606
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0011.png",
+          "sha256": "c20dcda2083de342d0a1f2c6d0409204c460e9a88adb0fcef2f72db605cb3732",
+          "bytes": 577
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0012.png",
+          "sha256": "75737d30c1d5336168fc4147efd009d32fbef3f273dea018ffd2e9a22e124176",
+          "bytes": 546
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0013.png",
+          "sha256": "c20dcda2083de342d0a1f2c6d0409204c460e9a88adb0fcef2f72db605cb3732",
+          "bytes": 577
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0014.png",
+          "sha256": "6d2ef8ec2a4fee75df43cb7920c8b68d73074afe8051a448ceb2a58cfc5349be",
+          "bytes": 606
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0015.png",
+          "sha256": "a24131b6459b71f7cc0111639618cdd4cb1bd24bf18f6e7762185742d087cb50",
+          "bytes": 599
+        },
+        {
+          "path": "outputs/v1/idle/idle@4fps/f0016.png",
+          "sha256": "b79bb5fb2ed8d09d673227fa6ea95e8c7ae018734339f7f37c7d1777d77329a3",
+          "bytes": 532
+        },
+        {
+          "path": "outputs/v1/idle/render-run.json",
+          "sha256": "71ca50c1baaa8f359be8baefb6db2246bf6fcfa846f1f34ede6c7b6c2b731504",
+          "bytes": 3432
+        }
+      ],
+      "evidence": [],
+      "verdicts": [
+        {
+          "by": "user",
+          "at": "2026-11-29T00:02:21.000Z",
+          "review": "rig-review",
+          "verdict": "accepted",
+          "verbatim": "I accept the synthetic rig and its gesture animation.\n",
+          "source": "synthetic",
+          "on_items": []
+        }
+      ],
+      "answers_feedback": [],
+      "review_origin": null,
+      "changed": "Registered frozen producer outputs",
+      "provenance": {
+        "config": {
+          "path": "evidence/v1/registration/config.json",
+          "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46",
+          "bytes": 1417
+        },
+        "sections": {
+          "seethrough": [
+            {
+              "entry": "seethrough",
+              "guide": "seethrough",
+              "quote": "Use the synthetic layers\nKeep the declared geometric example.\n\nUse the synthetic resolution\nKeep the declared geometric example.\n\nUse the synthetic head_crop\nKeep the declared geometric example.\n\nUse the synthetic seed\nKeep the declared geometric example.",
+              "asks": [
+                "layers",
+                "resolution",
+                "head_crop",
+                "seed"
+              ]
+            }
+          ],
+          "assemble": [
+            {
+              "entry": "assemble",
+              "guide": "assemble",
+              "quote": "Use the synthetic projection\nKeep the declared geometric example.\n\nUse the synthetic cut\nKeep the declared geometric example.\n\nUse the synthetic emphasis\nKeep the declared geometric example.\n\nUse the synthetic draw_order\nKeep the declared geometric example.\n\nUse the synthetic authored\nKeep the declared geometric example.\n\nUse the synthetic occluders\nKeep the declared geometric example.\n\nUse the synthetic outfits\nKeep the declared geometric example.",
+              "asks": [
+                "projection",
+                "cut",
+                "emphasis",
+                "draw_order",
+                "authored",
+                "occluders",
+                "outfits"
+              ]
+            }
+          ],
+          "bones": [
+            {
+              "entry": "bones",
+              "guide": "bones",
+              "quote": "Use the synthetic chains\nKeep the declared geometric example.\n\nUse the synthetic placement\nKeep the declared geometric example.\n\nUse the synthetic length\nKeep the declared geometric example.",
+              "asks": [
+                "chains",
+                "placement",
+                "length"
+              ]
+            }
+          ],
+          "meshes": [
+            {
+              "entry": "meshes",
+              "guide": "meshes",
+              "quote": "Use the synthetic bend\nKeep the declared geometric example.\n\nUse the synthetic rigid\nKeep the declared geometric example.\n\nUse the synthetic density\nKeep the declared geometric example.",
+              "asks": [
+                "bend",
+                "rigid",
+                "density"
+              ]
+            }
+          ],
+          "regions": [
+            {
+              "entry": "regions",
+              "guide": "meshes",
+              "quote": "Use the synthetic bend\nKeep the declared geometric example.\n\nUse the synthetic rigid\nKeep the declared geometric example.\n\nUse the synthetic density\nKeep the declared geometric example.",
+              "asks": [
+                "bend",
+                "rigid",
+                "density"
+              ]
+            }
+          ],
+          "motion": [
+            {
+              "entry": "motion",
+              "guide": "motion",
+              "quote": "Use the synthetic tracks\nKeep the declared geometric example.\n\nUse the synthetic extent\nKeep the declared geometric example.\n\nUse the synthetic speed\nKeep the declared geometric example.\n\nUse the synthetic loop\nKeep the declared geometric example.\n\nUse the synthetic blink\nKeep the declared geometric example.",
+              "asks": [
+                "tracks",
+                "extent",
+                "speed",
+                "loop",
+                "blink"
+              ]
+            }
+          ]
+        }
+      },
+      "registration": {
+        "kind": "frozen-rig/1",
+        "at": "2026-11-29T00:02:00.000Z",
+        "toolchain": {
+          "kind": "npm-lock-v3",
+          "source": {
+            "path": "evidence/v1/registration/package-lock.json",
+            "sha256": "d6f8afa5b2fa78d8b27657d37078cadae468cf43de34d8b88fa1b12f87dd8ebb",
+            "bytes": 13376
+          }
+        },
+        "runs": [
+          {
+            "spec": "rig-run/1",
+            "source": {
+              "path": "evidence/v1/registration/rig-run-1.json",
+              "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485",
+              "bytes": 1424
+            }
+          },
+          {
+            "spec": "rigc-run/1",
+            "source": {
+              "path": "evidence/v1/registration/rigc-run-1.json",
+              "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc",
+              "bytes": 1202
+            }
+          }
+        ],
+        "files": [
+          {
+            "path": "evidence/v1/registration/animations.json",
+            "sha256": "30cf0bf45796e69509829df4a889cba3277ddffecb312eb78833393dfd803fea"
+          },
+          {
+            "path": "evidence/v1/registration/at-source.json",
+            "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc"
+          },
+          {
+            "path": "evidence/v1/registration/compile-report.json",
+            "sha256": "01d9b541551ecffc443e997ddaae3913145a27205a6447fbf9f0ca2282ec844c"
+          },
+          {
+            "path": "evidence/v1/registration/config-source.json",
+            "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46"
+          },
+          {
+            "path": "evidence/v1/registration/config.json",
+            "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46"
+          },
+          {
+            "path": "evidence/v1/registration/interview-requirements.json",
+            "sha256": "214ddb880e94a575cd4afb35f99ddfa3d90198b88095550f20e0b980d2fd0cff"
+          },
+          {
+            "path": "evidence/v1/registration/package-lock.json",
+            "sha256": "d6f8afa5b2fa78d8b27657d37078cadae468cf43de34d8b88fa1b12f87dd8ebb"
+          },
+          {
+            "path": "evidence/v1/registration/path-adapter.json",
+            "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+          },
+          {
+            "path": "evidence/v1/registration/rig-run-1.json",
+            "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485"
+          },
+          {
+            "path": "evidence/v1/registration/rigc-run-1.json",
+            "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc"
+          },
+          {
+            "path": "evidence/v1/registration/citations.json",
+            "sha256": "bfab418faca9f54a1c25c50f083786edd49f094131e494c48a77ff07c4aae371",
+            "bytes": 2860
+          }
+        ],
+        "config_source": {
+          "path": "evidence/v1/registration/config-source.json",
+          "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46",
+          "bytes": 1417
+        },
+        "path_adapter": {
+          "path": "evidence/v1/registration/path-adapter.json",
+          "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+          "bytes": 3
+        },
+        "idle": {
+          "path": "outputs/v1/idle/frames.json",
+          "sha256": "82378b99d60bcfe45ad6f9fca0e71247f8778bbffa0daeb03e49207c7ce631ba"
+        },
+        "compile": {
+          "path": "evidence/v1/registration/compile-report.json",
+          "sha256": "01d9b541551ecffc443e997ddaae3913145a27205a6447fbf9f0ca2282ec844c",
+          "bytes": 15134
+        },
+        "copied": {
+          "files": 43,
+          "bytes": 78139
+        }
+      },
+      "review_package": {
+        "config": {
+          "path": "evidence/v1/registration/config.json",
+          "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46"
+        },
+        "from": "outputs/v1/out",
+        "files": [
+          {
+            "path": "animations.json",
+            "sha256": "30cf0bf45796e69509829df4a889cba3277ddffecb312eb78833393dfd803fea"
+          },
+          {
+            "path": "config.json",
+            "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46"
+          },
+          {
+            "path": "interview-requirements.json",
+            "sha256": "214ddb880e94a575cd4afb35f99ddfa3d90198b88095550f20e0b980d2fd0cff"
+          },
+          {
+            "path": "out/check/build/run.json",
+            "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc"
+          },
+          {
+            "path": "out/check/build/skeleton.atlas",
+            "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+          },
+          {
+            "path": "out/check/build/skeleton.json",
+            "sha256": "77acea8446b0d7f7baf2f825351d15c3edb54b39d2c0c43c1ea05b408f5e6b70"
+          },
+          {
+            "path": "out/check/build/skeleton.model.json",
+            "sha256": "47d373297bf9c46f700608764141a5dae11e71d106fc620bf32be9f339daed29"
+          },
+          {
+            "path": "out/check/build/skeleton.png",
+            "sha256": "1b1836dc1a2700302723ebfebc8fd2be918ba69dff41029788a90595c426c6b2"
+          },
+          {
+            "path": "out/painting_in_rig.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          },
+          {
+            "path": "out/parts.json",
+            "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca"
+          },
+          {
+            "path": "out/parts/background.png",
+            "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+          },
+          {
+            "path": "out/parts/eye_l.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "out/parts/eye_r.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "out/parts/face.png",
+            "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+          },
+          {
+            "path": "out/parts/lantern.png",
+            "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a"
+          },
+          {
+            "path": "out/parts/torso.png",
+            "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+          },
+          {
+            "path": "out/rig/images/background.png",
+            "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8"
+          },
+          {
+            "path": "out/rig/images/eye_l.png",
+            "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+          },
+          {
+            "path": "out/rig/images/eye_r.png",
+            "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+          },
+          {
+            "path": "out/rig/images/face.png",
+            "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c"
+          },
+          {
+            "path": "out/rig/images/lantern.png",
+            "sha256": "733d1cc36c0d1a01f1d330085316f8bcccb8d4331e2f20b9a3dfe2a3407a7041"
+          },
+          {
+            "path": "out/rig/images/torso.png",
+            "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5"
+          },
+          {
+            "path": "out/rig/mesh_report.json",
+            "sha256": "06a55efc24facba602ba370a225f5835ce6a95e210a3760707977d2f1a8e36db"
+          },
+          {
+            "path": "out/rig/motion.json",
+            "sha256": "5d2f3c93e5d15968fed1ae2d24e0858f08d5833389e1f80d965cefc5643d699f"
+          },
+          {
+            "path": "out/rig/rig.json",
+            "sha256": "d266d58324d252e7c932ad41f856284a277e3c84204f7a081de7a5e1d3935de3"
+          },
+          {
+            "path": "out/rig/run.json",
+            "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485"
+          }
+        ],
+        "open": "rig-review open 'derived/review/v1/out'"
+      }
+    }
+  ],
+  "archive": null,
+  "notes": [],
+  "owner": {
+    "language": "en"
+  },
+  "painting": "inputs/painting.png",
+  "advances": [
+    {
+      "stage": "plan-approved",
+      "from_stage": "interview",
+      "at": "2026-11-06T01:00:22.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "interview",
+        "checkpoint": null,
+        "at": "2026-11-06T01:00:21.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "stage": "parts",
+      "from_stage": "plan-approved",
+      "at": "2026-11-06T01:00:24.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        },
+        {
+          "stage": "plan-approved",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:23.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "plan-approved",
+        "checkpoint": null,
+        "at": "2026-11-06T01:00:23.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "stage": "parts-review",
+      "from_stage": "parts",
+      "at": "2026-11-06T01:00:35.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        },
+        {
+          "stage": "plan-approved",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:23.000Z"
+        },
+        {
+          "stage": "parts",
+          "checkpoint": "assemble",
+          "at": "2026-11-06T01:00:30.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "plan-approved",
+        "checkpoint": null,
+        "at": "2026-11-06T01:00:23.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ],
+      "parts_check": {
+        "path": "evidence/parts-check.json",
+        "sha256": "752d75a2ffd3a7757c255c8691e44d49ccbdc8a602d5b3b4e0f0d173eb822d84",
+        "spec": "rig-parts-parts-check/1",
+        "parts": "derived/drafts/chain/input",
+        "exit_code": 0,
+        "holes": [
+          {
+            "code": "PARTS_PLATE_GHOST",
+            "object": "parts",
+            "reason": "no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline",
+            "line": "PARTS_PLATE_GHOST: HOLE — no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline"
+          },
+          {
+            "code": "PARTS_PLATE_STRUCTURE",
+            "object": "parts",
+            "reason": "no adopted background-structure continuation measure or reference",
+            "line": "PARTS_PLATE_STRUCTURE: HOLE — no adopted background-structure continuation measure or reference"
+          },
+          {
+            "code": "PARTS_PLATE_SMEAR",
+            "object": "parts",
+            "reason": "no adopted plate-smear discriminator",
+            "line": "PARTS_PLATE_SMEAR: HOLE — no adopted plate-smear discriminator"
+          },
+          {
+            "code": "PARTS_PLATE_STEPS",
+            "object": "parts",
+            "reason": "no adopted plate-fill continuity measure",
+            "line": "PARTS_PLATE_STEPS: HOLE — no adopted plate-fill continuity measure"
+          },
+          {
+            "code": "PARTS_INVENTED_MATERIAL",
+            "object": "parts",
+            "reason": "no validated producer-bound per-pixel painted-versus-invented record",
+            "line": "PARTS_INVENTED_MATERIAL: HOLE — no validated producer-bound per-pixel painted-versus-invented record"
+          },
+          {
+            "code": "PARTS_INVENTED_EXPOSURE",
+            "object": "parts",
+            "reason": "invented-material identity and posed-frame observations are unavailable at the parts stage",
+            "line": "PARTS_INVENTED_EXPOSURE: HOLE — invented-material identity and posed-frame observations are unavailable at the parts stage"
+          },
+          {
+            "code": "PARTS_SOURCE_COVER",
+            "object": "source_cover.json",
+            "reason": "source_cover.json is absent; direct unplanned source cover is unavailable",
+            "line": "PARTS_SOURCE_COVER: HOLE — source_cover.json is absent; direct unplanned source cover is unavailable"
+          },
+          {
+            "code": "PARTS_PAINTING_ALLOCATION",
+            "object": "painting_allocation.json",
+            "reason": "painting_allocation.json is absent; painting-edge transfer membership is unavailable",
+            "line": "PARTS_PAINTING_ALLOCATION: HOLE — painting_allocation.json is absent; painting-edge transfer membership is unavailable"
+          }
+        ],
+        "reported": []
+      }
+    },
+    {
+      "stage": "rigging-interview",
+      "from_stage": "parts-review",
+      "at": "2026-11-06T01:00:38.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        },
+        {
+          "stage": "plan-approved",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:23.000Z"
+        },
+        {
+          "stage": "parts",
+          "checkpoint": "assemble",
+          "at": "2026-11-06T01:00:30.000Z"
+        },
+        {
+          "stage": "parts-review",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:37.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "parts-review",
+        "checkpoint": null,
+        "at": "2026-11-06T01:00:37.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "stage": "rigging",
+      "from_stage": "rigging-interview",
+      "at": "2026-11-06T01:01:05.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        },
+        {
+          "stage": "plan-approved",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:23.000Z"
+        },
+        {
+          "stage": "parts",
+          "checkpoint": "assemble",
+          "at": "2026-11-06T01:00:30.000Z"
+        },
+        {
+          "stage": "parts-review",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:37.000Z"
+        },
+        {
+          "stage": "rigging-interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:01:04.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "rigging-interview",
+        "checkpoint": null,
+        "at": "2026-11-06T01:01:04.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ]
+    },
+    {
+      "stage": "rig-review",
+      "from_stage": "rigging",
+      "at": "2026-11-29T00:02:20.000Z",
+      "post_not_passed": false,
+      "order": "split",
+      "signoffs_before": [
+        {
+          "stage": "interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:21.000Z"
+        },
+        {
+          "stage": "plan-approved",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:23.000Z"
+        },
+        {
+          "stage": "parts",
+          "checkpoint": "assemble",
+          "at": "2026-11-06T01:00:30.000Z"
+        },
+        {
+          "stage": "parts-review",
+          "checkpoint": null,
+          "at": "2026-11-06T01:00:37.000Z"
+        },
+        {
+          "stage": "rigging-interview",
+          "checkpoint": null,
+          "at": "2026-11-06T01:01:04.000Z"
+        }
+      ],
+      "signoff": {
+        "stage": "rigging-interview",
+        "checkpoint": null,
+        "at": "2026-11-06T01:01:04.000Z"
+      },
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "done"
+        }
+      ]
+    }
+  ],
+  "drafts": [
+    {
+      "id": "chain",
+      "kind": "draft-rig",
+      "at": "2026-11-06T01:00:32.000Z",
+      "producer": {
+        "name": "@rig-c/parts",
+        "version": "2.63.1"
+      },
+      "config": {
+        "path": "derived/drafts/chain/config.json",
+        "sha256": "f3aee86617f5078472f146908e1ccf96fcea3d7d5e11b6dbfa05c648b6914b0d"
+      },
+      "parts": {
+        "path": "derived/drafts/chain/input",
+        "files": [
+          {
+            "path": "derived/drafts/chain/input/painting_in_rig.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/background.png",
+            "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/eye_l.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/eye_r.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/face.png",
+            "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/lantern.png",
+            "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts/torso.png",
+            "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+          },
+          {
+            "path": "derived/drafts/chain/input/parts.json",
+            "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca"
+          }
+        ]
+      },
+      "files": [
+        {
+          "path": "derived/drafts/chain/out/check/build/run.json",
+          "sha256": "5b25d44fb093986a31e4f05cd6708588285191177a502147a394b7f648cfad37"
+        },
+        {
+          "path": "derived/drafts/chain/out/check/build/skeleton.atlas",
+          "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+        },
+        {
+          "path": "derived/drafts/chain/out/check/build/skeleton.json",
+          "sha256": "8e2b5edae8cce48ca98587ddb458f38406d28ba7fb7ade02dbd2a0bc8f28e03d"
+        },
+        {
+          "path": "derived/drafts/chain/out/check/build/skeleton.model.json",
+          "sha256": "3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46"
+        },
+        {
+          "path": "derived/drafts/chain/out/check/build/skeleton.png",
+          "sha256": "1b1836dc1a2700302723ebfebc8fd2be918ba69dff41029788a90595c426c6b2"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/background.png",
+          "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/eye_l.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/eye_r.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/face.png",
+          "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/lantern.png",
+          "sha256": "733d1cc36c0d1a01f1d330085316f8bcccb8d4331e2f20b9a3dfe2a3407a7041"
+        },
+        {
+          "path": "derived/drafts/chain/out/images/torso.png",
+          "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5"
+        },
+        {
+          "path": "derived/drafts/chain/out/mesh_report.json",
+          "sha256": "06a55efc24facba602ba370a225f5835ce6a95e210a3760707977d2f1a8e36db"
+        },
+        {
+          "path": "derived/drafts/chain/out/motion.json",
+          "sha256": "727746f1a894513ea33c26b984ceb637f7eef06e935cb174ad99ad65826ec5c9"
+        },
+        {
+          "path": "derived/drafts/chain/out/rig.json",
+          "sha256": "d266d58324d252e7c932ad41f856284a277e3c84204f7a081de7a5e1d3935de3"
+        },
+        {
+          "path": "derived/drafts/chain/out/run.json",
+          "sha256": "843032149f82fa73d8f55f13cc30b575c7ebc484f6c930e399c2b35b3f479e59"
+        },
+        {
+          "path": "derived/drafts/chain/input/recomposite_rig.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+        }
+      ],
+      "config_inputs": [
+        {
+          "path": "derived/drafts/chain/interview-requirements.json",
+          "sha256": "214ddb880e94a575cd4afb35f99ddfa3d90198b88095550f20e0b980d2fd0cff"
+        }
+      ]
+    }
+  ],
+  "review_acts": [
+    {
+      "schema": "rig-create/parts-verdict-cli@1",
+      "kind": "parts-verdict",
+      "draft_id": "chain",
+      "evidence": {
+        "kind": "parts-verdict",
+        "path": "evidence/review-reads/1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7.json",
+        "sha256": "1c5b95f31f49b919ef604320824e09e95cc921d168ce771a2b47b5bc22fbd0f7"
+      },
+      "route": "cli",
+      "argv": [
+        "derived/drafts/chain/input",
+        "--verdict",
+        "evidence/parts-review.json"
+      ],
+      "tool": {
+        "name": "@rig-c/review",
+        "version": "0.0.0-synthetic"
+      },
+      "status": "approved",
+      "flagged": [],
+      "noted": [],
+      "by": "user",
+      "at": "2026-11-06T01:00:33.000Z"
+    }
+  ],
+  "diff_map": {
+    "by": "agent",
+    "at": "2026-11-06T01:00:36.000Z",
+    "report": {
+      "path": "evidence/diff-components.json",
+      "sha256": "6727d1165b72f75c2e18d7734854be6939f6339849f42378588ee90bf3a8f39d"
+    },
+    "components": []
+  },
+  "current": {
+    "rig": {
+      "at": "2026-11-29T00:01:00.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.63.1",
+        "@rig-c/core": "3.11.0"
+      },
+      "adopted": {
+        "version": 1
+      },
+      "files": [
+        {
+          "path": "outputs/v1/out/check/build/run.json",
+          "sha256": "3eca89209b8f8c39e5ce5c4f9a80975a4f2df74cc3f6f66134775e32e7f9fdbc",
+          "bytes": 1202
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.atlas",
+          "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3",
+          "bytes": 442
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.json",
+          "sha256": "77acea8446b0d7f7baf2f825351d15c3edb54b39d2c0c43c1ea05b408f5e6b70",
+          "bytes": 12712
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.model.json",
+          "sha256": "47d373297bf9c46f700608764141a5dae11e71d106fc620bf32be9f339daed29",
+          "bytes": 23567
+        },
+        {
+          "path": "outputs/v1/out/check/build/skeleton.png",
+          "sha256": "1b1836dc1a2700302723ebfebc8fd2be918ba69dff41029788a90595c426c6b2",
+          "bytes": 571
+        },
+        {
+          "path": "outputs/v1/out/rig/images/background.png",
+          "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8",
+          "bytes": 332
+        },
+        {
+          "path": "outputs/v1/out/rig/images/eye_l.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/v1/out/rig/images/eye_r.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/v1/out/rig/images/face.png",
+          "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c",
+          "bytes": 122
+        },
+        {
+          "path": "outputs/v1/out/rig/images/lantern.png",
+          "sha256": "733d1cc36c0d1a01f1d330085316f8bcccb8d4331e2f20b9a3dfe2a3407a7041",
+          "bytes": 101
+        },
+        {
+          "path": "outputs/v1/out/rig/images/torso.png",
+          "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5",
+          "bytes": 150
+        },
+        {
+          "path": "outputs/v1/out/rig/mesh_report.json",
+          "sha256": "06a55efc24facba602ba370a225f5835ce6a95e210a3760707977d2f1a8e36db",
+          "bytes": 189
+        },
+        {
+          "path": "outputs/v1/out/rig/motion.json",
+          "sha256": "5d2f3c93e5d15968fed1ae2d24e0858f08d5833389e1f80d965cefc5643d699f",
+          "bytes": 2266
+        },
+        {
+          "path": "outputs/v1/out/rig/rig.json",
+          "sha256": "d266d58324d252e7c932ad41f856284a277e3c84204f7a081de7a5e1d3935de3",
+          "bytes": 6967
+        },
+        {
+          "path": "outputs/v1/out/rig/run.json",
+          "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485",
+          "bytes": 1424
+        }
+      ],
+      "files_sha256": "c62b63008fe56e941ab5f4a3b86ced25290050a965791de8c7eec117f2422289",
+      "built_from": [
+        {
+          "path": "evidence/v1/registration/config-source.json",
+          "sha256": "e2f3a6ddfd53776e1d9af35cffe194517dc5684ce098d00019e27f0ea91e0e46"
+        }
+      ],
+      "run": {
+        "path": "outputs/v1/out/rig/run.json",
+        "sha256": "569949a28ea7704dd86fbca1d0ecaea2ed5dad11c059f2058ecc71d008de0485"
+      },
+      "rebuild": {
+        "recorded": false,
+        "note": "Adoption of legacy v1 preserves the bound outputs without verifying rebuild arguments."
+      }
+    },
+    "parts": {
+      "at": "2026-11-29T00:01:00.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.63.1",
+        "@rig-c/core": "3.11.0"
+      },
+      "adopted": {
+        "version": 1
+      },
+      "files": [
+        {
+          "path": "outputs/v1/out/painting_in_rig.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+          "bytes": 421
+        },
+        {
+          "path": "outputs/v1/out/parts.json",
+          "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca",
+          "bytes": 5121
+        },
+        {
+          "path": "outputs/v1/out/parts/background.png",
+          "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
+          "bytes": 300
+        },
+        {
+          "path": "outputs/v1/out/parts/eye_l.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/v1/out/parts/eye_r.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/v1/out/parts/face.png",
+          "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7",
+          "bytes": 109
+        },
+        {
+          "path": "outputs/v1/out/parts/lantern.png",
+          "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a",
+          "bytes": 87
+        },
+        {
+          "path": "outputs/v1/out/parts/torso.png",
+          "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912",
+          "bytes": 137
+        }
+      ],
+      "files_sha256": "d79aca07f7e27b5e0db8c6e4c784edccc1108bd2ee380a9f8bc5d309b5179b0b",
+      "built_from": []
+    }
+  }
+}

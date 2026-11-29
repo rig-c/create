@@ -1,0 +1,95 @@
+{
+  "assemble": {
+    "plan": [
+      [
+        "background",
+        "full",
+        "author:background"
+      ],
+      [
+        "torso",
+        "full",
+        "topwear"
+      ],
+      [
+        "lantern",
+        "full",
+        "author:lantern"
+      ],
+      [
+        "face",
+        "full",
+        "face"
+      ],
+      [
+        "eye_r",
+        "full",
+        "eyewhite-r"
+      ],
+      [
+        "eye_l",
+        "full",
+        "eyewhite-l"
+      ]
+    ],
+    "rig_scale": 1
+  },
+  "bones": [
+    {
+      "at": [
+        64,
+        64
+      ],
+      "name": "body",
+      "parent": "root"
+    }
+  ],
+  "key": "synthetic",
+  "meshes": {
+    "torso": {
+      "grid": 16,
+      "r": 16,
+      "segments": [
+        [
+          "body",
+          [
+            64,
+            8
+          ],
+          [
+            64,
+            72
+          ]
+        ]
+      ]
+    }
+  },
+  "motion": {
+    "animations_from": "animations.json",
+    "duration": 4,
+    "tracks": [
+      {
+        "amp": 0.9,
+        "base": 0,
+        "bone": "body",
+        "period": 4,
+        "phase": 0,
+        "prop": "translatey"
+      }
+    ]
+  },
+  "regions": {
+    "background": "body",
+    "eye_l": "body",
+    "eye_r": "body",
+    "face": "body",
+    "lantern": "body"
+  },
+  "requirements": "interview-requirements.json",
+  "seethrough": {
+    "offload": false,
+    "resolution": 128,
+    "seed": 0,
+    "steps": 1
+  }
+}

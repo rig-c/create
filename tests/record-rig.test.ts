@@ -190,12 +190,26 @@ test('#1029 rig migrates the ignore pattern and lists only newly stale downstrea
     build: { model_sha256: sha(model) }, PASS: true }));
 
   const result = cli(['record', ...args(dir)], dir, env);
+  const migration = 'gitignore: /outputs/ -> /outputs/* !/outputs/parts/';
   expect(result.code).toBe(0);
-  expect(result.stderr).toBe('');
-  expect(result.stdout.split('\n').slice(-2)).toEqual(['gitignore: /outputs/ -> /outputs/* !/outputs/parts/', '']);
+  expect(result.stderr.trim()).toBe(migration);
+  expect(result.stdout).not.toContain(migration);
   expect(git('show', 'HEAD:.gitignore')).toBe('# custom\n/outputs/*\n!/outputs/parts/');
-  expect(git('log', '-1', '--format=%B').split('\n')).toContain('stale: motion');
+  const migratedHead = git('rev-parse', 'HEAD').trim();
+  const body = git('log', '-1', '--format=%b').split('\n');
+  expect(body.filter(line => line === migration)).toHaveLength(1);
+  expect(body).toContain('stale: motion');
+  const history = cli(['history', dir, '--json'], dir, env);
+  expect(history.code).toBe(0);
+  expect(JSON.parse(history.stdout)).toContainEqual(expect.objectContaining({ sha: migratedHead }));
   expect(checkProject(dir).warnings.filter(f => f.code === 'OUTPUT_STALE').map(f => f.path)).toEqual(['current.motion', 'current.direction']);
+
+  const repeat = cli(['record', 'rig', dir, '--from', 'outputs/rig', '--config', CONFIG, '--by', 'another-builder'], dir, env);
+  expect(repeat.code).toBe(0);
+  expect(repeat.stderr).toBe('');
+  expect(repeat.stdout).not.toContain(migration);
+  expect(git('rev-parse', 'HEAD').trim()).not.toBe(migratedHead);
+  expect(git('log', '-1', '--format=%b')).not.toContain(migration);
 });
 
 test.each(['outputs/rig/retained.bin', '.gitignore'])('#1029 a new check refusal on %s restores the output trees and ignore file', registered => {

@@ -862,7 +862,7 @@ function assertBaselineNamespace(dir: string, head: string | undefined, paths: r
 
 function commitChanges(
   dir: string, command: string, writer: string, subject: string, changed: readonly ChangedStepPath[], stale: readonly string[], operator?: string,
-  boundHashes?: ReadonlyMap<string, string>,
+  boundHashes?: ReadonlyMap<string, string>, migratedGitignore = false,
 ): void {
   const paths = changed.map(entry => entry.path).sort();
   const assetPaths = paths.filter(path => boundHashes?.has(path));
@@ -887,7 +887,9 @@ function commitChanges(
   });
   const spec = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { name: string; version: string };
   const message = [subject, '', `writer: rig-create ${writer}`, `command: ${command}`,
-    ...(operator === undefined ? [] : [`operator: ${operator}`]), ...changes, `stale: ${stale.join(', ') || 'none'}`,
+    ...(operator === undefined ? [] : [`operator: ${operator}`]), ...changes,
+    ...(migratedGitignore && paths.includes('.gitignore') ? [GITIGNORE_MIGRATION_LINE] : []),
+    `stale: ${stale.join(', ') || 'none'}`,
     `create: ${spec.name} ${spec.version}`].join('\n');
   const scope = new Set(paths);
   const additions = listPaths(dir, ['--others', '--exclude-standard'], paths).filter(path => scope.has(path));
@@ -1008,7 +1010,8 @@ export function commitProjectStep(
     }
     if (!changed.length) return;
     const command = trackedTree ? `record ${kind}` : `${kind} write`;
-    commitChanges(dir, command, cleanToken(writer), stepCommitSubject(kind, path, trackedTree, changed, options), changed, stale, undefined, options.boundHashes);
+    commitChanges(dir, command, cleanToken(writer), stepCommitSubject(kind, path, trackedTree, changed, options),
+      changed, stale, undefined, options.boundHashes, options.migratedGitignore);
   } catch (error) {
     const restored = options.originals ? restoreSharedOriginals(dir, options.originals) : [];
     options.rollback?.();

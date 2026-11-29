@@ -9,7 +9,7 @@ import { acquireJobLock, tryJobDirectoryLock } from './job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST } from './job-publication.ts';
 import { baselineCauseRemedy, baselineCommitMatches, commitProjectBaseline, describeGitFailure } from './project-step-commit.ts';
 import { formatRefusal, Refusal, refuse, USAGE_EXIT } from './refusal.ts';
-import { BASELINE_PATHS, isEligibleBoundPath } from './writer-commit-paths.ts';
+import { BASELINE_PATHS, GITIGNORE_MIGRATION_LINE, isEligibleBoundPath } from './writer-commit-paths.ts';
 
 const USAGE = 'history [<dir>] [--json]';
 const SPEC_PATHS = { scene: CURRENT_SCENE_PATH, direction: CURRENT_DIRECTION_PATH } as const;
@@ -169,7 +169,8 @@ function stepScope(message: string): StepScope | undefined {
 
   const paths = new Set<string>();
   const baselineAssets = baseline ? new Map<string, string>() : undefined;
-  for (const line of body.slice(baseline ? 2 : command ? 1 : 0, -2)) {
+  const migratedGitignore = body.at(-3) === GITIGNORE_MIGRATION_LINE;
+  for (const line of body.slice(baseline ? 2 : command ? 1 : 0, migratedGitignore ? -3 : -2)) {
     const path = changedPath(line);
     if (!path || posix.normalize(path) !== path || path.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase())) || paths.has(path)) return;
     if (allows && !allows(path)) return;
@@ -181,6 +182,7 @@ function stepScope(message: string): StepScope | undefined {
     }
     paths.add(path);
   }
+  if (migratedGitignore && (!kind || command !== `record ${kind}` || !paths.has('.gitignore'))) return;
   return paths.size ? { paths, command, operator, baselineAssets } : undefined;
 }
 

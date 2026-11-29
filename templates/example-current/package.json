@@ -4,7 +4,7 @@
   "type": "module",
   "dependencies": {
     "@rig-c/core": "3.11.0",
-    "@rig-c/create": "2.2.1",
-    "@rig-c/parts": "2.66.0"
+    "@rig-c/create": "2.3.0",
+    "@rig-c/parts": "2.67.0"
   }
 }

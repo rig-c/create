@@ -85,5 +85,11 @@
   ],
   "judged_by": "nothing"
  },
- "idle_duration": 4
+ "idle_duration": 4,
+ "scene_driven": {
+  "idle": {
+   "view": false,
+   "timelines": []
+  }
+ }
 }

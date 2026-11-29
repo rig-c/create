@@ -72,12 +72,12 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417",
+        "record_sha256": "9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5",
         "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417.json",
-        "sha256": "7addd0183805054688717e79ea160873498d1f1f91284ce51b25c89f96bb6ffa"
+        "path": "evidence/structure/current-parts/9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5.json",
+        "sha256": "4afa39d5bdb7eb9896ad86ac5014ca33308b42c9cff3bffd91b16603f8a26e4a"
       }
     },
     {
@@ -111,13 +111,13 @@
         "signoff_at": "2026-11-29T16:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417",
+          "record_sha256": "9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417.json",
-        "sha256": "7addd0183805054688717e79ea160873498d1f1f91284ce51b25c89f96bb6ffa"
+        "path": "evidence/structure/current-parts/9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5.json",
+        "sha256": "4afa39d5bdb7eb9896ad86ac5014ca33308b42c9cff3bffd91b16603f8a26e4a"
       }
     },
     {
@@ -131,7 +131,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "f63b0a3a306fdef3ef3c2ae12b130f23fd67a628ffcc46e5bfc349bb6cc65843",
+        "record_sha256": "0037f2394f045ce2d40b97cf073295c5493d89bb9afc6a4f111b62119c0470f3",
         "files_sha256": "58cf4dc9dcbe9126788c8ee4c588ba3927d4f2cc9984647032a701ce5c5fcde9"
       }
     },
@@ -155,9 +155,9 @@
         "composition": "120ca98b000865518fc2b84575258ea3ceb749ad73312ee520ea257cb1c26ba9"
       },
       "answer_hashes": {
-        "camera_depth": "392156b381a03b1b175a686b7360c79322590f54c0b355ef7f170c67860e4c62",
-        "post_timing": "2ed09f7fab5be0bce2e5fb508cce49f1223414b98716b39ea1302fc2ca07d5f5",
-        "post_composition": "dd81233bab026c2b75c3584a5ecacfe62b7f0d7c546a805d133aa44e09c896fc"
+        "camera_depth": "a2de2189f2b18b9f2f1f3684794a2bd3e11a2e54f6432d5182c7ceebc49e47e2",
+        "post_timing": "1cdd6f9d36a0315c8ad298bc25fcee7608c72000fafeaae692abe62376085cc9",
+        "post_composition": "0c6c1a3ead0982fd044f6029f64bdabdb43e943aa433f42dc2c7af69431c6cfd"
       }
     },
     {
@@ -171,13 +171,13 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "632af23b2604120bf987790b2cd5db6675e4eb7841204a6037065356cfcebacc",
-        "files_sha256": "f1e9436668c87296027439904f5cceec0ccc556e197db7357f960b48e5b1e55c"
+        "record_sha256": "07549a758cf6d64eca92e2404e105d48edac38f53bf2402c1de67f95461dac4b",
+        "files_sha256": "576700bdef30cd59bb11d0aec469ab3610bfe76149123c320bb13e072ae3bd8b"
       }
     }
   ],
   "interview": {
-    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.66.0)",
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.67.0)",
     "turn_question": "rig-create/turn-question@1",
     "held": false,
     "date": null,
@@ -496,7 +496,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/camera_depth.json",
-                "sha256": "0e74f7dbbb40dcbe685a7644a61e182b7998d9854fed5607491e561638443314"
+                "sha256": "4b7a1329fcbed76db5c80ff5ff2c47ccad51ef57c3079580d2757655b62b0de4"
               },
               "picks": [
                 {
@@ -540,7 +540,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_timing.json",
-                "sha256": "4287ccb35c2e732392966b1f3b5c1159be502e22db6719d4bb01153b22fc20cb"
+                "sha256": "328d137c026733bd25e7bf638aad8a7970ba25c495a6432cc644ff9b2bce29f5"
               },
               "picks": [
                 {
@@ -584,7 +584,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "c523461167a013f15cc7ec7da20999c17fcba987d61a64a01af0c6a81c99d9df"
+                "sha256": "7f986e8a7433252aa8d7f17cfd8f44fb80bf9cf86a278dfd8a459113d76d4548"
               },
               "picks": [
                 {
@@ -701,13 +701,13 @@
         "signoff_at": "2026-11-29T16:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417",
+          "record_sha256": "9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/08ef23b8da92a53f45326a6b6221c144de9082f6a1fc097834c677ab136bf417.json",
-        "sha256": "7addd0183805054688717e79ea160873498d1f1f91284ce51b25c89f96bb6ffa"
+        "path": "evidence/structure/current-parts/9d5a162334c0be34299aede04cde908bc7607768f4557406c39f81888dcae2a5.json",
+        "sha256": "4afa39d5bdb7eb9896ad86ac5014ca33308b42c9cff3bffd91b16603f8a26e4a"
       }
     }
   },
@@ -1791,7 +1791,7 @@
       "at": "2026-11-29T16:00:15.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.66.0"
+        "@rig-c/parts": "2.67.0"
       },
       "files": [
         {
@@ -1861,7 +1861,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "f7e427882149b8775a84629674ca0ee47c1644e24640ec0ef9c3526f1be56180",
+          "sha256": "b07d9629350d6f015f7b1d0ec37485f6e7beb967f5c0f45f97500c3f6799f0c9",
           "bytes": 2192
         }
       ],
@@ -1882,7 +1882,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "f7e427882149b8775a84629674ca0ee47c1644e24640ec0ef9c3526f1be56180"
+        "sha256": "b07d9629350d6f015f7b1d0ec37485f6e7beb967f5c0f45f97500c3f6799f0c9"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -1893,7 +1893,7 @@
       "at": "2026-11-29T16:00:34.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.66.0",
+        "@rig-c/parts": "2.67.0",
         "@rig-c/core": "3.11.0"
       },
       "files": [
@@ -1929,7 +1929,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "d69ebf53fcb6ec6b348dc9982feeb8904133588a25aa69872878572e1ea14cac",
+          "sha256": "faa00e60b7f6b995199ee6ba63bf7d0efaf46ac0674057086180dfb4507d582b",
           "bytes": 8363
         },
         {
@@ -2264,7 +2264,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "3f1e9e29c18de649af1bbd0e32c0591da6032ed26e391153c2fd21ef190d99c2",
+          "sha256": "58eb6e5af2ac54b72c83650a370463404e5f4437a5be8efa328b709e140e2ef6",
           "bytes": 1424
         }
       ],
@@ -2281,7 +2281,7 @@
       ],
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "3f1e9e29c18de649af1bbd0e32c0591da6032ed26e391153c2fd21ef190d99c2"
+        "sha256": "58eb6e5af2ac54b72c83650a370463404e5f4437a5be8efa328b709e140e2ef6"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -2292,7 +2292,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "d69ebf53fcb6ec6b348dc9982feeb8904133588a25aa69872878572e1ea14cac",
+            "sha256": "faa00e60b7f6b995199ee6ba63bf7d0efaf46ac0674057086180dfb4507d582b",
             "spec": "rig-run/2",
             "argv": [
               "check",
@@ -2814,11 +2814,11 @@
         },
         {
           "path": "outputs/direction/scene.json",
-          "sha256": "5b1326b5fef80367a88d6dccba3135e194645069723d26a9d41a5155fdea09fa",
-          "bytes": 1356
+          "sha256": "420e8a6831d52b82d26be5468aaa8fb41da21f4e7ca06ec0e18992ef4b94c401",
+          "bytes": 1432
         }
       ],
-      "files_sha256": "f1e9436668c87296027439904f5cceec0ccc556e197db7357f960b48e5b1e55c",
+      "files_sha256": "576700bdef30cd59bb11d0aec469ab3610bfe76149123c320bb13e072ae3bd8b",
       "built_from": [
         {
           "path": "inputs/background.png",

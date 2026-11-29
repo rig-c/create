@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { copyFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openCandidateHost, closeCandidateHost } from '../src/candidate-host.ts';
@@ -7,9 +7,8 @@ import { sha256 } from '../src/current.ts';
 import { agentCall, pendingJobActs } from '../src/job-acts.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { tempDir } from './helpers.ts';
-import { sourceOnlyTest } from './source-only.ts';
 
-sourceOnlyTest('#1163 publishes a camera-free candidate and routes its attested comment to the ordinary writer', async () => {
+test('#1163 publishes a camera-free candidate and routes its attested comment to the ordinary writer', async () => {
   const dir = realpathSync(tempDir());
   const pkg = join(dir, 'package');
   mkdirSync(pkg);

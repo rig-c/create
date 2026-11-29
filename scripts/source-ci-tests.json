@@ -228,7 +228,7 @@
   {
     "file": "tests/candidate-publication.test.ts",
     "name": "#1163 publishes a camera-free candidate and routes its attested comment to the ordinary writer",
-    "reason": "Requires the candidate selector in the sibling Review source until Review 5.1.0 is released."
+    "reason": "Exercises the candidate selector and attested comment routing."
   },
   {
     "file": "tests/candidate-compose.test.ts",
@@ -238,7 +238,7 @@
   {
     "file": "tests/candidate-compose.test.ts",
     "name": "#1171 candidate unkeyed Parts compose seals the private scene and publishes a null scene report",
-    "reason": "Publishes real Parts output using the candidate selector in the sibling Review source."
+    "reason": "Publishes real Parts output using the Review candidate selector."
   },
   {
     "file": "tests/candidate-next.test.ts",
@@ -248,7 +248,7 @@
   {
     "file": "tests/candidate-next.test.ts",
     "name": "#1171 candidate next prints the finalized comment command with both IDs",
-    "reason": "Reads an attested candidate comment from the live sibling Review source."
+    "reason": "Reads an attested candidate comment from the live Review host."
   },
   {
     "file": "tests/candidate-retirement.test.ts",

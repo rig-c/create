@@ -70,9 +70,69 @@ function runCli(repo: Repo, ...args: string[]): void {
     .toEqual({ cmd: args.slice(0, 2).join(' '), code: 0, stderr: '' });
 }
 
+function currentProcessEnv(): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+function wrapSpawnWithProcessEnv<F extends (...args: never[]) => unknown>(original: F, target: object): F {
+  const invoke = original as unknown as (...args: unknown[]) => unknown;
+  return ((first: unknown, second?: unknown) => {
+    if (Array.isArray(first)) {
+      const opts = (second && typeof second === 'object' ? second : {}) as Record<string, unknown>;
+      return invoke.call(target, first, opts.env !== undefined ? opts : { ...opts, env: currentProcessEnv() });
+    }
+    if (first && typeof first === 'object') {
+      const opts = first as Record<string, unknown>;
+      return invoke.call(target, opts.env !== undefined ? opts : { ...opts, env: currentProcessEnv() });
+    }
+    return invoke.call(target, first, second);
+  }) as unknown as F;
+}
+
+async function withProcessEnv<T>(isolated: Record<string, string>, fn: () => T | Promise<T>): Promise<T> {
+  const previous = new Map<string, string>();
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) previous.set(key, value);
+  }
+  const origSpawnSync = Bun.spawnSync;
+  const origSpawn = Bun.spawn;
+  for (const key of Object.keys(process.env)) {
+    if (!Object.hasOwn(isolated, key)) delete process.env[key];
+  }
+  for (const [key, value] of Object.entries(isolated)) {
+    process.env[key] = value;
+  }
+  // Bun.spawn/spawnSync inherit the startup C environ when options.env is omitted, ignoring JS process.env edits.
+  Bun.spawnSync = wrapSpawnWithProcessEnv(origSpawnSync, Bun);
+  Bun.spawn = wrapSpawnWithProcessEnv(origSpawn, Bun);
+  try {
+    return await fn();
+  } finally {
+    Bun.spawnSync = origSpawnSync;
+    Bun.spawn = origSpawn;
+    for (const key of Object.keys(process.env)) {
+      if (!previous.has(key)) delete process.env[key];
+    }
+    for (const [key, value] of previous) {
+      process.env[key] = value;
+    }
+  }
+}
+
 test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is accounted for and every shared-file writer ends with a clean tree', async () => {
+  const callerEnv = { ...process.env };
   const scratchHome = tempDir('rig-create-census-home-');
-  const env = { ...gitEnv(), HOME: scratchHome, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+  const env = {
+    ...gitEnv(),
+    HOME: scratchHome,
+    XDG_CONFIG_HOME: join(scratchHome, '.config'),
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  };
 
   // Non-project-record or read-only commands in COMMANDS / JOB_SUBCOMMANDS:
   // - Read-only inspectors: intake, interview, next, history, handoff, job acts
@@ -475,14 +535,15 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     },
     value: { comments: [{ text: 'Check loop transition.' }] },
   });
-  await exercise('comment', fullCurRepo, () => {
+  await exercise('comment', fullCurRepo, () => withProcessEnv(fullCurRepo.env, () => {
     commentCommand(['--from-review', 'act-comment-1', fullCurDir], ++clockTick, {
       fetch: () => ({ bytes: commentActBytes }),
     });
+    expect(git(fullCurRepo, 'log', '-1', '--format=%an <%ae>').trim()).toBe(`${FALLBACK_IDENTITY.name} <${FALLBACK_IDENTITY.email}>`);
     writeFileSync(join(fullCurDir, modelPath), `${readFileSync(join(fullCurDir, modelPath), 'utf8').trimEnd()}\n\n`);
     const afterSha = sha256(readFileSync(join(fullCurDir, modelPath)));
     expect(main(['comment', '--close', '0', fullCurDir, '--act-sha256', jobHash(commentActBytes), '--after', `${modelPath}=${afterSha}`, '--reason', 'Addressed', '--by', 'agent'], ++clockTick)).toBe(0);
-  })();
+  }))();
 
   // 4. collection-binding
   const colRoot = join(tempDir(), 'census-col');
@@ -597,19 +658,19 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   mkdirSync(join(jobOpenDir, 'scratch'), { recursive: true });
   writeFileSync(join(jobOpenDir, 'scratch/w.txt'), 'Withdraw comment.\n');
   const hostW = bindMockJob('census-w', 'act-cw');
-  await exercise('job withdraw-act', jobOpenRepo, async () => {
+  await exercise('job withdraw-act', jobOpenRepo, () => withProcessEnv(jobOpenRepo.env, async () => {
     await withdrawCreateJobAct(jobOpenDir, 'act-cw', {
       '--by': 'owner',
       '--owner-chat': join(jobOpenDir, 'scratch/w.txt'),
       '--said-at': new Date(TEST_NOW).toISOString(),
       '--relayed-by': 'agent',
     }, ++clockTick, hostW);
-  })();
+  }))();
 
   const hostC = bindMockJob('census-c', 'act-cc');
-  await exercise('job close', jobOpenRepo, async () => {
+  await exercise('job close', jobOpenRepo, () => withProcessEnv(jobOpenRepo.env, async () => {
     await closeCreateJob(jobOpenDir, hostC, false, { '--discard-acts': 'Superseded', '--by': 'agent' }, ++clockTick);
-  })();
+  }))();
 
   // Every single shared-file writer in the CLI command table was exercised and verified clean!
   expect([...exercisedSharedWriters].sort()).toEqual([...SHARED_WRITER_COMMANDS].sort());
@@ -620,4 +681,5 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries) expect(entry.subject).not.toContain('update project.json');
   }
+  expect({ ...process.env }).toEqual(callerEnv);
 }, 120_000);

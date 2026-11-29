@@ -72,12 +72,12 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222",
+        "record_sha256": "4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1",
         "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222.json",
-        "sha256": "ca209f707fadc715bc1d55ed80ffa84fb3e0c9b8db683d82b18ff545747b539c"
+        "path": "evidence/structure/current-parts/4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1.json",
+        "sha256": "3af02dc1c5656cc95127808793933ce9202834b76f6dcc79293feeda6f66e2de"
       }
     },
     {
@@ -111,13 +111,13 @@
         "signoff_at": "2026-11-28T00:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222",
+          "record_sha256": "4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222.json",
-        "sha256": "ca209f707fadc715bc1d55ed80ffa84fb3e0c9b8db683d82b18ff545747b539c"
+        "path": "evidence/structure/current-parts/4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1.json",
+        "sha256": "3af02dc1c5656cc95127808793933ce9202834b76f6dcc79293feeda6f66e2de"
       }
     },
     {
@@ -131,7 +131,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "7a6d4254a172037173b5890ab2c212263941e4db6a2492a12a139e3003d8ec21",
+        "record_sha256": "ca92e3c39356f141b397d88fdaa74bf9969a43707d6a49797a60d842c2bb06eb",
         "files_sha256": "58cf4dc9dcbe9126788c8ee4c588ba3927d4f2cc9984647032a701ce5c5fcde9"
       }
     },
@@ -155,9 +155,9 @@
         "composition": "2aba08e8fa969a570df96499b4cc36125113325c28b766363fa2609e61d8d55e"
       },
       "answer_hashes": {
-        "camera_depth": "20a97bc38653eef1e8a0714b3945a0b442ff47f12ed12f80b03203373cb92582",
-        "post_timing": "afd723663f6530931fb73892c9771e66928ccf44be0a9fb8b8e2e55fb020a1e3",
-        "post_composition": "4e75624e1295bae329fcc8b65d59e2cef753f7d2271cdb5fec89fa9ef2305bda"
+        "camera_depth": "33ed8b8d2ba1a6932dbf9abfde84b72f20bdbbd930bda3b4fba8c72e3e855524",
+        "post_timing": "aba935ee501fe96e0e93f8287280c4e76d98660ce1163eed416afad4bd0d394d",
+        "post_composition": "5854f006d73b8ae2bfbfa2149f2c9ccc3da507010a7e32d9d13ba27fdb27266e"
       }
     },
     {
@@ -177,7 +177,7 @@
     }
   ],
   "interview": {
-    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.63.1)",
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.64.0)",
     "turn_question": "rig-create/turn-question@1",
     "held": false,
     "date": null,
@@ -496,7 +496,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/camera_depth.json",
-                "sha256": "e904e4c2845d3c96fde61d2ed44578d606c267ef281e61ae0676e17ff79e3754"
+                "sha256": "8c4cb017acd836d3621051b532ec3c55913981da3db2491ce1b0a7cd9c525352"
               },
               "picks": [
                 {
@@ -540,7 +540,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_timing.json",
-                "sha256": "85f496de6a97f0e50940c0952b10d83792c6d542e78582a29ea288a2b8112014"
+                "sha256": "61a1922301615906b35e26ae347735f78b97297380f91074fcdaef250018c1be"
               },
               "picks": [
                 {
@@ -584,7 +584,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "6362ed25d6171fedd20c99eb9579b395c34919a4edcd87ae6ae47abf16e57f29"
+                "sha256": "81fcc71366da15b1a79f137e88c26ff3d24b2a1e5a288be01118454ddb97a0bc"
               },
               "picks": [
                 {
@@ -701,13 +701,13 @@
         "signoff_at": "2026-11-28T00:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222",
+          "record_sha256": "4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/905ae7cfee00e5c4d6fb07daa73264024618fd2190d5e04e6aa65c627b827222.json",
-        "sha256": "ca209f707fadc715bc1d55ed80ffa84fb3e0c9b8db683d82b18ff545747b539c"
+        "path": "evidence/structure/current-parts/4e31ed60baa9430b796fedbf11ecc6f40087c644e848a768fff1f140c31738f1.json",
+        "sha256": "3af02dc1c5656cc95127808793933ce9202834b76f6dcc79293feeda6f66e2de"
       }
     }
   },
@@ -1791,7 +1791,7 @@
       "at": "2026-11-28T00:00:15.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.63.1"
+        "@rig-c/parts": "2.64.0"
       },
       "files": [
         {
@@ -1861,7 +1861,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "ff045d69a3706ffb2db1a1988c1becb4a00aa0f8f5c32262e0fed5822a27337e",
+          "sha256": "bfd1c88b9dc82a2bff309e72e67999bc077109b002d5019203283eb6dbe9c383",
           "bytes": 2192
         }
       ],
@@ -1882,7 +1882,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "ff045d69a3706ffb2db1a1988c1becb4a00aa0f8f5c32262e0fed5822a27337e"
+        "sha256": "bfd1c88b9dc82a2bff309e72e67999bc077109b002d5019203283eb6dbe9c383"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -1893,7 +1893,7 @@
       "at": "2026-11-28T00:00:34.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.63.1",
+        "@rig-c/parts": "2.64.0",
         "@rig-c/core": "3.11.0"
       },
       "files": [
@@ -1929,7 +1929,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "8c308c184ac1b6400d32e17c291b5329937d11b958d9556100866f8f0d7b8e99",
+          "sha256": "59e8380864189104867ed4b5d9295ae50dcbe295ef8751adce914f5f6f56f89b",
           "bytes": 8363
         },
         {
@@ -2264,7 +2264,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "a44398a958e7af22847245cb3c0238ab0451ea813436b1d283f8cc5e9abc652d",
+          "sha256": "edeb7648673af796f2588adaf6c9d29db8cf9d97b6531f84eb3089eeaab77b8a",
           "bytes": 1424
         }
       ],
@@ -2277,7 +2277,7 @@
       ],
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "a44398a958e7af22847245cb3c0238ab0451ea813436b1d283f8cc5e9abc652d"
+        "sha256": "edeb7648673af796f2588adaf6c9d29db8cf9d97b6531f84eb3089eeaab77b8a"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -2288,7 +2288,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "8c308c184ac1b6400d32e17c291b5329937d11b958d9556100866f8f0d7b8e99",
+            "sha256": "59e8380864189104867ed4b5d9295ae50dcbe295ef8751adce914f5f6f56f89b",
             "spec": "rig-run/2",
             "argv": [
               "check",

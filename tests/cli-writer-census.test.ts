@@ -140,6 +140,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   //   checkpoint-table, structure-snapshot, scene, split-captions, collection, job reconcile
   // - Initializers tested explicitly for clean initial commit: init
   const NON_SHARED_MUTATION_COMMANDS = new Set([
+    'candidate',
     'intake',
     'interview',
     'next',

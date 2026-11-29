@@ -550,9 +550,20 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   const { fixture: materialize } = await import('./fixtures.ts');
   const env = gitEnv();
 
+  const { repinNumberedCopy } = await import('../scripts/check-example-numbered.ts');
+  const copyForCreatePinCheck = (source: string): string => {
+    const copy = tempDir();
+    roots.push(copy);
+    cpSync(source, copy, { recursive: true });
+    const manifest = join(copy, 'package.json');
+    const frozenManifest = readFileSync(manifest);
+    repinNumberedCopy(copy);
+    writeFileSync(manifest, frozenManifest);
+    return copy;
+  };
   const repo = join(import.meta.dir, '..');
-  const chainDir = join(repo, 'templates/example-chain');
-  const remeshDir = join(repo, 'templates/example-remesh');
+  const chainDir = copyForCreatePinCheck(join(repo, 'templates/example-chain'));
+  const remeshDir = copyForCreatePinCheck(join(repo, 'templates/example-remesh'));
   const currentTemplateDir = join(repo, 'templates/example-current');
   const numberedFrozenPkg = JSON.parse(readFileSync(join(repo, 'templates/example-numbered/package.json'), 'utf8')) as {
     dependencies: Record<string, string>;

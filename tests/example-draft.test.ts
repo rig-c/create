@@ -7,6 +7,7 @@ import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH, exampleTime, retimeExample }
 import { EXAMPLE_DRAFT, exampleDraftFiles } from './draft-fixture.ts';
 import { fixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
 import { checkProject } from './clock.ts';
 
@@ -299,6 +300,6 @@ test('one byte changed in any bound draft file is refused by code and path', () 
 
 test('the fixture declares synthetic pixels, approvals and verification commands', () => {
   const text = readFileSync(join(import.meta.dir, '../templates/example-draft/README.md'), 'utf8');
-  for (const phrase of ['Every pixel is generated', 'fixture sign-offs', '@rig-c/parts` 2.63.1',
+  for (const phrase of ['Every pixel is generated', 'fixture sign-offs', `@rig-c/parts\` ${PINNED_PACKAGES['@rig-c/parts']}`,
     'check-example-numbered.ts', 'generate-example-draft.ts', 'empty track set fails rigc']) expect(text).toContain(phrase);
 });

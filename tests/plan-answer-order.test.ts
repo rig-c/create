@@ -305,7 +305,10 @@ test('#561 after an owner amendment next replaces a completed step with its full
   const captions = JSON.parse(readFileSync(join(root, 'evidence/captions.json'), 'utf8')) as JsonObject;
   expect(createHash('sha256').update(readFileSync(file(root))).digest('hex')).toBe(obj(obj(captions.inputs).project).sha256 as string);
   testClock.set(TEST_NOW);
-  expect(checkProject(root)).toMatchObject({ refusals: [], warnings: [] });
+  expect(checkProject(root)).toMatchObject({
+    refusals: [],
+    warnings: [expect.objectContaining({ code: 'QUESTION_SET_STALE', path: 'interview.question_set' })],
+  });
   const done = step(project, id);
   expect(done.status).toBe('done');
   const words = join(root, 'owner-direction.txt');
@@ -362,7 +365,10 @@ test('#561 after an owner amendment next replaces a completed step with its full
   const expected: JsonObject = { ...reset, checkpoint: null, drafted_at: testClock.iso() };
   delete expected.status_history;
   expect(fresh).toEqual(expected);
-  expect(checkProject(root)).toMatchObject({ refusals: [], warnings: [] });
+  expect(checkProject(root)).toMatchObject({
+    refusals: [],
+    warnings: [expect.objectContaining({ code: 'QUESTION_SET_STALE', path: 'interview.question_set' })],
+  });
   await assertSignoffAsk({ root, env, run, stage });
 }, 30_000);
 

@@ -1,3 +1,4 @@
+import { retireSupersededCandidates } from './candidate-command.ts';
 import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
 import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { overrideFindings } from './overrides.ts';
@@ -136,6 +137,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
   } else if (opts.positional.length > 2 || !opts.one['--file']) usage('question and --file required');
   const dir = resolve(opts.positional[opts.adopt ? 0 : 1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
+  let changedPostSet = false;
   try {
     const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
     const persist = (output: string, subject: string, assets: readonly string[] = [], revalidate?: () => void): string => {
@@ -196,7 +198,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
       ...eligibleBoundPaths([binding.path]),
       ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]),
     ];
-    return persist(JSON.stringify(binding), toolSubject('interview-options', `${item.id} (${String(set.id)})`), assets, () => {
+    const output = persist(JSON.stringify(binding), toolSubject('interview-options', `${item.id} (${String(set.id)})`), assets, () => {
       optionFile(dir, binding);
       validateCameraOptions(dir, set);
       for (const entry of contextStructure) {
@@ -205,7 +207,12 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
         if (actual !== entry.sha256) throw new ChoiceError('INTERVIEW_OPTIONS_STALE', `${entry.path}: context file changed or escaped; redraft against current retained context`);
       }
     });
-  } finally { release(); }
+    changedPostSet = item.kind === 'post';
+    return output;
+  } finally {
+    release();
+    if (changedPostSet) retireSupersededCandidates(dir, now);
+  }
 }); }
 
 interface AnswerDraft {
@@ -344,6 +351,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
   const chat = readOwnerChat(opts.one, opts.one['--by'], now, 'project.json.interview');
   const dir = resolve(opts.positional[1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
+  let answeredPostSet = false;
   try {
     const {file,project} = readProject(dir);
     const original = readFileSync(file);
@@ -369,8 +377,12 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
       : `${String(pick.ask)}:${String(pick.option_id)}`);
     const answerSubject = toolListSubject('interview-answer', `${draft.item.id} = `, pickTokens, chat ? ' (relayed)' : '');
     commitToolWrite(dir, 'interview-answer', ['project.json', ...draft.assets], original, answerSubject);
+    answeredPostSet = draft.item.kind === 'post';
     return JSON.stringify(draft.answer);
-  } finally { release(); }
+  } finally {
+    release();
+    if (answeredPostSet) retireSupersededCandidates(dir, now);
+  }
 }); }
 
 /** Asks a waypoint's step-plan value covers, filtered as ask coverage filters them. */

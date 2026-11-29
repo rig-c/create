@@ -12,6 +12,7 @@ import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
 import { derivedReceiptExtraBindings } from './plate-receipt.ts';
+import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import { refuse } from './refusal.ts';
 import { PLAN_STEPS, STEP_PLAN_SCHEMA } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -468,14 +469,21 @@ function readProjectDirtyPaths(dir: string, paths: readonly string[], indexOnly:
   }
 }
 
-export function assertCleanProjectStep(dir: string, paths: readonly string[], indexOnly = false): void {
+export function assertCleanProjectStep(
+  dir: string,
+  paths: readonly string[],
+  indexOnly = false,
+  caller?: 'packages upgrade',
+): void {
   const dirty = readProjectDirtyPaths(dir, paths, indexOnly);
   if (!dirty.length) return;
   const baseline = new Set<string>(BASELINE_PATHS);
   const remedy = dirty.every(path => baseline.has(path))
-    ? `review and preserve the existing changes with rig-create history baseline ${quote(dir)} --by <operator>`
-    : 'review and commit or set aside the existing changes';
-  refuse('PROJECT_COMMIT_DIRTY', `${dirty.map(quote).join(', ')}: ${indexOnly ? 'the index' : 'the index or work tree'} has pending changes; ${remedy} before retrying`);
+    ? caller === 'packages upgrade'
+      ? `review and preserve the existing changes with npx -y ${CREATE_PACKAGE}@${runningCreateVersion()} history baseline ${quote(dir)} --by <operator>, then rerun packages upgrade`
+      : `review and preserve the existing changes with rig-create history baseline ${quote(dir)} --by <operator> before retrying`
+    : 'review and commit or set aside the existing changes before retrying';
+  refuse('PROJECT_COMMIT_DIRTY', `${dirty.map(quote).join(', ')}: ${indexOnly ? 'the index' : 'the index or work tree'} has pending changes; ${remedy}`);
 }
 
 const NO_PROJECT_GIT = 'rig-create: WARN PROJECT_NOT_IN_GIT: project.json: the project and its collection have no Git work tree; saved the files without a commit';

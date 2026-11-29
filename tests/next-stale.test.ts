@@ -5,6 +5,7 @@ import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles, type CurrentKind } from '../src/current.ts';
+import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
 import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
@@ -98,6 +99,20 @@ function replaceRig(dir: string, run: string, rebuild: JsonObject): void {
 
 const next = (dir: string) => nextProject(dir, testClock.now());
 
+function motionReplayCommand(dir: string): string {
+  const outputs = join(realpathSync(dir), 'outputs');
+  const stage = `${outputs}/motion.next`;
+  return `(cd -P ${outputs} && test "$PWD" = ${outputs} && mkdir -- motion.next) && `
+    + `(cd -P ${stage} && test "$PWD" = ${stage} && rigc render --candidate ../rig/check/build --animation 'idle'\\''s take' '--out=.') && `
+    + `rig-create record motion ${dir} --from outputs/motion.next`;
+}
+
+function directionWriters(dir: string, scene: string): string {
+  return `Run rig-create scene write ${dir} --compose-scene ${scene}, then rig-create direction write ${dir} --file '<intent.json>'. `
+    + 'Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh outputs/direction.next. '
+    + `After rebuilding, run rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json.`;
+}
+
 test('next offers the stale cascade after parts is replaced, while check still warns and the stage stays accepted', () => {
   const dir = staleFixture();
   const report = checkProject(dir, undefined, { now: testClock.now(), readOnly: true });
@@ -112,16 +127,55 @@ test('next offers the stale cascade after parts is replaced, while check still w
   expect(rig?.act).toContain('Have the operator incorporate the current parts into the assembly inputs');
   expect(rig?.act).toContain('rig-parts build ');
   expect(rig?.act).toContain(`After rebuilding, run rig-create record rig ${dir} --from outputs/rig.next --config ${CONFIG}`);
-  expect(motion?.command).toBeNull();
-  expect(motion?.act).toContain("rigc render --candidate ../rig/check/build --animation 'idle'\\''s take' '--out=.'");
-  expect(motion?.act).toContain('After rebuilding, use rig-create record motion when the installed version provides it.');
+  expect(motion).toEqual({
+    role: 'producer', field: 'current.motion', awaits: 'current.motion', command: motionReplayCommand(dir),
+    act: 'current.motion: stale, upstream rig is stale. Use the current upstream inputs. Rebuild in outputs/motion.next, then record the green output.',
+  });
   expect(direction?.command).toBeNull();
-  expect(direction?.act).toContain('obtain the compose arguments from the operator');
-  expect(direction?.act).toContain('After rebuilding, use rig-create record direction when the installed version provides it.');
+  const directionSteps = 'Record the current rig and motion first. Resolve characters[0].build relative to the Parts scene referenced by specs/direction/scene.json. '
+    + 'Restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in that character build folder (for example, derived/compose-character). '
+    + directionWriters(dir, "'<Parts scene file>'");
+  expect(direction?.act).toEndWith(directionSteps);
   const human = nextCommand([dir], testClock.now());
   expect(human.exit).toBe(0);
-  expect(human.stdout).toContain('rig-create record motion when the installed version provides it');
-  expect(human.stdout).toContain('rig-create record direction when the installed version provides it');
+  expect(human.stdout).toContain(motionReplayCommand(dir));
+  expect(human.stdout).toContain(directionSteps);
+  expect(human.stdout).not.toContain('when the installed version provides it');
+});
+
+test.each([
+  ['derived/compose-input', 'Restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in derived/compose-input (characters[0].build in specs/custom/shot.json).'],
+  ['outputs/rig', 'Use outputs/rig directly if it already supplies the Parts compose layout (characters[0].build in specs/custom/shot.json). Otherwise restage rig/rig.json, rig/motion.json, check/check.json and rig/images from the current rig, along with the current Parts inputs (including parts.json) in a separate in-project build folder and update characters[0].build relative to the Parts scene.'],
+] as const)('stale direction follows the Parts scene character build at %s', (build, restage) => {
+  const dir = staleFixture();
+  const scene = 'specs/custom/shot.json';
+  put(dir, scene, { spec: 'spine-parts-scene/1', characters: [{ id: 'actor', build: `../../${build}` }] });
+  put(dir, CURRENT_SCENE_PATH, { schema: CURRENT_SCENE_SPEC, compose: binding(dir, scene) });
+
+  const report = next(dir);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+  const move = report.moves.find(move => move.field === 'current.direction');
+  expect(move).toMatchObject({ role: 'agent', awaits: 'current.direction', command: null });
+  expect(move?.act).toEndWith(`Record the current rig and motion first. ${restage} ${directionWriters(dir, scene)}`);
+  expect(move?.act).not.toContain('derived/compose-character');
+});
+
+test('stale motion with an unsafe output argument gives a manual recording move', () => {
+  const dir = staleFixture();
+  put(dir, MOTION_RUN, { ...readObject(dir, MOTION_RUN), argv: [...RENDER_ARGS.slice(0, -1), '--out=../motion'] });
+  const project = readProject(dir);
+  (project.current as JsonObject).motion = currentNode(dir, 'motion', MOTION_RUN, FRAMES, [MODEL]);
+  put(dir, 'project.json', project);
+
+  const move = next(dir).moves.find(move => move.field === 'current.motion');
+  expect(move).toEqual({
+    role: 'agent', field: 'current.motion', awaits: 'current.motion', command: null,
+    act: 'current.motion: stale, upstream rig is stale. '
+      + `Rebuild arguments need operator review (${MOTION_RUN} has no single effective --out . for safe staged replay). `
+      + 'Obtain the render arguments from the operator and render into a fresh outputs/motion.next. '
+      + `After rebuilding, run rig-create record motion ${dir} --from outputs/motion.next.`,
+  });
 });
 
 test('parts appears first when its config changes, with operator work for the legacy assemble receipt', () => {
@@ -398,7 +452,7 @@ test('stale rig leads with rebuilds while independent post step statuses stay ru
   const stale = next(dir);
   expect(stale).toMatchObject({ effective_stage: 'post', refusals: [] });
   expect(stale.moves.slice(0, 3).map(({ field, awaits, command }) => ({ field, awaits, command })))
-    .toEqual(rebuildTargets.map(field => ({ field, awaits: field, command: null })));
+    .toEqual(rebuildTargets.map(field => ({ field, awaits: field, command: field === 'current.motion' ? motionReplayCommand(dir) : null })));
   expect(stale.moves.slice(3)).toEqual(plan);
   expect(stale.awaits).toEqual([...rebuildTargets, ...plan.map(move => move.awaits)]);
 });

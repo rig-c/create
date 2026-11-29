@@ -5,10 +5,12 @@ import partsPackage from '@rig-c/parts/package.json';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
-import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, type CurrentKind } from './current.ts';
+import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
+import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 type ShellWord = (value: string) => string;
@@ -168,6 +170,38 @@ function replayRuns(dir: string, kind: CurrentKind, node: JsonObject, stage: str
   return { runs, missing };
 }
 
+function currentComposeCharacter(dir: string): { scene: string; build: string } | undefined {
+  try {
+    const authored = directionJson(sceneBytes(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED'), CURRENT_SCENE_PATH);
+    if (authored.schema !== CURRENT_SCENE_SPEC || !sceneBinding(authored.compose)) return;
+    const scene = String(authored.compose.path);
+    const source = directionJson(sceneBytes(dir, scene, 'SCENE_FILE_CHANGED'), scene);
+    const [character] = asArray(source.characters);
+    if (source.spec !== 'spine-parts-scene/1' || !isObject(character) || typeof character.build !== 'string'
+      || !character.build.trim() || posix.isAbsolute(character.build) || /[\\:]/.test(character.build)) return;
+    const build = posix.join(posix.dirname(scene), character.build).replace(/\/$/, '');
+    if (build && build !== '.' && build !== '..' && !build.startsWith('../')) return { scene, build };
+  } catch { /* The operator can resolve the build from the Parts scene before rebinding it. */ }
+}
+
+function directionRebuildSteps(dir: string, target: string, quote: ShellWord): string {
+  const character = currentComposeCharacter(dir);
+  const restage = `rig/rig.json, rig/motion.json, ${COMPOSE_CHECK_PATH} and rig/images from the current rig, along with the current Parts inputs (including parts.json)`;
+  const rig = outputRoot('rig');
+  const steps = ['Record the current rig and motion first.'];
+  if (!character) {
+    steps.push(`Resolve characters[0].build relative to the Parts scene referenced by ${CURRENT_SCENE_PATH}. Restage ${restage} in that character build folder (for example, derived/compose-character).`);
+  } else {
+    const binding = `(characters[0].build in ${quote(character.scene)})`;
+    steps.push(character.build === rig
+      ? `Use ${rig} directly if it already supplies the Parts compose layout ${binding}. Otherwise restage ${restage} in a separate in-project build folder and update characters[0].build relative to the Parts scene.`
+      : `Restage ${restage} in ${quote(character.build)} ${binding}.`);
+  }
+  steps.push(`Run rig-create scene write ${quote(dir)} --compose-scene ${quote(character?.scene ?? '<Parts scene file>')}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
+  steps.push(`Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target}.`);
+  return steps.join(' ');
+}
+
 function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[]): NextMove {
   const field = finding.path;
   const why = finding.message.replace(`; rebuild it upstream-first and record it with rig-create record ${kind}`, '');
@@ -182,7 +216,9 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   const { runs, missing } = replayRuns(dir, kind, node, stage, quote, warnings);
   const canBindWriterConfig = kind === 'parts' || kind === 'rig';
   const config = canBindWriterConfig ? recordConfig(dir, kind, node) : undefined;
-  const record = `rig-create record ${kind} ${quote(dir)} --from ${target}${config === undefined ? '' : ` --config ${quote(config)}`}`;
+  const source = kind === 'direction' ? ` --direction ${CURRENT_DIRECTION_PATH}`
+    : config === undefined ? '' : ` --config ${quote(config)}`;
+  const record = `rig-create record ${kind} ${quote(dir)} --from ${target}${source}`;
   const producer = runs.map(run => run.step).join(' && ');
   const staged = `${inDirectory(dirname(stage), `mkdir -- ${quote(basename(stage))}`, quote)} && ${producer}`;
   const hasBuild = kind === 'rig' && runs.some(run => run.command === 'build');
@@ -190,7 +226,7 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   // `rig-parts build` assembles from source. It cannot replay a direct dependency on the once-recorded Parts tree.
   const needsParts = hasBuild && asArray(node.built_from).some(input => isObject(input) && typeof input.path === 'string'
     && (input.path === outputRoot('parts') || input.path.startsWith(`${outputRoot('parts')}/`)));
-  if (complete && !needsParts && missing.length === 0 && config !== undefined) {
+  if (complete && !needsParts && missing.length === 0 && (!canBindWriterConfig || config !== undefined)) {
     return { role: 'producer', field, awaits: field, command: `${staged} && ${record}`,
       act: `${why}. Use the current upstream inputs. Rebuild in ${target}, then record the green output.` };
   }
@@ -200,14 +236,12 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   if (needsParts) tasks.push('The recorded rig-parts build assembles from source. Have the operator incorporate the current parts into the assembly inputs or supply a rig build that reads those parts before recording.');
   if (kind === 'parts') tasks.push(`Obtain the assemble and parts-check arguments from the operator and prepare green output in a fresh ${target}.`);
   else if (kind === 'rig' && !hasBuild) tasks.push(`Obtain the missing rig build arguments from the operator and build the rig into a fresh ${target} before running any recorded check or render.`);
-  else if (kind === 'direction') tasks.push(`Update the scene binding with rig-create scene write, then obtain the compose arguments from the operator and compose into a fresh ${target}.`);
+  else if (kind === 'direction') tasks.push(directionRebuildSteps(dir, target, quote));
   else if (!complete) tasks.push(`Obtain the render arguments from the operator and render into a fresh ${target}.`);
   if (producer) tasks.push(`Recorded producer ${runs.length === 1 ? 'step' : 'steps'}: ${complete ? staged : producer}.`);
-  if (canBindWriterConfig) {
-    tasks.push(config === undefined
-      ? `After rebuilding, run ${record} with --config set to the exact producer config supplied by the operator.`
-      : `After rebuilding, run ${record}.`);
-  } else tasks.push(`After rebuilding, use rig-create record ${kind} when the installed version provides it. Retain the rebuilt output in ${target} until then.`);
+  tasks.push(canBindWriterConfig && config === undefined
+    ? `After rebuilding, run ${record} with --config set to the exact producer config supplied by the operator.`
+    : `After rebuilding, run ${record}.`);
   return { role: complete && !needsParts && missing.length === 0 ? 'producer' : 'agent', field, awaits: field, command: null, act: tasks.join(' ') };
 }
 

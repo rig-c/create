@@ -30,7 +30,9 @@ publisher for the convenience alias `rig-create`.
    every command's exit and first error. Required PR checks and the cross-family
    review in `AGENTS.md` must pass at the candidate head before release.
    Any full-suite census run ahead of the release PR runs with the version
-   already bumped in `package.json`. Running Create's version feeds checks such
+   already bumped in `package.json`, through `bun scripts/ci-suite.ts` or
+   `bun test --timeout 30000` (the suite's own timeout; bare `bun test` times
+   out on the longest cases). Running Create's version feeds checks such
    as `CREATE_PIN_MISMATCH`, so a census at the old version cannot see what the
    bump changes: the 2.0.0 candidate went red on 49 tests that a census at
    1.27.0 passed.
@@ -173,10 +175,14 @@ becomes the latest `check` on the head.
 
 ## Tag publication
 
-After the approved candidate lands, the owner verifies its exact main commit,
-version and checks, then pushes the matching strict `vX.Y.Z` tag on that commit.
-Creating the tag and GitHub release with reviewed notes remains an explicit
-owner action, not a side effect of package scripts.
+On HQ's "LGTM #NNN at <full head>", the tower merges the release PR by hand
+with `--match-head-commit` at that head. It then verifies the exact main
+commit, the version and green main checks, and pushes the annotated strict
+`vX.Y.Z` tag on that commit. It watches `release.yml`, confirms the published
+package from a fresh directory, and creates the GitHub release with the
+reviewed notes. None of this is a side effect of package scripts. Publishing
+credentials and npm trusted publishing stay with the owner. On a red release
+step, stop, do not touch the tag, and report.
 
 ### When the tag may go ahead of the main run
 

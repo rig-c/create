@@ -737,7 +737,7 @@ match the composition. A bound `camera_scene` must carry the same fields.
 When `repeats.idle` is present, Parts checks the camera track end through
 `SCENE_REPEAT_DURATION` and `SCENE_CAMERA_TRACK`.
 
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.66.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.67.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 

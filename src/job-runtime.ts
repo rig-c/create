@@ -14,6 +14,9 @@ import { replacedRootRefusal } from './job-host-state.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
 import type { JsonObject } from './templates.ts';
 
+const ATTACH_REASONS = new Set(['missing', 'closed', 'incarnation-missing', 'replaced', 'read', 'probe', 'stopped', 'race']);
+const ATTACH_PHASES = new Set(['input', 'state', 'record', 'probe', 'adoption', 'acceptance']);
+
 /** Preserve this known producer refusal without printing an uncontrolled producer message. */
 export function publicationFailure(error: unknown, root: string): Refusal | undefined {
   if (error instanceof Refusal) return error;
@@ -21,6 +24,23 @@ export function publicationFailure(error: unknown, root: string): Refusal | unde
     try { replacedRootRefusal(root); } catch (failure) { return failure as Refusal; }
   }
   return undefined;
+}
+
+/** Map Review's candidate attach refusal under job acts without printing its raw message. */
+export function candidateAttachFailure(error: unknown, root: string): Refusal | undefined {
+  if (error instanceof Refusal) return error;
+  if (typeof error !== 'object' || error === null || (error as { code?: unknown }).code !== 'JOB_HOST_ATTACH_REFUSED') {
+    return undefined;
+  }
+  const { reason, phase } = error as { reason?: unknown; phase?: unknown };
+  const detail = typeof reason === 'string' && ATTACH_REASONS.has(reason)
+    && typeof phase === 'string' && ATTACH_PHASES.has(phase)
+    ? ` (reason=${reason}, phase=${phase})`
+    : '';
+  return new Refusal(
+    'JOB_HOST_ATTACH_REFUSED',
+    `scratch/candidates: candidate host attach refused${detail}; restore the private candidate binding, or run rig-create candidate close ${shellWord(root)} --question <id> or reopen the candidate with rig-create candidate open`,
+  );
 }
 
 async function run(): Promise<void> {
@@ -79,7 +99,7 @@ async function run(): Promise<void> {
         const candidates = hasCandidateStorage
           ? await listCandidateActs(realpathSync(root), JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject,
             candidateWait).catch(error => {
-            if (candidateWait || !readWriterBinding(root)) throw error;
+            if (candidateWait || !readWriterBinding(root)) throw candidateAttachFailure(error, root) ?? error;
             console.error('WARN JOB_ACTS_READ_REFUSED: scratch/candidates: restore the candidate job before reading its comments');
             return undefined;
           }) : undefined;

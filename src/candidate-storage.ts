@@ -29,29 +29,44 @@ export function candidateStorage(root: string): string {
   return path;
 }
 
-export function candidateStorageBytes(path: string): number {
+export function candidateStorageBytes(path: string, entries?: Map<string, number>): number {
   const stat = lstatSync(path);
   const bytes = stat.blocks * 512;
   if (stat.isFile()) return bytes;
   if (!stat.isDirectory()) refuse('JOB_PRIVATE_STORAGE_INVALID', 'scratch/candidates: restore a tree of regular files and directories');
-  return readdirSync(path).reduce((total, name) => total + candidateStorageBytes(join(path, name)), bytes);
+  return readdirSync(path).reduce((total, name) => {
+    const allocated = candidateStorageBytes(join(path, name));
+    entries?.set(name, allocated);
+    return total + allocated;
+  }, bytes);
 }
 
 /** Call after reclaiming expired batches and before starting another producer. */
-export function assertCandidateStorage(path: string, question: string, set: string, liveBytes: number,
+export function assertCandidateStorage(path: string, live: { path: string; question: string; setId: string; bytes: number },
   reserveBytes: number, diskReserveBytes = reserveBytes, option?: string): void {
-  const held = candidateStorageBytes(path);
+  const entries = new Map<string, number>();
+  const held = candidateStorageBytes(path, entries);
+  const { question, setId, bytes: liveBytes } = live;
+  const liveSummary = `The live batch for ${question}/${setId} holds ${liveBytes} allocated bytes.`;
   if (held + reserveBytes > CANDIDATE_STORAGE_LIMIT_BYTES) {
     const limit = `${CANDIDATE_STORAGE_LIMIT_BYTES}-byte candidate preview ceiling`;
     const bound = option ? `Composing ${option} would cross the ${limit}.` : `The ${limit} was reached.`;
+    const other = [...entries].filter(([name, bytes]) => bytes > 0 && join(path, name) !== live.path)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    if (held > liveBytes && other.length > 0) {
+      const paths = other.slice(0, 3).map(([name, bytes]) => `${JSON.stringify(`${CANDIDATE_STORAGE_PATH}/${name}`)} (${bytes} allocated bytes)`);
+      if (other.length > paths.length) paths.push(`and ${other.length - paths.length} more`);
+      refuse('CANDIDATE_STORAGE_LIMIT',
+        `scratch/candidates: ${bound} ${liveSummary} Additional allocations: ${paths.join(', ')}. Candidate close for this batch will not free those paths. Remove those paths, then rerun candidate open for the pending set.`);
+    }
     refuse('CANDIDATE_STORAGE_LIMIT',
-      `scratch/candidates: ${bound} The live batch for ${question}/${set} holds ${liveBytes} allocated bytes. Run rig-create candidate close <dir> --question ${question}, then rerun candidate open for the pending set.`);
+      `scratch/candidates: ${bound} ${liveSummary} Run rig-create candidate close <dir> --question ${question}, then rerun candidate open for the pending set.`);
   }
   if (diskReserveBytes === 0) return;
   const fs = statfsSync(path, { bigint: true });
   if (fs.bavail * fs.bsize < BigInt(diskReserveBytes)) {
     refuse('CANDIDATE_STORAGE_LIMIT',
-      `scratch/candidates: free disk space is below ${diskReserveBytes} bytes. The live batch for ${question}/${set} holds ${liveBytes} allocated bytes. Free disk space, then rerun candidate open for the pending set.`);
+      `scratch/candidates: free disk space is below ${diskReserveBytes} bytes. ${liveSummary} Free disk space, then rerun candidate open for the pending set.`);
   }
 }
 

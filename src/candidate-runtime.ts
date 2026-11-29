@@ -181,14 +181,14 @@ async function reusable(root: string, path: string, batch: CandidateBatchIdentit
 
 function assertBatchStorage(storage: string, currentPath: string, batch: CandidateBatchIdentity,
   reserve: number, diskReserve: number, option?: string): void {
-  let reclaim = { ...batch, bytes: candidateStorageBytes(currentPath) };
+  let reclaim = { ...batch, path: currentPath, bytes: candidateStorageBytes(currentPath) };
   for (const path of candidateBatchPaths(storage)) {
     if (path === currentPath || !lstatSync(join(path, 'ready.json'), { throwIfNoEntry: false })) continue;
     const candidate = readCandidateBatchIdentity(storage, path);
     const bytes = candidateStorageBytes(path);
-    if (candidate && bytes > reclaim.bytes) reclaim = { ...candidate, bytes };
+    if (candidate && bytes > reclaim.bytes) reclaim = { ...candidate, path, bytes };
   }
-  assertCandidateStorage(storage, reclaim.question, reclaim.setId, reclaim.bytes, reserve, diskReserve, option);
+  assertCandidateStorage(storage, reclaim, reserve, diskReserve, option);
 }
 
 async function openBatch(root: string, storage: string, request: Request, owned: JobOwnerHost[]): Promise<void> {

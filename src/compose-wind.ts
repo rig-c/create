@@ -91,17 +91,15 @@ export function eligibleWindRefusalClips(scene: JsonObject, stdout: Buffer | str
   const { with_idle: declarations, scale = 1 } = scene.characters[0];
   if (!isObject(declarations)) return [];
   const lines = stdout.toString().split(/\r?\n/);
-  const detail = (line: string, code: string, object: string): string | undefined => {
-    const prefix = `[compose]   FAIL  ${code}: ${object} — `;
-    if (line.startsWith(prefix)) return line.slice(prefix.length);
-  };
+  const scalePrefix = `[compose]   FAIL  SCENE_SCALE_EXACT: ${WITH_IDLE} — `;
   const scaled = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1
-    && lines.some(line => !!detail(line, 'SCENE_SCALE_EXACT', WITH_IDLE));
-  return Object.entries(declarations).filter(([clip, count]) =>
-    typeof count === 'number' && Number.isSafeInteger(count) && count > 0
-    && (scaled || lines.some(line =>
-      detail(line, 'SCENE_WITH_IDLE_DURATION', `${WITH_IDLE}[${JSON.stringify(clip)}]`)?.includes('No pair within'))))
-    .map(([clip]) => clip);
+    && lines.some(line => line.startsWith(scalePrefix) && line.length > scalePrefix.length);
+  return Object.entries(declarations).flatMap(([clip, count]) => {
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) return [];
+    const durationPrefix = `[compose]   FAIL  SCENE_WITH_IDLE_DURATION: ${WITH_IDLE}[${JSON.stringify(clip)}] — `;
+    const noPair = lines.some(line => line.startsWith(durationPrefix) && line.slice(durationPrefix.length).includes('No pair within'));
+    return scaled || noPair ? [clip] : [];
+  });
 }
 
 function boundEvidence(dir: string, binding: JsonObject): Buffer {

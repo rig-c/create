@@ -362,3 +362,11 @@ test('#1158 the rendered guide tells numbered projects with CREATE_PIN_MISMATCH 
   expect(guide).toContain('for `CREATE_PIN_MISMATCH` on a numbered project, use Create 1.27.x or adopt, not `packages upgrade`');
   expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
 });
+
+test('#1150 the rendered guide takes post_option_context from next instead of hand-hashing the rig', () => {
+  const guide = renderAgentGuide();
+  expect(guide).toContain('copy\n   `post_option_context` from `rig-create next` into `context`');
+  expect(guide).not.toContain('recursively key-sorted');
+  expect(guide).not.toContain('target.record_sha256');
+  expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
+});

@@ -7,7 +7,7 @@ import { checkProject, collectItems } from '../src/check.ts';
 import { optionContext, sha256 } from '../src/choices.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { currentAdvanceOutputFinding } from '../src/job-advance.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { sorted } from '../src/step-hash.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
@@ -76,6 +76,71 @@ test.each(['files', 'built_from'] as const)('#1127 rejects changed adopted rig %
   writeFileSync(file, Buffer.concat([readFileSync(file), Buffer.from('\n')]));
   expect(currentAdvanceOutputFinding(dir, read(), 'rig-review')).toMatchObject({ path: 'current.rig' });
   expect(() => interviewOptionsCommand(['post_composition', dir, '--file', newSet], EXAMPLE_NOW))
-    .toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE', message: expect.stringContaining(binding.path as string) }));
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_STALE',
+      message: expect.stringMatching(new RegExp(`${String(binding.path)}.*adopted-rig`)),
+    }));
   expect(readFileSync(projectFile)).toEqual(before);
+});
+
+test('#1150 registers an adopted-rig post option set from next with no hand-computed hash and names adopted-rig on stale contexts', () => {
+  const dir = join(tempDir('adopted-rig-next-context-'), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-chain/checkpoints/4-direction-post'), dir, { recursive: true });
+  const projectFile = join(dir, 'project.json');
+  expect(recordCommand(['rig', dir, '--adopt', '--json'], EXAMPLE_NOW).exit).toBe(0);
+
+  const jsonReport = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout) as NextReport;
+  const textReport = nextCommand([dir], EXAMPLE_NOW).stdout;
+  const textLine = textReport.split('\n').find(line => line.startsWith('  post_option_context: '));
+  expect(textLine).toBeDefined();
+  const fromText = JSON.parse(textLine!.slice('  post_option_context: '.length)) as JsonObject;
+  expect(jsonReport.post_option_context).toEqual(fromText);
+  expect(fromText).toMatchObject({ kind: 'adopted-rig', target: { subject: 'current.rig' } });
+
+  const draft = JSON.parse(readFileSync(join(dir, originalSet), 'utf8')) as JsonObject;
+  const before = readFileSync(projectFile);
+
+  // A copied numbered {kind: "rig"} set refuses INTERVIEW_OPTIONS_STALE and names adopted-rig.
+  const numberedSet = 'evidence/interview/post_composition-numbered-stale.json';
+  writeFileSync(join(dir, numberedSet), JSON.stringify({
+    ...draft, id: 'post-composition-numbered-stale', drafted_at: new Date(EXAMPLE_NOW).toISOString(),
+  }));
+  expect(() => interviewOptionsCommand(['post_composition', dir, '--file', numberedSet], EXAMPLE_NOW))
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_STALE',
+      message: expect.stringContaining('adopted-rig'),
+    }));
+  expect(readFileSync(projectFile)).toEqual(before);
+
+  // A mismatched context kind (current-rig on an adopted rig) also refuses INTERVIEW_OPTIONS_STALE naming adopted-rig.
+  const wrongKindSet = 'evidence/interview/post_composition-wrong-kind.json';
+  writeFileSync(join(dir, wrongKindSet), JSON.stringify({
+    ...draft, id: 'post-composition-wrong-kind', drafted_at: new Date(EXAMPLE_NOW).toISOString(),
+    context: { ...fromText, kind: 'current-rig' },
+  }));
+  expect(() => interviewOptionsCommand(['post_composition', dir, '--file', wrongKindSet], EXAMPLE_NOW))
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_STALE',
+      message: expect.stringContaining('adopted-rig'),
+    }));
+  expect(readFileSync(projectFile)).toEqual(before);
+
+  // Registering with the exact context printed by next needs no hand-computed hash.
+  writeFileSync(join(dir, newSet), JSON.stringify({
+    ...draft, id: 'post-composition-from-next', drafted_at: new Date(EXAMPLE_NOW).toISOString(), context: fromText,
+  }));
+  const registered = JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', newSet], EXAMPLE_NOW)) as { path: string; sha256: string };
+  expect(registered.path).toBe(newSet);
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW }).refusals).toEqual([]);
+
+  // If the adopted rig record advances later, next's refusal remedy names adopted-rig.
+  const advanced = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
+  obj(obj(advanced.current).rig).at = new Date(EXAMPLE_NOW + 5_000).toISOString();
+  writeFileSync(projectFile, `${JSON.stringify(advanced, null, 2)}\n`);
+  const staleNext = nextProject(dir, EXAMPLE_NOW + 5_000);
+  expect(staleNext.refusals).toContainEqual(expect.objectContaining({
+    code: 'INTERVIEW_OPTIONS_STALE',
+    field: 'interview.post.items[post_composition].guide.pending_options',
+    fix: expect.stringContaining('adopted-rig'),
+  }));
 });

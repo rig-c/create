@@ -4,7 +4,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, hasPendingOther, isUndecidedDelegation, literalFile, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
+import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
 import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -184,6 +184,8 @@ export interface NextReport {
   refusals: NextRefusal[];
   warnings?: Finding[];
   bust_landmark_commands?: string[];
+  /** Projected post option-set `context` for the recorded rig or current scene; never a new record. */
+  post_option_context?: JsonObject;
   /** A view of existing answers, never a new project record. */
   answers?: { question_id: string; field: string; by: Json; at: Json; picks: { ask: Json; option_id: Json; label: Json }[]; command?: string }[];
   /** Current-output comments with live `current` / `earlier` status and closure state (#1064). */
@@ -2018,8 +2020,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       }
     }
   }
+  let postOptionContext: JsonObject | undefined;
+  if (isObject(project.current) && isObject(project.current.rig)) {
+    try { postOptionContext = optionContext(project, 'post-interview', now, dir); }
+    catch (error) { if (!(error instanceof ChoiceError)) throw error; }
+  }
   const warningFields = { ...(warnings.length ? { warnings } : {}), answers,
-    ...(bustCommands ? { bust_landmark_commands: bustCommands } : {}) };
+    ...(bustCommands ? { bust_landmark_commands: bustCommands } : {}),
+    ...(postOptionContext ? { post_option_context: postOptionContext } : {}) };
   const jobId = readOptionalJobId(dir);
   const holes = report.holes ?? [];
   const partsEditHoles = holes.filter(hole => hole.code === 'PART_EDIT_UNCOVERED');
@@ -2036,11 +2044,16 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         : 'redraft with a tailored value option and have the person explicitly pick it before approval'}`,
     }));
   const allRefusalFindings: Finding[] = [...report.refusals, ...bustRefusals, ...pendingOtherFindings, ...holes];
+  const postContextKind = postOptionContext && typeof postOptionContext.kind === 'string'
+    ? postOptionContext.kind
+    : expectedRigContextKind(project);
   const refusals: NextRefusal[] = allRefusalFindings.map(r => ({
     code: r.code,
     field: r.path,
     message: r.message,
-    fix: remedyForFinding(r.code, r.message),
+    fix: r.code === 'INTERVIEW_OPTIONS_STALE' && r.path.startsWith('interview.post.') && isObject(project.current)
+      ? `restore the named bindings and redraft against the live ${postContextKind} context (from rig-create next) with interview-options`
+      : remedyForFinding(r.code, r.message),
   }));
 
   const riggingDraft = effectiveStage === 'rigging' ? asArray(project.drafts).filter(isObject).at(-1) : undefined;
@@ -3043,6 +3056,9 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     lines.push(`  comment comments[${c.comment}] [${c.status}${c.closed ? ', closed' : ''}]: ${c.comments.length} comment(s)`);
   }
   for (const command of report.bust_landmark_commands ?? []) lines.push(command);
+  if (report.post_option_context) {
+    lines.push(`  post_option_context: ${JSON.stringify(report.post_option_context)}`);
+  }
   if (report.refusals.length > 0) {
     lines.push(`refusals (${report.refusals.length}):`);
     for (const r of report.refusals) {

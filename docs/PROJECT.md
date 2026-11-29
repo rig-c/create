@@ -2272,10 +2272,14 @@ checks every live pilot for new same-day refusals.
 
 ### Scene option context
 
-A post option set uses a `scene`, `current-rig` or numbered `rig` context.
-The numbered `rig` kind ([INTERVIEW.md](INTERVIEW.md)) copies the accepted
-rig's recorded config binding `{path,sha256,bytes}`. Older bindings may omit
-the byte count.
+A post option set uses a `scene`, `current-rig`, `adopted-rig` or numbered `rig`
+context (`rig-create next` prints `post_option_context` once `current.rig` is
+recorded). The `adopted-rig` kind is
+`{kind:"adopted-rig", target:{subject:"current.rig", record_sha256, files_sha256}, run?:{path,sha256}}`,
+where `record_sha256` hashes compact recursively key-sorted `current.rig` JSON
+and `run` copies `current.rig.run` when present. The numbered `rig` kind
+([INTERVIEW.md](INTERVIEW.md)) copies the accepted rig's recorded config binding
+`{path,sha256,bytes}`. Older bindings may omit the byte count.
 
 1. **Entries.** `project.scenes[]` is append-only. Each entry is exactly
    `{n,path,sha256,at,by}`: `n` counts from 1 in array order, `path` is
@@ -2299,7 +2303,8 @@ the byte count.
      `{stage,checkpoint,at}`, `verdict` and `review_package`.
 
    No live post is needed. With no applicable scene, a project with `current`
-   uses `current-rig` and a numbered project uses `rig`. For the numbered `rig`
+   uses `adopted-rig` when `current.rig.adopted` is set and `current-rig`
+   otherwise, and a numbered project uses `rig`. For the numbered `rig`
    context, missing live rig acceptance or signoff at *t*, for example after a
    rig-review amendment or historical reopen, refuses `INTERVIEW_OPTIONS_STALE`.
    An unreadable, changed or malformed scene candidate refuses
@@ -2330,17 +2335,20 @@ the byte count.
    the scene is written and in the full scene check above. They are not part of
    this option-context gate, so a reader of option contexts doesn't have to
    reproduce them.
-5. **Freshness.** Fresh `current-rig` sets bind the live rig-review approval
-   and the sealed current rig and config. Historical answered sets are checked
-   against their own retained context and matching owner relay. The numbered
+5. **Freshness.** Fresh `current-rig` sets bind any live rig-review approval
+   and the sealed current rig, producer run and config; fresh `adopted-rig`
+   sets check the adopted rig's recorded file inventory and `built_from`
+   bindings and bind its target and optional producer run. Historical answered
+   `current-rig` and `adopted-rig` sets are checked against their own sealed
+   context (and matching owner relay when `signoff_at` is present). The numbered
    `rig` and `scene` rules are as follows.
    - The context is recomputed at `drafted_at` and again at the selection or
      decision time, and both must equal `set.context` exactly. A writer uses
      now. `check` uses the answer's or decision's `at`, and `drafted_at` for a
      pending set. A later scene, or a later live rig version, makes a
      scene-kind set `INTERVIEW_OPTIONS_STALE`.
-   - A rig-kind set is recomputed with `scenes[]` ignored, so no scene makes
-     it stale.
+   - A `rig`, `current-rig` or `adopted-rig` set is recomputed at selection
+     time with `scenes[]` ignored, so no later scene makes it stale.
    - A reopen or amendment of a stage at or before the set's stage, dated
      after `drafted_at` and at or before that time, refuses
      `INTERVIEW_OPTIONS_STALE`.

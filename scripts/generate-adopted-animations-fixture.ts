@@ -69,7 +69,9 @@ function generate(work: string): string {
       throw Error(`${args.join(' ')} exited ${result.exitCode ?? result.signalCode}\n${result.stdout}\n${result.stderr}`);
     }
   }
-  run(install, ['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
+  // npm 10.9.9 can omit optional packages' libc metadata on macOS, changing the retained lock bytes.
+  run(install, ['npm', 'exec', '--yes', '--package=npm@11.21.3', '--',
+    'npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
     '--lockfile-version=3', '--include=optional', `@rig-c/create@${createRelease}`]);
   const modules = join(install, 'node_modules');
   const historical = (at: string, ...args: string[]) =>

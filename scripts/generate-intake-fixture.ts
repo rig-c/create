@@ -15,7 +15,7 @@ const parts = resolve(import.meta.dir,'../node_modules/@rig-c/parts');
 const expectedParts = PINNED_PACKAGES['@rig-c/parts'];
 if (JSON.parse(readFileSync(join(parts,'package.json'),'utf8')).version !== expectedParts) throw Error(`fixture producer must be parts ${expectedParts}`);
 mkdirSync(join(dir,'full'),{recursive:true});
-const pixels = new Uint8Array(10*10*4);
+const pixels = new Uint8ClampedArray(10*10*4);
 for (const [x,y] of [[1,3],[4,3],[4,6]]) { const i=(y!*10+x!)*4; pixels.set([20,40,60,255],i); }
 writeFileSync(join(dir,'full/hair.png'),encodePngBytes({width:10,height:10,data:pixels}));
 writeFileSync(join(dir,'full/layers.json'),JSON.stringify({width:10,height:10,layers:[{name:'front hair',filename:'hair.png',left:0,top:0,right:10,bottom:10,depth_median:0.5}]}));

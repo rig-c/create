@@ -7,7 +7,6 @@ import { checkProject } from '../src/check.ts';
 import { nextProject } from '../src/next.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
-import { seedStoredVerdict } from './historical-review-fixture.ts';
 import { seedRetainedRigVersion } from './numbered-seed.ts';
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
@@ -79,11 +78,6 @@ test('next keeps numbered rigs read-only and check requires the final chained me
   const dir = realpathSync(tempDir());
   try {
     cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review'), dir, { recursive: true });
-    const bounce = join(dir, 'bounce.txt');
-    writeFileSync(bounce, 'Adjust the synthetic mesh.\n');
-    seedStoredVerdict(dir, 1, { review: 'rig-review', verdict: 'bounced', by: 'user', at: EXAMPLE_NOW,
-      verbatim: readFileSync(bounce, 'utf8'), source: 'synthetic bounce', on_items: [{ id: 'meshes', answer_was: 'user' }] });
-
     const source = join(dir, 'registration-source');
     cpSync(join(import.meta.dir, 'fixtures/rig-registration'), source, { recursive: true });
     cpSync(join(dir, 'derived/drafts/chain/input'), join(source, 'parts'), { recursive: true });
@@ -94,6 +88,8 @@ test('next keeps numbered rigs read-only and check requires the final chained me
 
     const file = join(dir, 'project.json');
     const project = JSON.parse(readFileSync(file, 'utf8'));
+    const bounce = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/chained-mesh-v1-bounce.json'), 'utf8'));
+    project.versions[0].verdicts.push(bounce);
     const modelPath = 'derived/review/v1/out/check/build/skeleton.model.json';
     const model = { path: modelPath, sha256: sha256(readFileSync(join(dir, modelPath))) };
     const on = { kind: 'rig', n: 1, config: project.versions[0].provenance.config, model };

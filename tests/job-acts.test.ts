@@ -22,7 +22,7 @@ import { JOB_COMMENTS_ACT_SCHEMA, JOB_RECORD_ACT_SCHEMA, parseCommentsAct, parse
 import { interviewAnswerCommand } from '../src/choice-writers.ts';
 import { decodeReviewAct, reviewActFindings, reviewActTransport } from '../src/review-act.ts';
 import { sorted, stepHash } from '../src/step-hash.ts';
-import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredInterviewPicks, seedStoredInterviewPicksAnswer, seedStoredVersionSignoff } from './historical-review-fixture.ts';
+import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredInterviewPicks, seedStoredInterviewPicksAnswer } from './historical-review-fixture.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { testClock } from './clock.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
@@ -1996,12 +1996,10 @@ test('#502 direction signoff writer is retired and a retained signoff still supp
     '--owner-chat', directionWords, '--said-at', testClock.iso(), '--relayed-by', 'synthetic-operator']);
   expect(removed.exit).toBe(2);
   expect(removed.stderr).toContain('NUMBERED_WRITER_REMOVED:');
-  seedStoredVersionSignoff(root, 'direction-review', 2, {
-    by: 'user',
-    at: testClock.now(),
-    verbatim: WORDS,
-    source: 'owner chat',
-  });
+  const signature = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/direction-review-v2.json'), 'utf8')) as JsonObject;
+  const project = read(root);
+  project.signoffs = [...arr(project.signoffs), signature];
+  write(root, project);
   const advance = nextProject(root, testClock.now()).moves.find(move => move.command?.startsWith('rig-create advance accepted'))!;
   await executePrinted(root, advance.command!);
   expect(nextProject(root, testClock.now()).accepted).toBe(true);

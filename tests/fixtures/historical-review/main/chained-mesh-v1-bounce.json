@@ -1,0 +1,14 @@
+{
+  "by": "user",
+  "at": "2026-11-28T12:00:00.000Z",
+  "review": "rig-review",
+  "verdict": "bounced",
+  "verbatim": "Adjust the synthetic mesh.\n",
+  "source": "synthetic bounce",
+  "on_items": [
+    {
+      "id": "meshes",
+      "answer_was": "user"
+    }
+  ]
+}

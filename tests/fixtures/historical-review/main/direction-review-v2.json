@@ -1,0 +1,18 @@
+{
+  "stage": "direction-review",
+  "checkpoint": null,
+  "by": "user",
+  "at": "2026-11-06T01:01:27.000Z",
+  "verbatim": "  Synthetic owner review words.\r\n",
+  "source": "owner chat, relayed",
+  "said_at": "2026-11-06T01:01:26.000Z",
+  "relayed_by": "synthetic-operator",
+  "target": {
+    "version": 2,
+    "verdict": "versions[1].verdicts[0]",
+    "direction": {
+      "path": "evidence/direction/v2.json",
+      "sha256": "0263404364a84b3de70c5a6fcf2e2d18ca68d0443efa7eadd1119c6d070afcac"
+    }
+  }
+}

@@ -11,7 +11,6 @@ import { latestAccepted, readVersions } from '../src/review.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, codes, fixture, framing, obj, version, withCode, type Mutate } from './fixtures.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
-import { seedStoredVerdict } from './historical-review-fixture.ts';
 import { checkProject, testClock } from './clock.ts';
 
 const historical = JSON.parse(readFileSync(join(import.meta.dir, 'data/pre-interview.json'), 'utf8')) as {
@@ -214,16 +213,15 @@ describe('pre-interview migration (#39)', () => {
     expect(retired.code).toBe(2);
     expect(retired.stderr).toContain('NUMBERED_WRITER_REMOVED');
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
-    seedStoredVerdict(dir, 3, {
-      review: 'direction-review',
-      verdict: 'provisional',
-      by: 'owner',
-      at: testClock.now(),
-      verbatim: 'Checking the carried timing item.',
-      source: 'chat',
-      answers_feedback: [{ version: 1, verdict: 0 }, { version: 2, verdict: 0 }],
-    });
-    const p = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+    const stored = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/pre-interview-v3-provisional.json'), 'utf8')) as {
+      verdict: JsonObject;
+      answers_feedback: JsonObject[];
+    };
+    const p = JSON.parse(before.toString('utf8')) as JsonObject;
+    const v3 = version(p, 3);
+    arr(v3.verdicts).push(stored.verdict);
+    v3.answers_feedback = stored.answers_feedback;
+    writeFileSync(join(dir, 'project.json'), `${JSON.stringify(p, null, 2)}\n`);
     expect(version(p, 3).answers_feedback).toEqual([{ version: 1, verdict: 0 }, { version: 2, verdict: 0 }]);
     expect(checkProject(dir).ok).toBe(true);
   });

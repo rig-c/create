@@ -5,7 +5,7 @@ import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts'
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
 import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
-import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
+import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
@@ -404,6 +404,10 @@ function currentReviewOutput(dir: string, project: JsonObject, stage: 'rig-revie
 }
 
 function ownerChatSignoffCommand(dir: string, project: JsonObject, act: NextReviewAct, writer: string): string | undefined {
+  if (act.kind === 'signoff-checkpoint') {
+    if (act.step_id === undefined || checkpointProblem(project, act.stage, act.step_id) !== null) return;
+    return `rig-create ${writer} ${shellWord(dir)} --checkpoint ${shellWord(act.step_id)} ${OWNER_CHAT_COMMAND_FLAGS}`;
+  }
   if (act.kind !== 'signoff') return;
   if (isCurrentProject(project) && isPublishAdvanceStage(act.stage)) {
     if (!currentReviewOutput(dir, project, act.stage) || correctionApprovalFindings(project, act.stage).length > 0) return;
@@ -2384,11 +2388,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         message: warning.message,
       };
       if (checkpoint !== null) {
+        const command = ownerChatSignoffCommand(dir, project, { kind: 'signoff-checkpoint', stage: lapsedStage, step_id: checkpoint }, `signoff ${shellWord(lapsedStage)}`);
         moves.push({
           role: 'human',
           field: reopenField,
           awaits: awaitTarget,
-          command: null,
+          command: command ?? null,
           act: `re-approve lapsed checkpoint ${checkpoint} (${warning.path}, lapsed by ${reopenField}${reopenId ? ` ${reopenId}` : ''}: ${warning.code})`,
           lapse,
         });
@@ -2486,11 +2491,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         message: lapsedApproval.reason,
       };
       if (checkpoint !== null) {
+        const command = ownerChatSignoffCommand(dir, project, { kind: 'signoff-checkpoint', stage: targetStage, step_id: checkpoint }, `signoff ${shellWord(targetStage)}`);
         moves.push({
           role: 'human',
           field: amendField,
           awaits: awaitTarget,
-          command: null,
+          command: command ?? null,
           act: `re-approve ${lapsedApproval.path} (${targetStage}) lapsed by ${amendField}${targetId ? ` (${targetId})` : ''}`,
           lapse,
         });

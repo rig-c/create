@@ -12,7 +12,6 @@ import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, signoffCommand, testClock } from './clock.ts';
 import { arr, fixture, obj, withdrawSignature } from './fixtures.ts';
 import { clockedCli } from './helpers.ts';
-import { seedStoredVersionSignoff } from './historical-review-fixture.ts';
 
 const words = '\uFEFF  Approve this output.\r\n\r\n';
 const builtAt = '2026-11-25T01:00:00.000Z';
@@ -134,7 +133,10 @@ test('stored numbered signoff still checks clean with raw verbatim for the accep
   writeFileSync(join(dir, 'words.txt'), words);
   refusesUnchanged(dir, 'NUMBERED_WRITER_REMOVED', () =>
     signoffCommand(['rig-review', dir, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt'), '--version', '2', '--json']));
-  const signed = seedStoredVersionSignoff(dir, 'rig-review', 2, { by: 'owner', at, verbatim: words });
+  const signed = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/rig-review-v2-raw-verbatim.json'), 'utf8')) as JsonObject;
+  const project = load(dir);
+  project.signoffs = [...arr(project.signoffs), signed];
+  save(dir, project);
   expect(signed).toMatchObject({ verbatim: words, target: { version: 2, verdict: 'versions[1].verdicts[0]' } });
   expect(checkProject(dir).refusals).toEqual([]);
 });

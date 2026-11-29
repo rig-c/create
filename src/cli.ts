@@ -47,10 +47,7 @@ const INPUT_CLI = `  rig-create input add <path> [<dir>] --origin <words>
 
 export const BOUND_WRITE_HELP = 'Keep the job host up across bound writes; if it stopped, run job open again, then job reconcile.';
 
-const HELP = `rig-create — create and run a rig project
-
-Usage:
-  rig-create job open [<dir>] --reviewer <id> --role owner|delegate [--draft <id> | --rig <n> | --current parts|rig|direction | --questions | --question <question>... | --plan]
+const JOB_USAGE = `  rig-create job open [<dir>] --reviewer <id> --role owner|delegate [--draft <id> | --rig <n> | --current parts|rig|direction | --questions | --question <question>... | --plan]
   rig-create job acts [<dir>] [--json] [--wait [--timeout-ms N]]
                                               list finalized acts and their ingest commands
                                               wait 1–600000 ms (default 600000), timeout exit 3
@@ -58,18 +55,62 @@ Usage:
   rig-create job withdraw-act <actId> [<dir>] ${OWNER_CHAT_USAGE}
   rig-create job close [<dir>] [--retire-refused]
   rig-create job close [<dir>] --discard-acts <reason> --by agent
-  rig-create job close [<dir>] --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
-${INPUT_CLI}  rig-create init <dir> [--no-install]              create a project folder, its repository and pinned packages
-  rig-create owner-language set <tag> [<dir>]       declare the owner's language before live publication
-  rig-create init <dir> --painting <file> --origin <words> [--projects-root <dir>] [--same-artwork-reason <file>]
-                                                    also register the painting; refuse a second project for one artwork
+  rig-create job close [<dir>] --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`;
+const INIT_PROJECT_USAGE = `  rig-create init <dir> [--no-install]              create a project folder, its repository and pinned packages`;
+const OWNER_LANGUAGE_USAGE = `  rig-create owner-language set <tag> [<dir>]       declare the owner's language before live publication`;
+const INIT_PAINTING_USAGE = `  rig-create init <dir> --painting <file> --origin <words> [--projects-root <dir>] [--same-artwork-reason <file>]
+                                                    also register the painting; refuse a second project for one artwork`;
+const INIT_COLLECTION_USAGE = `  rig-create init --collection <dir> [--no-install] create a collection folder, its repository and pinned packages
+  rig-create init --member <collection dir> <name> [--owner-language <tag>]
+                                                    create members/<name>/ in a collection, inheriting its answers`;
+const HISTORY_USAGE = `  rig-create history [<project dir>] [--json]       list Create's step-data commits and their back commands
+  rig-create history baseline [<project dir>] --by <operator> [--json]
+                                                    commit pending shared record files with unverified attribution`;
+const PACKAGES_USAGE = `  rig-create packages upgrade [<dir>] --by <operator> [--rehearsal]
+                                                    update release pins with checked history`;
+const JOB_OPTIONS = `job open:
+  --rig <n>      selects a registered rig OR post version; the flag name is shared
+  ${BOUND_WRITE_HELP}
+  --current <parts|rig|direction>
+                 publishes current.<output> in review-live.json for looking and commenting
+
+job reconcile:
+  ${BOUND_WRITE_HELP}`;
+const INIT_OPTIONS = `init:
+  <dir>          an empty or missing folder; a non-empty one is refused
+  --no-install   do not run bun install (offline, tests); run it yourself afterwards
+  --owner-language <tag>
+                 record the owner's declared language (e.g. ko or en-US)
+  --painting <file> --origin <words>
+                 copy the painting into inputs/, register it and declare project.painting; refused (INIT_ARTWORK_EXISTS) when a
+                 project directly under --projects-root (default: the parent folder) binds the same sha256.
+                 Continue there as a new version; restart keeps its correction ledger.
+                 A new project is for different artwork or a different rig kind only.
+  --same-artwork-reason <file>
+                 record why this artwork needs a second project (a different rig kind)`;
+
+const INIT_HELP = `${INIT_PROJECT_USAGE}
+${INIT_PAINTING_USAGE}
+${INIT_COLLECTION_USAGE}
+
+${INIT_OPTIONS}`;
+
+const JOB_HELP = `${JOB_USAGE}
+
+${JOB_OPTIONS}`;
+
+const HELP = `rig-create — create and run a rig project
+
+Usage:
+${JOB_USAGE}
+${INPUT_CLI}${INIT_PROJECT_USAGE}
+${OWNER_LANGUAGE_USAGE}
+${INIT_PAINTING_USAGE}
   rig-create restart [<dir>] --by <human> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
                                                     restart the record at v1, keeping inputs and the fix ledger
   rig-create ledger add|retire <id> [<dir>] --by <who> …
                                                     record or retire an owner fix every version inherits
-  rig-create init --collection <dir> [--no-install] create a collection folder, its repository and pinned packages
-  rig-create init --member <collection dir> <name> [--owner-language <tag>]
-                                                    create members/<name>/ in a collection, inheriting its answers
+${INIT_COLLECTION_USAGE}
   rig-create collection answer|pin|--check [<dir>]         pin member builds (--member name=version); refuse stale pins
   rig-create collection-binding [<member dir>] [--out <path>]
                                                     write and bind the member's collection interview snapshot
@@ -83,9 +124,7 @@ ${INPUT_CLI}  rig-create init <dir> [--no-install]              create a project
   rig-create interview --check [<project dir>] [--json]
                                                     refuse by name every hole the interview and plan still have
   rig-create next [<project dir>] [--json]          derive the next moves and whose they are from project.json
-  rig-create history [<project dir>] [--json]       list Create's step-data commits and their back commands
-  rig-create history baseline [<project dir>] --by <operator> [--json]
-                                                    commit pending shared record files with unverified attribution
+${HISTORY_USAGE}
   rig-create handoff [<project dir>] [--rig <n>] [--json]
                                                     name the accepted rig version post work runs on, or refuse
   rig-create diff-classes [<dir>] --diff-report <path> [--triage-file <file> | --component '<id>=<status>:<why>'] [--by agent]
@@ -127,36 +166,17 @@ ${INPUT_CLI}  rig-create init <dir> [--no-install]              create a project
                                                     record the green compose output and rename it into outputs/direction/
   rig-create split-captions [<project dir|project.json>] [--config <file>]
                                                     generate caption data from the config and split.parts
-  rig-create packages upgrade [<dir>] --by <operator> [--rehearsal]
-                                                    update release pins with checked history
+${PACKAGES_USAGE}
   rig-create --help                                 show this help
   rig-create --version                              show the version
 
-job open:
-  --rig <n>      selects a registered rig OR post version; the flag name is shared
-  ${BOUND_WRITE_HELP}
-  --current <parts|rig|direction>
-                 publishes current.<output> in review-live.json for looking and commenting
-
-job reconcile:
-  ${BOUND_WRITE_HELP}
+${JOB_OPTIONS}
 
 bound writers:
   ${BOUND_WRITE_HELP}
   A stopped host leaves a committed publication pending: the writer exits 0 with WARN JOB_PUBLISH_PENDING on stderr, and later bound writes refuse until job reconcile runs against the live host.
 
-init:
-  <dir>          an empty or missing folder; a non-empty one is refused
-  --no-install   do not run bun install (offline, tests); run it yourself afterwards
-  --owner-language <tag>
-                 record the owner's declared language (e.g. ko or en-US)
-  --painting <file> --origin <words>
-                 copy the painting into inputs/, register it and declare project.painting; refused (INIT_ARTWORK_EXISTS) when a
-                 project directly under --projects-root (default: the parent folder) binds the same sha256.
-                 Continue there as a new version; restart keeps its correction ledger.
-                 A new project is for different artwork or a different rig kind only.
-  --same-artwork-reason <file>
-                 record why this artwork needs a second project (a different rig kind)
+${INIT_OPTIONS}
 
 ${RESTART_HELP}
 
@@ -266,44 +286,43 @@ function initCommand(args: string[], now: number): string {
 }
 
 /** Subcommands by name. */
-const COMMANDS: Record<string, Command> = {
-  packages: packagesCommand,
-  input: inputCommand,
-  init: initCommand,
-  'owner-language': ownerLanguageCommand,
-  intake: intakeCommand,
-  'intake-report': intakeReportCommand,
-  interview: interviewCommand,
-  next: nextCommand,
-  history: historyCommand,
-  'interview-options': interviewOptionsCommand,
-  'interview-answer': interviewAnswerCommand,
-  'interview-decision': interviewDecisionCommand,
-  handoff: handoffCommand,
-  record: recordCommand,
-  collection: collectionCommand,
-  'collection-binding': collectionBindingCommand,
-  signoff: signoffCommand,
-  comment: commentCommand,
-  feedback: feedbackCommand,
-  'diff-classes': diffClassesCommand,
-  plan: planCommand,
-  'checkpoint-evidence': checkpointEvidenceCommand,
-  'checkpoint-table': checkpointTableCommand,
-  pause: pauseCommand,
-  resume: resumeCommand,
-  advance: advanceCommand,
-  'step-status': stepStatusCommand,
-  amend: amendCommand,
-  ledger: ledgerCommand,
-  restart: restartCommand,
-  'structure-snapshot': structureSnapshotCommand,
-  correction: correctionCommand,
-  scene: sceneCommand,
-  direction: directionCommand,
-
-  derived: derivedCommand,
-  'split-captions': splitCaptionsCommand,
+const COMMANDS: Record<string, { run: Command; help: string }> = {
+  packages: { run: packagesCommand, help: PACKAGES_USAGE },
+  input: { run: inputCommand, help: INPUT_HELP },
+  init: { run: initCommand, help: INIT_HELP },
+  'owner-language': { run: ownerLanguageCommand, help: OWNER_LANGUAGE_USAGE },
+  intake: { run: intakeCommand, help: INTAKE_HELP },
+  'intake-report': { run: intakeReportCommand, help: INTAKE_HELP },
+  interview: { run: interviewCommand, help: INTERVIEW_HELP },
+  next: { run: nextCommand, help: NEXT_HELP },
+  history: { run: historyCommand, help: HISTORY_USAGE },
+  'interview-options': { run: interviewOptionsCommand, help: CHOICE_HELP },
+  'interview-answer': { run: interviewAnswerCommand, help: CHOICE_HELP },
+  'interview-decision': { run: interviewDecisionCommand, help: CHOICE_HELP },
+  handoff: { run: handoffCommand, help: HANDOFF_HELP },
+  record: { run: recordCommand, help: RECORD_HELP },
+  collection: { run: collectionCommand, help: COLLECTION_HELP },
+  'collection-binding': { run: collectionBindingCommand, help: COLLECTION_BINDING_HELP },
+  signoff: { run: signoffCommand, help: SIGNOFF_HELP },
+  comment: { run: commentCommand, help: COMMENT_HELP },
+  feedback: { run: feedbackCommand, help: FEEDBACK_HELP },
+  'diff-classes': { run: diffClassesCommand, help: DIFF_CLASSES_HELP },
+  plan: { run: planCommand, help: PLAN_HELP },
+  'checkpoint-evidence': { run: checkpointEvidenceCommand, help: CHECKPOINT_EVIDENCE_HELP },
+  'checkpoint-table': { run: checkpointTableCommand, help: CHECKPOINT_EVIDENCE_HELP },
+  pause: { run: pauseCommand, help: PAUSE_HELP },
+  resume: { run: resumeCommand, help: PAUSE_HELP },
+  advance: { run: advanceCommand, help: PROGRESS_HELP },
+  'step-status': { run: stepStatusCommand, help: PROGRESS_HELP },
+  amend: { run: amendCommand, help: AMEND_HELP },
+  ledger: { run: ledgerCommand, help: LEDGER_HELP },
+  restart: { run: restartCommand, help: RESTART_HELP },
+  'structure-snapshot': { run: structureSnapshotCommand, help: STRUCTURE_SNAPSHOT_HELP },
+  correction: { run: correctionCommand, help: CORRECTION_HELP },
+  scene: { run: sceneCommand, help: SCENE_HELP },
+  direction: { run: directionCommand, help: DIRECTION_HELP },
+  derived: { run: derivedCommand, help: DERIVED_HELP },
+  'split-captions': { run: splitCaptionsCommand, help: SPLIT_CAPTIONS_HELP },
 };
 
 export const CLI_COMMAND_NAMES = Object.freeze(Object.keys(COMMANDS));
@@ -335,6 +354,12 @@ export const RETIRED_NUMBERED_COMMANDS: Record<string, string | NumberedWriterRe
 export function main(argv: string[], now: number): number {
   const [first, ...rest] = argv;
   try {
+    const command = first !== undefined && Object.hasOwn(COMMANDS, first) ? COMMANDS[first] : undefined;
+    const help = first === 'job' ? JOB_HELP : command?.help;
+    if (help !== undefined && (rest.includes('--help') || rest.includes('-h'))) {
+      process.stdout.write(`${help}\n`);
+      return 0;
+    }
     if (first === 'job') {
       const [action, ...args] = rest;
       if (!JOB_SUBCOMMANDS.includes(action as typeof JOB_SUBCOMMANDS[number])) refuse('JOB_BINDING_INVALID', 'project.json: use job open|acts|reconcile|withdraw-act|close', USAGE_EXIT);
@@ -450,7 +475,6 @@ export function main(argv: string[], now: number): number {
       process.stdout.write(`${runningCreateVersion()}\n`);
       return 0;
     }
-    const command = Object.hasOwn(COMMANDS, first) ? COMMANDS[first] : undefined;
     if (command === undefined) {
       if (Object.hasOwn(RETIRED_NUMBERED_COMMANDS, first)) {
         refuseNumberedWriter(first, RETIRED_NUMBERED_COMMANDS[first]);
@@ -459,7 +483,7 @@ export function main(argv: string[], now: number): number {
     }
     takePublishedLines();
     takePendingNotices();
-    const result = command(rest, now);
+    const result = command.run(rest, now);
     const jobLines = takePublishedLines();
     const text = typeof result === 'string' ? result : result.stdout;
     const output = !rest.includes('--json') && jobLines.length ? `${text}\n${jobLines.join('\n')}` : text;

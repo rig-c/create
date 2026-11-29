@@ -1,16 +1,17 @@
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
-import { resolve, posix } from 'node:path';
+import { join, resolve, posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { isObject } from './check.ts';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';
 import type { Finding } from './check.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
+import { lstatSync } from './check-reads.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
-import { closed, directionBytes, directionFail, directionJson, objects, validateDirectionCitations } from './direction.ts';
+import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
-import { RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
+import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
 import { CURRENT_SCENE_PATH, SceneError, plateRegistration, sceneBinding, sceneBytes, validateCurrentScene } from './scene.ts';
 import { validateAgentPlateRegistration } from './scene-authority.ts';
 import type { JsonObject } from './templates.ts';
@@ -21,6 +22,33 @@ export const COMPOSE_RUN_PATH = 'compose-run.json';
 export { COMPOSE_CHECK_PATH } from './direction-loop-seam.ts';
 const REQUIRED_CHARACTER_FILES = ['check/check.json', 'parts.json', 'rig/rig.json', 'rig/motion.json'];
 type Binding = { path: string; sha256: string };
+
+/** Parts retains the check on a completed red compose and only stamps a green run. */
+export function missingComposeRunFinding(dir: string, from: string, reportSha256?: string): DirectionError | undefined {
+  const runPath = `${from}/${COMPOSE_RUN_PATH}`;
+  try {
+    lstatSync(join(dir, runPath));
+    return;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return;
+  }
+  const reportPath = `${from}/${COMPOSE_CHECK_PATH}`;
+  try {
+    const bytes = sceneBytes(dir, reportPath, 'DIRECTION_COMPOSE_RUN');
+    if (reportSha256 !== undefined && sha256(bytes) !== reportSha256) return;
+    const report = parseRigCheckReport(bytes);
+    if (report.spec !== RIG_CHECK_REPORT_SPEC || report.PASS !== false || typeof report.gate_spine_html_green !== 'boolean'
+      || !isObject(report.build) || !hex(report.build.model_sha256)) return;
+    const failed = unmetChecks(report);
+    if (failed.length === 0) return;
+    const checks = failed.map(({ kind, id, status }) => kind === 'line' ? `requirement ${JSON.stringify(id)} (${status})` : id);
+    return new DirectionError('DIRECTION_COMPOSE_RUN', runPath,
+      `Parts reports a failed compose check in ${reportPath} (${checks.join(', ')})`,
+      'fix the rig, rebuild and repeat the rig step before composing again');
+  } catch {
+    // Missing or unreadable diagnostics leave the original missing-receipt error in place.
+  }
+}
 
 function transitionError(error: unknown): never {
   if (error instanceof SceneError || error instanceof ComposeValueError) directionFail(error.code, error.path, error.message);
@@ -264,7 +292,7 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
   const report = directionJson(check.bytes, check.binding.path);
   const model = output(COMPOSE_MODEL_PATH, 'DIRECTION_COMPOSE_FILE');
   validateComposeCameraModel(sceneReport, model.binding.sha256, `${from}/${sceneReportPath}`);
-  if (report.spec !== 'rig-parts-check/1' || report.PASS !== true || report.gate_spine_html_green !== true
+  if (report.spec !== RIG_CHECK_REPORT_SPEC || report.PASS !== true || report.gate_spine_html_green !== true
     || !isObject(report.build) || report.build.model_sha256 !== model.binding.sha256) {
     directionFail('DIRECTION_COMPOSE_GREEN', check.binding.path,
       `retain the green Parts compose check binding this compiled model. Compose again. ${composeGreenRemedy()}`);
@@ -289,7 +317,13 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
     const doc = directionJson(bytes, spec);
     const input = currentDirectionSource(dir, project, doc, snapshots, now);
     const rig = doc.rig as { model: Binding };
-    const { run, check, rigFiles } = readComposedTake(dir, project, from, outputRoot('direction'), {
+    const destination = outputRoot('direction');
+    const reportSha256 = inventory.get(`${destination}/${COMPOSE_CHECK_PATH}`);
+    if (reportSha256 !== undefined && !inventory.has(`${destination}/${COMPOSE_RUN_PATH}`)) {
+      const failure = missingComposeRunFinding(dir, from, reportSha256);
+      if (failure) throw failure;
+    }
+    const { run, check, rigFiles } = readComposedTake(dir, project, from, destination, {
       ...input, canvas: input.chosen.canvas,
     }, rig.model.sha256, inventory, snapshots);
     const animation = (input.authoredScene.rig as { animation: { frames: Binding; motion: Binding } }).animation;

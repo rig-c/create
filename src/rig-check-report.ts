@@ -4,7 +4,7 @@ import type { Json, JsonObject } from './templates.ts';
 
 export const RIG_CHECK_REPORT_SINCE = '2026-11-19T00:00:00Z';
 export const RIG_CHECK_REPORT_FILE = 'check.json';
-const CHECK_SPEC = 'rig-parts-check/1';
+export const RIG_CHECK_REPORT_SPEC = 'rig-parts-check/1';
 const PRODUCE = 'run rig-parts check --rig <rig dir> --parts <parts dir> --source <painting> --requirements <requirements file> --out <check dir> with the build’s original check inputs and options';
 const RECORD_CURRENT_RIG = 'record current rig outputs with rig-create record rig --from <dir> --config <file>';
 
@@ -27,7 +27,7 @@ export function parseRigCheckReport(bytes: Buffer): JsonObject {
   return report;
 }
 
-function unmetChecks(report: JsonObject): UnmetCheck[] {
+export function unmetChecks(report: JsonObject): UnmetCheck[] {
   if (!isObject(report.bar_outcomes)) throw Error('expected a bar_outcomes object');
   const unmet: UnmetCheck[] = [];
   for (const [id, row] of Object.entries(report.bar_outcomes)) {
@@ -59,7 +59,7 @@ function modelFinding(report: JsonObject, frozenSha256: Json | undefined, path: 
   const reported = isObject(report.build) ? report.build.model_sha256 : undefined;
   if (typeof reported !== 'string' || !/^[a-f0-9]{64}$/.test(reported)) {
     return { code: 'RIG_CHECK_REPORT_MODEL_HASH_INVALID', path,
-      message: `${path}: ${CHECK_SPEC} requires build.model_sha256 as a lowercase SHA-256 digest (Parts #1378); numbered rig registrations are read-only — restore the retained report, or ${PRODUCE} with a Parts release carrying #1378 and ${RECORD_CURRENT_RIG}` };
+      message: `${path}: ${RIG_CHECK_REPORT_SPEC} requires build.model_sha256 as a lowercase SHA-256 digest (Parts #1378); numbered rig registrations are read-only — restore the retained report, or ${PRODUCE} with a Parts release carrying #1378 and ${RECORD_CURRENT_RIG}` };
   }
   if (reported !== frozenSha256) {
     return { code: 'RIG_CHECK_REPORT_MODEL_MISMATCH', path,
@@ -87,7 +87,7 @@ export function checkRigReport(record: JsonObject, path: string, retainedPath: s
       if (binding.acceptances === undefined) return [];
       throw Error('per-item acceptances require a spec’d report');
     }
-    if (report.spec !== CHECK_SPEC) throw Error(`unsupported report spec ${JSON.stringify(report.spec)}; expected ${CHECK_SPEC}`);
+    if (report.spec !== RIG_CHECK_REPORT_SPEC) throw Error(`unsupported report spec ${JSON.stringify(report.spec)}; expected ${RIG_CHECK_REPORT_SPEC}`);
     const model = modelFinding(report, frozenSha256, `${path}.build.model_sha256`);
     if (model) return [model];
     const unmet = unmetChecks(report);

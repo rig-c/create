@@ -20,27 +20,25 @@ const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const read = (path: string): JsonObject => JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
 const sha256 = (bytes: string | Buffer): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 
-function install(scratch: string, create: string, review: string): string {
-  const root = join(scratch, create);
+function installFolded(scratch: string): string {
+  const root = join(scratch, folded);
   mkdirSync(root);
   writeFileSync(join(root, 'package.json'), '{"private":true}\n');
-  const result = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', `@rig-c/create@${create}`], {
+  const result = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', `@rig-c/create@${folded}`], {
     cwd: root, stdout: 'pipe', stderr: 'pipe', timeout: 120_000,
     env: { ...process.env, npm_config_update_notifier: 'false' },
   });
-  equal(result.exitCode, 0, `Install Create ${create}: ${result.stderr.toString()}`);
+  equal(result.exitCode, 0, `Install Create ${folded}: ${result.stderr.toString()}`);
+  return root;
+}
+
+function verifyRelease(root: string, create: string, review: string): void {
   const modules = join(root, 'node_modules');
   const packageRoot = join(modules, '@rig-c/create');
   const manifest = read(join(packageRoot, 'package.json'));
   equal(manifest.version, create);
   equal((manifest.dependencies as JsonObject)['@rig-c/review'], review);
   equal(read(join(modules, '@rig-c/review/package.json')).version, review);
-  if (create === first) {
-    // The 1.0.0 Review host fallback resolves Parts from the Create package itself.
-    symlinkSync(modules, join(packageRoot, 'node_modules'), 'dir');
-    cpSync(join(root, 'package-lock.json'), join(packageRoot, 'package-lock.json'));
-  }
-  return root;
 }
 
 function prepareProject(root: string, fixture: FixtureCase, installation: string): void {
@@ -259,12 +257,26 @@ async function generateCase(out: string, work: string, fixture: FixtureCase, ins
   }
 }
 
-export async function generateHistoricalReviewActFixtures(out: string, scratch: string): Promise<void> {
+export async function generateHistoricalReviewActFixtures(out: string, scratch: string, firstInstallation: string): Promise<void> {
   const work = join(realpathSync(scratch), 'fold-signoff-actor');
   mkdirSync(work);
-  const firstInstallation = install(work, first, '4.0.0');
-  const foldedInstallation = install(work, folded, '4.4.0');
-  for (const fixture of cases) {
-    await generateCase(out, join(work, fixture.name), fixture, fixture.create === first ? firstInstallation : foldedInstallation);
+  const foldedInstallation = installFolded(work);
+  verifyRelease(firstInstallation, first, '4.0.0');
+  verifyRelease(foldedInstallation, folded, '4.4.0');
+  const modules = join(firstInstallation, 'node_modules');
+  const packageRoot = join(modules, '@rig-c/create');
+  const fallbackModules = join(packageRoot, 'node_modules');
+  const fallbackLock = join(packageRoot, 'package-lock.json');
+  // The 1.0.0 Review host fallback resolves Parts from the Create package itself.
+  // Scope that layout to the folded-act captures before other cases reuse the install.
+  symlinkSync(modules, fallbackModules, 'dir');
+  try {
+    cpSync(join(firstInstallation, 'package-lock.json'), fallbackLock);
+    for (const fixture of cases) {
+      await generateCase(out, join(work, fixture.name), fixture, fixture.create === first ? firstInstallation : foldedInstallation);
+    }
+  } finally {
+    rmSync(fallbackLock, { force: true });
+    rmSync(fallbackModules);
   }
 }

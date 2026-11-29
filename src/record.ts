@@ -11,6 +11,7 @@ import { acquireCandidateRecordWrite, retireSupersededCandidates } from './candi
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
 import { literalFile } from './choices.ts';
+import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
@@ -29,6 +30,7 @@ import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, was
 import { writeRecord } from './record-input.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
+import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
@@ -269,6 +271,7 @@ function recordPartsInputs(
 interface RecordDetails {
   built_with: JsonObject;
   built_from: FileHash[];
+  config_refs?: (FileHash & { at: string })[];
   extra_bound?: FileHash[];
   run?: JsonObject;
   report?: JsonObject;
@@ -320,6 +323,29 @@ function recordPartsOrRig(
   }
   const builtFrom: { path: string; sha256: string }[] = [{ path: config, sha256: sha256(configBytes) }];
   if (run.spec === 'rig-run/3') recordRigBuildInputs(dir, from, root, run.inputs as JsonObject[], builtFrom);
+  const configRefs: NonNullable<RecordDetails['config_refs']> = [];
+  if (kind === 'rig') {
+    const projectRoot = realpathSync(dir);
+    try {
+      for (const ref of configInputReferences(dir, JSON.parse(configBytes.toString('utf8')))) {
+        const { path, sha256: digest, directory } = configInputBinding(dir, config, ref, false, projectRoot);
+        const declared = relative(dir, resolve(dir, posix.dirname(config), ref.value)).split(sep).join('/');
+        if ((directory ?? path) !== declared || digest === null) {
+          throw new Error(`config.${ref.at}: expected ${declared} to name a literal project file or receipt directory`);
+        }
+        if (!builtFromNameAllowed(path) || ['scratch', root, `${root}.next`, from].some(output => isAtOrUnder(path, output))) {
+          refuse('RECORD_BUILT_FROM_INVALID', `current.rig.built_from: ${config} config.${ref.at} names ${path}; keep config inputs in tracked project files outside rig output trees and record again`);
+        }
+        const existing = builtFrom.find(input => input.path === path);
+        if (existing && existing.sha256 !== digest) throw new Error(`config.${ref.at}: ${path} differs from the input recorded by the run`);
+        if (!existing) builtFrom.push({ path, sha256: digest });
+        configRefs.push({ at: ref.at, path, sha256: digest });
+      }
+    } catch (error) {
+      if (error instanceof Refusal && error.code === 'RECORD_BUILT_FROM_INVALID') throw error;
+      refuse('RECORD_INPUT_CHANGED', `current.rig.built_from: ${config}: ${error instanceof Error ? error.message : String(error)}; restore the config-named inputs, rebuild and record again`);
+    }
+  }
   const renderRuns: { rel: string; record: JsonObject; outputs: Set<string> }[] = [];
   if (build) {
     bindRunInputs(dir, from, root, `${BUILD_DIR}/${RUN_RECORD_NAME}`, build.inputs as JsonObject[], byPath, builtFrom,
@@ -439,6 +465,7 @@ function recordPartsOrRig(
   return {
     built_with: Object.fromEntries(builtWith),
     built_from: builtFrom,
+    ...(configRefs.length ? { config_refs: configRefs } : {}),
     ...(extraBound.length ? { extra_bound: extraBound } : {}),
     run: { path: `${root}/${primaryRunRel}`, sha256: byPath.get(`${root}/${primaryRunRel}`)! },
     report: { path: `${root}/${reportRel}`, sha256: byPath.get(`${root}/${reportRel}`)! },
@@ -617,6 +644,8 @@ function adoptedRigReplacementWarning(dir: string, project: JsonObject, config: 
   const oldInputs = new Map(asArray(rig.built_from).filter(isObject).map(input => [input.path, input.sha256]));
   const legacy = adoptedOutputBindings(project, 'rig', rig.adopted.version);
   const oldConfig = legacy.ok ? adoptedRigConfigBinding(legacy.source) : undefined;
+  const retainedConfigRefs = legacy.ok && details.config_refs?.length
+    ? retainedReviewConfigInputHashes(dir, legacy.source) : new Map<string, string>();
   const legacyParts = adoptedOutputBindings(project, 'parts', rig.adopted.version);
   const numberedParts = new Map(legacyParts.ok ? legacyParts.files.map(file => [file.path, file.sha256]) : []);
   const numberedRoot = `outputs/v${rig.adopted.version}`;
@@ -631,6 +660,10 @@ function adoptedRigReplacementWarning(dir: string, project: JsonObject, config: 
       // An adopted config may have moved from its retained numbered path to specs/rig/.
       oldHash = oldConfig?.sha256 ?? oldHash;
       if (oldConfig && oldConfig.path !== path) label = `${oldConfig.path} -> ${path}`;
+    } else if (details.config_refs?.some(ref => ref.path === path)) {
+      const retained = details.config_refs.filter(ref => ref.path === path)
+        .map(ref => retainedConfigRefs.get(ref.at)).filter(hash => hash !== undefined);
+      oldHash = retained.find(hash => hash !== sha256) ?? retained[0] ?? oldHash;
     } else {
       if (!path.startsWith(`${partsRoot}/`) || currentFileBinding(project, 'parts', path)?.sha256 !== sha256) continue;
       const relative = path.slice(partsRoot.length + 1);

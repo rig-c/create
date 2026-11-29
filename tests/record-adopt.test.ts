@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
-import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray, checkProject, formatReport, isObject, type CheckReport } from '../src/check.ts';
 import { CURRENT_RIG_MODEL, currentFileBinding, currentFindings, currentHash, currentMotionSetBinding, currentRigFileBinding, currentShapeFindings, legacyMotionProvenance, outputSetHash, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind } from '../src/current.ts';
 import { type OpenDirectionComment } from '../src/feedback.ts';
@@ -90,8 +90,14 @@ function stagedRig(f: ReturnType<typeof fixture>) {
   const from = 'outputs/rig.next';
   const canonicalConfig = 'specs/rig/config.json';
   cpSync(join(producer, 'out'), join(f.dir, from), { recursive: true });
-  const configBytes = readFileSync(join(producer, 'config.json'), 'utf8');
+  const configData = JSON.parse(readFileSync(join(producer, 'config.json'), 'utf8')) as JsonObject;
+  delete configData.requirements;
+  const configBytes = JSON.stringify(configData);
   f.write(canonicalConfig, configBytes);
+  const runPath = `${from}/run.json`;
+  const run = JSON.parse(readFileSync(join(f.dir, runPath), 'utf8')) as { config: { sha256: string } };
+  run.config.sha256 = sha256(configBytes);
+  f.write(runPath, JSON.stringify(run));
   const model = readFileSync(join(f.dir, from, 'check/build/skeleton.model.json'), 'utf8');
   f.write(`${from}/check/check.json`, JSON.stringify({ spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: sha256(model) }, PASS: true }));
   return { from, configBytes, model, args: ['--from', from, '--config', canonicalConfig] };
@@ -407,6 +413,81 @@ test('warns when changed recorded input replaces accepted adopted rig bytes', ()
   expect(treeFiles(f.dir, outputs)).toEqual(legacy);
   expect(staleOutputs(f.dir).map(finding => finding.path)).toContain('current.motion');
 });
+
+test.each(['changed', 'uncovered', 'unchanged'] as const)(
+  'record rig compares the rebuilt motion file with the adopted numbered package (%s)',
+  coverage => {
+    const f = acceptedLegacyFixture();
+    const canonicalConfig = 'specs/rig/config.json';
+    const requirements = 'specs/rig/interview-requirements.json';
+    const animations = 'specs/rig/animations.json';
+    const specs = join(TEMPLATES_DIR, 'example-current/specs/rig');
+    const cfg = JSON.parse(readFileSync(join(specs, 'config.json'), 'utf8')) as JsonObject;
+    Object.assign(cfg.motion as JsonObject, { animations_from: 'animations.json' });
+    const configBytes = JSON.stringify(cfg);
+    f.write(canonicalConfig, configBytes);
+    const req = f.write(requirements, readFileSync(join(specs, 'interview-requirements.json'), 'utf8'));
+    const motion = (angle: number) => JSON.stringify({
+      spec: 'rigc-motion/1', animations: { turn: { duration: 2, tracks: [
+        { bone: 'body', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 2, v: [angle] }] },
+      ] } },
+    });
+    const from = 'outputs/rig.next';
+    const rebuild = (out: string) => {
+      const producer = (bin: string, args: string[]) => {
+        const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '../node_modules/@rig-c', bin), ...args],
+          { cwd: f.dir, env: { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH }, stderr: 'pipe' });
+        expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+      };
+      producer('parts/bin/rig-parts.cjs', ['rig', '--config', canonicalConfig,
+        '--parts', join(TEMPLATES_DIR, 'example-draft/input'), '--out', out]);
+      producer('core/bin/rigc.cjs', ['build', '--rig', `${out}/rig.json`, '--motion', `${out}/motion.json`,
+        '--out', `${out}/check/build`, '--profile', 'rig-play', '--pack', '--page-edges', 'free', '--pack-shape', 'polygon']);
+      const modelSha = sha256(readFileSync(join(f.dir, out, 'check/build/skeleton.model.json')));
+      f.write(`${out}/check/check.json`, JSON.stringify({
+        spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: modelSha }, PASS: true,
+      }));
+    };
+    f.write(animations, motion(3));
+    if (coverage === 'changed') {
+      const initial = 'outputs/rig.initial';
+      rebuild(initial);
+      f.version.outputs[0] = f.write(`${build}/skeleton.model.json`,
+        readFileSync(join(f.dir, initial, 'check/build/skeleton.model.json'), 'utf8'));
+    }
+    f.version.registration.config_source = f.write(config, configBytes);
+    const packagedConfig = { ...cfg, motion: { ...(cfg.motion as JsonObject), animations_from: 'retained/animations.json' } };
+    const packaged = f.write('evidence/v4/review-config.json', JSON.stringify(packagedConfig));
+    Object.assign(f.version, { review_package: {
+      config: packaged,
+      from: `${outputs}/out`, open: "rig-review open 'derived/review/v4/out'",
+      files: [
+        { path: 'config.json', sha256: packaged.sha256 },
+        { path: 'interview-requirements.json', sha256: req.sha256 },
+        ...(coverage === 'uncovered' ? [] : [{ path: 'retained/animations.json', sha256: sha256(motion(3)) }]),
+      ],
+    } });
+    f.save();
+    f.record('rig');
+    const ref = f.write(animations, motion(coverage === 'unchanged' ? 3 : 1));
+    rebuild(from);
+    const args = ['rig', f.dir, '--from', from, '--config', canonicalConfig, '--json'];
+    if (coverage === 'unchanged') {
+      const before = f.original();
+      expect(() => recordCommand(args, now)).toThrow(expect.objectContaining({ code: 'RECORD_ADOPTED_RIG_OUTPUT_CHANGED' }));
+      expect(f.original()).toEqual(before);
+      expect(existsSync(join(f.dir, 'outputs/rig'))).toBe(false);
+      return;
+    }
+    const result = recordCommand(args, now);
+    expect(result.exit).toBe(0);
+    expect(result.stderr).toContain('WARN RECORD_ADOPTED_RIG_INPUT_CHANGED');
+    const reason = coverage === 'changed' ? 'changed at' : 'without a retained binding were used at';
+    expect(result.stderr?.split(';')[0]).toEndWith(`recorded inputs ${reason} ${animations}`);
+    expect((JSON.parse(result.stdout!) as JsonObject).built_from).toContainEqual({ path: animations, sha256: ref.sha256 });
+  },
+  30_000,
+);
 
 test.each(['changed', 'uncovered', 'unchanged', 'unrecorded'] as const)(
   'replaces an accepted adopted rig on unchanged config only with changed or uncovered recorded Parts (%s)',

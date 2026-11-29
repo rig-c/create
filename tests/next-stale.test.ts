@@ -13,7 +13,7 @@ import { recordCommand } from '../src/record.ts';
 import { stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from '../src/templates.ts';
 import { advanceCommand, signoffCommand, testClock } from './clock.ts';
-import { fixture, plantLegacyReopen, retainSignoffs, type Mutate } from './fixtures.ts';
+import { fixture, obj, plantLegacyReopen, retainSignoffs, type Mutate } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
 const CONFIG = 'specs/rig/config.json';
@@ -273,7 +273,7 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   expect(readFileSync(trace, 'utf8').trimEnd().split('\n')).toEqual(lines);
 });
 
-test('next replays a recorded rig-run/3 build and records the replacement', () => {
+test('editing only animations_from stales current.rig and next replays the recorded rig-run/3 build', () => {
   const dir = staleFixture();
   const project = readProject(dir);
   delete project.current;
@@ -285,6 +285,16 @@ test('next replays a recorded rig-run/3 build and records the replacement', () =
   for (const name of ['config.json', 'interview-requirements.json']) {
     cpSync(join(exampleSpecs, name), join(dir, 'specs/rig', name));
   }
+  const config = readObject(dir, CONFIG);
+  const animations = 'specs/rig/animations.json';
+  Object.assign(config.motion as JsonObject, { animations_from: 'animations.json' });
+  put(dir, CONFIG, config);
+  const writeAnimation = (angle: number) => put(dir, animations, {
+    spec: 'rigc-motion/1', animations: { turn: { duration: 2, tracks: [
+      { bone: 'body', property: 'rotate', keys: [{ t: 0, v: [0] }, { t: 2, v: [angle] }] },
+    ] } },
+  });
+  writeAnimation(3);
 
   const bin = join(import.meta.dir, '../node_modules/.bin');
   const createBin = join(dir, 'bin');
@@ -296,19 +306,23 @@ test('next replays a recorded rig-run/3 build and records the replacement', () =
     '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes'], { cwd: dir, env, stderr: 'pipe' });
   expect(producer.exitCode, `${producer.stdout}\n${producer.stderr}`).toBe(0);
   expect(recordCommand(['rig', dir, '--from', 'outputs/rig.next', '--config', CONFIG], testClock.now()).exit).toBe(0);
-  const { spec, argv } = readObject(dir, RIG_RUN);
+  const { spec, argv, inputs } = readObject(dir, RIG_RUN);
   expect(spec).toBe('rig-run/3');
+  expect(inputs).not.toContainEqual(expect.objectContaining({ path: expect.stringContaining('animations.json') }));
+  expect(obj(obj(readProject(dir).current).rig).built_from).toContainEqual(binding(dir, animations));
 
-  const config = join(dir, CONFIG);
-  writeFileSync(config, `${readFileSync(config, 'utf8')}\n`);
+  writeAnimation(1);
+  const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig', message: expect.stringContaining(animations) });
+  expect(checkProject(dir, undefined, { now: testClock.now() }).warnings).toContainEqual(stale);
   const report = next(dir);
-  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+  expect(report.warnings).toContainEqual(stale);
   expect(report.warnings?.filter(warning => warning.code === 'REBUILD_PRODUCER_VERSION_MISMATCH')).toEqual([]);
   const command = report.moves.find(move => move.field === 'current.rig')?.command;
   expect(command).toBeString();
   const replay = Bun.spawnSync(['/bin/sh', '-c', command!], { cwd: dir, env, stderr: 'pipe' });
   expect(replay.exitCode, `${replay.stdout}\n${replay.stderr}`).toBe(0);
   expect(readObject(dir, RIG_RUN).argv).toEqual(argv);
+  expect(obj(obj(readProject(dir).current).rig).built_from).toContainEqual(binding(dir, animations));
   expect(next(dir).warnings?.filter(warning => warning.code === 'OUTPUT_STALE' && warning.path === 'current.rig') ?? []).toEqual([]);
 }, 120_000);
 

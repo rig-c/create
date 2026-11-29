@@ -287,6 +287,7 @@ function stageProducerRig(dir: string, config: string, replacement = false): str
   const next = 'outputs/rig.next';
   cpSync(join(producer, 'out'), join(dir, next), { recursive: true });
   write(dir, config, readFileSync(join(producer, 'config.json'), 'utf8'));
+  write(dir, join(dirname(config), 'interview-requirements.json'), readFileSync(join(producer, 'interview-requirements.json'), 'utf8'));
   const modelHash = sha256(readFileSync(join(dir, next, 'check/build/skeleton.model.json')));
   write(dir, `${next}/check/check.json`, JSON.stringify({ spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: modelHash }, PASS: true }));
   if (replacement) {

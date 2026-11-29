@@ -634,6 +634,7 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   cpSync(join(repo, 'templates/example-draft/out'), join(numberedDir, 'outputs/rig.next'), { recursive: true });
   mkdirSync(join(numberedDir, 'specs/rig'), { recursive: true });
   cpSync(join(repo, 'templates/example-draft/config.json'), join(numberedDir, 'specs/rig/config.json'));
+  cpSync(join(repo, 'templates/example-draft/interview-requirements.json'), join(numberedDir, 'specs/rig/interview-requirements.json'));
   const draftModelSha = createHash('sha256')
     .update(readFileSync(join(numberedDir, 'outputs/rig.next/check/build/skeleton.model.json')))
     .digest('hex');

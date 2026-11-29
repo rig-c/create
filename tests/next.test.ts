@@ -2406,6 +2406,7 @@ test('#1030 canonical rig replacement surfaces stale adopted motion then stale a
   cpSync(join(producer, 'out'), join(dir, from), { recursive: true });
   mkdirSync(dirname(join(dir, config)), { recursive: true });
   cpSync(join(producer, 'config.json'), join(dir, config));
+  cpSync(join(producer, 'interview-requirements.json'), join(dirname(join(dir, config)), 'interview-requirements.json'));
   const model = readFileSync(join(dir, from, 'check/build/skeleton.model.json'));
   writeFileSync(join(dir, from, 'check/check.json'), JSON.stringify({
     spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: sha256(model) }, PASS: true,

@@ -457,9 +457,10 @@ test('#1029 parts then rig commit exact scoped paths and preserve unrelated stag
   const baseline = checkProject(dir).refusals;
 
   const result = cli(['record', ...args(dir), '--json'], dir, env);
+  const migration = 'gitignore: /outputs/ -> /outputs/* !/outputs/parts/';
   if (result.code !== 0) console.error(result.stderr);
   expect(result.code).toBe(0);
-  expect(result.stderr).toBe('gitignore: /outputs/ -> /outputs/* !/outputs/parts/\n');
+  expect(result.stderr).toBe(`${migration}\n`);
   expect(JSON.parse(result.stdout)).toEqual(parts(dir));
   expect(readFileSync(join(dir, '.gitignore'))).toEqual(migrated);
   const committedIgnore = Bun.spawnSync(['git', 'show', 'HEAD:.gitignore'], { cwd: dir, env });
@@ -478,7 +479,7 @@ test('#1029 parts then rig commit exact scoped paths and preserve unrelated stag
   const partMessage = [
     'parts: add background, eye_l, eye_r, face, lantern, torso', '', `writer: rig-create record parts --from ${NEXT} --config ${CONFIG}`,
     'command: record parts',
-    ...changes(partPaths), ...trailer,
+    ...changes(partPaths), migration, ...trailer,
   ].join('\n');
   expect(git('log', '-2', '--format=%B')).toBe(`${partMessage}\n\nSeed synthetic project\n\n`);
   expect(git('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim().split('\n')).toEqual(partPaths);

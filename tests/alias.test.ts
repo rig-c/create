@@ -2,13 +2,13 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { ALIAS_COMMAND_TIMEOUT_MS, PACK_TIMEOUT_MS, AliasTarballError, packInto } from '../scripts/alias_tarball.ts';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const ROOT = join(import.meta.dir, '..');
 const script = join(ROOT, 'scripts/alias_tarball.ts');
-const work = mkdtempSync(join(tmpdir(), 'create-alias-test-'));
+const work = realpathSync(mkdtempSync(join(tmpdir(), 'create-alias-test-')));
 const fixture = join(work, 'fixture');
 const manifest = { name: '@rig-c/create', version: '1.2.3', files: ['payload.bin'], bin: { 'rig-create': './payload.bin' }, scripts: { prepack: 'node -e "process.exit(23)"', prepare: 'node -e "process.exit(24)"', postpack: 'node -e "process.exit(25)"' } };
 let primary: string;

@@ -4,5 +4,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["bun"],
     "strict": true, "noEmit": true, "skipLibCheck": true, "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"]
 }

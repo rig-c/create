@@ -2,6 +2,7 @@ import { basename, dirname, join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import corePackage from '@rig-c/core/package.json';
 import partsPackage from '@rig-c/parts/package.json';
+import { collectAmendments } from './amend.ts';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
@@ -9,6 +10,7 @@ import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from './current-direction.
 import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
+import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -108,17 +110,52 @@ function recordConfig(dir: string, kind: CurrentKind, node: JsonObject): string 
   } catch { /* The operator must name the config when its binding cannot be recovered. */ }
 }
 
-function migratedConfigMove(dir: string, kind: 'parts' | 'rig', quote: ShellWord, node?: JsonObject): NextMove {
+function isPartsRigConfig(dir: string, path: string): boolean {
+  try {
+    const value: Json = JSON.parse(readFileSync(literalFile(dir, path), 'utf8'));
+    if (!isObject(value)) return false;
+    const partsDir = locateParts(dir);
+    if (partsDir === null) return false;
+    const parser = loadPartsSource(partsDir, 'src/config.ts') as { parseConfig?: (raw: JsonObject) => unknown };
+    if (typeof parser.parseConfig !== 'function') return false;
+    parser.parseConfig(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Latest rigging amendment after `rig` (if any) whose `--change` names a rig config. */
+export function amendedRigConfig(dir: string, project: JsonObject, rig?: JsonObject): string | undefined {
+  const rigAt = isObject(rig) ? Date.parse(String(rig.at)) : -Infinity;
+  if (Number.isNaN(rigAt)) return undefined;
+  const registered = isObject(rig) ? asArray(rig.built_from).find(isObject)?.path : undefined;
+  const rawAmendments = asArray(project.amendments);
+  const amendments = collectAmendments(project, [])
+    .filter(amendment => amendment.stage === 'rigging' && rigAt <= amendment.at)
+    .sort((a, b) => b.at - a.at || b.index - a.index);
+  for (const amendment of amendments) {
+    const raw = rawAmendments[amendment.index];
+    for (const change of asArray(isObject(raw) ? raw.changes : undefined)) {
+      if (!isObject(change) || typeof change.path !== 'string') continue;
+      const { path } = change;
+      if (path === DEFAULT_RIG_CONFIG || path === registered || isPartsRigConfig(dir, path)) return path;
+    }
+  }
+}
+
+function migratedConfigMove(dir: string, kind: 'parts' | 'rig', quote: ShellWord, node?: JsonObject, amendedConfig?: string): NextMove {
   // Rig adoption copies only the registered config binding into built_from.
-  const binding = asArray(node?.built_from).find(isObject);
-  const path = binding?.path ?? DEFAULT_RIG_CONFIG;
+  const binding = kind === 'rig' && amendedConfig !== undefined ? undefined : asArray(node?.built_from).find(isObject);
+  const configured = (kind === 'rig' ? amendedConfig : undefined) ?? binding?.path;
+  const path = configured ?? DEFAULT_RIG_CONFIG;
   if (typeof path === 'string') {
     try {
       const bytes = readFileSync(literalFile(dir, path));
       if (!binding || sha256(bytes) === binding.sha256) return currentOutputMove(dir, kind, quote, path);
     } catch { /* Leave the build blocked until the operator supplies its config. */ }
   }
-  const source = typeof binding?.path === 'string' ? ` (${binding.path})` : '';
+  const source = typeof configured === 'string' ? ` (${configured})` : '';
   const field = `current.${kind}`;
   return { role: 'agent', field, awaits: field, command: null,
     act: `RECORD_CONFIG_MISMATCH: ${field} has no readable matching build config${source}. Restore the registered config or obtain the producer config from the operator, then build and record the output with record ${kind} --from and --config.` };
@@ -284,8 +321,11 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
 }
 
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
-  missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>): NextReport {
+  missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
+  project: JsonObject = {}): NextReport {
   const replayWarnings: Finding[] = [];
+  const rigNode = isObject(current.rig) ? current.rig : undefined;
+  const amendedConfig = amendedRigConfig(dir, project, rigNode);
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
     const finding = warnings.find(w => w.code === 'OUTPUT_STALE' && w.path === `current.${kind}`);
     const node = current[kind];
@@ -313,7 +353,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     const waitsFor = needsCanonical(kind);
     if (replacements.has(kind)) {
       const node = current[kind];
-      const move = kind === 'rig' && isObject(node) ? migratedConfigMove(dir, kind, quote, node) : currentOutputMove(dir, kind, quote);
+      const move = kind === 'rig' && isObject(node) ? migratedConfigMove(dir, kind, quote, node, amendedConfig) : currentOutputMove(dir, kind, quote);
       const act = `Rebuild the adopted ${kind} as a canonical output under ${outputRoot(kind)}/. Record the replacement before recording dependent producer outputs. ${move.act}`;
       if (waitsFor.length === 0) return [{ ...move, act }];
       const upstream = waitsFor.map(input => `current.${input}`).join(' and ');
@@ -321,7 +361,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     }
     const offer = offered.get(kind);
     if (!offer) return [];
-    const producer = migrated && (kind === 'parts' || kind === 'rig') ? migratedConfigMove(dir, kind, quote) : offer.producer;
+    const producer = migrated && (kind === 'parts' || kind === 'rig') ? migratedConfigMove(dir, kind, quote, undefined, amendedConfig) : offer.producer;
     return [...(offer.adoption ? [offer.adoption] : []), ...(waitsFor.length === 0 ? [producer] : [])];
   });
 

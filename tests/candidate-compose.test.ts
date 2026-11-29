@@ -8,7 +8,6 @@ import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '..
 import { agentCall } from '../src/job-acts.ts';
 import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
 import { obj } from './fixtures.ts';
-import { sourceOnlyTest } from './source-only.ts';
 
 const GENERATED_SCENE = 'scratch/candidates/preview/camera-free.scene.json';
 
@@ -39,7 +38,7 @@ test('#1171 candidate keyed scene preserves the exact option path and raw digest
     .toThrow(expect.objectContaining({ code: 'INTERVIEW_CAMERA_SCENE_INVALID' }));
 });
 
-sourceOnlyTest('#1171 candidate unkeyed Parts compose seals the private scene and publishes a null scene report', async () => {
+test('#1171 candidate unkeyed Parts compose seals the private scene and publishes a null scene report', async () => {
   const f = candidateFixture();
   const binding = f.save();
   const projectPath = join(f.root, 'project.json');

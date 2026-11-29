@@ -9,7 +9,6 @@ import { writePrivateJson } from '../src/job-outbox.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { nextProject, type NextReport } from '../src/next.ts';
 import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
-import { sourceOnlyTest } from './source-only.ts';
 
 const CANDIDATE_FIELD = 'interview.post.items[post_composition].pending_options';
 const ANSWER_FIELD = 'interview.post.items[post_composition].guide';
@@ -60,7 +59,7 @@ async function nextWhileServing(root: string): Promise<NextReport> {
   return JSON.parse(stdout) as NextReport;
 }
 
-sourceOnlyTest('#1171 candidate next prints the finalized comment command with both IDs', async () => {
+test('#1171 candidate next prints the finalized comment command with both IDs', async () => {
   const f = candidateFixture();
   const set = f.save();
   const before = readFileSync(join(f.root, 'project.json'));

@@ -762,10 +762,12 @@ These are measured duplicates and copies that this design stops writing (invento
 - parts at 1,372–3,196 KB per current set, counted once per changed file;
 - model-run layers and maps, 44,180–74,000 KB per pilot, that are ignored today.
 
-The net per pilot is **unknown** until two numbers are measured: the §4.1
-determinism check, which settles whether the rig build, idle render and compose
-tree are tracked, and the `.git` growth after `gc` for one model re-run
-(Appendix B Q6).
+[observed] 2026-11-29, Create 2.2.0 (#1167). On a finished consumer project
+clone, `du -sk .git` reported 38,816 KiB before the release walk and 30,332
+KiB after the walk and `git gc`, a change of −8,484 KiB. The walk added a
+keyed zoom pulse using the recorded rig and motion. The measurement includes
+packing existing history. The net footprint of a model re-run still depends
+on the §4.1 determinism check and the model-run measurement in Appendix B Q6.
 
 ---
 
@@ -817,6 +819,15 @@ Docs (#987) follow: `docs/PROJECT.md` layout and lifetimes (`:26-55`),
 ---
 
 ## 9. Walk-through: adding a capability to a finished project
+
+[observed] 2026-11-29, Create 2.1.1 and 2.2.0 (#1167). Adding a gentle keyed zoom
+pulse to a finished consumer project took **2 owner acts in each version**.
+The paired clones shared the same starting commit. The count includes each
+synthetic owner turn needed to finish the change, the initial request and
+the option choice relayed through `interview-answer`. The agent recorded
+the rebuilt direction and advanced each clone to `accepted`. Both checks
+exited 0 with zero refusals. Create 2.2.0 also opened and closed two view-only
+candidate previews without a separate owner turn.
 
 This walkthrough shows the target design, including the per-writer commits.
 The #1018 portion ends with `rig-create interview --check <dir> --json` at

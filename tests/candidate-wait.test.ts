@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JobOwnerHost } from '@rig-c/review/job-host';
@@ -9,7 +9,6 @@ import { readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
 import { CLI } from './helpers.ts';
-import { sourceOnlyTest } from './source-only.ts';
 
 async function openCandidates(fixture: ReturnType<typeof candidateFixture>, options: string[]) {
   const { root } = fixture;
@@ -148,7 +147,7 @@ function expectRuntimeExited(events: WaitEvent[]) {
   expect(() => process.kill(pid!, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
 }
 
-sourceOnlyTest('#1171 job acts waits for a late finalized comment on a candidate-only job', async () => {
+test('#1171 job acts waits for a late finalized comment on a candidate-only job', async () => {
   const fixture = candidateFixture();
   const { root } = fixture;
   const candidates = await openCandidates(fixture, ['keep', 'alternative', 'auto']);
@@ -201,7 +200,7 @@ sourceOnlyTest('#1171 job acts waits for a late finalized comment on a candidate
   }
 }, 20_000);
 
-sourceOnlyTest('#1171 job acts times out on idle candidate-only jobs without leaving a waiter', async () => {
+test('#1171 job acts times out on idle candidate-only jobs without leaving a waiter', async () => {
   const fixture = candidateFixture();
   const { root } = fixture;
   const candidates = await openCandidates(fixture, ['keep']);

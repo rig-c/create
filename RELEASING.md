@@ -122,15 +122,6 @@ a consumer project. Never walk the live folder. The walk records:
 - the full `history` output, every line distinct;
 - the hashes of untracked agent files, unchanged at the end.
 
-Each walk also takes these measurements until a release records them
-(create#1167). Write each result into the doc line it answers, then delete
-its item here:
-
-- **Owner acts per added capability:** count the owner acts needed to add one
-  capability to a finished project clone, before and after the release.
-- **Net disk effect:** the size of `.git` before the walk and after
-  `git gc` at its end. It answers `docs/CURRENT-DATA.md` §7.
-
 ## Dependency pins: AGENTS.md invariant 4
 
 The development pin in `scripts/source-ci-pins.json` and release pins in

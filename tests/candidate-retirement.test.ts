@@ -1,4 +1,4 @@
-import { expect } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
@@ -21,7 +21,6 @@ import {
 } from './candidate-retirement-fixture.ts';
 import { obj } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
-import { sourceOnlyTest } from './source-only.ts';
 
 const NOTES = ['Keep the baseline framing.', 'Compare this framing against the baseline.'];
 const closeArgs = (root: string) => ['candidate', 'close', root, '--question', CANDIDATE_QUESTION];
@@ -146,7 +145,7 @@ const actions = [
 ] as const;
 
 for (const [action, name] of actions) {
-  sourceOnlyTest(name, async () => {
+  test(name, async () => {
     const f = retirementProject();
     const { root } = f;
     const standing = await standingQuestion(root);
@@ -224,7 +223,7 @@ for (const [action, name] of actions) {
   }, 12_000);
 }
 
-sourceOnlyTest('#1171 candidate close retries a stale generation and drains the late finalized comment', async () => {
+test('#1171 candidate close retries a stale generation and drains the late finalized comment', async () => {
   const { root } = retirementProject();
   const before = record(root);
   const batch = await startBatch(root, join(root, 'open-trace'));
@@ -262,7 +261,7 @@ const sourceChanges = [
 ] as const;
 
 for (const [kind, change, name] of sourceChanges) {
-  sourceOnlyTest(name, async () => {
+  test(name, async () => {
     const f = retirementProject();
     const { root } = f;
     const standing = await standingQuestion(root);
@@ -340,7 +339,7 @@ for (const [kind, change, name] of sourceChanges) {
   }, 16_000);
 }
 
-sourceOnlyTest('#1171 identical rig and motion re-records preserve live candidate links and finalized comments', async () => {
+test('#1171 identical rig and motion re-records preserve live candidate links and finalized comments', async () => {
   const { root } = retirementProject();
   const batch = await startBatch(root, join(root, 'open-trace'));
   const hosts: JobOwnerHost[] = [];
@@ -376,7 +375,7 @@ sourceOnlyTest('#1171 identical rig and motion re-records preserve live candidat
   }
 }, 12_000);
 
-sourceOnlyTest('#1171 record motion refuses during candidate compose and retry drains both live batches', async () => {
+test('#1171 record motion refuses during candidate compose and retry drains both live batches', async () => {
   const f = retirementProject(true);
   const { root } = f;
   const standing = await standingQuestion(root);
@@ -427,7 +426,7 @@ sourceOnlyTest('#1171 record motion refuses during candidate compose and retry d
   }
 }, 12_000);
 
-sourceOnlyTest('#1171 candidate open reuses the same links and a partial publish failure exposes none', async () => {
+test('#1171 candidate open reuses the same links and a partial publish failure exposes none', async () => {
   const f = retirementProject(true);
   const { root } = f;
   const standing = await standingQuestion(root);
@@ -482,7 +481,7 @@ sourceOnlyTest('#1171 candidate open reuses the same links and a partial publish
   }
 }, 12_000);
 
-sourceOnlyTest('#1171 candidate open verifies a check retained only in adopted rig registration', async () => {
+test('#1171 candidate open verifies a check retained only in adopted rig registration', async () => {
   const root = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-remesh'), root, { recursive: true });
   repinNumberedCopy(root);
@@ -534,7 +533,7 @@ sourceOnlyTest('#1171 candidate open verifies a check retained only in adopted r
   expect(readFileSync(recordPath)).toEqual(before);
 }, 20_000);
 
-sourceOnlyTest('#1171 next shows a recorded candidate comment while its package is live', async () => {
+test('#1171 next shows a recorded candidate comment while its package is live', async () => {
   const { root } = retirementProject();
   const batch = await startBatch(root, join(root, 'comment-status-trace'));
   const hosts: JobOwnerHost[] = [];

@@ -83,5 +83,10 @@
     "file": "tests/candidate-retirement.test.ts",
     "name": "#1171 candidate open verifies a check retained only in adopted rig registration",
     "reason": "Exercises live candidate publication and the changed adopted check seal on the pinned Review source."
+  },
+  {
+    "file": "tests/candidate-retirement.test.ts",
+    "name": "#1171 next shows a recorded candidate comment while its package is live",
+    "reason": "Exercises Review candidate comment ingestion and next status before and after candidate close."
   }
 ]

@@ -1,6 +1,6 @@
 import { expect } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { optionContext } from '../src/choices.ts';
 import { recordCommand } from '../src/record.ts';
@@ -12,6 +12,7 @@ import { candidateBatchPaths, candidateOptionPaths, CANDIDATE_STORAGE_PATH } fro
 import { checkProject } from '../src/check.ts';
 import { currentRigFileBinding, sha256 } from '../src/current.ts';
 import { objects } from '../src/direction.ts';
+import type { NextReport } from '../src/next.ts';
 import { jobPrivateRoot } from '../src/job-outbox.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
@@ -532,3 +533,46 @@ sourceOnlyTest('#1171 candidate open verifies a check retained only in adopted r
   expect(traceRows(refusalTrace).map(row => row.event)).toEqual(['compose']);
   expect(readFileSync(recordPath)).toEqual(before);
 }, 20_000);
+
+sourceOnlyTest('#1171 next shows a recorded candidate comment while its package is live', async () => {
+  const { root } = retirementProject();
+  const batch = await startBatch(root, join(root, 'comment-status-trace'));
+  const hosts: JobOwnerHost[] = [];
+  try {
+    hosts.push(...await candidateHosts(root));
+    expect(hosts).toHaveLength(2);
+    const { act } = await collectComment(hosts[0]!, 'The head is cut off.');
+    const now = Date.parse(act.at) + 1;
+    const run = (args: string[]) => runCli(root, args, undefined, undefined, now);
+    const ingest = await run(['comment', root, '--candidate-job', act.jobId, '--from-review', act.actId, '--json']);
+    expect(ingest).toMatchObject({ exit: 0, stderr: '' });
+    const field = (JSON.parse(ingest.stdout) as { comment: string }).comment;
+
+    const next = async (): Promise<NextReport> => {
+      const result = await run(['next', root, '--json']);
+      expect(result).toMatchObject({ exit: 0, stderr: '' });
+      const report = JSON.parse(result.stdout) as NextReport;
+      expect(report.refusals.map(finding => finding.code)).toEqual(Array(3).fill('INTERVIEW_INCOMPLETE'));
+      return report;
+    };
+
+    const live = await next();
+    expect(live.comments).toEqual([expect.objectContaining({ status: 'current', closed: false })]);
+    expect(live.moves).toContainEqual(expect.objectContaining({ field, command: expect.stringContaining('comment --close') }));
+
+    const row = candidateBatchPaths(storage(root)).flatMap(candidateOptionPaths)
+      .find(path => candidateHostBinding(path)?.jobId === act.jobId)!;
+    for (const { path } of live.comments![0]!.saw) {
+      const shadow = join(root, path);
+      mkdirSync(dirname(shadow), { recursive: true });
+      cpSync(join(row, 'package', path), shadow, { errorOnExist: true, force: false });
+    }
+    expect(await run(closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
+    const retired = await next();
+    expect(retired.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: false })]);
+    expect(retired.moves.some(move => move.field === field)).toBe(false);
+  } finally {
+    for (const host of hosts) host.stop();
+    await batch.stop();
+  }
+}, 15_000);

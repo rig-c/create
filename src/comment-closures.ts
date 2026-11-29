@@ -12,10 +12,13 @@
  */
 import { join } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
+import { candidateHostBinding } from './candidate-host.ts';
+import { CANDIDATE_PROOF_FILE, type CandidateProof } from './candidate-proof.ts';
+import { candidateBatchPaths, candidateOptionKey, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { isCurrentProject, sha256 } from './current.ts';
-import { jobHash } from './job-outbox.ts';
+import { jobHash, privateJson } from './job-outbox.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -90,6 +93,31 @@ function readSawBindings(entry: JsonObject): CommentFileBinding[] | undefined {
   return rows;
 }
 
+/** Match the attested receipt and the original job before interpreting package-relative paths. */
+function candidateCommentBase(dir: string, subject: JsonObject, source: Json | undefined): string | undefined {
+  const { set_sha256, ask_id, option_id, receipt_sha256 } = subject;
+  if (!hex64(set_sha256) || !hex64(receipt_sha256) || typeof ask_id !== 'string'
+    || typeof option_id !== 'string' || typeof source !== 'string') return undefined;
+  try {
+    const storage = join(realpathSync(dir), CANDIDATE_STORAGE_PATH);
+    for (const path of candidateBatchPaths(storage)) {
+      if (!lstatSync(join(path, 'ready.json'), { throwIfNoEntry: false })?.isFile()) continue;
+      const batch = readCandidateBatchIdentity(storage, path);
+      if (batch?.setSha256 !== set_sha256) continue;
+      const row = join(path, candidateOptionKey(ask_id, option_id));
+      const pkg = join(row, 'package');
+      if (!lstatSync(pkg, { throwIfNoEntry: false })?.isDirectory() || realpathSync(pkg) !== pkg) continue;
+      const host = candidateHostBinding(row);
+      if (typeof host?.jobId !== 'string' || !source.startsWith(`review act ${host.jobId}/`)) continue;
+      const { selector } = privateJson(join(row, CANDIDATE_PROOF_FILE)) as CandidateProof;
+      if (selector.kind === 'candidate' && selector.setSha256 === set_sha256
+        && selector.askId === ask_id && selector.optionId === option_id && selector.receipt.sha256 === receipt_sha256
+        && diskFileSha256(pkg, selector.receipt.path) === receipt_sha256) return pkg;
+    }
+  } catch { /* An absent or invalid candidate package is earlier. */ }
+  return undefined;
+}
+
 /**
  * Compute status `current` / `earlier` for one `comments[]` entry against the files now on disk
  * (docs/CURRENT-DATA.md §302-308). Never throws and never raises a refusal.
@@ -97,7 +125,9 @@ function readSawBindings(entry: JsonObject): CommentFileBinding[] | undefined {
 export function commentStatus(dir: string, entry: JsonObject): CommentStatus {
   const saw = readSawBindings(entry);
   if (!saw) return 'earlier';
-  return saw.every(row => diskFileSha256(dir, row.path) === row.sha256) ? 'current' : 'earlier';
+  const subject = entry.subject;
+  const base = isObject(subject) && subject.kind === 'candidate' ? candidateCommentBase(dir, subject, entry.source) : dir;
+  return base && saw.every(row => diskFileSha256(base, row.path) === row.sha256) ? 'current' : 'earlier';
 }
 
 /**

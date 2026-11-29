@@ -83,6 +83,10 @@ export function candidateBatchPath(storage: string, batch: CandidateBatchIdentit
   return join(storage, key);
 }
 
+export function candidateOptionKey(askId: string, optionId: string): string {
+  return `option-${createHash('sha256').update(JSON.stringify([askId, optionId])).digest('hex')}`;
+}
+
 export function candidateBatchPaths(storage: string): string[] {
   if (lstatSync(storage, { throwIfNoEntry: false }) === undefined) return [];
   if (!realDirectory(storage)) refuse('JOB_PRIVATE_STORAGE_INVALID', 'scratch/candidates: use a literal candidate directory');

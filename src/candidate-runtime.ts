@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { waitForJobAct, type ActV3, type JobOwnerHost, type JobReviewerBinding } from '@rig-c/review/job-host';
-import { candidateBatchPath, candidateBatchPaths, candidateStorage, candidateStorageBytes, assertCandidateStorage,
+import { candidateBatchPath, candidateBatchPaths, candidateOptionKey, candidateStorage, candidateStorageBytes, assertCandidateStorage,
   CANDIDATE_STORAGE_PATH, CANDIDATE_OPTION_RESERVATION_BYTES, CANDIDATE_COMPOSE_DISK_RESERVE_BYTES,
   CANDIDATE_JOB_STATE_RESERVATION_BYTES, candidateOptionPaths, readCandidateBatchIdentity, type CandidateBatchIdentity } from './candidate-storage.ts';
 import { attachCandidateHost, candidateHostBinding, closeCandidateHost, openCandidateHost, awaitCandidateListenerStop } from './candidate-host.ts';
@@ -40,7 +40,6 @@ interface Request {
   json?: boolean;
 }
 
-const key = (askId: string, optionId: string) => `option-${sha256(JSON.stringify([askId, optionId]))}`;
 const readProject = (root: string): JsonObject => JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
 const asRelative = (root: string, path: string) => relative(root, path).replaceAll('\\', '/');
 
@@ -156,7 +155,7 @@ async function sweep(root: string, storage: string, now: number, closeQuestion?:
 
 async function reusable(root: string, path: string, batch: CandidateBatchIdentity, options: { askId: string; optionId: string }[], reviewer: JobReviewerBinding, project: JsonObject): Promise<{ label: string; url: string }[] | undefined> {
   try {
-    const rows = options.map(option => join(path, key(option.askId, option.optionId)));
+    const rows = options.map(option => join(path, candidateOptionKey(option.askId, option.optionId)));
     if (candidateOptionPaths(path).length !== rows.length) return;
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
     const motion = isObject(project.current) && isObject(project.current.motion) ? project.current.motion : undefined;
@@ -216,7 +215,7 @@ async function openBatch(root: string, storage: string, request: Request, owned:
     for (const option of selection.options) {
       assertBatchStorage(storage, path, batch, snapshotReserve + optionReserve,
         CANDIDATE_COMPOSE_DISK_RESERVE_BYTES + snapshotReserve, option.optionId);
-      const row = join(path, key(option.askId, option.optionId));
+      const row = join(path, candidateOptionKey(option.askId, option.optionId));
       mkdirSync(row, { mode: 0o700 });
       const snapshots = new Map<string, Buffer>();
       const scene = prepareCandidateScene(root, project, option, asRelative(root, join(row, 'camera-free.scene.json')), snapshots);
@@ -238,7 +237,7 @@ async function openBatch(root: string, storage: string, request: Request, owned:
       }
       const links: { label: string; url: string }[] = [];
       for (const option of selection.options) {
-        const row = join(path, key(option.askId, option.optionId));
+        const row = join(path, candidateOptionKey(option.askId, option.optionId));
         const proof = readCandidateProof(root, row, batch);
         if (candidateSourceChanged(root, latest, proof)) {
           invalidCandidate(asRelative(root, row), option.optionId);

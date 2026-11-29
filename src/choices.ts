@@ -1,4 +1,4 @@
-import { SceneError, currentScene, sceneCurrentAt, sceneReference } from './scene.ts';
+import { SceneError, committedScene, currentScene, sceneCurrentAt, sceneReference } from './scene.ts';
 import { acceptedReviewVerdict, humanReviewVerdicts, readVersions } from './review.ts';
 import { intakeContext } from './intake.ts';
 /** Per-ask proposals and human selections. No producer is run or measurement derived here. */
@@ -710,6 +710,16 @@ function windForOptions(dir: string, project: JsonObject, set: JsonObject) {
   const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
   if (isObject(context) && context.kind === 'rig' && typeof context.rig_version === 'number') {
     return readComposeWindResult(dir, project, undefined, context.rig_version);
+  }
+  if (isObject(context) && context.kind === 'scene' && isObject(context.scene)) {
+    try {
+      const scene = committedScene(dir, project, context.scene);
+      return isObject(scene.rig) && typeof scene.rig.version === 'number'
+        ? readComposeWindResult(dir, project, undefined, scene.rig.version) : undefined;
+    } catch (error) {
+      if (!(error instanceof SceneError)) throw error;
+      return;
+    }
   }
   // A retained answer may predate the current rig. Read only the source it showed.
   if (!rig || !(date(rig.at) <= date(set.drafted_at))) return;

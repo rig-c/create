@@ -5,10 +5,11 @@ import { asArray, asString, collectItems, collectSignoffs, isCurrentPathProject,
 import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
+import { currentAdvanceOutputFinding } from './job-advance.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
 import { amendmentResetsStep, collectAmendments } from './amend.ts';
-import { collectReopens, liveSignoff } from './reopen.ts';
+import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 /** Dates a history link break by the earliest recorded event the unrecorded move must follow. */
@@ -16,6 +17,9 @@ export const PROGRESS_HISTORY_SINCE = '2026-11-08T00:00:00Z';
 
 /** Dates the post authoring requirement on a post → direction-review move by the advance's own `at`. */
 export const DIRECTION_REVIEW_ADVANCE_SINCE = '2026-11-18T00:00:00Z';
+
+/** Dates completeness at the current-path accepted boundary by the move's own `at`. */
+export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
 
 /** Dates the required painting declaration by the move into production rigging. */
 export const RIGGING_INTERVIEW_PAINTING_SINCE = '2026-11-22T00:00:00Z';
@@ -271,6 +275,44 @@ export function checkDirectionReviewAdvances(ctx: Ctx, forwardWrite = false): vo
       message: `${path}: the post → direction-review move predates ${DIRECTION_REVIEW_ADVANCE_SINCE} and lacks ${missing}; preserve the historical move or reopen post and ${remedy}`,
     });
   }
+}
+
+/** Check the active acceptance. Later amendments and reopens start a new walk. */
+export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | undefined, reopens: readonly Reopen[], forwardWrite: boolean): void {
+  const at = Date.parse(String(move?.at));
+  if (!forwardWrite && Number.isFinite(at) && !liveSignoff(reopens, 'accepted', at)) return;
+  const noPost = !forwardWrite && typeof move?.post_not_passed === 'boolean' ? move.post_not_passed : postNotPassed(ctx);
+  const requiredStage = noPost ? 'post-interview' : 'direction-review';
+  const missing: string[] = [];
+  if (stageIndex(from) < stageIndex(requiredStage)) {
+    missing.push(`effective stage is ${from}; complete the work and run rig-create advance ${requiredStage}`);
+  }
+  if (!noPost) {
+    const steps = forwardWrite || move === undefined ? ctx.steps.map(step => step.record) : asArray(move.steps_before);
+    for (const step of steps.filter(isObject)) {
+      if (step.phase === 'post' && step.status !== 'done') {
+        const id = String(step.id);
+        missing.push(`plan.steps[${id}].status is ${String(step.status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
+      }
+    }
+    const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
+    // Today's bytes and input bindings can change after a valid historical move.
+    if (!isObject(direction)) {
+      missing.push('current.direction is absent; compose and run rig-create record direction');
+    } else if (!liveSignoff(reopens, 'post', Date.parse(String(direction.at))) || (forwardWrite
+      && currentAdvanceOutputFinding(ctx.dir, ctx.project, 'direction-review', {
+        refusals: ctx.refusals.filter(f => f.path === 'current.direction' || f.path.startsWith('current.direction.')),
+        warnings: ctx.warnings,
+      }))) {
+      missing.push('current.direction is stale or invalid; rebuild and run rig-create record direction');
+    }
+  }
+  if (missing.length === 0) return;
+  const path = 'project.json.stage';
+  const finding = { code: 'ADVANCE_ACCEPTED_INCOMPLETE', path, message: `${path}: ${missing.join('. ')}.` };
+  if (forwardWrite) ctx.refusals.unshift(finding);
+  else if (at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
+  else ctx.warnings.push(finding);
 }
 
 export const STEP_STATUSES = ['pending', 'in-progress', 'at-checkpoint', 'done'] as const;

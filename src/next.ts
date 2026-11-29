@@ -61,7 +61,7 @@ import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts';
 import { resolveAdoptSource } from './record-adopt.ts';
-import { humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
+import { currentRigAmendmentFinding, humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
@@ -1998,8 +1998,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   }
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
-      && isObject(project.current) && isObject(project.current.rig)
-      && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.rig')) {
+      && isObject(project.current) && isObject(project.current.rig)) {
+      const amended = currentRigAmendmentFinding(project, project.current.rig);
+      if (amended) return { ...result, accepted: false,
+        refusals: [{ code: amended.code, field: amended.path, message: amended.message, fix: amended.fix }] };
+      if (report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.rig')) return result;
       return { ...result, moves: [...result.moves, {
         role: 'agent', field: 'current.rig', awaits: 'current.rig',
         command: `rig-create handoff ${shellWord(dir)} --json`,

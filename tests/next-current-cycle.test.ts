@@ -13,6 +13,7 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { handoff } from '../src/review.ts';
 import { Refusal } from '../src/refusal.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { signoffCommand } from '../src/signoff.ts';
@@ -123,6 +124,16 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         return 0;
       }
       if (writer !== 'init') {
+        if (skipSignoffs && writer === 'advance' && args[1] === 'rig-review') {
+          const path = join(dir, 'project.json');
+          const before = readFileSync(path);
+          expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({ ok: true, stage: 'rigging' });
+          expect(() => advanceCommand(['accepted', dir], at)).toThrow(expect.objectContaining({
+            code: 'ADVANCE_ACCEPTED_INCOMPLETE',
+            message: expect.stringContaining('effective stage is rigging'),
+          }));
+          expect(readFileSync(path)).toEqual(before);
+        }
         const words = writer === 'structure-snapshot' ? 1 : writer === 'plan' || writer === 'step-status' ? 3 : 2;
         const { report, offered } = assertOffered(`rig-create ${args.slice(0, words).join(' ')}`, now);
         if (writer === 'record' && (args[1] === 'parts' || args[1] === 'rig')) {
@@ -220,7 +231,7 @@ if (process.argv[2] === '--replay-current-example') {
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 
-  test('#1062 current path reaches accepted with the 3 post-interview picks only, tells each stage plan once, and prints no missing-signoff move at accepted', () => {
+  test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with three picks and no signoffs', () => {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay-nosign'), '--skip-signoffs'], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -494,12 +505,17 @@ if (process.argv[2] === '--replay-current-example') {
       refusals: [],
       warnings: [],
     });
+    expect(() => handoff(rigDir, null, t)).toThrow(expect.objectContaining({
+      code: 'HANDOFF_RIG_AMENDED',
+      message: expect.stringContaining('amendments[0]'),
+    }));
     expect(nextProject(rigDir, t)).toMatchObject({
       stage: 'accepted',
       effective_stage: 'accepted',
-      accepted: true,
+      accepted: false,
       awaits: [],
-      moves: [{ command: `rig-create handoff ${rigDir} --json` }],
+      moves: [],
+      refusals: [{ code: 'HANDOFF_RIG_AMENDED', field: 'current.rig' }],
     });
     expect(asArray((JSON.parse(readFileSync(join(rigDir, 'project.json'), 'utf8')) as JsonObject).signoffs)).toEqual([]);
 

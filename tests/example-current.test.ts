@@ -3,14 +3,16 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
-import { checkProject } from '../src/check.ts';
+import { amendCommand } from '../src/amend.ts';
+import { checkProject, formatReport } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextProject } from '../src/next.ts';
 import { handoff } from '../src/review.ts';
 import { outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
+import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
 import { arr, obj } from './fixtures.ts';
@@ -63,6 +65,87 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     save();
     writeFileSync(join(dir, files[0]!.path), 'changed');
     expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'RIG_VERSION_UNACCEPTED' }));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('#1237 completing reset steps without rebuilding the amended rig does not authorize handoff', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-amended-handoff-'));
+  let now = EXAMPLE_ANCHOR + 5 * 60_000;
+  try {
+    cpSync(retained, dir, { recursive: true });
+    const projectFile = join(dir, 'project.json');
+    const read = () => JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
+    const rig = obj(obj(read().current).rig);
+    const change = 'evidence/motion-change.json';
+    const words = join(dir, 'owner-words.txt');
+    writeFileSync(join(dir, change), '{"wind":2}\n');
+    writeFileSync(words, 'Change the wind track.\n');
+    expect(amendCommand(['rigging', dir, '--kind', 'motion-track', '--target', 'wind', '--change', change,
+      '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now - 1000).toISOString(),
+      '--relayed-by', 'agent'], now).exit).toBe(0);
+    const amended = checkProject(dir, undefined, { now, readOnly: true });
+    expect(amended).toMatchObject({ stage: 'accepted', effective_stage: 'rigging' });
+    expect(formatReport(amended).split('\n').at(-1)).toMatch(/complete for stage rigging \(recorded stage accepted\)$/);
+
+    for (const step of arr(obj(read().plan).steps).map(obj).filter(step => step.status === 'pending')) {
+      for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+        expect(stepStatusCommand([String(step.id), status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
+      }
+    }
+    for (const stage of ['rig-review', 'post-interview', 'post']) {
+      expect(advanceCommand([stage, dir], now += 1000).exit).toBe(0);
+    }
+    cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
+    expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now += 1000).exit).toBe(0);
+    for (const stage of ['direction-review', 'accepted']) {
+      expect(advanceCommand([stage, dir], now += 1000).exit).toBe(0);
+    }
+    expect(obj(obj(read().current).rig)).toEqual(rig);
+    expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({
+      code: 'HANDOFF_RIG_AMENDED',
+      message: expect.stringContaining('current.rig:'),
+    }));
+    expect(nextProject(dir, now)).toMatchObject({
+      refusals: [{ code: 'HANDOFF_RIG_AMENDED', field: 'current.rig' }], moves: [],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('#1238 check dates incomplete recorded current acceptance by the move', () => {
+  const project = JSON.parse(readFileSync(join(retained, 'project.json'), 'utf8')) as JsonObject;
+  const last = obj(arr(project.advances).at(-1));
+  last.from_stage = 'post';
+  const finding = expect.objectContaining({
+    code: 'ADVANCE_ACCEPTED_INCOMPLETE', path: 'project.json.stage',
+    message: expect.stringContaining('effective stage is post'),
+  });
+  expect(checkProject(retained, project, { now: EXAMPLE_ANCHOR, readOnly: true }).refusals).toContainEqual(finding);
+  last.at = new Date(Date.parse(ADVANCE_ACCEPTED_SINCE) - 1).toISOString();
+  const historical = checkProject(retained, project, { now: EXAMPLE_ANCHOR, readOnly: true });
+  expect(historical.refusals).not.toContainEqual(finding);
+  expect(historical.warnings).toContainEqual(finding);
+});
+
+test('#1238 a later direction edit preserves historical acceptance and refuses a new accepted move', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-accepted-direction-edit-'));
+  const now = EXAMPLE_ANCHOR + 5 * 60_000;
+  try {
+    cpSync(retained, dir, { recursive: true });
+    const direction = join(dir, 'specs/direction/direction.json');
+    writeFileSync(direction, `${readFileSync(direction, 'utf8')}\n`);
+    const report = checkProject(dir, undefined, { now, readOnly: true });
+    expect(report.refusals.map(f => f.code)).not.toContain('ADVANCE_ACCEPTED_INCOMPLETE');
+    expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+    const project = join(dir, 'project.json');
+    const before = readFileSync(project);
+    expect(() => advanceCommand(['accepted', dir], now)).toThrow(expect.objectContaining({
+      code: 'ADVANCE_ACCEPTED_INCOMPLETE', message: expect.stringContaining('current.direction is stale'),
+    }));
+    expect(readFileSync(project)).toEqual(before);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

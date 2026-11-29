@@ -8,12 +8,13 @@ import { stageAdoptedCompose } from '../src/adopted-compose.ts';
 import type { JobCommentOnlyAct, JobOwnerHost } from '@rig-c/review/job-host';
 import { attachCandidateHost, candidateHostBinding } from '../src/candidate-host.ts';
 import { CANDIDATE_PROOF_FILE } from '../src/candidate-proof.ts';
+import { listCandidateActs } from '../src/candidate-runtime.ts';
 import { candidateBatchPaths, candidateOptionPaths, CANDIDATE_STORAGE_PATH } from '../src/candidate-storage.ts';
 import { checkProject } from '../src/check.ts';
 import { currentRigFileBinding, sha256 } from '../src/current.ts';
 import { objects } from '../src/direction.ts';
 import type { NextReport } from '../src/next.ts';
-import { jobPrivateRoot } from '../src/job-outbox.ts';
+import { jobPrivateRoot, readWriterBinding } from '../src/job-outbox.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
 import {
@@ -570,6 +571,60 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
     const retired = await next();
     expect(retired.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: false })]);
     expect(retired.moves.some(move => move.field === field)).toBe(false);
+  } finally {
+    for (const host of hosts) host.stop();
+    await batch.stop();
+  }
+}, 15_000);
+
+test('#1209 job acts lists and imports finalized candidate comments after candidate open stops', async () => {
+  const { root } = retirementProject();
+  const batch = await startBatch(root, join(root, 'stopped-open-trace'));
+  const hosts: JobOwnerHost[] = [];
+  try {
+    expect(readWriterBinding(root)).toBeNull();
+    hosts.push(...await candidateHosts(root));
+    expect(hosts).toHaveLength(2);
+    const comment = await collectComment(hosts[0]!, NOTES[0]!);
+    const closedOrigins = hosts.map(host => ({ origin: host.origin, jobId: host.session.jobId }));
+    while (hosts.length) hosts.pop()!.stop();
+    await batch.stop();
+
+    const rows = candidateBatchPaths(storage(root)).flatMap(candidateOptionPaths);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      const binding = candidateHostBinding(row)!;
+      expect(typeof binding.origin).toBe('string');
+      expect(typeof binding.jobId).toBe('string');
+      const hostRecord = JSON.parse(readFileSync(join(row, 'state/job-ui', `${binding.jobId}.json`), 'utf8')) as { pid: number };
+      expect(() => process.kill(hostRecord.pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' }));
+    }
+    for (const { origin, jobId } of closedOrigins) await expectListenerClosed(origin, jobId);
+
+    const listed = await runCli(root, ['job', 'acts', '.', '--json']);
+    const now = Date.parse(comment.act.at) + 1;
+    const imported = await runCli(root, [
+      'comment', '.', '--candidate-job', comment.act.jobId, '--from-review', comment.act.actId, '--json',
+    ], undefined, undefined, now);
+    const direct = await listCandidateActs(root, record(root));
+
+    const expectedAct = expect.objectContaining({
+      actId: comment.act.actId,
+      publicationId: comment.act.publicationId,
+      kind: 'comments',
+      args: ['comment', root, '--candidate-job', comment.act.jobId, '--from-review', comment.act.actId],
+    });
+    expect({ exit: listed.exit, stderr: listed.stderr }).toEqual({ exit: 0, stderr: '' });
+    expect(JSON.parse(listed.stdout)).toEqual({
+      jobId: expect.any(String),
+      acts: [expectedAct],
+      ingested: [],
+      asked: 0,
+    });
+    expect({ exit: imported.exit, stderr: imported.stderr }).toEqual({ exit: 0, stderr: '' });
+    expect(JSON.parse(imported.stdout)).toMatchObject({ comment: 'comments[0]', corrections: 0 });
+    expectOrdinaryComment(root, comment);
+    expect(direct).toEqual({ jobId: expect.any(String), acts: [] });
   } finally {
     for (const host of hosts) host.stop();
     await batch.stop();

@@ -309,7 +309,7 @@ export async function listCandidateActs(root: string, project: JsonObject, wait?
         const link = readLink(row);
         const binding = link ? candidateHostBinding(row) : undefined;
         if (!binding) continue;
-        const host = await attachCandidateHost(row, binding);
+        const host = await attachCandidateHost(row, binding, true);
         if (!host) continue;
         jobId ??= binding.jobId;
         if (wait) hosts.add(host);
@@ -363,7 +363,7 @@ async function importComment(root: string, jobId: string, actId: string, now: nu
       const binding = candidateHostBinding(row);
       const link = readLink(row);
       if (binding?.jobId !== jobId || !link) continue;
-      const host = await attachCandidateHost(row, binding);
+      const host = await attachCandidateHost(row, binding, true);
       if (!host) continue;
       try { return await ingestFromCandidate(root, host, link, actId, now, json); }
       finally { host.stop(); }

@@ -6,6 +6,7 @@ import { recordCheckReads } from '../src/check-reads.ts';
 import { optionContext, optionContextFiles, optionFile, sha256, validateContext } from '../src/choices.ts';
 import { outputSetHash, treeFiles } from '../src/current.ts';
 import { readRecordPublished } from '../src/job-publication.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { recordCommand } from '../src/record.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
@@ -406,4 +407,69 @@ test('a retained answer refuses tampering with its sealed context and bound appr
   expect(findings()).toContainEqual(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_FILE', path: camera.path }));
   choice.set = tampered;
   expect(findings()).toContainEqual(staleAnswer);
+});
+
+test('#1150 registers a current-rig post option set from next with no hand-computed hash and names current-rig on stale contexts', () => {
+  const dir = postProject();
+  const recordFile = join(dir, 'project.json');
+  expect(recordCommand(stageProducerRig(dir, 'specs/rig/current-from-next.json'), Date.parse(builtAt)).exit).toBe(0);
+
+  const jsonReport = JSON.parse(nextCommand([dir, '--json'], draftTime).stdout) as NextReport;
+  const textReport = nextCommand([dir], draftTime).stdout;
+  const textLine = textReport.split('\n').find(line => line.startsWith('  post_option_context: '));
+  expect(textLine).toBeDefined();
+  const fromNext = JSON.parse(textLine!.slice('  post_option_context: '.length)) as JsonObject;
+  expect(jsonReport.post_option_context).toEqual(fromNext);
+  expect(fromNext).toMatchObject({ kind: 'current-rig', target: { subject: 'current.rig' } });
+
+  const project = load(dir);
+  const item = collectItems(project, { collection: null }).find(entry => entry.id === questionId)!;
+  const { set: templateSet } = optionFile(dir, obj(obj(item.raw).choice).set);
+  const before = readFileSync(recordFile);
+
+  // Numbered {kind: "rig"} context on a current rig refuses INTERVIEW_OPTIONS_STALE and names current-rig.
+  const numberedPath = 'evidence/interview/camera-numbered-stale.json';
+  writeFileSync(join(dir, numberedPath), JSON.stringify({
+    ...templateSet, id: 'camera-numbered-stale', drafted_at: draftedAt,
+  }));
+  testClock.set(selectionTime);
+  expect(() => interviewOptionsCommand([questionId, dir, '--file', numberedPath]))
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_STALE',
+      message: expect.stringContaining('current-rig'),
+    }));
+  expect(readFileSync(recordFile)).toEqual(before);
+
+  // Stale current-rig digest refuses INTERVIEW_OPTIONS_STALE and names current-rig.
+  const staleDigestPath = 'evidence/interview/camera-stale-digest.json';
+  writeFileSync(join(dir, staleDigestPath), JSON.stringify({
+    ...templateSet, id: 'camera-stale-digest', drafted_at: draftedAt,
+    context: { ...fromNext, target: { ...obj(fromNext.target), record_sha256: '0'.repeat(64) } },
+  }));
+  expect(() => interviewOptionsCommand([questionId, dir, '--file', staleDigestPath]))
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_STALE',
+      message: expect.stringContaining('current-rig'),
+    }));
+  expect(readFileSync(recordFile)).toEqual(before);
+
+  // Registering with the exact context printed by next needs no hand-computed hash.
+  const freshPath = 'evidence/interview/camera-from-next.json';
+  writeFileSync(join(dir, freshPath), JSON.stringify({
+    ...templateSet, id: 'camera-from-next', drafted_at: draftedAt, context: fromNext,
+  }));
+  const registered = JSON.parse(interviewOptionsCommand([questionId, dir, '--file', freshPath])) as { path: string; sha256: string };
+  expect(registered.path).toBe(freshPath);
+  expect(checkProject(dir, undefined, { now: selectionTime, readOnly: true }).refusals).toEqual([]);
+
+  // When a pending set becomes stale on a current rig, next's refusal fix names current-rig.
+  const mutated = load(dir);
+  obj(obj(mutated.current).rig).at = rebuiltAt;
+  writeFileSync(recordFile, JSON.stringify(mutated));
+  const staleNext = nextProject(dir, Date.parse(rebuiltAt));
+  expect(staleNext.refusals).toContainEqual(expect.objectContaining({
+    code: 'INTERVIEW_OPTIONS_STALE',
+    field: 'interview.post.items[camera_depth].guide.pending_options',
+    fix: expect.stringContaining('current-rig'),
+  }));
 });

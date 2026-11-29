@@ -43,10 +43,8 @@ Feedback and approval never gate writes. Machine-read values:
    motion against the painting at a fixed view.
 4. **Direction (`direction`).** Ask camera/depth, timing and composition in chat
    against the recorded rig. See `templates/example-current` for option sets.
-   For a new rig, refresh `drafted_at`,
-   `current-rig` run/config paths and hashes, and `target.files_sha256`.
-   Hash compact, recursively key-sorted rig JSON for `target.record_sha256`.
-   Include `signoff_at` only with a signoff. Retain each set with
+   For a recorded or adopted rig, set `drafted_at` and copy
+   `post_option_context` from `rig-create next` into `context`. Retain each set with
    `rig-create interview-options <question> --file <set.json>`. Relay picks with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
    After each pick, finish next's post-interview work before advancing.

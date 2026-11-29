@@ -178,27 +178,37 @@ function currentRigApproval(project: JsonObject, reopens: Reopen[], at: number) 
   if (approval && !ownerChatAuthorityFinding(approval.record, `signoffs[${approval.index}]`, approval.record.verbatim)) return approval;
 }
 
-function currentRigOptionContext(project: JsonObject, at: number, dir?: string): JsonObject {
+export function expectedRigContextKind(project: JsonObject): 'adopted-rig' | 'current-rig' {
+  return isObject(project.current) && isObject(project.current.rig) && project.current.rig.adopted !== undefined
+    ? 'adopted-rig'
+    : 'current-rig';
+}
+
+export function currentRigOptionContext(project: JsonObject, at: number, dir?: string): JsonObject {
   if (dir === undefined) fail('INTERVIEW_OPTIONS_STALE', 'current.rig: pass the project folder to verify current rig option context');
   const rig = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(rig) || !Number.isFinite(date(rig.at)) || date(rig.at) > at) {
-    fail('INTERVIEW_OPTIONS_STALE', 'current.rig: record the current rig before drafting post options');
+  if (!isObject(rig) || !Number.isFinite(date(rig.at))) {
+    fail('INTERVIEW_OPTIONS_STALE', 'current.rig: record the current rig before drafting current-rig post options');
+  }
+  if (date(rig.at) > at) {
+    const needed = expectedRigContextKind(project);
+    fail('INTERVIEW_OPTIONS_STALE', `current.rig: option set predates current.rig (${String(rig.at)}); refresh drafted_at and redraft with ${needed} context from rig-create next`);
   }
   if (rig.adopted !== undefined) {
     const issue = adoptedRigInventoryProblem(dir, project, rig, { requireComplete: false });
-    if (issue) fail('INTERVIEW_OPTIONS_STALE', `${issue}; restore the adopted record and its numbered bindings`);
-    for (const binding of asArray(rig.built_from)) verifyBinding(dir, binding, true);
+    if (issue) fail('INTERVIEW_OPTIONS_STALE', `${issue}; restore the adopted record and its numbered bindings for adopted-rig context`);
+    for (const binding of asArray(rig.built_from)) verifyBinding(dir, binding, true, 'adopted-rig');
     const target = { subject: 'current.rig', record_sha256: sha256(Buffer.from(JSON.stringify(sorted(rig)))), files_sha256: rig.files_sha256! };
     const run = isObject(rig.run) ? { path: rig.run.path!, sha256: rig.run.sha256! } : undefined;
     return { kind: 'adopted-rig', target, ...(run ? { run } : {}) };
   }
   if (!isObject(rig.run) || !text(rig.run.path) || !text(rig.run.sha256)) {
-    fail('INTERVIEW_OPTIONS_STALE', 'current.rig: record the current rig and its producer run before drafting post options');
+    fail('INTERVIEW_OPTIONS_STALE', 'current.rig: record the current rig and its producer run before drafting current-rig post options');
   }
   let target: JsonObject;
   try { target = currentTargetFor(dir, project, 'rig'); }
   catch (error) {
-    fail('INTERVIEW_OPTIONS_STALE', `current.rig: ${error instanceof Error ? error.message : String(error)}; restore the recorded outputs or record the current rig again`);
+    fail('INTERVIEW_OPTIONS_STALE', `current.rig: ${error instanceof Error ? error.message : String(error)}; restore the recorded outputs or record the current rig again for current-rig context`);
   }
   const cutoffs = collectReopens(project, []).filter(reopen => reopen.at <= at);
   const latestSignoff = collectSignoffs(project, []).filter(signoff => signoff.stage === 'rig-review' && signoff.checkpoint === null
@@ -215,17 +225,17 @@ function currentRigOptionContext(project: JsonObject, at: number, dir?: string):
   }
 
   const run = { path: rig.run.path, sha256: rig.run.sha256 };
-  const bytes = verifyBinding(dir, run, true)!;
+  const bytes = verifyBinding(dir, run, true, 'current-rig')!;
   let producer: ReturnType<typeof validateRunRecord>;
   try { producer = validateRunRecord(bytes, run.path, { specs: ['rig-run/1', 'rig-run/2', 'rig-run/3'] }); }
   catch (error) {
     if (!(error instanceof RunRecordError)) throw error;
-    fail('INTERVIEW_OPTIONS_STALE', `${error.path}: ${error.why}; rebuild and record the current rig`);
+    fail('INTERVIEW_OPTIONS_STALE', `${error.path}: ${error.why}; rebuild and record the current rig for current-rig context`);
   }
   const { spec, record } = producer;
   const expectedRun = spec === 'rig-run/1' ? 'outputs/rig/run.json' : 'outputs/rig/build-run.json';
   if (run.path !== expectedRun || record.command !== (spec === 'rig-run/1' ? 'rig' : 'build') || !isObject(record.config) || !text(record.config.sha256)) {
-    fail('INTERVIEW_OPTIONS_STALE', `${run.path}: retain the current rig's primary producer run and config`);
+    fail('INTERVIEW_OPTIONS_STALE', `${run.path}: retain the current rig's primary producer run and config for current-rig context`);
   }
   // record rig binds --config by the producer digest. The run's path is relative to its original output directory.
   const configHash = record.config.sha256;
@@ -235,7 +245,7 @@ function currentRigOptionContext(project: JsonObject, at: number, dir?: string):
     fail('INTERVIEW_OPTIONS_STALE', 'current.rig.built_from: the producer config digest must bind one file; record the rig with an unambiguous config');
   }
   const config = { path: matches[0]!.path!, sha256: configHash };
-  verifyBinding(dir, config, true);
+  verifyBinding(dir, config, true, 'current-rig');
   return { kind: 'current-rig', target, ...(liveApproval ? { signoff_at: liveApproval.record.at! } : {}), run, config };
 }
 
@@ -329,7 +339,7 @@ export function optionContext(project: JsonObject, stage: string, at: number, di
   return { kind: 'rig', rig_version: rig.n as Json, signoff_at: signoff.record.at as Json, config: provenance.config, parts: draft.parts };
 }
 
-function verifyBinding(dir: string, binding: Json, fresh: boolean): Buffer | undefined {
+function verifyBinding(dir: string, binding: Json, fresh: boolean, rigKind?: 'current-rig' | 'adopted-rig'): Buffer | undefined {
   if (!isObject(binding) || !text(binding.path) || !digest(binding.sha256) || isAbsolute(binding.path)) fail('INTERVIEW_OPTIONS_STALE', 'invalid context file binding');
   try {
     if (binding.path.startsWith('derived/drafts/')) {
@@ -342,7 +352,10 @@ function verifyBinding(dir: string, binding: Json, fresh: boolean): Buffer | und
     const bytes = readFileSync(file);
     if (sha256(bytes) !== binding.sha256) throw Error('context file changed or escaped');
     return bytes;
-  } catch (e) { fail('INTERVIEW_OPTIONS_STALE', `${String(binding.path)}: ${e instanceof Error ? e.message : String(e)}; redraft against current retained context`); }
+  } catch (e) {
+    const remedy = rigKind ? `restore the bound files and redraft with ${rigKind} context from rig-create next` : 'redraft against current retained context';
+    fail('INTERVIEW_OPTIONS_STALE', `${String(binding.path)}: ${e instanceof Error ? e.message : String(e)}; ${remedy}`);
+  }
 }
 function contextDifference(expected: Json | undefined, actual: Json | undefined, path: string): string {
   const arrays = Array.isArray(expected) && Array.isArray(actual);
@@ -382,7 +395,10 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
   const currentRig = kind === 'current-rig' || kind === 'adopted-rig';
   const contextProject = kind === 'rig' || currentRig ? { ...project, scenes: [] } : project;
   if (kind === 'rig' && project.current !== undefined) {
-    if (fresh && !retainedPostOptionSet(dir, project, set)) fail('INTERVIEW_OPTIONS_STALE', 'context: draft new post options against current.rig or the current scene');
+    if (fresh && !retainedPostOptionSet(dir, project, set)) {
+      const needed = expectedRigContextKind(project);
+      fail('INTERVIEW_OPTIONS_STALE', `context: draft new post options with ${needed} context (from rig-create next) or the current scene`);
+    }
     // A retained numbered ask still binds the version the owner originally saw.
     delete contextProject.current;
   }
@@ -404,7 +420,10 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
           : expected;
         if (!equal(comparable, set.context)) {
           const difference = contextDifference(comparable, set.context, 'context');
-          fail('INTERVIEW_OPTIONS_STALE', `options no longer match the live context: ${difference}; redraft against current accepted inputs`);
+          const remedy = comparable.kind === 'current-rig' || comparable.kind === 'adopted-rig'
+            ? `redraft with ${comparable.kind} context from rig-create next`
+            : 'redraft against current accepted inputs';
+          fail('INTERVIEW_OPTIONS_STALE', `options no longer match the live context: ${difference}; ${remedy}`);
         }
       }
     };
@@ -419,7 +438,10 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
     }
   }
   validateContextReopens(collectReopens(project, []), set, drafted, at);
-  for (const file of optionContextFiles(set.context as JsonObject)) verifyBinding(dir, file, fresh);
+  const rigKind = isObject(set.context) && (set.context.kind === 'current-rig' || set.context.kind === 'adopted-rig')
+    ? set.context.kind
+    : undefined;
+  for (const file of optionContextFiles(set.context as JsonObject)) verifyBinding(dir, file, fresh, rigKind);
 }
 
 /** The context file bindings needed when publishing or validating live options. */
@@ -581,7 +603,7 @@ function validateAnsweredContext(dir: string, project: JsonObject, set: JsonObje
       || Object.keys(context).length !== (run === undefined ? 2 : 3) || !isObject(target) || Object.keys(target).length !== 3
       || (run !== undefined && (!historicalBinding(run) || !/^outputs\/v[1-9]\d*\/out\/(rig|check\/build)\/run\.json$/.test(run.path)))
       || target.subject !== 'current.rig' || !digest(target.record_sha256) || !digest(target.files_sha256)) {
-      fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed adopted rig target shown for this answer');
+      fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed adopted-rig target shown for this answer');
     }
     validateContextReopens(collectReopens(project, []), set, drafted, at);
     return;

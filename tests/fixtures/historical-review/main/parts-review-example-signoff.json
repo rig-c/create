@@ -1,0 +1,18 @@
+{
+  "stage": "parts-review",
+  "checkpoint": null,
+  "by": "user",
+  "at": "2026-11-27T00:00:37.000Z",
+  "verbatim": "  좋아\r\n초안대로\n\n",
+  "evidence": {
+    "kind": "parts-verdict",
+    "path": "evidence/review-reads/51f0792d87cb087c95073e4cd1ef9fb44d2e2f45a26e0cbeb6f502e76949f689.json",
+    "sha256": "51f0792d87cb087c95073e4cd1ef9fb44d2e2f45a26e0cbeb6f502e76949f689",
+    "spec": "rig-create/parts-verdict-cli@1"
+  },
+  "draft_id": "example",
+  "structure": {
+    "path": "evidence/structure-example.json",
+    "sha256": "a561a54753e0f33d63da412f0652f18c2a85255a33f59a00703a4d24e89856a9"
+  }
+}

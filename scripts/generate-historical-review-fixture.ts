@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
@@ -8,6 +8,7 @@ import { generatorArgs } from './generator-args.ts';
 const repo = join(import.meta.dir, '..');
 const frozen = join(repo, 'tests/fixtures/historical-review/main');
 const release = '@rig-c/create@1.27.0';
+const firstRelease = '@rig-c/create@1.0.0';
 const verdictAt = '2026-11-28T12:00:00.000Z';
 const bytes = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const project = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -21,13 +22,22 @@ function generate(out: string, scratch: string): void {
   writeFileSync(join(bin, 'bun'), '#!/bin/sh\nexec "$FIXTURE_BUN" --preload "$FIXTURE_CLOCK" "$@"\n', { mode: 0o700 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, FIXTURE_BUN: process.execPath,
     FIXTURE_CLOCK: clock, npm_config_cache: join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
-  function run(at: string, ...args: string[]): Buffer {
-    const result = Bun.spawnSync(['npx', '-y', release, ...args], {
-      cwd: scratch, env: { ...env, FIXTURE_NOW: at }, stdout: 'pipe', stderr: 'pipe',
+  const firstInstall = join(scratch, 'first-release');
+  mkdirSync(firstInstall);
+  writeFileSync(join(firstInstall, 'package.json'), '{"private":true}\n');
+  const install = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', firstRelease],
+    { cwd: firstInstall, env, stdout: 'pipe', stderr: 'pipe' });
+  if (install.exitCode !== 0) throw Error(`${firstRelease} install exited ${install.exitCode}\n${install.stderr}`);
+  const firstModules = join(firstInstall, 'node_modules');
+  function invoke(writer: string, cwd: string, at: string, args: string[]): Buffer {
+    const result = Bun.spawnSync(['npx', '-y', writer, ...args], {
+      cwd, env: { ...env, FIXTURE_NOW: at }, stdout: 'pipe', stderr: 'pipe',
     });
-    if (result.exitCode !== 0) throw Error(`${release} ${args.slice(0, 2).join(' ')} exited ${result.exitCode}\n${result.stderr}`);
+    if (result.exitCode !== 0) throw Error(`${writer} ${args.slice(0, 2).join(' ')} exited ${result.exitCode}\n${result.stderr}`);
     return result.stdout;
   }
+  const run = (at: string, ...args: string[]) => invoke(release, scratch, at, args);
+  const runFirst = (at: string, ...args: string[]) => invoke(firstRelease, firstInstall, at, args);
   function signoff(dir: string, name: string, at: string, stage: string, n: string, by: string, flags: string[]): void {
     const output = run(at, 'signoff', stage, dir, '--version', n, '--by', by, ...flags, '--json');
     if (output.toString() !== bytes(arr(project(dir).signoffs).at(-1))) throw Error(`${name}: signoff output differs from stored row`);
@@ -67,10 +77,38 @@ function generate(out: string, scratch: string): void {
     record.versions = [...historical.versions, version(record, 3), version(record, 4)];
     version(record, 3).answers_feedback = [];
   }, 'legacy-example-project.json', historical.files);
-  run(verdictAt, 'review', '3', migrated, '--verdict', 'provisional', '--by', 'owner', '--review', 'direction-review',
+  runFirst(verdictAt, 'review', '3', migrated, '--verdict', 'provisional', '--by', 'owner', '--review', 'direction-review',
     '--verbatim', 'Checking the carried timing item.', '--source', 'chat', '--answers-feedback', '1:0', '--answers-feedback', '2:0');
   const v3 = version(project(migrated), 3);
   writeFileSync(join(out, 'pre-interview-v3-provisional.json'), bytes({ verdict: arr(v3.verdicts).at(-1), answers_feedback: v3.answers_feedback }));
+
+  const accepted = join(scratch, 'accepted');
+  cpSync(join(chain, 'checkpoints/3-rig-review'), accepted, { recursive: true });
+  // The 1.0.0 signoff resolves the project-local Parts config reader.
+  symlinkSync(firstModules, join(accepted, 'node_modules'), 'dir');
+  const rigApproval = join(accepted, 'evidence/approval.txt');
+  runFirst(verdictAt, 'review', '1', accepted, '--verdict', 'accepted', '--by', 'user', '--review', 'rig-review',
+    '--verbatim', readFileSync(rigApproval, 'utf8'), '--source', 'synthetic example');
+  const signedRig = runFirst(verdictAt, 'signoff', 'rig-review', accepted, '--version', '1', '--by', 'user',
+    '--verbatim-file', rigApproval, '--json');
+  const acceptedProject = project(accepted);
+  const rigSignoff = arr(acceptedProject.signoffs).at(-1);
+  if (signedRig.toString() !== bytes(rigSignoff)) throw Error('rig v1 signoff output differs from stored row');
+  writeFileSync(join(out, 'rig-review-v1-accepted-signed.json'), bytes({
+    verdict: arr(version(acceptedProject, 1).verdicts).at(-1),
+    signoff: rigSignoff,
+  }));
+
+  const parts = materializeFixture(join(scratch, 'parts'), undefined, 'example-numbered/example-project.json');
+  const partsAt = withdrawSignature(parts, 'parts-review');
+  const partsWords = join(parts, 'words.txt');
+  writeFileSync(partsWords, '  좋아\r\n초안대로\n\n');
+  const signedParts = runFirst(partsAt, 'signoff', 'parts-review', parts, '--draft', 'example', '--by', 'user',
+    '--structure-file', 'evidence/structure-example.json', '--verbatim-file', partsWords, '--json');
+  if (signedParts.toString() !== bytes(arr(project(parts).signoffs).at(-1))) {
+    throw Error('draft parts-review signoff output differs from stored row');
+  }
+  writeFileSync(join(out, 'parts-review-example-signoff.json'), signedParts);
 }
 
 const { destination, check } = generatorArgs(
@@ -88,7 +126,7 @@ try {
       if (!readFileSync(join(out, file)).equals(readFileSync(join(frozen, file)))) throw Error(`historical Review fixture differs: ${file}`);
     }
   }
-  console.log(`${check ? 'Verified' : 'Generated'} ${files.length} historical Review fixtures using ${release}`);
+  console.log(`${check ? 'Verified' : 'Generated'} ${files.length} historical Review fixtures using ${firstRelease} and ${release}`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

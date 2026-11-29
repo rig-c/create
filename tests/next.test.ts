@@ -2441,15 +2441,16 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
   // Step 1: Rig v1 is accepted and rig-review is signed on it.
   const approvalWords = readFileSync(join(dir, 'evidence/approval.txt'), 'utf8');
   testClock.set(new Date(CHAIN_NOW));
-  seedStoredVerdict(dir, 1, {
-    review: 'rig-review',
-    verdict: 'accepted',
-    by: 'user',
-    at: CHAIN_NOW,
-    verbatim: approvalWords,
-    source: 'synthetic example',
-  });
-  seedStoredVersionSignoff(dir, 'rig-review', 1, { by: 'user', at: CHAIN_NOW, verbatim: approvalWords });
+  const historical = JSON.parse(readFileSync(join(import.meta.dir,
+    'fixtures/historical-review/main/rig-review-v1-accepted-signed.json'), 'utf8')) as {
+    verdict: JsonObject; signoff: JsonObject;
+  };
+  const accepted = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  expect(historical.verdict.verbatim).toBe(approvalWords);
+  expect(historical.signoff.verbatim).toBe(approvalWords);
+  arr(obj(arr(accepted.versions)[0]).verdicts).push(historical.verdict);
+  arr(accepted.signoffs).push(historical.signoff);
+  writeFileSync(file, `${JSON.stringify(accepted, null, 2)}\n`);
 
   // Prepare the synthetic registration source cohort for v2 (pre-reopen) and v3 (post-reopen).
   cpSync(join(REPO, 'tests/fixtures/rig-registration'), join(dir, 'rebuild-source'), { recursive: true });

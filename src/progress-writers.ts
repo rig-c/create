@@ -21,6 +21,8 @@ export const PROGRESS_HELP = `advance:
   <stage> [<project dir>] [--source <text>] [--parts-check <report> --parts <assembled dir>]
   Move the project to any stage and append advances[]. No sign-off is required; when a live
   stage-level signoff exists, the entry records its stable identity, else signoff is null.
+  On the current path, accepted requires completed post steps and a live current.direction
+  at direction-review. If every post answer is not applicable, advance from post-interview.
   advance takes no --by or words of its own.
   parts -> parts-review requires both: a passing rig-parts check-parts report written
   with --out <project>/evidence (a clone does not carry derived/) and the

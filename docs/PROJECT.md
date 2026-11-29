@@ -144,8 +144,11 @@ the furthest closing stage supplies the frontier, using its latest signature
 by time and then array position. Reopen and amendment rules still invalidate
 approvals. An earlier re-signature leaves the later live stage target unchanged.
 
-No stage order is enforced (#981): an advance may name any stage of the
-recorded order, and no signature is required.
+An advance may name any stage of the recorded order (#981). On the current
+path, `advance accepted` requires reaching `direction-review`, completing
+post steps and recording a live `current.direction`. If every post answer
+is not applicable, the accepted boundary can start at `post-interview`.
+Advances need no signature.
 
 `step-status` runs in any stage and records one transition
 through `pending` (also the absent status), `in-progress`, `at-checkpoint`,
@@ -322,9 +325,11 @@ The writer leaves `project.stage` in place, sets plan steps running at or after
 the amended stage to `pending` (for `interview-answer`, only those resting on
 the answer), and retains all previous approvals and versions.
 The check's `effective_stage` is the first unfinished stage while re-approval
-is pending, bounded by the stored stage. No stage window is checked and
-`step-status` runs a reset step in any stage (#981).
-A rig covered by the cutoff needs a new build and acceptance before handoff.
+is pending, bounded by the stored stage. `step-status` records progress
+on a reset step in any stage (#981).
+For a rig covered by the cutoff, rebuild it, run
+`rig-create record rig --from <dir> --config <file>`, then advance past
+`rig-review` before handoff.
 The writer runs the same complete candidate check before writing. Any refusal
 leaves `project.json` byte-identical. After an accepted post is bounced,
 `next` offers `amend direction-review` to record the owner's artifact change.

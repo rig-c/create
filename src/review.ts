@@ -27,6 +27,7 @@ import { existsSync, readFileSync } from './check-reads.ts';
 import { join, resolve } from 'node:path';
 
 import { checkProject, collectItems, isCurrentPathProject, loadCollection } from './check.ts';
+import { collectAmendments } from './amend.ts';
 import { literalFile } from './choices.ts';
 import { currentShapeFindings, sha256 } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
@@ -260,10 +261,23 @@ interface CurrentHandoff {
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
   (CurrentHandoff & { readonly rig_version?: undefined });
 
+export function currentRigAmendmentFinding(project: JsonObject, rig: JsonObject) {
+  const at = Date.parse(String(rig.at));
+  const cutoff = collectAmendments(project, []).find(amendment =>
+    stageIndex(amendment.stage) <= stageIndex(RIG_REVIEW) && at <= amendment.at);
+  if (!cutoff) return;
+  const path = 'current.rig';
+  const fix = 'rebuild the rig, run rig-create record rig --from <dir> --config <file>, then advance past rig-review';
+  return { code: 'HANDOFF_RIG_AMENDED', path, fix,
+    message: `${path}: the rig recorded at ${String(rig.at)} is covered by amendments[${cutoff.index}] at ${new Date(cutoff.at).toISOString()}; ${fix}` };
+}
+
 function currentHandoff(dir: string, project: JsonObject, rig: number | null, now: number): CurrentHandoff {
   if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
   const node = isObject(project.current) ? project.current.rig : undefined;
   if (!isObject(node)) refuse('RIG_VERSION_UNACCEPTED', 'current.rig: record the rig with rig-create record rig and advance past rig-review before handoff');
+  const amended = currentRigAmendmentFinding(project, node);
+  if (amended) refuse(amended.code, amended.message);
   const checked = checkProject(dir, project, { now, readOnly: true });
   if (stageIndex(String(project.stage)) <= stageIndex(RIG_REVIEW)
     || stageIndex(checked.effective_stage ?? '') <= stageIndex(RIG_REVIEW)) {

@@ -11,7 +11,7 @@ import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from 
 import { checkCommentClosures, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
-import { checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause } from './stage-progress.ts';
+import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause } from './stage-progress.ts';
 import { checkPartsChecks } from './parts-check.ts';
 import { pendingPublicationHoles } from './job-outbox.ts';
 import { checkSignoffAnswers } from './signoff-answers.ts';
@@ -1067,6 +1067,17 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+  if (!options.recordPublication && currentPath && stage === 'accepted') {
+    const moves = asArray(project.advances);
+    const move = moves.findLast(entry => isObject(entry) && entry.stage === 'accepted');
+    const acceptance = isObject(move) ? move : undefined;
+    const recordedFrom = asString(acceptance?.from_stage) ?? stage;
+    const priorResume = options.forwardWrite && amendments.length && acceptance !== undefined
+      ? currentAmendmentResumeStage({ ...project, advances: moves.slice(0, -1) }, amendments, steps, hasStageOrder(project), noPost)
+      : effectiveStage;
+    const from = stageIndex(priorResume) < stageIndex(recordedFrom) ? priorResume : recordedFrom;
+    checkAcceptedAdvance(ctx, from, acceptance, reopens, options.forwardWrite === true);
+  }
   if (!options.recordPublication) checkAppliedReview(ctx);
   const provenance = options.recordPublication ? [] : checkProvenance(ctx, parts);
   const feedback = options.recordPublication ? [] : checkFeedback(ctx, options.now);
@@ -1199,10 +1210,12 @@ export function formatReport(report: CheckReport): string {
   for (const w of report.warnings) lines.push(`  warning ${w.code}: ${w.message}`);
   for (const hole of report.holes ?? []) lines.push(`  HOLE ${hole.code}: ${hole.message}`);
   const n = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
+  const gradedStage = report.effective_stage ?? report.stage;
+  const storedStage = gradedStage !== report.stage ? ` (recorded stage ${report.stage})` : '';
   lines.push(
     report.ok
-      ? `clean: ${n(report.warnings.length, 'warning')}; the record is complete for stage ${report.stage}`
-      : `not clear: ${n(report.refusals.length, 'refusal')}, ${n(report.warnings.length, 'warning')}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}`,
+      ? `clean: ${n(report.warnings.length, 'warning')}; the record is complete for stage ${gradedStage}${storedStage}`
+      : `not clear: ${n(report.refusals.length, 'refusal')}, ${n(report.warnings.length, 'warning')}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`,
   );
   return lines.join('\n');
 }

@@ -41,6 +41,7 @@ Feedback and approval never gate writes.
    motion against the painting at a fixed view.
 4. **Direction (`direction`).** Ask camera/depth, timing and composition in chat
    against the recorded rig. See `templates/example-current` for option sets.
+   Offer wind in composition and copy Parts' exact counts and take length.
    For a recorded or adopted rig, set `drafted_at` and copy
    `post_option_context` from `rig-create next` into `context`. Retain each set with
    `rig-create interview-options <question> --file <set.json>`. Relay picks with

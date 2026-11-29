@@ -11,6 +11,27 @@ import { obj } from './fixtures.ts';
 
 const GENERATED_SCENE = 'scratch/candidates/preview/camera-free.scene.json';
 
+test('candidate scene copies the option wind declarations and retains the source track times', () => {
+  const f = candidateFixture();
+  const option = f.options[0]!;
+  const compose = obj(obj(option.fragment).compose);
+  const character = obj(compose.character);
+  character.with_idle = { wind: 2 };
+  character.idle_repeats = 3;
+  compose.idle = { duration: 12 };
+  compose.repeats = { idle: 3 };
+  option.reason = 'The take lasts 12 seconds.';
+  f.save();
+
+  const { options } = resolveCandidateSet(f.root, f.project, CANDIDATE_QUESTION, CANDIDATE_SET, CANDIDATE_NOW);
+  const preview = prepareCandidateScene(f.root, f.project, options[0]!, GENERATED_SCENE, new Map());
+  expect(preview.scene).toMatchObject({
+    characters: [expect.objectContaining({ with_idle: { wind: 2 }, idle_repeats: 3 })],
+    animations: { idle: { duration: 12, tracks: compose.idle_tracks } },
+    repeats: { idle: 3 },
+  });
+});
+
 test('#1171 candidate keyed scene preserves the exact option path and raw digest', () => {
   const f = candidateFixture();
   const scenePath = 'specs/direction/keyed-option.scene.json';

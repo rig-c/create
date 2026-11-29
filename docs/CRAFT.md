@@ -164,7 +164,8 @@ read before `seethrough` and `assemble`, with the cutting rules for `assemble`.
   on.
 - **Waypoint**: `constraints`
 - **Proposed default**: "Usually hair and loose cloth are on physics, soft enough
-  to trail the body, and the rig does not bake in a wind of its own. Shall we?"
+  to trail the body. Whether a take plays wind is chosen with its composition;
+  the rig keeps any wind clip separate. Shall we?"
 
 ### C2. Chest volume comes from jiggle
 

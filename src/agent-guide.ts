@@ -19,6 +19,8 @@ export interface PackageDoc {
   package: PinnedPackage;
   /** Path inside the installed package, as `npm pack --dry-run` lists it. */
   path: string;
+  /** Optional authoring section linked alongside the installed file. */
+  section?: { anchor: string; label: string };
   /** Why and when to read it. Says what the document is for, never what it says. */
   why: string;
 }
@@ -44,6 +46,7 @@ export const PACKAGE_DOCS: readonly PackageDoc[] = [
     package: '@rig-c/parts',
     path: 'docs/AUTHORING.md',
     why: 'config fields, interview waypoints and refusal remedies',
+    section: { anchor: 'physics-clips-and-scene-repeats-issue-1615', label: 'Physics clips' },
   },
   {
     package: '@rig-c/parts',
@@ -191,6 +194,12 @@ function linkLine(label: string, href: string, why: string): string {
 
 /** The text of AGENTS.md, from the template and the tables above. */
 export function renderAgentGuide(): string {
+  const packageLinks = PACKAGE_DOCS.map((doc) => {
+    const line = linkLine(`${doc.package} ${doc.path}`, packageDocPath(doc), doc.why);
+    return doc.section === undefined ? line : `${line} [${doc.section.label}]`;
+  });
+  const sectionLinks = PACKAGE_DOCS.flatMap((doc) => doc.section === undefined ? []
+    : [`[${doc.section.label}]: ${packageDocPath(doc)}#${doc.section.anchor}`]);
   const fills: Record<string, string> = {
     RESUME_LINK: `[Resume](${createDocUrl(RESUME_LINK.path, RESUME_LINK.anchor)})`,
     DERIVED_LINK: `[INTERVIEW.md § Derived answers](${createDocUrl(DERIVED_LINK.path, DERIVED_LINK.anchor)})`,
@@ -204,9 +213,7 @@ export function renderAgentGuide(): string {
     RETOUCH_HANDOFF_LINK: `[SOURCE.md § Handing a retouch to an image editor](${createDocUrl(RETOUCH_HANDOFF_LINK.path, RETOUCH_HANDOFF_LINK.anchor)})`,
     PARTS_CHECK_LINK: `[${PARTS_CHECK_CODES.map((code) => `\`${code}\``).join(', ')}](${createDocUrl(PARTS_CHECK_LINK.path, PARTS_CHECK_LINK.anchor)})`,
     READ_FIRST,
-    PACKAGE_DOCS: PACKAGE_DOCS.map((doc) =>
-      linkLine(`${doc.package} ${doc.path}`, packageDocPath(doc), doc.why),
-    ).join('\n'),
+    PACKAGE_DOCS: [...packageLinks, '', ...sectionLinks].join('\n'),
     CREATE_DOCS: CREATE_DOCS.map((doc) => linkLine(doc.path, createDocUrl(doc.path), doc.why)).join('\n'),
   };
   const template = readFileSync(join(TEMPLATES_DIR, GUIDE_TEMPLATE), 'utf8');

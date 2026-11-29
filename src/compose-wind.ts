@@ -1,0 +1,263 @@
+import { TextDecoder } from 'node:util';
+import { asArray, isObject, type Finding } from './check.ts';
+import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
+import { currentRigFileBinding, sha256 } from './current.ts';
+import { adoptedOutputBindings } from './record-adopt.ts';
+import { sceneBinding, sceneBytes } from './scene.ts';
+import type { Json, JsonObject } from './templates.ts';
+
+export const COMPOSE_WIND_DECLARATION = 'COMPOSE_WIND_DECLARATION';
+export const COMPOSE_WIND_DEFAULTED = 'COMPOSE_WIND_DEFAULTED';
+export const DIRECTION_PHYSICS_CLIP_UNDECLARED = 'DIRECTION_PHYSICS_CLIP_UNDECLARED';
+
+// Set to the landing day at 00:00Z together with the Parts pin and its named export.
+const COMPOSE_WIND_SINCE: string | undefined = undefined;
+
+export interface PhysicsOnlyClip {
+  name: string;
+  duration: number;
+  constraints: readonly string[];
+}
+
+export type PhysicsOnlyClips = (motion: JsonObject) => readonly PhysicsOnlyClip[];
+
+// Bind the pinned @rig-c/parts/physics-clips export here when #1618 is released.
+const pinnedPhysicsOnlyClips: PhysicsOnlyClips | undefined = undefined;
+
+function numberedMotionBinding(project: JsonObject, version: number) {
+  const motionPath = 'out/rig/motion.json';
+  const inventory = adoptedOutputBindings(project, 'rig', version);
+  const output = inventory.ok ? inventory.files.find(file => file.path === `outputs/v${version}/${motionPath}`) : undefined;
+  if (output) return output;
+  const versions = asArray(project.versions).filter(isObject).filter(row => row.n === version);
+  const rig = versions.length === 1 && versions[0]?.kind === 'rig' ? versions[0] : undefined;
+  const files = isObject(rig?.review_package) ? asArray(rig.review_package.files).filter(isObject) : [];
+  const matches = files.filter(file => file.path === motionPath);
+  const hash = matches.length === 1 ? matches[0]?.sha256 : undefined;
+  return typeof hash === 'string' && /^[0-9a-f]{64}$/.test(hash) ? {
+    path: `derived/review/v${version}/${motionPath}`, sha256: hash,
+  } : undefined;
+}
+
+/** Read the producer's classification of the rig's bound motion. An unavailable read has no clip census. */
+export function readComposeWind(dir: string, project: JsonObject, producer: PhysicsOnlyClips | undefined = pinnedPhysicsOnlyClips,
+  rigVersion?: number): readonly PhysicsOnlyClip[] | undefined {
+  if (!producer) return;
+  const motionPath = 'rig/motion.json';
+  const binding = rigVersion === undefined
+    ? currentRigFileBinding(project, motionPath) ?? currentRigFileBinding(project, 'motion.json')
+    : numberedMotionBinding(project, rigVersion);
+  if (!binding) return;
+  try {
+    const bytes = sceneBytes(dir, binding.path, 'INTERVIEW_OPTIONS_STALE');
+    if (sha256(bytes) !== binding.sha256) return;
+    const motion = JSON.parse(bytes.toString('utf8')) as Json;
+    if (!isObject(motion) || motion.spec !== 'rigc-motion/1') return;
+    return producer(motion);
+  } catch {
+    return;
+  }
+}
+
+export function composeWindEnforced(at: number, since: string | undefined = COMPOSE_WIND_SINCE): boolean {
+  return since !== undefined && Number.isFinite(at) && at >= Date.parse(since);
+}
+
+function composeOf(value: Json | undefined): JsonObject | undefined {
+  return isObject(value) && isObject(value.compose) ? value.compose : undefined;
+}
+
+function characterOf(compose: JsonObject | undefined): JsonObject | undefined {
+  return isObject(compose?.character) ? compose.character : undefined;
+}
+
+function declarationOf(value: Json | undefined): Json | undefined {
+  return characterOf(composeOf(value))?.with_idle;
+}
+
+function finding(code: string, path: string, why: string, remedy: string): Finding {
+  return { code, path, message: `${path}: ${why}; ${remedy}` };
+}
+
+const redraft = 'register a fresh post_composition option set with rig-create interview-options post_composition';
+const refusalRemedy = `offer a Parts-valid on option or cite exact evidence from candidate open and ${redraft}`;
+const WIND_EVIDENCE_ROOT = 'evidence/wind/';
+const WITH_IDLE = 'scene.characters[0].with_idle';
+
+/** Parts' refusal can authorize leaving only the attempted numeric clips off. */
+export function eligibleWindRefusalClips(scene: JsonObject, stdout: Buffer | string): string[] {
+  if (scene.spec !== 'spine-parts-scene/1' || !Array.isArray(scene.characters) || scene.characters.length !== 1
+    || !isObject(scene.characters[0])) return [];
+  const { with_idle: declarations, scale = 1 } = scene.characters[0];
+  if (!isObject(declarations)) return [];
+  const lines = stdout.toString().split(/\r?\n/);
+  const detail = (line: string, code: string, object: string): string | undefined => {
+    const prefix = `[compose]   FAIL  ${code}: ${object} — `;
+    if (line.startsWith(prefix)) return line.slice(prefix.length);
+  };
+  const scaled = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1
+    && lines.some(line => !!detail(line, 'SCENE_SCALE_EXACT', WITH_IDLE));
+  return Object.entries(declarations).filter(([clip, count]) =>
+    typeof count === 'number' && Number.isSafeInteger(count) && count > 0
+    && (scaled || lines.some(line =>
+      detail(line, 'SCENE_WITH_IDLE_DURATION', `${WITH_IDLE}[${JSON.stringify(clip)}]`)?.includes('No pair within'))))
+    .map(([clip]) => clip);
+}
+
+function boundEvidence(dir: string, binding: JsonObject): Buffer {
+  const path = String(binding.path);
+  const bytes = sceneBytes(dir, path, COMPOSE_WIND_DEFAULTED);
+  if (sha256(bytes) !== binding.sha256) throw Error(`${path} differs from its recorded sha256`);
+  return bytes;
+}
+
+/** Return the failed evidence check, or undefined when both producer artifacts bind this clip and rig. */
+export function composeWindRefusalProblem(dir: string, project: JsonObject, clip: string, citation: Json | undefined): string | undefined {
+  if (!isObject(citation) || Object.keys(citation).length !== 2 || !sceneBinding(citation.scene) || !sceneBinding(citation.compose)) {
+    return 'expected candidate open evidence binding both scene and compose as {path, sha256}';
+  }
+  const { scene, compose } = citation;
+  const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
+  if (!model) return 'current.rig does not bind a compiled model';
+  const prefix = `${WIND_EVIDENCE_ROOT}${model.sha256}/${String(scene.sha256)}/`;
+  const scenePath = String(scene.path);
+  if (!scenePath.startsWith(prefix) || !scenePath.endsWith('.scene.json')) {
+    return 'scene evidence must match the current rig model sha256 and scene sha256 in evidence/wind/<rig-model-sha>/<scene-sha>/<original-scene-path>.scene.json';
+  }
+  const original = scenePath.slice(prefix.length, -'.scene.json'.length);
+  if (!sceneBinding({ path: original, sha256: scene.sha256 }) || compose.path !== `${prefix}${original}.compose.txt`) {
+    return 'compose stdout must bind the matching .compose.txt sibling for the original scene path';
+  }
+  let authored: Json;
+  let stdout: string;
+  try {
+    boundEvidence(dir, model);
+    authored = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(boundEvidence(dir, scene))) as Json;
+    stdout = new TextDecoder('utf-8', { fatal: true }).decode(boundEvidence(dir, compose));
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (!isObject(authored) || authored.spec !== 'spine-parts-scene/1') return `${scenePath} must be a spine-parts-scene/1 scene`;
+  const [character] = asArray(authored.characters);
+  const declarations = isObject(character) && isObject(character.with_idle) ? character.with_idle : undefined;
+  const count = declarations && Object.hasOwn(declarations, clip) ? declarations[clip] : undefined;
+  if (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
+    return `${scenePath} must attempt ${JSON.stringify(clip)} with a positive count in characters[0].with_idle`;
+  }
+  if (eligibleWindRefusalClips(authored, stdout).includes(clip)) return;
+  const clipPath = `${WITH_IDLE}[${JSON.stringify(clip)}]`;
+  return `${String(compose.path)} lacks a Parts SCENE_WITH_IDLE_DURATION failure at ${clipPath} with "No pair within", or a SCENE_SCALE_EXACT failure at ${WITH_IDLE} for a non-unit scale`;
+}
+
+export function composeWindDeclaration(value: Json | undefined, clips: readonly PhysicsOnlyClip[], path: string): Finding | undefined {
+  const declaration = declarationOf(value);
+  if (declaration === undefined && clips.length === 0) return;
+  const names = clips.map(clip => clip.name);
+  const keys = isObject(declaration) ? Object.keys(declaration) : [];
+  const missing = names.filter(name => !keys.includes(name));
+  const extra = keys.filter(key => !names.includes(key));
+  if (isObject(declaration) && !missing.length && !extra.length) return;
+  return finding(COMPOSE_WIND_DECLARATION, `${path}.compose.character.with_idle`,
+    `rig physics-only clips ${JSON.stringify(names)}, missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`,
+    `declare exactly those clips with a Parts repeat count or false and ${redraft}`);
+}
+
+/** Require the take's literal number with a seconds unit in the displayed reason. */
+function reasonStatesDuration(reason: Json | undefined, duration: Json | undefined, language?: string): boolean {
+  if (typeof reason !== 'string' || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return false;
+  const units = ['s', 'sec', 'second', 'seconds', '초'];
+  if (language) {
+    try {
+      for (const unitDisplay of ['short', 'long'] as const) {
+        const label = new Intl.NumberFormat(language, { style: 'unit', unit: 'second', unitDisplay })
+          .formatToParts(duration).find(part => part.type === 'unit')?.value;
+        if (label) units.push(label);
+      }
+    } catch { /* The standard seconds notation remains available for every reason. */ }
+  }
+  for (const match of reason.matchAll(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/g)) {
+    if (match[0] !== String(duration)) continue;
+    const suffix = reason.slice(match.index + match[0].length).trimStart();
+    if (units.some(unit => suffix.toLowerCase().startsWith(unit.toLowerCase())
+      && (!/\p{Script=Latin}$/u.test(unit) || !/^\p{Script=Latin}/u.test(suffix.slice(unit.length))))) return true;
+  }
+  return false;
+}
+
+interface WindOptionContext {
+  dir: string;
+  project: JsonObject;
+  retainedPaths?: Set<string>;
+}
+
+export function composeWindOptionFindings(set: JsonObject, clips: readonly PhysicsOnlyClip[] | undefined, path: string, context?: WindOptionContext): Finding[] {
+  if (set.question !== 'post_composition') return [];
+  const asks = asArray(set.asks).filter(isObject);
+  const options = asks.flatMap(ask => asArray(ask.options).filter(isObject).filter(option => option.kind === 'value'));
+  const findings: Finding[] = [];
+  const citedClips = new Set<string>();
+  const owner = context?.project.owner;
+  const language = isObject(owner) && typeof owner.language === 'string' ? owner.language : undefined;
+  for (const option of options) {
+    const optionPath = `${path}.options[${String(option.id)}]`;
+    const declaration = clips && composeWindDeclaration(option.fragment, clips, `${optionPath}.fragment`);
+    if (declaration) findings.push(declaration);
+    const compose = composeOf(option.fragment);
+    const character = characterOf(compose);
+    const refusals = character?.with_idle_refused;
+    if (refusals !== undefined && !isObject(refusals)) {
+      findings.push(finding(COMPOSE_WIND_DEFAULTED, `${optionPath}.fragment.compose.character.with_idle_refused`,
+        'expected refusal bindings keyed by clip name', refusalRemedy));
+    }
+    if (isObject(refusals)) for (const [clip, citation] of Object.entries(refusals)) {
+      citedClips.add(clip);
+      const evidencePath = `${optionPath}.fragment.compose.character.with_idle_refused[${JSON.stringify(clip)}]`;
+      const declaration = character?.with_idle;
+      const problem = !isObject(declaration) || !Object.hasOwn(declaration, clip) || declaration[clip] !== false
+        ? 'a refusal citation belongs on an option declaring this clip false'
+        : context ? composeWindRefusalProblem(context.dir, context.project, clip, citation) : 'project context is required to verify the refusal';
+      if (problem) {
+        findings.push(finding(COMPOSE_WIND_DEFAULTED, evidencePath, problem, refusalRemedy));
+      } else if (isObject(citation) && sceneBinding(citation.scene) && sceneBinding(citation.compose)) {
+        context?.retainedPaths?.add(String(citation.scene.path)).add(String(citation.compose.path));
+      }
+    }
+    if (compose && (character?.with_idle !== undefined || character?.idle_repeats !== undefined
+      || compose.idle !== undefined || compose.repeats !== undefined)) {
+      try { readComposeValue(compose, `${optionPath}.fragment.compose`); }
+      catch (error) {
+        if (!(error instanceof ComposeValueError)) throw error;
+        findings.push(composeValueFinding(error));
+        continue;
+      }
+    }
+    const counts = isObject(character?.with_idle) ? Object.values(character.with_idle) : [];
+    const tiled = typeof character?.idle_repeats === 'number' && character.idle_repeats > 1
+      || counts.some(count => typeof count === 'number' && count > 1);
+    if (!tiled) continue;
+    const duration = isObject(compose?.idle) ? compose.idle.duration : undefined;
+    if (!reasonStatesDuration(option.reason, duration, language)) {
+      findings.push(finding(COMPOSE_VALUE_INVALID, `${optionPath}.reason`,
+        `a tiling option's reason must state its idle.duration (take length ${String(duration ?? '(missing)')} s)`,
+        `copy the take length from the Parts diagnostic into the option and reason, then ${redraft}`));
+    }
+  }
+  for (const { name } of clips ?? []) {
+    if (!citedClips.has(name) && options.length && options.every(option => {
+      const declaration = declarationOf(option.fragment);
+      return isObject(declaration) && Object.hasOwn(declaration, name) && declaration[name] === false;
+    })) {
+      findings.push(finding(COMPOSE_WIND_DEFAULTED, path, `every composition option turns off ${JSON.stringify(name)} without a retained Parts refusal`,
+        refusalRemedy));
+    }
+  }
+  return findings;
+}
+
+export function undeclaredComposeWind(value: Json | undefined, clips: readonly PhysicsOnlyClip[]): string[] {
+  const declaration = declarationOf(value);
+  return clips.filter(({ name }) => {
+    const count = isObject(declaration) && Object.hasOwn(declaration, name) ? declaration[name] : undefined;
+    return count !== false && !(typeof count === 'number' && Number.isSafeInteger(count) && count > 0);
+  }).map(({ name }) => name);
+}

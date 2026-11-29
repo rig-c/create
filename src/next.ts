@@ -1,5 +1,6 @@
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
+import { DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
@@ -60,7 +61,7 @@ import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts';
 import { resolveAdoptSource } from './record-adopt.ts';
-import { humanReviewVerdicts, readVersions } from './review.ts';
+import { humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
@@ -186,6 +187,8 @@ export interface NextReport {
   bust_landmark_commands?: string[];
   /** Projected post option-set `context` for the recorded rig or current scene; never a new record. */
   post_option_context?: JsonObject;
+  /** Physics clips reported by Parts for drafting the post composition options. */
+  post_composition_physics_clips?: { name: string; duration: number; constraint_count: number }[];
   /** A view of existing answers, never a new project record. */
   answers?: { question_id: string; field: string; by: Json; at: Json; picks: { ask: Json; option_id: Json; label: Json }[]; command?: string }[];
   /** Current-output comments with live `current` / `earlier` status and closure state (#1064). */
@@ -1970,6 +1973,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
+    || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);
   const stageItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
@@ -2025,13 +2029,19 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
   }
   let postOptionContext: JsonObject | undefined;
-  if (isObject(project.current) && isObject(project.current.rig)) {
+  const hasCurrentRig = isObject(project.current) && isObject(project.current.rig);
+  if (hasCurrentRig) {
     try { postOptionContext = optionContext(project, 'post-interview', now, dir); }
     catch (error) { if (!(error instanceof ChoiceError)) throw error; }
   }
+  const clips = stageIndex(effectiveStage) >= stageIndex('post-interview')
+    ? readComposeWind(dir, project, undefined, hasCurrentRig ? undefined : latestAccepted(parsedVersions)?.n)
+    : undefined;
+  const physicsClips = clips?.map(({ name, duration, constraints }) => ({ name, duration, constraint_count: constraints.length }));
   const warningFields = { ...(warnings.length ? { warnings } : {}), answers,
     ...(bustCommands ? { bust_landmark_commands: bustCommands } : {}),
-    ...(postOptionContext ? { post_option_context: postOptionContext } : {}) };
+    ...(postOptionContext ? { post_option_context: postOptionContext } : {}),
+    ...(physicsClips?.length ? { post_composition_physics_clips: physicsClips } : {}) };
   const jobId = readOptionalJobId(dir);
   const holes = report.holes ?? [];
   const partsEditHoles = holes.filter(hole => hole.code === 'PART_EDIT_UNCOVERED');
@@ -3064,6 +3074,11 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
   for (const command of report.bust_landmark_commands ?? []) lines.push(command);
   if (report.post_option_context) {
     lines.push(`  post_option_context: ${JSON.stringify(report.post_option_context)}`);
+  }
+  if (report.post_composition_physics_clips?.length) {
+    const clips = report.post_composition_physics_clips.map(clip =>
+      `${JSON.stringify(clip.name)} (${clip.duration} s, ${clip.constraint_count} constraint(s))`).join(', ');
+    lines.push(`  post_composition: Parts physics-only clips: ${clips}. Each composition option states which clips it plays.`);
   }
   if (report.refusals.length > 0) {
     lines.push(`refusals (${report.refusals.length}):`);

@@ -12,6 +12,7 @@ test('composed direction input check seals the complete file inventory without a
     for (const [args, dir, variant] of [
       [['--check'], 'templates/example-composed-direction/inputs', 'default'],
       [['--clip', '--check'], 'templates/example-composed-clip/inputs', 'clip'],
+      [['--wind', '--check'], 'templates/example-composed-wind/inputs', 'wind'],
     ] as const) {
       const checked = Bun.spawnSync([process.execPath, script, ...args], { cwd: temp, timeout: 10_000 });
       expect(checked.stderr.toString()).toBe('');

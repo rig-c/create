@@ -293,6 +293,28 @@ test('direction write seals current scene and record direction binds the real co
   expect(check(f.dir).warnings.map(f => f.code)).not.toContain('OUTPUT_STALE');
 });
 
+test('current direction records a 12-second wind take from the 4-second timing choice', () => {
+  const f = composeFixture(undefined, false, true);
+  currentRig({ ...f, model: { ...f.model, animations: [{ name: 'idle', duration: 4 }] } });
+  render(f.dir, false);
+  recordMotion(f.dir);
+  stagedDirection(f);
+  const projectBefore = raw(f.dir, 'project.json');
+  const reportPath = `${directionFrom}/scene.json`;
+  const reportBefore = raw(f.dir, reportPath);
+  const report = json(f.dir, reportPath);
+  delete report.repeats;
+  write(f.dir, reportPath, report);
+  expect(() => recordDirection(f.dir)).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_CHOICE_MISMATCH',
+    message: expect.stringContaining('repeats'),
+  }));
+  expect(raw(f.dir, 'project.json')).toEqual(projectBefore);
+  writeFileSync(join(f.dir, reportPath), reportBefore);
+  expect(recordDirection(f.dir).exit).toBe(0);
+  expect(json(f.dir, CURRENT_DIRECTION_PATH).take).toEqual({ duration: 12, loop: true });
+});
+
 function stagedDirectionAfterBounce() {
   const legacyPath = 'outputs/v2/compose/compose-run.json';
   const legacyBytes = '{"spec":"rig-compose-run/1"}';

@@ -20,7 +20,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
@@ -177,6 +177,13 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     let binding: { path: string; sha256: string };
     try { binding = {path,sha256:sha256(readFileSync(literalFile(dir,path)))}; } catch (e) { throw new ChoiceError('INTERVIEW_OPTIONS_FILE',String(e)); }
     const {set} = optionFile(dir,binding); validateSet(next,item,set,loadCollection(dir)); validateContext(dir,next,set,now,true);
+    const validateWind = (): string[] => {
+      const paths = new Set<string>();
+      const [finding] = postCompositionWindFindings(dir, next, set, binding.path, now, paths);
+      if (finding) refuse(finding.code, finding.message);
+      return [...paths];
+    };
+    const windEvidence = validateWind();
     const cameraScenes = validateCameraOptions(dir, set);
     const contextStructure = isObject(set.context) && set.context.kind === 'current-parts'
       && isObject(set.context.structure) && typeof set.context.structure.path === 'string' && typeof set.context.structure.sha256 === 'string'
@@ -196,11 +203,12 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     item.record.pending_options = binding;
     const assets = [
       ...eligibleBoundPaths([binding.path]),
-      ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path)]),
+      ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path), ...windEvidence]),
     ];
     const output = persist(JSON.stringify(binding), toolSubject('interview-options', `${item.id} (${String(set.id)})`), assets, () => {
       optionFile(dir, binding);
       validateCameraOptions(dir, set);
+      validateWind();
       for (const entry of contextStructure) {
         let actual: string | undefined;
         try { actual = sha256(readFileSync(literalFile(dir, entry.path))); } catch { actual = undefined; }

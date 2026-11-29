@@ -4,18 +4,100 @@ import { lstatSync, readdirSync } from './check-reads.ts';
 import { join, posix, relative } from 'node:path';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, hasKeyedCamera } from './camera-choice.ts';
 import { collectItems, isObject, loadCollection, type Finding } from './check.ts';
-import { ComposeValueError, readComposeValue } from './compose-value.ts';
+import { ComposeValueError, hasComposeIdleDeclaration, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
+import { composeWindEnforced } from './compose-wind.ts';
 import { closed, directionFail, directionHash, directionJson, hex, objects } from './direction.ts';
 import { answersOf } from './provenance.ts';
 import { plateRegistration, sceneBinding, sceneBytes, validateSceneAcceptance, validateSceneCurrent, SceneError } from './scene.ts';
 import { matchesCitationSurface, resolveAnswerValue, validateAgentPlateRegistration } from './scene-authority.ts';
-import type { JsonObject } from './templates.ts';
+import type { Json, JsonObject } from './templates.ts';
 
 export const DIRECTION_COMPOSE_SPEC = 'rig-create/direction@3';
 export const COMPOSE_CAMERA_REPORT_SPEC = 'spine-parts-scene-report/2';
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 export const composeRoot = (n: number): string => `outputs/v${n}/compose`;
 export const composeScenePath = (n: number): string => `evidence/compose-src/v${n}/scene.json`;
+
+const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
+
+export function composeGreenRemedy(diagnostics = ''): string {
+  const fields = 'For a physics-only clip, declare character.with_idle with a clip count or false. From SCENE_WITH_IDLE_DURATION, copy the clip count to character.with_idle["<clip>"], the idle count to character.idle_repeats when it is at least 2, and the literal take length to idle.duration without rounding. Copy repeats.idle from the Parts refusal for scene.repeats.idle, which also names the scene idle duration and camera terminal key.';
+  const authoring = 'See Parts AUTHORING at https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615';
+  const fallback = diagnostics.includes('No pair within 10,000 copies')
+    ? ' Parts found no exact pair within 10,000 copies. Offer the owner the false option with the retained refusal, or propose a rig-stage retime, rebuild the rig and repeat the owner’s rig step if chosen.'
+    : '';
+  return `${fields} ${authoring}.${fallback}`;
+}
+
+export function composeDeclarationMismatch(value: ComposeValueSpec, character: JsonObject, scene: JsonObject) {
+  const fields = [
+    { field: 'characters[0].with_idle', actual: character.with_idle, choice: value.character.with_idle },
+    { field: 'characters[0].idle_repeats', actual: character.idle_repeats, choice: value.character.idle_repeats },
+    { field: 'repeats', actual: scene.repeats, choice: value.repeats },
+  ];
+  return fields.find(({ actual, choice }) => !equal(actual, choice));
+}
+
+export function composeSceneMismatch(value: ComposeValueSpec, scene: JsonObject, character: JsonObject,
+  idle: JsonObject, plates: JsonObject[], legacyDeclaration = false) {
+  const fields = [
+    { field: 'canvas', actual: scene.canvas, choice: value.canvas },
+    { field: 'plates', actual: plates, choice: value.plates },
+    { field: 'order', actual: scene.order, choice: value.order },
+    { field: 'animations.idle.tracks', actual: idle.tracks, choice: value.idle_tracks },
+    { field: 'characters[0].offset', actual: character.offset, choice: value.character.offset },
+    { field: 'characters[0].scale', actual: character.scale, choice: value.character.scale },
+  ];
+  return fields.find(({ actual, choice }) => !equal(actual, choice))
+    ?? (legacyDeclaration ? undefined : composeDeclarationMismatch(value, character, scene));
+}
+
+export function refuseComposeChoiceMismatch(path: string, mismatch: { field: string; actual: unknown; choice: unknown }): never {
+  const { field, actual, choice } = mismatch;
+  directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', `${path}.${field}`,
+    `${field} is ${display(actual)}, cited compose choice is ${display(choice)}; copy the choice into the scene and compose again`);
+}
+
+type ComposeClocks = {
+  value: ComposeValueSpec;
+  take: Json;
+  sceneIdle: Json | undefined;
+  timing?: JsonObject[];
+  produced?: { modelIdles: JsonObject[]; report: JsonObject; character: JsonObject };
+  legacyDeclaration?: boolean;
+};
+
+export function validateComposeDuration(path: string, { value, take, sceneIdle, timing, produced, legacyDeclaration }: ComposeClocks): void {
+  const choiceDuration = value.idle?.duration;
+  const trackEnd = value.repeats === undefined ? value.end : undefined;
+  const seconds = timing?.filter(entry => entry.loop === true).map(entry => entry.seconds);
+  const source = produced?.character.idle_duration;
+  const reportedTake = produced?.report.idle_duration;
+  // Legacy reports may omit the clocks. A choice using the new fields requires both.
+  const declared = hasComposeIdleDeclaration(value);
+  const hasSource = produced && !legacyDeclaration && (declared || source !== undefined);
+  const hasReportedTake = produced && !legacyDeclaration && (declared || reportedTake !== undefined);
+  const modelIdles = produced?.modelIdles.map(animation => animation.duration);
+  if (typeof take !== 'number' || !Number.isFinite(take) || take <= 0 || sceneIdle !== take
+    || (choiceDuration !== undefined ? choiceDuration !== take : seconds !== undefined && !seconds.includes(take))
+    || (trackEnd !== undefined && trackEnd !== take)
+    || (hasSource && (typeof source !== 'number' || !Number.isFinite(source) || source <= 0
+      || (choiceDuration === undefined && source !== take) || (seconds !== undefined && !seconds.includes(source))))
+    || (hasReportedTake && reportedTake !== take)
+    || (modelIdles && (modelIdles.length !== 1 || modelIdles[0] !== take))) {
+    const figures = [
+      `take.duration=${display(take)}`, `scene.animations.idle.duration=${display(sceneIdle)}`,
+      ...(choiceDuration === undefined ? [] : [`value.compose.idle.duration=${display(choiceDuration)}`]),
+      ...(seconds === undefined ? [] : [`post_timing.seconds=${seconds.map(display).join(', ') || 'missing'}`]),
+      ...(trackEnd === undefined ? [] : [`idle_tracks end=${display(trackEnd)}`]),
+      ...(hasSource ? [`report.characters[0].idle_duration=${display(source)}`] : []),
+      ...(hasReportedTake ? [`report.idle_duration=${display(reportedTake)}`] : []),
+      ...(modelIdles ? [`compiled idle.duration=${modelIdles.map(display).join(', ') || 'missing'}`] : []),
+    ];
+    directionFail('DIRECTION_COMPOSE_DURATION', path,
+      `${figures.join(', ')}. Match post_timing to the source idle and the take to the cited duration, scene and composed output`);
+  }
+}
 
 export function validateComposeCameraModel(report: JsonObject, modelSha256: string, path: string): void {
   if (report.spec === COMPOSE_CAMERA_REPORT_SPEC
@@ -219,7 +301,8 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
       directionFail('DIRECTION_COMPOSE_SCHEMA', 'direction.compose', 'retain Parts scene input and scene-report/1 or scene-report/2 output');
     }
     validateComposeCameraModel(report, String((doc.model as JsonObject).sha256), paths.report);
-    if (check.PASS !== true || check.gate_spine_html_green !== true) directionFail('DIRECTION_COMPOSE_GREEN', paths.check, 'compose must report PASS and gate_spine_html_green; rebuild with Parts');
+    if (check.PASS !== true || check.gate_spine_html_green !== true) directionFail('DIRECTION_COMPOSE_GREEN', paths.check,
+      `compose must report PASS and gate_spine_html_green. Rebuild with Parts. ${composeGreenRemedy()}`);
     if (!Array.isArray(scene.characters) || scene.characters.length !== 1 || !isObject(scene.characters[0]) || !Array.isArray(scene.plates)) directionFail('DIRECTION_COMPOSE_SCHEMA', paths.scene, 'declare one accepted character and the cited named plates');
     if (scene.plate !== undefined) directionFail('DIRECTION_COMPOSE_SCHEMA', paths.scene, 'use only named plates declared by the cited compose value');
     const character = scene.characters[0] as JsonObject;
@@ -274,10 +357,14 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
       directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', `${paths.scene}.animations.idle`,
         `declare the scene idle with the take duration and cited idle tracks, then compose again. For an empty-track take, write "animations": {"idle": {"duration": ${take.duration}, "tracks": []}}`);
     }
-    const matching = compositions.filter(({ compose: v }) => equal(v.canvas, scene.canvas) && equal(v.plates, plates.map((p, i) => ({ name: p.name!, image: registered[i]!.path!, at: p.at!, ...(p.opaque_backdrop === undefined ? {} : { opaque_backdrop: p.opaque_backdrop }) })))
+    const plateValues = plates.map((p, i) => ({ name: p.name!, image: registered[i]!.path!, at: p.at!, ...(p.opaque_backdrop === undefined ? {} : { opaque_backdrop: p.opaque_backdrop }) }));
+    const matching = compositions.filter(({ compose: v }) => equal(v.canvas, scene.canvas) && equal(v.plates, plateValues)
       && equal(v.order, scene.order) && equal(v.idle_tracks, idle.tracks));
-    const exact = matching.filter(({ compose: v }) => equal(v.character, { offset: character.offset!, ...(character.scale === undefined ? {} : { scale: character.scale }) }));
-    const value = exact[0]?.compose;
+    // Stored numbered choices before wind support did not bind declarations in external Parts scenes.
+    const legacyDeclaration = (v: ComposeValueSpec) => Number.isFinite(at) && !composeWindEnforced(at) && !hasComposeIdleDeclaration(v)
+      && (composeDeclarationMismatch(v, character, scene) !== undefined || composeDeclarationMismatch(v, placed, report) !== undefined);
+    const exact = matching.filter(({ compose: v }) => !composeSceneMismatch(v, scene, character, idle, plateValues, legacyDeclaration(v)));
+    const value = (exact.find(({ compose: v }) => (v.idle?.duration ?? take.duration) === idle.duration) ?? exact[0])?.compose;
     // A unique citation with the rest of the scene intact still identifies the intended shift.
     const cited = value ?? (matching.length === 1 ? matching[0]?.compose : undefined);
     const reportCharacterPath = `${paths.report}.characters[0]`;
@@ -295,7 +382,12 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
         directionFail('DIRECTION_COMPOSE_PLACEMENT', `${reportCharacterPath}.shift`, `expected shift ${JSON.stringify(expectedShift)} from the cited placement, reported ${JSON.stringify(placed.shift) ?? 'missing'}; compose again from the cited scene`);
       }
     }
-    if (!value) directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', paths.scene, 'copy canvas, plates, order, character offset/scale and idle tracks from the cited compose value');
+    if (!value) {
+      const choice = (matching[0] ?? compositions[0])?.compose;
+      const mismatch = choice && composeSceneMismatch(choice, scene, character, idle, plateValues);
+      if (mismatch) refuseComposeChoiceMismatch(paths.scene, mismatch);
+      directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', paths.scene, 'copy the cited compose value into the scene');
+    }
     if (!equal(placed.offset, value.character.offset) || (placed.scale ?? 1) !== (value.character.scale ?? 1)) {
       directionFail('DIRECTION_COMPOSE_PLACEMENT', reportCharacterPath, 'retain the Parts report with the cited character offset and scale');
     }
@@ -303,16 +395,19 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     if (!equal(model.stage, stage)) directionFail('DIRECTION_COMPOSE_PLACEMENT', 'direction.model', 'published model stage must equal the cited canvas (root at bottom centre)');
     const timing = citedValues(dir, project, doc, 'post_timing', currentCitations, snapshots);
     if (take.loop !== true || !timing.some(v => v.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'take.loop and the cited post_timing.value.loop must both be true; compose green proves closure');
-    const animation = objects(model.animations).filter(a => a.name === 'idle');
-    if (animation.length !== 1 || animation[0]!.duration !== take.duration || idle.duration !== take.duration
-      || (value.idle_tracks.length > 0 && value.end !== take.duration) || !timing.some(v => v.seconds === take.duration && v.loop === true)) {
-      directionFail('DIRECTION_COMPOSE_DURATION', 'direction.take.duration', 'match the scene idle duration, compiled idle duration, cited timing seconds and, when tracks are present, the compose track end');
-    }
+    const legacy = legacyDeclaration(value);
+    const mismatch = legacy ? undefined : composeDeclarationMismatch(value, placed, report);
+    if (mismatch) refuseComposeChoiceMismatch(paths.report, mismatch);
+    validateComposeDuration('direction.take.duration', {
+      value, take: take.duration!, sceneIdle: idle.duration, timing, legacyDeclaration: legacy,
+      produced: { modelIdles: objects(model.animations).filter(a => a.name === 'idle'), report, character: placed },
+    });
     composeRunMatchesAcceptedRig(dir, run, [{ id: String(character.id), build: String(character.build), rig: acceptedRig }], paths.run, snapshots);
     validateComposeRunInputs(run, scene, String((compose.scene as JsonObject).sha256), producerPlates, paths.run);
     const source = { path: sourcePath, sha256: run.scene.sha256 };
     const keyed = hasKeyedCamera(scene);
-    const cameraChoices = historical ? exact : exact.sort((a, b) => Date.parse(String(b.answer.at)) - Date.parse(String(a.answer.at))).slice(0, 1);
+    const eligible = exact.filter(({ compose: v }) => (v.idle?.duration ?? take.duration) === idle.duration);
+    const cameraChoices = historical ? eligible : eligible.sort((a, b) => Date.parse(String(b.answer.at)) - Date.parse(String(a.answer.at))).slice(0, 1);
     const findings = cameraChoices.map(({ answer, compose: chosen }) => cameraBindingFinding(source, keyed, cameraChoiceId(answer), chosen.camera_scene));
     const first = findings[0];
     if (first && findings.every(Boolean)) {

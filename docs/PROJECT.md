@@ -656,8 +656,11 @@ and register the plate bytes as inputs or through the prepared-input chain.
 
 Put exactly `{take:{duration,loop:true},citations:{camera,timing,composition}}`
 in `specs/direction/intent.json`. Duration must be positive and finite and
-match the current looping `post_timing` answer, the Parts scene's idle and
-the common track end when tracks are present. Cite the owner’s
+match the Parts scene's idle and the compiled idle. Use the looping
+`post_timing.seconds` as the take length unless the cited composition supplies
+`value.compose.idle.duration`. The cited timing still matches the source
+period. When tracks are present, match their common end unless the take
+declares `repeats.idle` as described below. Cite the owner’s
 `post_composition` chat choice and copy its canvas, plates, order, character
 placement and idle tracks into the Parts scene. Citations use `camera_depth`,
 `post_timing` and `post_composition` respectively as both `guide` and the sole
@@ -688,6 +691,48 @@ staged `project.json` bytes stay staged.
 Run `rig-create interview --check <dir> --json` at `post` to verify the current
 record shapes and input hashes. Advancing to `direction-review` still requires
 a live numbered post (#1032).
+
+### Physics clips in current direction
+
+When the Parts pin with the [physics clips and scene repeats contract][parts-physics]
+is available, use the physics-only clips listed by `rig-create next`. Author
+`post_composition` options with the following fields. The composition's
+`character` has shape `{offset, scale?, with_idle?, idle_repeats?}`.
+Optional `idle: {duration}` and `repeats: {idle}` are closed objects.
+For an off option with a retained refusal, add Create's
+`character.with_idle_refused` map as described in
+[INTERVIEW.md](INTERVIEW.md#wind-in-composition-options). Create keeps that
+map in the option and passes only the Parts fields to the scene.
+
+| `value.compose` field | Parts scene field | What to copy |
+| --- | --- | --- |
+| `character.with_idle["<clip>"]` | `characters[0].with_idle["<clip>"]` | For a playing clip, copy the `with_idle.<clip>` count from Parts' `SCENE_WITH_IDLE_DURATION` advice. Use `false` to leave the clip off. Declare exactly the clips named by Parts. |
+| `character.idle_repeats` | `characters[0].idle_repeats` | Copy the advised `idle_repeats` count when it is at least 2. |
+| `idle.duration` | `animations.idle.duration` | Copy the literal take length from the Parts advice without rounding. Required with `character.idle_repeats`. |
+| `repeats.idle` | `repeats.idle` | If Parts requires a scene repeat, take its value from the Parts repeat refusal for `scene.repeats.idle`, which names the scene idle duration and the camera's terminal key. Requires `character.idle_repeats`. |
+
+For a `wind` clip, Parts advice that gives `idle_repeats: 9`,
+`with_idle.wind: 5` and a 30-second take maps to
+`character.idle_repeats: 9`, `character.with_idle.wind: 5` and
+`idle.duration: 30`. Keep the source period in `post_timing`.
+
+Run `candidate open` as shown by `next` to preview each option with its own
+wind declarations. The preview keeps those declarations when retrying
+`SCENE_CHARACTER_CLIP_UNUSED`. If Parts reports “No pair within 10,000 copies”, offer the
+owner the off option with the retained refusal, or propose a rig-stage retime.
+A retime rebuilds the rig and goes through the owner's rig step again. Bring
+the choice to the owner before proceeding.
+
+The cited `post_timing.seconds` equals `characters[0].idle_duration` in the
+Parts report. The take duration equals the cited `value.compose.idle.duration`
+when present and the timing seconds otherwise. It also equals the compiled
+model's idle duration and the report's top-level `idle_duration`. The report's
+character `with_idle` and `idle_repeats`, and its top-level `repeats`, must
+match the composition. A bound `camera_scene` must carry the same fields.
+When `repeats.idle` is present, Parts checks the camera track end through
+`SCENE_REPEAT_DURATION` and `SCENE_CAMERA_TRACK`.
+
+[parts-physics]: https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 

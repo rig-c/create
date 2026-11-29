@@ -79,6 +79,22 @@ test('accepts empty idle tracks with no track end', () => {
   expect(Object.hasOwn(parsed, 'end')).toBe(false);
 });
 
+test('preserves wind declarations, including a tiling option with shorter source tracks', () => {
+  const tiled = {
+    ...validCompose(4),
+    character: { offset: [0, 0], with_idle: { wind: 2, gust: false }, idle_repeats: 3 },
+    idle: { duration: 12 },
+    repeats: { idle: 3 },
+  };
+  expect(readComposeValue(tiled, BASE_PATH)).toMatchObject({ ...tiled, end: 4 });
+});
+
+test('refuses malformed wind declarations with COMPOSE_VALUE_INVALID', () => {
+  const character = { offset: [0, 0], with_idle: { wind: false } };
+  expectRefusal({ ...validCompose(), character: { ...character, idle_repeats: 3 } }, `${BASE_PATH}.idle.duration`);
+  expectRefusal({ ...validCompose(), character, repeats: { idle: 3 } }, `${BASE_PATH}.character.idle_repeats`);
+});
+
 test('accepts a valid composed take value with canvas, two plates, one character, translate and rotate tracks', () => {
   const input = validCompose();
   const parsed = readComposeValue(input, BASE_PATH);

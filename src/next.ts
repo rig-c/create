@@ -105,7 +105,7 @@ import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
 import { DirectionError, directionBytes, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
 import { type NextComment, withCurrentComments } from './comment-closures.ts';
-import { adoptedRigInventoryMatches, currentOutputMove, withStaleOutputs } from './next-stale.ts';
+import { adoptedRigInventoryMatches, amendedRigConfig, currentOutputMove, withStaleOutputs } from './next-stale.ts';
 
 export const NEXT_SCHEMA = 'rig-create/next@1';
 
@@ -1303,7 +1303,9 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
-    const config = projectConfig(dir, 'specs/rig/config.json') ? 'specs/rig/config.json' : '<rig-config.json>';
+    const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
+    const candidate = amendedRigConfig(dir, project, rig) ?? 'specs/rig/config.json';
+    const config = projectConfig(dir, candidate) ? candidate : '<rig-config.json>';
     return producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       'Build the staged rig from the recorded parts and supply the authored rig spec if needed.');
   }
@@ -1850,7 +1852,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const outputWarnings = prepareDirection
         ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
         : report.warnings;
-      next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing);
+      next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project);
       if (reviseDirection) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);

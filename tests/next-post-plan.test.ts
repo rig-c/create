@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -12,7 +12,8 @@ import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
-import { ownerChatArgs, tempDir } from './helpers.ts';
+import { clockedCli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
+import { testClock } from './clock.ts';
 
 test('#1131 next restores the post plan after a direct advance and direction write explains the same recovery', () => {
   const dir = join(tempDir(), 'project');
@@ -133,4 +134,61 @@ test('an optional post approval retains its signed answer and plan after a repic
   expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: camera, action: 'removed' }));
   expect(repaired.signoffs).toEqual(project.signoffs!);
   expect(nextProject(dir, now).refusals).toEqual([]);
+});
+
+test('#1189 repicking post_composition omits superseded row text and refuses an unedited shell paste', () => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  delete obj(project.current).direction;
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  unlinkSync(join(dir, 'specs/direction/scene.json'));
+
+  const superseded = step(read('project.json'), 'composition');
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+  const options = read('evidence/interview/post_composition.json');
+  options.id = 'revised-composition';
+  options.drafted_at = new Date(now).toISOString();
+  options.context = optionContext(read('project.json'), 'post-interview', now, dir);
+  const optionPath = 'evidence/interview/revised-composition.json';
+  const bytes = JSON.stringify(options);
+  writeFileSync(join(dir, optionPath), bytes);
+  interviewOptionsCommand(['post_composition', dir, '--file', optionPath], now++);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Use the wider zoomed synthetic composition.\n');
+  interviewAnswerCommand(['post_composition', dir, '--set', optionPath, '--sha256', sha256(bytes),
+    '--pick', 'post_composition=alternative', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++);
+
+  const report = nextProject(dir, now);
+  const move = report.moves.find(entry => entry.field === 'plan.steps[composition]');
+  expect(move?.command).toBeDefined();
+  const offered = move!.command!;
+  expect(offered).toContain('--rests-on post_composition');
+  expect(offered).not.toContain(String(superseded.does));
+  expect(offered).not.toContain(String(superseded.produces));
+  expect(offered).not.toContain(String(superseded.bar));
+
+  // Pasting the offered command directly in a shell refuses before touching project.json.
+  testClock.set(now + 1_000);
+  const bin = tempDir();
+  const shim = join(bin, 'rig-create');
+  writeFileSync(shim, '#!/bin/sh\nexec "$RIG_TEST_BUN" "$RIG_TEST_CLI" "$RIG_TEST_NOW" "$@"\n');
+  chmodSync(shim, 0o700);
+  const [cliPath, cliNow] = clockedCli();
+  const before = treeDigest(dir);
+  const pasted = run(['/bin/sh', '-c', offered], dir, {
+    ...gitEnv(),
+    PATH: `${bin}:${process.env.PATH ?? ''}`,
+    RIG_TEST_BUN: process.execPath,
+    RIG_TEST_CLI: cliPath!,
+    RIG_TEST_NOW: cliNow!,
+  });
+  expect(pasted.code).toBe(2);
+  expect(pasted.stderr).toContain('PLAN_OPTION_INVALID:');
+  expect(treeDigest(dir)).toEqual(before);
+  expect(step(read('project.json'), 'composition')).toEqual(superseded);
 });

@@ -547,7 +547,7 @@ Exit `1`. Each names its object in `path`.
 | `PLAN_REPLACED_ORDER` | a history entry predates an earlier entry | preserve append order and restore the recorded dates |
 | `PLAN_REPLACED_DUPLICATE` | two entries share `step.id` and `at` | retain unique history identities and retry with the current clock |
 | `PLAN_REPLACED_SIGNOFF` | a signature's hash for a replaced id matches neither the current step nor its retained history | restore the signed step and its replacement history |
-| `PLAN_OPTION_INVALID` | plan CLI arguments are missing, repeated or malformed, or plan propose/feedback names no step (exit 2) | use plan propose, feedback, add, revise, remove or replace with the documented fields and drafter |
+| `PLAN_OPTION_INVALID` | plan CLI arguments are missing, repeated or malformed, plan revise/replace leaves a `<...>` placeholder unfilled, or plan propose/feedback names no step (exit 2) | use plan propose, feedback, add, revise, remove or replace with the documented fields and drafter |
 | `PLAN_STEP_INVALID` | plan writer sees no steps list, a duplicate add id, no unique revise/remove/replace target or a replace that changes the phase | restore the plan and use the appropriate action and id |
 | `PLAN_WRITE_CONFLICT` | another plan write holds the project lock, or project bytes change during validation | finish or recover the active writer, reload the project and retry |
 | `STEP_MALFORMED` | a step has no string `id`, a `phase` other than `rig` / `post`, or an id used twice | fix the step |

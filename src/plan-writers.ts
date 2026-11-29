@@ -36,6 +36,8 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
 ${STEP_PLAN_HELP}`;
 
 const FIELDS = ['phase', 'order', 'does', 'produces', 'rests_on', 'bar', 'checkpoint_proposed'];
+const AUTHORED_TEXT_FLAGS = new Set(['--by', '--does', '--produces', '--bar', '--reason']);
+const UNFILLED_PLACEHOLDER = /^<[^<>]+>$/;
 
 export function planCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   const action = args[0];
@@ -53,6 +55,9 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     else if (flags.includes(arg)) {
       const value = args[++index];
       if (opts[arg] !== undefined || value === undefined || !value.trim() || value.startsWith('--')) usage(`${arg} needs one nonempty value`);
+      if ((action === 'replace' || action === 'revise') && AUTHORED_TEXT_FLAGS.has(arg) && UNFILLED_PLACEHOLDER.test(value.trim())) {
+        usage(`${arg} needs authored text, not placeholder ${value}`);
+      }
       opts[arg] = value;
     } else if (arg.startsWith('-')) usage(`unsupported option ${arg}`);
     else positional.push(arg);

@@ -39,6 +39,39 @@ test('direction@3 freezes a two-plate idle, fills the rig seal and checks withou
   expect(readFileSync(join(f.dir, 'outputs/v2/compose/check/build/skeleton.atlas'), 'utf8')).toBe('synthetic atlas');
 });
 
+test('direction@3 binds a tiled wind take to a shorter owner timing and track period', () => {
+  const f = fixture(undefined, false, true);
+  expect(f.publish().exit).toBe(0);
+  expect(readDirection(f.dir, f.load(), 2, true).take).toEqual({ duration: 12, loop: true });
+});
+
+test('DIRECTION_COMPOSE_DURATION names the mismatched Parts source period of a tiled take', () => {
+  const f = fixture(undefined, false, true);
+  objects(f.report.characters)[0]!.idle_duration = 5;
+  f.put('compose-out/scene.json', f.report);
+  expect(() => {
+    f.publish();
+    return readDirection(f.dir, f.load(), 2, true);
+  }).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_DURATION',
+    message: expect.stringMatching(/idle_duration/),
+  }));
+});
+
+test.each(['with_idle', 'idle_repeats', 'repeats'])('DIRECTION_COMPOSE_CHOICE_MISMATCH names a mismatched report field %s', field => {
+  const f = fixture(undefined, false, true);
+  const row = field === 'repeats' ? f.report : objects(f.report.characters)[0]!;
+  delete row[field];
+  f.put('compose-out/scene.json', f.report);
+  expect(() => {
+    f.publish();
+    return readDirection(f.dir, f.load(), 2, true);
+  }).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_CHOICE_MISMATCH',
+    message: expect.stringContaining(field),
+  }));
+});
+
 test.each([
   { binding: 'matching', modelMatches: true },
   { binding: 'mismatched', modelMatches: false },

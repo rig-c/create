@@ -2,11 +2,11 @@
  "spec": "rig-run/1",
  "package": {
   "name": "@rig-c/parts",
-  "version": "2.64.0"
+  "version": "2.66.0"
  },
  "command": "assemble",
- "started_at": "2026-11-28T00:00:00.000Z",
- "finished_at": "2026-11-28T00:00:00.000Z",
+ "started_at": "2026-11-29T16:00:00.000Z",
+ "finished_at": "2026-11-29T16:00:00.000Z",
  "config": {
   "path": "../../specs/rig/assemble.json",
   "sha256": "09894c45fb493a697713d2055cbd294b0cb2c9c28cf9d2cda41334d8f1904100"

@@ -7,6 +7,7 @@ const repo = realpathSync(join(import.meta.dir, '..'));
 const fixtures = {
   default: join(repo, 'templates/example-composed-direction'),
   clip: join(repo, 'templates/example-composed-clip'),
+  wind: join(repo, 'templates/example-composed-wind'),
 } as const;
 export type ComposedVariant = keyof typeof fixtures;
 const build = 'evidence/compose-character';
@@ -14,6 +15,7 @@ const jsonBytes = (value: unknown): Buffer => Buffer.from(`${JSON.stringify(valu
 
 export function inputBytes(variant: ComposedVariant = 'default'): Map<string, Buffer> {
   const clip = variant === 'clip';
+  const wind = variant === 'wind';
   const inputs = new Map<string, Buffer>();
   const json = (path: string, data: unknown): void => { inputs.set(path, jsonBytes(data)); };
   const size = 128;
@@ -47,11 +49,14 @@ export function inputBytes(variant: ComposedVariant = 'default'): Map<string, Bu
     meshes: { torso: { grid: 16, r: 16, segments: [['body', [64, 8], [64, 72]]] } },
     regions: Object.fromEntries(blocks.filter(block => block.name !== 'torso').map(block => [block.name, 'body'])),
     constraints: [{ name: 'body_turn', type: 'slider', bone: 'body_yaw_dial', animation: 'body_turn', property: 'rotate',
-      local: true, loop: false, from: -12, max: 12, to: 0, scale: 0.125 }],
+      local: true, loop: false, from: -12, max: 12, to: 0, scale: 0.125 },
+    ...(wind ? [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }] : [])],
     motion: { duration: 4, tracks: [{ bone: 'body', prop: 'translatey', amp: 0.9, period: 4, phase: 0, base: 0 }],
       animations_from: 'animations.json' } });
   json('rig/animations.json', { spec: 'rigc-motion/1', animations: { body_turn: { duration: 3,
-    tracks: [{ bone: 'body', property: 'rotate', keys: [{ t: 0, v: [-3] }, { t: 1.5, v: [0] }, { t: 3, v: [3] }] }] } } });
+    tracks: [{ bone: 'body', property: 'rotate', keys: [{ t: 0, v: [-3] }, { t: 1.5, v: [0] }, { t: 3, v: [3] }] }] },
+  ...(wind ? { wind: { duration: 6, loop: true,
+    tracks: [{ physics: 'body_wind', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 3, v: [1] }, { t: 6, v: [0] }] }] } } : {}) } });
   const requirements = { spec: 'spine-parts-requirements/1', fps: 12, requirements: [] };
   json('rig/interview-requirements.json', { ...requirements, setup_painting: { required: true } });
   json('rig/rig-check-requirements.json', { ...requirements, setup_painting: { required: true, rgb_tolerance: 40,
@@ -63,20 +68,22 @@ export function inputBytes(variant: ComposedVariant = 'default'): Map<string, Bu
     if (Math.abs(x - 9.5) + Math.abs(y - 9.5) < 9) rgba.set([235, 167, 79, 255], (y * 20 + x) * 4);
   }
   inputs.set('plates/foreground.png', Buffer.from(encodePng(20, 20, rgba)));
-  const take = { duration: 4, loop: true };
+  const take = { duration: wind ? 12 : 4, loop: true };
   const compose = {
     canvas: { width: clip ? 96 : size, height: size },
     plates: [{ name: 'backdrop', image: 'inputs/background.png', at: [0, 0], opaque_backdrop: true },
       { name: 'foreground', image: 'inputs/foreground.png', at: [14, 88] }],
     order: ['backdrop', 'actor', 'foreground'],
-    character: { offset: clip ? [-16, 0] : [0, 0] },
+    character: { offset: clip ? [-16, 0] : [0, 0], ...(wind ? { with_idle: { wind: 2 }, idle_repeats: 3 } : {}) },
     idle_tracks: [{ bone: 'foreground', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 2, v: [3, 0] }, { t: 4, v: [0, 0] }] }],
+    ...(wind ? { idle: { duration: take.duration }, repeats: { idle: 3 } } : {}),
   };
   json('post-composition.json', { compose });
   json('scene.json', { spec: 'spine-parts-scene/1', canvas: compose.canvas,
     plates: compose.plates.map(plate => ({ ...plate, provenance: 'generated' })), order: compose.order,
     characters: [{ id: 'actor', build, ...compose.character, ...(clip ? { canvas_clip: true } : {}) }],
-    animations: { idle: { duration: take.duration, tracks: compose.idle_tracks } } });
+    animations: { idle: { duration: take.duration, tracks: compose.idle_tracks } },
+    ...(compose.repeats === undefined ? {} : { repeats: compose.repeats }) });
   json('direction-intent.json', { rig: { version: 1 }, take,
     guides: { camera: 'camera_depth', timing: 'post_timing', composition: 'post_composition' } });
   inputs.set('approval/plan.txt', Buffer.from('Approve the plan for this synthetic figure.\n'));
@@ -141,9 +148,9 @@ if (import.meta.main) {
   let bad: string | undefined;
   const positional: string[] = [];
   for (const arg of raw) {
-    if (arg === '--clip') {
-      if (variant === 'clip') { bad ??= arg; break; }
-      variant = 'clip';
+    if (arg === '--clip' || arg === '--wind') {
+      if (variant !== 'default') { bad ??= arg; break; }
+      variant = arg === '--clip' ? 'clip' : 'wind';
     } else if (arg.startsWith('-') && arg !== '--check' && arg !== '--write-inputs') {
       bad ??= arg;
       break;
@@ -153,11 +160,12 @@ if (import.meta.main) {
   bad ??= !mode ? '(missing destination)' : !['--check', '--write-inputs'].includes(mode) ? mode : extra[0];
   if (bad !== undefined) {
     const error = new Error(`${basename(import.meta.path)}: invalid argument ${JSON.stringify(bad)}.\n`
-      + 'usage: generate-composed-direction-fixture.ts [--clip] (--check | --write-inputs)');
+      + 'usage: generate-composed-direction-fixture.ts [--clip | --wind] (--check | --write-inputs)');
     error.name = 'GENERATOR_ARGS_INVALID';
     throw error;
   }
-  const label = variant === 'clip' ? 'Clipped composed direction inputs' : 'Composed direction inputs';
+  const label = { default: 'Composed direction inputs', clip: 'Clipped composed direction inputs',
+    wind: 'Wind composed direction inputs' }[variant];
   if (mode === '--check') console.log(`${label}: ${checkFixture(variant).size} files match byte for byte`);
   else {
     const root = join(fixtures[variant], 'inputs');

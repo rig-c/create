@@ -2,7 +2,7 @@
  * Owner value shapes for a composed take (`post_composition.value.compose`, issue #599).
  *
  * These values map 1:1 onto Parts' `spine-parts-scene/1` (`canvas`, `plates[]`,
- * `order`, `characters[0].offset`/`scale`, `animations.idle.tracks`).
+ * `order`, character placement and idle declarations, `animations.idle`, `repeats`).
  *
  * Per AGENTS.md invariant 1 (create reads producer reports and never computes them),
  * this validator checks only the closed shape, literal paths, finite numbers and
@@ -11,8 +11,8 @@
  * slider dials (`SCENE_DIAL_KEY_RANGE`) and checks posed loop closure
  * (`SCENE_ANIMATION_LOOP_CLOSES`). Create reads compose's report.
  * The `direction@3` writer (#600) matches the composed model stage to the
- * cited `canvas` and aligns the take, scene idle, model idle, cited timing
- * seconds and any track end. Timing and composition can be revised sequentially.
+ * cited `canvas`, binds timing to the source idle period and checks the take
+ * against the scene and composed output. Parts checks repeated track periods.
  */
 import { asArray, isObject, itemFor, type Ctx, type Finding } from './check.ts';
 import { closed, objects } from './direction.ts';
@@ -30,7 +30,7 @@ export function composableOptions(set: JsonObject) {
 }
 
 const COMPOSE_VALUE_REMEDY =
-  'register a fresh option set with rig-create interview-options post_composition and relay a post_composition choice with rig-create interview-answer post_composition --owner-chat (or complete a historical delegated agent_decision) whose value.compose binds closed {canvas,plates,order,character,idle_tracks} with empty idle_tracks or a common positive track end';
+  'register a fresh option set with rig-create interview-options post_composition and relay a post_composition choice with rig-create interview-answer post_composition --owner-chat (or complete a historical delegated agent_decision) whose value.compose binds {canvas,plates,order,character,idle_tracks,camera_scene?,idle?,repeats?} with empty idle_tracks or a common positive track end';
 
 /**
  * Vector and scalar bone track properties from `@rig-c/core`:
@@ -75,6 +75,10 @@ export interface ComposePlateSpec {
 export interface ComposeCharacterSpec {
   offset: [number, number];
   scale?: number;
+  with_idle?: Record<string, number | false>;
+  /** Create validates this receipt separately from the Parts scene fields. */
+  with_idle_refused?: Json;
+  idle_repeats?: number;
 }
 
 export interface ComposeTrackKeySpec {
@@ -96,7 +100,14 @@ export interface ComposeValueSpec {
   character: ComposeCharacterSpec;
   idle_tracks: ComposeIdleTrackSpec[];
   camera_scene?: JsonObject;
+  idle?: { duration: number };
+  repeats?: { idle: number };
   end?: number;
+}
+
+export function hasComposeIdleDeclaration(value: ComposeValueSpec): boolean {
+  return value.character.with_idle !== undefined || value.character.idle_repeats !== undefined
+    || value.idle !== undefined || value.repeats !== undefined;
 }
 
 export class ComposeValueError extends Error {
@@ -122,6 +133,8 @@ const text = (value: unknown): value is string => typeof value === 'string' && v
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const finiteInt = (value: unknown): value is number => finite(value) && Number.isInteger(value);
 const positiveInt = (value: unknown): value is number => finiteInt(value) && value > 0;
+const repeatCount = (value: unknown, minimum: number): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
 const pathShape = (value: unknown): value is string =>
   text(value) &&
   !value.startsWith('/') &&
@@ -173,8 +186,8 @@ export function readComposeValue(value: Json | undefined, path: string): Compose
   if (!('idle_tracks' in raw) || raw.idle_tracks === undefined) {
     composeFail(`${composePath}.idle_tracks`, 'post_composition value.compose must declare idle_tracks');
   }
-  if (!closed(raw, ['canvas', 'plates', 'order', 'character', 'idle_tracks'], ['camera_scene'])) {
-    composeFail(composePath, 'post_composition value.compose allows only canvas, plates, order, character, idle_tracks and camera_scene');
+  if (!closed(raw, ['canvas', 'plates', 'order', 'character', 'idle_tracks'], ['camera_scene', 'idle', 'repeats'])) {
+    composeFail(composePath, 'post_composition value.compose allows only canvas, plates, order, character, idle_tracks, camera_scene, idle and repeats');
   }
   const cameraScene = raw.camera_scene;
   if ('camera_scene' in raw && !sceneBinding(cameraScene)) {
@@ -274,13 +287,13 @@ export function readComposeValue(value: Json | undefined, path: string): Compose
 
   const charPath = `${composePath}.character`;
   if (!isObject(raw.character)) {
-    composeFail(charPath, 'post_composition value.compose.character must be a closed {offset,scale?} object');
+    composeFail(charPath, 'post_composition value.compose.character must be a closed {offset,scale?,with_idle?,with_idle_refused?,idle_repeats?} object');
   }
   if (!('offset' in raw.character) || raw.character.offset === undefined) {
     composeFail(`${charPath}.offset`, 'character must declare offset:[x,y]');
   }
-  if (!closed(raw.character, ['offset'], ['scale'])) {
-    composeFail(charPath, 'character allows only offset and optional scale');
+  if (!closed(raw.character, ['offset'], ['scale', 'with_idle', 'with_idle_refused', 'idle_repeats'])) {
+    composeFail(charPath, 'character allows only offset, scale, with_idle, with_idle_refused and idle_repeats');
   }
   if (!finitePair(raw.character.offset)) {
     composeFail(`${charPath}.offset`, 'character.offset must be two finite numbers [x, y]');
@@ -291,7 +304,44 @@ export function readComposeValue(value: Json | undefined, path: string): Compose
   const character: ComposeCharacterSpec = {
     offset: [raw.character.offset[0], raw.character.offset[1]],
     ...(raw.character.scale !== undefined ? { scale: raw.character.scale } : {}),
+    ...(raw.character.with_idle_refused === undefined ? {} : { with_idle_refused: raw.character.with_idle_refused }),
   };
+  const withIdle = raw.character.with_idle;
+  if (withIdle !== undefined) {
+    if (!isObject(withIdle)) composeFail(`${charPath}.with_idle`, 'declare a map from clip names to positive safe integer counts or false');
+    const entries: [string, number | false][] = [];
+    for (const [clip, count] of Object.entries(withIdle)) {
+      if (!text(clip) || (count !== false && !repeatCount(count, 1))) {
+        composeFail(`${charPath}.with_idle[${JSON.stringify(clip)}]`, 'use a nonempty clip name and a positive safe integer count or false');
+      }
+      entries.push([clip, count]);
+    }
+    character.with_idle = Object.fromEntries(entries);
+  }
+  const idleRepeats = raw.character.idle_repeats;
+  if (idleRepeats !== undefined) {
+    if (!repeatCount(idleRepeats, 2)) composeFail(`${charPath}.idle_repeats`, 'declare a safe integer of 2 or more');
+    character.idle_repeats = idleRepeats;
+  }
+  let idle: ComposeValueSpec['idle'];
+  if (raw.idle !== undefined || idleRepeats !== undefined) {
+    if (!isObject(raw.idle) || raw.idle.duration === undefined) {
+      composeFail(`${composePath}.idle.duration`, 'declare idle.duration as a positive finite take length when idle or character.idle_repeats is present');
+    }
+    if (!closed(raw.idle, ['duration'])) composeFail(`${composePath}.idle`, 'idle allows only duration');
+    if (!finite(raw.idle.duration) || raw.idle.duration <= 0) {
+      composeFail(`${composePath}.idle.duration`, 'copy the positive finite take length from Parts');
+    }
+    idle = { duration: raw.idle.duration };
+  }
+  let repeats: ComposeValueSpec['repeats'];
+  if (raw.repeats !== undefined) {
+    if (!closed(raw.repeats, ['idle']) || !repeatCount(raw.repeats.idle, 2)) {
+      composeFail(`${composePath}.repeats.idle`, 'declare a closed repeats object with idle set to a safe integer of 2 or more');
+    }
+    if (idleRepeats === undefined) composeFail(`${charPath}.idle_repeats`, 'declare character.idle_repeats when repeats.idle is present');
+    repeats = { idle: raw.repeats.idle };
+  }
 
   const tracksPath = `${composePath}.idle_tracks`;
   if (!Array.isArray(raw.idle_tracks)) {
@@ -391,6 +441,7 @@ export function readComposeValue(value: Json | undefined, path: string): Compose
   }
 
   return { canvas, plates, order, character, idle_tracks, ...(isObject(cameraScene) ? { camera_scene: cameraScene } : {}),
+    ...(idle === undefined ? {} : { idle }), ...(repeats === undefined ? {} : { repeats }),
     ...(end === undefined ? {} : { end }) };
 }
 

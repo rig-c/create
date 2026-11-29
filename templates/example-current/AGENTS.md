@@ -41,6 +41,7 @@ Feedback and approval never gate writes.
    motion against the painting at a fixed view.
 4. **Direction (`direction`).** Ask camera/depth, timing and composition in chat
    against the recorded rig. See `templates/example-current` for option sets.
+   Offer wind in composition and copy Parts' exact counts and take length.
    For a recorded or adopted rig, set `drafted_at` and copy
    `post_option_context` from `rig-create next` into `context`. Retain each set with
    `rig-create interview-options <question> --file <set.json>`. Relay picks with
@@ -110,7 +111,7 @@ each replacement. See [PROJECT.md § Data is split by lifetime](https://github.c
 Read installed docs at the pins in `package.json` and run named remedies; for `CREATE_PIN_MISMATCH` on a numbered project, use Create 1.27.x or adopt, not `packages upgrade`.
 
 - [@rig-c/parts README.md](node_modules/@rig-c/parts/README.md): painting-to-rig pipeline and command order.
-- [@rig-c/parts docs/AUTHORING.md](node_modules/@rig-c/parts/docs/AUTHORING.md): config fields, interview waypoints and refusal remedies.
+- [@rig-c/parts docs/AUTHORING.md](node_modules/@rig-c/parts/docs/AUTHORING.md): config fields, interview waypoints and refusal remedies. [Physics clips]
 - [@rig-c/parts docs/PAINTING.md](node_modules/@rig-c/parts/docs/PAINTING.md): what makes a painting riggable, and the check to run on it before See-through.
 - [@rig-c/parts docs/DEPTH.md](node_modules/@rig-c/parts/docs/DEPTH.md): depth-driven head turn before rigging; timed direction is separate.
 - [@rig-c/parts docs/STABILITY.md](node_modules/@rig-c/parts/docs/STABILITY.md): stable commands, fields and outputs.
@@ -121,6 +122,8 @@ Read installed docs at the pins in `package.json` and run named remedies; for `C
 - [@rig-c/core docs/MOTION.md](node_modules/@rig-c/core/docs/MOTION.md): key-pose motions at the motion waypoint.
 - [@rig-c/core docs/FACE.md](node_modules/@rig-c/core/docs/FACE.md): blink and gaze in the checked rig.
 - [@rig-c/core docs/INGEST.md](node_modules/@rig-c/core/docs/INGEST.md): only when you were handed a skeleton this project did not author.
+
+[Physics clips]: node_modules/@rig-c/parts/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 Project docs:
 

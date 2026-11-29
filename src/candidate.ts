@@ -3,12 +3,14 @@ import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches, stageAdoptedCompose } from './adopted-compose.ts';
 import { hasKeyedCamera, validateCameraOptions } from './camera-choice.ts';
+import { readCandidateWindAttempt, retainWindRefusal } from './candidate-wind-refusal.ts';
+import { eligibleWindRefusalClips } from './compose-wind.ts';
 import { collectItems, isObject, loadCollection, type Item } from './check.ts';
 import { optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
 import { composableOptions, readComposeValue } from './compose-value.ts';
 import { currentFileBinding, outputRoot, sha256, treeFiles } from './current.ts';
-import { matchesComposeValue, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
-import { COMPOSE_CAMERA_REPORT_SPEC } from './direction-compose.ts';
+import { composeValueMismatch, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
+import { COMPOSE_CAMERA_REPORT_SPEC, composeGreenRemedy, refuseComposeChoiceMismatch, validateComposeDuration } from './direction-compose.ts';
 import { directionFail, directionJson, objects } from './direction.ts';
 import { refuse } from './refusal.ts';
 import { currentSceneRig, sceneBinding, sceneBytes } from './scene.ts';
@@ -86,13 +88,16 @@ function cameraFreeScene(sourcePath: string, value: ReturnType<typeof readCompos
   const ids = value.order.filter(id => !value.plates.some(plate => plate.name === id));
   if (ids.length !== 1) directionFail('DIRECTION_COMPOSE_SCHEMA', sourcePath, 'name one character and each declared plate in the composition order');
   const relative = (path: string) => posix.relative(posix.dirname(sourcePath), path);
+  const { offset, scale, with_idle, idle_repeats } = value.character;
   return {
     spec: 'spine-parts-scene/1',
     canvas: { ...value.canvas },
     order: value.order,
-    characters: [{ id: ids[0]!, build: relative(build), ...value.character, canvas_clip: true }],
+    characters: [{ id: ids[0]!, build: relative(build), offset, ...(scale === undefined ? {} : { scale }),
+      ...(with_idle === undefined ? {} : { with_idle }), ...(idle_repeats === undefined ? {} : { idle_repeats }), canvas_clip: true }],
     plates: value.plates.map(plate => ({ ...plate, image: relative(plate.image), provenance: 'unknown' })),
-    animations: { idle: { duration: value.end ?? duration, loop: true, tracks: value.idle_tracks as unknown as JsonObject[] } },
+    animations: { idle: { duration: value.idle?.duration ?? value.end ?? duration, loop: true, tracks: value.idle_tracks as unknown as JsonObject[] } },
+    ...(value.repeats === undefined ? {} : { repeats: value.repeats }),
   };
 }
 
@@ -130,16 +135,16 @@ export function prepareCandidateScene(root: string, project: JsonObject, option:
   if (adopted && !adoptedComposeBuildMatches(root, project, inputs.build)) {
     directionFail('DIRECTION_COMPOSE_RUN_RIG', source.path, 'stage and verify the adopted rig build with rig-create scene stage-adopted');
   }
-  if (!matchesComposeValue(value, scene, inputs.character, inputs.idle, inputs.registered)) {
-    directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, 'copy canvas, plates, order, placement and idle tracks from the bound compose option');
-  }
+  const mismatch = composeValueMismatch(value, scene, inputs.character, inputs.idle, inputs.registered);
+  if (mismatch) refuseComposeChoiceMismatch(source.path, mismatch);
   const takeDuration = inputs.idle.duration;
-  if (typeof takeDuration !== 'number' || !Number.isFinite(takeDuration) || takeDuration <= 0
-    || (value.end !== undefined && value.end !== takeDuration)) {
-    directionFail('DIRECTION_COMPOSE_DURATION', source.path, 'match the take duration to the scene idle and option track end');
+  if (typeof takeDuration !== 'number') {
+    directionFail('DIRECTION_COMPOSE_DURATION', `${source.path}.animations.idle.duration`,
+      `scene idle duration is ${JSON.stringify(takeDuration) ?? 'missing'}. Declare a positive finite take duration`);
   }
+  validateComposeDuration(source.path, { value, take: takeDuration, sceneIdle: inputs.idle.duration });
   return {
-    ...inputs, source, scene, takeDuration, canvas: value.canvas,
+    ...inputs, source, scene, takeDuration, canvas: value.canvas, chosen: value,
     generated, keyed: hasKeyedCamera(scene), loop: inputs.idle.loop !== false, modelSha256: String(rig.model.sha256), rigModelPath: String(rig.model.path),
   };
 }
@@ -161,7 +166,10 @@ export function verifyCandidateOutput(root: string, project: JsonObject, from: s
   const clips = input.keyed && isObject(clock.camera) ? clock.camera.tracks : clock.animations;
   const idle = isObject(clips) ? clips.idle : undefined;
   if (!isObject(idle) || idle.duration !== input.takeDuration || idle.loop !== input.loop) {
-    directionFail('DIRECTION_COMPOSE_DURATION', clockPath, 'compose the exact candidate scene with its bound idle duration and loop');
+    const reportedDuration = isObject(idle) ? idle.duration : undefined;
+    const reportedLoop = isObject(idle) ? idle.loop : undefined;
+    directionFail('DIRECTION_COMPOSE_DURATION', clockPath,
+      `producer idle duration=${JSON.stringify(reportedDuration) ?? 'missing'}, take duration=${input.takeDuration}, producer loop=${JSON.stringify(reportedLoop) ?? 'missing'}, scene loop=${input.loop}. Compose the exact candidate scene`);
   }
   return { ...take, inventory, duration: input.takeDuration, loop: input.loop };
 }
@@ -171,11 +179,16 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
   input: ReturnType<typeof prepareCandidateScene>, snapshots: Map<string, Buffer>) {
   const partsCli = fileURLToPath(import.meta.resolve('@rig-c/parts/cli.ts'));
   const run = async () => {
+    const attempt = new Map<string, Buffer>();
+    let windScene: Buffer | undefined;
+    let evidenceError: unknown;
+    try { windScene = readCandidateWindAttempt(root, input, attempt); }
+    catch (error) { evidenceError = error; }
     const child = Bun.spawn([process.execPath, partsCli, 'compose', '--scene', input.source.path, '--out', from], {
       cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
     });
-    const diagnostics = await new Response(child.stdout).text();
-    return { diagnostics, exit: await child.exited };
+    const stdout = Buffer.from(await new Response(child.stdout).arrayBuffer());
+    return { stdout, diagnostics: stdout.toString(), exit: await child.exited, attempt, windScene, evidenceError };
   };
   let result = await run();
   // Parts owns the bounds decision. Its compose-stage refusal leaves the output unwritten.
@@ -193,8 +206,21 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
     result = await run();
   }
   if (result.exit !== 0) {
-    if (result.diagnostics) process.stderr.write(result.diagnostics);
-    directionFail('DIRECTION_COMPOSE_GREEN', from, 'resolve the Parts compose diagnostics and run candidate open again');
+    if (result.stdout.length) process.stderr.write(result.stdout);
+    const clips = eligibleWindRefusalClips(input.scene, result.stdout);
+    let evidenceFailure = '';
+    if (clips.length) {
+      try {
+        if (!result.windScene) throw result.evidenceError ?? Error('the attempted scene could not be bound');
+        const scene = readCandidateWindAttempt(root, input, result.attempt);
+        if (!scene?.equals(result.windScene)) throw Error('the attempted scene changed');
+        const evidence = retainWindRefusal(root, input.modelSha256, input.source, scene, result.stdout);
+        for (const clip of clips) console.log(`[compose] wind refusal evidence ${JSON.stringify({ [clip]: evidence })}`);
+      } catch (error) {
+        evidenceFailure = ` Refusal evidence was unavailable: ${error instanceof Error ? error.message : String(error)}.`;
+      }
+    }
+    directionFail('DIRECTION_COMPOSE_GREEN', from, `${composeGreenRemedy(result.diagnostics)}${evidenceFailure} Resolve the diagnostic and run candidate open again.`);
   }
   // Check the literal scene again after the producer has consumed it.
   readCandidateScene(root, input.source, new Map());

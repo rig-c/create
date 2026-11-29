@@ -24,7 +24,7 @@ export function composeRunFixture(dir: string, project: JsonObject, rigN: number
     plate: null, plates: objects(scene.plates).map(p => ({ name: p.name!, ...file(String(p.image)) })) };
 }
 
-export function composeFixture(placement?: { offset: [number, number]; scale?: number; rigSize: [number, number]; shift: [number, number] }, emptyTracks = false) {
+export function composeFixture(placement?: { offset: [number, number]; scale?: number; rigSize: [number, number]; shift: [number, number] }, emptyTracks = false, tiled = false) {
   const f = sceneFixture();
   f.dir = realpathSync(f.dir);
   const put = (path: string, value: JsonObject | string | Buffer): JsonObject => {
@@ -37,7 +37,11 @@ export function composeFixture(placement?: { offset: [number, number]; scale?: n
     { name: 'front', image: 'foreground.png', at: [2, 3] },
   ];
   const character = placement ? { offset: placement.offset, ...(placement.scale === undefined ? {} : { scale: placement.scale }) } : { offset: [0, 0], scale: 1 };
-  const value = { canvas: { width: 64, height: 48 }, plates, order: ['back', 'actor', 'front'], character,
+  const duration = tiled ? 12 : 4;
+  const repeats = tiled ? { idle: 3 } : undefined;
+  const value = { canvas: { width: 64, height: 48 }, plates, order: ['back', 'actor', 'front'],
+  character: { ...character, ...(tiled ? { with_idle: { wind: 2 }, idle_repeats: 3 } : {}) },
+  ...(repeats ? { idle: { duration }, repeats } : {}),
   idle_tracks: emptyTracks ? [] : [
     { bone: 'back', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 2, v: [3, 0] }, { t: 4, v: [0, 0] }] },
     { bone: 'actor:yaw_dial', property: 'rotate', keys: [{ t: 0, v: [-6] }, { t: 2, v: [6] }, { t: 4, v: [-6] }] },
@@ -62,7 +66,9 @@ export function composeFixture(placement?: { offset: [number, number]; scale?: n
   const choice = composition.choice as JsonObject;
   const setBinding = choice.set as JsonObject;
   const set = JSON.parse(readFileSync(join(f.dir, String(setBinding.path)), 'utf8')) as JsonObject;
-  objects(objects(set.asks)[0]!.options).find(o => o.id === 'keep')!.fragment = { compose: value };
+  const option = objects(objects(set.asks)[0]!.options).find(o => o.id === 'keep')!;
+  option.fragment = { compose: value };
+  if (tiled) option.reason = 'The take lasts 12 seconds.';
   choice.set = put(String(setBinding.path), set);
   composition.value = { compose: value };
   const timing = items.find(i => i.id === 'post_timing')!.guide as JsonObject;
@@ -70,11 +76,12 @@ export function composeFixture(placement?: { offset: [number, number]; scale?: n
   f.save(project);
   const scene: JsonObject = { spec: 'spine-parts-scene/1', canvas: value.canvas, plates: value.plates.map(p => ({ ...p, provenance: 'generated' })),
     characters: [{ id: 'actor', build: 'producer-build', ...value.character }], order: value.order,
-    animations: { idle: { duration: 4, tracks: value.idle_tracks } } };
+    animations: { idle: { duration, tracks: value.idle_tracks } }, ...(repeats ? { repeats } : {}) };
   const report: JsonObject = { spec: 'spine-parts-scene-report/1', scene: 'compose.scene.json', canvas: value.canvas,
-    characters: [{ id: 'actor', build: 'producer-build', ...value.character, rig_size: placement?.rigSize ?? [64, 48], shift: placement?.shift ?? [0, 0] }],
+    characters: [{ id: 'actor', build: 'producer-build', ...value.character, ...(tiled ? { idle_duration: 4 } : {}), rig_size: placement?.rigSize ?? [64, 48], shift: placement?.shift ?? [0, 0] }],
+    ...(repeats ? { repeats, idle_duration: duration } : {}),
     plates: value.plates.map((p, i) => ({ ...p, sha256: (i ? f.foreground : f.background).sha256! })) };
-  const model: JsonObject = { spec: 'rigc-compiled/3', stage: { x: -32, y: 0, width: 64, height: 48 }, animations: [{ name: 'idle', duration: 4 }], pages: [] };
+  const model: JsonObject = { spec: 'rigc-compiled/3', stage: { x: -32, y: 0, width: 64, height: 48 }, animations: [{ name: 'idle', duration }], pages: [] };
   put('compose.scene.json', scene); put('compose-out/scene.json', report);
   put('compose-out/check/check.json', { PASS: true, gate_spine_html_green: true });
   const run = composeRunFixture(f.dir, project, 1, scene);
@@ -86,7 +93,7 @@ export function composeFixture(placement?: { offset: [number, number]; scale?: n
   const placeholder = (path: string) => ({ path, sha256: '0'.repeat(64) });
   const doc: JsonObject = { schema: DIRECTION_COMPOSE_SPEC, rig: { version: 1 },
     compose: { scene: placeholder(composeScenePath(n)), out: root, report: placeholder(`${root}/scene.json`), check: placeholder(`${root}/check/check.json`), run: placeholder(`${root}/compose-run.json`) },
-    model: placeholder(`${root}/check/build/skeleton.model.json`), take: { duration: 4, loop: true },
+    model: placeholder(`${root}/check/build/skeleton.model.json`), take: { duration, loop: true },
     citations: { ...(f.doc.citations as JsonObject), composition: { guide: 'post_composition', asks: ['post_composition'], quote: PLATE_WORDS } } };
   const publish = () => {
     put('evidence/compose-direction.json', doc);

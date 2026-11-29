@@ -961,6 +961,36 @@ files are never rewritten. Regenerate the choice wire examples with
 current example reproduces through `generate-example-current.ts` and checks
 with zero refusals and warnings.
 
+### Wind in composition options
+
+Keep wind in the existing `post_composition` question. When `rig-create next`
+lists physics-only clips, it gives each clip's name, period and constraint
+count. Say whether each clip plays in each composition option. Declare every
+clip under `value.compose.character.with_idle` (the option's
+`fragment.compose.character.with_idle` for a single-ask set). Each entry is
+`false` to leave that clip off or the exact repeat count supplied by Parts to
+play it. The map keys must match the clips on the recorded rig.
+
+Offer a playing option when Parts can compose it. If every offered value
+leaves a clip off, run `candidate open` on the attempted playing option.
+When Parts reports no exact pair within its search limit or refuses to play
+the clip at the chosen scale, Create retains the exact scene and Parts
+stdout under `evidence/wind/`. Copy the printed `{scene, compose}` binding
+under that clip's key in the off option's
+`fragment.compose.character.with_idle_refused`. Keep both evidence files.
+Without a matching binding for the current rig, `interview-options` refuses
+`COMPOSE_WIND_DEFAULTED`. A tiling option's `reason` must state the take
+length from `value.compose.idle.duration`, for example “한 바퀴가 30초예요.”
+The owner still chooses the source loop period through `post_timing`.
+Use the [Parts copy rules](PROJECT.md#physics-clips-in-current-direction)
+to build each composition and its preview.
+
+For an accepted take with undeclared physics-only clips, follow the rebuild
+commands printed by `next` or `interview --check` alongside
+`DIRECTION_PHYSICS_CLIP_UNDECLARED`. Register fresh composition options and
+relay the owner's new pick through `interview-answer --owner-chat`. The new
+pick clears the warning.
+
 ### Composition options with a keyed camera
 
 Put `camera_scene: {path, sha256}` inside `value.compose` (the option's
@@ -976,6 +1006,8 @@ project root. For example, a registered `inputs/backdrop.png` becomes
 
 When using a compose preview, use the exact scene bytes the option binds.
 After relaying the pick, pass that file to `scene write --compose-scene`.
+For a rig with physics-only clips, copy the same wind declarations into this
+scene as in the option.
 
 ## Optional intake choice in parts
 

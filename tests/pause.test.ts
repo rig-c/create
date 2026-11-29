@@ -7,6 +7,7 @@ import { isCurrentProject } from '../src/current.ts';
 import { nextProject, type NextReport } from '../src/next.ts';
 import { Refusal } from '../src/refusal.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
+import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, obj } from './fixtures.ts';
 import { cli, clockedCli, ownerChatArgs, run, tempDir } from './helpers.ts';
@@ -277,7 +278,7 @@ describe('next --json on a paused project', () => {
     expect(paused.signoffs).toEqual(signoffs!);
     const entry = obj(arr(paused.pauses)[0]);
     expect(entry.signoff).toBeNull();
-    entry.at = new Date(EXAMPLE_ANCHOR - 1000).toISOString();
+    entry.at = new Date(Date.parse(CURRENT_PAUSE_SINCE) - 1000).toISOString();
     expect(checkCandidate(current, paused, { now, readOnly: true }).refusals.map(f => f.code)).toContain('PAUSE_MALFORMED');
     entry.at = new Date(now).toISOString();
     delete entry.signoff;

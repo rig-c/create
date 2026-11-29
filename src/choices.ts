@@ -1,5 +1,5 @@
-import { SceneError, currentScene, sceneCurrentAt, sceneReference } from './scene.ts';
-import { humanReviewVerdicts } from './review.ts';
+import { SceneError, committedScene, currentScene, sceneCurrentAt, sceneReference } from './scene.ts';
+import { acceptedReviewVerdict, humanReviewVerdicts, readVersions } from './review.ts';
 import { intakeContext } from './intake.ts';
 /** Per-ask proposals and human selections. No producer is run or measurement derived here. */
 import { createHash } from 'node:crypto';
@@ -8,6 +8,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, collectItems, collectSignoffs, collectionQuestion, loadCollection, isDecision, isObject, type Ctx, type Finding, type Item } from './check.ts';
 import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, isRunRecordFile, outputSetHash } from './current.ts';
+import { composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { draftFileUnavailable } from './drafts.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
@@ -631,7 +632,7 @@ function validateAnsweredContext(dir: string, project: JsonObject, set: JsonObje
   validateContextReopens(reopens, set, drafted, at);
 }
 
-export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): void {
+export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): JsonObject {
   if (!isObject(answer.choice)) badChoice('choice must be an object');
   refusalBaseline(answer);
   const choice = answer.choice;
@@ -649,7 +650,7 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
     if (collectSignoffs(project,[]).some(s => (s.stage === stage || s.stage === interviewStageOfGuide(item.id,item.kind === 'post',true)) && s.checkpoint === null && s.at >= date(answer.at) && s.at < end && liveSignoff(reopens,s.stage,s.at))) fail('INTERVIEW_CHOICE_REQUIRED','Other is pending; redraft with a tailored value option and have the person explicitly pick it before approval');
   }
   const decision = answer.agent_decision;
-  if (isObject(decision) && equal(Object.keys(decision),['covers']) && decision.covers === projected.autos.join(',') && projected.autos.length) { checkChoiceConstraints(set,choice,projected.fragments); return; }
+  if (isObject(decision) && equal(Object.keys(decision),['covers']) && decision.covers === projected.autos.join(',') && projected.autos.length) { checkChoiceConstraints(set,choice,projected.fragments); return set; }
   if (decision !== undefined) {
     if (!isObject(decision) || !projected.autos.length || !text(decision.by) || !text(decision.reasoning)
       || date(decision.at) < date(answer.at) || !Number.isFinite(date(decision.at)) || decision.covers !== projected.autos.join(',')
@@ -663,6 +664,7 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   }
   if (projected.fragments.size === objects(set.asks).length) assembleFragments(String((set.assembly as JsonObject).rule), objects(set.asks).map(a => projected.fragments.get(String(a.id)) as Json));
   checkChoiceConstraints(set, choice, projected.fragments);
+  return set;
 }
 
 function finding(e: unknown, path: string): Finding {
@@ -703,7 +705,108 @@ export function isUndecidedDelegation(item: Item): boolean {
   return false;
 }
 
-export function checkChoices(ctx: Ctx): void {
+function windForOptions(dir: string, project: JsonObject, set: JsonObject) {
+  const context = set.context;
+  const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
+  if (isObject(context) && context.kind === 'rig' && typeof context.rig_version === 'number') {
+    return readComposeWindResult(dir, project, undefined, context.rig_version);
+  }
+  if (isObject(context) && context.kind === 'scene' && isObject(context.scene)) {
+    try {
+      const scene = committedScene(dir, project, context.scene);
+      return isObject(scene.rig) && typeof scene.rig.version === 'number'
+        ? readComposeWindResult(dir, project, undefined, scene.rig.version) : undefined;
+    } catch (error) {
+      if (!(error instanceof SceneError)) throw error;
+      return;
+    }
+  }
+  // A retained answer may predate the current rig. Read only the source it showed.
+  if (!rig || !(date(rig.at) <= date(set.drafted_at))) return;
+  if (isObject(context) && (context.kind === 'current-rig' || context.kind === 'adopted-rig')
+    && (!isObject(context.target) || context.target.files_sha256 !== rig.files_sha256
+      || context.target.record_sha256 !== sha256(Buffer.from(JSON.stringify(sorted(rig)))))) return;
+  return readComposeWindResult(dir, project);
+}
+
+function unavailableWind(path: string, invalidMotion?: ReturnType<typeof readComposeWindResult>['invalidMotion']): Finding {
+  const why = invalidMotion
+    ? `Parts rejected the bound motion ${invalidMotion.path}: ${invalidMotion.diagnostic}`
+    : 'Parts physics-only clips are unavailable for the bound rig motion';
+  return {
+    code: 'INTERVIEW_OPTIONS_STALE', path,
+    message: `${path}: ${why}; restore the recorded motion and use the pinned Parts producer before registering composition options`,
+  };
+}
+
+export function postCompositionWindFindings(dir: string, project: JsonObject, set: JsonObject, path: string,
+  at = date(set.drafted_at), retainedPaths?: Set<string>): Finding[] {
+  if (set.question !== 'post_composition') return [];
+  const wind = windForOptions(dir, project, set);
+  if (wind?.invalidMotion || (wind?.clips === undefined && composeWindEnforced(at))) return [unavailableWind(path, wind?.invalidMotion)];
+  return composeWindOptionFindings(set, wind?.clips, path, { dir, project, retainedPaths });
+}
+
+function checkWindChoice(ctx: Ctx, item: Item, answer: JsonObject, set: JsonObject): void {
+  const decision = answer.delegated === true && isObject(answer.agent_decision) ? answer.agent_decision : undefined;
+  const pickEnforced = composeWindEnforced(date(decision?.at ?? answer.at));
+  const setEnforced = composeWindEnforced(date(set.drafted_at));
+  const legacyAccepted = ctx.stage === 'accepted' && !pickEnforced;
+  const optionPath = isObject(answer.choice) && isObject(answer.choice.set) ? String(answer.choice.set.path) : item.path;
+  const wind = windForOptions(ctx.dir, ctx.project, set);
+  if (wind?.invalidMotion || (wind && !wind.clips && (setEnforced || pickEnforced))) {
+    (setEnforced || pickEnforced ? ctx.refusals : ctx.warnings).push(unavailableWind(optionPath, wind.invalidMotion));
+    return;
+  }
+  const clips = wind?.clips;
+  if (clips === undefined) return;
+  if (!legacyAccepted || setEnforced) {
+    (setEnforced ? ctx.refusals : ctx.warnings).push(...composeWindOptionFindings(set, clips, optionPath, { dir: ctx.dir, project: ctx.project }));
+  }
+  const value = decision ? decision.value : answer.value;
+  if (value === undefined || legacyAccepted) return;
+  const path = `${item.path}${decision ? '.agent_decision' : ''}.value`;
+  const finding = composeWindDeclaration(value, clips, path);
+  if (finding) (pickEnforced ? ctx.refusals : ctx.warnings).push(finding);
+}
+
+function checkAcceptedWind(ctx: Ctx, item: Item, picked: JsonObject | undefined, producer?: PhysicsOnlyClips): void {
+  if (ctx.stage !== 'accepted') return;
+  const current = isObject(ctx.project.current) ? ctx.project.current : undefined;
+  const direction = current?.direction;
+  let clips: ReturnType<typeof readComposeWind>;
+  if (isObject(direction) && !isObject(direction.adopted)) {
+    if (composeWindEnforced(date(direction.at)) || !isObject(current?.rig) || !(date(current.rig.at) <= date(direction.at))) return;
+    clips = readComposeWind(ctx.dir, ctx.project, producer);
+  } else {
+    const versions = objects(ctx.project.versions);
+    const posts = readVersions(ctx.project).posts.filter(post => post.live);
+    const adopted = isObject(direction) && isObject(direction.adopted) ? direction.adopted.version : undefined;
+    const post = versions.filter(version => version.kind === 'post'
+      && (adopted === undefined || version.n === adopted)
+      && posts.some(row => row.n === version.n)
+      && acceptedReviewVerdict(version, 'direction-review') >= 0).sort((a, b) => Number(b.n) - Number(a.n))[0];
+    if (!post || composeWindEnforced(date(post.at)) || typeof post.rig_version !== 'number') return;
+    clips = readComposeWind(ctx.dir, ctx.project, producer, post.rig_version);
+  }
+  if (!clips?.length) return;
+  // Only an active, verified owner pick can clear the omission.
+  const names = undeclaredComposeWind(picked?.value, clips);
+  if (!names.length) return;
+  const path = item.path;
+  ctx.warnings.push({ code: DIRECTION_PHYSICS_CLIP_UNDECLARED, path,
+    message: `${path}: the accepted take has no owner pick declaring physics-only clips ${JSON.stringify(names)}. Preserve the accepted take, register a fresh composition set, and relay the owner's new pick. Run these commands from the project folder:\n`
+      + "    rig-create interview-options post_composition --file '<option-set.json>'\n"
+      + "    rig-create next\n"
+      + "    rig-create interview-answer post_composition --set '<option-set.json>' --sha256 '<shown-sha>' --pick 'post_composition=<option-id>' --by '<owner>' --owner-chat '<words-file>' --said-at '<ISO-date>' --relayed-by '<operator>'\n"
+      + "    rig-create scene write --compose-scene '<Parts-scene.json>'\n"
+      + "    rig-create direction write --file '<direction-intent.json>'\n"
+      + "    rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'\n"
+      + "    rig-create record direction --from '<fresh-output>' --direction specs/direction/direction.json",
+  });
+}
+
+export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
   const adopted = choiceAdoption(ctx.project);
   if (adopted !== null && (!Number.isFinite(adopted) || !hasStageOrder(ctx.project))) ctx.refusals.push(finding(new ChoiceError('INTERVIEW_CHOICE_INVALID', 'order@2 requires choices_adopted_at'), 'interview.order'));
   if (adopted === null) ctx.warnings.push({ code: 'CHOICE_ANSWERS_LEGACY', path: 'interview.order', message: `interview.order: choices are not adopted (${CHOICE_ANSWERS_SINCE} legacy label); preserve answers and adopt order@2 explicitly before asking fresh choices` });
@@ -712,7 +815,14 @@ export function checkChoices(ctx: Ctx): void {
   for (const item of ctx.items) {
     const itemAdopted = choiceAdoption(ctx.project, item);
     if (item.record.pending_options !== undefined) {
-      try { const { set } = optionFile(ctx.dir, item.record.pending_options); validateSet(ctx.project, item, set,ctx.collection); validateContext(ctx.dir, ctx.project, set, date(set.drafted_at), false, legacyScene(ctx, `${item.path}.pending_options`)); }
+      try {
+        const { set } = optionFile(ctx.dir, item.record.pending_options);
+        const drafted = date(set.drafted_at);
+        validateSet(ctx.project, item, set,ctx.collection);
+        validateContext(ctx.dir, ctx.project, set, drafted, false, legacyScene(ctx, `${item.path}.pending_options`));
+        (composeWindEnforced(drafted) ? ctx.refusals : ctx.warnings)
+          .push(...postCompositionWindFindings(ctx.dir, ctx.project, set, String((item.record.pending_options as JsonObject).path)));
+      }
       catch (e) { ctx.refusals.push(finding(e, `${item.path}.pending_options`)); }
     }
     if (pendingInterviewOptions(item) && answered(item.state) && !isUndecidedDelegation(item) && !hasPendingOther(item)) {
@@ -722,8 +832,17 @@ export function checkChoices(ctx: Ctx): void {
     }
     const answers: { answer: JsonObject; path: string; current: boolean }[] = objects(item.record.history).map((answer,i) => ({ answer, path: `${item.path}.history[${i}]`, current: false }));
     if (item.state.state === 'user' || item.state.state === 'delegated') answers.push({ answer: item.state.answer, path: item.path, current: true });
+    let picked: JsonObject | undefined;
     for (const { answer, path, current } of answers) {
-      if (answer.choice !== undefined) { try { validateChoice(ctx.dir, ctx.project, item, answer, legacyScene(ctx, path)); } catch (e) { ctx.refusals.push(finding(e, path)); } }
+      if (answer.choice !== undefined) {
+        try {
+          const set = validateChoice(ctx.dir, ctx.project, item, answer, legacyScene(ctx, path));
+          if (current && item.id === 'post_composition') {
+            checkWindChoice(ctx, item, answer, set);
+            if (item.state.state === 'user') picked = answer;
+          }
+        } catch (e) { ctx.refusals.push(finding(e, path)); }
+      }
       // A step plan's value is delegated without an option set (docs/INTERVIEW.md § Step plans).
       else if (current && stepPlanValue(ctx.project, item, answer)) continue;
       else if (current && itemAdopted !== null) {
@@ -733,5 +852,6 @@ export function checkChoices(ctx: Ctx): void {
         else ctx.warnings.push({ code: 'CHOICE_ANSWERS_LEGACY', path, message: `${path}: grandfathered sentence answer; preserve original words/date and show them as a tailored option when this question is asked again` });
       }
     }
+    if (item.id === 'post_composition') checkAcceptedWind(ctx, item, picked, windProducer);
   }
 }

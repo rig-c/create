@@ -93,8 +93,9 @@ that comment exists. Codex's own review of it does not count.
    new code out of an existing assertion.
 3. **Contract dates.** A rule that would refuse records made before it
    existed is dated by a `*_SINCE` constant. The date is the landing day at
-   00:00Z, so it is never in the future (the signed example is anchored at
-   the latest one). Before a PR that adds or moves a SINCE lands, run `check`
+   00:00Z, or a later past instant on the landing day when an earlier record
+   from that day must stay a WARN; it is never in the future. The signed
+   example is anchored at the latest one. Before a PR that adds or moves a SINCE lands, run `check`
    on every live pilot project; a new refusal on a record dated that day is a
    STOP, not a merge. The constant is named in the one CHECKS.md sentence that
    lists all of them, and earlier records get a WARN, not a refusal.
@@ -150,7 +151,7 @@ and refuse an existing path. Held by `tests/generator-check-table.test.ts`.
 | Script | Exact check invocation | What it verifies |
 | --- | --- | --- |
 | `scripts/generate-collection-pin-fixture.ts` | `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` | `tests/fixtures/collection-pin.json` reproduced through the collection pin writer. |
-| `scripts/generate-composed-direction-fixture.ts` | `bun scripts/generate-composed-direction-fixture.ts --check`; `bun scripts/generate-composed-direction-fixture.ts --clip --check` | `templates/example-composed-direction/` and `templates/example-composed-clip/` input inventories and bytes. |
+| `scripts/generate-composed-direction-fixture.ts` | `bun scripts/generate-composed-direction-fixture.ts --check`; `bun scripts/generate-composed-direction-fixture.ts --clip --check`; `bun scripts/generate-composed-direction-fixture.ts --wind --check` | Input inventories and bytes for `templates/example-composed-direction/`, `templates/example-composed-clip/` and `templates/example-composed-wind/`. |
 | `scripts/generate-correction-fixture.ts` | `bun scripts/generate-correction-fixture.ts <fresh dir> --check` | `tests/fixtures/correction-api-path/` consumer correction records and review-read receipts. |
 | `scripts/generate-current-direction-correction-fixture.ts` | `bun scripts/generate-current-direction-correction-fixture.ts <fresh dir> --check` | `tests/fixtures/correction-current-direction/` current-path direction correction files through the public writers. |
 | `scripts/generate-example-chain.ts` | `bun scripts/generate-example-chain.ts <fresh dir> --check` | `templates/example-chain/` file SHA-256s, `chain.json` step order, checkpoint checks and reader results against `scripts/example-chain-baseline.json`. |

@@ -6,7 +6,7 @@ import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, curre
 import type { Finding } from './check.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
-import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, readComposeRun, validateComposeCameraModel, validateComposeCitations, validateComposeRunInputs } from './direction-compose.ts';
+import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { closed, directionBytes, directionFail, directionJson, objects, validateDirectionCitations } from './direction.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
@@ -88,15 +88,18 @@ export function readComposeSceneInputs(dir: string, project: JsonObject, source:
   return { character, build, registered, idle };
 }
 
-export function matchesComposeValue(value: ComposeValueSpec, scene: JsonObject, character: JsonObject,
-  idle: JsonObject, registered: ReturnType<typeof readComposeSceneInputs>['registered']): boolean {
+export function composeValueMismatch(value: ComposeValueSpec, scene: JsonObject, character: JsonObject,
+  idle: JsonObject, registered: ReturnType<typeof readComposeSceneInputs>['registered']) {
   const plateValues = objects(scene.plates).map((plate, i) => ({
     name: plate.name!, image: registered[i]!.path, at: plate.at!,
     ...(plate.opaque_backdrop === undefined ? {} : { opaque_backdrop: plate.opaque_backdrop }),
   }));
-  return equal(value.canvas, scene.canvas) && equal(value.plates, plateValues)
-    && equal(value.order, scene.order) && equal(value.idle_tracks, idle.tracks)
-    && equal(value.character, { offset: character.offset!, ...(character.scale === undefined ? {} : { scale: character.scale }) });
+  return composeSceneMismatch(value, scene, character, idle, plateValues);
+}
+
+export function matchesComposeValue(value: ComposeValueSpec, scene: JsonObject, character: JsonObject,
+  idle: JsonObject, registered: ReturnType<typeof readComposeSceneInputs>['registered']): boolean {
+  return composeValueMismatch(value, scene, character, idle, registered) === undefined;
 }
 
 /** Validate the spec and producer input against current bindings and the existing owner answers. */
@@ -135,15 +138,17 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   validateDirectionCitations(dir, project, doc, true);
   const composition = citedValues(dir, project, doc, 'post_composition', true, snapshots).filter(value => value.compose !== undefined)
     .map(value => readComposeValue(value.compose, 'direction.citations.composition.value.compose'));
-  const chosen = composition.find(value => matchesComposeValue(value, scene, character, idle, registered));
-  if (!chosen) return directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, 'copy canvas, plates, order, placement and idle tracks from the current cited compose choice');
+  const matching = composition.filter(value => matchesComposeValue(value, scene, character, idle, registered));
+  const chosen = matching.find(value => (value.idle?.duration ?? takeDuration) === idle.duration) ?? matching[0];
+  if (!chosen) {
+    const mismatch = composition[0] && composeValueMismatch(composition[0], scene, character, idle, registered);
+    if (mismatch) refuseComposeChoiceMismatch(source.path, mismatch);
+    return directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, 'copy the current cited compose choice into the scene');
+  }
   const timing = citedValues(dir, project, doc, 'post_timing', true, snapshots);
   if (!timing.some(value => value.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'cite the current looping post_timing value');
-  if (idle.duration !== takeDuration || (chosen.end !== undefined && chosen.end !== takeDuration)
-    || !timing.some(value => value.seconds === takeDuration && value.loop === true)) {
-    directionFail('DIRECTION_COMPOSE_DURATION', 'direction.take.duration', 'match the current cited timing, Parts scene idle and track end');
-  }
-  return { authoredScene, source, scene, character, build, registered, chosen, takeDuration };
+  validateComposeDuration('direction.take.duration', { value: chosen, take: takeDuration, sceneIdle: idle.duration, timing });
+  return { authoredScene, source, scene, character, build, registered, idle, chosen, takeDuration, timing };
 }
 
 export function prepareCurrentDirection(dir: string, project: JsonObject, intent: JsonObject, snapshots: Map<string, Buffer>, now: number): JsonObject {
@@ -159,14 +164,16 @@ export function prepareCurrentDirection(dir: string, project: JsonObject, intent
   } catch (error) { return transitionError(error); }
 }
 
-type ComposedTakeInput = Omit<ReturnType<typeof readComposeSceneInputs>, 'idle'> & {
+type ComposedTakeInput = ReturnType<typeof readComposeSceneInputs> & {
   source: Binding;
   scene: JsonObject;
   takeDuration: number;
   canvas: { width: number; height: number };
+  chosen: ComposeValueSpec;
+  timing?: JsonObject[];
 };
 
-/** Verify producer evidence against the bound scene, rig and take without consulting owner picks. */
+/** Verify producer evidence against the bound scene, rig and resolved composition. */
 export function readComposedTake(dir: string, project: JsonObject, from: string, destination: string,
   input: ComposedTakeInput, modelSha256: string, inventory: Map<string, string>, snapshots: Map<string, Buffer>) {
   const output = (rel: string, code: string): { bytes: Buffer; binding: Binding } => {
@@ -251,19 +258,23 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
       || plate.sha256 !== input.registered[i]!.sha256)) {
     directionFail('DIRECTION_COMPOSE_PLACEMENT', `${from}/${sceneReportPath}`, 'retain the Parts scene report matching the source, placement, plates and run; compose again');
   }
+  const mismatch = composeDeclarationMismatch(input.chosen, placed, sceneReport);
+  if (mismatch) refuseComposeChoiceMismatch(`${from}/${sceneReportPath}`, mismatch);
   const check = output(COMPOSE_CHECK_PATH, 'DIRECTION_COMPOSE_GREEN');
   const report = directionJson(check.bytes, check.binding.path);
   const model = output(COMPOSE_MODEL_PATH, 'DIRECTION_COMPOSE_FILE');
   validateComposeCameraModel(sceneReport, model.binding.sha256, `${from}/${sceneReportPath}`);
   if (report.spec !== 'rig-parts-check/1' || report.PASS !== true || report.gate_spine_html_green !== true
     || !isObject(report.build) || report.build.model_sha256 !== model.binding.sha256) {
-    directionFail('DIRECTION_COMPOSE_GREEN', check.binding.path, 'retain the green Parts compose check that binds this compiled model; compose again');
+    directionFail('DIRECTION_COMPOSE_GREEN', check.binding.path,
+      `retain the green Parts compose check binding this compiled model. Compose again. ${composeGreenRemedy()}`);
   }
   const composed = directionJson(model.bytes, model.binding.path);
-  const animations = objects(composed.animations).filter(value => value.name === 'idle');
-  if (animations.length !== 1 || animations[0]!.duration !== input.takeDuration) {
-    directionFail('DIRECTION_COMPOSE_DURATION', model.binding.path, 'composed model idle duration must match the cited take; compose again');
-  }
+  validateComposeDuration(model.binding.path, {
+    value: input.chosen, take: input.takeDuration, sceneIdle: input.idle.duration,
+    ...(input.timing === undefined ? {} : { timing: input.timing }),
+    produced: { modelIdles: objects(composed.animations).filter(value => value.name === 'idle'), report: sceneReport, character: placed },
+  });
   const { width, height } = input.canvas;
   if (!equal(composed.stage, { x: -width / 2, y: 0, width, height })) {
     directionFail('DIRECTION_COMPOSE_PLACEMENT', model.binding.path, 'composed model stage must match the cited canvas; compose again');

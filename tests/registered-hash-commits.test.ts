@@ -182,7 +182,7 @@ function seedPostInterviewRepo(): Repo {
 
 test('#1180 interview-options commits registered camera_scene files, refuses ignored/staged paths, and baseline recovers pending and answered sets', () => {
   const repo = seedPostInterviewRepo();
-  let t = Date.parse('2026-11-28T01:00:00Z');
+  let t = EXAMPLE_ANCHOR + 60 * 60_000;
   const camA = 'specs/direction/cam-a.scene.json';
   const camB = 'specs/direction/cam-b.scene.json';
   const unreferencedSpec = 'specs/direction/unrelated.scene.json';
@@ -393,7 +393,7 @@ test('#1180 interview-options commits unsigned current-parts context.structure a
   git(repo, 'commit', '-qm', 'Seed unsigned rigging-interview project');
   put(repo, structureRel, structureSaved);
 
-  let t = Date.parse('2026-11-28T00:10:00Z');
+  let t = EXAMPLE_ANCHOR + 10 * 60_000;
   const turnSetPath = 'evidence/interview/turn-001.json';
   const turnSet: JsonObject = {
     schema: OPTIONS_SPEC,
@@ -674,7 +674,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
 
   // direction write --file commits trackable intent input alongside direction.json; post-build compose-scene edits refuse with file + both hashes.
   const postRepo = seedPostInterviewRepo();
-  let pt = Date.parse('2026-11-28T03:00:00Z');
+  let pt = EXAMPLE_ANCHOR + 3 * 60 * 60_000;
   const postSet = 'evidence/interview/post-dir-001.json';
   const unkeyed = keyedSceneDoc(1);
   delete unkeyed.camera;
@@ -895,7 +895,7 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
 
 test('#1186 Git exclusions (.gitignore, nested .gitignore, and info/exclude) refuse camera scenes with source:line:pattern and byte-identical directory, and keep other excluded bound inputs out of commits', () => {
   const repo = seedPostInterviewRepo();
-  let t = Date.parse('2026-11-28T06:00:00Z');
+  let t = EXAMPLE_ANCHOR + 6 * 60 * 60_000;
   const iso = (ms: number): string => new Date(ms).toISOString();
 
   // Add project .gitignore, a nested subdirectory .gitignore, and .git/info/exclude rules (plus a negated exception).

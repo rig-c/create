@@ -4,7 +4,8 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
-import { optionContext, OPTIONS_SPEC } from '../src/choices.ts';
+import { collectItems } from '../src/check.ts';
+import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
 import type { NextReport } from '../src/next.ts';
 import type { Handoff } from '../src/review.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
@@ -21,7 +22,7 @@ const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const jsonBytes = (value: Json) => `${JSON.stringify(value, null, 2)}\n`;
 
-test('#1247 an animations-only amendment replaces an adopted rig and reaches current handoff', () => {
+test('#1246 and #1247 replacing an adopted rig re-asks all bound post answers and reaches current handoff', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-adopted-animations-'));
   const env = {
     ...process.env,
@@ -44,6 +45,7 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
   const parts = (...args: string[]) => run('rig-parts', join(nodeModules, '@rig-c/parts/bin/rig-parts.cjs'), args);
   const read = (path: string) => readFileSync(join(dir, path));
   const project = (): JsonObject => JSON.parse(read('project.json').toString());
+  const next = (): NextReport => JSON.parse(create('next', dir, '--json').stdout);
   const put = (path: string, contents: string) => {
     mkdirSync(join(dir, dirname(path)), { recursive: true });
     writeFileSync(join(dir, path), contents);
@@ -82,6 +84,48 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
     const adoptedHash = sha256(read(`${partsRoot}/${model}`));
     expect(adoptedModel?.sha256).toBe(adoptedHash);
 
+    const plate = 'inputs/adopted-animations-background.png';
+    cpSync(join(dir, partsRoot, 'parts/background.png'), join(dir, plate));
+    create('input', 'add', plate, '.', '--origin', 'Synthetic backdrop from the approved Parts.');
+    const canvas = { width: 128, height: 128 };
+    const plates = [{ name: 'backdrop', image: plate, at: [0, 0], opaque_backdrop: true }];
+    const character = { offset: [0, 0] };
+    const order = ['backdrop', 'actor'];
+    const compose = { canvas, plates, order, character, idle_tracks: [] };
+    const post: { step: string; question: string; keep: Json; alternative: Json; words: string }[] = [
+      { step: 'camera', question: 'camera_depth', keep: { camera: 'fixed', depth: false }, alternative: { camera: 'fixed', depth: true },
+        words: 'Keep the camera fixed with no depth motion.' },
+      { step: 'timing', question: 'post_timing', keep: { seconds: 4, loop: true }, alternative: { seconds: 8, loop: true },
+        words: 'Loop the four-second idle.' },
+      { step: 'composition', question: 'post_composition', keep: { compose }, alternative: { compose: { ...compose, character: { offset: [4, 0] } } },
+        words: 'Keep the full backdrop behind the character at its original position.' },
+    ];
+    create('interview-options', '--adopt', '.');
+    const register = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
+      const draftedAt = Date.now();
+      const id = `animations-walk-${step}-${revision}`;
+      const set = jsonBytes({
+        schema: OPTIONS_SPEC, id, question, stage: 'post-interview',
+        drafted_by: 'agent', drafted_at: new Date(draftedAt).toISOString(),
+        context: context ?? optionContext(project(), 'post-interview', draftedAt, dir), assembly: { rule: 'single' },
+        asks: [{ id: question, prompt: `Choose ${step} for the synthetic scene.`, options: [
+          { id: 'keep', kind: 'value', label: words, effect: 'Use the proposed value.', fragment: keep,
+            recommended: true, reason: 'Fits the recorded synthetic rig.' },
+          { id: 'alternative', kind: 'value', label: `Change ${step}`, effect: 'Use the alternate value.', fragment: alternative, recommended: false },
+          { id: 'other', kind: 'other', label: 'Other', effect: 'Supply different words.', recommended: false },
+          { id: 'auto', kind: 'auto', label: 'Delegate', effect: 'Ask the agent to decide.', recommended: false },
+        ] }],
+      });
+      const path = put(`evidence/interview/${id}.json`, set);
+      create('interview-options', question, '.', '--file', path);
+      return () => JSON.parse(create('interview-answer', question, '.', '--set', path, '--sha256', sha256(set),
+        '--pick', `${question}=keep`, ...relay(`${step}-${revision}`, words)).stdout) as { verbatim: string };
+    };
+    for (const row of post) register(row, 'original')();
+    const beforeAmend = next();
+    expect(beforeAmend.post_option_context?.kind).toBe('adopted-rig');
+    expect(beforeAmend.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+
     const configBytes = read(config);
     const motion = JSON.parse(read(animations).toString()) as {
       animations: { gesture: { tracks: { keys: { v: number[] }[] }[] } };
@@ -114,44 +158,27 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
     create('advance', 'rig-review', '.');
     create('advance', 'post-interview', '.');
 
-    const plate = 'inputs/adopted-animations-background.png';
-    cpSync(join(dir, partsRoot, 'parts/background.png'), join(dir, plate));
-    create('input', 'add', plate, '.', '--origin', 'Synthetic backdrop from the approved Parts.');
-    const canvas = { width: 128, height: 128 };
-    const plates = [{ name: 'backdrop', image: plate, at: [0, 0], opaque_backdrop: true }];
-    const character = { offset: [0, 0] };
-    const order = ['backdrop', 'actor'];
-    const compose = { canvas, plates, order, character, idle_tracks: [] };
-    const post: { step: string; question: string; keep: Json; alternative: Json; words: string }[] = [
-      { step: 'camera', question: 'camera_depth', keep: { camera: 'fixed', depth: false }, alternative: { camera: 'fixed', depth: true },
-        words: 'Keep the camera fixed with no depth motion.' },
-      { step: 'timing', question: 'post_timing', keep: { seconds: 4, loop: true }, alternative: { seconds: 8, loop: true },
-        words: 'Loop the four-second idle.' },
-      { step: 'composition', question: 'post_composition', keep: { compose }, alternative: { compose: { ...compose, character: { offset: [4, 0] } } },
-        words: 'Keep the full backdrop behind the character at its original position.' },
-    ];
-    create('interview-options', '--adopt', '.');
-    const citations: JsonObject = {};
-    for (const { step, question, keep, alternative, words } of post) {
-      const draftedAt = Date.now();
-      const set = jsonBytes({
-        schema: OPTIONS_SPEC, id: `animations-walk-${step}`, question, stage: 'post-interview',
-        drafted_by: 'agent', drafted_at: new Date(draftedAt).toISOString(),
-        context: optionContext(project(), 'post-interview', draftedAt, dir), assembly: { rule: 'single' },
-        asks: [{ id: question, prompt: `Choose ${step} for the synthetic scene.`, options: [
-          { id: 'keep', kind: 'value', label: words, effect: 'Use the proposed value.', fragment: keep,
-            recommended: true, reason: 'Fits the rebuilt synthetic rig.' },
-          { id: 'alternative', kind: 'value', label: `Change ${step}`, effect: 'Use the alternate value.', fragment: alternative, recommended: false },
-          { id: 'other', kind: 'other', label: 'Other', effect: 'Supply different words.', recommended: false },
-          { id: 'auto', kind: 'auto', label: 'Delegate', effect: 'Ask the agent to decide.', recommended: false },
-        ] }],
-      });
-      const path = put(`evidence/interview/animations-walk-${step}.json`, set);
-      create('interview-options', question, '.', '--file', path);
-      const answer = JSON.parse(create('interview-answer', question, '.', '--set', path, '--sha256', sha256(set),
-        '--pick', `${question}=keep`, ...relay(step, words)).stdout) as { verbatim: string };
-      citations[step] = { guide: question, asks: [question], quote: answer.verbatim };
+    const beforeNext = read('project.json');
+    const reask = next();
+    expect(reask.refusals).toEqual([]);
+    expect(reask.post_option_context?.kind).toBe('current-rig');
+    expect(reask.moves.filter(move => move.command?.startsWith('rig-create interview-options ')).map(move => move.command))
+      .toEqual(post.map(({ question }) => `rig-create interview-options ${question} ${dir} --file '<option-set.json>'`));
+    expect(reask.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
+    expect(reask.direction_intent_follow_up).toBeUndefined();
+    const text = create('next', dir).stdout;
+    for (const { step, question } of post) {
+      expect(text).toContain(`evidence/interview/animations-walk-${step}-original.json. Draft ${question}`);
     }
+    const sourceAnswer = beforeAmend.answers?.find(answer => answer.question_id === 'reference');
+    const reference = collectItems(project(), { collection: null }).find(item => item.id === 'reference');
+    if (reference?.state.state !== 'user') throw new Error('Expected the retained source reference answer');
+    const choice = reference.state.answer.choice as JsonObject;
+    expect(optionFile(dir, choice.set).set.context).toMatchObject({ kind: 'inputs' });
+    expect(reask.answers?.find(answer => answer.question_id === 'reference')).toEqual(sourceAnswer!);
+    expect(reask.moves.some(move => move.awaits === sourceAnswer!.field)).toBe(false);
+    expect(read('project.json')).toEqual(beforeNext);
+
     for (const [i, { step, question }] of post.entries()) {
       create('plan', 'add', step, '.', '--by', 'agent', '--phase', 'post', '--order', String(7 + i),
         '--does', `Prepare the selected ${step}.`, '--produces', `Recorded ${step} for the synthetic scene.`,
@@ -177,10 +204,33 @@ test('#1247 an animations-only amendment replaces an adopted rig and reaches cur
       animations: { idle: { duration: 4, tracks: [] } },
     }));
     create('scene', 'write', '.', '--compose-scene', scene);
+    const writeDirection = `rig-create direction write ${dir} --file specs/direction/intent.json`;
+    const isReask = (command: string | null) => command?.startsWith('rig-create interview-options ');
+    const postNext = next();
+    expect(postNext.effective_stage).toBe('post');
+    expect(postNext.moves.filter(move => isReask(move.command))).toHaveLength(3);
+    expect(postNext.moves.some(move => move.command === writeDirection)).toBe(false);
+    expect(postNext.direction_intent_follow_up).toBeUndefined();
+
+    const citations: JsonObject = {};
+    for (const [index, row] of post.entries()) {
+      const pick = register(row, 'replacement', reask.post_option_context);
+      if (index === 0) {
+        const pending = next();
+        expect(pending.moves).toContainEqual(expect.objectContaining({
+          command: expect.stringContaining('rig-create interview-answer camera_depth '),
+        }));
+        expect(pending.moves.filter(move => isReask(move.command))).toHaveLength(2);
+        expect(pending.moves.some(move => move.command === writeDirection)).toBe(false);
+      }
+      const answer = pick();
+      citations[row.step] = { guide: row.question, asks: [row.question], quote: answer.verbatim };
+      create('plan', 'revise', row.step, '.', '--by', 'agent', '--reason', 'The current rig keeps the confirmed post choice.');
+    }
     const intent = put('specs/direction/intent.json', jsonBytes({ take: { duration: 4, loop: true }, citations }));
+    expect(next().moves).toContainEqual(expect.objectContaining({ command: writeDirection }));
     create('direction', 'write', '.', '--file', intent);
-    const next = JSON.parse(create('next', dir, '--json').stdout) as NextReport;
-    expect(next.moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
+    expect(next().moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
       command: `rig-create scene stage-compose ${dir} --compose-scene ${scene}` }));
     expect(existsSync(join(dir, characterBuild))).toBe(false);
     const beforeStaging = read('project.json');

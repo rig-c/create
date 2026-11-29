@@ -5,7 +5,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
+import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, postOptionRigWasReplaced, selection, validateContext } from './choices.ts';
 import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -281,6 +281,7 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string): boolean 
 
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
+const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
 
 function delegatedAsks(dir: string, item: Item): string[] {
   const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
@@ -679,6 +680,54 @@ function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: str
     if (move.review_act && move.review_act.stage !== effectiveStage) return [move];
     return reviewCommands(dir, project, move);
   });
+}
+
+function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number): NextReport {
+  const context = next.post_option_context;
+  if (!context || next.stage === PAUSED_STAGE || !['post-interview', 'post', 'direction-review'].includes(next.effective_stage)
+    || next.warnings?.some(w => w.code === 'OUTPUT_STALE' && (w.path === 'current.parts' || w.path === 'current.rig'))) return next;
+  const repairs = items.flatMap((item): NextMove[] => {
+    if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) return [];
+    const { choice } = item.state.answer;
+    if (!isObject(choice) || !isObject(choice.set)) return [];
+    try {
+      const { set } = optionFile(dir, choice.set);
+      if (!postOptionRigWasReplaced(dir, project, set, context)) return [];
+    } catch (error) {
+      if (!(error instanceof ChoiceError)) throw error;
+      return []; // The check already names the unreadable retained choice.
+    }
+    const pending = pendingInterviewOptions(item);
+    if (pending) {
+      try {
+        validateContext(dir, project, optionFile(dir, pending).set, now, true);
+        const questions = interviewQuestionMoves(dir, [item], next.effective_stage);
+        if (optionPublicationStage(project, next.effective_stage, now) === 'post-interview') {
+          return runnableNextMoves(dir, project, next.effective_stage, questions);
+        }
+        return questions.flatMap(move => [move, ...ownerChatPickMove(dir, project, move, item.id)]);
+      } catch (error) {
+        if (!(error instanceof ChoiceError)) throw error;
+        // A pending set from before the replacement needs redrafting too.
+      }
+    }
+    return [{ role: 'agent', field: item.path, awaits: item.path, command: optionCommand(item.id, dir),
+      act: `${POST_RIG_REASK_PREFIX} ${String(choice.set.path)}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat.` }];
+  });
+  if (repairs.length === 0) return next;
+
+  const awaiting = new Set(repairs.map(move => move.awaits));
+  const removed = new Set<string>();
+  const moves = next.moves.filter(move => {
+    const usesDirection = move.field === CURRENT_DIRECTION_PATH
+      || (move.field === 'current.direction' && !move.command?.startsWith('rig-create scene stage-compose '));
+    if (!usesDirection && !move.awaits.split(', ').some(target => awaiting.has(target))) return true;
+    removed.add(move.awaits);
+    return false;
+  });
+  const { direction_intent_follow_up: _followUp, ...rest } = next;
+  return { ...rest, awaits: [...new Set([...awaiting,
+    ...next.awaits.filter(target => !removed.has(target) || moves.some(move => move.awaits === target))])], moves: [...repairs, ...moves] };
 }
 
 function answeredPostCompositionSetLacksScene(dir: string, item: Item | undefined): boolean {
@@ -2015,6 +2064,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
     }
   }
+  if (currentPath) result = withReplacedRigPostAnswers(dir, project, allItems, result, now);
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
@@ -3193,7 +3243,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
-      || move.act === SCENE_OPTIONS_REPAIR_ACT || move.field === 'git.baseline'
+      || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX) || move.field === 'git.baseline'
       || move.act.startsWith(OPTIONAL_SIGNOFF_PREFIX))) {
       lines.push(`    ${move.act}`);
     }

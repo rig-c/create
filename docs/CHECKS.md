@@ -1177,6 +1177,11 @@ answers remain unchanged. See INTERVIEW.md for the frozen shapes and writers.
 | `CHOICE_ANSWERS_LEGACY` | WARN: no explicit choice adoption, or grandfathered current sentence/inherited answer | preserve source words/date; adopt explicitly and show a tailored option when asked again |
 | `INTERVIEW_OPTIONS_SCENE_LEGACY` | WARN: a scene-kind set drafted before `SCENE_CONTEXT_SINCE = 2026-11-08T00:00:00Z` holds only under that day's rule, because its scene was not current (PROJECT.md "Scene option context"); one per pending set or answer path | preserve the record; redraft against the current context when the question is asked again |
 
+After a rig replacement on the current path, `rig-create next` lists the post
+answers whose retained option sets bind the replaced rig. Draft each named set
+against `post_option_context`, register it with `interview-options`, and relay
+the owner's pick with `interview-answer --owner-chat` before direction writing.
+
 `INTERVIEW_PAINTING_FIRST_SINCE = 2026-11-24T00:00:00Z` dates source interview
 option sets by `drafted_at`. At or after that instant, `context.files` puts the
 declared painting first when available, followed by the remaining inputs in

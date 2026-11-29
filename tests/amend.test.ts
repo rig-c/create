@@ -133,7 +133,7 @@ describe('forward human amendments', () => {
     expect(handoff(dir, null).rig_version).toBe(2);
   });
 
-  test.each(['example-current/project.json', 'example-numbered/example-project.json'])('%s: a rigging motion-track amendment resets motion and preserves independent work', template => {
+  test.each(['example-current/project.json', 'example-numbered/example-project.json'])('%s: a rigging motion-track amendment resets motion and post and preserves independent work', template => {
     const dir = fixture(p => {
       if (template === 'example-numbered/example-project.json') {
         // Add a distinct motion checkpoint so the paired constraints checkpoint controls the cutoff.
@@ -147,9 +147,15 @@ describe('forward human amendments', () => {
     amendMotion(dir);
 
     const after = read(dir);
+    const reset = ['motion', 'camera', 'timing', 'composition'];
+    for (const id of reset) {
+      expect(step(before, id).status).toBe('done');
+      expect(arr(step(before, id).status_history).length).toBeGreaterThan(0);
+    }
+    // Compare whole steps to verify retained history and unchanged independent work.
     expect(after.plan).toEqual({ ...obj(before.plan), steps: arr(obj(before.plan).steps).map(raw => {
       const prior = obj(raw);
-      return prior.id === 'motion' ? { ...prior, status: 'pending' } : prior;
+      return reset.includes(String(prior.id)) ? { ...prior, status: 'pending' } : prior;
     }) });
     expect(after.stage).toBe(before.stage);
     expect(after.advances).toEqual(before.advances);

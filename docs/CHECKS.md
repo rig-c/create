@@ -805,10 +805,11 @@ and new input `changes` hashed by the writer. Existing records acquire no new
 obligation. Amended reports add the named lapse and upstream lists and the
 `keep_by_binding` list for approvals bound to independent work.
 
-A `motion-track` amendment at `rigging` resets only the `motion` plan step.
-It lapses the motion checkpoint, the rigging stage approval and downstream
-approvals covered by its cutoff. Other live rigging checkpoints stay live and
-appear in `keep_by_binding`. Earlier whole-suffix reset histories remain valid.
+A `motion-track` amendment at `rigging` resets `motion` and all dependent post
+steps (`camera`, `timing` and `composition`). It lapses the motion checkpoint,
+the rigging stage approval and downstream approvals covered by its cutoff.
+Other rigging steps keep their status, and their live checkpoints appear in
+`keep_by_binding`. Earlier whole-suffix reset histories remain valid.
 The fixed G table and re-signing contract are in
 [PROJECT.md](PROJECT.md#forward-amendments).
 

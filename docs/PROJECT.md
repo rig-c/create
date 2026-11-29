@@ -312,10 +312,11 @@ Stage signatures and verdicts at or after the amended stage still lapse.
 (`AMENDED_STEP`, `plan.steps[<id>]`) until it is done again. A record from the
 earlier writer, which reset every later step, still checks.
 
-A `motion-track` amendment at `rigging` resets only the `motion` step. Other
-plan-step statuses are retained. The amendment lapses the `motion` checkpoint
-and approvals for the rig and subsequent stages. Checkpoints for other rigging
-steps stay live and appear in `keep_by_binding` if no other cutoff lapsed them.
+A `motion-track` amendment at `rigging` resets `motion` and all dependent post
+steps (`camera`, `timing` and `composition`). Other rigging steps keep their
+status. The amendment lapses the `motion` checkpoint and approvals for the rig
+and subsequent stages. Checkpoints for other rigging steps stay live and appear
+in `keep_by_binding` if no other cutoff lapsed them.
 Records from the earlier writer may still contain a full suffix reset.
 Other amendment scopes lapse all approvals in their stage suffix and leave
 `keep_by_binding` empty.

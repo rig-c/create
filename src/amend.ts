@@ -90,8 +90,9 @@ export function amendedAnswerId(target: JsonObject): string {
 
 /** A reset follows the amendment's owning stage and any narrower step scope. */
 export function amendmentResetsStep(target: JsonObject, phase: Json | undefined, id: Json | undefined, restsOn: Json | undefined): boolean {
-  if (isRiggingMotionAmendment(target)) return phase === 'rig' && id === 'motion';
-  return typeof id === 'string' && (phase === 'rig' || phase === 'post')
+  if (typeof id !== 'string') return false;
+  if (isRiggingMotionAmendment(target)) return phase === 'post' || (phase === 'rig' && id === 'motion');
+  return (phase === 'rig' || phase === 'post')
     && stageIndex(stageOfStep(phase, id)) >= stageIndex(String(target.stage))
     && (target.kind !== 'interview-answer' || asArray(restsOn).includes(amendedAnswerId(target)));
 }
@@ -246,8 +247,8 @@ export const AMEND_HELP = `amend:
   The clock supplies at. Approval cutoffs start at the owning stage.
   Upstream steps keep their state. An interview-answer amendment resets only
   the steps that rest on that answer and keeps the other steps' checkpoints.
-  A motion-track amendment at rigging resets only motion and keeps the other
-  rigging checkpoints.`;
+  A motion-track amendment at rigging resets motion and all post steps.
+  Other rigging steps and their checkpoints stay in place.`;
 
 export function amendCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   const opts: Record<string, string> = {};

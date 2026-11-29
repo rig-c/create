@@ -9,4 +9,4 @@ foreground track three times.
 bun scripts/generate-composed-direction-fixture.ts --wind --check
 ```
 
-Use `--wind --write-inputs` to regenerate the authored input inventory.
+`--wind --check` verifies every path and raw byte under `inputs/` and builds and checks the rig inputs with `rig-parts assemble`, `rig-parts rig` and `rig-parts check` in a temporary directory. Use `--wind --write-inputs` to regenerate the authored input inventory.

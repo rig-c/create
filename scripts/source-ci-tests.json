@@ -1,8 +1,18 @@
 [
   {
     "file": "tests/composed-direction-inputs.test.ts",
-    "name": "composed direction input check seals the complete file inventory without a Review job",
-    "reason": "Checks the same input inventory and raw bytes with sibling source resolution"
+    "name": "composed direction [ \"--check\" ] seals the file inventory and passes Parts rig + check without a Review job",
+    "reason": "Checks the default input inventory, raw bytes and Parts rig + check build with sibling source resolution"
+  },
+  {
+    "file": "tests/composed-direction-inputs.test.ts",
+    "name": "composed direction [ \"--clip\", \"--check\" ] seals the file inventory and passes Parts rig + check without a Review job",
+    "reason": "Checks the clip input inventory, raw bytes and Parts rig + check build with sibling source resolution"
+  },
+  {
+    "file": "tests/composed-direction-inputs.test.ts",
+    "name": "composed direction [ \"--wind\", \"--check\" ] seals the file inventory and passes Parts rig + check without a Review job",
+    "reason": "Checks the wind input inventory, raw bytes and Parts rig + check build with sibling source resolution"
   },
   {
     "file": "tests/composed-direction-inputs.test.ts",

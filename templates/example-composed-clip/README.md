@@ -17,4 +17,4 @@ bun install --frozen-lockfile
 bun scripts/generate-composed-direction-fixture.ts --clip --check
 ```
 
-The input seal covers every path and raw byte under `inputs/`. It checks for changed, missing and extra files without starting Review or running a producer. `--clip --write-inputs` regenerates those files from the scripted synthetic art and authored declarations.
+The input seal covers every path and raw byte under `inputs/`. It checks for changed, missing and extra files and runs `rig-parts assemble`, `rig-parts rig` and `rig-parts check` on the inputs in a temporary directory without starting Review. `--clip --write-inputs` regenerates those files from the scripted synthetic art and authored declarations.

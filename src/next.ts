@@ -1,6 +1,6 @@
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
-import { DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind } from './compose-wind.ts';
+import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
@@ -102,8 +102,8 @@ import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, plateRegistration, s
 import { depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { validateRunRecord } from './run-record.ts';
-import { postCompositionSetOffersScene } from './scene-authority.ts';
-import { DirectionError, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
+import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
+import { DirectionError, directionBytes, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
 import { type NextComment, withCurrentComments } from './comment-closures.ts';
 import { adoptedRigInventoryMatches, currentOutputMove, withStaleOutputs } from './next-stale.ts';
 
@@ -188,7 +188,11 @@ export interface NextReport {
   /** Projected post option-set `context` for the recorded rig or current scene; never a new record. */
   post_option_context?: JsonObject;
   /** Physics clips reported by Parts for drafting the post composition options. */
-  post_composition_physics_clips?: { name: string; duration: number; constraint_count: number }[];
+  post_composition_physics_clips?: (PhysicsOnlyClip & { constraint_count: number })[];
+  post_composition_physics_guidance?: string;
+  post_timing_guidance?: string;
+  /** A later direction writer command, shown while a prerequisite still owns the next move. */
+  direction_intent_follow_up?: { command: string; act: string };
   /** A view of existing answers, never a new project record. */
   answers?: { question_id: string; field: string; by: Json; at: Json; picks: { ask: Json; option_id: Json; label: Json }[]; command?: string }[];
   /** Current-output comments with live `current` / `earlier` status and closure state (#1064). */
@@ -1341,6 +1345,46 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
 }
 
 const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
+const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
+const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
+
+type TiledDirectionIntent = { duration: number; repair?: string };
+
+function tiledDirectionIntent(dir: string, item: Item): TiledDirectionIntent | undefined {
+  if (item.state.state !== 'user' && item.state.state !== 'delegated') return;
+  const answer = item.state.answer;
+  const citation: JsonObject = answer.delegated === true ? { delegated: true } : { quote: String(answer.verbatim ?? '') };
+  let value: Json | undefined;
+  try { ({ value } = resolveAnswerValue(dir, item.path, answer, citation)); }
+  catch (error) { if (error instanceof SceneError) return; throw error; }
+  if (!isObject(value) || !isObject(value.compose) || !isObject(value.compose.idle) || !composeTilesIdle(value.compose)) return;
+  const duration = value.compose.idle.duration;
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return;
+
+  const read = (path: string) => {
+    let doc: JsonObject;
+    try { doc = directionJson(directionBytes(dir, path), path); }
+    catch (error) { if (error instanceof DirectionError) return; throw error; }
+    if (!isObject(doc.take) || typeof doc.take.duration !== 'number') return;
+    const prior = isObject(doc.citations) && isObject(doc.citations.composition) ? doc.citations.composition : undefined;
+    return { path, duration: doc.take.duration, prior, citesChoice: prior !== undefined && matchesCitationSurface(answer, prior) };
+  };
+  const sealed = read(CURRENT_DIRECTION_PATH);
+  if (sealed?.duration === duration && sealed.citesChoice) return { duration };
+  const intent = read(DIRECTION_INTENT_PATH);
+  const mismatch = intent && intent.duration !== duration ? intent : sealed?.duration !== duration ? sealed : undefined;
+  if (!mismatch) return { duration };
+  const comparison = `${mismatch.path} has take.duration ${mismatch.duration} s. The current post_composition choice has tiled idle.duration ${duration} s.`;
+  if (intent?.duration === duration && intent.citesChoice) {
+    return { duration, repair: `${comparison} ${DIRECTION_INTENT_PATH} already matches the chosen duration and composition citation. Reseal the direction spec from that intent.` };
+  }
+  const draft = intent ?? mismatch;
+  const quote = draft.citesChoice ? '' : citation.delegated === true
+    ? ' Update citations.composition to cite the resolved delegation with delegated: true.'
+    : ` Update citations.composition.quote${typeof draft.prior?.quote === 'string' ? ` from ${JSON.stringify(draft.prior.quote)}` : ''} to ${JSON.stringify(citation.quote)}.`;
+  const edit = intent?.duration === duration ? '' : ` Set take.duration to ${duration} s in ${DIRECTION_INTENT_PATH}.`;
+  return { duration, repair: `${comparison}${edit}${quote} Then write the direction spec again.` };
+}
 
 function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: JsonObject | undefined, motion: JsonObject | undefined): string | undefined {
   if (!motion) {
@@ -1366,7 +1410,7 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
 }
 
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', directionRecord?: NextMove,
-  adoptedBuild = false): NextMove | undefined {
+  adoptedBuild = false, tiledIntent?: TiledDirectionIntent): NextMove | undefined {
   const inProject = (command: string) => `(cd ${shellWord(dir)} && ${command})`;
   const root = outputRoot(kind);
   const from = `${root}.next`;
@@ -1406,6 +1450,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (pickedScene && !equal(scene.compose, pickedScene)) {
       throw new SceneError('SCENE_CAMERA_CHOICE_MISMATCH', path, 'scene write must bind the current camera choice');
     }
+    if (tiledIntent) {
+      const idle = isObject(source.animations) ? source.animations.idle : undefined;
+      if (!isObject(idle) || idle.duration !== tiledIntent.duration) {
+        throw new SceneError('SCENE_MALFORMED', path, 'seal a Parts scene with the cited tiled idle duration');
+      }
+    }
     if (adoptedBuild) {
       const character = asArray(source.characters)[0];
       const build = isObject(character) && typeof character.build === 'string' && !posix.isAbsolute(character.build)
@@ -1437,8 +1487,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
-      command: `rig-create direction write ${shellWord(dir)} --file specs/direction/intent.json`,
-      act: 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
+      command: directionIntentCommand(dir),
+      act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
   }
 
   if ([COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)))) {
@@ -1717,6 +1767,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const openDirectionVerdicts = openDirectionFeedback(report);
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
   const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems);
+  const inPost = currentPath && derived.stage !== PAUSED_STAGE
+    && (derived.effective_stage === 'post-interview' || derived.effective_stage === 'post');
+  const composition = allItems.find(item => item.id === 'post_composition' && !pendingInterviewOptions(item));
+  let tiledIntent = inPost && composition ? tiledDirectionIntent(dir, composition) : undefined;
   let next = derived;
   if (!blocksOutputMoves && derived.stage !== PAUSED_STAGE) {
     const current = project.current === undefined && currentPath ? {} : project.current;
@@ -1757,8 +1811,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
-      const prepareDirection = reviseDirection || (canReviseDirection && adoptedInputs
-        && (direction === undefined || preCutoffDirection || stale('direction')));
+      const needsDirection = direction === undefined || preCutoffDirection || stale('direction');
+      if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
+      const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
+      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
@@ -1767,8 +1823,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
           const producer = blocked ? pendingDirection
             : problem ? { ...pendingDirection, act: `${problem} ${recordAfterCompose}` }
-              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig) ?? pendingDirection;
-          const adoption = reviseDirection ? undefined : adoptionMove(dir, project, kind);
+              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig, tiledIntent) ?? pendingDirection;
+          const adoption = reviseDirection || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
@@ -1780,7 +1836,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
             producer = currentBuildMove(dir, project, kind, now);
           }
         } else if (derived.effective_stage === 'post') {
-          producer = currentPostOutputMove(dir, project, kind, directionRecord);
+          producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent);
         }
         // Numbered inventory can supply an adoptable output even before its producer stage.
         if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
@@ -1934,6 +1990,12 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     };
     result = { ...result, moves: [move, ...result.moves], awaits: [field, ...result.awaits] };
   }
+  if (tiledIntent?.repair) {
+    const command = directionIntentCommand(dir);
+    if (!result.moves.some(move => move.command === command)) {
+      result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
+    }
+  }
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)
@@ -2037,11 +2099,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const clips = stageIndex(effectiveStage) >= stageIndex('post-interview')
     ? readComposeWind(dir, project, undefined, hasCurrentRig ? undefined : latestAccepted(parsedVersions)?.n)
     : undefined;
-  const physicsClips = clips?.map(({ name, duration, constraints }) => ({ name, duration, constraint_count: constraints.length }));
+  const physicsClips = clips?.map(clip => ({ ...clip, constraint_count: clip.constraints.length }));
   const warningFields = { ...(warnings.length ? { warnings } : {}), answers,
     ...(bustCommands ? { bust_landmark_commands: bustCommands } : {}),
     ...(postOptionContext ? { post_option_context: postOptionContext } : {}),
-    ...(physicsClips?.length ? { post_composition_physics_clips: physicsClips } : {}) };
+    ...(physicsClips?.length ? { post_composition_physics_clips: physicsClips, post_composition_physics_guidance: COMPOSE_WIND_GUIDANCE } : {}),
+    ...(currentPath && (effectiveStage === 'post-interview' || effectiveStage === 'post')
+      ? { post_timing_guidance: 'post_timing.value.seconds cites the source character idle period (characters[0].idle_duration in the Parts scene report). For a tiled take, the whole take length comes from the cited post_composition.value.compose.idle.duration and is written as take.duration.' }
+      : {}) };
   const jobId = readOptionalJobId(dir);
   const holes = report.holes ?? [];
   const partsEditHoles = holes.filter(hole => hole.code === 'PART_EDIT_UNCOVERED');
@@ -3077,9 +3142,11 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
   }
   if (report.post_composition_physics_clips?.length) {
     const clips = report.post_composition_physics_clips.map(clip =>
-      `${JSON.stringify(clip.name)} (${clip.duration} s, ${clip.constraint_count} constraint(s))`).join(', ');
+      `${JSON.stringify(clip.name)} (${clip.duration} s, constraints ${JSON.stringify(clip.constraints)})`).join(', ');
     lines.push(`  post_composition: Parts physics-only clips: ${clips}. Each composition option states which clips it plays.`);
+    if (report.post_composition_physics_guidance) lines.push(`  ${report.post_composition_physics_guidance}`);
   }
+  if (report.post_timing_guidance) lines.push(`  ${report.post_timing_guidance}`);
   if (report.refusals.length > 0) {
     lines.push(`refusals (${report.refusals.length}):`);
     for (const r of report.refusals) {
@@ -3087,7 +3154,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
       lines.push(`    fix: ${r.fix}`);
     }
   }
-  if (report.accepted && report.moves.length === 0 && report.refusals.length === 0) {
+  if (report.accepted && report.moves.length === 0 && report.refusals.length === 0 && !report.direction_intent_follow_up) {
     lines.push('no remaining move (project is accepted)');
     return lines.join('\n');
   }
@@ -3096,9 +3163,9 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
   }
   if (report.moves.length === 0) {
     if (report.refusals.length > 0) lines.push('no forward move (resolve refusals first)');
-    return lines.join('\n');
+  } else {
+    lines.push(`moves (${report.moves.length}):`);
   }
-  lines.push(`moves (${report.moves.length}):`);
   for (const move of report.moves) {
     const label = move.command ?? move.act;
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
@@ -3114,6 +3181,10 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     if (move.lapse) {
       lines.push(`    lapse [${move.lapse.code}]: ${move.lapse.source_field} -> ${move.lapse.target_field}`);
     }
+  }
+  if (report.direction_intent_follow_up) {
+    const { act, command } = report.direction_intent_follow_up;
+    lines.push('  Direction intent after the prerequisite moves', `    ${act}`, `    ${command}`);
   }
   return lines.join('\n');
 }

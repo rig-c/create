@@ -20,6 +20,8 @@ export const composeScenePath = (n: number): string => `evidence/compose-src/v${
 
 const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
 
+export const POST_TIMING_REASK = 'Register a fresh set with rig-create interview-options post_timing --file <option-set.json>, ask the owner in chat, and relay the new pick with rig-create interview-answer post_timing --set <option-set.json> --sha256 <shown-sha> --pick post_timing=<option-id> --by <owner> --owner-chat <words-file> --said-at <ISO-date> --relayed-by <operator>';
+
 export function composeGreenRemedy(diagnostics = ''): string {
   const fields = 'For physics-only clips, follow the Parts compose diagnostic for the declarations and exact timing.';
   const authoring = 'See Parts AUTHORING at https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615';
@@ -78,6 +80,8 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
   const hasSource = produced && !legacyDeclaration && (declared || source !== undefined);
   const hasReportedTake = produced && !legacyDeclaration && (declared || reportedTake !== undefined);
   const modelIdles = produced?.modelIdles.map(animation => animation.duration);
+  const timingMismatch = seconds !== undefined && (hasSource && typeof source === 'number' && Number.isFinite(source) && source > 0
+    ? !seconds.includes(source) : choiceDuration === undefined && !seconds.includes(take));
   if (typeof take !== 'number' || !Number.isFinite(take) || take <= 0 || sceneIdle !== take
     || (choiceDuration !== undefined ? choiceDuration !== take : seconds !== undefined && !seconds.includes(take))
     || (trackEnd !== undefined && trackEnd !== take)
@@ -94,8 +98,11 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
       ...(hasReportedTake ? [`report.idle_duration=${display(reportedTake)}`] : []),
       ...(modelIdles ? [`compiled idle.duration=${modelIdles.map(display).join(', ') || 'missing'}`] : []),
     ];
+    const reask = timingMismatch
+      ? ` For current direction, use the source idle period as post_timing.seconds with loop:true. ${POST_TIMING_REASK}.`
+      : '';
     directionFail('DIRECTION_COMPOSE_DURATION', path,
-      `${figures.join(', ')}. Match post_timing to the source idle and the take to the cited duration, scene and composed output`);
+      `${figures.join(', ')}. Restore the matching evidence for a stored numbered post.${reask} For a current take, align the cited take duration with the scene and composed output. Reseal any edited scene with rig-create scene write --compose-scene <Parts-scene.json>. Refresh the spec with rig-create direction write --file <direction-intent.json>, then compose and run rig-create record direction --from <compose-output> --direction specs/direction/direction.json`);
   }
 }
 

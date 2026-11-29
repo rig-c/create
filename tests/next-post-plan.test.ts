@@ -5,7 +5,7 @@ import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-w
 import { optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -191,4 +191,96 @@ test('#1189 repicking post_composition omits superseded row text and refuses an 
   expect(pasted.stderr).toContain('PLAN_OPTION_INVALID:');
   expect(treeDigest(dir)).toEqual(before);
   expect(step(read('project.json'), 'composition')).toEqual(superseded);
+});
+
+test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repairs a tiled take with %s direction and #1233 cites source timing', (_label, recorded) => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const put = (path: string, value: JsonObject) => writeFileSync(join(dir, path), JSON.stringify(value));
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  if (!recorded) delete obj(project.current).direction;
+  put('project.json', project);
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+
+  const options = read('evidence/interview/post_composition.json');
+  options.id = 'tiled-composition';
+  options.drafted_at = new Date(now).toISOString();
+  options.context = optionContext(project, 'post-interview', now, dir);
+  const keep = arr(obj(arr(options.asks)[0]).options).map(obj).find(option => option.id === 'keep')!;
+  keep.label = 'Use the 12-second tiled take';
+  keep.reason = 'The tiled take lasts 12 seconds.';
+  const compose = obj(obj(keep.fragment).compose);
+  obj(compose.character).idle_repeats = 3;
+  compose.repeats = { idle: 3 };
+  compose.idle = { duration: 12 };
+  const path = 'evidence/interview/tiled-composition.json';
+  const bytes = JSON.stringify(options);
+  writeFileSync(join(dir, path), bytes);
+  expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], now++)).path).toBe(path);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Use the 12-second tiled take.');
+  const picked = JSON.parse(interviewAnswerCommand(['post_composition', dir, '--set', path, '--sha256', sha256(bytes),
+    '--pick', 'post_composition=keep', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++));
+
+  const intentPath = 'specs/direction/intent.json';
+  const intent = read(intentPath);
+  const citation = obj(obj(intent.citations).composition);
+  const rewrite = `rig-create direction write ${dir} --file ${intentPath}`;
+  const durationHint = `${intentPath} has take.duration 4 s. The current post_composition choice has tiled idle.duration 12 s.`;
+  const quoteHint = `Update citations.composition.quote from ${JSON.stringify(citation.quote)} to ${JSON.stringify(picked.verbatim)}.`;
+  const immediate = JSON.parse(nextCommand([dir, '--json'], now).stdout);
+  expect(immediate.moves[0]).toMatchObject({ field: 'plan.steps[composition]', command: expect.stringContaining('rig-create plan replace composition') });
+  expect(immediate.moves.some((move: { command: string | null }) => move.command === rewrite)).toBe(false);
+  expect(immediate.direction_intent_follow_up).toEqual({ command: rewrite, act: expect.stringContaining(durationHint) });
+  expect(immediate.direction_intent_follow_up.act).toContain(quoteHint);
+  const afterPick = nextCommand([dir], now).stdout;
+  expect(afterPick.indexOf('rig-create plan replace composition')).toBeLessThan(afterPick.indexOf(durationHint));
+  expect(afterPick.indexOf(durationHint)).toBeLessThan(afterPick.indexOf(rewrite));
+
+  const previous = step(project, 'composition');
+  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
+    '--does', 'Use the tiled composition.', '--produces', 'A 12-second take.', '--rests-on', 'post_composition',
+    '--bar', 'Match the cited composition.', '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+
+  const sourcePath = 'specs/direction/compose-scene.json';
+  const beforeScene = nextProject(dir, now);
+  expect(beforeScene.moves[0]).toMatchObject({ command: `rig-create scene write ${dir} --compose-scene ${sourcePath}` });
+  expect(beforeScene.direction_intent_follow_up).toMatchObject({ command: rewrite });
+  const scene = read(sourcePath);
+  obj(arr(scene.characters)[0]).idle_repeats = 3;
+  scene.repeats = { idle: 3 };
+  obj(obj(scene.animations).idle).duration = 12;
+  put(sourcePath, scene);
+  expect(sceneCommand(['write', dir, '--compose-scene', sourcePath], now++).exit).toBe(0);
+
+  const { stdout, exit } = nextCommand([dir], now);
+  expect(exit).toBe(0);
+  expect(stdout).toContain('post_timing.value.seconds cites the source character idle period');
+  expect(stdout).toContain('the whole take length comes from the cited post_composition.value.compose.idle.duration');
+  expect(stdout).toContain(durationHint);
+  expect(stdout).toContain(quoteHint);
+  expect(stdout.split(rewrite)).toHaveLength(2);
+  expect(nextProject(dir, now).direction_intent_follow_up).toBeUndefined();
+
+  obj(intent.take).duration = 12;
+  citation.quote = picked.verbatim;
+  put(intentPath, intent);
+  const edited = nextProject(dir, now);
+  expect(edited.direction_intent_follow_up).toBeUndefined();
+  const reseal = edited.moves.find(move => move.command === rewrite);
+  expect(reseal?.act).toContain('specs/direction/direction.json has take.duration 4 s. The current post_composition choice has tiled idle.duration 12 s.');
+  expect(reseal?.act).toContain(`${intentPath} already matches the chosen duration and composition citation. Reseal`);
+  expect(reseal?.act).not.toContain('Set take.duration');
+  expect(reseal?.act).not.toContain('Update citations.composition.quote');
+  expect(directionCommand(['write', dir, '--file', intentPath], now++).exit).toBe(0);
+  const sealed = nextProject(dir, now);
+  expect(sealed.direction_intent_follow_up).toBeUndefined();
+  expect(sealed.moves.some(move => move.command === rewrite || move.act.includes('tiled idle.duration'))).toBe(false);
+  expect(sealed.moves).toContainEqual(expect.objectContaining({
+    command: `(cd ${dir} && rig-parts compose --scene ${sourcePath} --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`,
+  }));
 });

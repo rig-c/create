@@ -1071,10 +1071,10 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const moves = asArray(project.advances);
     const move = moves.findLast(entry => isObject(entry) && entry.stage === 'accepted');
     const acceptance = isObject(move) ? move : undefined;
-    // A numbered project can adopt current outputs after a historical acceptance.
+    // Adopted outputs keep their numbered build dates, so they do not date the current path.
     const acceptedAt = Date.parse(String(acceptance?.at));
     const hadCurrentOutputs = isObject(project.current) && Object.values(project.current)
-      .some(output => isObject(output) && Date.parse(String(output.at)) <= acceptedAt);
+      .some(output => isObject(output) && output.adopted === undefined && Date.parse(String(output.at)) <= acceptedAt);
     if (options.forwardWrite || hadCurrentOutputs || !hasNumberedOutputs(project)) {
       const recordedFrom = asString(acceptance?.from_stage) ?? stage;
       const priorResume = options.forwardWrite && amendments.length && acceptance !== undefined

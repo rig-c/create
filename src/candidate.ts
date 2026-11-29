@@ -220,7 +220,7 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
         evidenceFailure = ` Refusal evidence was unavailable: ${error instanceof Error ? error.message : String(error)}.`;
       }
     }
-    directionFail('DIRECTION_COMPOSE_GREEN', from, `resolve the Parts compose diagnostics and run candidate open again. ${composeGreenRemedy(result.diagnostics)}${evidenceFailure}`);
+    directionFail('DIRECTION_COMPOSE_GREEN', from, `${composeGreenRemedy(result.diagnostics)}${evidenceFailure} Resolve the diagnostic and run candidate open again.`);
   }
   // Check the literal scene again after the producer has consumed it.
   readCandidateScene(root, input.source, new Map());

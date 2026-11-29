@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, collectItems, collectSignoffs, collectionQuestion, loadCollection, isDecision, isObject, type Ctx, type Finding, type Item } from './check.ts';
 import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, isRunRecordFile, outputSetHash } from './current.ts';
-import { composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
+import { composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { draftFileUnavailable } from './drafts.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
@@ -705,49 +705,59 @@ export function isUndecidedDelegation(item: Item): boolean {
   return false;
 }
 
-function windClipsForOptions(dir: string, project: JsonObject, set: JsonObject) {
-  if (set.question !== 'post_composition') return;
+function windForOptions(dir: string, project: JsonObject, set: JsonObject) {
   const context = set.context;
   const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
   if (isObject(context) && context.kind === 'rig' && typeof context.rig_version === 'number') {
-    return readComposeWind(dir, project, undefined, context.rig_version);
+    return readComposeWindResult(dir, project, undefined, context.rig_version);
   }
   // A retained answer may predate the current rig. Read only the source it showed.
   if (!rig || !(date(rig.at) <= date(set.drafted_at))) return;
   if (isObject(context) && (context.kind === 'current-rig' || context.kind === 'adopted-rig')
     && (!isObject(context.target) || context.target.files_sha256 !== rig.files_sha256
       || context.target.record_sha256 !== sha256(Buffer.from(JSON.stringify(sorted(rig)))))) return;
-  return readComposeWind(dir, project);
+  return readComposeWindResult(dir, project);
+}
+
+function unavailableWind(path: string, invalidMotion?: ReturnType<typeof readComposeWindResult>['invalidMotion']): Finding {
+  const why = invalidMotion
+    ? `Parts rejected the bound motion ${invalidMotion.path}: ${invalidMotion.diagnostic}`
+    : 'Parts physics-only clips are unavailable for the bound rig motion';
+  return {
+    code: 'INTERVIEW_OPTIONS_STALE', path,
+    message: `${path}: ${why}; restore the recorded motion and use the pinned Parts producer before registering composition options`,
+  };
 }
 
 export function postCompositionWindFindings(dir: string, project: JsonObject, set: JsonObject, path: string,
   at = date(set.drafted_at), retainedPaths?: Set<string>): Finding[] {
   if (set.question !== 'post_composition') return [];
-  const clips = windClipsForOptions(dir, project, set);
-  if (clips !== undefined || !composeWindEnforced(at)) {
-    return composeWindOptionFindings(set, clips, path, { dir, project, retainedPaths });
-  }
-  return [{
-    code: 'INTERVIEW_OPTIONS_STALE', path,
-    message: `${path}: Parts physics-only clips are unavailable for the bound rig motion; restore the recorded motion and use the pinned Parts producer before registering composition options`,
-  }];
+  const wind = windForOptions(dir, project, set);
+  if (wind?.invalidMotion || (wind?.clips === undefined && composeWindEnforced(at))) return [unavailableWind(path, wind?.invalidMotion)];
+  return composeWindOptionFindings(set, wind?.clips, path, { dir, project, retainedPaths });
 }
 
 function checkWindChoice(ctx: Ctx, item: Item, answer: JsonObject, set: JsonObject): void {
-  const clips = windClipsForOptions(ctx.dir, ctx.project, set);
-  if (clips === undefined) return;
-  const legacyAccepted = ctx.stage === 'accepted' && !composeWindEnforced(date(answer.at));
-  const optionPath = isObject(answer.choice) && isObject(answer.choice.set) ? String(answer.choice.set.path) : item.path;
-  if (!legacyAccepted || composeWindEnforced(date(set.drafted_at))) {
-    (composeWindEnforced(date(set.drafted_at)) ? ctx.refusals : ctx.warnings)
-      .push(...composeWindOptionFindings(set, clips, optionPath, { dir: ctx.dir, project: ctx.project }));
-  }
   const decision = answer.delegated === true && isObject(answer.agent_decision) ? answer.agent_decision : undefined;
+  const pickEnforced = composeWindEnforced(date(decision?.at ?? answer.at));
+  const setEnforced = composeWindEnforced(date(set.drafted_at));
+  const legacyAccepted = ctx.stage === 'accepted' && !pickEnforced;
+  const optionPath = isObject(answer.choice) && isObject(answer.choice.set) ? String(answer.choice.set.path) : item.path;
+  const wind = windForOptions(ctx.dir, ctx.project, set);
+  if (wind?.invalidMotion || (wind && !wind.clips && (setEnforced || pickEnforced))) {
+    (setEnforced || pickEnforced ? ctx.refusals : ctx.warnings).push(unavailableWind(optionPath, wind.invalidMotion));
+    return;
+  }
+  const clips = wind?.clips;
+  if (clips === undefined) return;
+  if (!legacyAccepted || setEnforced) {
+    (setEnforced ? ctx.refusals : ctx.warnings).push(...composeWindOptionFindings(set, clips, optionPath, { dir: ctx.dir, project: ctx.project }));
+  }
   const value = decision ? decision.value : answer.value;
   if (value === undefined || legacyAccepted) return;
   const path = `${item.path}${decision ? '.agent_decision' : ''}.value`;
   const finding = composeWindDeclaration(value, clips, path);
-  if (finding) (composeWindEnforced(date(decision?.at ?? answer.at)) ? ctx.refusals : ctx.warnings).push(finding);
+  if (finding) (pickEnforced ? ctx.refusals : ctx.warnings).push(finding);
 }
 
 function checkAcceptedWind(ctx: Ctx, item: Item, picked: JsonObject | undefined, producer?: PhysicsOnlyClips): void {

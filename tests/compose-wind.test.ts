@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readCandidateWindAttempt, retainWindRefusal } from '../src/candidate-wind-refusal.ts';
 import { prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
 import { collectItems, type Ctx } from '../src/check.ts';
-import { checkChoices } from '../src/choices.ts';
-import { composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, readComposeWind, undeclaredComposeWind } from '../src/compose-wind.ts';
+import { checkChoices, currentRigOptionContext, postCompositionWindFindings } from '../src/choices.ts';
+import { COMPOSE_WIND_SINCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, readComposeWind, undeclaredComposeWind } from '../src/compose-wind.ts';
+import { treeFiles, outputSetHash } from '../src/current.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, candidateFixture, literalDigest } from './candidate-fixture.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
@@ -13,6 +14,34 @@ import { arr, obj } from './fixtures.ts';
 
 const clips = [{ name: 'wind', duration: 6, constraints: ['body_wind'] }];
 const optionPath = 'evidence/interview/post_composition.json';
+const motionPath = 'outputs/rig/motion.json';
+const boundary = Date.parse(COMPOSE_WIND_SINCE);
+
+function rebindRigInventory(f: ReturnType<typeof candidateFixture>): void {
+  const rig = obj(obj(f.project.current).rig);
+  const files = treeFiles(f.root, 'outputs/rig');
+  rig.files = files;
+  rig.files_sha256 = outputSetHash(files);
+  f.project.signoffs = arr(f.project.signoffs).filter(row => obj(row).stage !== 'rig-review');
+}
+
+function replaceBoundMotion(f: ReturnType<typeof candidateFixture>, motion: JsonObject): void {
+  f.write(motionPath, motion);
+  rebindRigInventory(f);
+}
+
+function addWindClip(f: ReturnType<typeof candidateFixture>): void {
+  const motion = f.read(motionPath);
+  obj(motion.animations).wind = { duration: 6, tracks: [{ physics: 'body_wind', property: 'wind', keys: [{ t: 0, v: 0 }] }] };
+  replaceBoundMotion(f, motion);
+}
+
+function compositionCheck(f: ReturnType<typeof candidateFixture>): Ctx {
+  const project = f.project;
+  const items = collectItems(project, { collection: null }).filter(item => item.id === CANDIDATE_QUESTION);
+  return { dir: f.root, project, refusals: [], warnings: [], items,
+    stage: 'accepted', effectiveStage: 'accepted', signoffs: [], steps: [], collection: null, predatesPartsReview: null };
+}
 
 function declaration(withIdle?: JsonObject): JsonObject {
   return { compose: { character: { ...(withIdle === undefined ? {} : { with_idle: withIdle }) } } };
@@ -31,10 +60,9 @@ test('COMPOSE_WIND_DECLARATION requires exactly the producer clip names', () => 
 
 test('the wind producer receives the exact bound motion, and a changed motion is unavailable', () => {
   const { root, project } = candidateFixture();
-  const motionPath = 'outputs/rig/motion.json';
   const raw = readFileSync(join(root, motionPath));
-  let seen: JsonObject | undefined;
-  const producer = (motion: JsonObject) => { seen = motion; return clips; };
+  let seen: unknown;
+  const producer = (motion: unknown) => { seen = motion; return clips; };
   expect(readComposeWind(root, project, producer)).toEqual(clips);
   expect(seen).toEqual(JSON.parse(raw.toString()));
   writeFileSync(join(root, motionPath), Buffer.concat([raw, Buffer.from(' ')]));
@@ -44,27 +72,81 @@ test('the wind producer receives the exact bound motion, and a changed motion is
 });
 
 test('legacy omission is dated and a new declared choice resolves the missing clip', () => {
-  const since = '2026-11-30T00:00:00Z';
-  const boundary = Date.parse(since);
-  expect(composeWindEnforced(boundary - 1, since)).toBe(false);
-  expect(composeWindEnforced(boundary, since)).toBe(true);
+  expect(composeWindEnforced(boundary - 1)).toBe(false);
+  expect(composeWindEnforced(boundary)).toBe(true);
   expect(undeclaredComposeWind(declaration(), clips)).toEqual(['wind']);
   expect(undeclaredComposeWind(declaration({ wind: false }), clips)).toEqual([]);
 });
 
 test('an accepted pre-cutoff take with an undeclared clip warns with rebuild commands', () => {
   const f = candidateFixture();
-  const project = f.read('project.json');
-  const ctx: Ctx = {
-    dir: f.root, project, refusals: [], warnings: [], items: collectItems(project, { collection: null }),
-    stage: 'accepted', effectiveStage: 'accepted', signoffs: [], steps: [], collection: null, predatesPartsReview: null,
-  };
-  checkChoices(ctx, () => clips);
+  addWindClip(f);
+  const current = obj(f.project.current);
+  const before = new Date(boundary - 1).toISOString();
+  obj(current.rig).at = before;
+  current.direction = { at: before };
+  const ctx = compositionCheck(f);
+  checkChoices(ctx);
   expect(ctx.refusals).toEqual([]);
   expect(ctx.warnings).toContainEqual(expect.objectContaining({
     code: 'DIRECTION_PHYSICS_CLIP_UNDECLARED',
     message: expect.stringMatching(/wind.*\n\s+rig-create interview-options post_composition/),
   }));
+});
+
+test('a pick on the cutoff refuses an undeclared clip even when the option set predates the cutoff', () => {
+  const f = candidateFixture();
+  addWindClip(f);
+  const before = new Date(boundary - 1).toISOString();
+  const current = obj(f.project.current);
+  obj(current.rig).at = before;
+  const set = f.read(optionPath);
+  set.drafted_at = before;
+  set.context = currentRigOptionContext(f.project, boundary - 1, f.root);
+  const retained = arr(obj(obj(f.read('project.json').interview).post).items).map(obj).find(row => row.id === CANDIDATE_QUESTION)!;
+  const item = arr(obj(obj(f.project.interview).post).items).map(obj).find(row => row.id === CANDIDATE_QUESTION)!;
+  const answer = obj(retained.guide);
+  obj(answer.choice).set = f.write(optionPath, set);
+  answer.at = new Date(boundary).toISOString();
+  current.direction = { at: answer.at };
+  item.guide = answer;
+  const ctx = compositionCheck(f);
+  checkChoices(ctx);
+  expect(ctx.refusals).toEqual([expect.objectContaining({ code: 'COMPOSE_WIND_DECLARATION', path: expect.stringContaining('.guide.value.') })]);
+  expect(ctx.warnings).toContainEqual(expect.objectContaining({ code: 'COMPOSE_WIND_DECLARATION', path: expect.stringContaining('.options[') }));
+});
+
+test('bound motion with no physics clips permits options without a wind declaration', () => {
+  const f = candidateFixture();
+  expect(readComposeWind(f.root, f.project)).toEqual([]);
+  expect(postCompositionWindFindings(f.root, f.project, f.read(optionPath), optionPath, boundary)).toEqual([]);
+});
+
+test('a rig inventory without motion is grandfathered for retained sets and stale for fresh sets', () => {
+  const f = candidateFixture();
+  rmSync(join(f.root, motionPath));
+  rebindRigInventory(f);
+  const set = f.read(optionPath);
+  set.drafted_at = new Date(CANDIDATE_NOW).toISOString();
+  set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
+  expect(readComposeWind(f.root, f.project)).toBeUndefined();
+  expect(postCompositionWindFindings(f.root, f.project, set, optionPath, boundary - 1)).toEqual([]);
+  expect(postCompositionWindFindings(f.root, f.project, set, optionPath, boundary)).toEqual([
+    expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE', path: optionPath }),
+  ]);
+});
+
+test('a bad bound motion becomes INTERVIEW_OPTIONS_STALE with the Parts diagnostic', () => {
+  const f = candidateFixture();
+  replaceBoundMotion(f, { spec: 'rigc-motion/1', animations: { idle: { duration: 1 } } });
+  const set = f.read(optionPath);
+  set.drafted_at = new Date(CANDIDATE_NOW).toISOString();
+  set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
+  expect(readComposeWind(f.root, f.project)).toBeUndefined();
+  expect(postCompositionWindFindings(f.root, f.project, set, optionPath)).toEqual([expect.objectContaining({
+    code: 'INTERVIEW_OPTIONS_STALE', path: optionPath,
+    message: expect.stringMatching(/outputs\/rig\/motion\.json: PHYSICS_CLIPS_MOTION: motion\.animations\["idle"\]/),
+  })]);
 });
 
 const clipField = 'scene.characters[0].with_idle["wind"]';
@@ -150,21 +232,25 @@ test('a tiling option must state the exact take length in seconds', () => {
 
 test('interview-options refuses a wrong tiling reason without rewriting the record', () => {
   const f = candidateFixture();
+  addWindClip(f);
   f.save();
   const set = f.read(optionPath);
   set.id = 'wind-reason';
-  const option = obj(arr(obj(arr(set.asks)[0]).options)[0]);
-  const compose = obj(obj(option.fragment).compose);
+  set.drafted_at = new Date(CANDIDATE_NOW).toISOString();
+  set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
+  const [option, alternative] = arr(obj(arr(set.asks)[0]).options).map(obj);
+  obj(obj(obj(alternative!.fragment).compose).character).with_idle = { wind: false };
+  const compose = obj(obj(option!.fragment).compose);
   Object.assign(obj(compose.character), { with_idle: { wind: 2 }, idle_repeats: 3 });
   compose.idle = { duration: 12 };
-  option.reason = 'The take lasts 112 seconds.';
+  option!.reason = 'The take lasts 112 seconds.';
   const path = 'evidence/interview/wind-reason.json';
   f.write(path, set);
   const before = readFileSync(join(f.root, 'project.json'));
   const register = () => interviewOptionsCommand(['post_composition', f.root, '--file', path], CANDIDATE_NOW);
   expect(register).toThrow(expect.objectContaining({ code: 'COMPOSE_VALUE_INVALID' }));
   expect(readFileSync(join(f.root, 'project.json'))).toEqual(before);
-  option.reason = 'The take lasts 12 seconds.';
+  option!.reason = 'The take lasts 12 seconds.';
   f.write(path, set);
   expect(JSON.parse(register()).path).toBe(path);
 });

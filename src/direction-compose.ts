@@ -21,10 +21,10 @@ export const composeScenePath = (n: number): string => `evidence/compose-src/v${
 const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
 
 export function composeGreenRemedy(diagnostics = ''): string {
-  const fields = 'For a physics-only clip, declare character.with_idle with a clip count or false. From SCENE_WITH_IDLE_DURATION, copy the clip count to character.with_idle["<clip>"], the idle count to character.idle_repeats when it is at least 2, and the literal take length to idle.duration without rounding. Copy repeats.idle from the Parts refusal for scene.repeats.idle, which also names the scene idle duration and camera terminal key.';
+  const fields = 'For physics-only clips, follow the Parts compose diagnostic for the declarations and exact timing.';
   const authoring = 'See Parts AUTHORING at https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615';
   const fallback = diagnostics.includes('No pair within 10,000 copies')
-    ? ' Parts found no exact pair within 10,000 copies. Offer the owner the false option with the retained refusal, or propose a rig-stage retime, rebuild the rig and repeat the owner’s rig step if chosen.'
+    ? ' Offer the owner the false option with the retained refusal, or propose a rig-stage retime, rebuild the rig and repeat the owner’s rig step if chosen.'
     : '';
   return `${fields} ${authoring}.${fallback}`;
 }

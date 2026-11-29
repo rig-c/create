@@ -1,4 +1,5 @@
 import { TextDecoder } from 'node:util';
+import { physicsOnlyClips } from '@rig-c/parts/physics-clips';
 import { asArray, isObject, type Finding } from './check.ts';
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
@@ -10,8 +11,8 @@ export const COMPOSE_WIND_DECLARATION = 'COMPOSE_WIND_DECLARATION';
 export const COMPOSE_WIND_DEFAULTED = 'COMPOSE_WIND_DEFAULTED';
 export const DIRECTION_PHYSICS_CLIP_UNDECLARED = 'DIRECTION_PHYSICS_CLIP_UNDECLARED';
 
-// Set to the landing day at 00:00Z together with the Parts pin and its named export.
-const COMPOSE_WIND_SINCE: string | undefined = undefined;
+// Pick a past instant after the last record made before the rule existed.
+export const COMPOSE_WIND_SINCE = '2026-11-29T16:00:00Z';
 
 export interface PhysicsOnlyClip {
   name: string;
@@ -19,10 +20,12 @@ export interface PhysicsOnlyClip {
   constraints: readonly string[];
 }
 
-export type PhysicsOnlyClips = (motion: JsonObject) => readonly PhysicsOnlyClip[];
+export type PhysicsOnlyClips = (motion: unknown) => readonly PhysicsOnlyClip[];
 
-// Bind the pinned @rig-c/parts/physics-clips export here when #1618 is released.
-const pinnedPhysicsOnlyClips: PhysicsOnlyClips | undefined = undefined;
+interface ComposeWindRead {
+  clips?: readonly PhysicsOnlyClip[];
+  invalidMotion?: { path: string; diagnostic: string };
+}
 
 function numberedMotionBinding(project: JsonObject, version: number) {
   const motionPath = 'out/rig/motion.json';
@@ -40,27 +43,40 @@ function numberedMotionBinding(project: JsonObject, version: number) {
 }
 
 /** Read the producer's classification of the rig's bound motion. An unavailable read has no clip census. */
-export function readComposeWind(dir: string, project: JsonObject, producer: PhysicsOnlyClips | undefined = pinnedPhysicsOnlyClips,
-  rigVersion?: number): readonly PhysicsOnlyClip[] | undefined {
-  if (!producer) return;
+export function readComposeWindResult(dir: string, project: JsonObject, producer: PhysicsOnlyClips = physicsOnlyClips,
+  rigVersion?: number): ComposeWindRead {
   const motionPath = 'rig/motion.json';
   const binding = rigVersion === undefined
     ? currentRigFileBinding(project, motionPath) ?? currentRigFileBinding(project, 'motion.json')
     : numberedMotionBinding(project, rigVersion);
-  if (!binding) return;
+  if (!binding) return {};
+  let motion: unknown;
   try {
     const bytes = sceneBytes(dir, binding.path, 'INTERVIEW_OPTIONS_STALE');
-    if (sha256(bytes) !== binding.sha256) return;
-    const motion = JSON.parse(bytes.toString('utf8')) as Json;
-    if (!isObject(motion) || motion.spec !== 'rigc-motion/1') return;
-    return producer(motion);
+    if (sha256(bytes) !== binding.sha256) return {};
+    motion = JSON.parse(bytes.toString('utf8'));
   } catch {
-    return;
+    return {};
+  }
+  try {
+    return { clips: producer(motion) };
+  } catch (error) {
+    if (error instanceof Error && 'problems' in error && Array.isArray(error.problems)
+      && error.problems.some((problem: unknown) => problem !== null && typeof problem === 'object'
+        && 'code' in problem && problem.code === 'PHYSICS_CLIPS_MOTION')) {
+      return { invalidMotion: { path: binding.path, diagnostic: error.message } };
+    }
+    throw error;
   }
 }
 
-export function composeWindEnforced(at: number, since: string | undefined = COMPOSE_WIND_SINCE): boolean {
-  return since !== undefined && Number.isFinite(at) && at >= Date.parse(since);
+export function readComposeWind(dir: string, project: JsonObject, producer?: PhysicsOnlyClips,
+  rigVersion?: number): readonly PhysicsOnlyClip[] | undefined {
+  return readComposeWindResult(dir, project, producer, rigVersion).clips;
+}
+
+export function composeWindEnforced(at: number): boolean {
+  return Number.isFinite(at) && at >= Date.parse(COMPOSE_WIND_SINCE);
 }
 
 function composeOf(value: Json | undefined): JsonObject | undefined {

@@ -694,8 +694,8 @@ a live numbered post (#1032).
 
 ### Physics clips in current direction
 
-When the Parts pin with the [physics clips and scene repeats contract][parts-physics]
-is available, use the physics-only clips listed by `rig-create next`. Author
+Use the physics-only clips listed by `rig-create next` and the
+[Parts physics clips and scene repeats contract][parts-physics]. Author
 `post_composition` options with the following fields. The composition's
 `character` has shape `{offset, scale?, with_idle?, idle_repeats?}`.
 Optional `idle: {duration}` and `repeats: {idle}` are closed objects.
@@ -732,7 +732,7 @@ match the composition. A bound `camera_scene` must carry the same fields.
 When `repeats.idle` is present, Parts checks the camera track end through
 `SCENE_REPEAT_DURATION` and `SCENE_CAMERA_TRACK`.
 
-[parts-physics]: https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.66.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { FIGURE_MASK_MATTE_RECEIPT_SINCE, FIGURE_MASK_SINCE } from '../src/figure-mask.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { derivedCommand } from './clock.ts';
+import { derivedCommand, testClock } from './clock.ts';
 import { externalMaskEvidence } from './external-receipt-fixture.ts';
 import { arr, fixture, obj, resignAfterChange, version, waypoint, type Mutate } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
@@ -99,7 +99,15 @@ export interface HistoricalMaskFixture {
 }
 
 export function intactHistoricalMaskProject(kind: HistoricalMaskKind): string {
-  return resignAfterChange(kind === 'external' ? externalMaskProject(HISTORICAL_MASK_AT) : matteProject(HISTORICAL_MASK_AT));
+  // The retained derived-input writer ran at this instant. Keep the historical
+  // snapshot independent of the moving clock for the current worked example.
+  const previous = testClock.now();
+  testClock.set('2026-11-28T12:00:00.000Z');
+  try {
+    return resignAfterChange(kind === 'external' ? externalMaskProject(HISTORICAL_MASK_AT) : matteProject(HISTORICAL_MASK_AT));
+  } finally {
+    testClock.set(previous);
+  }
 }
 
 /** Restore the writer's complete v1 and derived records over the shared synthetic setup. */

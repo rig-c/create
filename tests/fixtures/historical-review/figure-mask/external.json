@@ -1,0 +1,323 @@
+{
+  "writer": "@rig-c/create@1.27.0",
+  "version": {
+    "n": 1,
+    "kind": "rig",
+    "review_origin": null,
+    "rig_version": null,
+    "at": "2026-11-19T00:00:00Z",
+    "built_by": "agent",
+    "built_with": {
+      "@rig-c/parts": "2.4.1",
+      "@rig-c/core": "3.2.0"
+    },
+    "answers_feedback": [],
+    "changed": "first rig version",
+    "review_package": {
+      "config": {
+        "path": "evidence/mask/config.json",
+        "sha256": "77558fcb7948072bab00e824e9c8bdfed260f0316304f2d94a74e9f08b98b62b"
+      },
+      "from": "outputs/v1/out",
+      "files": [
+        {
+          "path": "config.json",
+          "sha256": "77558fcb7948072bab00e824e9c8bdfed260f0316304f2d94a74e9f08b98b62b"
+        },
+        {
+          "path": "external/mask.png",
+          "sha256": "8b10c24aca3efacadc6e3c046a749f460337465ead2842b07bedb761210ea8d0"
+        },
+        {
+          "path": "out/check/build/skeleton.model.json",
+          "sha256": "788d646919113729157770361bd430d0b54d65cdf022c2c030d8d5cf4e3e40d2"
+        },
+        {
+          "path": "out/parts.json",
+          "sha256": "4922589bf3f6dc457ff2413e70281f6ec804fb20561d28825e2b03b8d9159203"
+        },
+        {
+          "path": "out/parts/background.png",
+          "sha256": "dea775d6f20491472a8246c20d82305bbb8550ea96d111305cb78288b4cb0f4e"
+        },
+        {
+          "path": "out/parts/lantern.png",
+          "sha256": "ff17256626ecb97c8c7af085aeb61d0c462b32dc2fba6f117884cd8af41a58ae"
+        },
+        {
+          "path": "out/parts/piece.svg",
+          "sha256": "6ec2f4a2f9a829090f39d73b174f56dbd90302103725632d1942066ca70f3825"
+        },
+        {
+          "path": "out/parts/torso.png",
+          "sha256": "8aff9a4c8543de951f08c0297dc0871d1f706aa33515e830fe567c84f1027346"
+        },
+        {
+          "path": "out/rig/mesh_report.json",
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        {
+          "path": "out/rig/motion.json",
+          "sha256": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
+        },
+        {
+          "path": "out/rig/rig.json",
+          "sha256": "5158500209d18a0f094980cf83e5b49af06a99f14a7bea1cd502dcccabf22514"
+        },
+        {
+          "path": "requirements.json",
+          "sha256": "ed94a7b44ecbc315764b96de2857e9ee5e9bdff0ae6d33136ced84a869c06af3"
+        }
+      ],
+      "open": "rig-review open 'derived/review/v1/out'"
+    },
+    "outputs": [
+      {
+        "path": "outputs/v1/skeleton.json",
+        "sha256": "078ac07a231f8f2749edf4906c1517dc8df04c1cc59866dfb7507f2aba4ce8f3",
+        "bytes": 212998
+      },
+      {
+        "path": "outputs/v1/atlas.png",
+        "sha256": "347f9f67ca9ba2cb4f09e82a73a7d1d9a8d15fc9b073bd3863f89ecf9e9194be",
+        "bytes": 3902211
+      }
+    ],
+    "evidence": [
+      {
+        "kind": "still",
+        "path": "evidence/v1/still-frame.png",
+        "sha256": "c15f4c3fefb52f482778c20836a4dab5dce16947e089db0f0b595d9f5eb5b4e3",
+        "camera": "fixed",
+        "frame": 2,
+        "what": "the rig at the fixed camera, posed 2 s into the loop, used at rig-review"
+      }
+    ],
+    "provenance": {
+      "config": {
+        "path": "evidence/mask/config.json",
+        "sha256": "77558fcb7948072bab00e824e9c8bdfed260f0316304f2d94a74e9f08b98b62b"
+      },
+      "sections": {
+        "seethrough": [
+          {
+            "entry": "*",
+            "guide": "seethrough",
+            "delegated": true,
+            "asks": [
+              "layers",
+              "resolution",
+              "head_crop",
+              "seed"
+            ]
+          }
+        ],
+        "assemble": [
+          {
+            "entry": "plan[lantern]",
+            "guide": "assemble",
+            "quote": "The lantern is its own part.",
+            "asks": [
+              "emphasis"
+            ]
+          },
+          {
+            "entry": "plan[head] untouched face",
+            "guide": "assemble",
+            "quote": "Keep her face exactly as painted.",
+            "asks": [
+              "emphasis"
+            ]
+          },
+          {
+            "entry": "plan[*] order and the remaining parts",
+            "guide": "assemble",
+            "delegated": true,
+            "asks": [
+              "draw_order",
+              "authored",
+              "occluders",
+              "outfits"
+            ]
+          }
+        ],
+        "limbs": [
+          {
+            "entry": "arm_l, arm_r",
+            "guide": "assemble",
+            "quote": "Standard cut, at the joints.",
+            "asks": [
+              "cut"
+            ]
+          }
+        ],
+        "bones": [
+          {
+            "entry": "chain scarf",
+            "guide": "bones",
+            "quote": "A chain down the scarf",
+            "asks": [
+              "chains"
+            ]
+          },
+          {
+            "entry": "chain coat_tail_l, coat_tail_r",
+            "guide": "bones",
+            "quote": "one in each coat tail",
+            "asks": [
+              "chains"
+            ]
+          },
+          {
+            "entry": "chain hair_tail",
+            "guide": "bones",
+            "quote": "one in her hair tail",
+            "asks": [
+              "chains"
+            ]
+          }
+        ],
+        "meshes": [
+          {
+            "entry": "torso",
+            "guide": "meshes",
+            "quote": "The coat is one piece that bends with her breath.",
+            "asks": [
+              "bend"
+            ]
+          }
+        ],
+        "regions": [
+          {
+            "entry": "head, lantern",
+            "guide": "meshes",
+            "quote": "Face and lantern stay rigid.",
+            "asks": [
+              "rigid"
+            ]
+          },
+          {
+            "entry": "every other part",
+            "guide": "assemble",
+            "delegated": true,
+            "asks": [
+              "draw_order"
+            ]
+          }
+        ],
+        "constraints": [
+          {
+            "entry": "scarf_wind",
+            "guide": "constraints",
+            "quote": "the scarf a little more than the coat",
+            "asks": [
+              "effects",
+              "strength"
+            ]
+          },
+          {
+            "entry": "coat_tail_l_wind, coat_tail_r_wind",
+            "guide": "constraints",
+            "quote": "The scarf and the coat tails move in the wind off the sea",
+            "asks": [
+              "effects"
+            ]
+          },
+          {
+            "entry": "hair_tail_wind",
+            "guide": "constraints",
+            "quote": "Her hair tail barely moves.",
+            "asks": [
+              "effects",
+              "strength"
+            ]
+          }
+        ],
+        "motion": [
+          {
+            "entry": "breath",
+            "guide": "motion",
+            "quote": "Breath",
+            "asks": [
+              "tracks"
+            ]
+          },
+          {
+            "entry": "blink",
+            "guide": "motion",
+            "quote": "blink",
+            "asks": [
+              "blink"
+            ]
+          },
+          {
+            "entry": "flame_flicker",
+            "guide": "motion",
+            "quote": "The lantern flame flickers.",
+            "asks": [
+              "tracks"
+            ]
+          }
+        ]
+      }
+    },
+    "verdicts": [
+      {
+        "by": "user",
+        "at": "2026-11-07T23:59:44.000Z",
+        "review": "rig-review",
+        "verdict": "bounced",
+        "verbatim": "The lantern swings with the whole arm, like it's glued to her hand. It should hang from her hand and swing on its own. And the scarf whips around too hard; I said a little more than the coat, not a flag.",
+        "source": "chat",
+        "on_items": [
+          {
+            "id": "bones",
+            "answer_was": "not-asked"
+          },
+          {
+            "id": "constraints",
+            "answer_was": "user"
+          }
+        ]
+      },
+      {
+        "by": "user",
+        "at": "2026-11-19T00:00:00Z",
+        "review": "rig-review",
+        "verdict": "accepted",
+        "verbatim": "Approve synthetic rig",
+        "source": "synthetic control",
+        "on_items": []
+      }
+    ]
+  },
+  "derived": [
+    {
+      "kind": "prepared-input",
+      "source": {
+        "path": "evidence/mask/painting.png",
+        "sha256": "60ffd2c283635d9875ee649d4dd294fb97af2443ff05508d968c858b011dbea0"
+      },
+      "path": "evidence/mask/external/mask.png",
+      "sha256": "8b10c24aca3efacadc6e3c046a749f460337465ead2842b07bedb761210ea8d0",
+      "receipt": {
+        "path": "evidence/mask/external/receipt.json",
+        "sha256": "b0823e2cf50a7a51d9e028296bd3453822b623e94502974f1ffd00744cbaf0db",
+        "spec": "rig-parts-external-receipt/1"
+      },
+      "at": "2026-11-28T12:00:00.000Z"
+    }
+  ],
+  "corruptions": {
+    "painting.png": {
+      "original_sha256": "60ffd2c283635d9875ee649d4dd294fb97af2443ff05508d968c858b011dbea0",
+      "sha256": "3e35acd304a4825dd3247919ee805dc8e35388177b80e5f5848d6cb61ee39681",
+      "base64": "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAADklEQVR42mP4DwUMMAYAj4IP8SHNGCcAAAAASUVORK5CYIIK"
+    },
+    "external/receipt.json": {
+      "original_sha256": "b0823e2cf50a7a51d9e028296bd3453822b623e94502974f1ffd00744cbaf0db",
+      "sha256": "49e3507aacf369926edbb24b28a705a078059ee09fcd9a60fd9e790ce9bb0fca",
+      "base64": "eyJzcGVjIjoicmlnLXBhcnRzLWV4dGVybmFsLXJlY2VpcHQvMSIsImtpbmQiOiJtYXNrIiwiZmlsZSI6eyJwYXRoIjoibWFzay5wbmciLCJzaGEyNTYiOiI4YjEwYzI0YWNhM2VmYWNhZGM2ZTNjMDQ2YTc0OWY0NjAzMzc0NjVlYWQyODQyYjA3YmVkYjc2MTIxMGVhOGQwIn0sInBhaW50aW5nIjp7InBhdGgiOiIuLi9wYWludGluZy5wbmciLCJzaGEyNTYiOiI2MGZmZDJjMjgzNjM1ZDk4NzVlZTY0OWQ0ZGQyOTRmYjk3YWYyNDQzZmYwNTUwOGQ5NjhjODU4YjAxMWRiZWEwIn0sImdyaWQiOnsid2lkdGgiOjIsImhlaWdodCI6Mn0sInByb2R1Y2VyIjp7InRvb2wiOiJzeW50aGV0aWMgZXh0ZXJuYWwgdG9vbCIsInNjcmlwdF9zaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIn19Cgo="
+    }
+  }
+}

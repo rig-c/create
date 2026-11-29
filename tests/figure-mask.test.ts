@@ -1,95 +1,19 @@
 import { resignAfterChange } from './fixtures.ts';
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-import { repackageFixtureVersion } from './review-fixture.ts';
 import { type CheckReport } from '../src/check.ts';
 import { FIGURE_MASK_MATTE_RECEIPT_SINCE, FIGURE_MASK_SINCE } from '../src/figure-mask.ts';
 import { Refusal } from '../src/refusal.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { externalMaskEvidence } from './external-receipt-fixture.ts';
-import { arr, fixture, obj, version, waypoint, type Mutate } from './fixtures.ts';
+import { arr, obj, version, type Mutate } from './fixtures.ts';
+import { externalMaskProject, historicalMaskEvidence, historicalMaskProject, json, mask, matteProject, project, sha } from './figure-mask-fixture.ts';
 import { checkProject, derivedCommand, handoff, signoffCommand } from './clock.ts';
-import { tempDir } from './helpers.ts';
-import { seedStoredVerdict } from './historical-review-fixture.ts';
 
-const load = createRequire(import.meta.url);
-const { MATTE_GRAPH_ID, MATTE_NODE, MATTE_MODEL, matteGraph, matteGraphHash, matteParams, publishMatte } = load('@rig-c/parts/src/matte.ts') as typeof import('../node_modules/@rig-c/parts/src/matte.ts');
-const { newRaster } = load('@rig-c/parts/src/raster/types.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/types.ts');
-const { encodePngBytes } = load('@rig-c/parts/src/raster/png.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/png.ts');
-const sha = (bytes: string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
-const json = (value: unknown) => `${JSON.stringify(value)}\n`;
 const findings = (report: CheckReport) => [...report.refusals, ...report.warnings].filter((f) => f.code.startsWith('FIGURE_MASK_'));
 const legacyMatte = 'FIGURE_MASK_MATTE_RECEIPT_LEGACY';
-// Opaque synthetic bytes exercise binding only. PNG validity is parts' contract.
-const mask = 'synthetic figure support';
-function project(setup: JsonObject = { figure_mask: { path: 'figure.png', sha256: sha(mask) } }, mutate: Mutate = () => {}, ground = 'busy', files: Record<string, Uint8Array> = {}): string {
-  const config = json({ assemble: { project: 'visible', ground }, requirements: 'requirements.json' });
-  return repackageFixtureVersion(fixture((p) => {
-    const guide = obj(waypoint(p, 'assemble').guide);
-    obj(guide.value).project = 'visible';
-    obj(guide.value).ground = ground;
-    arr(guide.asks).push({ id: 'ground', state: 'user' });
-    const v = version(p, 1);
-    v.at = FIGURE_MASK_SINCE;
-    obj(v.provenance).config = { path: 'evidence/mask/config.json', sha256: sha(config) };
-    p.derived = [{ kind: 'prepared-input', path: 'evidence/mask/figure.png', sha256: sha(mask), source: { path: 'painting.txt', sha256: sha('original') }, operation: 'Synthetic matte alpha >= 128 minus no foreground plane' }];
-    mutate(p);
-  }, 'legacy-example-project.json', {
-    'evidence/mask/config.json': config,
-    'evidence/mask/requirements.json': json({ setup_painting: { required: true, ...setup } }),
-    'evidence/mask/figure.png': mask,
-    'painting.txt': 'original',
-    'foreground.txt': 'foreground',
-    ...files,
-  }), 1);
-}
-
-function matteProject(): string {
-  const producer = tempDir();
-  const painting = newRaster(2, 2);
-  painting.data.fill(255);
-  const bytes = encodePngBytes(painting);
-  const paintingPath = join(producer, 'painting.png');
-  const output = join(producer, 'matte');
-  const graph = matteGraph('painting.png', 'synthetic');
-  writeFileSync(paintingPath, bytes);
-  const receipt = publishMatte(output, paintingPath, bytes, bytes, {
-    model: { node: MATTE_NODE, name: MATTE_MODEL, checkpoint_sha256: 'a'.repeat(64), checkpoint_sha256_from: 'declared' },
-    params: matteParams(64, 10),
-    graph: { id: MATTE_GRAPH_ID, api: graph, sha256: matteGraphHash(graph) },
-    gpu: 'synthetic', input_transform: null, input_sha256: sha(bytes),
-  });
-  const dir = project({ figure_mask: { path: 'matte/mask.png', sha256: receipt.output.sha256 } }, p => {
-    p.derived = [];
-    version(p, 1).at = FIGURE_MASK_MATTE_RECEIPT_SINCE;
-  }, 'busy', {
-    'evidence/mask/painting.png': bytes,
-    'evidence/mask/matte/model-mask.png': readFileSync(join(output, 'model-mask.png')),
-    'evidence/mask/matte/mask.png': readFileSync(join(output, 'mask.png')),
-    'evidence/mask/matte/receipt.json': readFileSync(join(output, 'receipt.json')),
-  });
-  derivedCommand(['add', dir, '--source', 'evidence/mask/painting.png', '--file', 'evidence/mask/matte/mask.png', '--receipt', 'evidence/mask/matte/receipt.json']);
-  return dir;
-}
-
-function externalMaskProject(at: string): string {
-  const { paintingBytes, maskBytes, receipt } = externalMaskEvidence();
-  const dir = project({ figure_mask: { path: 'external/mask.png', sha256: receipt.file.sha256 } }, p => {
-    p.derived = [];
-    version(p, 1).at = at;
-  }, 'busy', {
-    'evidence/mask/painting.png': paintingBytes,
-    'evidence/mask/external/mask.png': maskBytes,
-    'evidence/mask/external/receipt.json': Buffer.from(json(receipt)),
-  });
-  derivedCommand(['add', dir, '--source', 'evidence/mask/painting.png', '--file', 'evidence/mask/external/mask.png', '--receipt', 'evidence/mask/external/receipt.json']);
-  return dir;
-}
 
 describe('figure mask declaration and provenance', () => {
   test('declared and recorded legacy busy mask passes with an operation provenance warning', () => {
@@ -107,16 +31,12 @@ describe('figure mask declaration and provenance', () => {
     expect(report.refusals).toEqual([]);
     expect(findings(report)).toEqual([]);
   });
-  test.each(['painting.png', 'external/receipt.json'])('a changed external %s refuses figure-mask approval before writing', path => {
-    const dir = externalMaskProject(FIGURE_MASK_MATTE_RECEIPT_SINCE);
-    const evidence = join(dir, 'evidence/mask', path);
-    writeFileSync(evidence, Buffer.concat([readFileSync(evidence), Buffer.from('\n')]));
+  test.each(historicalMaskEvidence.external)('a changed external %s refuses figure-mask approval before writing', path => {
+    const dir = historicalMaskProject('external', path);
     const report = checkProject(dir);
     const code = 'FIGURE_MASK_EXTERNAL_RECEIPT_INVALID';
     expect(findings(report).map(f => f.code)).toEqual([code]);
     expect(report.refusals.some(f => f.code === 'EXTERNAL_RECEIPT_INVALID')).toBe(true);
-    seedStoredVerdict(dir, 1, { review: 'rig-review', verdict: 'accepted', by: 'user',
-      at: FIGURE_MASK_MATTE_RECEIPT_SINCE, verbatim: 'Approve synthetic rig', source: 'synthetic control' });
     const before = readFileSync(join(dir, 'project.json'));
     expect(() => selectSignoffTarget(dir, JSON.parse(before.toString('utf8')) as JsonObject, 'rig-review', '1')).toThrow(expect.objectContaining({ code }));
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
@@ -132,13 +52,10 @@ describe('figure mask declaration and provenance', () => {
     expect(at.warnings.some(f => f.code === legacyMatte)).toBe(false);
   });
   test('a changed raw matte invalidates the gate at approval even with intact frozen mask bytes', () => {
-    const dir = matteProject();
-    writeFileSync(join(dir, 'evidence/mask/matte/model-mask.png'), 'changed');
+    const dir = historicalMaskProject('matte', 'matte/model-mask.png');
     const report = checkProject(dir);
     expect(findings(report).map(f => f.code)).toEqual(['FIGURE_MASK_MATTE_RECEIPT_INVALID']);
     expect(report.refusals.some(f => f.code === 'MATTE_RECEIPT_INVALID')).toBe(true);
-    seedStoredVerdict(dir, 1, { review: 'rig-review', verdict: 'accepted', by: 'user',
-      at: FIGURE_MASK_MATTE_RECEIPT_SINCE, verbatim: 'Approve synthetic rig', source: 'synthetic control' });
     const before = readFileSync(join(dir, 'project.json'));
     expect(() => selectSignoffTarget(dir, JSON.parse(before.toString('utf8')) as JsonObject, 'rig-review', '1')).toThrow(expect.objectContaining({ code: 'FIGURE_MASK_MATTE_RECEIPT_INVALID' }));
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);

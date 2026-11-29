@@ -1,0 +1,15 @@
+{
+  "stage": "rig-review",
+  "checkpoint": null,
+  "by": "owner",
+  "at": "2026-11-07T23:59:48.000Z",
+  "verbatim": "﻿  Approve this output.\r\n\r\n",
+  "target": {
+    "version": 2,
+    "verdict": "versions[1].verdicts[0]",
+    "review_package": {
+      "path": "versions[1].review_package",
+      "sha256": "6da940f4e64493cccdbe3468a5f69e0dded68c61bcf48cf3c11c574efebaf1fc"
+    }
+  }
+}

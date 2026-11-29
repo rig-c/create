@@ -465,10 +465,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
 
     const report = nextProject(dir, reopenAt);
     expect(report.refusals).toEqual([]);
-    const lapseMoves = report.moves.filter(m => m.lapse !== undefined && !m.command?.includes('--owner-chat'));
-    for(const move of report.moves.filter(m=>m.lapse && m.command?.includes('--owner-chat'))){
-      expect(move.role).toBe('human');expect(move.act).toContain(move.lapse!.code);expect(move.command).toContain('--said-at');
-    }
+    const lapseMoves = report.moves.filter(m => m.lapse !== undefined);
     expect(lapseMoves.map(m => [m.role, m.field, m.lapse?.code, m.lapse?.target_field])).toEqual([
       ['human', 'reopens[0]', 'REOPEN_SIGNOFF_LAPSED', 'signoffs[2]'],
       ['human', 'reopens[0]', 'REOPEN_SIGNOFF_LAPSED', 'signoffs[3]'],
@@ -476,10 +473,15 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
       ['human', 'reopens[0]', 'REOPEN_SIGNOFF_LAPSED', 'signoffs[6]'],
     ]);
     for (const move of lapseMoves) {
-      expect(move.command).toBeNull();
       expect(move.act).toContain('reopens[0]');
       expect(move.act).toContain(move.lapse!.code);
     }
+    const [checkpointLapse, ...stageLapses] = lapseMoves;
+    expect(checkpointLapse?.awaits).toBe('signoffs[checkpoint=assemble]');
+    expect(checkpointLapse?.review_act).toBeUndefined();
+    expect(printedArgs(checkpointLapse?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', dir, '--checkpoint', 'assemble',
+      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    for (const move of stageLapses) expect(move.command).toBeNull();
     expectRetiredVerdict(report, 'signoffs[stage=parts-review]');
 
     // The remesh example retains its accepted stage while resuming at parts-review.
@@ -518,7 +520,9 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     expect(amendLapses.length).toBeGreaterThan(0);
     expect(amendLapses[0]?.role).toBe('human');
     expect(amendLapses[0]?.field).toBe('amendments[0]');
-    expect(amendLapses[0]?.command).toBeNull();
+    expect(amendLapses[0]?.awaits).toBe('signoffs[checkpoint=assemble]');
+    expect(printedArgs(amendLapses[0]?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', amendDir, '--checkpoint', 'assemble',
+      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
   });
 
   test('#755 later current re-signoffs of the same stage or checkpoint heal an amendment lapse in next', () => {
@@ -547,21 +551,35 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
       '--verbatim-file',
       words,
     ]);
-    expect(nextProject(dir, amendAt).moves.filter(m => m.lapse?.code === 'AMENDED_STEP' && m.command === null).map(m => m.awaits)).toEqual([
-      'signoffs[checkpoint=constraints]',
-      'signoffs[stage=post-interview]',
+    expect(nextProject(dir, amendAt).moves.filter(m => m.lapse?.code === 'AMENDED_STEP').map(m => [m.awaits, m.command === null])).toEqual([
+      ['signoffs[checkpoint=constraints]', false],
+      ['signoffs[stage=post-interview]', true],
     ]);
 
     testClock.set(new Date(amendAt + 60_000));
     signoffCommand(['post-interview', dir, '--by', 'owner', '--verbatim-file', words]);
     testClock.set(new Date(amendAt + 120_000));
     signoffCommand(['post-interview', dir, '--by', 'owner', '--verbatim-file', words]);
-    expect(nextProject(dir, amendAt + 120_000).moves.filter(m => m.lapse?.code === 'AMENDED_STEP' && m.command === null).map(m => m.awaits)).toEqual([
+    const remainingLapses = nextProject(dir, amendAt + 120_000).moves.filter(m => m.lapse?.code === 'AMENDED_STEP');
+    expect(remainingLapses.map(m => m.awaits)).toEqual([
       'signoffs[checkpoint=constraints]',
     ]);
+    const checkpointLapse = remainingLapses[0]!;
+    expect(checkpointLapse).toMatchObject({ role: 'human', field: 'amendments[0]' });
+    expect(checkpointLapse.review_act).toBeUndefined();
+    const argv = printedArgs(checkpointLapse.command ?? '');
+    expect(argv).toEqual(['rig-create', 'signoff', 'rigging', dir, '--checkpoint', 'constraints',
+      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
 
     testClock.set(new Date(amendAt + 180_000));
-    signoffCommand(['rigging', dir, '--checkpoint', 'constraints', '--by', 'owner', '--verbatim-file', words]);
+    const relay: Record<string, string | undefined> = {
+      '<owner>': 'owner', '<words file>': words, '<ISO date>': testClock.iso(), '<operator>': 'synthetic-relay',
+    };
+    const relayed = runMainCapture([...argv.slice(1).map(arg => relay[arg] ?? arg), '--json'], testClock.now());
+    expect(relayed).toMatchObject({ code: 0, stderr: '' });
+    expect(JSON.parse(relayed.stdout)).toMatchObject({ stage: 'rigging', checkpoint: 'constraints', by: 'owner',
+      verbatim: readFileSync(words, 'utf8'), source: OWNER_CHAT_SOURCE, said_at: testClock.iso(), relayed_by: 'synthetic-relay' });
+    expect(nextProject(dir, testClock.now()).moves.filter(m => m.lapse?.code === 'AMENDED_STEP')).toEqual([]);
     testClock.set(new Date(amendAt + 240_000));
     signoffCommand(['rigging', dir, '--checkpoint', 'constraints', '--by', 'owner', '--verbatim-file', words]);
 

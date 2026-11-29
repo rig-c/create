@@ -1,0 +1,21 @@
+{
+  "verdict": {
+    "by": "owner",
+    "at": "2026-11-28T12:00:00.000Z",
+    "review": "direction-review",
+    "verdict": "provisional",
+    "verbatim": "Checking the carried timing item.",
+    "source": "chat",
+    "on_items": []
+  },
+  "answers_feedback": [
+    {
+      "version": 1,
+      "verdict": 0
+    },
+    {
+      "version": 2,
+      "verdict": 0
+    }
+  ]
+}

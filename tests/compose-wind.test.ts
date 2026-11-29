@@ -7,6 +7,7 @@ import { collectItems, type Ctx } from '../src/check.ts';
 import { checkChoices, currentRigOptionContext, postCompositionWindFindings } from '../src/choices.ts';
 import { COMPOSE_WIND_SINCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, readComposeWind, undeclaredComposeWind } from '../src/compose-wind.ts';
 import { treeFiles, outputSetHash } from '../src/current.ts';
+import { nextCommand } from '../src/next.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, candidateFixture, literalDigest } from './candidate-fixture.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
@@ -80,18 +81,64 @@ test('legacy omission is dated and a new declared choice resolves the missing cl
 
 test('an accepted pre-cutoff take with an undeclared clip warns with rebuild commands', () => {
   const f = candidateFixture();
+  Object.assign(f.project, f.read('project.json'));
   addWindClip(f);
   const current = obj(f.project.current);
   const before = new Date(boundary - 1).toISOString();
   obj(current.rig).at = before;
-  current.direction = { at: before };
+  obj(current.direction).at = before;
+  const composition = arr(obj(obj(f.project.interview).post).items).map(obj).find(item => item.id === CANDIDATE_QUESTION)!;
+  composition.guide = null;
   const ctx = compositionCheck(f);
   checkChoices(ctx);
   expect(ctx.refusals).toEqual([]);
   expect(ctx.warnings).toContainEqual(expect.objectContaining({
     code: 'DIRECTION_PHYSICS_CLIP_UNDECLARED',
-    message: expect.stringMatching(/wind.*\n\s+rig-create interview-options post_composition/),
+    message: expect.stringContaining('physics-only clips ["wind"]'),
   }));
+  f.write('project.json', f.project);
+  const { stdout } = nextCommand([f.root], CANDIDATE_NOW);
+  expect(stdout).toContain('WARN [DIRECTION_PHYSICS_CLIP_UNDECLARED]');
+  expect(stdout).toContain("rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'");
+  expect(stdout).toContain('SCENE_WITH_IDLE_DURATION');
+  expect(stdout).toContain('value.compose.character.with_idle.<clip>, character.idle_repeats, repeats.idle and idle.duration');
+  expect(stdout).toContain('rig-create interview-options post_composition');
+});
+
+test('next names the Parts clip and the normal compose CLI gives exact tiling advice for the intended scene', () => {
+  const f = candidateFixture();
+  addWindClip(f);
+  f.write('project.json', f.project);
+  const { stdout } = nextCommand([f.root], CANDIDATE_NOW);
+  expect(stdout).toContain('Parts physics-only clips: "wind" (6 s, constraints ["body_wind"])');
+  expect(stdout).toContain('physicsOnlyClips from @rig-c/parts/physics-clips');
+  expect(stdout).toContain('scene.animations.idle.duration set to the source idle period');
+  expect(stdout).toContain('SCENE_WITH_IDLE_DURATION');
+  const json = JSON.parse(nextCommand([f.root, '--json'], CANDIDATE_NOW).stdout);
+  expect(json.post_composition_physics_clips).toEqual([{ ...clips[0], constraint_count: 1 }]);
+  const command = json.post_composition_physics_guidance.split('\n')[1]?.trim();
+  expect(command).toBe("rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'");
+
+  const scenePath = 'specs/direction/compose-wind-draft.json';
+  const scene = f.read('specs/direction/compose-scene.json');
+  obj(arr(scene.characters)[0]).with_idle = { wind: 1 };
+  f.write('derived/compose-character/rig/motion.json', f.read(motionPath));
+  f.write(scenePath, scene);
+  const partsCli = join(import.meta.dir, '../node_modules/@rig-c/parts/cli.ts');
+  const compose = (source: string, out: string) => Bun.spawnSync([process.execPath, partsCli, 'compose', '--scene', source, '--out', out],
+    { cwd: f.root, stdout: 'pipe', stderr: 'pipe' });
+  const first = compose(scenePath, 'outputs/wind-draft');
+  expect(first.exitCode).toBe(1);
+  expect(first.stdout.toString()).toContain('SCENE_WITH_IDLE_DURATION: scene.characters[0].with_idle["wind"]');
+  expect(first.stdout.toString()).toContain('Write idle_repeats: 3, with_idle.wind: 2, scene.repeats.idle: 3, and scene.animations.idle.duration: 12');
+
+  const noSceneIdle = 'specs/direction/compose-wind-no-scene-idle.json';
+  delete scene.animations;
+  f.write(noSceneIdle, scene);
+  const partial = compose(noSceneIdle, 'outputs/wind-no-scene-idle');
+  expect(partial.exitCode).toBe(1);
+  expect(partial.stdout.toString()).toContain('SCENE_WITH_IDLE_DURATION: scene.characters[0].with_idle["wind"]');
+  expect(partial.stdout.toString()).toContain('Write idle_repeats: 3 and with_idle.wind: 2 (12 s). Cannot name a scene.repeats count');
 });
 
 test('a pick on the cutoff refuses an undeclared clip even when the option set predates the cutoff', () => {

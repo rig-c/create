@@ -45,7 +45,7 @@ test('direction@3 binds a tiled wind take to a shorter owner timing and track pe
   expect(readDirection(f.dir, f.load(), 2, true).take).toEqual({ duration: 12, loop: true });
 });
 
-test('DIRECTION_COMPOSE_DURATION names the mismatched Parts source period of a tiled take', () => {
+test('DIRECTION_COMPOSE_DURATION names the mismatched tiled source period and the current re-ask and record commands', () => {
   const f = fixture(undefined, false, true);
   objects(f.report.characters)[0]!.idle_duration = 5;
   f.put('compose-out/scene.json', f.report);
@@ -54,7 +54,7 @@ test('DIRECTION_COMPOSE_DURATION names the mismatched Parts source period of a t
     return readDirection(f.dir, f.load(), 2, true);
   }).toThrow(expect.objectContaining({
     code: 'DIRECTION_COMPOSE_DURATION',
-    message: expect.stringMatching(/idle_duration/),
+    message: expect.stringMatching(/post_timing.seconds=4.*report.characters\[0\]\.idle_duration=5.*rig-create interview-options post_timing.*rig-create interview-answer post_timing.*--owner-chat.*rig-create record direction --from <compose-output> --direction specs\/direction\/direction.json/),
   }));
 });
 

@@ -20,6 +20,19 @@ export interface PhysicsOnlyClip {
   constraints: readonly string[];
 }
 
+export const COMPOSE_WIND_COMMAND = "rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'";
+
+export const COMPOSE_WIND_GUIDANCE =
+  'Use physicsOnlyClips from @rig-c/parts/physics-clips on the parsed source rig motion.json for each clip name, duration and constraints. '
+    + 'Declare each clip in characters[0].with_idle by source name. To try playing a clip whose count is unknown, start with a count of 1 in the intended scene. '
+    + `Run the normal Parts compose from the project folder:\n    ${COMPOSE_WIND_COMMAND}\n`
+    + 'At scale 1, a numeric count whose played length differs from the idle produces SCENE_WITH_IDLE_DURATION. '
+    + 'For full tiling advice, start with scene.animations.idle.duration set to the source idle period and leave the repeat fields unset. '
+    + 'When Parts prints a tiled solution, copy characters[0].with_idle.<clip>, characters[0].idle_repeats, scene.repeats.idle and scene.animations.idle.duration into '
+    + 'value.compose.character.with_idle.<clip>, character.idle_repeats, repeats.idle and idle.duration, respectively. Keep any authored camera terminal key at the period Parts names. '
+    + 'Follow any omission instructions in the diagnostic. If Parts cannot name a scene repeat count, declare the source idle period on the untiled scene and run the same command for full advice when that period fits the intended scene. '
+    + 'If Parts reports “No pair within 10,000 copies” or SCENE_SCALE_EXACT for numeric wind at non-unit scale, use candidate open on the on option to retain the refusal for an off option, or bring a rig-stage retime or scale change to the owner.';
+
 export type PhysicsOnlyClips = (motion: unknown) => readonly PhysicsOnlyClip[];
 
 interface ComposeWindRead {
@@ -89,6 +102,13 @@ function composeOf(value: Json | undefined): JsonObject | undefined {
 
 function characterOf(compose: JsonObject | undefined): JsonObject | undefined {
   return isObject(compose?.character) ? compose.character : undefined;
+}
+
+export function composeTilesIdle(compose: JsonObject | undefined): boolean {
+  const character = characterOf(compose);
+  const counts = isObject(character?.with_idle) ? Object.values(character.with_idle) : [];
+  return (typeof character?.idle_repeats === 'number' && character.idle_repeats > 1)
+    || counts.some(count => typeof count === 'number' && count > 1);
 }
 
 function declarationOf(value: Json | undefined): Json | undefined {
@@ -249,10 +269,7 @@ export function composeWindOptionFindings(set: JsonObject, clips: readonly Physi
         continue;
       }
     }
-    const counts = isObject(character?.with_idle) ? Object.values(character.with_idle) : [];
-    const tiled = typeof character?.idle_repeats === 'number' && character.idle_repeats > 1
-      || counts.some(count => typeof count === 'number' && count > 1);
-    if (!tiled) continue;
+    if (!composeTilesIdle(compose)) continue;
     const duration = isObject(compose?.idle) ? compose.idle.duration : undefined;
     if (!reasonStatesDuration(option.reason, duration, language)) {
       findings.push(finding(COMPOSE_VALUE_INVALID, `${optionPath}.reason`,

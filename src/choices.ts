@@ -8,7 +8,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, collectItems, collectSignoffs, collectionQuestion, loadCollection, isDecision, isObject, type Ctx, type Finding, type Item } from './check.ts';
 import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, isRunRecordFile, outputSetHash } from './current.ts';
-import { composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
+import { COMPOSE_WIND_COMMAND, COMPOSE_WIND_GUIDANCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { draftFileUnavailable } from './drafts.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
@@ -795,13 +795,14 @@ function checkAcceptedWind(ctx: Ctx, item: Item, picked: JsonObject | undefined,
   if (!names.length) return;
   const path = item.path;
   ctx.warnings.push({ code: DIRECTION_PHYSICS_CLIP_UNDECLARED, path,
-    message: `${path}: the accepted take has no owner pick declaring physics-only clips ${JSON.stringify(names)}. Preserve the accepted take, register a fresh composition set, and relay the owner's new pick. Run these commands from the project folder:\n`
+    message: `${path}: the accepted take has no owner pick declaring physics-only clips ${JSON.stringify(names)}. Preserve the accepted take. ${COMPOSE_WIND_GUIDANCE}\n`
+      + "Register a fresh composition set and relay the owner's new pick from the project folder:\n"
       + "    rig-create interview-options post_composition --file '<option-set.json>'\n"
       + "    rig-create next\n"
       + "    rig-create interview-answer post_composition --set '<option-set.json>' --sha256 '<shown-sha>' --pick 'post_composition=<option-id>' --by '<owner>' --owner-chat '<words-file>' --said-at '<ISO-date>' --relayed-by '<operator>'\n"
       + "    rig-create scene write --compose-scene '<Parts-scene.json>'\n"
       + "    rig-create direction write --file '<direction-intent.json>'\n"
-      + "    rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'\n"
+      + `    ${COMPOSE_WIND_COMMAND}\n`
       + "    rig-create record direction --from '<fresh-output>' --direction specs/direction/direction.json",
   });
 }

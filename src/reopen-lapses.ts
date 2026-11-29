@@ -1,9 +1,10 @@
 /**
  * The approvals a reopen voided and nothing has restored yet (rig-c/create#220). A reopen is
  * legitimate, so each one is a WARN naming the record, the reopen and the act that restores it.
- * Liveness is the same `liveSignoff` and rig-version `live` the gates read; this module only
- * names which reopen did it. Amendment lapses are listed by the report's `amendments[].lapsed`.
+ * The report uses the gates' signature and rig-version liveness. Amendment lapses are listed
+ * separately in `amendments[].lapsed`.
  */
+import { liveRecordedSignoff } from './amend.ts';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { acceptedReviewVerdict, latestAccepted, readVersions } from './review.ts';
@@ -43,7 +44,7 @@ export function reopenLapseWarnings(project: JsonObject): Finding[] {
   for (const s of collectSignoffs(project, [])) {
     if (stageIndex(s.stage) < 0) continue;
     const key = `${s.stage}\u0000${s.checkpoint ?? ''}`;
-    if (liveSignoff(events, s.stage, s.at)) {
+    if (liveRecordedSignoff(events, s)) {
       restored.add(key);
       continue;
     }

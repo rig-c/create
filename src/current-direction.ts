@@ -12,7 +12,7 @@ import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts
 import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
-import { CURRENT_SCENE_PATH, SceneError, plateRegistration, sceneBinding, sceneBytes, validateCurrentScene } from './scene.ts';
+import { CURRENT_SCENE_PATH, SceneError, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, validateCurrentScene } from './scene.ts';
 import { validateAgentPlateRegistration } from './scene-authority.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -22,6 +22,11 @@ export const COMPOSE_RUN_PATH = 'compose-run.json';
 export { COMPOSE_CHECK_PATH } from './direction-loop-seam.ts';
 const REQUIRED_CHARACTER_FILES = ['check/check.json', 'parts.json', 'rig/rig.json', 'rig/motion.json'];
 type Binding = { path: string; sha256: string };
+
+export function missingComposeRunError(from: string): DirectionError {
+  return new DirectionError('DIRECTION_COMPOSE_RUN', `${from}/${COMPOSE_RUN_PATH}`, 'the Parts compose run is missing',
+    'stage the recorded inputs with rig-create scene stage-compose --compose-scene <Parts scene file>, then run rig-parts compose into a fresh output before recording direction');
+}
 
 /** Parts retains the check on a completed red compose and only stamps a green run. */
 export function missingComposeRunFinding(dir: string, from: string, reportSha256?: string): DirectionError | undefined {
@@ -98,8 +103,8 @@ export function readComposeSceneInputs(dir: string, project: JsonObject, source:
     || character.build.includes('\\') || character.build.includes(':')) {
     return directionFail('DIRECTION_COMPOSE_RUN_RIG', `${source.path}.characters[0].build`, 'use an in-project build path relative to the Parts scene');
   }
-  const build = sourceRelative(character.build);
-  if (!build || build === '.' || build === '..' || build.startsWith('../')) {
+  const build = partsSceneBuildPath(source.path, scene);
+  if (!build) {
     return directionFail('DIRECTION_COMPOSE_RUN_RIG', `${source.path}.characters[0].build`, 'use outputs/rig or stage the exact producer files inside the project');
   }
   const registered = plates.map(plate => {
@@ -319,9 +324,10 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
     const rig = doc.rig as { model: Binding };
     const destination = outputRoot('direction');
     const reportSha256 = inventory.get(`${destination}/${COMPOSE_CHECK_PATH}`);
-    if (reportSha256 !== undefined && !inventory.has(`${destination}/${COMPOSE_RUN_PATH}`)) {
-      const failure = missingComposeRunFinding(dir, from, reportSha256);
+    if (!inventory.has(`${destination}/${COMPOSE_RUN_PATH}`)) {
+      const failure = reportSha256 === undefined ? undefined : missingComposeRunFinding(dir, from, reportSha256);
       if (failure) throw failure;
+      throw missingComposeRunError(from);
     }
     const { run, check, rigFiles } = readComposedTake(dir, project, from, destination, {
       ...input, canvas: input.chosen.canvas,

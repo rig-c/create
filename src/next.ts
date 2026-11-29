@@ -14,6 +14,7 @@ import { CURRENT_KINDS, currentRigFileBinding, hasNumberedOutputs, isCurrentProj
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding } from './current-direction.ts';
+import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
@@ -34,7 +35,7 @@ import {
   type Finding,
   type Item,
 } from './check.ts';
-import { amendedAnswerId, amendmentLapsedSteps, collectAmendments } from './amend.ts';
+import { amendedAnswerId, amendmentLapsedSteps, collectAmendments, liveRecordedSignoff } from './amend.ts';
 import { correctionApprovalFindings } from './corrections.ts';
 import {
   DIFF_MAP_AGENT_SINCE,
@@ -98,7 +99,7 @@ import {
 import type { Json, JsonObject } from './templates.ts';
 import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { currentCameraChoice } from './camera-choice.ts';
-import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
+import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
 import { depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { validateRunRecord } from './run-record.ts';
@@ -848,7 +849,7 @@ function candidateStepStatus(
     const signature = signoffs
       .filter(s => s.checkpoint === step.id && stages.includes(s.stage)
         && typeof s.record.by === 'string' && s.record.by.toLowerCase() !== 'agent'
-        && liveSignoff(reopens, s.stage, s.at) && s.at <= now)
+        && liveRecordedSignoff(reopens, s) && s.at <= now)
       .sort((a, b) => b.at - a.at || b.index - a.index)[0];
     if (signature !== undefined) entry.signoff = signoffIdentity(signature.record);
   }
@@ -1459,10 +1460,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       }
     }
     if (adoptedBuild) {
-      const character = asArray(source.characters)[0];
-      const build = isObject(character) && typeof character.build === 'string' && !posix.isAbsolute(character.build)
-        ? posix.join(posix.dirname(path), character.build) : '';
-      if (!adoptedComposeBuildMatches(dir, project, build)) {
+      if (partsSceneBuildPath(path, source) === ADOPTED_COMPOSE_BUILD && !adoptedComposeBuildMatches(dir, project)) {
         throw new SceneError('SCENE_MALFORMED', path, 'the Parts scene needs a verified adopted character build');
       }
     }
@@ -1493,24 +1491,38 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
   }
 
-  if ([COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)))) {
+  const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
+  if (composed) {
     if (seam) {
       const inventory = stagedSeamInventory(dir, root, from, kind);
       const path = `${root}/${COMPOSE_CHECK_PATH}`;
       const [problem] = directionLoopSeamFindings(dir, seam, inventory, from, { path, sha256: inventory.get(path) ?? null }, input.takeDuration);
       if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
     }
-    return directionRecord ?? currentOutputMove(dir, kind, shellWord);
+  } else {
+    const composeFailure = missingComposeRunFinding(dir, from);
+    if (composeFailure) return {
+      role: 'producer', field, awaits: field, command: null,
+      act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
+    };
+    if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
   }
-  const composeFailure = missingComposeRunFinding(dir, from);
-  if (composeFailure) return {
-    role: 'producer', field, awaits: field, command: null,
-    act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
-  };
-  if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
+  const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
+  if (!currentComposeBuildMatches(dir, project, input.build)) {
+    const problem = input.build === outputRoot('rig')
+      ? `The character build at ${input.build} lacks the verified Parts compose layout`
+      : composeBuildDestinationProblem(project, input.build);
+    if (problem) {
+      return { role: 'agent', field, awaits: field, command: null,
+        act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.` };
+    }
+    return { role: 'agent', field, awaits: field, command: stage,
+      act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
+  }
+  if (composed) return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(`rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`),
-    act: 'Compose the scene bound by the direction spec, then record the staged direction.' };
+    act: `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -2415,7 +2427,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       act: `relay the owner's ${targetStage} approval with exact words, owner date and relay identity`, ...(lapse ? { lapse } : {}) });
   };
   const hasLiveCheckpointSignoff = (targetStage: string, stepId: string): boolean =>
-    signoffs.some(s => s.stage === targetStage && s.checkpoint === stepId && liveSignoff(reopens, s.stage, s.at));
+    signoffs.some(s => s.stage === targetStage && s.checkpoint === stepId && liveRecordedSignoff(reopens, s));
   const isHistoryVersion = (n: number, kind?: 'rig' | 'post'): boolean => {
     const entry = kind === 'rig'
       ? parsedVersions.rigs.find(r => r.n === n)

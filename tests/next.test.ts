@@ -594,6 +594,46 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     expect(healed.moves.some(m => m.act.startsWith('re-approve '))).toBe(false);
   });
 
+  test('#1239 next keeps a re-signed constraints checkpoint live through a motion-track amendment', () => {
+    const dir = fixture(() => {}, 'example-numbered/example-project.json');
+    const replacement = 'replacement.json';
+    const words = join(dir, 'words.txt');
+    writeFileSync(join(dir, replacement), '{}\n');
+    writeFileSync(words, 'Update the synthetic rig and approve the revised constraints.\n');
+    const signoffAwait = 'signoffs[checkpoint=constraints]';
+    const owner = ['--by', 'owner', '--verbatim-file', words];
+
+    testClock.set(EXAMPLE_NOW);
+    expect(amendCommand(['rigging', dir, '--kind', 'config-field', '--target', '/constraints', '--change', replacement, ...owner]).exit).toBe(0);
+    const lapsed = nextProject(dir, testClock.now());
+    expect(lapsed.awaits).toContain(signoffAwait);
+    expect(lapsed.moves).toContainEqual(expect.objectContaining({
+      awaits: signoffAwait, lapse: expect.objectContaining({ code: 'AMENDED_STEP', source_field: 'amendments[0]' }),
+    }));
+    testClock.set(EXAMPLE_NOW + 60_000);
+    expect(stepStatusCommand(['constraints', 'in-progress', dir, '--by', 'agent']).exit).toBe(0);
+    expect(stepStatusCommand(['constraints', 'at-checkpoint', dir, '--by', 'agent']).exit).toBe(0);
+    expect(signoffCommand(['rigging', dir, '--checkpoint', 'constraints', ...owner]).exit).toBe(0);
+    const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+    const replacementSignoff = `signoffs[${arr(project.signoffs).length - 1}]`;
+    expect(nextProject(dir, testClock.now()).awaits).not.toContain(signoffAwait);
+
+    testClock.set(EXAMPLE_NOW + 120_000);
+    expect(amendCommand(['rigging', dir, '--kind', 'motion-track', '--target', 'idle', '--change', replacement, ...owner]).exit).toBe(0);
+    const checked = checkProject(dir, undefined, { now: testClock.now() });
+    expect(checked.refusals).toEqual([]);
+    expect(checked.amendments?.[1]?.keep_by_binding).toEqual([expect.objectContaining({
+      path: replacementSignoff, stage: 'rigging', checkpoint: 'constraints',
+    })]);
+    const next = nextProject(dir, testClock.now());
+    expect(next.refusals).toEqual([]);
+    expect(next.awaits).not.toContain(signoffAwait);
+    expect(next.moves.some(move => move.awaits === signoffAwait)).toBe(false);
+    expect(next.moves).toContainEqual(expect.objectContaining({
+      field: 'plan.steps[constraints].status', command: `rig-create step-status constraints done ${dir} --by agent`,
+    }));
+  });
+
   test('plant 2: a changed bound input appears as its DRAFT_RIG_FILE refusal with CHECKS.md fix ahead of every forward move', () => {
     const dir = join(tempDir(), 'tampered-draft');
     cpSync(join(CHECKPOINTS_DIR, '1-parts-verdict'), dir, { recursive: true });

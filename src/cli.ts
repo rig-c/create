@@ -119,6 +119,8 @@ ${INIT_COLLECTION_USAGE}
   rig-create scene write --background <path> --citations-file <file> [<dir>]
   rig-create scene write --compose-scene <Parts scene file> [<dir>]
                                                     bind the current rig and motion in specs/direction/scene.json
+  rig-create scene stage-compose --compose-scene <Parts scene file> [<dir>]
+                                                    stage the recorded Parts and rig inputs for compose
   rig-create direction write [<dir>] --file <retained intent JSON>
                                                     write specs/direction/direction.json
   rig-create derived add [<dir>] --source <file> --file <file> --operation <text>

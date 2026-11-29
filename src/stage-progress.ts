@@ -8,7 +8,7 @@ import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
-import { amendmentResetsStep, collectAmendments } from './amend.ts';
+import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from './amend.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -448,8 +448,9 @@ export function checkProgressLinkage(ctx: Ctx): void {
         : stageIndex(stageOfStep(step.phase, step.id)) >= stageIndex(String(r.stage))))
       .map(({ r, index }) => ({ index, at: eventTime((r as JsonObject).at) }));
     const amendResets = amendments.filter(a => amendmentResetsStep(a.target, step.phase, step.id, step.record.rests_on)).map(a => a.at);
-    // Before #760 an interview-answer amendment reset every step in its stage suffix; that reset stays allowed, never required.
-    const allowedResets = amendments.filter(a => a.target.kind === 'interview-answer' && !amendmentResetsStep(a.target, step.phase, step.id, step.record.rests_on)
+    // Older interview-answer and rigging motion-track amendments could reset the full stage suffix.
+    const allowedResets = amendments.filter(a => (a.target.kind === 'interview-answer' || isRiggingMotionAmendment(a.target))
+      && !amendmentResetsStep(a.target, step.phase, step.id, step.record.rests_on)
       && stageIndex(stageOfStep(step.phase, step.id)) >= stageIndex(a.stage)).map(a => a.at);
     const resetsExcept = (reopen: number): number[] =>
       [...reopenResets.filter(r => r.index !== reopen).map(r => r.at), ...amendResets].filter(Number.isFinite);

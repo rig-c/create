@@ -14,9 +14,9 @@ function words(dir: string): string {
   writeFileSync(file, '﻿Redo the synthetic post work.\r\n');
   return file;
 }
-function amend(dir: string, stage: string): void {
+function amend(dir: string, stage: string, kind = 'motion-track'): void {
   writeFileSync(join(dir, 'replacement.json'), '{}\n');
-  amendCommand([stage, dir, '--kind', 'motion-track', '--target', 'camera', '--change', 'replacement.json', '--by', 'owner', '--verbatim-file', words(dir)]);
+  amendCommand([stage, dir, '--kind', kind, '--target', 'camera', '--change', 'replacement.json', '--by', 'owner', '--verbatim-file', words(dir)]);
 }
 const stepsOf = (dir: string, phase: string): string[] =>
   arr(obj(read(dir).plan).steps).map(obj).filter(s => s.phase === phase).map(s => String(s.id));
@@ -75,13 +75,14 @@ describe('redoing the steps an amendment reset', () => {
     expect([report.stage, report.effective_stage]).toEqual(['accepted', 'accepted']);
   });
 
-  test('a reset checkpointed step is done again and a new live checkpoint signature records', () => {
+  test('a rigging config-field amendment resets the suffix and records a new live checkpoint signature', () => {
     const dir = fixture(() => {}, 'example-numbered/example-project.json');
-    amend(dir, 'rigging');
+    amend(dir, 'rigging', 'config-field');
     testClock.set(EXAMPLE_NOW + 86_400_000);
-    const rig = arr(obj(read(dir).plan).steps).map(obj).filter(s => s.phase === 'rig' && s.status === 'pending').map(s => String(s.id));
-    expect(rig).toEqual(['bones', 'meshes', 'constraints', 'motion']);
-    for (const id of rig) {
+    const pending = arr(obj(read(dir).plan).steps).map(obj).filter(s => s.status === 'pending').map(s => String(s.id));
+    expect(pending).toEqual(['bones', 'meshes', 'constraints', 'motion', 'camera', 'timing', 'composition']);
+    expect(checkProject(dir).amendments![0]!.lapsed.filter(a => a.checkpoint !== undefined).map(a => a.checkpoint)).toEqual(['constraints', 'constraints']);
+    for (const id of pending.slice(0, 4)) {
       stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
       stepStatusCommand([id, 'at-checkpoint', dir, '--by', 'agent']);
       if (id === 'constraints') {

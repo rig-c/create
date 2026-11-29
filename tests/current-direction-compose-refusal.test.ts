@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
@@ -81,20 +81,53 @@ test('#1231 record direction and next name the real Parts TEXTURE_STRETCH failur
   expect(moves[0]!.act).toContain(rigRemedy);
 }, 30_000);
 
-test('#1231 a missing direction output folder retains the folder remedy and next still offers compose', () => {
+test('#1239 a missing direction output folder points to staging and running Parts', () => {
   const dir = postFixture();
   const projectBefore = readFileSync(join(dir, 'project.json'));
   expect(existsSync(join(dir, from))).toBe(false);
 
   const recorded = recordDirection(dir);
   expect(recorded.code).toBe(1);
-  expect(recorded.stderr).toContain('RECORD_FROM_INVALID:');
-  expect(recorded.stderr).toContain(`record direction --from ${from}`);
-  expect(recorded.stderr).toContain('expected a real folder inside the project, with no symlink on the way');
+  expect(recorded.stderr).toContain(`DIRECTION_COMPOSE_RUN: ${from}/${COMPOSE_RUN_PATH}:`);
+  expect(recorded.stderr).toContain('rig-create scene stage-compose --compose-scene <Parts scene file>');
+  expect(recorded.stderr).toContain('run rig-parts compose into a fresh output');
   expect(recorded.stderr).not.toContain(rigRemedy);
   expect(readFileSync(join(dir, 'project.json'))).toEqual(projectBefore);
+  expect(existsSync(join(dir, from))).toBe(false);
 
   expect(directionMoves(dir)).toContainEqual(expect.objectContaining({
     role: 'producer', command: expect.stringContaining(`rig-parts compose --scene ${scenePath} --out ${from}`),
   }));
+});
+
+test.each([['leaf'], ['parent']])('#1239 record direction keeps RECORD_FROM_INVALID for an absent output behind a %s symlink', link => {
+  const dir = postFixture();
+  const leaf = link === 'leaf';
+  const path = join(dir, leaf ? from : 'outputs');
+  const target = leaf ? 'missing-compose' : 'producer-outputs';
+  if (!leaf) renameSync(path, join(dir, target));
+  symlinkSync(target, path);
+  const before = readFileSync(join(dir, 'project.json'));
+
+  const recorded = recordDirection(dir);
+
+  expect(recorded.code).toBe(1);
+  expect(recorded.stderr).toContain(`RECORD_FROM_INVALID: record direction --from ${from}:`);
+  expect(readlinkSync(path)).toBe(target);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+});
+
+test('#1239 a partial compose without failed-check evidence points to staging and running Parts', () => {
+  const dir = postFixture();
+  mkdirSync(join(dir, from));
+  const before = readFileSync(join(dir, 'project.json'));
+
+  const result = recordDirection(dir);
+
+  expect(result.code).toBe(1);
+  expect(result.stderr).toContain(`DIRECTION_COMPOSE_RUN: ${from}/${COMPOSE_RUN_PATH}:`);
+  expect(result.stderr).toContain('rig-create scene stage-compose --compose-scene <Parts scene file>');
+  expect(result.stderr).toContain('run rig-parts compose into a fresh output');
+  expect(result.stderr).not.toContain(rigRemedy);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });

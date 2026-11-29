@@ -4,17 +4,18 @@ import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { AMENDMENT_APPROVAL_GAPS, collectAmendments, keepByBinding } from '../src/amend.ts';
+import { AMENDMENT_APPROVAL_GAPS, collectAmendments, keepByBinding, liveRecordedSignoff } from '../src/amend.ts';
 import { collectSignoffs, formatReport } from '../src/check.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { collectReopens, liveSignoff } from '../src/reopen.ts';
-import { readVersions } from '../src/review.ts';
+import { latestAccepted, readVersions } from '../src/review.ts';
+import { signoffIdentity } from '../src/stage-progress.ts';
 import { STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, fixture, obj, step } from './fixtures.ts';
 import { seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { CLI, cli, clockedCli, gitEnv, tempDir } from './helpers.ts';
-import { amendCommand, checkProject, correctionCommand, handoff, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { advanceCommand, amendCommand, checkProject, correctionCommand, handoff, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { nextProject } from '../src/next.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -27,6 +28,10 @@ function words(dir: string): string {
 function amend(dir: string, stage = 'parts', extra: string[] = []): void {
   writeFileSync(join(dir, 'replacement.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
   amendCommand([stage, dir, '--kind', 'part', '--target', 'panel', '--change', 'replacement.svg', '--by', 'owner', '--verbatim-file', words(dir), ...extra]);
+}
+function amendMotion(dir: string): void {
+  writeFileSync(join(dir, 'replacement.json'), '{}\n');
+  amendCommand(['rigging', dir, '--kind', 'motion-track', '--target', 'idle', '--change', 'replacement.json', '--by', 'owner', '--verbatim-file', words(dir)]);
 }
 function refusal(fn: () => unknown, code: string, exitCode?: number): void {
   try { fn(); throw new Error('expected refusal'); } catch (error) {
@@ -126,6 +131,155 @@ describe('forward human amendments', () => {
       else expect(s.status).toBe('pending');
     }
     expect(handoff(dir, null).rig_version).toBe(2);
+  });
+
+  test.each(['example-current/project.json', 'example-numbered/example-project.json'])('%s: a rigging motion-track amendment resets motion and post and preserves independent work', template => {
+    const dir = fixture(p => {
+      if (template === 'example-numbered/example-project.json') {
+        // Add a distinct motion checkpoint so the paired constraints checkpoint controls the cutoff.
+        const signature = arr(p.signoffs).map(obj).find(s => s.stage === 'rigging' && s.checkpoint === 'constraints')!;
+        p.signoffs = [...arr(p.signoffs), { ...signature, checkpoint: 'motion' }];
+      }
+    }, template);
+    const before = read(dir);
+    expect(checkProject(dir).refusals).toEqual([]);
+
+    amendMotion(dir);
+
+    const after = read(dir);
+    const reset = ['motion', 'camera', 'timing', 'composition'];
+    for (const id of reset) {
+      expect(step(before, id).status).toBe('done');
+      expect(arr(step(before, id).status_history).length).toBeGreaterThan(0);
+    }
+    // Compare whole steps to verify retained history and unchanged independent work.
+    expect(after.plan).toEqual({ ...obj(before.plan), steps: arr(obj(before.plan).steps).map(raw => {
+      const prior = obj(raw);
+      return reset.includes(String(prior.id)) ? { ...prior, status: 'pending' } : prior;
+    }) });
+    expect(after.stage).toBe(before.stage);
+    expect(after.advances).toEqual(before.advances);
+    expect(after.signoffs).toEqual(before.signoffs);
+    expect(after.versions).toEqual(before.versions);
+    expect(after.current).toEqual(before.current);
+    const report = checkProject(dir);
+    expect(report.refusals).toEqual([]);
+    expect(report.effective_stage).toBe('rigging');
+    const next = nextProject(dir, EXAMPLE_NOW);
+    expect(next.refusals).toEqual([]);
+    expect(next.awaits.filter(path => path.startsWith('plan.steps['))).toEqual(['plan.steps[motion].status']);
+    expect(next.awaits).not.toContain('signoffs[checkpoint=constraints]');
+    const summary = report.amendments![0]!;
+    expect(summary.target).toEqual({ stage: 'rigging', kind: 'motion-track', id: 'idle' });
+    const signatures = collectSignoffs(after, []);
+    const independent = signatures.filter(s => s.stage === 'rigging' && s.checkpoint === 'constraints');
+    expect(summary.keep_by_binding.map(a => [a.path, a.checkpoint])).toEqual(independent.map(s => [`signoffs[${s.index}]`, s.checkpoint!]));
+    const events = collectReopens(after, []);
+    expect(independent.every(s => liveRecordedSignoff(events, s))).toBe(true);
+    const dependent = signatures.filter(s => stageIndex(s.stage) >= stageIndex('rigging') && s.checkpoint !== 'constraints');
+    expect(summary.lapsed.filter(a => a.path.startsWith('signoffs')).map(a => a.path)).toEqual(dependent.map(s => `signoffs[${s.index}]`));
+    expect(dependent.every(s => !liveRecordedSignoff(events, s))).toBe(true);
+    if (template === 'example-numbered/example-project.json') {
+      expect(independent).toHaveLength(2);
+      expect(summary.lapsed.filter(a => a.checkpoint !== undefined).map(a => a.checkpoint)).toEqual(['motion']);
+      expect(summary.lapsed.filter(a => a.path.includes('.verdicts[')).map(a => [a.path, a.stage])).toEqual([
+        ['versions[1].verdicts[0]', 'rig-review'],
+        ['versions[3].verdicts[0]', 'direction-review'],
+      ]);
+      const versions = readVersions(after);
+      expect(versions.rigs.find(v => v.n === 2)).toMatchObject({ live: false, accepted: { verdict: 0 } });
+      expect(versions.posts.find(v => v.n === 4)).toMatchObject({ live: false });
+      expect(latestAccepted(versions)).toBeNull();
+      expect(next.moves.filter(move => move.lapse?.target_field.includes('.verdicts['))).toEqual([]);
+      refusal(() => handoff(dir, null), 'RIG_VERSION_UNACCEPTED');
+    }
+
+    testClock.set(EXAMPLE_NOW + 86_400_000);
+    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+      expect(stepStatusCommand(['motion', status, dir, '--by', 'agent']).exit).toBe(0);
+    }
+    const redone = read(dir);
+    expect(step(redone, 'motion').status).toBe('done');
+    expect(step(redone, 'constraints')).toEqual(step(before, 'constraints'));
+    if (template === 'example-current/project.json') {
+      expect(advanceCommand(['rig-review', dir]).exit).toBe(0);
+    }
+    const resumed = checkProject(dir);
+    expect(resumed.refusals).toEqual([]);
+    expect(resumed.effective_stage).toBe('rig-review');
+  });
+
+  test('an older rigging motion-track amendment with a full reset still checks', () => {
+    const dir = fixture(() => {}, 'example-numbered/example-project.json');
+    amendMotion(dir);
+    const older = read(dir);
+    const reset = ['bones', 'meshes', 'constraints', 'motion', 'camera', 'timing', 'composition'];
+    for (const id of reset) step(older, id).status = 'pending';
+    save(dir, older);
+    expect(checkProject(dir).refusals).toEqual([]);
+    expect(checkProject(dir).effective_stage).toBe('rigging');
+    expect(read(dir)).toEqual(older);
+    testClock.set(EXAMPLE_NOW + 86_400_000);
+    expect(stepStatusCommand(['bones', 'in-progress', dir, '--by', 'agent']).exit).toBe(0);
+    expect(checkProject(dir).refusals).toEqual([]);
+  });
+
+  test('a motion-track amendment does not revive checkpoints lapsed by a broader amendment', () => {
+    const dir = fixture(() => {}, 'example-numbered/example-project.json');
+    amend(dir, 'rigging');
+    testClock.set(EXAMPLE_NOW + 86_400_000);
+    amendMotion(dir);
+    const after = read(dir);
+    const signoffs = collectSignoffs(after, []).filter(s => s.stage === 'rigging' && s.checkpoint === 'constraints');
+    expect(signoffs).toHaveLength(2);
+    expect(signoffs.every(s => !liveRecordedSignoff(collectReopens(after, []), s))).toBe(true);
+    expect(checkProject(dir).amendments![1]!.keep_by_binding).toEqual([]);
+  });
+
+  test.each(['legacy-example-project.json', 'example-numbered/example-project.json'])('%s: step-status links the retained constraints approval after a motion amendment', template => {
+    const dir = fixture(() => {}, template);
+    const before = read(dir);
+    const checkpoint = arr(before.signoffs).map(obj).findLast(s => s.stage === 'rigging' && s.checkpoint === 'constraints')!;
+    const expected = signoffIdentity(checkpoint);
+    expect(Date.parse(String(expected.at))).toBeLessThan(EXAMPLE_NOW);
+    const history = arr(step(before, 'constraints').status_history ?? []);
+    amendMotion(dir);
+
+    testClock.set(EXAMPLE_NOW + 86_400_000);
+    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+      expect(stepStatusCommand(['constraints', status, dir, '--by', 'agent']).exit).toBe(0);
+    }
+    const after = read(dir);
+    const recorded = arr(step(after, 'constraints').status_history);
+    expect(recorded.slice(0, history.length)).toEqual(history);
+    expect(recorded.at(-1)).toMatchObject({ from_status: 'at-checkpoint', status: 'done', checkpoint_required: true, signoff: expected });
+    expect(after.signoffs).toEqual(before.signoffs);
+    expect(checkProject(dir).refusals).toEqual([]);
+  });
+
+  test('an independent checkpoint restored after a reopen stays live through a motion amendment', () => {
+    const dir = fixture(() => {}, 'example-numbered/example-project.json');
+    const original = collectSignoffs(read(dir), []).filter(s => s.stage === 'rigging' && s.checkpoint === 'constraints');
+    const lapsedPath = `signoffs[${original.at(-1)!.index}]`;
+    const warning = () => checkProject(dir).warnings.find(w => w.code === 'REOPEN_SIGNOFF_LAPSED' && w.path === lapsedPath);
+    plantLegacyReopen(dir, 'rigging', { wordsFile: words(dir) });
+    expect(warning()).toMatchObject({ code: 'REOPEN_SIGNOFF_LAPSED', path: lapsedPath });
+
+    testClock.set(EXAMPLE_NOW + 86_400_000);
+    expect(signoffCommand(['rigging', dir, '--checkpoint', 'constraints', '--by', 'owner', '--verbatim-file', words(dir)]).exit).toBe(0);
+    const restored = `signoffs[${arr(read(dir).signoffs).length - 1}]`;
+    expect(warning()).toBeUndefined();
+
+    testClock.set(EXAMPLE_NOW + 2 * 86_400_000);
+    amendMotion(dir);
+    expect(warning()).toBeUndefined();
+    const report = checkProject(dir);
+    expect(report.refusals).toEqual([]);
+    expect(report.amendments![0]!.keep_by_binding.map(a => a.path)).toEqual([restored]);
+    const next = nextProject(dir, testClock.now());
+    expect(next.refusals).toEqual([]);
+    expect(next.awaits).not.toContain('signoffs[checkpoint=constraints]');
+    expect(next.moves.filter(move => move.lapse?.target_field === lapsedPath)).toEqual([]);
   });
 
   test.each(([

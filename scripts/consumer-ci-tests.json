@@ -4,5 +4,11 @@
     "name": "the current-path example reproduces from the release-pinned producers",
     "displayName": "the current-path example reproduces from the release-pinned producers",
     "reason": "consumer-install-only: producer checks record the Core runtime entry selected by the installed package (core#1061)"
+  },
+  {
+    "file": "tests/generator-check-table.test.ts",
+    "name": "bun scripts/generate-example-current.ts <fresh dir> --check exits 0 in a fresh temp dir",
+    "displayName": "AGENTS.md generator and fixture check table > bun scripts/generate-example-current.ts <fresh dir> --check exits 0 in a fresh temp dir",
+    "reason": "consumer-install-only: producer checks record the Core runtime entry selected by the installed package (core#1061)"
   }
 ]

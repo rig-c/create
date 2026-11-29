@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
+import { consumerOnlyTest } from './consumer-only.ts';
 import { gitEnv, tempDir } from './helpers.ts';
-import { isSourceLinkedRun } from './source-only.ts';
 
 const REPO = join(import.meta.dir, '..');
 const AGENTS_DOC = join(REPO, 'AGENTS.md');
@@ -18,13 +18,6 @@ const NON_BYTE_CHECK_SCRIPTS = new Set(['check-source-pins.ts']);
 
 /** Non-prefixed checker under scripts/ that verifies committed checkpoint seals. */
 const EXTRA_BYTE_CHECK_SCRIPTS = ['verify-example-seals.ts'] as const;
-
-/**
- * Producer checks in generate-example-current.ts record the Core CLI entry
- * selected by the installed package (cli_core.ts vs cli.ts when spine-core is
- * present in the source-linked workspace; core#1061).
- */
-const CONSUMER_ENTRY_ONLY_SCRIPTS = new Set(['scripts/generate-example-current.ts']);
 
 interface TableRow {
   readonly script: string;
@@ -192,27 +185,30 @@ describe('AGENTS.md generator and fixture check table', () => {
   );
 
   for (const { script, command } of invocations) {
-    if (isSourceLinkedRun() && CONSUMER_ENTRY_ONLY_SCRIPTS.has(script)) {
-      continue;
-    }
-    const timeoutMs = script === 'scripts/generate-example-current.ts' ? 130_000 : 30_000;
-    test(`${command} exits 0 in a fresh temp dir`, () => {
+    const name = `${command} exits 0 in a fresh temp dir`;
+    const runInvocation = () => {
       const scratch = realpathSync(tempDir('rig-create-test-gen-table-'));
       const freshDir = join(scratch, 'fresh');
       const env = gitEnv();
       const tokens = tokenizeCommand(command);
       const args = tokens.slice(2).map(token => (token === FRESH_DIR_TOKEN ? freshDir : token));
+      const timeoutMs = script === 'scripts/generate-example-current.ts' ? 125_000 : 25_000;
       const result = Bun.spawnSync([process.execPath, join(REPO, script), ...args], {
         cwd: scratch,
         env,
         stdout: 'pipe',
         stderr: 'pipe',
-        timeout: timeoutMs - 5_000,
+        timeout: timeoutMs,
       });
       expect(
         { command, exitCode: result.exitCode },
         `${command}\nstdout:\n${result.stdout.toString()}\nstderr:\n${result.stderr.toString()}`,
       ).toEqual({ command, exitCode: 0 });
-    }, timeoutMs);
+    };
+    if (script === 'scripts/generate-example-current.ts') {
+      consumerOnlyTest('tests/generator-check-table.test.ts', name, runInvocation, 130_000);
+    } else {
+      test(name, runInvocation, 30_000);
+    }
   }
 });

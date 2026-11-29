@@ -30,7 +30,7 @@ publisher for the convenience alias `rig-create`.
    every command's exit and first error. Required PR checks and the cross-family
    review in `AGENTS.md` must pass at the candidate head before release.
    Any full-suite census run ahead of the release PR runs with the version
-   already bumped in `package.json`, through `bun scripts/ci-suite.ts` or
+   already bumped in `package.json`, through `bun scripts/run-registry-ci.ts` or
    `bun test --timeout 30000` (the suite's own timeout; bare `bun test` times
    out on the longest cases). Running Create's version feeds checks such
    as `CREATE_PIN_MISMATCH`, so a census at the old version cannot see what the

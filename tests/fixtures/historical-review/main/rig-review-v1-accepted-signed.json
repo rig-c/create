@@ -1,0 +1,26 @@
+{
+  "verdict": {
+    "by": "user",
+    "at": "2026-11-28T12:00:00.000Z",
+    "review": "rig-review",
+    "verdict": "accepted",
+    "verbatim": "Approve this synthetic geometric example.\n",
+    "source": "synthetic example",
+    "on_items": []
+  },
+  "signoff": {
+    "stage": "rig-review",
+    "checkpoint": null,
+    "by": "user",
+    "at": "2026-11-28T12:00:00.000Z",
+    "verbatim": "Approve this synthetic geometric example.\n",
+    "target": {
+      "version": 1,
+      "verdict": "versions[0].verdicts[0]",
+      "review_package": {
+        "path": "versions[0].review_package",
+        "sha256": "6f6a2a01fbc4ed89ef8fd03ca74fd983afe115bbc2da2cc2ba4903cec9b6cd3c"
+      }
+    }
+  }
+}

@@ -125,12 +125,13 @@ describe('parts-review evidence and execution checkpoints', () => {
     expect(result.code).toBe(2);
     expect(result.stderr).toContain('NUMBERED_WRITER_REMOVED');
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
-    const signed = seedStoredPartsSignoff(dir, 'example', {
-      by: 'user',
-      at: testClock.now(),
-      verbatim: words,
-      structureFile: 'evidence/structure-example.json',
-    });
+    const signed = JSON.parse(readFileSync(join(import.meta.dir,
+      'fixtures/historical-review/main/parts-review-example-signoff.json'), 'utf8')) as JsonObject;
+    expect(signed.verbatim).toBe(words);
+    expect(signed.at).toBe(new Date(testClock.now()).toISOString());
+    const project = JSON.parse(before.toString('utf8')) as JsonObject;
+    arr(project.signoffs).push(signed);
+    writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
     expect(signed.evidence).toEqual({ ...obj(obj(arr(read(dir).review_acts)[0]).evidence), spec: 'rig-create/parts-verdict-cli@1' });
     testClock.reset();
     expect(cli(['interview', '--check', '--json'], dir, gitEnv()).code).toBe(0);

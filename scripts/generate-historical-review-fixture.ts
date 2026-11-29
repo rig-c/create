@@ -4,16 +4,40 @@ import { join, resolve } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, materializeFixture, obj, retainSignoffs, version, withdrawSignature } from '../tests/fixtures.ts';
 import { generatorArgs } from './generator-args.ts';
+import { generateHistoricalReviewActFixtures } from './historical-review-act-fixtures.ts';
+import { generateHistoricalReviewBustFixtures } from './historical-review-bust-fixtures.ts';
+import { generateHistoricalReviewPackageEvents } from './historical-review-package-events.ts';
+import { generateHistoricalReviewStills } from './historical-review-still-fixtures.ts';
 
 const repo = join(import.meta.dir, '..');
-const frozen = join(repo, 'tests/fixtures/historical-review/main');
+const frozen = join(repo, 'tests/fixtures/historical-review');
 const release = '@rig-c/create@1.27.0';
 const firstRelease = '@rig-c/create@1.0.0';
 const verdictAt = '2026-11-28T12:00:00.000Z';
 const bytes = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
 const project = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 
-function generate(out: string, scratch: string): void {
+function inventory(root: string, dir = ''): string[] {
+  return readdirSync(join(root, dir), { withFileTypes: true }).flatMap(entry => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory() ? inventory(root, path) : [path];
+  }).sort();
+}
+
+function checkInventory(out: string, expected: string): number {
+  const files = inventory(out);
+  if (files.join('\n') !== inventory(expected).join('\n')) {
+    throw Error(`historical Review fixture inventory differs: ${expected}`);
+  }
+  for (const file of files) {
+    if (!readFileSync(join(out, file)).equals(readFileSync(join(expected, file)))) {
+      throw Error(`historical Review fixture differs: ${join(expected, file)}`);
+    }
+  }
+  return files.length;
+}
+
+async function generate(out: string, scratch: string, check: boolean): Promise<number> {
   const bin = join(scratch, 'bin');
   mkdirSync(bin);
   const clock = join(scratch, 'clock.js');
@@ -109,6 +133,22 @@ function generate(out: string, scratch: string): void {
     throw Error('draft parts-review signoff output differs from stored row');
   }
   writeFileSync(join(out, 'parts-review-example-signoff.json'), signedParts);
+
+  const mainCount = check ? checkInventory(out, join(frozen, 'main')) : readdirSync(out).length;
+  const stills = join(out, 'stills');
+  await generateHistoricalReviewStills(stills, scratch, firstInstall);
+  const stillCount = check ? checkInventory(stills, join(frozen, 'stills', 'snapshots')) : readdirSync(stills).length;
+  const acts = join(out, 'acts');
+  mkdirSync(acts);
+  await generateHistoricalReviewActFixtures(acts, scratch);
+  const actCount = check ? checkInventory(acts, join(frozen, 'acts', 'fold-signoff-actor', 'snapshots')) : readdirSync(acts).length;
+  const packages = join(out, 'package-events');
+  await generateHistoricalReviewPackageEvents(packages, scratch, firstInstall);
+  const packageCount = check ? checkInventory(packages, join(frozen, 'package-events', 'snapshots')) : readdirSync(packages).length;
+  const bust = join(out, 'bust');
+  await generateHistoricalReviewBustFixtures(bust, scratch);
+  const bustCount = check ? checkInventory(bust, join(frozen, 'bust', 'snapshots')) : inventory(bust).length;
+  return mainCount + stillCount + actCount + packageCount + bustCount;
 }
 
 const { destination, check } = generatorArgs(
@@ -118,15 +158,8 @@ const out = resolve(destination);
 mkdirSync(out);
 const scratch = mkdtempSync(join(tmpdir(), 'rig-create-historical-review-'));
 try {
-  generate(out, scratch);
-  const files = readdirSync(out).sort();
-  if (check) {
-    if (files.join('\n') !== readdirSync(frozen).sort().join('\n')) throw Error('historical Review fixture inventory differs');
-    for (const file of files) {
-      if (!readFileSync(join(out, file)).equals(readFileSync(join(frozen, file)))) throw Error(`historical Review fixture differs: ${file}`);
-    }
-  }
-  console.log(`${check ? 'Verified' : 'Generated'} ${files.length} historical Review fixtures using ${firstRelease} and ${release}`);
+  const count = await generate(out, scratch, check);
+  console.log(`${check ? 'Verified' : 'Generated'} ${count} historical Review fixtures using Create 1.0.0, 1.8.0, 1.19.0 and 1.27.0`);
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

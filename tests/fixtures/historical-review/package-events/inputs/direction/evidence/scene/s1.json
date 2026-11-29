@@ -1,0 +1,65 @@
+{
+  "schema": "rig-create/scene@1",
+  "n": 1,
+  "rig": {
+    "version": 1,
+    "acceptance": {
+      "signoff": {
+        "stage": "rig-review",
+        "checkpoint": null,
+        "at": "2026-11-06T01:00:57.000Z"
+      },
+      "verdict": "versions[0].verdicts[0]",
+      "review_package": {
+        "path": "versions[0].review_package",
+        "sha256": "4771fc76f90a90496176e33ae0d9a3523e6eecce35a61b40ec951565ae613e06"
+      }
+    },
+    "model": {
+      "path": "derived/review/v1/out/check/build/skeleton.model.json",
+      "sha256": "3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46"
+    },
+    "animation": {
+      "name": "idle"
+    }
+  },
+  "frame": {
+    "space": "rig-world-y-up",
+    "stage": {
+      "x": -64,
+      "y": 0,
+      "width": 128,
+      "height": 128
+    }
+  },
+  "plates": [
+    {
+      "role": "background",
+      "path": "inputs/background.png",
+      "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
+      "width": 128,
+      "height": 128,
+      "rect": {
+        "x": -64,
+        "y": 0,
+        "width": 128,
+        "height": 128
+      },
+      "registered": {
+        "kind": "input",
+        "ref": "inputs[1]"
+      },
+      "citation": {
+        "guide": "post_composition",
+        "asks": [
+          "post_composition"
+        ],
+        "quote": "Use the synthetic post_composition\nKeep the declared geometric example."
+      }
+    }
+  ],
+  "layers": [
+    "background",
+    "rig"
+  ]
+}

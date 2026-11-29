@@ -12,7 +12,7 @@ import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { agentCall, pendingJobActs, pendingJobAsksForTarget, jobActsText, shellWord, type PendingJobAct } from '../src/job-acts.ts';
 import { amendCommand } from './clock.ts';
-import type { PendingAskV3 } from '@rig-c/review/job-host';
+import type { JobEventV3, PendingAskV3 } from '@rig-c/review/job-host';
 import { acknowledgePublication, enqueuePublication, JOB_BINDING_FILE, writePrivateJson, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
 import { listCreateJobActs, openCreateJob, openDraftPublication, reconcileCreateJob } from '../src/job-host.ts';
@@ -593,10 +593,60 @@ test('routing preserves exact replay identities, retires numbered acts and keeps
     message: expect.stringContaining('has no rig/post writer mapping'),
   }));
   const root = "synthetic project's root";
+  const snapshots = join(import.meta.dir, 'fixtures/historical-review/stills/snapshots');
+  const readEdge = (kind: 'pending' | 'act'): JobEventV3 =>
+    JSON.parse(readFileSync(join(snapshots, `rig-still-added.${kind}.ndjson`), 'utf8')) as JobEventV3;
+  const pending = readEdge('pending');
+  const finalized = readEdge('act');
+  if (pending.type !== 'pending' || finalized.type !== 'act') throw Error('expected published rig verdict edges');
+  const rig = finalized.act;
+  expect(rig).toMatchObject({ jobId: pending.jobId, askId: pending.ask.askId, publicationId: pending.ask.publicationId });
+  expect(finalized.jobId).toBe(pending.jobId);
+  expect(finalized.generation).toBeGreaterThan(pending.generation);
+  expect(rig.source).toEqual(pending.ask.source);
+  expect(pending.ask.subject).toEqual({ kind: 'review-verdict', stage: 'rig-review' });
+  const stored = JSON.parse(readFileSync(join(snapshots, 'rig-still-added.json'), 'utf8')) as {
+    receipts: Array<JsonObject & { bytes: string; sha256: string }>;
+  };
+  const receipt = stored.receipts[0]!;
+  expect(jobHash(receipt.bytes)).toBe(receipt.sha256);
+  const decoded = decodeReviewAct(receipt.bytes);
+  expect(decoded).toEqual(rig as typeof decoded);
+  if (!('still' in decoded) || !decoded.still) throw Error('expected rig verdict still');
+  expect(jobHash(readFileSync(join(snapshots, 'rig-still-capture.png')))).toBe(decoded.still.sha256);
+  const next = { kind: 'draft', id: 'next' } as const;
+  expect(pendingJobAsksForTarget({}, [pending.ask], [], root, next)).toEqual([]);
+  expect(pendingJobAsksForTarget({}, [pending.ask], [rig], root, next).map(row => row.label))
+    .toEqual(['review-verdict rig-review on rig v1']);
+  expect(pendingJobAsksForTarget({ review_acts: [receipt] }, [pending.ask], [rig], root, next)).toEqual([]);
+
+  const packages = join(import.meta.dir, 'fixtures/historical-review/package-events/snapshots');
+  const packageVerdict = (name: 'direction-approved' | 'parts-approved', label: string) => {
+    const read = (suffix: string) => readFileSync(join(packages, `${name}.${suffix}`), 'utf8');
+    const pending = JSON.parse(read('pending.ndjson')) as JobEventV3;
+    const finalized = JSON.parse(read('act.ndjson')) as JobEventV3;
+    if (pending.type !== 'pending' || finalized.type !== 'act') throw Error('expected package verdict edges');
+    const accepted = finalized.act;
+    const raw = read('export.json');
+    expect(JSON.parse(raw)).toEqual(accepted);
+    expect(accepted).toMatchObject({ jobId: pending.jobId, askId: pending.ask.askId, publicationId: pending.ask.publicationId });
+    expect(finalized.jobId).toBe(pending.jobId);
+    expect(finalized.generation).toBeGreaterThan(pending.generation);
+    expect(accepted.source).toEqual(pending.ask.source);
+    expect(accepted.kind).toBe(pending.ask.subject.kind);
+    const parsed = name === 'direction-approved' ? decodeReviewAct(raw) : decodeReviewAct(raw, 'parts-verdict');
+    expect(parsed.schema).toBe(JOB_COMMENTS_ACT_SCHEMA);
+    expect(parsed).not.toHaveProperty('still');
+    expect(pendingJobAsksForTarget({}, [pending.ask], [], root, next)).toEqual([]);
+    expect(pendingJobAsksForTarget({}, [pending.ask], [accepted], root, next).map(row => row.label)).toEqual([label]);
+    return accepted;
+  };
+  const post = packageVerdict('direction-approved', 'review-verdict direction-review on post v2');
+  const parts = packageVerdict('parts-approved', 'parts-verdict chain on draft chain');
   const actors = [
-    act('rig', 'review-verdict', { selector: { kind: 'rig', version: 15 } }, { stage: 'rig-review' }),
-    act('post', 'review-verdict', { selector: { kind: 'post', version: 19 } }, { stage: 'direction-review' }),
-    act('parts', 'parts-verdict', { selector: { kind: 'draft', id: 'draft' } }, {}),
+    rig,
+    post,
+    parts,
     act('pick', 'interview-picks', {}, { questionId: 'motion' }),
     act('checkpoint', 'checkpoint', {}, { planStepId: 'assemble' }),
     act('sign', 'signoff', {}, { stage: 'rig-review' }),
@@ -607,9 +657,9 @@ test('routing preserves exact replay identities, retires numbered acts and keeps
     act('current-sign', 'signoff', { selector: { kind: 'current', output: 'rig' } }, { stage: 'rig-review' }),
     act('removed', 'checkpoint', {}, { planStepId: 'gone' }),
   ];
-  const rows = pendingJobActs({ plan: { steps: [{ id: 'assemble', phase: 'rig' }] }, review_acts: [{ jobId: 'another-job', actId: 'rig' }] }, [...actors, actors[0]!], root);
+  const rows = pendingJobActs({ plan: { steps: [{ id: 'assemble', phase: 'rig' }] }, review_acts: [{ jobId: 'another-job', actId: rig.actId }] }, [...actors, actors[0]!], root);
   expect(rows).toHaveLength(12);
-  for (const id of ['rig', 'post', 'parts', 'image', 'draft-rig', 'draft-sign']) {
+  for (const id of [rig.actId, post.actId, parts.actId, 'image', 'draft-rig', 'draft-sign']) {
     expect(rows.find(row => row.actId === id)).toMatchObject({
       args: null, command: null, unavailable: { code: 'NUMBERED_ACT_RETIRED' },
     });
@@ -619,6 +669,8 @@ test('routing preserves exact replay identities, retires numbered acts and keeps
       args: null, command: null, unavailable: { code: 'SIGNOFF_FROM_REVIEW_REMOVED' },
     });
   }
+  expect(rows.find(row => row.actId === post.actId)?.subject).toBe('post v2 / direction-review');
+  expect(rows.find(row => row.actId === parts.actId)?.subject).toBe('draft chain');
   expect(rows.filter(row => row.args !== null)).toEqual([]);
   for (const id of ['unbound-parts-sign', 'removed']) {
     expect(rows.find(row => row.actId === id)).toMatchObject({
@@ -627,8 +679,8 @@ test('routing preserves exact replay identities, retires numbered acts and keeps
   }
   expect(rows.find(row => row.actId === 'sign')?.unavailable?.message)
     .toContain(String.raw`signoff rig-review 'synthetic project'\''s root'`);
-  const remaining = pendingJobActs({ review_acts: [{ jobId: 'job', actId: 'rig' }], signoffs: [{ source: 'review act job/sign' }] }, actors, root);
-  expect(remaining.map(row => row.actId)).not.toContain('rig'); expect(remaining.map(row => row.actId)).not.toContain('sign');
+  const remaining = pendingJobActs({ review_acts: [receipt], signoffs: [{ source: 'review act job/sign' }] }, actors, root);
+  expect(remaining.map(row => row.actId)).not.toContain(rig.actId); expect(remaining.map(row => row.actId)).not.toContain('sign');
 });
 
 
@@ -1191,6 +1243,7 @@ test('#846 the ledger refuses tampered routes and warns for missing routes at an
   expect(readFileSync(file)).toEqual(beforeRefusal);
 
   const unrouted = structuredClone(project);
+  // Reader control: Create 1.0.0–1.27.0 pins never persist commented record picks without a route (REVIEW_ANSWER_COMMENTS_UNROUTED; Review 4.24.0 refuses picks with JOB_ACT_KIND_DISABLED).
   delete entryAt(unrouted).feedback_route;
   const check = checkProject(root, unrouted, { now: testClock.now(), readOnly: true });
   expect(check.warnings.map(finding => finding.code)).toContain('REVIEW_ANSWER_COMMENTS_UNROUTED');

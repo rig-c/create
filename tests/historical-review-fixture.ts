@@ -20,7 +20,7 @@ import {
   agentUnderOwner, assertActSubjectDeclared, assertReviewActSource, decodeReviewAct, fetchBustPublicationSeeds,
   interviewFeedbackRoute, isRecordDirectionSignoff, matchesActProjectSource, meshReviewVerdict, recordSignoffActVersion,
   reviewActBy, reviewActFindings, reviewActPublicationWarning, reviewActSignoff, reviewActVerdict, reviewActVerbatim,
-  reviewActVersionHash, rigVerdictSignoff, SIGNOFF_TARGET_KINDS, signoffActIdentity, signoffActVersion, type ReviewVerdictAct,
+  reviewActVersionHash, rigVerdictSignoff, SIGNOFF_TARGET_KINDS, signoffActIdentity, signoffActVersion,
 } from '../src/review-act.ts';
 import { bustLandmarkCommands, prepareBustConfig, retainedRigActPath } from '../src/review-bust.ts';
 import { assertCorrectionApproval, stageReviewMeshDeltaCorrections } from '../src/correction-writers.ts';
@@ -68,38 +68,6 @@ export function selectHistoricalSignoffTarget(
     if (stage === 'rig-review') assertHistoricalRigReviewSignable(project, `signoffs[${asArray(project.signoffs).length}]`);
   }
   return selectSignoffTarget(dir, project, stage, requested);
-}
-
-export function foldHistoricalRigSignoff(
-  root: string,
-  candidate: JsonObject,
-  act: ReviewVerdictAct,
-  original: Buffer,
-  asRead: ReturnType<typeof checkProject>,
-  now: number,
-): JsonObject {
-  if (!matchesActProjectSource(act, original)) {
-    refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: rig approval predates the current record');
-  }
-  if (!Array.isArray(candidate.signoffs)) refuse('SIGNOFF_MALFORMED', 'project.json.signoffs: expected a list');
-  const selector = act.source.selector;
-  if (selector?.kind !== 'rig') refuse('REVIEW_ACT_TARGET_MISMATCH', 'project.json.signoffs.target: rig approval must display a rig version');
-  const signoff: JsonObject = rigVerdictSignoff(act);
-  assertDirectionApproval(root, candidate, 'rig-review', now);
-  assertCorrectionApproval(root, candidate, 'rig-review', now, signoff);
-  assertHistoricalRigReviewSignable(candidate, `signoffs[${candidate.signoffs.length}]`);
-  signoff.target = selectSignoffTarget(root, candidate, 'rig-review', String(selector.version))!;
-  const answerHashes = selectAnswerHashes(root, candidate, signoff);
-  if (answerHashes !== undefined) signoff.answer_hashes = answerHashes;
-  const receipt = asArray(candidate.review_acts).filter(isObject).find(entry => entry.jobId === act.jobId && entry.actId === act.actId);
-  if (receipt) receipt.signoff = candidate.signoffs.length;
-  candidate.signoffs.push(signoff);
-  const pair = signoffPairFinding(candidate, signoff, `signoffs[${candidate.signoffs.length - 1}]`, true);
-  if (pair) refuse(pair.code, pair.message);
-  const afterReport = checkProject(root, candidate, { now });
-  const added = newFindings(baselineOf(asRead), afterReport.refusals);
-  if (added[0]) refuse(added[0].code, added[0].message);
-  return signoff;
 }
 
 type HistoricalPendingAsk = {

@@ -780,6 +780,7 @@ test('act@5 issue-list parts verdict decodes, enforces verdict/issues invariant 
     ...overrides,
   });
 
+  // Reader control: all 27 Review pins for Create 1.0.0–1.27.0 finalize package parts verdicts as act@6. This act@5 issues envelope is synthetic.
   const makeActV5 = (value: Record<string, unknown>, sourceOverrides: Partial<typeof baseSource> = {}): Record<string, unknown> => ({
     schema: 'rig-review/act@5',
     actId: 'act-v5-1',

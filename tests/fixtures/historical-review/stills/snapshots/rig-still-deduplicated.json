@@ -1,0 +1,73 @@
+{
+  "checkpoint_sha256": "327efa3dbb0f2997e37164b7d534002597efeddd1f43595d4e1ff3a77bcad2e3",
+  "evidence": [
+    {
+      "kind": "still",
+      "path": "evidence/v1/02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png",
+      "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+      "camera": "fixed",
+      "frame": "setup",
+      "what": "Review displayed setup pose"
+    },
+    {
+      "kind": "still",
+      "path": "evidence/setup.png",
+      "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+      "camera": "fixed",
+      "frame": "setup"
+    }
+  ],
+  "verdicts": [
+    {
+      "by": "user",
+      "at": "2026-11-29T12:00:00.000Z",
+      "review": "rig-review",
+      "verdict": "provisional",
+      "verbatim": "[general]\n  Synthetic approval.\r\n",
+      "source": "review act acc3575b-2a5d-46d3-845b-168c5663ac83/a2b46a25-56dc-42ad-8326-d9b3e2d63e47",
+      "on_items": []
+    },
+    {
+      "by": "user",
+      "at": "2026-11-29T12:00:00.000Z",
+      "review": "rig-review",
+      "verdict": "accepted",
+      "verbatim": "[general]\n  Synthetic approval.\r\n",
+      "source": "review act acc3575b-2a5d-46d3-845b-168c5663ac83/8289ccfd-df95-43cd-89ad-c8a43d5624a6",
+      "on_items": []
+    }
+  ],
+  "receipts": [
+    {
+      "schema": "rig-create/review-act@1",
+      "jobId": "acc3575b-2a5d-46d3-845b-168c5663ac83",
+      "actId": "a2b46a25-56dc-42ad-8326-d9b3e2d63e47",
+      "bytes": "{\"schema\":\"rig-review/act@6\",\"actId\":\"a2b46a25-56dc-42ad-8326-d9b3e2d63e47\",\"jobId\":\"acc3575b-2a5d-46d3-845b-168c5663ac83\",\"askId\":\"de4de8d7-dee6-4613-81ad-0b271794b81e\",\"publicationId\":\"b1f6556b-5108-4a9f-8b0a-dd060c585c35\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"at\":\"2026-11-29T12:00:00.000Z\",\"kind\":\"review-verdict\",\"source\":{\"sourceHash\":\"28d724fa98c125cad85230e3525d08ad5efb02901f86379e1a5de5c6e5589b48\",\"projectHash\":\"fe1f2bd2aec14d4c71c51aeeebd70223facaaeea37a3b05f433a4516021aab2b\",\"package\":{\"id\":\"create-v1\",\"revision\":\"v1\"},\"selector\":{\"kind\":\"rig\",\"version\":1},\"model\":{\"path\":\"derived/review/v1/out/check/build/skeleton.model.json\",\"sha256\":\"3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46\"},\"direction\":null,\"optionSet\":null,\"appliedResult\":null,\"plan\":{\"steps\":[{\"id\":\"seethrough\",\"hash\":\"6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278\"},{\"id\":\"assemble\",\"hash\":\"7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752\"},{\"id\":\"bones\",\"hash\":\"01538a971af3e2660d16e09dd134ead4315d96f95f1881fbb5390c60f190b277\"},{\"id\":\"meshes\",\"hash\":\"b295b8235a32067981729ccd6964f640ebecbf26c4be3cffbdafbdf0e94255ac\"},{\"id\":\"constraints\",\"hash\":\"02981c08d2222596034d35266369323a42043e97e2528d2a193888510406084a\"},{\"id\":\"motion\",\"hash\":\"b64611dc943b8a8b98a10a33eb47eded09f8386ae4390c2ee971f2907c26447e\"}]},\"parts\":{\"enumeratorVersion\":\"2.37.0\",\"manifest\":{\"path\":\"outputs/v1/out/parts.json\",\"sha256\":\"fb0b74d03b7e71d1c2bb2a6fe0ca1ef7415239863ea8eb95fc271b6eee38a0b7\"},\"images\":[{\"path\":\"painting_in_rig.png\",\"role\":\"painting\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"parts/background.png\",\"role\":\"part\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"path\":\"parts/eye_l.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/eye_r.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/face.png\",\"role\":\"part\",\"sha256\":\"9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7\"},{\"path\":\"parts/lantern.png\",\"role\":\"part\",\"sha256\":\"79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a\"},{\"path\":\"parts/torso.png\",\"role\":\"part\",\"sha256\":\"adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912\"}]}},\"value\":{\"stage\":\"rig-review\",\"verdict\":\"pending\",\"comments\":[{\"text\":\"  Synthetic approval.\\r\\n\"}]},\"still\":{\"path\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\",\"camera\":\"fixed\",\"frame\":\"setup\"}}",
+      "sha256": "c4305c5cfb054ed8978d233f2e97181a08a984ae3b190979826d235bd2207524",
+      "version": 1,
+      "verdict": 0,
+      "version_hash": "b9dd2ea7df3a2221942c86945ab576fc493c3790d83a0c51dbedc65c5ccd3844",
+      "added_evidence": [
+        {
+          "kind": "still",
+          "path": "evidence/v1/02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+          "camera": "fixed",
+          "frame": "setup",
+          "what": "Review displayed setup pose"
+        }
+      ]
+    },
+    {
+      "schema": "rig-create/review-act@1",
+      "jobId": "acc3575b-2a5d-46d3-845b-168c5663ac83",
+      "actId": "8289ccfd-df95-43cd-89ad-c8a43d5624a6",
+      "bytes": "{\"schema\":\"rig-review/act@6\",\"actId\":\"8289ccfd-df95-43cd-89ad-c8a43d5624a6\",\"jobId\":\"acc3575b-2a5d-46d3-845b-168c5663ac83\",\"askId\":\"89c03606-5094-4606-8b68-dfc0c28453e7\",\"publicationId\":\"32786318-955e-4a33-8b4d-6c181974bdc9\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"at\":\"2026-11-29T12:00:00.000Z\",\"kind\":\"review-verdict\",\"source\":{\"sourceHash\":\"5f4c2b2349704f185a1efa5e4b329c5ae9877c4774b35e01179d1da3b41bdd7f\",\"projectHash\":\"0bba47b68d11f2370b07ad9cb6d0d97d692726ae8e0f8c9cd7707027cec15ad6\",\"package\":{\"id\":\"create-v1\",\"revision\":\"v1\"},\"selector\":{\"kind\":\"rig\",\"version\":1},\"model\":{\"path\":\"derived/review/v1/out/check/build/skeleton.model.json\",\"sha256\":\"3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46\"},\"direction\":null,\"optionSet\":null,\"appliedResult\":null,\"plan\":{\"steps\":[{\"id\":\"seethrough\",\"hash\":\"6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278\"},{\"id\":\"assemble\",\"hash\":\"7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752\"},{\"id\":\"bones\",\"hash\":\"01538a971af3e2660d16e09dd134ead4315d96f95f1881fbb5390c60f190b277\"},{\"id\":\"meshes\",\"hash\":\"b295b8235a32067981729ccd6964f640ebecbf26c4be3cffbdafbdf0e94255ac\"},{\"id\":\"constraints\",\"hash\":\"02981c08d2222596034d35266369323a42043e97e2528d2a193888510406084a\"},{\"id\":\"motion\",\"hash\":\"b64611dc943b8a8b98a10a33eb47eded09f8386ae4390c2ee971f2907c26447e\"}]},\"parts\":{\"enumeratorVersion\":\"2.37.0\",\"manifest\":{\"path\":\"outputs/v1/out/parts.json\",\"sha256\":\"fb0b74d03b7e71d1c2bb2a6fe0ca1ef7415239863ea8eb95fc271b6eee38a0b7\"},\"images\":[{\"path\":\"painting_in_rig.png\",\"role\":\"painting\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"parts/background.png\",\"role\":\"part\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"path\":\"parts/eye_l.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/eye_r.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/face.png\",\"role\":\"part\",\"sha256\":\"9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7\"},{\"path\":\"parts/lantern.png\",\"role\":\"part\",\"sha256\":\"79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a\"},{\"path\":\"parts/torso.png\",\"role\":\"part\",\"sha256\":\"adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912\"}]}},\"value\":{\"stage\":\"rig-review\",\"verdict\":\"approved\",\"comments\":[{\"text\":\"  Synthetic approval.\\r\\n\"}]},\"still\":{\"path\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\",\"camera\":\"fixed\",\"frame\":\"setup\"}}",
+      "sha256": "2c02194547d2aff48063f49b693de3eb82694bd597c1103218a46e98a53f047c",
+      "version": 1,
+      "verdict": 1,
+      "version_hash": "20b8694cc0b9741d80538a4dbe9adbba43ad844132ca634d78288da90fb0f2ec",
+      "added_evidence": []
+    }
+  ]
+}

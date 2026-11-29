@@ -1,0 +1,57 @@
+{
+  "spec": "rigc-frames/1",
+  "pinned": {
+    "by": "--viewport",
+    "outside": [
+      {
+        "set": "idle",
+        "slot": "background",
+        "frames": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16
+        ]
+      }
+    ]
+  },
+  "background": [
+    232,
+    232,
+    232,
+    255
+  ],
+  "viewport": {
+    "x": -64,
+    "y": 0,
+    "width": 128,
+    "height": 128,
+    "scale": 1,
+    "pixelWidth": 128,
+    "pixelHeight": 128
+  },
+  "sets": [
+    {
+      "dir": "idle@4fps",
+      "animation": "idle",
+      "fps": 4,
+      "sampled": 17,
+      "written": 17,
+      "stride": 1,
+      "duration": 4
+    }
+  ]
+}

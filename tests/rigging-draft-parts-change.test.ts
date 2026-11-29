@@ -179,6 +179,7 @@ test('a historical acknowledgment on changed parts still ingests as mesh feedbac
     id: 'synthetic-pending', identity: binding.identity, recordHash: projectHash, versionHash: revision, result, failure: null },
   publicationId, 1, 'synthetic-publish-request', [{ kind: 'parts-verdict', draftId: id }], { projectHash, sourceHash });
 
+  // Reader control: all 27 Review pins for Create 1.0.0–1.27.0 finalize package parts verdicts as act@6. This act@5 issues envelope is synthetic.
   const act = { schema: 'rig-review/act@5', kind: 'parts-verdict', actId, publicationId, jobId: binding.jobId, askId: 'synthetic-ask',
     at: new Date(EXAMPLE_NOW).toISOString(),
     authority: { actor: 'human', channel: 'review-ui', reviewer: binding.identity.reviewer },

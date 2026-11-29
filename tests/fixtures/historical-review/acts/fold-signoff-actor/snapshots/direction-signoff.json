@@ -1,0 +1,480 @@
+{
+  "before_sha256": "dded6a05f926e6a67364a9837582ab40a4225215d72c28a264beff3ead664765",
+  "after_sha256": "ef492b86135e56708325e4ca9156b93f024d514020162a1106d5586072ffdcd5",
+  "versions": [
+    {
+      "n": 1,
+      "kind": "rig",
+      "rig_version": null,
+      "at": "2026-11-06T01:00:53.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.37.0",
+        "@rig-c/core": "3.7.0"
+      },
+      "changed": "Build the synthetic approved parts.",
+      "outputs": [
+        {
+          "path": "outputs/v1/out/check/build/skeleton.model.json",
+          "sha256": "3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46",
+          "bytes": 22757
+        }
+      ],
+      "evidence": [
+        {
+          "kind": "still",
+          "path": "evidence/setup.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+          "camera": "fixed",
+          "frame": "setup"
+        }
+      ],
+      "verdicts": [
+        {
+          "by": "user",
+          "at": "2026-11-06T01:00:56.000Z",
+          "review": "rig-review",
+          "verdict": "accepted",
+          "verbatim": "Approve this synthetic geometric example.\n",
+          "source": "synthetic example",
+          "on_items": []
+        }
+      ],
+      "answers_feedback": [],
+      "review_origin": null,
+      "provenance": {
+        "config": {
+          "path": "evidence/v1/config.json",
+          "sha256": "740f7d38e7f4242cea692602f501a69fec4ed8c11adb048607054d795c12c4e3"
+        },
+        "sections": {
+          "assemble": [
+            {
+              "entry": "assemble",
+              "guide": "assemble",
+              "quote": "Use the synthetic projection\nKeep the declared geometric example.\n\nUse the synthetic cut\nKeep the declared geometric example.\n\nUse the synthetic emphasis\nKeep the declared geometric example.\n\nUse the synthetic draw_order\nKeep the declared geometric example.\n\nUse the synthetic authored\nKeep the declared geometric example.\n\nUse the synthetic occluders\nKeep the declared geometric example.\n\nUse the synthetic outfits\nKeep the declared geometric example.",
+              "asks": [
+                "projection",
+                "cut",
+                "emphasis",
+                "draw_order",
+                "authored",
+                "occluders",
+                "outfits"
+              ]
+            }
+          ],
+          "bones": [
+            {
+              "entry": "bones",
+              "guide": "bones",
+              "quote": "Use the synthetic chains\nKeep the declared geometric example.\n\nUse the synthetic placement\nKeep the declared geometric example.\n\nUse the synthetic length\nKeep the declared geometric example.",
+              "asks": [
+                "chains",
+                "placement",
+                "length"
+              ]
+            }
+          ],
+          "meshes": [
+            {
+              "entry": "meshes",
+              "guide": "meshes",
+              "quote": "Use the synthetic bend\nKeep the declared geometric example.\n\nUse the synthetic rigid\nKeep the declared geometric example.\n\nUse the synthetic density\nKeep the declared geometric example.",
+              "asks": [
+                "bend",
+                "rigid",
+                "density"
+              ]
+            }
+          ],
+          "regions": [
+            {
+              "entry": "regions",
+              "guide": "meshes",
+              "quote": "Use the synthetic bend\nKeep the declared geometric example.\n\nUse the synthetic rigid\nKeep the declared geometric example.\n\nUse the synthetic density\nKeep the declared geometric example.",
+              "asks": [
+                "bend",
+                "rigid",
+                "density"
+              ]
+            }
+          ],
+          "motion": [
+            {
+              "entry": "motion",
+              "guide": "motion",
+              "quote": "Use the synthetic tracks\nKeep the declared geometric example.\n\nUse the synthetic extent\nKeep the declared geometric example.\n\nUse the synthetic speed\nKeep the declared geometric example.\n\nUse the synthetic loop\nKeep the declared geometric example.\n\nUse the synthetic blink\nKeep the declared geometric example.",
+              "asks": [
+                "tracks",
+                "extent",
+                "speed",
+                "loop",
+                "blink"
+              ]
+            }
+          ]
+        }
+      },
+      "review_package": {
+        "config": {
+          "path": "evidence/v1/config.json",
+          "sha256": "740f7d38e7f4242cea692602f501a69fec4ed8c11adb048607054d795c12c4e3"
+        },
+        "from": "outputs/v1/out",
+        "files": [
+          {
+            "path": "config.json",
+            "sha256": "740f7d38e7f4242cea692602f501a69fec4ed8c11adb048607054d795c12c4e3"
+          },
+          {
+            "path": "interview-requirements.json",
+            "sha256": "214ddb880e94a575cd4afb35f99ddfa3d90198b88095550f20e0b980d2fd0cff"
+          },
+          {
+            "path": "out/check/build/run.json",
+            "sha256": "9ff4b765bc7f84587c8f0d1c7dbdde2f5c4ba36cc1924948e5ef6b28f439b796"
+          },
+          {
+            "path": "out/check/build/skeleton.atlas",
+            "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+          },
+          {
+            "path": "out/check/build/skeleton.json",
+            "sha256": "8e2b5edae8cce48ca98587ddb458f38406d28ba7fb7ade02dbd2a0bc8f28e03d"
+          },
+          {
+            "path": "out/check/build/skeleton.model.json",
+            "sha256": "3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46"
+          },
+          {
+            "path": "out/check/build/skeleton.png",
+            "sha256": "1b1836dc1a2700302723ebfebc8fd2be918ba69dff41029788a90595c426c6b2"
+          },
+          {
+            "path": "out/parts.json",
+            "sha256": "fb0b74d03b7e71d1c2bb2a6fe0ca1ef7415239863ea8eb95fc271b6eee38a0b7"
+          },
+          {
+            "path": "out/parts/background.png",
+            "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+          },
+          {
+            "path": "out/parts/eye_l.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "out/parts/eye_r.png",
+            "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+          },
+          {
+            "path": "out/parts/face.png",
+            "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+          },
+          {
+            "path": "out/parts/lantern.png",
+            "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a"
+          },
+          {
+            "path": "out/parts/torso.png",
+            "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+          },
+          {
+            "path": "out/rig/images/background.png",
+            "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8"
+          },
+          {
+            "path": "out/rig/images/eye_l.png",
+            "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+          },
+          {
+            "path": "out/rig/images/eye_r.png",
+            "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733"
+          },
+          {
+            "path": "out/rig/images/face.png",
+            "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c"
+          },
+          {
+            "path": "out/rig/images/lantern.png",
+            "sha256": "733d1cc36c0d1a01f1d330085316f8bcccb8d4331e2f20b9a3dfe2a3407a7041"
+          },
+          {
+            "path": "out/rig/images/torso.png",
+            "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5"
+          },
+          {
+            "path": "out/rig/mesh_report.json",
+            "sha256": "06a55efc24facba602ba370a225f5835ce6a95e210a3760707977d2f1a8e36db"
+          },
+          {
+            "path": "out/rig/motion.json",
+            "sha256": "727746f1a894513ea33c26b984ceb637f7eef06e935cb174ad99ad65826ec5c9"
+          },
+          {
+            "path": "out/rig/rig.json",
+            "sha256": "d266d58324d252e7c932ad41f856284a277e3c84204f7a081de7a5e1d3935de3"
+          },
+          {
+            "path": "out/rig/run.json",
+            "sha256": "15cb992b723fc182c0e8d82d840cb85faaac32d4498b850a20f68fe0a263c1b9"
+          }
+        ],
+        "open": "rig-review open 'derived/review/v1/out'"
+      }
+    },
+    {
+      "n": 2,
+      "kind": "post",
+      "rig_version": 1,
+      "at": "2026-11-28T11:59:57.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "create": "direction@2"
+      },
+      "changed": "Authored camera and timing direction",
+      "outputs": [
+        {
+          "path": "evidence/direction/v2.json",
+          "sha256": "2ad4b87fa0d883f876b7d5bd978b8ac9eecf801cd95409b099c546b76f1f42db"
+        }
+      ],
+      "evidence": [],
+      "verdicts": [
+        {
+          "by": "user",
+          "at": "2026-11-28T11:59:59.000Z",
+          "review": "direction-review",
+          "verdict": "accepted",
+          "verbatim": "Synthetic owner accepts the direction.",
+          "source": "chat",
+          "on_items": []
+        }
+      ],
+      "answers_feedback": [],
+      "review_origin": null,
+      "provenance": {
+        "config": {
+          "path": "evidence/direction/v2.json",
+          "sha256": "2ad4b87fa0d883f876b7d5bd978b8ac9eecf801cd95409b099c546b76f1f42db"
+        },
+        "direction": {
+          "path": "evidence/direction/v2.json",
+          "sha256": "2ad4b87fa0d883f876b7d5bd978b8ac9eecf801cd95409b099c546b76f1f42db"
+        },
+        "sections": {
+          "camera": [
+            {
+              "entry": "camera",
+              "guide": "camera_depth",
+              "asks": [
+                "camera_depth"
+              ],
+              "quote": "Use the synthetic camera_depth\nKeep the declared geometric example."
+            }
+          ],
+          "timing": [
+            {
+              "entry": "timing",
+              "guide": "post_timing",
+              "asks": [
+                "post_timing"
+              ],
+              "quote": "Use the synthetic post_timing\nKeep the declared geometric example."
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "signoffs": [
+    {
+      "stage": "interview",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:21.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "answer_hashes": {
+        "rig_type": "5f741d7c36a11897a1f1e8f108ec1a089258a6390f837915fad94301d87fe3f3",
+        "reference": "08d709d680d4f1e8a178f14fbc80330f11fe6ced49c7a7a0b087eed37b47feba",
+        "seethrough": "8da1be870160a01fd156628fcc5ce0ee6f0ad56b7ff90886fd2303133a2a3fe7",
+        "assemble": "a022d00700a4437c3f976225d12aefff2f47bf31c46bde1853b2336832ffa91b"
+      }
+    },
+    {
+      "stage": "plan-approved",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:23.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "steps": [
+        "seethrough",
+        "assemble"
+      ],
+      "step_hashes": {
+        "seethrough": "6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278",
+        "assemble": "7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752"
+      },
+      "answer_hashes": {
+        "seethrough": "8da1be870160a01fd156628fcc5ce0ee6f0ad56b7ff90886fd2303133a2a3fe7",
+        "assemble": "a022d00700a4437c3f976225d12aefff2f47bf31c46bde1853b2336832ffa91b"
+      }
+    },
+    {
+      "stage": "parts",
+      "checkpoint": "assemble",
+      "by": "user",
+      "at": "2026-11-06T01:00:30.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n"
+    },
+    {
+      "stage": "parts-review",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:37.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "evidence": {
+        "kind": "parts-verdict",
+        "path": "evidence/review-reads/a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f.json",
+        "sha256": "a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f",
+        "spec": "rig-create/parts-verdict-cli@1"
+      },
+      "draft_id": "chain",
+      "structure": {
+        "path": "evidence/structure.json",
+        "sha256": "41b532a263a8f40997a9c5d3c155e2fa943b26c2b3e61ed03ddcf29ee0d8011d"
+      }
+    },
+    {
+      "stage": "rigging-interview",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:51.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "steps": [
+        "bones",
+        "meshes",
+        "constraints",
+        "motion"
+      ],
+      "step_hashes": {
+        "bones": "01538a971af3e2660d16e09dd134ead4315d96f95f1881fbb5390c60f190b277",
+        "meshes": "b295b8235a32067981729ccd6964f640ebecbf26c4be3cffbdafbdf0e94255ac",
+        "constraints": "02981c08d2222596034d35266369323a42043e97e2528d2a193888510406084a",
+        "motion": "b64611dc943b8a8b98a10a33eb47eded09f8386ae4390c2ee971f2907c26447e"
+      },
+      "answer_hashes": {
+        "bones": "a5b71f01dfef5f46671e2c9a1c6516771ef41aa5eaf561bd0fc530b98348248f",
+        "meshes": "de83fc1e842143cdfd6b17555320df765dbaa3629d5e0e996255a596bff2831f",
+        "constraints": "42d3713ca972e1e06f87595aff5df9b581b273582a06ea9415b0ffc18688494b",
+        "motion": "d4e6254c466379b13f88f75c3cd53baf6326b2095ecf39aba8fcf8cddb543fee"
+      },
+      "accepted_parts": {
+        "signoff_at": "2026-11-06T01:00:37.000Z",
+        "evidence": {
+          "kind": "parts-verdict",
+          "path": "evidence/review-reads/a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f.json",
+          "sha256": "a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f",
+          "spec": "rig-create/parts-verdict-cli@1"
+        }
+      },
+      "structure": {
+        "path": "evidence/structure.json",
+        "sha256": "41b532a263a8f40997a9c5d3c155e2fa943b26c2b3e61ed03ddcf29ee0d8011d"
+      }
+    },
+    {
+      "stage": "rig-review",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:00:57.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "target": {
+        "version": 1,
+        "verdict": "versions[0].verdicts[0]",
+        "review_package": {
+          "path": "versions[0].review_package",
+          "sha256": "4771fc76f90a90496176e33ae0d9a3523e6eecce35a61b40ec951565ae613e06"
+        }
+      }
+    },
+    {
+      "stage": "post-interview",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-06T01:01:08.000Z",
+      "verbatim": "Approve this synthetic geometric example.\n",
+      "steps": [
+        "camera",
+        "timing",
+        "composition"
+      ],
+      "step_hashes": {
+        "camera": "d564dd37e787c46fd243425611f3cedda7b3b3e85709d67796906cbdd5b5e7ab",
+        "timing": "835e72eae8cff57526f8d12a909007449109a80da79f1a685ba55250f0a6ad47",
+        "composition": "994a3d5eb7d91a8ec345428c962589375b0694fe10127f09ea68b8d8b2855b8e"
+      },
+      "answer_hashes": {
+        "camera_depth": "9eb0bd4081692d0b5a9319914100d06197d002dbf5bc9d2f14e8b48a5ea20e7a",
+        "post_timing": "c2b7c336d932093f1ec1e528ac77cbe486aa8f4d1c125705c10479808153adf4",
+        "post_composition": "243fdaae80f934fbaf07682a76ca5e957b148c6feaf94a81507ee774bdc71229"
+      }
+    },
+    {
+      "stage": "direction-review",
+      "checkpoint": null,
+      "by": "user",
+      "at": "2026-11-28T12:00:00.000Z",
+      "verbatim": "  Approve synthetic direction.\r\n",
+      "source": "review act a9654707-0000-4000-8000-000000000002/a9654707-0000-4000-8000-000000000020",
+      "target": {
+        "version": 2,
+        "verdict": "versions[1].verdicts[0]",
+        "direction": {
+          "path": "evidence/direction/v2.json",
+          "sha256": "2ad4b87fa0d883f876b7d5bd978b8ac9eecf801cd95409b099c546b76f1f42db"
+        }
+      }
+    }
+  ],
+  "review_acts": [
+    {
+      "schema": "rig-create/parts-verdict-cli@1",
+      "kind": "parts-verdict",
+      "draft_id": "chain",
+      "evidence": {
+        "kind": "parts-verdict",
+        "path": "evidence/review-reads/a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f.json",
+        "sha256": "a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f"
+      },
+      "route": "cli",
+      "argv": [
+        "derived/drafts/chain/input",
+        "--verdict",
+        "evidence/parts-review.json"
+      ],
+      "tool": {
+        "name": "@rig-c/review",
+        "version": "0.0.0-synthetic"
+      },
+      "status": "approved",
+      "flagged": [],
+      "noted": [],
+      "by": "user",
+      "at": "2026-11-06T01:00:33.000Z"
+    },
+    {
+      "schema": "rig-create/review-act@1",
+      "kind": "signoff",
+      "jobId": "a9654707-0000-4000-8000-000000000002",
+      "actId": "a9654707-0000-4000-8000-000000000020",
+      "stage": "direction-review",
+      "bytes": "{\"schema\":\"rig-review/act@4\",\"actId\":\"a9654707-0000-4000-8000-000000000020\",\"jobId\":\"a9654707-0000-4000-8000-000000000002\",\"askId\":\"a9654707-0000-4000-8000-000000000017\",\"publicationId\":\"a9654707-0000-4000-8000-000000000011\",\"kind\":\"signoff\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"at\":\"2026-11-28T12:00:00.000Z\",\"source\":{\"sourceHash\":\"a329e742caefc6c060aa68afa16ba4af590991cad66d34623ee12c826ee8cf08\",\"projectHash\":\"dded6a05f926e6a67364a9837582ab40a4225215d72c28a264beff3ead664765\",\"record\":{\"path\":\"project.json\",\"sha256\":\"dded6a05f926e6a67364a9837582ab40a4225215d72c28a264beff3ead664765\"},\"inputs\":[{\"path\":\"inputs/painting.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"inputs/background.png\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"}],\"files\":[{\"path\":\"derived/drafts/chain/config.json\",\"sha256\":\"740f7d38e7f4242cea692602f501a69fec4ed8c11adb048607054d795c12c4e3\"},{\"path\":\"derived/drafts/chain/input/painting_in_rig.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"derived/drafts/chain/input/parts.json\",\"sha256\":\"fb0b74d03b7e71d1c2bb2a6fe0ca1ef7415239863ea8eb95fc271b6eee38a0b7\"},{\"path\":\"derived/drafts/chain/input/parts/background.png\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"path\":\"derived/drafts/chain/input/parts/eye_l.png\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"derived/drafts/chain/input/parts/eye_r.png\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"derived/drafts/chain/input/parts/face.png\",\"sha256\":\"9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7\"},{\"path\":\"derived/drafts/chain/input/parts/lantern.png\",\"sha256\":\"79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a\"},{\"path\":\"derived/drafts/chain/input/parts/torso.png\",\"sha256\":\"adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912\"},{\"path\":\"evidence/interview/assemble.json\",\"sha256\":\"ad043df33c7ca22710d61b7f26676ead657cfbbd76c57d5c56a255340f3ddc38\"},{\"path\":\"evidence/interview/bones.json\",\"sha256\":\"ec52614827d9fe6931e7593595f2c11f58a4861db579d725615be8928e9722df\"},{\"path\":\"evidence/interview/camera_depth.json\",\"sha256\":\"b0466597a8c07ef9dc21ae415b23b68e6c56be125f40e98caf2bcf41ca4c8fcd\"},{\"path\":\"evidence/interview/constraints.json\",\"sha256\":\"f848462e9b4098f67389aab6bc3478d0a990edf793efe4d61a6a60ac0a87ad00\"},{\"path\":\"evidence/interview/meshes.json\",\"sha256\":\"035cd9b43b52bae6e1de98063d7e87d42e198dab3655a61bdf564f88cdc8c3c9\"},{\"path\":\"evidence/interview/motion.json\",\"sha256\":\"82a3831e8f95abee27c19bdcb81cd7448d9d20cb84b43b45fcee121bd77d4373\"},{\"path\":\"evidence/interview/post_composition.json\",\"sha256\":\"8c5164f480aff0aed306a5e5e96d57cf9b16f634e1d79c43489db602ae82c8b5\"},{\"path\":\"evidence/interview/post_timing.json\",\"sha256\":\"6350f87f72e89da36cbdd9690ea967343fc424d5d9e9a4b926d61457f8dad53f\"},{\"path\":\"evidence/interview/reference.json\",\"sha256\":\"00fd672f2125a1879249a57726f7fbc2f0ec9510587b7c6433caae1686ec6b9a\"},{\"path\":\"evidence/interview/rig_type.json\",\"sha256\":\"be6ce065cede003d5df3dc2d1392b403e7bec174a90182afe7280e7b926bc931\"},{\"path\":\"evidence/interview/seethrough.json\",\"sha256\":\"2f66f51b295c2fab3a362ff48df3322c346b9f2f84de23c9b736226c2fb030d0\"},{\"path\":\"evidence/review-reads/a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f.json\",\"sha256\":\"a12dea02d32508acc99386f894af76a14f1c85f45f804db2aa6b4dea5297973f\"},{\"path\":\"evidence/structure.json\",\"sha256\":\"41b532a263a8f40997a9c5d3c155e2fa943b26c2b3e61ed03ddcf29ee0d8011d\"},{\"path\":\"evidence/v1/config.json\",\"sha256\":\"740f7d38e7f4242cea692602f501a69fec4ed8c11adb048607054d795c12c4e3\"},{\"path\":\"inputs/background.png\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"path\":\"inputs/painting.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"project.json\",\"sha256\":\"dded6a05f926e6a67364a9837582ab40a4225215d72c28a264beff3ead664765\"}],\"subject\":\"plan\",\"selection\":{\"kind\":\"plan\"},\"optionSet\":null,\"optionSetFile\":null,\"plan\":{\"steps\":[{\"id\":\"seethrough\",\"hash\":\"6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278\"},{\"id\":\"assemble\",\"hash\":\"7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752\"},{\"id\":\"bones\",\"hash\":\"01538a971af3e2660d16e09dd134ead4315d96f95f1881fbb5390c60f190b277\"},{\"id\":\"meshes\",\"hash\":\"b295b8235a32067981729ccd6964f640ebecbf26c4be3cffbdafbdf0e94255ac\"},{\"id\":\"constraints\",\"hash\":\"02981c08d2222596034d35266369323a42043e97e2528d2a193888510406084a\"},{\"id\":\"motion\",\"hash\":\"b64611dc943b8a8b98a10a33eb47eded09f8386ae4390c2ee971f2907c26447e\"},{\"id\":\"camera\",\"hash\":\"d564dd37e787c46fd243425611f3cedda7b3b3e85709d67796906cbdd5b5e7ab\"},{\"id\":\"timing\",\"hash\":\"835e72eae8cff57526f8d12a909007449109a80da79f1a685ba55250f0a6ad47\"},{\"id\":\"composition\",\"hash\":\"994a3d5eb7d91a8ec345428c962589375b0694fe10127f09ea68b8d8b2855b8e\"}]},\"subjects\":[{\"kind\":\"signoff\",\"stage\":\"direction-review\"}]},\"value\":{\"stage\":\"direction-review\",\"decision\":\"approved\",\"words\":\"  Approve synthetic direction.\\r\\n\"}}",
+      "sha256": "3624c1ac00eeb26191591585a21df931f3abecd1c713a09d10ee97129d8256d2",
+      "version_hash": "e759b5cc2764b8bdb30219bf71fb87456a929c3bb0c561a887ac67a9befc02a3",
+      "record_sha256": "dded6a05f926e6a67364a9837582ab40a4225215d72c28a264beff3ead664765",
+      "target_version": 2,
+      "verdict": "versions[1].verdicts[0]"
+    }
+  ]
+}

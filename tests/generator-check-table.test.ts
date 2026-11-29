@@ -186,13 +186,16 @@ describe('AGENTS.md generator and fixture check table', () => {
 
   for (const { script, command } of invocations) {
     const name = `${command} exits 0 in a fresh temp dir`;
+    let timeoutMs = 25_000;
+    if (script === 'scripts/generate-example-current.ts') timeoutMs = 125_000;
+    // This generator runs released installs, live Review captures and one released mesh correction.
+    if (script === 'scripts/generate-historical-review-fixture.ts') timeoutMs = 60_000;
     const runInvocation = () => {
       const scratch = realpathSync(tempDir('rig-create-test-gen-table-'));
       const freshDir = join(scratch, 'fresh');
       const env = gitEnv();
       const tokens = tokenizeCommand(command);
       const args = tokens.slice(2).map(token => (token === FRESH_DIR_TOKEN ? freshDir : token));
-      const timeoutMs = script === 'scripts/generate-example-current.ts' ? 125_000 : 25_000;
       const result = Bun.spawnSync([process.execPath, join(REPO, script), ...args], {
         cwd: scratch,
         env,
@@ -208,7 +211,7 @@ describe('AGENTS.md generator and fixture check table', () => {
     if (script === 'scripts/generate-example-current.ts') {
       consumerOnlyTest('tests/generator-check-table.test.ts', name, runInvocation, 130_000);
     } else {
-      test(name, runInvocation, 30_000);
+      test(name, runInvocation, timeoutMs + 5_000);
     }
   }
 });

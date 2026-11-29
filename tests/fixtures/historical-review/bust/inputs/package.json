@@ -1,0 +1,9 @@
+{
+  "name": "project",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@rig-c/core": "3.8.1",
+    "@rig-c/parts": "2.52.1"
+  }
+}

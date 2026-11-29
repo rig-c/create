@@ -1,0 +1,78 @@
+[
+ {
+  "part": "torso",
+  "vertices": 169,
+  "triangles": 332,
+  "hull": 4,
+  "bones": [
+   "body"
+  ],
+  "max_influences": 1,
+  "mean_influences": 1,
+  "art_coverage": 1,
+  "mode": "contour",
+  "params": {
+   "tolerance": 1,
+   "margin": 1,
+   "spacing": 4,
+   "budget": null,
+   "stray": null
+  },
+  "contour": {
+   "boundaryVertices": 4,
+   "interiorVertices": 165,
+   "interiorBySource": [
+    {
+     "source": "region \"bust_r\"",
+     "vertices": 3
+    },
+    {
+     "source": "region \"bust_l\"",
+     "vertices": 3
+    },
+    {
+     "source": "background",
+     "vertices": 159
+    }
+   ],
+   "triangles": 332,
+   "tracedVertices": 232,
+   "artPixels": 3072,
+   "coveredArtPixels": 3072,
+   "coverage": 1,
+   "overshoot": 1,
+   "overshootBound": 3,
+   "meshArea": 3186,
+   "enclosedTransparentArea": 114,
+   "filledHolePixels": 0,
+   "smallestAngle": {
+    "triangle": 26,
+    "value": 0.973496
+   },
+   "largestEdgeRatio": {
+    "triangle": 26,
+    "value": 9.086391
+   },
+   "nonDelaunayEdges": 0,
+   "strayIslands": 0,
+   "strayPixels": 0,
+   "grownPixels": 224,
+   "pinchFilledPixels": 0,
+   "grownHolePixels": 0
+  },
+  "regions": [
+   {
+    "name": "bust_r",
+    "bone": "body",
+    "reached": 6,
+    "whole": 2
+   },
+   {
+    "name": "bust_l",
+    "bone": "body",
+    "reached": 6,
+    "whole": 2
+   }
+  ]
+ }
+]

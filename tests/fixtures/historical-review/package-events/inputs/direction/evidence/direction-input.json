@@ -1,0 +1,74 @@
+{
+  "schema": "rig-create/direction@2",
+  "scene": {
+    "n": 1,
+    "path": "evidence/scene/s1.json",
+    "sha256": "4abeb9bff2e8a14d5c06121d844c60d7a588d03f0eb6c96c96eb27fa4c2fc1a2"
+  },
+  "rig": {
+    "version": 1,
+    "model": {
+      "path": "derived/review/v1/out/check/build/skeleton.model.json",
+      "sha256": "3c899fedb29f61722790c7ae54686d92dad2980699c416b0912dc7883c016d46"
+    }
+  },
+  "take": {
+    "duration": 4,
+    "loop": false
+  },
+  "camera": {
+    "space": "rig-world-y-up",
+    "keys": [
+      {
+        "time": 0,
+        "box": {
+          "x": -64,
+          "y": 0,
+          "width": 128,
+          "height": 128
+        },
+        "easing": "linear"
+      },
+      {
+        "time": 4,
+        "box": {
+          "x": -60,
+          "y": 4,
+          "width": 120,
+          "height": 120
+        },
+        "easing": "hold"
+      }
+    ]
+  },
+  "timing": {
+    "keys": [
+      {
+        "time": 0,
+        "source_time": 0,
+        "easing": "linear"
+      },
+      {
+        "time": 4,
+        "source_time": 4,
+        "easing": "hold"
+      }
+    ]
+  },
+  "citations": {
+    "camera": {
+      "guide": "camera_depth",
+      "asks": [
+        "camera_depth"
+      ],
+      "quote": "Use the synthetic camera_depth\nKeep the declared geometric example."
+    },
+    "timing": {
+      "guide": "post_timing",
+      "asks": [
+        "post_timing"
+      ],
+      "quote": "Use the synthetic post_timing\nKeep the declared geometric example."
+    }
+  }
+}

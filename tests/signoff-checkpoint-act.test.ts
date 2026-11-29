@@ -132,6 +132,7 @@ test('@6 sealed record checkpoint ingests and replays after normal withdrawal', 
     const publication = await api('publish', { result: { kind: 'plan' },
       freeze: { kind: 'producer-held', holdId: 'comments-freeze', record: { path: 'project.json', sha256: jobHash(readFileSync(join(dir, 'project.json'))) } } });
     const askId = seedHistoricalCheckpointAsk(host, String(publication.publicationId), subject);
+    // Reader control: Create 1.0.0–1.27.0 pins never emit mixed anchored and general package checkpoint comments (Review 4.0.0 returns HTTP 400 JOB_REQUEST_INVALID).
     const act = seedHistoricalCheckpointAct(host, askId, 'pass', { comments: [
       { text: 'Accept sealed checkpoint', anchor: { checkpointId: 'assemble', planStepId: 'assemble' } }, { text: 'General' },
     ] }, { actId: 'comments-checkpoint', at: new Date(now).toISOString() });

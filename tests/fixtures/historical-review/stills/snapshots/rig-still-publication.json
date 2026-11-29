@@ -1,0 +1,20 @@
+{
+  "schema": "rig-review/1",
+  "id": "create-v1",
+  "revision": "v1",
+  "title": "rig v1",
+  "model": "derived/review/v1/out/check/build/skeleton.model.json",
+  "references": [
+    {
+      "id": "original-painting",
+      "label": "Original painting",
+      "type": "image",
+      "path": "inputs/painting.png",
+      "width": 128,
+      "height": 128
+    }
+  ],
+  "animations": [],
+  "checkpoints": [],
+  "authoring": []
+}

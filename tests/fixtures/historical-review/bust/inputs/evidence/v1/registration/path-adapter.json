@@ -1,0 +1,8 @@
+[
+  {
+    "doc": "config",
+    "pointer": "/requirements",
+    "before": "interview-requirements.json",
+    "after": "interview-requirements.json"
+  }
+]

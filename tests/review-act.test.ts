@@ -12,7 +12,7 @@ import { directionHash, objects } from '../src/direction.ts';
 import { acknowledgePublication, enqueuePublication, jobHash, JOB_BINDING_FILE, jobHostStateRoot, readAcknowledgedPublication, readWriterBinding, writePrivateJson, type WriterBinding } from '../src/job-outbox.ts';
 import { currentJobIdentity, partsEnumerator, prepareLiveManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
-import { assertReviewActSource, decodeReviewAct, decodeReviewResponse, fetchReviewAct, REVIEW_ACT_ACTOR_SINCE, REVIEW_ACT_FETCH_TIMEOUT_MS, reviewActFindings, reviewActTransport, reviewActVerbatim, reviewActVersionHash, reviewStillEvidence, setReviewActFetchTimeoutMs } from '../src/review-act.ts';
+import { assertReviewActSource, decodeReviewAct, decodeReviewResponse, fetchReviewAct, REVIEW_ACT_FETCH_TIMEOUT_MS, reviewActFindings, reviewActTransport, reviewActVerbatim, setReviewActFetchTimeoutMs } from '../src/review-act.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { directionPin, existingShapes, framedRigPin, HISTORICAL_DIRECTION_VALUE, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
 import { pendingMeshDeltaRevision } from '../src/corrections.ts';
@@ -24,7 +24,9 @@ import { selectSignoffTarget } from '../src/signoff-target.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, inputCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
-import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredSignoffAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct, seedStoredSignoffAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { materializeHistoricalReviewStillCheckpoint } from '../scripts/historical-review-still-fixtures.ts';
+import { HISTORICAL_REVIEW_BUST_AT, materializeHistoricalReviewBustCheckpoint } from '../scripts/historical-review-bust-fixtures.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { composeFixture, composeRunFixture } from './direction-compose-fixture.ts';
 import { plantLegacyReopen, fixture } from './fixtures.ts';
@@ -1361,30 +1363,105 @@ test('manual accepted rig verdict records without a still', async () => {
   expect(checkProject(root, projectAt(root)).refusals).toEqual([]);
 });
 
-test.each(['added', 'deduplicated'] as const)('historical numbered verdict replays with its %s still', async mode => {
-  const { root, act } = await published();
-  if (act.schema !== JOB_COMMENTS_ACT_SCHEMA || !act.still) throw Error('expected comments rig still');
-  const raw = JSON.stringify(act);
-  const server = fetchAdapter(root, act, raw);
-  try {
-    expect((await command(root, act.actId)).exit).toBe(0);
-    const project = projectAt(root);
-    const receipt = reviewVerdictReceipts(project)[0]!;
-    const version = (project.versions as JsonObject[])[0]!;
-    const still = reviewStillEvidence('evidence/v1', act.still);
-    // The legacy dedup case had the identical still before this verdict.
-    version.evidence = [still, ...(version.evidence as JsonObject[])];
-    receipt.added_evidence = mode === 'added' ? [still] : [];
-    if (mode === 'deduplicated') receipt.version_hash = reviewActVersionHash(project, decodeReviewAct(raw), 0);
-    writeFileSync(join(root, still.path), readFileSync(join(root, 'evidence/setup.png')));
-    putProject(root, project);
-    expect(reviewActFindings(project)).toEqual([]);
-    const before = readFileSync(join(root, 'project.json'));
-    expect((await command(root, act.actId)).exit).toBe(0);
-    expect(readFileSync(join(root, 'project.json'))).toEqual(before);
-    version.evidence = [];
-    expect(reviewActFindings(project).map(f => f.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
-  } finally { server.stop(true); }
+test.each(['added', 'deduplicated'] as const)('historical numbered verdict replays with its %s still', mode => {
+  const root = temporary('create-act-historical-still-');
+  materializeHistoricalReviewStillCheckpoint(root);
+  const snapshots = join(import.meta.dir, 'fixtures/historical-review/stills/snapshots');
+  const snapshot = JSON.parse(readFileSync(join(snapshots, `rig-still-${mode}.json`), 'utf8')) as {
+    checkpoint_sha256: string;
+    evidence: Array<JsonObject & { path: string; sha256: string }>;
+    verdicts: JsonObject[];
+    receipts: Array<JsonObject & { bytes: string; sha256: string; verdict: number }>;
+  };
+  expect(jobHash(readFileSync(join(root, 'project.json')))).toBe(snapshot.checkpoint_sha256);
+  const project = projectAt(root);
+  const version = objects(project.versions)[0]!;
+  const ledger = objects(project.review_acts);
+  version.evidence = snapshot.evidence;
+  version.verdicts = snapshot.verdicts;
+  project.review_acts = [...ledger, ...snapshot.receipts];
+  putProject(root, project);
+  cpSync(join(snapshots, 'rig-still-publication.json'), join(root, 'review-live-v1.json'));
+  const still = snapshot.evidence[0]!;
+  const png = readFileSync(join(snapshots, 'rig-still-capture.png'));
+  expect(jobHash(png)).toBe(still.sha256);
+  writeFileSync(join(root, still.path), png);
+  expect(snapshot.receipts.map(row => row.added_evidence)).toEqual(mode === 'added' ? [[still]] : [[still], []]);
+  for (const row of snapshot.receipts) {
+    expect(jobHash(row.bytes)).toBe(row.sha256);
+    writeFileSync(join(root, 'evidence/v1', `${row.sha256}.act.json`), row.bytes);
+  }
+  expect(reviewActFindings(project)).toEqual([]);
+  const before = treeSnapshot(root);
+  const receipt = snapshot.receipts.at(-1)!;
+  expect(seedStoredReviewVerdictAct(root, 1, receipt.bytes)).toEqual({
+    receipt, verdict: snapshot.verdicts[receipt.verdict],
+  });
+  expect(treeSnapshot(root)).toEqual(before);
+  version.evidence = [];
+  expect(reviewActFindings(project).map(({ code, path }) => ({ code, path }))).toEqual(
+    (mode === 'added' ? [1] : [1, 2]).map(index => ({ code: 'REVIEW_ACT_LEDGER_INVALID', path: `review_acts[${index}]` })),
+  );
+});
+
+test.each(['bust', 'bust-mesh'] as const)('#1211 reads the published 1.19.0 %s receipt and replays it byte-for-byte', name => {
+  testClock.set(HISTORICAL_REVIEW_BUST_AT);
+  const root = temporary('create-act-historical-bust-');
+  materializeHistoricalReviewBustCheckpoint(root);
+  const fixture = join(import.meta.dir, 'fixtures/historical-review/bust');
+  const snapshots = join(fixture, 'snapshots');
+  const snapshot = JSON.parse(readFileSync(join(snapshots, `${name}.json`), 'utf8')) as {
+    checkpoint_sha256: string;
+    evidence: Array<JsonObject & { path: string; sha256: string }>;
+    verdict: JsonObject;
+    receipt: JsonObject & { bytes: string; sha256: string };
+    bust_landmark_commands: [string, string];
+    correction?: JsonObject;
+  };
+  expect(jobHash(readFileSync(join(root, 'project.json')))).toBe(snapshot.checkpoint_sha256);
+  const project = projectAt(root);
+  const rig = objects(project.versions)[0]!;
+  expect(rig.registration).toMatchObject({ kind: 'frozen-rig/1' });
+  rig.evidence = snapshot.evidence;
+  rig.verdicts = [snapshot.verdict];
+  project.review_acts = [...objects(project.review_acts), snapshot.receipt];
+  if (snapshot.correction) {
+    project.corrections = [...objects(project.corrections), snapshot.correction];
+    cpSync(join(snapshots, `${name}-files`), root, { recursive: true });
+  }
+  putProject(root, project);
+  cpSync(join(snapshots, `${name}-publication.json`), join(root, 'review-live-v1.json'));
+  const act = readFileSync(join(snapshots, `${name}.act.json`));
+  expect(act.toString('utf8')).toBe(snapshot.receipt.bytes);
+  expect(jobHash(act)).toBe(snapshot.receipt.sha256);
+  writeFileSync(join(root, 'evidence/v1', `${snapshot.receipt.sha256}.act.json`), act);
+  expect(snapshot.evidence).toHaveLength(1);
+  const still = snapshot.evidence[0]!;
+  const png = readFileSync(join(fixture, 'setup.png'));
+  expect(jobHash(png)).toBe(still.sha256);
+  writeFileSync(join(root, still.path), png);
+
+  const decoded = decodeReviewAct(act.toString('utf8'));
+  expect(decoded.schema).toBe(JOB_CHEST_LANDMARKS_ACT_SCHEMA);
+  expect(decoded.value).toMatchObject({ chestLandmarks: [expect.any(Object)] });
+  if (name === 'bust-mesh') {
+    expect(decoded.value).toMatchObject({ meshEdits: [expect.any(Object)] });
+    expect(snapshot.correction?.artifact).toMatchObject({ kind: 'mesh-delta', actId: decoded.actId });
+  } else {
+    expect(decoded.value).not.toHaveProperty('meshEdits');
+    expect(snapshot.correction).toBeUndefined();
+  }
+  expect(reviewActFindings(project)).toEqual([]);
+  expect(checkProject(root, project).refusals.map(({ code, path }) => ({ code, path }))).toEqual([
+    { code: 'RIGGING_INTERVIEW_PAINTING_REQUIRED', path: 'painting' },
+  ]);
+  const before = treeSnapshot(root);
+  expect(seedStoredReviewVerdictAct(root, 1, act.toString('utf8'))).toEqual({
+    receipt: snapshot.receipt,
+    verdict: snapshot.verdict,
+    bust_landmark_commands: snapshot.bust_landmark_commands,
+  });
+  expect(treeSnapshot(root)).toEqual(before);
 });
 
 test('removed file route refuses by name before opening a file and preserves project bytes', async () => {
@@ -1624,6 +1701,7 @@ test('#618 parts: null refuses rig and parts-verdict acts and non-composed post 
     source: { ...act.source, selector: { kind: 'draft', id: 'd1' } },
     value: { verdict: 'approved', comments: [] },
   }), 'parts-verdict')).toThrow(expect.objectContaining({ code: 'REVIEW_ACT_INVALID' }));
+  // Reader control: all 27 Review pins for Create 1.0.0–1.27.0 finalize package parts verdicts as act@6; this act@5 issues envelope tests REVIEW_PARTS_ENUMERATOR_UNSUPPORTED.
   expect(() => decodeReviewAct(JSON.stringify({
     ...act,
     schema: 'rig-review/act@5',
@@ -1693,22 +1771,41 @@ for (const [verdict, recorded, words] of [['approved', 'accepted', '  Synthetic 
   });
 }
 
-test('#840 the ledger keeps an earlier agent verdict recorded as user with a WARN and refuses one from REVIEW_ACT_ACTOR_SINCE', async () => {
-  const { root, act } = await published('3-rig-review', 1, 'owner', '  Synthetic approval.\r\n', 'approved', 1, false, undefined, undefined, undefined, 'synthetic-owner');
-  expect((await command(root, act.actId)).exit).toBe(0);
-  const recorded = projectAt(root);
-  const agentAct = (project: JsonObject, at?: string): void => {
-    const receipt = reviewVerdictReceipts(project)[0]!;
-    const value = JSON.parse(String(receipt.bytes)) as JsonObject;
-    ((value.authority as JsonObject).reviewer as JsonObject).id = 'agent';
-    if (at) { value.at = at; ((project.versions as JsonObject[])[0]!.verdicts as JsonObject[])[Number(receipt.verdict)]!.at = at; }
-    receipt.bytes = JSON.stringify(value); receipt.sha256 = jobHash(String(receipt.bytes));
-  };
-  const current = structuredClone(recorded);
-  agentAct(current);
+function historicalActSnapshot(name: string): JsonObject {
+  return JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/acts/fold-signoff-actor/snapshots', `${name}.json`), 'utf8')) as JsonObject;
+}
+
+test('#1211 a published folded rig verdict retains its receipt signoff index', () => {
+  const project = historicalActSnapshot('folded-rig');
+  const receipt = reviewVerdictReceipts(project).at(-1)!;
+  const signoffs = project.signoffs as JsonObject[];
+  const rig = (project.versions as JsonObject[])[0]!;
+  const verdict = (rig.verdicts as JsonObject[])[Number(receipt.verdict)]!;
+  expect(receipt.signoff).toBe(signoffs.length - 1);
+  expect(signoffs[Number(receipt.signoff)]).toMatchObject({
+    stage: 'rig-review', source: verdict.source, target: {
+      version: 1, verdict: 'versions[0].verdicts[0]', review_package: { path: 'versions[0].review_package' },
+    },
+  });
+  expect(reviewActFindings(project)).toEqual([]);
+});
+
+test('#1211 a published direction signoff receipt binds the displayed record and verdict', () => {
+  const project = historicalActSnapshot('direction-signoff');
+  const receipt = (project.review_acts as JsonObject[]).at(-1)!;
+  const signoff = (project.signoffs as JsonObject[]).at(-1)!;
+  const post = (project.versions as JsonObject[])[1]!;
+  expect(receipt).toMatchObject({ kind: 'signoff', stage: 'direction-review', record_sha256: project.before_sha256,
+    target_version: 2, verdict: 'versions[1].verdicts[0]' });
+  expect(signoff.target).toEqual({ version: 2, verdict: receipt.verdict, direction: (post.provenance as JsonObject).direction });
+  expect(reviewActFindings(project)).toEqual([]);
+});
+
+test('#840 the ledger keeps an earlier agent verdict recorded as user with a WARN and refuses one from REVIEW_ACT_ACTOR_SINCE', () => {
+  // The same published writer recorded both independent owner-host submissions as user.
+  const earlier = historicalActSnapshot('legacy-actor-before-cutoff');
+  const current = historicalActSnapshot('legacy-actor-at-cutoff');
   expect(reviewActFindings(current).map(f => f.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
-  const earlier = structuredClone(recorded);
-  agentAct(earlier, new Date(Date.parse(REVIEW_ACT_ACTOR_SINCE) - 60_000).toISOString());
   const warnings: Finding[] = [];
   expect(reviewActFindings(earlier, warnings)).toEqual([]);
   expect(warnings.map(f => f.code)).toEqual(['REVIEW_ACT_ACTOR_LEGACY']);

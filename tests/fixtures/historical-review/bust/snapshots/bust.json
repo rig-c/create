@@ -1,0 +1,50 @@
+{
+  "checkpoint_sha256": "622989ce4c78d859a4b6b5774f564fa3cd1ecb34fde7805a3b31f7d602f52eaa",
+  "evidence": [
+    {
+      "kind": "still",
+      "path": "evidence/v1/02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png",
+      "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+      "camera": "fixed",
+      "frame": "setup",
+      "what": "Review displayed setup pose"
+    }
+  ],
+  "verdict": {
+    "by": "user",
+    "at": "2026-11-29T15:01:00.000Z",
+    "review": "rig-review",
+    "verdict": "bounced",
+    "verbatim": "",
+    "source": "review act dc558f32-0000-4000-8000-000000000002/dc558f32-0000-4000-8000-000000000029",
+    "on_items": []
+  },
+  "receipt": {
+    "schema": "rig-create/review-act@1",
+    "jobId": "dc558f32-0000-4000-8000-000000000002",
+    "actId": "dc558f32-0000-4000-8000-000000000029",
+    "bytes": "{\"schema\":\"rig-review/act@9\",\"actId\":\"dc558f32-0000-4000-8000-000000000029\",\"jobId\":\"dc558f32-0000-4000-8000-000000000002\",\"askId\":\"dc558f32-0000-4000-8000-000000000027\",\"publicationId\":\"dc558f32-0000-4000-8000-000000000021\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"at\":\"2026-11-29T15:01:00.000Z\",\"kind\":\"review-verdict\",\"source\":{\"sourceHash\":\"9aab40e76f0778d984941fe31940bac4a97ad01e767fca86b85b9a3c2fea33ed\",\"projectHash\":\"0d5ca52c5f85b5e032d58824a03ffe968caddfee5e8195959e49e4cfccbbbf81\",\"package\":{\"id\":\"create-v1\",\"revision\":\"v1\"},\"selector\":{\"kind\":\"rig\",\"version\":1},\"model\":{\"path\":\"derived/review/v1/out/check/build/skeleton.model.json\",\"sha256\":\"c96ce5258c8d2c282679c3a1f5fd1040bdc96ee98a6c688156379ebcb2550ce2\"},\"direction\":null,\"optionSet\":null,\"appliedResult\":null,\"plan\":{\"steps\":[{\"id\":\"seethrough\",\"hash\":\"6418a3b3bf15732da730c343a9f9f2bbee36ae0de3db66184af9fb1c7f406278\"},{\"id\":\"assemble\",\"hash\":\"7722f4a7c55fe6b37bb254c3901019b01de3343b888fde33780ae4cdfa234752\"},{\"id\":\"bones\",\"hash\":\"4986fc69fb3899f40ca74591b8dcdfcf82bf619f46c9e8d3331896fa69b892cd\"},{\"id\":\"meshes\",\"hash\":\"aa6b4afa8e2e7c7900804c60ac4a6cefdc2e8e4424cb55011cda860ef5842680\"},{\"id\":\"constraints\",\"hash\":\"9982af53fdf1921a61e6bde4bb4e23dd2bf62ef799c45551985352d98d9c213c\"},{\"id\":\"motion\",\"hash\":\"64ee2c4db716e4c0b00dc75139acc8c7b6bc908bdd516e62f425d7b2ea2c04df\"}]},\"parts\":{\"enumeratorVersion\":\"2.52.1\",\"manifest\":{\"path\":\"outputs/v1/out/parts.json\",\"sha256\":\"d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca\"},\"images\":[{\"path\":\"painting_in_rig.png\",\"role\":\"painting\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\"},{\"path\":\"parts/background.png\",\"role\":\"part\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"path\":\"parts/eye_l.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/eye_r.png\",\"role\":\"part\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"path\":\"parts/face.png\",\"role\":\"part\",\"sha256\":\"9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7\"},{\"path\":\"parts/lantern.png\",\"role\":\"part\",\"sha256\":\"79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a\"},{\"path\":\"parts/torso.png\",\"role\":\"part\",\"sha256\":\"adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912\"}]}},\"value\":{\"stage\":\"rig-review\",\"verdict\":\"changes-requested\",\"comments\":[],\"chestLandmarks\":[{\"edit\":{\"attachment\":\"torso\",\"basis\":\"setup\",\"skin\":\"default\",\"slot\":\"torso\",\"bust\":{\"apex_r\":[54,76],\"apex_l\":[75,76],\"cleavage\":[64,76],\"alpha\":0.25,\"bone_r\":\"body\",\"bone_l\":\"body\"},\"source\":{\"hash\":\"d91aba1c80415ad92baa911601395dc96add7cb1fb46cf31e8d051fac4f557ec\",\"frame\":{\"width\":128,\"height\":128}}},\"sha256\":\"8919725307771aa89278f1305b5b4c8788e555ecb1e2f981646526cdc1e198b7\"}]},\"still\":{\"path\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png\",\"sha256\":\"02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f\",\"camera\":\"fixed\",\"frame\":\"setup\"}}",
+    "sha256": "e3c9f34199e5ad0ea3d854b24fb8552f16d379c59e8341d84e2e19b5bee78435",
+    "version": 1,
+    "verdict": 0,
+    "version_hash": "d61cdaec2bd8679b8bc70fa58e06737d42a464513fb54a5025392b960f63f4b4",
+    "added_evidence": [
+      {
+        "kind": "still",
+        "path": "evidence/v1/02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f.png",
+        "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+        "camera": "fixed",
+        "frame": "setup",
+        "what": "Review displayed setup pose"
+      }
+    ],
+    "bust_config": {
+      "path": "work/config.json",
+      "sha256": "301ebd39e5ad34fd2fcef49b0e66113b8d2fe0936b1402da26aec2f5555690ab"
+    }
+  },
+  "bust_landmark_commands": [
+    "rig-parts bust-landmarks --from-act evidence/v1/e3c9f34199e5ad0ea3d854b24fb8552f16d379c59e8341d84e2e19b5bee78435.act.json --parts outputs/v1/out --config work/config.json --out evidence/v1/e3c9f34199e5ad0ea3d854b24fb8552f16d379c59e8341d84e2e19b5bee78435.bust-landmarks.json --write-config",
+    "rig-parts propose --parts outputs/v1/out --source inputs/painting.png --out evidence/v1/e3c9f34199e5ad0ea3d854b24fb8552f16d379c59e8341d84e2e19b5bee78435.bust-proposal --write-config work/config.json --bust-landmarks evidence/v1/e3c9f34199e5ad0ea3d854b24fb8552f16d379c59e8341d84e2e19b5bee78435.bust-landmarks.json"
+  ]
+}

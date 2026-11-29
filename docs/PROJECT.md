@@ -2792,6 +2792,12 @@ done, next and advance retain their existing checks and producer-report contract
 
 ## Updating a project's release pins
 
+On a project upgrading from Create 2.0.x or earlier, preserve uncommitted
+pre-2.1 changes first with
+`npx -y @rig-c/create@<running version> history baseline <dir> --by <operator>`,
+then run `packages upgrade` (the installed 2.0.x `rig-create` binary has no
+`history` command).
+
 Run `rig-create packages upgrade [dir] --by <operator>` before opening a record
 ask on a host whose parts release differs from the project's. The writer moves
 `dependencies` for core, create, parts and review to Create's release pins, using a

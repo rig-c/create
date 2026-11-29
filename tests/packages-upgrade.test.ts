@@ -690,3 +690,46 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   expect(currentMatching.refusals).toEqual([]);
   expect(currentMatching.warnings).toEqual([]);
 });
+
+test('#1192 packages upgrade refuses a dirty pre-2.1 project with PROJECT_COMMIT_DIRTY, names the versioned npx baseline, and leaves the project byte-identical', async () => {
+  const { gitEnv, run, treeDigest } = await import('./helpers.ts');
+  const { assertCleanProjectStep } = await import('../src/project-step-commit.ts');
+  const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
+  const { dir } = fixture({ ...pins, [CREATE_PACKAGE]: '2.0.1' });
+
+  expect(run(['git', 'init', '-q'], dir, env).code).toBe(0);
+  expect(run(['git', 'add', '--', '.'], dir, env).code).toBe(0);
+  expect(run(['git', 'commit', '-qm', 'init pre-2.1 project'], dir, env).code).toBe(0);
+
+  // Pre-2.1 writers mutated project.json without creating a step commit.
+  const recordPath = join(dir, 'project.json');
+  const dirtyRecord = { ...JSON.parse(readFileSync(recordPath, 'utf8')), owner: { language: 'en' } };
+  writeFileSync(recordPath, `${JSON.stringify(dirtyRecord, null, 2)}\n`);
+
+  const before = treeDigest(dir);
+  let caught: unknown;
+  try {
+    packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(Refusal);
+  const refusalError = caught as Refusal;
+  expect(refusalError.code).toBe('PROJECT_COMMIT_DIRTY');
+  expect(refusalError.message).toContain(`${CREATE_PACKAGE}@${runningCreateVersion()}`);
+  expect(refusalError.message).toContain('history baseline');
+  expect(treeDigest(dir)).toEqual(before);
+
+  // Other writers keep the unversioned rig-create baseline remedy.
+  let otherCaught: unknown;
+  try {
+    assertCleanProjectStep(dir, ['project.json']);
+  } catch (error) {
+    otherCaught = error;
+  }
+  expect(otherCaught).toBeInstanceOf(Refusal);
+  expect((otherCaught as Refusal).code).toBe('PROJECT_COMMIT_DIRTY');
+  expect((otherCaught as Refusal).message).toContain('rig-create history baseline');
+  expect((otherCaught as Refusal).message).not.toContain(`${CREATE_PACKAGE}@${runningCreateVersion()}`);
+  expect(treeDigest(dir)).toEqual(before);
+});

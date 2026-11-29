@@ -142,7 +142,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
   const backup = join(dir, `.node_modules-${randomUUID()}`);
   const originals = new Map<string, Buffer | null>();
   try {
-    assertCleanProjectStep(dir, UPGRADE_PATHS);
+    assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
     for (const path of UPGRADE_PATHS) originals.set(path, existsSync(join(dir, path)) ? readFileSync(join(dir, path)) : null);
     const pkgBytes = originals.get('package.json'); const recordBytes = originals.get('project.json');
     if (!pkgBytes || !recordBytes) refuse('PACKAGE_UPGRADE_INPUT', 'project.json/package.json: missing record or manifest; restore them before packages upgrade');
@@ -247,7 +247,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
       } catch { unchanged = false; }
       if (!unchanged) refuse('PACKAGE_UPGRADE_CONFLICT', `project.json: rehearsal tarball for ${dep.name} changed during installation; retry packages upgrade --rehearsal against the current tarball`);
     }
-    assertCleanProjectStep(dir, UPGRADE_PATHS);
+    assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
     if (existsSync(join(dir, 'node_modules'))) {
       if (!lstatSync(join(dir, 'node_modules')).isDirectory()) refuse('PACKAGE_UPGRADE_INPUT', 'package.json: node_modules must be a project-owned directory; restore a standalone install before packages upgrade');
       renameSync(join(dir, 'node_modules'), backup);

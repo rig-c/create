@@ -1670,9 +1670,8 @@ between the retained snapshot and config: an ordered list of `{entry, snapshot, 
 where `entry` is the snapshot JSON Pointer and the other fields are complete
 declarations (`version: null` means absent). It omits the field when unchanged.
 The check recomputes it and refuses `STRUCTURE_DELTA_MISMATCH` on disagreement.
-`interview --check` and `next` WARN `STRUCTURE_DELTA_REVIEW` with the entry count;
-the rig-review verdict and sign-off cover changed structure. No producer
-measurement or new review act is introduced.
+A recorded delta accepted by that `rigging-interview` sign-off raises no
+warning, and no producer measurement is introduced.
 
 
 The parts verdict names no per-declaration approval: an approved verdict

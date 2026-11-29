@@ -318,19 +318,22 @@ test.each(['valid', 'missing', 'early', 'unchanged'])('rig registration structur
   }
   expect(seedRetainedRigVersion(args, testClock.now()).exit).toBe(0);
   const p = read(dir); const provenance = obj(obj(arr(p.versions)[0]).provenance);
+  const deltaWarnings = (warnings: { code: string; path: string }[]) =>
+    warnings.filter(f => f.code.startsWith('STRUCTURE_') || f.path.endsWith('.structure_delta'));
   if (mode === 'unchanged') {
     expect(provenance.structure_delta).toBeUndefined();
-    expect(checkProject(dir).warnings.filter(f => f.code === 'STRUCTURE_DELTA_REVIEW')).toEqual([]);
+    expect(deltaWarnings(checkProject(dir).warnings)).toEqual([]);
     const frozen = readFileSync(join(dir, 'project.json'));
     expect(nextProject(dir, testClock.now()).warnings).toBeUndefined();
-    expect(interviewCommand(['--check', dir, '--json'], testClock.now()).stdout).not.toContain('STRUCTURE_DELTA_REVIEW');
+    expect(deltaWarnings(JSON.parse(interviewCommand(['--check', dir, '--json'], testClock.now()).stdout).warnings)).toEqual([]);
     expect(readFileSync(join(dir, 'project.json'))).toEqual(frozen);
     return;
   }
   expect(provenance.structure_delta).toEqual([{ entry: '/meshes/torso', snapshot: { density: 10 }, version: { density: 20 } }]);
+  expect(deltaWarnings(checkProject(dir).warnings)).toEqual([]);
   const report = JSON.parse(interviewCommand(['--check', dir, '--json'], testClock.now()).stdout);
-  expect(report.warnings.find((f: { code: string }) => f.code === 'STRUCTURE_DELTA_REVIEW').message).toContain('1 changed structure entries');
-  expect(nextProject(dir, testClock.now()).warnings?.map(f => f.code)).toContain('STRUCTURE_DELTA_REVIEW');
+  expect(deltaWarnings(report.warnings)).toEqual([]);
+  expect(nextProject(dir, testClock.now()).warnings).toBeUndefined();
   obj(arr(provenance.structure_delta)[0]).version = { density: 99 }; save(dir, p);
   expect(checkProject(dir).refusals.map(f => f.code)).toContain('STRUCTURE_DELTA_MISMATCH');
 });

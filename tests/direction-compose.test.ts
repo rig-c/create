@@ -752,7 +752,13 @@ for (const field of ['canvas', 'plates', 'character', 'tracks']) test(`DIRECTION
   if (field === 'tracks') { const idle = (f.scene.animations as JsonObject).idle as JsonObject; objects(objects(idle.tracks)[0]!.keys)[1]!.v = [4, 0]; }
   f.put('compose.scene.json', f.scene);
   f.run = composeRunFixture(f.dir, f.load(), 1, f.scene); saveRun(f);
-  rejected(f, 'DIRECTION_COMPOSE_CHOICE_MISMATCH');
+  expect(() => {
+    f.publish();
+    return readDirection(f.dir, f.load(), 2, true);
+  }).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_CHOICE_MISMATCH',
+    message: expect.stringMatching(/keep.*evidence\/scene-choice-1\.json/),
+  }));
 });
 
 test('DIRECTION_COMPOSE_CITATION refuses composition words outside the recorded choice', () => {

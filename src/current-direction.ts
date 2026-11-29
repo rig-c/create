@@ -7,7 +7,7 @@ import type { Finding } from './check.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { lstatSync } from './check-reads.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
-import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs } from './direction-compose.ts';
+import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
@@ -169,19 +169,23 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   }
   const { character, build, registered, idle } = readComposeSceneInputs(dir, project, source, scene, snapshots);
   validateDirectionCitations(dir, project, doc, true);
-  const composition = citedValues(dir, project, doc, 'post_composition', true, snapshots).filter(value => value.compose !== undefined)
-    .map(value => readComposeValue(value.compose, 'direction.citations.composition.value.compose'));
-  const matching = composition.filter(value => matchesComposeValue(value, scene, character, idle, registered));
-  const chosen = matching.find(value => (value.idle?.duration ?? takeDuration) === idle.duration) ?? matching[0];
+  const composition = citedAnswerValues(dir, project, doc, 'post_composition', true, snapshots).filter(({ value }) => value.compose !== undefined)
+    .map(({ value, answer }) => ({ answer, compose: readComposeValue(value.compose, 'direction.citations.composition.value.compose') }));
+  const matching = composition.filter(({ compose }) => matchesComposeValue(compose, scene, character, idle, registered));
+  const selected = matching.find(({ compose }) => (compose.idle?.duration ?? takeDuration) === idle.duration) ?? matching[0];
+  const chosen = selected?.compose;
   if (!chosen) {
-    const mismatch = composition[0] && composeValueMismatch(composition[0], scene, character, idle, registered);
-    if (mismatch) refuseComposeChoiceMismatch(source.path, mismatch);
-    return directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, 'copy the current cited compose choice into the scene');
+    const entry = composition[0];
+    const picked = compositionChoiceRef(entry?.answer);
+    const mismatch = entry && composeValueMismatch(entry.compose, scene, character, idle, registered);
+    if (mismatch) refuseComposeChoiceMismatch(source.path, mismatch, picked);
+    return directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, `copy the current cited compose choice${formatCompositionChoiceRef(picked)} into the scene`);
   }
+  const pickedChoice = compositionChoiceRef(selected?.answer);
   const timing = citedValues(dir, project, doc, 'post_timing', true, snapshots);
   if (!timing.some(value => value.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'cite the current looping post_timing value');
   validateComposeDuration('direction.take.duration', { value: chosen, take: takeDuration, sceneIdle: idle.duration, timing });
-  return { authoredScene, source, scene, character, build, registered, idle, chosen, takeDuration, timing };
+  return { authoredScene, source, scene, character, build, registered, idle, chosen, ...(pickedChoice ? { pickedChoice } : {}), takeDuration, timing };
 }
 
 export function prepareCurrentDirection(dir: string, project: JsonObject, intent: JsonObject, snapshots: Map<string, Buffer>, now: number): JsonObject {
@@ -203,6 +207,7 @@ type ComposedTakeInput = ReturnType<typeof readComposeSceneInputs> & {
   takeDuration: number;
   canvas: { width: number; height: number };
   chosen: ComposeValueSpec;
+  pickedChoice?: CompositionChoiceRef;
   timing?: JsonObject[];
 };
 
@@ -292,7 +297,7 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
     directionFail('DIRECTION_COMPOSE_PLACEMENT', `${from}/${sceneReportPath}`, 'retain the Parts scene report matching the source, placement, plates and run; compose again');
   }
   const mismatch = composeDeclarationMismatch(input.chosen, placed, sceneReport);
-  if (mismatch) refuseComposeChoiceMismatch(`${from}/${sceneReportPath}`, mismatch);
+  if (mismatch) refuseComposeChoiceMismatch(`${from}/${sceneReportPath}`, mismatch, input.pickedChoice);
   const check = output(COMPOSE_CHECK_PATH, 'DIRECTION_COMPOSE_GREEN');
   const report = directionJson(check.bytes, check.binding.path);
   const model = output(COMPOSE_MODEL_PATH, 'DIRECTION_COMPOSE_FILE');

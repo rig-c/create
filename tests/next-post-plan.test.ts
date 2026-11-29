@@ -284,3 +284,67 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
     command: `(cd ${dir} && rig-parts compose --scene ${sourcePath} --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`,
   }));
 });
+
+test('#1228 DIRECTION_COMPOSE_CHOICE_MISMATCH and next name the accepted post_composition set path and option id', () => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const put = (path: string, value: JsonObject) => writeFileSync(join(dir, path), JSON.stringify(value));
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  delete obj(project.current).direction;
+  put('project.json', project);
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+
+  const options = read('evidence/interview/post_composition.json');
+  options.id = 're-registered-composition';
+  options.drafted_at = new Date(now).toISOString();
+  options.context = optionContext(project, 'post-interview', now, dir);
+  const alt = arr(obj(arr(options.asks)[0]).options).map(obj).find(option => option.id === 'alternative')!;
+  alt.id = 'accepted-shift';
+  const compose = obj(obj(alt.fragment).compose);
+  compose.idle_tracks = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 4, v: [0, 0] }] }];
+  const setPath = 'evidence/interview/re-registered-composition.json';
+  const bytes = JSON.stringify(options);
+  writeFileSync(join(dir, setPath), bytes);
+  interviewOptionsCommand(['post_composition', dir, '--file', setPath], now++);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Use the shifted composition option.');
+  const picked = JSON.parse(interviewAnswerCommand(['post_composition', dir, '--set', setPath, '--sha256', sha256(bytes),
+    '--pick', 'post_composition=accepted-shift', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++));
+
+  const previous = step(project, 'composition');
+  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
+    '--does', 'Use the shifted composition.', '--produces', 'A shifted take.', '--rests-on', 'post_composition',
+    '--bar', 'Match the cited composition.', '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+
+  const sourcePath = 'specs/direction/compose-scene.json';
+  const intentPath = 'specs/direction/intent.json';
+  const intent = read(intentPath);
+  obj(obj(intent.citations).composition).quote = picked.verbatim;
+  put(intentPath, intent);
+
+  expect(() => directionCommand(['write', dir, '--file', intentPath], now)).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_CHOICE_MISMATCH',
+    message: expect.stringContaining('accepted-shift'),
+  }));
+  expect(() => directionCommand(['write', dir, '--file', intentPath], now)).toThrow(expect.objectContaining({
+    code: 'DIRECTION_COMPOSE_CHOICE_MISMATCH',
+    message: expect.stringContaining(setPath),
+  }));
+
+  const mismatchNext = nextProject(dir, now);
+  const sceneMove = mismatchNext.moves.find(move => move.command === `rig-create scene write ${dir} --compose-scene ${sourcePath}`);
+  expect(sceneMove).toBeDefined();
+  expect(sceneMove?.act).toContain('DIRECTION_COMPOSE_CHOICE_MISMATCH');
+  expect(sceneMove?.act).toContain('accepted-shift');
+  expect(sceneMove?.act).toContain(setPath);
+
+  unlinkSync(join(dir, 'specs/direction/scene.json'));
+  const freshSceneNext = nextProject(dir, now);
+  const authorMove = freshSceneNext.moves.find(move => move.command === `rig-create scene write ${dir} --compose-scene ${sourcePath}`);
+  expect(authorMove?.act).toContain('accepted-shift');
+  expect(authorMove?.act).toContain(setPath);
+});

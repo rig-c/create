@@ -187,6 +187,7 @@ describe('AGENTS.md generator and fixture check table', () => {
   for (const { script, command } of invocations) {
     const name = `${command} exits 0 in a fresh temp dir`;
     let timeoutMs = 25_000;
+    if (script === 'scripts/generate-composed-direction-fixture.ts') timeoutMs = 90_000;
     if (script === 'scripts/generate-example-current.ts') timeoutMs = 125_000;
     // This generator runs released installs, live Review captures and one released mesh correction.
     // Measured 49-51 s in source-linked CI and over 60 s in registry CI (#1211).

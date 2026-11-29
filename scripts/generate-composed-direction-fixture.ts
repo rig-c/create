@@ -1,7 +1,9 @@
 /** Seal authored composed-direction inputs under templates/example-composed-*. */
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, delimiter, dirname, join } from 'node:path';
 import { encodePng } from '@rig-c/core/plate';
+import { EXAMPLE_SOURCE_DATE_EPOCH } from './example-time.ts';
 
 const repo = realpathSync(join(import.meta.dir, '..'));
 const fixtures = {
@@ -45,7 +47,8 @@ export function inputBytes(variant: ComposedVariant = 'default'): Map<string, Bu
   const assemble = { rig_scale: 1, plan: blocks.map(({ name, tag }) => [name, 'full', tag]) };
   json('source/config.json', { key: 'synthetic-interview-parts', seethrough, assemble });
   json('rig/config.json', { key: 'synthetic', seethrough, assemble, requirements: 'interview-requirements.json',
-    bones: [{ name: 'body', parent: 'root', at: [64, 64] }, { name: 'body_yaw_dial', parent: 'root', at: [0, 0] }],
+    bones: [{ name: 'body', parent: 'root', at: [64, 64], ...(wind ? { tip: [64, 16] } : {}) },
+      { name: 'body_yaw_dial', parent: 'root', at: [0, 0] }],
     meshes: { torso: { grid: 16, r: 16, segments: [['body', [64, 8], [64, 72]]] } },
     regions: Object.fromEntries(blocks.filter(block => block.name !== 'torso').map(block => [block.name, 'body'])),
     constraints: [{ name: 'body_turn', type: 'slider', bone: 'body_yaw_dial', animation: 'body_turn', property: 'rotate',
@@ -133,6 +136,61 @@ function checkFixture(variant: ComposedVariant = 'default'): Map<string, Buffer>
   return checkInputFiles(join(fixture, 'inputs'), variant);
 }
 
+/** Build and check the authored source and rig inputs in a fresh temporary directory through Parts. */
+export function checkRigBuild(inputs: ReadonlyMap<string, Buffer>, variant: ComposedVariant = 'default'): void {
+  const scratch = mkdtempSync(join(tmpdir(), 'rig-create-composed-check-'));
+  const partsCli = join(repo, 'node_modules/@rig-c/parts/bin/rig-parts.cjs');
+  const env = {
+    ...process.env,
+    PATH: [join(repo, 'node_modules/.bin'), process.env.PATH].filter(Boolean).join(delimiter),
+    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+  };
+  const runParts = (step: string, args: string[]): string => {
+    const result = Bun.spawnSync([process.execPath, partsCli, step, ...args], {
+      cwd: scratch,
+      env,
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+    const output = `${result.stdout.toString()}${result.stderr.toString()}`.trim();
+    if (result.exitCode !== 0) {
+      throw Error(`COMPOSED_RIG_BUILD_FAILED: ${variant} rig-parts ${step} exited ${result.exitCode}\n${output}`);
+    }
+    return output;
+  };
+  try {
+    for (const [path, bytes] of inputs) {
+      if (path.startsWith('source/') || path.startsWith('rig/')) put(join(scratch, path), bytes);
+    }
+    runParts('assemble', ['--source', 'source/painting.png', '--full', 'source/layers', '--config', 'source/config.json', '--out', 'assembled']);
+    runParts('rig', ['--config', 'rig/config.json', '--parts', 'assembled/rig', '--out', 'rig-out']);
+    const checkOutput = runParts('check', [
+      '--rig', 'rig-out',
+      '--parts', 'assembled/rig',
+      '--source', 'source/painting.png',
+      '--requirements', 'rig/rig-check-requirements.json',
+      '--out', 'rig-out/check',
+      '--page-edges', 'free',
+      '--pack-shape', 'polygon',
+      '--no-extremes',
+    ]);
+    const reportPath = join(scratch, 'rig-out/check/check.json');
+    let report: { spec?: unknown; PASS?: unknown } | null = null;
+    try {
+      report = JSON.parse(readFileSync(reportPath, 'utf8')) as { spec?: unknown; PASS?: unknown };
+    } catch {
+      report = null;
+    }
+    if (!report || report.spec !== 'rig-parts-check/1' || report.PASS !== true) {
+      throw Error(
+        `COMPOSED_RIG_BUILD_FAILED: ${variant} rig-parts check report at check.json did not record PASS: true\n${checkOutput}`,
+      );
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function existingPath(path: string): boolean {
   try { lstatSync(path); return true; }
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
@@ -166,8 +224,11 @@ if (import.meta.main) {
   }
   const label = { default: 'Composed direction inputs', clip: 'Clipped composed direction inputs',
     wind: 'Wind composed direction inputs' }[variant];
-  if (mode === '--check') console.log(`${label}: ${checkFixture(variant).size} files match byte for byte`);
-  else {
+  if (mode === '--check') {
+    const retained = checkFixture(variant);
+    checkRigBuild(retained, variant);
+    console.log(`${label}: ${retained.size} files match byte for byte; rig build + check PASS`);
+  } else {
     const root = join(fixtures[variant], 'inputs');
     if (physicalPath(root) !== root) throw Error('COMPOSED_INPUT_MISMATCH: input directory resolves through a symlink');
     if (existsSync(root)) files(root);

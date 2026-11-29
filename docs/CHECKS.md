@@ -1324,6 +1324,7 @@ any write, not a screening decision about the painting.
 | --- | --- |
 | `GENERATOR_ARGS_INVALID` | The named generator refuses the displayed argument (a destination starting with `-`, a missing destination, or any flag but `--check`) before writing its destination. Supply the destination shown in its unchanged usage line and only the optional `--check` flag. |
 | `COMPOSED_INPUT_MISMATCH` | `scripts/generate-composed-direction-fixture.ts`: the fixture directory has missing or unexpected entries, or its input path resolves through a symlink. Restore the retained fixture layout with a regular input directory. |
+| `COMPOSED_RIG_BUILD_FAILED` | `scripts/generate-composed-direction-fixture.ts`: `rig-parts assemble`, `rig-parts rig` or `rig-parts check` failed or did not record `PASS: true` in `check.json` on the fixture's authored inputs. Fix the authored source or rig inputs with the producer diagnostic and regenerate with `--write-inputs`. |
 | `COMPOSED_OUTPUT_PATH` | Retired. Earlier output-generating runs of `scripts/generate-composed-direction-fixture.ts` used this refusal when the destination already existed or lay inside the repository. |
 | `UNCONSUMED_SHA256` | `scripts/check-direction-fixture-hashes.ts`: the displayed fixture JSON field has a SHA-256 that the checker cannot bind to a file. Restore the expected binding or teach the checker to verify that field against the retained file. |
 

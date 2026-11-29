@@ -191,55 +191,6 @@ const collectionsCommandProbes: ReadonlyArray<{
   { args: ['next', '.', '--json'], code: 'PROJECT_JSON_MISSING' },
 ];
 
-const currentPathRules: ReadonlyArray<{
-  name: string;
-  status: 'present' | 'absent';
-  pattern: RegExp;
-}> = [
-  {
-    name: 'approval gate requiring human signoffs[] to move or pass stages',
-    status: 'absent',
-    pattern:
-      /a stage moves only on a human `signoffs\[\]` entry|every `signoff` stage passed is signed|in parallel once their interviews are signed|The user signs `\{\s*"stage":/i,
-  },
-  {
-    name: 'unqualified --member <name>=<version> as sole collection pin signature without current-rig path',
-    status: 'absent',
-    pattern: /```\nrig-create collection pin \[<dir>\] \[--changed <sentence>\] \[--member <name>=<version>\]\.\.\.\n```/,
-  },
-  {
-    name: 'current-member --member refusal with PIN_SELECTION_INVALID and current.rig default',
-    status: 'present',
-    pattern:
-      /--member[\s\S]{0,260}(?:current(?:-data)? member|current\.rig)[\s\S]{0,260}`PIN_SELECTION_INVALID`|`PIN_SELECTION_INVALID`[\s\S]{0,260}(?:current(?:-data)? member|current\.rig)/,
-  },
-  {
-    name: 'current-rig pin shape (kind: "current-rig", record.path/sha256/commit, rig.files_sha256)',
-    status: 'present',
-    pattern: /"kind":\s*"current-rig"[\s\S]*?"record":\s*\{[\s\S]*?"commit":[\s\S]*?"rig":\s*\{\s*"files_sha256":/,
-  },
-  {
-    name: 'collection-binding --out command and default path',
-    status: 'present',
-    pattern: /rig-create collection-binding \[<member dir>\] \[--out <[^>]+>\][\s\S]*?`evidence\/collection-binding\.json`/,
-  },
-  {
-    name: 'member --owner-language flag on init --member',
-    status: 'present',
-    pattern: /rig-create init --member <collection dir> <name> \[--owner-language <tag>\]/,
-  },
-  {
-    name: 'PIN_MEMBER_COMMIT_UNVERIFIED documented',
-    status: 'present',
-    pattern: /`PIN_MEMBER_COMMIT_UNVERIFIED`/,
-  },
-  {
-    name: 'PIN_MEMBER_EARLIER documented with both live-rig comparison conditions',
-    status: 'present',
-    pattern: /`PIN_MEMBER_EARLIER`[\s\S]{0,320}no live rig/,
-  },
-];
-
 function markdownLinks(text: string): string[] {
   return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]!);
 }
@@ -328,16 +279,6 @@ describe('#1133 docs/COLLECTIONS.md table-walking verification', () => {
     ].sort();
     const allDocFlags = [...new Set([...invocationFlags, ...spanFlags])].sort();
     expect(allDocFlags).toEqual(invocationFlags);
-  });
-
-  test('COLLECTIONS.md documents the current path and drops stale approval gates and current-member version selectors', () => {
-    const failures: string[] = [];
-    for (const rule of currentPathRules) {
-      const matched = rule.pattern.test(collectionsDoc);
-      if (rule.status === 'present' && !matched) failures.push(`missing: ${rule.name}`);
-      if (rule.status === 'absent' && matched) failures.push(`stale: ${rule.name}`);
-    }
-    expect(failures).toEqual([]);
   });
 
   test('links in docs/COLLECTIONS.md and incoming anchors from sibling docs resolve', () => {

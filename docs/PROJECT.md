@@ -748,6 +748,18 @@ match the composition. A bound `camera_scene` must carry the same fields.
 When `repeats.idle` is present, Parts checks the camera track end through
 `SCENE_REPEAT_DURATION` and `SCENE_CAMERA_TRACK`.
 
+To compare a composed take with physics on and off, render the physics-on
+reference first and pass `--viewport-from <on-render>` to the `--physics off`
+render:
+
+```sh
+bunx --no-install rigc render --candidate outputs/direction/check/build --animation idle --fps 12 --out scratch/physics-on
+bunx --no-install rigc render --candidate outputs/direction/check/build --animation idle --fps 12 --physics off --viewport-from scratch/physics-on --out scratch/physics-off
+```
+
+Without `--viewport-from`, the on and off renders get different fitted boxes and
+cannot be compared pixel for pixel.
+
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.67.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint

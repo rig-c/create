@@ -792,6 +792,7 @@ test.each([true, false])('legacy-shaped post option set with package=%s publishe
   expect(rows.map(row => row.path.slice(prefix.length))).toEqual([
     'out/check/build/run.json', 'out/check/build/skeleton.atlas', 'out/check/build/skeleton.json',
     'out/check/build/skeleton.model.json', 'out/check/build/skeleton.png',
+    'out/rig/motion.json',
   ]);
   for (const row of rows) {
     expect(row.sha256).toBe(rig.review_package.files.find((file: JsonObject) => prefix + file.path === row.path).sha256);

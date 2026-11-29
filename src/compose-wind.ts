@@ -46,9 +46,13 @@ function numberedMotionBinding(project: JsonObject, version: number) {
 export function readComposeWindResult(dir: string, project: JsonObject, producer: PhysicsOnlyClips = physicsOnlyClips,
   rigVersion?: number): ComposeWindRead {
   const motionPath = 'rig/motion.json';
-  const binding = rigVersion === undefined
-    ? currentRigFileBinding(project, motionPath) ?? currentRigFileBinding(project, 'motion.json')
-    : numberedMotionBinding(project, rigVersion);
+  const currentRig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
+  // An adopted rig can retain its motion through the original numbered Review package.
+  const adoptedVersion = isObject(currentRig?.adopted) ? currentRig.adopted.version : undefined;
+  const numberedVersion = rigVersion ?? (typeof adoptedVersion === 'number' ? adoptedVersion : undefined);
+  const currentMotion = rigVersion === undefined
+    ? currentRigFileBinding(project, motionPath) ?? currentRigFileBinding(project, 'motion.json') : undefined;
+  const binding = currentMotion ?? (numberedVersion === undefined ? undefined : numberedMotionBinding(project, numberedVersion));
   if (!binding) return {};
   let motion: unknown;
   try {

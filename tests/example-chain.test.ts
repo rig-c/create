@@ -9,10 +9,11 @@ import { nextProject } from '../src/next.ts';
 import { optionContext, sha256 } from '../src/choices.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
-import { runningCreateVersion } from '../src/pins.ts';
+import { readPartsSections } from '../src/parts-sections.ts';
+import { PINNED_PACKAGES, runningCreateVersion } from '../src/pins.ts';
 import { checkProject, interviewAnswerCommand, interviewOptionsCommand, signoffCommand, testClock } from './clock.ts';
 import { clockedCli, ownerChatArgs } from './helpers.ts';
-import { copyWithRunningCreatePin } from './copied-create-pin.ts';
+import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 
 const hash = 'a'.repeat(64);
 function receipt(): ChainStep[] {
@@ -137,7 +138,7 @@ function readProject(): JsonObject {
 test('the finished chain binds its own approved parts, package model and signed direction', () => {
   const checked = checkExampleChain(shipped, testClock.now());
   expect(checked.refusals).toEqual([]);
-  expect(checked.warnings).toEqual([numberedPinWarning]);
+  expect(checked.warnings).toEqual([numberedPinWarning, questionSetWarning]);
   const project = readProject();
   const versions = project.versions as JsonObject[];
   const rig = versions[0]!;
@@ -259,11 +260,21 @@ test('generator --check verifies every frozen file hash, reader result and check
     expect(command.stdout.toString()).toContain('example chain: 439 file hashes, 5 reader results and 6 checkpoints match');
     const expected = inventory(shipped);
     const checkpoints = JSON.parse(readFileSync(join(shipped, 'chain.json'), 'utf8')).checkpoints as { name: string }[];
-    for (const path of ['package.json', ...checkpoints.map(({ name }) => `checkpoints/${name}/package.json`)]) {
-      const frozen = readFileSync(join(shipped, path), 'utf8');
-      const pin = `"@rig-c/create": "${LAST_NUMBERED_CREATE_RELEASE}"`;
-      expect(frozen).toContain(pin);
-      expected[path] = sha256(Buffer.from(frozen.replace(pin, `"@rig-c/create": "${runningCreateVersion()}"`)));
+    const producerVersion = readPartsSections(shipped).version;
+    for (const prefix of ['', ...checkpoints.map(({ name }) => `checkpoints/${name}/`)]) {
+      const manifestPath = `${prefix}package.json`;
+      const manifest = JSON.parse(readFileSync(join(shipped, manifestPath), 'utf8')) as { dependencies: Record<string, string> };
+      expect(manifest.dependencies['@rig-c/create']).toBe(LAST_NUMBERED_CREATE_RELEASE);
+      const historicalParts = manifest.dependencies['@rig-c/parts'];
+      manifest.dependencies['@rig-c/create'] = runningCreateVersion();
+      manifest.dependencies['@rig-c/parts'] = PINNED_PACKAGES['@rig-c/parts'];
+      expected[manifestPath] = sha256(Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`));
+
+      const projectPath = `${prefix}project.json`;
+      const project = readFileSync(join(shipped, projectPath), 'utf8');
+      const questionSet = `waypoints read from @rig-c/parts ${historicalParts})`;
+      expect(project).toContain(questionSet);
+      expected[projectPath] = sha256(Buffer.from(project.replace(questionSet, `waypoints read from @rig-c/parts ${producerVersion})`)));
     }
     expect(inventory(join(root, 'checked'))).toEqual(expected);
   } finally { rmSync(root, { recursive: true }); }
@@ -280,6 +291,7 @@ interface CheckpointDeclaration {
   files: { path: string; sha256: string }[];
 }
 
+const questionSetWarning = expect.objectContaining({ code: 'QUESTION_SET_STALE', path: 'interview.question_set' });
 const numberedPinWarning = expect.objectContaining({
   code: 'CREATE_PIN_MISMATCH',
   path: 'package.json.dependencies[@rig-c/create]',
@@ -320,11 +332,11 @@ test.each([
   const report = checkProject(root, undefined, { runningCreateVersion: LAST_NUMBERED_CREATE_RELEASE });
   expect(report.stage).toBe(projectStage);
   expect(report.refusals).toHaveLength(count);
-  expect(report.warnings).toEqual([]);
-  expect(declaration.expected_findings).toEqual({ refusals: report.refusals, warnings: report.warnings });
+  expect(report.warnings).toEqual([...declaration.expected_findings.warnings, questionSetWarning]);
+  expect(declaration.expected_findings.refusals).toEqual(report.refusals);
   const live = checkProject(root);
   expect(live.refusals).toEqual(report.refusals);
-  expect(live.warnings).toEqual([numberedPinWarning]);
+  expect(live.warnings).toEqual([numberedPinWarning, ...declaration.expected_findings.warnings, questionSetWarning]);
   expect(declaration.pending.commands[0].split(' --sha256 ')[0]).toBe(chain.steps[index]!.command.join(' ').split(' --sha256 ')[0]!);
   expect(declaration.pending.command_roles).toHaveLength(declaration.pending.commands.length);
   const project = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
@@ -471,7 +483,7 @@ test.each(['0a-interview-options', '0b-plan-pending', '2-rigging-answers'])('%s 
   const chain = JSON.parse(readFileSync(join(shipped, 'chain.json'), 'utf8')) as { steps: ChainStep[] };
   const acts = chain.steps.slice(declaration.chain_step, declaration.chain_step + declaration.pending.commands.length);
   try {
-    copyWithRunningCreatePin(join(shipped, 'checkpoints', name), dir);
+    copyWithRunningPins(join(shipped, 'checkpoints', name), dir);
     for (const step of acts) {
       if (step.kind === 'producer') {
         for (const [path, hash] of Object.entries(step.outputs!)) {
@@ -509,7 +521,7 @@ test.each(['1-parts-verdict', '3-rig-review', '4-direction-post'])('%s retired n
   ));
   expect(retired.length).toBeGreaterThan(0);
   try {
-    copyWithRunningCreatePin(join(shipped, 'checkpoints', name), dir);
+    copyWithRunningPins(join(shipped, 'checkpoints', name), dir);
     const before = readFileSync(join(dir, 'project.json'));
     for (const step of retired) {
       const result = Bun.spawnSync([process.execPath, ...clockedCli(), ...step.command.slice(1)], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });

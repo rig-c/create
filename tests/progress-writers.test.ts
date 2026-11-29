@@ -11,7 +11,7 @@ import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
 import { clockedCli, tempDir } from './helpers.ts';
-import { copyWithRunningCreatePin } from './copied-create-pin.ts';
+import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { directionFixture } from './direction-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 import { seedStoredVerdict, seedStoredVersionSignoff } from './historical-review-fixture.ts';
@@ -49,7 +49,7 @@ function partsProject(stage = 'plan-approved', split = false): string {
 function interviewArrival(stage: string): string {
   const dir = join(tempDir(), 'project');
   const checkpoint = stage === 'rigging-interview' ? '2-rigging-answers' : '3-rig-review';
-  copyWithRunningCreatePin(join(import.meta.dir, '../templates/example-chain/checkpoints', checkpoint), dir);
+  copyWithRunningPins(join(import.meta.dir, '../templates/example-chain/checkpoints', checkpoint), dir);
   if (stage === 'rigging-interview') {
     const project = read(dir);
     project.stage = 'parts-review';

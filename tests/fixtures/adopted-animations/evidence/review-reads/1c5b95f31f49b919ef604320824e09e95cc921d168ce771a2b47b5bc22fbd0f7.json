@@ -1,0 +1,59 @@
+{
+  "schema": "rig-review-parts-verdict/4",
+  "mode": "parts",
+  "tool": {
+    "name": "@rig-c/review",
+    "version": "0.0.0-synthetic"
+  },
+  "source": {
+    "sha256": "53ecb8a6c15a9091ff64c60191b4199f495854c01b90d7bc975e47fe5244e643",
+    "files": [
+      {
+        "path": "../derived/drafts/chain/input/parts.json",
+        "bytes": 5121,
+        "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/background.png",
+        "bytes": 300,
+        "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/torso.png",
+        "bytes": 137,
+        "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/lantern.png",
+        "bytes": 87,
+        "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/face.png",
+        "bytes": 109,
+        "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/eye_r.png",
+        "bytes": 76,
+        "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+      },
+      {
+        "path": "../derived/drafts/chain/input/parts/eye_l.png",
+        "bytes": 76,
+        "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+      },
+      {
+        "path": "../derived/drafts/chain/input/painting_in_rig.png",
+        "bytes": 421,
+        "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+      }
+    ],
+    "flags": []
+  },
+  "status": "approved",
+  "issues": [],
+  "updatedAt": "2026-11-06T01:00:32.000Z",
+  "by": null,
+  "savedFileSha256": "cc55bec4c47b5b5a023387f2257419ec2e4867fe312c0c9e3ab5d6fb2288d9a0"
+}

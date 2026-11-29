@@ -1,0 +1,34 @@
+{
+  "animations": {
+    "gesture": {
+      "duration": 1,
+      "tracks": [
+        {
+          "bone": "body_ctl",
+          "keys": [
+            {
+              "t": 0,
+              "v": [
+                0
+              ]
+            },
+            {
+              "t": 0.5,
+              "v": [
+                1
+              ]
+            },
+            {
+              "t": 1,
+              "v": [
+                0
+              ]
+            }
+          ],
+          "property": "translatey"
+        }
+      ]
+    }
+  },
+  "spec": "rigc-motion/1"
+}

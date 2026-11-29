@@ -1,0 +1,30 @@
+{
+  "schema": "rig-create/structure-decisions@0",
+  "draft_id": "chain",
+  "config": {
+    "path": "derived/drafts/chain/config.json",
+    "sha256": "f3aee86617f5078472f146908e1ccf96fcea3d7d5e11b6dbfa05c648b6914b0d"
+  },
+  "entries": [
+    {
+      "path": "/meshes/torso",
+      "value": {
+        "grid": 16,
+        "r": 16,
+        "segments": [
+          [
+            "body",
+            [
+              64,
+              8
+            ],
+            [
+              64,
+              72
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

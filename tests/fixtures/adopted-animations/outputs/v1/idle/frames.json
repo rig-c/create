@@ -1,0 +1,29 @@
+{
+  "spec": "rigc-frames/1",
+  "background": [
+    232,
+    232,
+    232,
+    255
+  ],
+  "viewport": {
+    "x": -73.51600624121912,
+    "y": -10.415999975204436,
+    "width": 147.0320095098645,
+    "height": 148.93199997425072,
+    "scale": 0.8594526362509756,
+    "pixelWidth": 126,
+    "pixelHeight": 128
+  },
+  "sets": [
+    {
+      "dir": "idle@4fps",
+      "animation": "idle",
+      "fps": 4,
+      "sampled": 17,
+      "written": 17,
+      "stride": 1,
+      "duration": 4
+    }
+  ]
+}

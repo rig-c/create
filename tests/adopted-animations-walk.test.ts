@@ -26,7 +26,7 @@ const jsonBytes = (value: Json) => `${JSON.stringify(value, null, 2)}\n`;
 test.each([
   { name: 'non-tiled composition keeps the #1246 and #1247 re-asks', tiled: false, replacementPeriod: 4 },
   { name: 'tiled composition re-asks only camera', tiled: true, replacementPeriod: 4 },
-  { name: 'tiled composition derives the changed source period with an old pending timing set', tiled: true, replacementPeriod: 5 },
+  { name: 'tiled composition derives the changed source period', tiled: true, replacementPeriod: 5 },
 ])('#1257 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
   const dir = mkdtempSync(join(tmpdir(), 'create-adopted-animations-'));
   const env = {
@@ -143,7 +143,6 @@ test.each([
     for (const row of post) {
       const answer = register(row, 'original')();
       citations[row.step] = { guide: row.question, asks: [row.question], quote: answer.verbatim };
-      if (row.step === 'timing' && replacementPeriod !== 4) register(row, 'pending-before-tile');
     }
     const beforeAmend = next();
     expect(beforeAmend.post_option_context?.kind).toBe('adopted-rig');

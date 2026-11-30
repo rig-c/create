@@ -14,8 +14,10 @@ import { PAUSED_STAGE, stageIndex } from './stages.ts';
 import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import type { JsonObject } from './templates.ts';
 
-type Reask = { code: string; message: string; producer?: true };
+type Reask = { code: string; message: string };
 type RebuildChoice = { setPath: string; reask?: Reask; basis?: string };
+
+export const POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE = 'If Parts refuses, read the failure code in the terminal, register fresh option sets for camera_depth and post_composition with interview-options, and re-answer both with the owner.';
 
 export interface PostRebuild {
   from: string;
@@ -148,7 +150,7 @@ export function postRebuildWarning(rebuild: PostRebuild): Finding | undefined {
   const reasking = [...rebuild.choices.values()].some(choice => choice.reask);
   const remedy = rebuild.green ? 'Record the verified direction.'
     : reasking ? 'Complete the re-asks before composing direction.'
-      : 'Prepare the current motion and stage and compose the direction to verify the pending answers.';
+      : `Prepare the current motion and stage and compose the direction to verify the pending answers. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`;
   return { code: 'POST_REBUILD_ANSWERS_CARRIED', path: 'interview.post',
     message: `interview.post: After the rig rebuild, ${summaries.join(', ')}. ${remedy}` };
 }

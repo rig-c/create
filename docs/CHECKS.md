@@ -2274,8 +2274,7 @@ Parts directory before rebuilding motion and direction.
 
 | Code | Finding and remedy |
 | --- | --- |
-| `POST_REBUILD_ANSWERS_CARRIED` | WARN from `next` after a rig rebuild. It names the recorded answers whose checks passed, the values or bindings compared, and which answers are carried pending compose. Complete the current motion and compose steps to verify the pending answers before recording direction. |
-| `POST_REBUILD_COMPOSE_INVALID` | The compose attempt could not start safely or its result could not be bound to a normal Parts exit and unchanged inputs. Preserve the occupied output and diagnostics, then run `rig-create next` against the current inputs. |
+| `POST_REBUILD_ANSWERS_CARRIED` | WARN from `next` after a rig rebuild. It names the recorded answers whose checks passed, the values or bindings compared, and which answers are carried pending compose. Complete the current motion and compose steps to verify the pending answers before recording direction. If Parts refuses, read the failure code in the terminal, register fresh option sets for `camera_depth` and `post_composition` with `interview-options`, and re-answer both with the owner. |
 
 ## Scratch folder bindings
 

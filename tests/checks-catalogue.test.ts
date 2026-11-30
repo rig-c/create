@@ -18,7 +18,6 @@ const nonDiagnosticLiterals: Readonly<Record<string, readonly string[]>> = {
     'JOB_REQUEST_INVALID', 'JOB_SOURCE_UNRETAINABLE',
   ],
   'src/parts-check.ts': ['PARTS_DRAW_ORDER_INVERTED', 'PARTS_INVENTED_MATERIAL'], // producer report row labels
-  'src/post-rebuild-compose.ts': ['CHECK_RIGC_GREEN', 'COMPOSE_RIGC_GREEN'], // producer wrapper diagnostics excluded from re-asks
   'src/rig-check-report.ts': ['SOURCE_EXPOSURE'], // source check ID
 };
 

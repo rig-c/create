@@ -7,7 +7,6 @@ import { CHECKPOINT_EVIDENCE_HELP, checkpointEvidenceCommand, checkpointTableCom
 import { INTAKE_HELP, intakeCommand, intakeReportCommand } from './intake.ts';
 import { DIRECTION_HELP, directionCommand } from './direction-writers.ts';
 import { SCENE_HELP, sceneCommand } from './scene-writers.ts';
-import { POST_REBUILD_COMPOSE_HELP, composeRebuildCommand } from './post-rebuild-compose.ts';
 import { join } from 'node:path';
 import { runningCreateVersion } from './pins.ts';
 
@@ -227,7 +226,6 @@ ${STRUCTURE_SNAPSHOT_HELP}
 ${CORRECTION_HELP}
 
 ${SCENE_HELP}
-${POST_REBUILD_COMPOSE_HELP}
 
 ${DIRECTION_HELP}
 
@@ -328,10 +326,7 @@ const COMMANDS: Record<string, { run: Command; help: string }> = {
   restart: { run: restartCommand, help: RESTART_HELP },
   'structure-snapshot': { run: structureSnapshotCommand, help: STRUCTURE_SNAPSHOT_HELP },
   correction: { run: correctionCommand, help: CORRECTION_HELP },
-  scene: {
-    run: (args, now) => args[0] === 'compose-rebuild' ? composeRebuildCommand(args.slice(1), now) : sceneCommand(args, now),
-    help: `${SCENE_HELP}\n${POST_REBUILD_COMPOSE_HELP}`,
-  },
+  scene: { run: sceneCommand, help: SCENE_HELP },
   direction: { run: directionCommand, help: DIRECTION_HELP },
   derived: { run: derivedCommand, help: DERIVED_HELP },
   'split-captions': { run: splitCaptionsCommand, help: SPLIT_CAPTIONS_HELP },

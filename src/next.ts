@@ -1,6 +1,5 @@
 import { replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
-import { activePostRebuild, postRebuildWarning, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
-import { DIRECTION_INTENT_PATH, hasPostRebuildAttempt, readPostRebuildRefusal } from './post-rebuild-compose.ts';
+import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
@@ -286,7 +285,6 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string): boolean 
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
-const POST_COMPOSE_REASK_PREFIX = 'The Parts compose attempt used';
 
 function delegatedAsks(dir: string, item: Item): string[] {
   const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
@@ -705,9 +703,8 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
       }
       return questions.flatMap(move => [move, ...ownerChatPickMove(dir, project, move, item.id)]);
     }
-    const prefix = choice.reask.producer ? POST_COMPOSE_REASK_PREFIX : POST_RIG_REASK_PREFIX;
     return [{ role: 'agent', field: item.path, awaits: item.path, command: optionCommand(item.id, dir),
-      act: `${prefix} ${choice.setPath}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat. ${choice.reask.code}: ${choice.reask.message}` }];
+      act: `${POST_RIG_REASK_PREFIX} ${choice.setPath}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat. ${choice.reask.code}: ${choice.reask.message}` }];
   });
   if (repairs.length === 0) {
     // A rebuilt take still needs recording even when the old project is accepted.
@@ -1404,6 +1401,7 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
 }
 
 const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
+const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 
 type TiledDirectionIntent = { duration: number; repair?: string };
@@ -1569,10 +1567,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
-  if (rebuild && (hasPostRebuildAttempt(dir, from) || !composed && retouchPathExists(dir, from))) return {
-    role: 'producer', field, awaits: field, command: null,
-    act: `DIRECTION_COMPOSE_RUN: ${from}: Parts did not leave a complete compose receipt bound to the current inputs. Preserve the tree and the original Parts diagnostics for inspection before proceeding.`,
-  };
+  if (rebuild && !composed && retouchPathExists(dir, from)) {
+    return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`);
+  }
   if (composed) {
     if (rebuild) {
       try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
@@ -1612,8 +1609,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
   const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
-    command: rebuild ? `rig-create scene compose-rebuild ${shellWord(dir)} --out ${from}` : inProject(compose),
-    act: `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
+    command: inProject(compose),
+    act: rebuild
+      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`
+      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -1873,18 +1872,6 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const items = collectItems(project, { collection });
   const currentPath = isCurrentPathProject(project, items);
   const rebuild = activePostRebuild(dir, project, items, now, report);
-  if (rebuild && !report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.motion')) {
-    const codes = readPostRebuildRefusal(dir, project, items, rebuild.from, now);
-    if (codes.length) for (const item of items) {
-      if ((item.id !== 'camera_depth' && item.id !== 'post_composition') || !('answer' in item.state)) continue;
-      const choice = item.state.answer.choice;
-      const setPath = isObject(choice) && isObject(choice.set) ? String(choice.set.path) : item.path;
-      const prior = rebuild.choices.get(item.id);
-      if (prior?.reask) continue;
-      rebuild.choices.set(item.id, { setPath, reask: { producer: true, code: codes.join(', '),
-        message: `Parts refused the bound compose attempt for camera_depth and post_composition. Register fresh sets for both questions before relaying either pick. Preserve ${rebuild.from} at an unused path before composing again.` } });
-    }
-  }
   const derivedTiming = rebuild?.choices.get('post_timing')?.basis !== undefined && replacedTiledTiming(dir, project, items, now);
   const canComposeRebuild = rebuild && ![...rebuild.choices.values()].some(choice => choice.reask) ? rebuild : undefined;
   // A stale pending set stays in the project as evidence while next uses the carried answer.
@@ -3325,7 +3312,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
-      || move.act.startsWith(POST_COMPOSE_REASK_PREFIX) || move.field === 'git.baseline'
+      || move.field === 'git.baseline'
       || move.act.startsWith(OPTIONAL_SIGNOFF_PREFIX))) {
       lines.push(`    ${move.act}`);
     }

@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
-import { spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
-import { nextProject } from '../src/next.ts';
-import { composeRebuildCommand } from '../src/post-rebuild-compose.ts';
+import { formatNext, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
@@ -20,12 +18,13 @@ const intentPath = 'specs/direction/intent.json';
 const motionPath = 'outputs/rig/motion.json';
 const choicePath = 'evidence/interview/post_composition.json';
 const build = 'derived/compose-character';
-const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/cli.ts'));
+const seamFlags = ['--loop-seam-bar', '8,0', '--loop-seam-cap', '12'];
+const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 
-function setup(change: 'strength' | 'period' | 'removed' | 'added' | 'camera' | 'idle' | 'derived' | 'untiled') {
+function setup(change: 'strength' | 'removed' | 'added' | 'camera' | 'idle' | 'derived', stage = change === 'strength' ? 'accepted' : 'post') {
   const dir = fixture(project => {
-    if (change === 'strength') return; // Also exercise a stale direction on an accepted project.
-    project.stage = 'post';
+    if (stage === 'accepted') return; // Also exercise a stale direction on an accepted project.
+    project.stage = stage;
     project.advances = arr(project.advances).filter(move => !['direction-review', 'accepted'].includes(String(obj(move).stage)));
     project.signoffs = arr(project.signoffs).filter(signoff => obj(signoff).stage !== 'direction-review');
   }, 'example-current/project.json');
@@ -53,11 +52,10 @@ function setup(change: 'strength' | 'period' | 'removed' | 'added' | 'camera' | 
   const guide = obj(composition.guide);
   const value = obj(guide.value);
   const compose = obj(value.compose);
-  obj(compose.character).with_idle = { wind: change === 'untiled' ? false : 2 };
+  obj(compose.character).with_idle = { wind: 2 };
   compose.idle = { duration: 4 };
   const scene = read(scenePath);
   Object.assign(obj(arr(scene.characters)[0]), obj(compose.character));
-  if (change === 'untiled') obj(arr(scene.characters)[0]).canvas_clip = true;
   obj(obj(scene.animations).idle).duration = 4;
   if (change === 'camera') scene.camera = { tracks: { idle: [{ t: 0, zoom: 1 }] } };
   const sceneBinding = write(scenePath, scene);
@@ -81,7 +79,6 @@ function setup(change: 'strength' | 'period' | 'removed' | 'added' | 'camera' | 
   write(intentPath, { take: { duration: 4, loop: true }, citations: direction.citations! });
 
   switch (change) {
-    case 'period': animations.wind = clip(3, 1); break;
     case 'removed': delete animations.wind; break;
     case 'added': animations.gust = clip(2, 1); break;
     case 'idle': obj(animations.idle).duration = 5; break;
@@ -95,11 +92,14 @@ function setup(change: 'strength' | 'period' | 'removed' | 'added' | 'camera' | 
   rigNode.at = new Date(EXAMPLE_NOW - 60_000).toISOString();
   write('project.json', project);
   if (change === 'camera') appendFileSync(join(dir, scenePath), ' ');
-  return { dir, read, originalMotion, project };
+  return { dir, read, write, originalMotion };
 }
 
 const warning = (next: ReturnType<typeof nextProject>) => next.warnings?.find(row => row.code === 'POST_REBUILD_ANSWERS_CARRIED')?.message;
 const reasks = (next: ReturnType<typeof nextProject>) => next.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
+const composeMove = (next: ReturnType<typeof nextProject>) => next.moves.find(move => move.command?.includes(' && rig-parts compose '));
+const recordsDirection = (next: ReturnType<typeof nextProject>) => next.moves.some(move => move.command?.startsWith('rig-create record direction '));
+const refusalGuidance = 'If Parts refuses, read the failure code in the terminal, register fresh option sets for camera_depth and post_composition with interview-options, and re-answer both with the owner.';
 
 function prepare(dir: string) {
   const scene = sceneCommand(['write', dir, '--compose-scene', scenePath], EXAMPLE_NOW);
@@ -114,16 +114,21 @@ function prepare(dir: string) {
   expect(stage.exit, stage.stderr).toBe(0);
   const ready = nextProject(dir, EXAMPLE_NOW);
   expect(ready.refusals).toEqual([]);
-  const command = ready.moves.find(move => move.command?.startsWith('rig-create scene compose-rebuild '))?.command;
-  const from = /--out (outputs\/direction\.next-[a-f0-9]{64})$/.exec(command ?? '')?.[1];
+  const command = composeMove(ready)?.command;
+  const from = /--out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command ?? '')?.[1];
   expect(from, JSON.stringify(ready.moves)).toBeDefined();
-  expect(command).toBe(`rig-create scene compose-rebuild ${dir} --out ${from}`);
+  expect(command).toBe(`(cd ${dir} && rig-parts compose --scene ${scenePath} --out ${from} ${seamFlags.join(' ')})`);
   return from!;
 }
 
-const produce = (dir: string, from: string) => Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli-at.ts'),
-  new Date(EXAMPLE_NOW).toISOString(), 'scene', 'compose-rebuild', dir, '--out', from],
-{ cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+function create(dir: string, now: number, ...args: string[]): string {
+  const command = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString(), ...args];
+  const result = Bun.spawnSync(command, { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+  if (result.exitCode !== 0) {
+    throw new Error(`${command.map(arg => JSON.stringify(arg)).join(' ')} exited ${result.exitCode}\n${result.stdout}${result.stderr}`);
+  }
+  return result.stdout.toString();
+}
 
 test('a strength-only rebuild carries timing, verifies the pair through real Parts compose, then records direction', () => {
   const { dir, read, originalMotion } = setup('strength');
@@ -146,11 +151,12 @@ test('a strength-only rebuild carries timing, verifies the pair through real Par
   cpSync(join(dir, 'outputs/direction'), join(dir, from), { recursive: true });
   const stale = nextProject(dir, EXAMPLE_NOW);
   expect(warning(stale)).toContain('post_composition carried pending compose');
-  expect(stale.moves.some(move => move.command?.startsWith('rig-create record direction '))).toBe(false);
+  expect(recordsDirection(stale)).toBe(false);
   expect(stale.moves.find(move => move.field === 'current.direction')?.act).toMatch(/DIRECTION_COMPOSE_RUN_(SCENE|RIG)/);
   rmSync(join(dir, from), { recursive: true });
 
-  const result = produce(dir, from);
+  const result = Bun.spawnSync([process.execPath, partsCli, 'compose', '--scene', scenePath, '--out', from, ...seamFlags],
+    { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
   expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
   const green = nextProject(dir, EXAMPLE_NOW);
   expect(reasks(green)).toEqual([]);
@@ -166,74 +172,67 @@ test('a strength-only rebuild carries timing, verifies the pair through real Par
   expect(read('project.json').interview).toEqual(before);
 }, 60_000);
 
-test('a duration-only RED re-asks both against exact Parts evidence and rejects copied or stale evidence', () => {
-  const { dir } = setup('period');
+test('both carried choices can be registered afresh and re-answered through owner chat while compose is pending', () => {
+  const { dir, read, write } = setup('strength', 'post');
   const from = prepare(dir);
-  const result = produce(dir, from);
-  expect(result.exitCode).toBe(1);
-  expect(result.stdout.toString()).toContain('FAIL  SCENE_WITH_IDLE_DURATION:');
-  expect(existsSync(join(dir, from, 'compose-run.json'))).toBe(false);
-  expect(existsSync(join(dir, from, 'check/check.json'))).toBe(false);
-  expect(readFileSync(join(dir, from, 'compose.stdout'))).toEqual(Buffer.from(result.stdout));
-  expect(readFileSync(join(dir, from, 'compose.stderr'))).toEqual(Buffer.from(result.stderr));
-  const red = nextProject(dir, EXAMPLE_NOW);
-  expect(reasks(red).map(({ field, act }) => [field, act])).toEqual([
-    ['interview.post.items[camera_depth].guide', expect.stringContaining('SCENE_WITH_IDLE_DURATION: Parts refused the bound compose attempt for camera_depth and post_composition.')],
-    ['interview.post.items[post_composition].guide', expect.stringContaining('SCENE_WITH_IDLE_DURATION: Parts refused the bound compose attempt for camera_depth and post_composition.')],
-  ]);
-  expect(warning(red)).toContain('post_timing carried');
-  expect(warning(red)).not.toContain('pending compose');
-  const archived = `${from}-archived`;
-  renameSync(join(dir, from), join(dir, archived));
-  cpSync(join(dir, archived), join(dir, from), { recursive: true });
-  expect(reasks(nextProject(dir, EXAMPLE_NOW))).toEqual([]);
-  rmSync(join(dir, from), { recursive: true });
-  renameSync(join(dir, archived), join(dir, from));
-  appendFileSync(join(dir, intentPath), ' ');
-  expect(reasks(nextProject(dir, EXAMPLE_NOW))).toEqual([]);
-}, 25_000);
+  const next = nextProject(dir, EXAMPLE_NOW);
+  expect(reasks(next)).toEqual([]);
+  expect(recordsDirection(next)).toBe(false);
+  expect(existsSync(join(dir, from))).toBe(false);
+  expect(warning(next)).toContain('camera_depth carried pending compose');
+  expect(warning(next)).toContain('post_composition carried pending compose');
+  const text = formatNext(next);
+  expect(text).toContain(`    Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${refusalGuidance}`);
+  expect(text.split('\n').find(line => line.includes('WARN [POST_REBUILD_ANSWERS_CARRIED]:'))).toContain(refusalGuidance);
+  expect(next.post_option_context?.kind).toBe('current-rig');
 
-test('a real non-numeric Parts refusal binds the staged input and re-asks both', () => {
-  const { dir } = setup('untiled');
-  const from = prepare(dir);
-  const result = produce(dir, from);
-  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(1);
-  expect(result.stdout.toString()).toContain('FAIL  SCENE_CHARACTER_CLIP_UNUSED:');
-  const moves = reasks(nextProject(dir, EXAMPLE_NOW));
-  expect(moves.map(move => move.act)).toEqual([
-    expect.stringContaining('SCENE_CHARACTER_CLIP_UNUSED:'),
-    expect.stringContaining('SCENE_CHARACTER_CLIP_UNUSED:'),
-  ]);
-  appendFileSync(join(dir, build, 'rig/motion.json'), ' ');
-  expect(reasks(nextProject(dir, EXAMPLE_NOW))).toEqual([]);
-}, 25_000);
+  const questions = ['camera_depth', 'post_composition'] as const;
+  const item = (id: typeof questions[number]) => arr(obj(obj(read('project.json').interview).post).items).map(obj)
+    .find(row => row.id === id)!;
+  const sets = questions.map(question => {
+    const original = read(`evidence/interview/${question}.json`);
+    if (question === 'post_composition') {
+      const [, alternative] = arr(obj(arr(original.asks)[0]).options).map(obj);
+      const compose = obj(obj(alternative!.fragment).compose);
+      obj(compose.character).with_idle = { wind: 2 };
+      compose.idle = { duration: 4 };
+      alternative!.reason = 'The take lasts 4 seconds.';
+    }
+    const id = `${question}-after-rebuild`;
+    const set = write(`evidence/interview/${id}.json`, {
+      ...original, id, context: next.post_option_context!, drafted_at: new Date(EXAMPLE_NOW).toISOString(),
+    });
+    expect(JSON.parse(create(dir, EXAMPLE_NOW, 'interview-options', question, '.', '--file', set.path))).toEqual(set);
+    return { question, set };
+  });
+  for (const { question, set } of sets) expect(item(question).pending_options).toEqual(set);
+  const registered = nextProject(dir, EXAMPLE_NOW);
+  expect(registered.refusals).toEqual([]);
+  for (const question of questions) {
+    expect(registered.moves).toContainEqual(expect.objectContaining({
+      command: expect.stringContaining(`rig-create interview-answer ${question} `),
+    }));
+  }
+  expect(composeMove(registered)).toBeUndefined();
+  expect(recordsDirection(registered)).toBe(false);
 
-test('a producer refusal concurrent with an intent edit keeps diagnostics without re-asking', () => {
-  const { dir } = setup('period');
-  const from = prepare(dir);
-  expect(() => composeRebuildCommand([dir, '--out', from], EXAMPLE_NOW, (cwd, args) => {
-    const result = spawnSync(process.execPath, [partsCli, ...args], { cwd });
-    expect(result.stdout.toString()).toContain('FAIL  SCENE_WITH_IDLE_DURATION:');
-    appendFileSync(join(dir, intentPath), ' ');
-    return result;
-  })).toThrow(expect.objectContaining({ code: 'POST_REBUILD_COMPOSE_INVALID' }));
-  expect(readFileSync(join(dir, from, 'compose.stdout'), 'utf8')).toContain('FAIL  SCENE_WITH_IDLE_DURATION:');
-  expect(reasks(nextProject(dir, EXAMPLE_NOW))).toEqual([]);
-}, 25_000);
-
-test.each(['usage', 'signal'] as const)('a %s exit cannot promote even a complete Parts refusal transcript', mode => {
-  const { dir, read } = setup('period');
-  const from = prepare(dir);
-  const run = (cwd: string, args: string[]) => {
-    const result = spawnSync(process.execPath, [partsCli, ...args], { cwd });
-    expect(result.stdout.toString()).toContain('FAIL  SCENE_WITH_IDLE_DURATION:');
-    return mode === 'usage' ? { ...result, status: 2 } : { ...result, status: null, signal: 'SIGTERM' as const };
-  };
-  const wrapper = () => composeRebuildCommand([dir, '--out', from], EXAMPLE_NOW, run);
-  if (mode === 'usage') expect(wrapper()).toBe(2);
-  else expect(wrapper).toThrow(expect.objectContaining({ code: 'POST_REBUILD_COMPOSE_INVALID' }));
-  expect(read(`${from}/compose-attempt.json`)).toMatchObject(mode === 'usage' ? { exit: 2, signal: null } : { exit: null, signal: 'SIGTERM' });
-  expect(reasks(nextProject(dir, EXAMPLE_NOW))).toEqual([]);
+  for (const [index, { question, set }] of sets.entries()) {
+    const now = EXAMPLE_NOW + index + 1;
+    const path = `evidence/interview/${question}-owner.txt`;
+    const ownerWords = `Keep the proposed ${question} for the rebuilt rig.\n`;
+    writeFileSync(join(dir, path), ownerWords);
+    const answer = JSON.parse(create(dir, now, 'interview-answer', question, '.', '--set', set.path, '--sha256', set.sha256,
+      '--pick', `${question}=keep`, '--by', 'owner', '--owner-chat', path,
+      '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent'));
+    expect(answer).toMatchObject({ source: 'owner chat, relayed', owner_words: ownerWords, choice: { set } });
+    expect(item(question).guide).toEqual(answer);
+    expect(item(question).pending_options).toBeUndefined();
+  }
+  const reanswered = nextProject(dir, EXAMPLE_NOW + sets.length);
+  expect(reanswered.refusals).toEqual([]);
+  expect(warning(reanswered) ?? '').not.toMatch(/camera_depth carried|post_composition carried/);
+  expect(recordsDirection(reanswered)).toBe(false);
+  expect(existsSync(join(dir, from))).toBe(false);
 }, 25_000);
 
 test.each([['removed', 'extra ["wind"]'], ['added', 'missing ["gust"]']] as const)(
@@ -242,7 +241,7 @@ test.each([['removed', 'extra ["wind"]'], ['added', 'missing ["gust"]']] as cons
     const next = nextProject(dir, EXAMPLE_NOW);
     expect(reasks(next).map(({ act }) => act)).toEqual([expect.stringContaining('COMPOSE_WIND_DECLARATION:')]);
     expect(reasks(next)[0]!.act).toContain(diagnostic);
-    expect(next.moves.some(move => move.command?.includes('compose-rebuild'))).toBe(false);
+    expect(composeMove(next)).toBeUndefined();
   });
 
 test('changed selected camera scene bytes re-ask camera and the composition that owns the binding', () => {
@@ -252,7 +251,7 @@ test('changed selected camera scene bytes re-ask camera and the composition that
     ['interview.post.items[camera_depth].guide', expect.stringContaining('INTERVIEW_CAMERA_SCENE_INVALID:')],
     ['interview.post.items[post_composition].guide', expect.stringContaining('INTERVIEW_CAMERA_SCENE_INVALID:')],
   ]);
-  expect(next.moves.some(move => move.command?.includes('compose-rebuild'))).toBe(false);
+  expect(composeMove(next)).toBeUndefined();
 });
 
 test('an idle period change re-asks timing while a bound matching derived citation carries it', () => {

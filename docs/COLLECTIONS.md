@@ -277,10 +277,12 @@ On the current path, no stage waits on a recorded approval gate: neither
 `collection --check`, `collection pin` nor `next` requires `signoffs[]` entries
 on passed stages. Tell the owner each stage's plan in chat and move on; any
 stored `signoffs[]` entries are checked for human authorship (`SIGNOFF_NOT_HUMAN`)
-and known collection stage names (`SIGNOFF_UNKNOWN_STAGE`). A collection whose
-`stage` is `"paused"` still requires a `{ "stage": "paused" }` entry in
-`signoffs[]` (`PAUSED_UNSIGNED`), and while paused its effective stage is the
-first signoff-capable stage without a stage-level signature (or `accepted`).
+and known collection stage names (`SIGNOFF_UNKNOWN_STAGE`). A current-path
+collection at `"paused"` is admitted unsigned with a `pauses[]` entry dated from
+`CURRENT_PAUSE_SINCE` (`signoff: null`), while a stored signed pause validates
+its human `{ "stage": "paused" }` sign-off (`PAUSED_UNSIGNED`, `PAUSE_MALFORMED`);
+while paused its effective stage is the first signoff-capable stage without a
+stage-level signature (or `accepted`).
 
 | Stage | Scope | What happens |
 | --- | --- | --- |
@@ -292,7 +294,7 @@ first signoff-capable stage without a stage-level signature (or `accepted`).
 | `post` | Collection | Compose the lineup, layers and collection outputs under `outputs/v<N>/`, then freeze each collection build with `rig-create collection pin`. |
 | `direction-review` | Collection | Inspect the pinned collection output with the owner and address any member or composition feedback. |
 | `accepted` | Collection | Completed collection output. |
-| `paused` | Collection | Work stopped with a `{ "stage": "paused" }` sign-off in `collection.json`. |
+| `paused` | Collection | Work stopped with a current-path `pauses[]` entry (from `CURRENT_PAUSE_SINCE`) or a human `{ "stage": "paused" }` sign-off in `collection.json`. |
 
 Run `rig-create next [<dir>] [--json]` on a collection folder to inspect its
 current stage, any collection-record refusals and remedies, each member's
@@ -435,9 +437,10 @@ Pin findings name the affected member or pin entry:
 
 The check also validates the collection record: `schema` (`SCHEMA_UNKNOWN`),
 `stage` (`STAGE_UNKNOWN`; a stale `stage_values` list warns
-`STAGE_VALUES_STALE`), scratch-path bindings, any recorded `signoffs[]` entries
-(`SIGNOFF_NOT_HUMAN`, `SIGNOFF_UNKNOWN_STAGE`, and `PAUSED_UNSIGNED` when
-`stage` is `"paused"`), the collection's own questions, shared framing answers
+`STAGE_VALUES_STALE`), scratch-path bindings, any recorded `signoffs[]` and `pauses[]` entries
+(`SIGNOFF_NOT_HUMAN`, `SIGNOFF_UNKNOWN_STAGE`, `PAUSE_MALFORMED`, and
+`PAUSED_UNSIGNED` when `stage` is `"paused"` without a current pause entry or
+human `paused` sign-off), the collection's own questions, shared framing answers
 and shared waypoint guides (`INTERVIEW_INCOMPLETE` at `interview`,
 `COLLECTION_ITEM_SILENT` after it, and `COLLECTION_ANSWER_DEFERRED` before a
 deferral deadline; `post.items` guides the same from `post-interview`), and

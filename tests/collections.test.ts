@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { COLLECTION_STAGE_VALUES } from '../src/collection.ts';
+import { outputSetHash } from '../src/current.ts';
 import { checkCollection } from '../src/pins-check.ts';
+import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { cli, gitEnv, run, tempDir, type TempDirScope } from './helpers.ts';
 import { checkProject } from './clock.ts';
@@ -553,5 +555,225 @@ describe('collection answer deferrals', () => {
     reference.answer = { deferred: { by: 'user', at: '2026-11-06T00:00:00Z', reason: 'Later', until_stage: 'post' }, delegated: false, value: 'invalid', verbatim: 'invalid' };
     expect(checkProject(member, p).refusals.filter(f => f.path === 'interview.framing[reference].answer').map(f => f.code)).toEqual(['ANSWER_MALFORMED']);
     expect(cli(['collection', 'answer', 'reference', dir, '--by', 'user', '--defer-until', 'post', '--reason-file', 'reason.txt'], dir, ENV).stderr).toContain('ANSWER_MALFORMED');
+  });
+});
+
+describe('collection pause checks (#1202)', () => {
+  const AFTER_SINCE = '2026-11-29T00:00:00Z';
+  const BEFORE_SINCE = new Date(Date.parse(CURRENT_PAUSE_SINCE) - 1).toISOString();
+
+  function currentRigNode(label: string): JsonObject {
+    const run = { path: 'outputs/rig/build-run.json', sha256: sha(`run ${label}`), bytes: 8 };
+    const report = { path: 'outputs/rig/report.json', sha256: sha(`report ${label}`), bytes: 8 };
+    const model = { path: 'outputs/rig/skeleton.json', sha256: sha(`model ${label}`), bytes: 8 };
+    const files = [run, report, model];
+    return {
+      at: '2026-11-28T01:00:00.000Z',
+      built_by: 'agent',
+      built_with: { '@rig-c/parts': '2.69.0' },
+      files,
+      files_sha256: outputSetHash(files),
+      built_from: [],
+      run: { path: run.path, sha256: run.sha256 },
+      report: { path: report.path, sha256: report.sha256 },
+      rebuild: { recorded: false, note: 'Synthetic fixture has no replay.' },
+    };
+  }
+
+  function currentCollection(pinned = false): string {
+    const dir = initCollection();
+    editCollection(dir, answerAll);
+    expect(addMember(dir, 'keeper').code).toBe(0);
+    if (pinned) {
+      const memberFile = join(dir, 'members', 'keeper', 'project.json');
+      const member = readJson(memberFile);
+      member.current = { rig: currentRigNode('keeper') };
+      writeJson(memberFile, member);
+      expect(run(['git', 'commit', '-q', '-m', 'member current rig', '--', 'members/keeper/project.json'], dir, ENV).code).toBe(0);
+      collectionOutput(dir, 1);
+      expect(cli(['collection', 'pin', dir, '--changed', 'current lineup'], dir, ENV).code).toBe(0);
+    }
+    return dir;
+  }
+
+  test.each([false, true])('admits an unsigned current-path collection pause from CURRENT_PAUSE_SINCE (pinned=%s)', (pinned) => {
+    const dir = currentCollection(pinned);
+    const file = join(dir, 'collection.json');
+    const c = readJson(file);
+    c.stage = 'paused';
+    c.signoffs = [];
+    c.pauses = [{
+      from_stage: 'members',
+      stage: 'paused',
+      by: 'owner',
+      at: CURRENT_PAUSE_SINCE,
+      verbatim: 'Hold the synthetic collection.\n',
+      signoff: null,
+    }];
+    writeJson(file, c);
+
+    const report = checkCollection(dir);
+    expect(report.refusals.map(f => f.code)).toEqual([]);
+    expect(report.warnings.map(f => f.code)).toEqual([]);
+    expect(report.ok).toBe(true);
+    expect(report.stage).toBe('paused');
+    expect(report.effective_stage).toBe('interview');
+    expect(cli(['collection', '--check', dir], dir, ENV).code).toBe(0);
+    expect(cli(['interview', '--check', dir], dir, ENV).code).toBe(0);
+    const nextRes = cli(['next', dir, '--json'], dir, ENV);
+    expect(nextRes.code).toBe(0);
+    expect(JSON.parse(nextRes.stdout).refusals).toEqual([]);
+
+    // collection answer also validates cleanly while the current-path collection is paused unsigned.
+    writeFileSync(join(dir, 'answer.json'), JSON.stringify(ANSWER('Updated lineup while paused.')));
+    const answered = cli(['collection', 'answer', 'composition', dir, '--by', 'owner', '--value-file', 'answer.json'], dir, ENV);
+    expect(answered.stderr).toBe('');
+    expect(answered.code).toBe(0);
+    expect(checkCollection(dir).refusals).toEqual([]);
+  });
+
+  test('refuses unsigned collection pauses before CURRENT_PAUSE_SINCE, without pause history, on numbered collections, or with malformed entries', () => {
+    const dir = currentCollection(true);
+    const file = join(dir, 'collection.json');
+    const base = (): JsonObject => {
+      const c = readJson(file);
+      c.stage = 'paused';
+      c.signoffs = [];
+      c.pauses = [{
+        from_stage: 'members',
+        stage: 'paused',
+        by: 'owner',
+        at: AFTER_SINCE,
+        verbatim: 'Hold the synthetic collection.\n',
+        signoff: null,
+      }];
+      return c;
+    };
+
+    const preCutoff = base();
+    obj(arr(preCutoff.pauses)[0]).at = BEFORE_SINCE;
+    writeJson(file, preCutoff);
+    expect(checkCollection(dir).refusals.map(f => f.code)).toEqual(['PAUSED_UNSIGNED', 'PAUSE_MALFORMED']);
+
+    const noHistory = base();
+    delete noHistory.pauses;
+    writeJson(file, noHistory);
+    expect(checkCollection(dir).refusals.map(f => f.code)).toEqual(['PAUSED_UNSIGNED']);
+
+    for (const mutate of [
+      (entry: JsonObject) => { entry.by = 'agent'; },
+      (entry: JsonObject) => { entry.from_stage = 'accepted'; },
+      (entry: JsonObject) => { entry.from_stage = 'rigging'; },
+      (entry: JsonObject) => { delete entry.verbatim; },
+      (entry: JsonObject) => { delete entry.signoff; },
+    ]) {
+      const candidate = base();
+      mutate(obj(arr(candidate.pauses)[0]));
+      writeJson(file, candidate);
+      expect(checkCollection(dir).refusals.map(f => f.code)).toContain('PAUSE_MALFORMED');
+    }
+
+    // A numbered collection still requires a human paused sign-off even after CURRENT_PAUSE_SINCE.
+    const numbered = initCollection();
+    editCollection(numbered, answerAll);
+    expect(addMember(numbered, 'keeper').code).toBe(0);
+    build(numbered, 'keeper', 1, 'first');
+    const unpinnedNumbered = readJson(join(numbered, 'collection.json'));
+    unpinnedNumbered.stage = 'paused';
+    unpinnedNumbered.pauses = [{
+      from_stage: 'members',
+      stage: 'paused',
+      by: 'owner',
+      at: AFTER_SINCE,
+      verbatim: 'Hold the numbered collection.\n',
+      signoff: null,
+    }];
+    writeJson(join(numbered, 'collection.json'), unpinnedNumbered);
+    expect(checkCollection(numbered).refusals.map(f => f.code)).toEqual(['PAUSED_UNSIGNED', 'PAUSE_MALFORMED']);
+
+    unpinnedNumbered.stage = 'post';
+    delete unpinnedNumbered.pauses;
+    for (const item of arr(obj(obj(unpinnedNumbered.interview).post).items)) obj(item).guide = ANSWER('post direction');
+    writeJson(join(numbered, 'collection.json'), unpinnedNumbered);
+    collectionOutput(numbered, 1);
+    expect(cli(['collection', 'pin', numbered, '--changed', 'numbered v1'], numbered, ENV).code).toBe(0);
+    const pinnedNumbered = readJson(join(numbered, 'collection.json'));
+    pinnedNumbered.stage = 'paused';
+    pinnedNumbered.pauses = [{
+      from_stage: 'post',
+      stage: 'paused',
+      by: 'owner',
+      at: AFTER_SINCE,
+      verbatim: 'Hold the pinned numbered collection.\n',
+      signoff: null,
+    }];
+    writeJson(join(numbered, 'collection.json'), pinnedNumbered);
+    expect(checkCollection(numbered).refusals.map(f => f.code)).toEqual(['PAUSED_UNSIGNED', 'PAUSE_MALFORMED']);
+  });
+
+  test('validates stored signed collection pauses and refuses tampering', () => {
+    const dir = currentCollection(true);
+    const file = join(dir, 'collection.json');
+    const signedAt = '2026-11-29T01:00:00.000Z';
+    const validSigned = (): JsonObject => {
+      const c = readJson(file);
+      c.stage = 'paused';
+      c.signoffs = [{
+        stage: 'paused',
+        checkpoint: null,
+        by: 'owner',
+        at: signedAt,
+        verbatim: 'Park the collection here.\n',
+        source: 'owner chat, relayed',
+        said_at: '2026-11-29T00:59:00.000Z',
+        relayed_by: 'synthetic-operator',
+      }];
+      c.pauses = [{
+        from_stage: 'members',
+        stage: 'paused',
+        by: 'owner',
+        at: '2026-11-29T01:01:00.000Z',
+        verbatim: 'Park the collection here.\n',
+        signoff: { stage: 'paused', checkpoint: null, at: signedAt },
+      }];
+      return c;
+    };
+
+    writeJson(file, validSigned());
+    expect(checkCollection(dir)).toMatchObject({ ok: true, refusals: [], warnings: [] });
+
+    for (const [label, tamper, expectedCode] of [
+      ['mismatched pause signoff identity timestamp', (c: JsonObject) => {
+        obj(obj(arr(c.pauses)[0]).signoff).at = '2026-11-29T00:00:00.000Z';
+      }, 'PAUSE_MALFORMED'],
+      ['removed paused signoff behind a signed pause entry', (c: JsonObject) => {
+        c.signoffs = [];
+      }, 'PAUSED_UNSIGNED'],
+      ['agent signer on the paused signoff', (c: JsonObject) => {
+        obj(arr(c.signoffs)[0]).by = 'agent';
+      }, 'SIGNOFF_NOT_HUMAN'],
+      ['non-null checkpoint on a paused signoff', (c: JsonObject) => {
+        delete c.pauses;
+        obj(arr(c.signoffs)[0]).checkpoint = 'lineup';
+      }, 'SIGNOFF_UNKNOWN_CHECKPOINT'],
+      ['unreadable timestamp on a signoff-only pause', (c: JsonObject) => {
+        delete c.pauses;
+        delete obj(arr(c.signoffs)[0]).source;
+        delete obj(arr(c.signoffs)[0]).said_at;
+        delete obj(arr(c.signoffs)[0]).relayed_by;
+        obj(arr(c.signoffs)[0]).at = 'not-a-date';
+      }, 'PAUSED_UNSIGNED'],
+      ['tampered relayed owner chat on a paused signoff', (c: JsonObject) => {
+        delete c.pauses;
+        obj(arr(c.signoffs)[0]).said_at = '2026-11-29T02:00:00.000Z';
+      }, 'OWNER_CHAT_INVALID'],
+    ] as const) {
+      const candidate = validSigned();
+      tamper(candidate);
+      writeJson(file, candidate);
+      const report = checkCollection(dir);
+      expect(report.ok, label).toBe(false);
+      expect(report.refusals.map(f => f.code), label).toContain(expectedCode);
+    }
   });
 });

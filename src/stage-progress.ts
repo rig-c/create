@@ -107,14 +107,19 @@ export function checkAdvances(ctx: Ctx): void {
  * pauses[] is the pause and resume writers' own history, kept apart from advances[] and reopens[], so the
  * move linkage reads exactly what it read before it existed. Only the shape is checked here; the field did not exist before, so no earlier record is refused.
  */
-export function checkPauses(ctx: Ctx): void {
+export function checkRecordPauses(
+  record: JsonObject,
+  refusals: Finding[],
+  inOrder: (stage: string) => boolean,
+  unsignedCurrentPause: (entry: JsonObject) => boolean,
+): void {
   const push = (path: string, why: string): void => {
-    ctx.refusals.push({ code: 'PAUSE_MALFORMED', path, message: `${path}: ${why}; preserve the history and record pauses through pause and resume` });
+    refusals.push({ code: 'PAUSE_MALFORMED', path, message: `${path}: ${why}; preserve the history and record pauses through pause and resume` });
   };
-  if (ctx.project.pauses === undefined) return;
-  if (!Array.isArray(ctx.project.pauses)) { push('pauses', 'must be a list'); return; }
+  if (record.pauses === undefined) return;
+  if (!Array.isArray(record.pauses)) { push('pauses', 'must be a list'); return; }
   let previous = -Infinity;
-  for (const [index, entry] of ctx.project.pauses.entries()) {
+  for (const [index, entry] of record.pauses.entries()) {
     const path = `pauses[${index}]`;
     if (!isObject(entry) || ['stage', 'from_stage', 'by', 'at', 'verbatim'].some(k => typeof entry[k] !== 'string')
       || !Number.isFinite(Date.parse(String(entry.at))) || (entry.source !== undefined && typeof entry.source !== 'string')
@@ -125,24 +130,48 @@ export function checkPauses(ctx: Ctx): void {
     if (at < previous) push(path, 'is dated before the entry before it');
     previous = Math.max(previous, at);
     const from = String(entry.from_stage);
-    const signature = resolveSignoff(ctx.project, entry.signoff);
+    const signature = resolveSignoff(record, entry.signoff);
     if (entry.stage === PAUSED_STAGE) {
-      if (stageIndex(from) < 0 || from === 'accepted') push(path, `pauses from ${from}, which is not a stage in the order before accepted`);
-      else if (isUnsignedCurrentPause(ctx, entry)) continue;
+      if (!inOrder(from) || from === 'accepted') push(path, `pauses from ${from}, which is not a stage in the order before accepted`);
+      else if (unsignedCurrentPause(entry)) continue;
       else if (!isObject(signature) || signature.stage !== PAUSED_STAGE || signature.checkpoint !== null
         || typeof signature.by !== 'string' || signature.by.toLowerCase() === 'agent' || !(Date.parse(String(signature.at)) <= at)) {
         push(path, 'signoff must be the { stage, checkpoint, at } identity of a human paused sign-off dated at or before it');
       }
-    } else if (from !== PAUSED_STAGE || stageIndex(String(entry.stage)) < 0) push(path, 'must enter paused from a stage, or leave paused for a stage in the order');
+    } else if (from !== PAUSED_STAGE || !inOrder(String(entry.stage))) push(path, 'must enter paused from a stage, or leave paused for a stage in the order');
+  }
+}
+
+export function checkPauses(ctx: Ctx): void {
+  checkRecordPauses(ctx.project, ctx.refusals, s => stageIndex(s) >= 0, entry => isUnsignedCurrentPause(ctx, entry));
+}
+
+export function checkPausedStage(
+  record: JsonObject,
+  stage: string,
+  signoffs: readonly { stage: string; checkpoint: string | null; at: number }[],
+  refusals: Finding[],
+  unsignedCurrentPause: (entry: JsonObject) => boolean,
+): void {
+  const pause = asArray(record.pauses).at(-1);
+  if (stage === PAUSED_STAGE && !(isObject(pause) && unsignedCurrentPause(pause))
+    && !signoffs.some((s) => s.stage === PAUSED_STAGE && s.checkpoint === null && Number.isFinite(s.at))) {
+    refusals.push({ code: 'PAUSED_UNSIGNED', path: 'stage', message: 'stage is paused without a current pause entry or a paused sign-off; restore the pause history' });
   }
 }
 
 export const CURRENT_PAUSE_SINCE = '2026-11-28T00:00:00Z';
 
+export function isUnsignedCurrentPauseEntry(entry: JsonObject, currentPath: boolean): boolean {
+  return currentPath && entry.stage === PAUSED_STAGE && entry.signoff === null
+    && Date.parse(String(entry.at)) >= Date.parse(CURRENT_PAUSE_SINCE);
+}
+
 export function isUnsignedCurrentPause(ctx: Pick<Ctx, 'project' | 'items'>, entry: JsonObject): boolean {
-  return entry.stage === PAUSED_STAGE && entry.signoff === null
-    && Date.parse(String(entry.at)) >= Date.parse(CURRENT_PAUSE_SINCE)
-    && isCurrentPathProject({ ...ctx.project, stage: entry.from_stage }, ctx.items);
+  return isUnsignedCurrentPauseEntry(
+    entry,
+    isCurrentPathProject({ ...ctx.project, stage: entry.from_stage }, ctx.items),
+  );
 }
 
 /** Read only the document kind here; checkProject already validates its seal. */

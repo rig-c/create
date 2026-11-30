@@ -38,30 +38,32 @@ function checkInventory(out: string, expected: string): number {
 }
 
 async function generate(out: string, scratch: string, check: boolean): Promise<number> {
-  const bin = join(scratch, 'bin');
-  mkdirSync(bin);
   const clock = join(scratch, 'clock.js');
   // The published bin takes its time from Date.now(). Inject just that clock in the child.
   writeFileSync(clock, 'Date.now = () => Date.parse(process.env.FIXTURE_NOW);\n');
-  writeFileSync(join(bin, 'bun'), '#!/bin/sh\nexec "$FIXTURE_BUN" --preload "$FIXTURE_CLOCK" "$@"\n', { mode: 0o700 });
-  const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, FIXTURE_BUN: process.execPath,
-    FIXTURE_CLOCK: clock, npm_config_cache: join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
-  const firstInstall = join(scratch, 'first-release');
-  mkdirSync(firstInstall);
-  writeFileSync(join(firstInstall, 'package.json'), '{"private":true}\n');
-  const install = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', firstRelease],
-    { cwd: firstInstall, env, stdout: 'pipe', stderr: 'pipe' });
-  if (install.exitCode !== 0) throw Error(`${firstRelease} install exited ${install.exitCode}\n${install.stderr}`);
+  const env = { ...process.env, npm_config_cache: join(scratch, 'npm-cache'), npm_config_update_notifier: 'false' };
+  function installRelease(writer: string, dir: string): string {
+    const root = join(scratch, dir);
+    mkdirSync(root);
+    writeFileSync(join(root, 'package.json'), '{"private":true}\n');
+    const install = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', writer],
+      { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
+    if (install.exitCode !== 0) throw Error(`${writer} install exited ${install.exitCode}\n${install.stderr}`);
+    return root;
+  }
+  const firstInstall = installRelease(firstRelease, 'first-release');
+  const lastInstall = installRelease(release, 'last-release');
   const firstModules = join(firstInstall, 'node_modules');
-  function invoke(writer: string, cwd: string, at: string, args: string[]): Buffer {
-    const result = Bun.spawnSync(['npx', '-y', writer, ...args], {
+  function invoke(writer: string, root: string, cwd: string, at: string, args: string[]): Buffer {
+    const cli = join(root, 'node_modules/@rig-c/create/src/cli.ts');
+    const result = Bun.spawnSync([process.execPath, '--preload', clock, cli, ...args], {
       cwd, env: { ...env, FIXTURE_NOW: at }, stdout: 'pipe', stderr: 'pipe',
     });
     if (result.exitCode !== 0) throw Error(`${writer} ${args.slice(0, 2).join(' ')} exited ${result.exitCode}\n${result.stderr}`);
     return result.stdout;
   }
-  const run = (at: string, ...args: string[]) => invoke(release, scratch, at, args);
-  const runFirst = (at: string, ...args: string[]) => invoke(firstRelease, firstInstall, at, args);
+  const run = (at: string, ...args: string[]) => invoke(release, lastInstall, scratch, at, args);
+  const runFirst = (at: string, ...args: string[]) => invoke(firstRelease, firstInstall, firstInstall, at, args);
   function signoff(dir: string, name: string, at: string, stage: string, n: string, by: string, flags: string[]): void {
     const output = run(at, 'signoff', stage, dir, '--version', n, '--by', by, ...flags, '--json');
     if (output.toString() !== bytes(arr(project(dir).signoffs).at(-1))) throw Error(`${name}: signoff output differs from stored row`);
@@ -140,7 +142,7 @@ async function generate(out: string, scratch: string, check: boolean): Promise<n
   const stillCount = check ? checkInventory(stills, join(frozen, 'stills', 'snapshots')) : readdirSync(stills).length;
   const acts = join(out, 'acts');
   mkdirSync(acts);
-  await generateHistoricalReviewActFixtures(acts, scratch);
+  await generateHistoricalReviewActFixtures(acts, scratch, firstInstall);
   const actCount = check ? checkInventory(acts, join(frozen, 'acts', 'fold-signoff-actor', 'snapshots')) : readdirSync(acts).length;
   const packages = join(out, 'package-events');
   await generateHistoricalReviewPackageEvents(packages, scratch, firstInstall);

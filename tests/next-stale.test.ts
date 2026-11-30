@@ -2,13 +2,14 @@ import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
-import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles, type CurrentKind } from '../src/current.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
 import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
+import { currentOutputMove } from '../src/next-stale.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageIndex } from '../src/stages.ts';
@@ -140,7 +141,7 @@ test('next offers the stale cascade after parts is replaced, while check still w
   const directionSteps = 'Record the current rig and motion first. Resolve characters[0].build relative to the Parts scene referenced by specs/direction/scene.json (for example, to derived/compose-character). '
     + stageCompose(dir, "'<Parts scene file>'")
     + directionWriters(dir, "'<Parts scene file>'");
-  expect(direction?.act).toEndWith(directionSteps);
+  expect(direction?.act).toBe(`current.direction: stale, upstream motion is stale. ${directionSteps}`);
   const human = nextCommand([dir], testClock.now());
   expect(human.exit).toBe(0);
   expect(human.stdout).toContain(motionReplayCommand(dir));
@@ -161,7 +162,7 @@ test.each([['derived/compose-input'], ['outputs/rig']])('stale direction follows
   expect(move).toMatchObject({ role: 'agent', awaits: 'current.direction', command: null });
   const direct = build === 'outputs/rig';
   const hint = direct ? 'Use outputs/rig directly if it already supplies the Parts compose layout (characters[0].build in specs/custom/shot.json). For split outputs, point characters[0].build at a separate in-project staging folder. ' : '';
-  expect(move?.act).toEndWith(`Record the current rig and motion first. ${hint}${stageCompose(dir, scene, direct ? undefined : build)}${directionWriters(dir, scene)}`);
+  expect(move?.act).toBe(`current.direction: stale, upstream motion is stale. Record the current rig and motion first. ${hint}${stageCompose(dir, scene, direct ? undefined : build)}${directionWriters(dir, scene)}`);
   expect(move?.act).not.toContain('derived/compose-character');
 });
 
@@ -750,4 +751,35 @@ test('#1245 current rig producer move also names a rigging amendment config chan
     role: 'producer', field: 'current.rig', awaits: 'current.rig',
     command: `(cd ${dir} && rig-parts rig --config ${amendedConfig} --parts outputs/parts/rig --out outputs/rig.next)`,
   });
+});
+
+test('#1239 stale current.direction does not pass compose-run.json to validateRunRecord and keeps stage-compose and direction write steps', () => {
+  const dir = join(tempDir('next-stale-current-direction-'), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  const now = EXAMPLE_ANCHOR + 120_000;
+  const render = Bun.spawnSync(
+    [process.execPath, join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs'),
+      'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+      '--animation', 'idle', '--fps', '2', '--max', '32', '--poser', 'core',
+      '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
+    { cwd: dir, env: { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH }, stderr: 'pipe' },
+  );
+  expect(render.exitCode, `${render.stdout}\n${render.stderr}`).toBe(0);
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now).exit).toBe(0);
+
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  expect(checked.refusals).toEqual([]);
+  expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+
+  const report = nextProject(dir, now);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+  const move = report.moves.find(entry => entry.field === 'current.direction');
+  expect(move).toMatchObject({ role: 'agent', field: 'current.direction', awaits: 'current.direction', command: null });
+  expect(move?.act).not.toContain('unknown producer run spec');
+  expect(move?.act).not.toContain('RUN_RECORD_SPEC_UNKNOWN');
+  expect(move?.act).not.toContain('Rebuild arguments need operator review');
+  expect(move?.act).toContain(`rig-create scene stage-compose ${dir} --compose-scene specs/direction/compose-scene.json`);
+  expect(move?.act).toContain(`rig-create direction write ${dir} --file '<intent.json>'`);
+  expect(move?.act).toContain(currentOutputMove(dir, 'direction', value => value).command!);
 });

@@ -245,7 +245,7 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
       act: `${why}. Retain the previous ${kind} at ${retained}. If its hashes still match, the retained output can be reused for its recorded inputs. REBUILD_ARGS_UNRECORDED: ${field}.rebuild has no verified recipe for ${target}. Obtain the ${recipe} arguments from the operator before rebuilding.` };
   }
   const stage = join(realpathSync(dir), target);
-  const { runs, missing } = replayRuns(dir, kind, node, stage, quote, warnings);
+  const { runs, missing } = kind === 'direction' ? { runs: [], missing: [] } : replayRuns(dir, kind, node, stage, quote, warnings);
   const canBindWriterConfig = kind === 'parts' || kind === 'rig';
   const config = canBindWriterConfig ? recordConfig(dir, kind, node) : undefined;
   const source = kind === 'direction' ? ` --direction ${CURRENT_DIRECTION_PATH}`

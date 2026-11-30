@@ -35,8 +35,6 @@ function openAdoptedWalk(tiled: boolean) {
   // CLI calls and the owner words they bind.
   let instant = EXAMPLE_NOW;
   const now = () => ++instant;
-  const cli = `import { main } from ${JSON.stringify(join(repo, 'src/cli.ts'))};
-    process.exitCode = main(process.argv.slice(2), Number(process.argv[1]));`;
   const spawn = (args: string[]) => {
     const result = Bun.spawnSync([process.execPath, ...args], {
       cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 120_000,
@@ -47,7 +45,7 @@ function openAdoptedWalk(tiled: boolean) {
       stderr: result.stderr.toString(),
     };
   };
-  const createSpawn = (...args: string[]) => spawn(['-e', cli, '--', String(now()), ...args]);
+  const createSpawn = (...args: string[]) => spawn([join(repo, 'tests/cli-at.ts'), new Date(now()).toISOString(), ...args]);
   const checked = (tool: string, args: string[], { exitCode, stdout, stderr }: ReturnType<typeof spawn>) => {
     if (exitCode !== 0) {
       throw new Error(`${tool} ${args.join(' ')} exited ${exitCode}\n${stdout}\n${stderr}`);

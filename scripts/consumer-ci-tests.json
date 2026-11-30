@@ -16,5 +16,11 @@
     "name": "bun scripts/generate-example-draft.ts <fresh dir> --check exits 0 in a fresh temp dir",
     "displayName": "AGENTS.md generator and fixture check table > bun scripts/generate-example-draft.ts <fresh dir> --check exits 0 in a fresh temp dir",
     "reason": "consumer-install-only: the committed draft binds the released Parts run receipt, while newer source Parts stamps parts_input"
+  },
+  {
+    "file": "tests/example-draft.test.ts",
+    "name": "the installed producers reproduce every shared draft output from the retained inputs",
+    "displayName": "the installed producers reproduce every shared draft output from the retained inputs",
+    "reason": "consumer-install-only: the committed draft binds the released Parts run receipt, while newer source Parts stamps parts_input"
   }
 ]

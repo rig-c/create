@@ -6,6 +6,8 @@ import { outputSetHash, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
+import { Refusal } from '../src/refusal.ts';
+import { currentComposeBuildMatches } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
@@ -168,6 +170,19 @@ test('SCENE_COMPOSE_STAGE_INVALID refuses an unbound required file even if the p
   expect(existsSync(join(dir, build))).toBe(false);
 });
 
+function catchRefusal(run: () => unknown): { code: string; message: string; remedy: string } {
+  try {
+    run();
+  } catch (error) {
+    expect(error).toBeInstanceOf(Refusal);
+    const refusal = error as Refusal;
+    const parts = refusal.message.split('; ');
+    expect(parts.length).toBe(2);
+    return { code: refusal.code, message: refusal.message, remedy: parts[1]! };
+  }
+  throw new Error('expected stage-compose to throw a Refusal');
+}
+
 test('SCENE_COMPOSE_STAGE_INVALID preserves a different occupied build and refuses symlinked staging', () => {
   const dir = fixture(undefined, 'example-current/project.json');
   const original = read(dir, 'project.json');
@@ -175,9 +190,12 @@ test('SCENE_COMPOSE_STAGE_INVALID preserves a different occupied build and refus
   writeFileSync(join(dir, staged), 'preserved stale motion\n');
   const inventory = treeFiles(dir, build);
 
-  expect(() => stage(dir)).toThrow(expect.objectContaining({
-    code: 'SCENE_COMPOSE_STAGE_INVALID', message: expect.stringContaining(`${staged}: staged file differs`),
-  }));
+  const stale = catchRefusal(() => stage(dir));
+  expect(stale.code).toBe('SCENE_COMPOSE_STAGE_INVALID');
+  expect(stale.message).toContain(`${build}: staged bytes differ from the record (first differing file ${staged})`);
+  expect(stale.remedy).toContain(`move ${build} to an unused path to preserve it`);
+  expect(stale.remedy).toContain(`rig-create scene stage-compose --compose-scene ${source}`);
+  expect(stale.message).not.toContain('restore the recorded inputs');
   expect(treeFiles(dir, build)).toEqual(inventory);
 
   renameSync(join(dir, build), join(dir, 'derived/prior'));
@@ -187,4 +205,94 @@ test('SCENE_COMPOSE_STAGE_INVALID preserves a different occupied build and refus
   }));
   expect(treeFiles(dir, 'derived/prior', build)).toEqual(inventory);
   expect(read(dir, 'project.json')).toEqual(original);
+});
+
+test('#1261 SCENE_COMPOSE_STAGE_INVALID names the stale staging folder and move remedy, distinct from the source restore remedy', () => {
+  const staleCases: ReadonlyArray<{
+    name: string;
+    file: string;
+    expectedDetail: string;
+    mutate: (dir: string) => void;
+  }> = [
+    {
+      name: 'modified',
+      file: `${build}/rig/motion.json`,
+      expectedDetail: `first differing file ${build}/rig/motion.json`,
+      mutate: dir => writeFileSync(join(dir, `${build}/rig/motion.json`), 'stale hand-staged motion\n'),
+    },
+    {
+      name: 'extra',
+      file: `${build}/extra.txt`,
+      expectedDetail: `extra staged file ${build}/extra.txt`,
+      mutate: dir => writeFileSync(join(dir, `${build}/extra.txt`), 'extra staged file\n'),
+    },
+    {
+      name: 'missing',
+      file: `${build}/rig/motion.json`,
+      expectedDetail: `missing staged file ${build}/rig/motion.json`,
+      mutate: dir => rmSync(join(dir, `${build}/rig/motion.json`)),
+    },
+  ];
+
+  let staleRemedy = '';
+  for (const scenario of staleCases) {
+    const dir = postFixture();
+    const recordedInventory = treeFiles(dir, build);
+    const originalProject = read(dir, 'project.json');
+    const parsedProject = obj(JSON.parse(originalProject.toString()));
+
+    scenario.mutate(dir);
+    const staleInventory = treeFiles(dir, build);
+    expect(currentComposeBuildMatches(dir, parsedProject, build)).toBe(false);
+
+    const refusal = catchRefusal(() => stage(dir));
+    expect(refusal.code).toBe('SCENE_COMPOSE_STAGE_INVALID');
+    expect(refusal.message.startsWith(`${build}: `)).toBe(true);
+    expect(refusal.message).toContain('staged bytes differ from the record');
+    expect(refusal.message).toContain(scenario.file);
+    expect(refusal.message).toContain(scenario.expectedDetail);
+    expect(refusal.remedy).toContain(build);
+    expect(refusal.remedy).toContain('move');
+    expect(refusal.remedy).toContain('preserve');
+    expect(refusal.remedy).toContain('unused path');
+    expect(refusal.remedy).toContain(`rig-create scene stage-compose --compose-scene ${source}`);
+    expect(refusal.message).not.toContain('restore the recorded inputs');
+    expect(read(dir, 'project.json')).toEqual(originalProject);
+    expect(treeFiles(dir, build)).toEqual(staleInventory);
+    staleRemedy = refusal.remedy;
+
+    const preserved = `derived/prior-${scenario.name}`;
+    renameSync(join(dir, build), join(dir, preserved));
+    expect(stage(dir)).toMatchObject({
+      exit: 0,
+      stdout: expect.stringContaining(`staged compose build at ${build} (${recordedInventory.length} verified files)`),
+    });
+    expect(currentComposeBuildMatches(dir, parsedProject, build)).toBe(true);
+    expect(treeFiles(dir, build)).toEqual(recordedInventory);
+    expect(treeFiles(dir, preserved, build)).toEqual(staleInventory);
+    expect(read(dir, 'project.json')).toEqual(originalProject);
+  }
+
+  const changedDir = postFixture();
+  rmSync(join(changedDir, build), { recursive: true });
+  const changedProject = read(changedDir, 'project.json');
+  const sourceInput = 'outputs/rig/motion.json';
+  writeFileSync(join(changedDir, sourceInput), Buffer.concat([read(changedDir, sourceInput), Buffer.from('\n')]));
+  const changedRefusal = catchRefusal(() => stage(changedDir));
+  expect(changedRefusal.code).toBe('SCENE_COMPOSE_STAGE_INVALID');
+  expect(changedRefusal.message.startsWith(`${sourceInput}: `)).toBe(true);
+  expect(changedRefusal.remedy).toContain('restore the recorded inputs');
+  expect(changedRefusal.remedy).not.toBe(staleRemedy);
+  expect(read(changedDir, 'project.json')).toEqual(changedProject);
+
+  const missingDir = postFixture();
+  rmSync(join(missingDir, build), { recursive: true });
+  const missingProject = read(missingDir, 'project.json');
+  rmSync(join(missingDir, sourceInput));
+  const missingRefusal = catchRefusal(() => stage(missingDir));
+  expect(missingRefusal.code).toBe('SCENE_COMPOSE_STAGE_INVALID');
+  expect(missingRefusal.message.startsWith(`${sourceInput}: `)).toBe(true);
+  expect(missingRefusal.remedy).toContain('restore the recorded inputs');
+  expect(missingRefusal.remedy).not.toBe(staleRemedy);
+  expect(read(missingDir, 'project.json')).toEqual(missingProject);
 });

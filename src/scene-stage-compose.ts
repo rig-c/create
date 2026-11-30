@@ -8,6 +8,7 @@ import { adoptedComposeBindings } from './current-direction.ts';
 import { CURRENT_KINDS, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, sha256, treeFiles } from './current.ts';
 import { DirectionError } from './direction.ts';
 import type { CommandResult } from './interview.ts';
+import { shellWord } from './job-acts.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { Refusal, USAGE_EXIT, refuse } from './refusal.ts';
 import { SceneError, partsSceneBuildPath, sceneBinding, sceneBytes, sceneFail } from './scene.ts';
@@ -32,6 +33,15 @@ type CopyPlan = Map<string, Binding>;
 
 function fail(path: string, why: string): never {
   return sceneFail(CODE, path, why, 'restore the recorded inputs or preserve the occupied staging tree elsewhere, then retry rig-create scene stage-compose');
+}
+
+function failStaleStaging(build: string, scenePath: string, detail: string): never {
+  return sceneFail(
+    CODE,
+    build,
+    `staged bytes differ from the record (${detail})`,
+    `move ${build} to an unused path to preserve it, then rerun rig-create scene stage-compose --compose-scene ${shellWord(scenePath)}`,
+  );
 }
 
 /** Fresh character builds must stay outside the repositories and producer trees they read. */
@@ -151,7 +161,7 @@ function verifySources(dir: string, copies: CopyPlan, adoptedModel?: string): vo
   }
 }
 
-function verifyBuild(dir: string, build: string, copies: CopyPlan, project: JsonObject): void {
+function verifyBuild(dir: string, build: string, copies: CopyPlan, project: JsonObject, scenePath?: string): void {
   const target = join(dir, build);
   if (!stat(target)?.isDirectory() || realpathSync(target) !== target) fail(build, 'expected a real staging directory');
   const direct = build === RIG_ROOT;
@@ -161,10 +171,22 @@ function verifyBuild(dir: string, build: string, copies: CopyPlan, project: Json
   const expected = direct ? new Map(currentInventory(project, 'rig').files.map(file => [file.path, file.sha256]))
     : new Map([...copies].map(([path, file]) => [`${build}/${path}`, file.sha256]));
   for (const file of treeFiles(dir, build)) {
-    if (expected.get(file.path) !== file.sha256) fail(file.path, 'staged file differs from the recorded build inventory');
+    const recorded = expected.get(file.path);
+    if (recorded !== file.sha256) {
+      if (!direct && scenePath !== undefined) {
+        return failStaleStaging(build, scenePath, recorded === undefined ? `extra staged file ${file.path}` : `first differing file ${file.path}`);
+      }
+      fail(file.path, 'staged file differs from the recorded build inventory');
+    }
     expected.delete(file.path);
   }
-  if (expected.size) fail(expected.keys().next().value!, 'staged file is missing');
+  if (expected.size) {
+    const missing = expected.keys().next().value!;
+    if (!direct && scenePath !== undefined) {
+      return failStaleStaging(build, scenePath, `missing staged file ${missing}`);
+    }
+    fail(missing, 'staged file is missing');
+  }
 }
 
 export function currentComposeBuildMatches(dir: string, project: JsonObject, build: string): boolean {
@@ -214,7 +236,7 @@ export function stageCompose(args: string[]): CommandResult {
     verifySources(dir, copies, adoptedModel);
     const target = join(dir, build);
     if (build === RIG_ROOT || stat(target)) {
-      verifyBuild(dir, build, copies, project);
+      verifyBuild(dir, build, copies, project, scenePath);
     } else {
       let parent = dir;
       for (const part of posix.dirname(build).split('/')) {

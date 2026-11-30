@@ -27,7 +27,12 @@
   {
     "file": "tests/rig-parts-binding.test.ts",
     "name": "producer Parts digests add a current parts edge to a new split rig",
-    "reason": "Runs the Create receipt consumer with the Parts tree digest and synthetic split receipts"
+    "reason": "Binds the recorded Parts set through the real Parts rig and check receipts"
+  },
+  {
+    "file": "tests/rig-parts-binding.test.ts",
+    "name": "matching producer stamps refuse when the recorded Parts tree digest has changed",
+    "reason": "Checks that a changed Parts tree refuses a write after real split rig and check receipts were stamped"
   },
   {
     "file": "tests/composed-direction-inputs.test.ts",

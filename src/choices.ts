@@ -460,6 +460,28 @@ export function optionContextFiles(context: JsonObject): Json[] {
   return files;
 }
 
+/** Compare the rig shown by a retained post option set with the context for a fresh set. */
+export function postOptionRigWasReplaced(dir: string, project: JsonObject, set: JsonObject, live: JsonObject): boolean {
+  const shown = set.context;
+  if (set.stage !== 'post-interview' || !isObject(shown)
+    || (live.kind !== 'current-rig' && live.kind !== 'adopted-rig')) return false;
+  if (shown.kind === 'current-rig' || shown.kind === 'adopted-rig') {
+    return isObject(shown.target) && shown.target.subject === 'current.rig' && !equal(shown.target, live.target);
+  }
+  let version = shown.kind === 'rig' ? shown.rig_version : undefined;
+  if (shown.kind === 'scene' && isObject(shown.scene)) {
+    try {
+      const scene = committedScene(dir, project, shown.scene);
+      if (isObject(scene.rig)) version = scene.rig.version;
+    } catch (error) {
+      if (!(error instanceof SceneError)) throw error;
+    }
+  }
+  if (typeof version !== 'number' || !isObject(project.current) || !isObject(project.current.rig)) return false;
+  const rig = project.current.rig;
+  return isObject(rig.adopted) ? rig.adopted.version !== version : date(rig.at) > date(set.drafted_at);
+}
+
 export function choiceVerbatim(picks: JsonObject[], note?: Json): string {
   const body = picks.map(p => { const shown = p.shown as JsonObject; return `${String(shown.label)}\n${String(shown.effect)}${p.other_text === undefined ? '' : `\n${String(p.other_text)}`}`; }).join('\n\n');
   return body + (note === undefined ? '' : `\n${String(note)}`);

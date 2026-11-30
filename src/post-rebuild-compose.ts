@@ -201,7 +201,7 @@ export function composeRebuildCommand(args: string[], now: number, run: (dir: st
     save(STDERR, stderr);
     save(ATTEMPT, JSON.stringify({
       spec: ATTEMPT_SPEC, stage, basis: unchanged ? before.basis : null, exit: result.status,
-      signal: result.signal, capture_error: result.error ? (result.error as NodeJS.ErrnoException).code ?? 'SPAWN_ERROR' : null,
+      signal: result.signal, capture_error: result.error ? (result.error as NodeJS.ErrnoException).code ?? 'unknown spawn error' : null,
       stdout_sha256: sha256(stdout), stderr_sha256: sha256(stderr),
     }) + '\n');
     if (!unchanged || result.error || result.signal || result.status === null) {

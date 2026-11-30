@@ -560,11 +560,9 @@ function windAmendmentWalk(withReplacements: boolean) {
   expect(repairMoves(checked)).toEqual([]);
 }
 
-const installedParts = JSON.parse(readFileSync(load.resolve('@rig-c/parts/package.json'), 'utf8'));
-const registryWithoutReplacement = installedParts.version === '2.68.0' && !Object.hasOwn(installedParts.exports, './replace-parts');
 test('#1270 strength-only wind rebuild adds no repair to a genuine same-rig superseding pick',
   () => windAmendmentWalk(false), 240_000);
-test.skipIf(registryWithoutReplacement)('#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements',
+test('#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements',
   () => windAmendmentWalk(true), 240_000);
 
 test('#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers', () => {

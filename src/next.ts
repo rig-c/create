@@ -1983,15 +1983,17 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         } else if (derived.effective_stage === 'post') {
           producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent, canComposeRebuild, now);
         }
-        // Numbered inventory can supply an adoptable output even before its producer stage.
-        if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
+        // Numbered inventory can fill an absent slot before its producer stage.
+        // Replacing a cutoff direction goes through the compose route above.
+        if (producer === undefined && hasAdoptionSources && node === undefined) {
+          producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
+        }
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
       const resumingAmendment = currentPath && stageIndex(derived.effective_stage) < stageIndex(derived.stage);
       // Keep staleness visible while deriving the moves that can run at this boundary.
       const deferMotionReplay = resumingAmendment && (stale('parts') || stale('rig'));
-      const deferDirectionReplay = prepareDirection || awaitingAmendedMotion
-        || (!canReviseDirection && (resumingAmendment || preCutoffDirection));
+      const deferDirectionReplay = prepareDirection || awaitingAmendedMotion;
       const outputWarnings = report.warnings.filter(warning => {
         if (warning.code !== 'OUTPUT_STALE') return true;
         if (warning.path === 'current.motion') return !deferMotionReplay;

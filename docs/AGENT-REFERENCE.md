@@ -26,6 +26,17 @@
   model manifest.
 - **Camera options.** Post decides fixed framing or camera-box moves. Timed
   head-turn dials, plate parallax and take-wide gaze remain unavailable in direction.
+- **Candidate review submits.** If `interview-answer --pick` reports
+  `CANDIDATE_REVIEW_SUBMIT_REFUSED`, keep the candidate open and ask the reviewer
+  to resend. Retry the pick after the comment finalizes on that candidate.
+  To proceed without the refused submission, pass
+  `--discard-refused-candidate-submit <reason>` with the pick. The answer's
+  `candidate_submit_discards` records each discarded refusal and the reason.
+  A refusal first seen during retirement prints a warning after the answer is
+  stored and keeps the candidate open. After the reviewer resends and the
+  comment finalizes, run `candidate close <dir> --question <id>` to drain it.
+  Earlier versions started candidate hosts without the refusal observer.
+  Reopen those hosts with this version to enable the guard.
 - **Seamless loop on a rig with physics.** A looping take that starts at
   source 0 begins with springs at rest and ends with them moving, so hair and
   ribbons jump at the seam. Map the take onto a source interval that starts

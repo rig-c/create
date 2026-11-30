@@ -29,6 +29,11 @@ publisher for the convenience alias `rig-create`.
    paths and module references, following the current validation policy. Review
    every command's exit and first error. Required PR checks and the cross-family
    review in `AGENTS.md` must pass at the candidate head before release.
+   Before the release PR opens, run the whole suite once at the candidate
+   head; a selection is not enough for a release. A moved dependency pin
+   changes version strings in fixtures and expectations that no path-based
+   selection predicts: the 2.4.0 candidate went red on a frozen-fixture test
+   that the selection skipped.
    Any full-suite census run ahead of the release PR runs with the version
    already bumped in `package.json`, through `bun scripts/run-registry-ci.ts` or
    `bun test --timeout 30000` (the suite's own timeout; bare `bun test` times

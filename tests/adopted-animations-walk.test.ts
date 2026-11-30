@@ -114,14 +114,16 @@ function openAdoptedWalk(tiled: boolean) {
   const draft = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
     const draftedAt = Date.now();
     const id = `animations-walk-${step}-${revision}`;
+    const keepCompose = (keep as { compose?: { idle?: { duration?: unknown } } }).compose;
+    const tiledDuration = typeof keepCompose?.idle?.duration === 'number' ? keepCompose.idle.duration : undefined;
     const set = jsonBytes({
       schema: OPTIONS_SPEC, id, question, stage: 'post-interview',
       drafted_by: 'agent', drafted_at: new Date(draftedAt).toISOString(),
       context: context ?? optionContext(project(), 'post-interview', draftedAt, dir), assembly: { rule: 'single' },
       asks: [{ id: question, prompt: `Choose ${step} for the synthetic scene.`, options: [
         { id: 'keep', kind: 'value', label: words, effect: 'Use the proposed value.', fragment: keep,
-          recommended: true, reason: tiled && question === 'post_composition'
-            ? `The tiled take lasts ${(keep as { compose: { idle: { duration: number } } }).compose.idle.duration} seconds.`
+          recommended: true, reason: question === 'post_composition' && tiledDuration !== undefined
+            ? `The tiled take lasts ${tiledDuration} seconds.`
             : 'Fits the recorded synthetic rig.' },
         { id: 'alternative', kind: 'value', label: `Change ${step}`, effect: 'Use the alternate value.', fragment: alternative, recommended: false },
         { id: 'other', kind: 'other', label: 'Other', effect: 'Supply different words.', recommended: false },
@@ -160,7 +162,7 @@ function openAdoptedWalk(tiled: boolean) {
 
   return {
     dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
-    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, compose,
+    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   };
 }
@@ -222,7 +224,7 @@ test.each([
   const walk = openAdoptedWalk(tiled);
   const {
     dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
-    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, compose,
+    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   } = walk;
 
@@ -409,6 +411,16 @@ test.each([
     expect(files).toContainEqual({ path: rebuiltPath, sha256: rebuiltHash });
     expect(rebuiltHash).not.toBe(adoptedHash);
     expect(files.filter(file => file.path.startsWith('outputs/v1/'))).toHaveLength(0);
+    if (tiled && replacementPeriod === 4) {
+      register({ ...post[2]!, keep: { compose: baseCompose } }, 'non-tiled')();
+      create('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Follow the new non-tiled owner choice.');
+      const afterReanswer = JSON.parse(create('interview', '--check', '.', '--json').stdout) as {
+        refusals: { code: string }[];
+        warnings: { code: string }[];
+      };
+      expect(afterReanswer.refusals).toEqual([]);
+      expect(afterReanswer.warnings.map(warning => warning.code)).not.toContain('DIRECTION_TIMING_NOT_DERIVED');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

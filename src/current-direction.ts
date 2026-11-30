@@ -21,6 +21,8 @@ import type { JsonObject } from './templates.ts';
 export const CURRENT_DIRECTION_PATH = 'specs/direction/direction.json';
 export const CURRENT_DIRECTION_SPEC = 'rig-create/direction@4';
 export const COMPOSE_RUN_PATH = 'compose-run.json';
+/** Next whole UTC hour after the Create 2.4.1 tag; earlier recorded takes WARN. */
+export const DIRECTION_TIMING_DERIVED_SINCE = '2026-11-30T05:00:00Z';
 export { COMPOSE_CHECK_PATH } from './direction-loop-seam.ts';
 const REQUIRED_CHARACTER_FILES = ['check/check.json', 'parts.json', 'rig/rig.json', 'rig/motion.json'];
 type Binding = { path: string; sha256: string };
@@ -380,17 +382,24 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
 }
 
 function projectAtDirectionRecord(project: JsonObject, cutoff: number): JsonObject {
-  if (!Number.isFinite(cutoff) || !isObject(project.interview) || !Array.isArray(project.interview.post)) return project;
+  if (!Number.isFinite(cutoff) || !isObject(project.interview) || !isObject(project.interview.post)
+    || !Array.isArray(project.interview.post.items)) return project;
   let changed = false;
-  const post = project.interview.post.map(entry => {
+  const items = project.interview.post.items.map(entry => {
     if (!isObject(entry) || (entry.id !== 'post_composition' && entry.id !== 'post_timing')) return entry;
     const guide = entry.guide;
-    if (!isObject(guide) || Date.parse(String(guide.at)) <= cutoff) return entry;
-    const prior = objects(entry.history).findLast(answer => Date.parse(String(answer.at)) <= cutoff);
+    const guideAt = isObject(guide) ? Date.parse(String(guide.at)) : NaN;
+    if (!Number.isFinite(guideAt) || guideAt <= cutoff) return entry;
+    const prior = objects(entry.history)
+      .filter(answer => Date.parse(String(answer.at)) <= cutoff)
+      .sort((a, b) => Date.parse(String(b.at)) - Date.parse(String(a.at)))[0];
     changed = true;
-    return { ...entry, guide: prior ?? null };
+    const { pending_options: _, ...rest } = entry;
+    return { ...rest, guide: prior ?? null };
   });
-  return changed ? { ...project, interview: { ...project.interview, post } } : project;
+  return changed
+    ? { ...project, interview: { ...project.interview, post: { ...project.interview.post, items } } }
+    : project;
 }
 
 /** Replay only the intact, recorded direction inputs. Changed inputs are already OUTPUT_STALE. */
@@ -415,23 +424,20 @@ export function checkCurrentDirectionCamera(dir: string, project: JsonObject, re
     const cutoff = Number.isFinite(at) ? at : Infinity;
     const rigAt = isObject(project.current) && isObject(project.current.rig) ? Date.parse(String(project.current.rig.at)) : NaN;
     const checkAt = Math.max(Date.now(), Number.isFinite(at) ? at : 0, Number.isFinite(rigAt) ? rigAt : 0);
-    let chosen: { character?: unknown } | undefined;
-    if (isObject(spec.citations.composition)) {
-      try {
+    const snapshot = projectAtDirectionRecord(project, cutoff);
+    const collection = loadCollection(dir, snapshot);
+    const target = Number.isFinite(at) && at < Date.parse(DIRECTION_TIMING_DERIVED_SINCE) ? warnings : refusals;
+    try {
+      let chosen: { character?: unknown } | undefined;
+      if (isObject(spec.citations.composition)) {
         const [cited] = citedAnswerValues(dir, project, spec, 'post_composition', false, undefined, cutoff)
           .sort((a, b) => Date.parse(String(b.answer.at)) - Date.parse(String(a.answer.at)));
         if (cited && isObject(cited.value.compose)) chosen = cited.value.compose;
-      } catch {
-        chosen = undefined;
       }
-    }
-    const snapshot = projectAtDirectionRecord(project, cutoff);
-    const collection = loadCollection(dir, snapshot);
-    try {
       validateDerivedTimingCitation(dir, snapshot, chosen, collectItems(snapshot, { collection }), checkAt);
     } catch (error) {
-      if (!(error instanceof DirectionError)) throw error;
-      refusals.push(directionFinding(error));
+      if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+      target?.push({ code: error.code, path: error.path, message: error.message });
     }
   }
   if (!isObject(spec.citations.composition)) return;

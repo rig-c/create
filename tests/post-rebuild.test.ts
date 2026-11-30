@@ -518,7 +518,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const resetField = `amendments[${amendments.length}]`;
   const redoRows = (report: ReturnType<typeof nextProject>) => report.moves
     .filter(move => move.lapse?.target_field.startsWith('plan.steps['));
-  expect(redoRows(resumed), formatNext(resumed)).toEqual(postRows.map(([row]) => expect.objectContaining({
+  expect(redoRows(resumed), formatNext(resumed)).toEqual(['camera', 'composition'].map(row => expect.objectContaining({
     field: resetField, awaits: `plan.steps[${row}].status`,
     lapse: expect.objectContaining({ code: 'AMENDED_STEP', source_field: resetField,
       target_field: `plan.steps[${row}]`, amendment_id: 'wind' }),

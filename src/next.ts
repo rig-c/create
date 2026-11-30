@@ -2701,14 +2701,16 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       const removal = history.findLastIndex(edit => edit.action === 'removed');
       const addedAfter = removal < 0 ? -Infinity : Date.parse(String(history[removal]?.at));
       const revisions = history.slice(removal + 1);
-      const reset = amendments.find(({ at, target }) => {
+      const resets = amendments.filter(({ at, target }) => {
         if (at <= addedAfter) return false;
         const prior = revisions.find(edit => Date.parse(String(edit.at)) > at)?.step;
         const definition = isObject(prior) ? prior : step;
         return !(Date.parse(String(definition.drafted_at)) > at)
           && amendmentResetsStep(target, definition.phase, definition.id, definition.rests_on);
       });
-      if (!reset) continue;
+      // Interview-answer resets qualify a step for a redo row. Later resets can change its attribution.
+      const reset = resets[0];
+      if (!reset || !resets.some(amendment => amendment.target.kind === 'interview-answer')) continue;
       const path = `amendments[${reset.index}]`;
       const rows = currentStepResets.get(path) ?? [];
       rows.push(step);

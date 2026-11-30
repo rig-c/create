@@ -681,7 +681,11 @@ placement and idle tracks into the Parts scene. Citations use `camera_depth`,
 `post_timing` and `post_composition` respectively as both `guide` and the sole
 entry in `asks`, with the exact recorded `quote`. Follow `next` for the required
 work rows before advancing from `post-interview`. Stored citations may retain
-their original `delegated:true` evidence.
+their original `delegated:true` evidence. After a rig replacement under a tiled
+composition, the writer fills `citations.timing` with
+`{derived_from: "composition", seconds: <source idle period>, loop: true}`.
+The composition citation binds the owner's choice and the rig motion supplies
+the source period. The take duration still comes from the cited composition.
 
 ```text
 rig-create scene write . --compose-scene specs/direction/compose-scene.json

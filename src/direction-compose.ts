@@ -1,3 +1,4 @@
+import { TILED_TIMING_SOURCE } from './post-timing.ts';
 /** Composed direction reads sealed producer output; it never repeats producer checks. */
 import { isDeepStrictEqual as equal } from 'node:util';
 import { lstatSync, readdirSync } from './check-reads.ts';
@@ -145,7 +146,9 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
       ...(modelIdles ? [`compiled idle.duration=${modelIdles.map(display).join(', ') || 'missing'}`] : []),
     ];
     const reask = timingMismatch
-      ? ` For current direction, use the source idle period as post_timing.seconds with loop:true. ${POST_TIMING_REASK}.`
+      ? timing?.some(isTiledTimingCitation)
+        ? ' For a tiled take after a rig replacement, reseal direction to derive timing from the current composition and rig.'
+        : ` For current direction, use the source idle period as post_timing.seconds with loop:true. ${POST_TIMING_REASK}.`
       : '';
     directionFail('DIRECTION_COMPOSE_DURATION', path,
       `${figures.join(', ')}. Restore the matching evidence for a stored numbered post.${reask} For a current take, align the cited take duration with the scene and composed output. Reseal any edited scene with rig-create scene write --compose-scene <Parts-scene.json>. Refresh the spec with rig-create direction write --file <direction-intent.json>, then compose and run rig-create record direction --from <compose-output> --direction specs/direction/direction.json`);
@@ -174,10 +177,16 @@ export function validateComposeDirectionShape(doc: JsonObject, path = 'direction
   validateComposeCitations(doc, bad);
 }
 
-export function validateComposeCitations(doc: JsonObject, bad: (why: string) => never): void {
+export function isTiledTimingCitation(value: unknown): value is JsonObject {
+  return closed(value, ['derived_from', 'seconds', 'loop']) && value.derived_from === TILED_TIMING_SOURCE
+    && typeof value.seconds === 'number' && Number.isFinite(value.seconds) && value.seconds > 0 && value.loop === true;
+}
+
+export function validateComposeCitations(doc: JsonObject, bad: (why: string) => never, allowDerivedTiming = false): void {
   if (!closed(doc.citations, ['camera', 'timing', 'composition'])) bad('citations require camera, timing and composition');
   for (const [key, guide] of [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']]) {
     const c = (doc.citations as JsonObject)[key!];
+    if (key === 'timing' && allowDerivedTiming && isTiledTimingCitation(c)) continue;
     if (!(closed(c, ['guide', 'asks', 'quote']) && typeof c.quote === 'string' && c.quote.trim().length > 0
       || closed(c, ['guide', 'asks', 'delegated']) && c.delegated === true) || c.guide !== guide || !equal(c.asks, [guide])) bad(`${key}: cite the exact guide/ask with quote or delegated:true`);
   }

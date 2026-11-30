@@ -1,5 +1,5 @@
 import { SceneError, committedScene, readScene, validateSceneCurrent } from './scene.ts';
-import { DIRECTION_COMPOSE_SPEC, validateComposeDirection, validateComposeDirectionShape } from './direction-compose.ts';
+import { DIRECTION_COMPOSE_SPEC, isTiledTimingCitation, validateComposeDirection, validateComposeDirectionShape } from './direction-compose.ts';
 import { fixedNotApplicableCamera } from './direction-citation.ts';
 import { assembleOnlyDraftPath, assembleOnlyDraftTarget, assembleOnlyVersionFinding, draftRigRequired } from './draft-layout.ts';
 /** Create owns these authored camera/timing bytes. No renderer or external producer runs here. */
@@ -154,6 +154,7 @@ export function validateDirectionCitations(dir: string, project: JsonObject, doc
   const refusals: Finding[] = []; const ctx: Ctx = { dir,project,collection,items,refusals,warnings:[],signoffs:[],steps:[],stage:String(project.stage),effectiveStage:String(project.stage),predatesPartsReview:null };
   for (const section of ['camera','timing']) {
     const citation = (doc.citations as JsonObject)[section] as JsonObject;
+    if (section === 'timing' && doc.schema === CURRENT_DIRECTION_SCHEMA && isTiledTimingCitation(citation)) continue;
     const item = items.find(i => i.id === citation.guide);
     const fixedNotApplicable = doc.schema !== DIRECTION_COMPOSE_SPEC && fixedNotApplicableCamera(section, item, citation, doc);
     if (!fixedNotApplicable) checkEntry(ctx,'post',`direction.citations.${section}`,citation);

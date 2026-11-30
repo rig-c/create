@@ -22,9 +22,9 @@ import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
 import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, hasPendingOther, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
-import { currentRigFileBinding, isCurrentProject } from './current.ts';
+import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
-import { SceneError, sceneBytes } from './scene.ts';
+import { recordedPostChoice, replacedTiledTiming, sourceIdlePeriod, type PostChoiceValue } from './post-timing.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
@@ -134,60 +134,32 @@ function checkNewAnswer(dir: string, project: JsonObject, item: Item, correction
   }
 }
 
-type PostChoiceValue = { value: Json; path: string };
-
-function recordedPostChoice(item: Item): PostChoiceValue | undefined {
-  const { state, path } = item;
-  if (state.state === 'user' && !hasPendingOther(item) && state.answer.value !== undefined) {
-    return { value: state.answer.value, path: `${path}.value` };
-  }
-  if (state.state === 'delegated' && state.decided && isObject(state.answer.agent_decision)
-    && state.answer.agent_decision.value !== undefined) {
-    return { value: state.answer.agent_decision.value, path: `${path}.agent_decision.value` };
-  }
-}
-
-function sourceIdlePeriod(dir: string, project: JsonObject): { duration: number; path: string } {
-  const binding = currentRigFileBinding(project, 'rig/motion.json') ?? currentRigFileBinding(project, 'motion.json');
-  const stale = (path: string): never => refuse('INTERVIEW_OPTIONS_STALE',
-    `${path}: restore the recorded rig motion with its bound sha256 and positive rigc-motion/1 animations.idle.duration, or record the rebuilt rig and redraft against it`);
-  if (!binding) return stale('current.rig.files');
-  let motion: Json;
-  try {
-    const bytes = sceneBytes(dir, binding.path, 'INTERVIEW_OPTIONS_STALE');
-    if (sha256(bytes) !== binding.sha256) return stale(binding.path);
-    motion = JSON.parse(bytes.toString('utf8')) as Json;
-  } catch (error) {
-    if (error instanceof SceneError || error instanceof SyntaxError) return stale(binding.path);
-    throw error;
-  }
-  // Parts compose copies this literal to report.characters[0].idle_duration.
-  const idle = isObject(motion) && motion.spec === 'rigc-motion/1' && isObject(motion.animations) ? motion.animations.idle : undefined;
-  const duration = isObject(idle) ? idle.duration : undefined;
-  const path = `${binding.path}.animations.idle.duration`;
-  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return stale(path);
-  return { duration, path };
-}
-
 /** Check the proposed values against the other question's recorded choice. */
-function validateTiledTiming(dir: string, project: JsonObject, question: string, proposed: readonly PostChoiceValue[]): void {
+function validateTiledTiming(dir: string, project: JsonObject, question: string, proposed: readonly PostChoiceValue[], now: number, registering = false): void {
   if (!isCurrentProject(project) || !proposed.length || (question !== 'post_timing' && question !== 'post_composition')) return;
   const writingTiming = question === 'post_timing';
-  const other = collectItems(project, { collection: loadCollection(dir) })
-    .find(item => item.id === (writingTiming ? 'post_composition' : 'post_timing'));
+  const items = collectItems(project, { collection: loadCollection(dir) });
+  const other = items.find(item => item.id === (writingTiming ? 'post_composition' : 'post_timing'));
   const recorded = other && recordedPostChoice(other);
   if (!recorded) return;
   const tiled = (writingTiming ? [recorded] : proposed).find(({ value }) =>
     isObject(value) && isObject(value.compose) && composeTilesIdle(value.compose));
   if (!tiled) return;
+  const derived = replacedTiledTiming(dir, project, items, now);
+  if (!writingTiming && derived) return;
   const source = sourceIdlePeriod(dir, project);
   for (const timing of writingTiming ? proposed : [recorded]) {
     const seconds = isObject(timing.value) ? timing.value.seconds : undefined;
     const loop = isObject(timing.value) ? timing.value.loop : undefined;
     if (seconds === source.duration && loop === true) continue;
+    const remedy = derived ? 'Use the tiled composition citation in direction write.'
+      : `Use seconds:${source.duration} and loop:true in the timing choice. ${POST_TIMING_REASK}`;
     refuse('POST_TIMING_TILED_MISMATCH', `${timing.path}: post_timing.seconds=${JSON.stringify(seconds) ?? 'missing'}, `
       + `post_timing.loop=${JSON.stringify(loop) ?? 'missing'}, source idle period=${source.duration} s (${source.path}), `
-      + `tiled composition at ${tiled.path}. Use seconds:${source.duration} and loop:true in the new timing options. ${POST_TIMING_REASK}`);
+      + `tiled composition at ${tiled.path}. ${remedy}`);
+  }
+  if (writingTiming && registering && derived) {
+    refuse('POST_TIMING_FIXED_BY_COMPOSITION', `${tiled.path}: the tiled composition fixes post_timing at ${source.duration} s with loop:true; use direction write with the recorded composition citation`);
   }
 }
 
@@ -253,7 +225,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     };
     const windEvidence = validateWind();
     const cameraScenes = validateCameraOptions(dir, set);
-    const validateTiming = () => validateTiledTiming(dir, next, item.id, offeredPostValues(set, binding.path));
+    const validateTiming = () => validateTiledTiming(dir, next, item.id, offeredPostValues(set, binding.path), now, true);
     validateTiming();
     const contextStructure = isObject(set.context) && set.context.kind === 'current-parts'
       && isObject(set.context.structure) && typeof set.context.structure.path === 'string' && typeof set.context.structure.sha256 === 'string'
@@ -366,7 +338,7 @@ function prepareInterviewAnswer(
   }
   validateChoice(dir,project,item,answer);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
-  const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues);
+  const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
   validateTiming();
   return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)), validateTiming };
 }

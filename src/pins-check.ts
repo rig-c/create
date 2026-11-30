@@ -18,13 +18,16 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { classify, collectSignoffs, COLLECTION_SCHEMA, PROJECT_SCHEMA, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_STAGES, COLLECTION_STAGE_VALUES } from './collection.ts';
-import { currentShapeFindings, isCurrentProject, sha256 } from './current.ts';
+import { currentShapeFindings, hasNumberedOutputs, isCurrentProject, sha256 } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { CommandResult } from './interview.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
+import { ownerChatFinding } from './owner-chat.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { checkScratchBindings } from './scratch-bindings.ts';
 import { collectionAnswerCommand } from './collection-answer.ts';
+import { checkPausedStage, checkRecordPauses, isUnsignedCurrentPauseEntry } from './stage-progress.ts';
+import { hasStageOrder, PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export interface PinFile {
@@ -689,23 +692,54 @@ function checkPins(dir: string, shown: JsonObject, pins: StoredPin[], members: M
   }
 }
 
+export function isCurrentPathCollection(collection: JsonObject, memberProjects: readonly (JsonObject | null)[] = []): boolean {
+  const versions = asArray(collection.versions).filter(isObject);
+  const latest = versions.at(-1);
+  if (latest !== undefined && asArray(latest.pins).some(pin => isObject(pin) && pin.kind === 'current-rig')) return true;
+  const loaded = memberProjects.filter((project): project is JsonObject => project !== null);
+  if (loaded.some(isCurrentProject)) return true;
+  if (asArray(collection.versions).some(entry => !isObject(entry) || entry.pre_interview !== true)) return false;
+  if (loaded.some(hasNumberedOutputs)) return false;
+  return !loaded.some(project => isObject(project.interview) && !hasStageOrder(project));
+}
+
+export function readCollectionMemberProjects(dirArg: string, collection: JsonObject): (JsonObject | null)[] {
+  const dir = resolve(dirArg);
+  const shown = shownCollectionVersion(collection);
+  const currentMembers = new Set(asArray(shown?.pins).filter(isObject)
+    .flatMap(pin => pin.kind === 'current-rig' && typeof pin.member === 'string' ? [pin.member] : []));
+  return readMembers(dir, collection, [], currentMembers).map(member => member.project);
+}
+
 /** Collection answers as `interview --check` reads a project's, against the collection's own stages. */
-export function checkCollectionRecord(collection: JsonObject, stage: string, refusals: Finding[], warnings: Finding[] = []): string {
+export function checkCollectionRecord(
+  collection: JsonObject,
+  stage: string,
+  refusals: Finding[],
+  warnings: Finding[] = [],
+  memberProjects: readonly (JsonObject | null)[] = [],
+): string {
   checkScratchBindings(collection, refusals, warnings);
   const signoffs = collectSignoffs(collection, refusals);
   const order: readonly string[] = COLLECTION_STAGES.map((s) => s.id);
-  const effective = stage === 'paused'
+  const effective = stage === PAUSED_STAGE
     ? (COLLECTION_STAGES.find((s) => s.closed_by === 'signoff' && !signoffs.some((x) => x.stage === s.id && x.checkpoint === null))?.id ?? 'accepted')
     : stage;
   const cur = order.indexOf(effective);
   for (const s of signoffs) {
-    if (!order.includes(s.stage) && s.stage !== 'paused') {
-      refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path: `signoffs[${s.index}]`, message: `signoffs[${s.index}]: stage '${s.stage}' is not a collection stage (${COLLECTION_STAGE_VALUES.join(', ')})` });
+    const path = `signoffs[${s.index}]`;
+    if (!order.includes(s.stage) && s.stage !== PAUSED_STAGE) {
+      refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: stage '${s.stage}' is not a collection stage (${COLLECTION_STAGE_VALUES.join(', ')})` });
+    } else if (s.stage === PAUSED_STAGE && s.checkpoint !== null) {
+      refusals.push({ code: 'SIGNOFF_UNKNOWN_CHECKPOINT', path, message: `${path}: checkpoint '${s.checkpoint}' names no plan step of the '${s.stage}' phase` });
     }
+    const chat = ownerChatFinding(s.record, path);
+    if (chat) refusals.push(chat);
   }
-  if (stage === 'paused' && !signoffs.some((s) => s.stage === 'paused')) {
-    refusals.push({ code: 'PAUSED_UNSIGNED', path: 'stage', message: 'stage is paused, but no { "stage": "paused" } sign-off stopped it' });
-  }
+  const currentPath = isCurrentPathCollection(collection, memberProjects);
+  const unsignedPause = (entry: JsonObject): boolean => isUnsignedCurrentPauseEntry(entry, currentPath);
+  checkPausedStage(collection, stage, signoffs, refusals, unsignedPause);
+  checkRecordPauses(collection, refusals, s => order.includes(s), unsignedPause);
 
   const interview = isObject(collection.interview) ? collection.interview : {};
   const post = isObject(interview.post) ? interview.post : {};
@@ -785,13 +819,15 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
   if (recordValues.join(',') !== COLLECTION_STAGE_VALUES.join(',')) {
     warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is [${recordValues.join(', ')}]; the collection order is [${COLLECTION_STAGE_VALUES.join(', ')}]; no collection writer rewrites this list, and the warning blocks nothing` });
   }
-  const effective = checkCollectionRecord(collection, stage, refusals, warnings);
   const shown = shownCollectionVersion(collection);
   const pinRefusals: Finding[] = [];
+  const memberRefusals: Finding[] = [];
   const currentMembers = new Set(asArray(shown?.pins).filter(isObject)
     .flatMap(pin => pin.kind === 'current-rig' && typeof pin.member === 'string' ? [pin.member] : []));
   const pins = shown === undefined ? [] : readPins(shown.pins, shown.n as number, currentMembers, pinRefusals);
-  const members = readMembers(dir, collection, refusals, currentMembers);
+  const members = readMembers(dir, collection, memberRefusals, currentMembers);
+  const effective = checkCollectionRecord(collection, stage, refusals, warnings, members.map(m => m.project));
+  refusals.push(...memberRefusals);
   for (const m of members) {
     if (m.why !== null) refusals.push({ code: 'MEMBER_PROJECT_MISSING', path: m.path, message: `${m.path}: ${m.why}` });
   }

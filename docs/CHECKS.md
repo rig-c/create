@@ -587,7 +587,7 @@ Exit `1`. Each names its object in `path`.
 | `VERSION_MALFORMED` | a `versions[]` entry has no integer `n`, a `kind` other than `rig` / `post`, or a rig version has a non-null `rig_version` | fix the entry ([PROJECT.md § Versions](PROJECT.md#versions)) |
 | `STILL_MALFORMED` | an `evidence[]` entry of `kind: "still"` lacks `path` or a 64-hex `sha256`, has a `camera` other than `"fixed"`, or no `frame` ≥ 0 | write it in the still-frame shape ([PROJECT.md § The rig review](PROJECT.md#the-rig-review)); it does not count as a still until it is |
 | `RIG_ACCEPTED_WITHOUT_STILL` | Retired. Earlier Create releases refused accepted rigs without a still-frame record. | Historical still records remain readable. |
-| `PAUSED_UNSIGNED` | `stage` is `paused` without a recorded current pause or a historical paused sign-off, or a numbered `pause` finds no human paused sign-off dated at or after the latest move | restore the pause history, or sign `paused` before pausing a numbered project |
+| `PAUSED_UNSIGNED` | `stage` is `paused` in a project or collection without a recorded current pause (from `CURRENT_PAUSE_SINCE`) or a human `{ "stage": "paused" }` sign-off, or a numbered `pause` finds no human paused sign-off dated at or after the latest move | restore the pause history, or sign `paused` before pausing a numbered project or collection |
 | `PROVENANCE_MISSING` | a `rig` or `post` version has no `provenance.sections` object | write the version's provenance: the config it was built from and, per section, its citations |
 | `SECTION_UNCITED` | a section that needs a citation (§ Provenance) is listed with no entries, or is in the read config and not listed | cite the guide sentence or delegation it rests on; if there is none, ask for one, or take the section out of the config before the version is shown |
 | `SECTION_UNKNOWN` | a `rig` version's provenance names a section that is no `@rig-c/parts` section and not on the placement table | name the section as the config does; a misspelt name leaves the real one uncited |
@@ -720,9 +720,12 @@ Exit codes as above. `--json` prints `{ kind: "collection", ok, collection_dir,
 stage, effective_stage, members[], pins_checked, refusals[], warnings[] }`;
 `pins_checked` is the collection version compared, `null` when no version has
 outputs. The record codes `SCHEMA_UNKNOWN`, `STAGE_UNKNOWN`,
-`INTERVIEW_INCOMPLETE`, `ANSWER_MALFORMED`, `SIGNOFF_*`,
-`PAUSED_UNSIGNED` and `STAGE_VALUES_STALE` fire as for a project, against the
-collection's stages.
+`INTERVIEW_INCOMPLETE`, `ANSWER_MALFORMED`, `SIGNOFF_*`, `OWNER_CHAT_INVALID`,
+`PAUSED_UNSIGNED`, `PAUSE_MALFORMED` and `STAGE_VALUES_STALE` fire as for a
+project, against the collection's stages: from `CURRENT_PAUSE_SINCE`, a
+current-path collection pause is admitted unsigned with `signoff: null` in
+`pauses[]`, while a stored signed pause still validates its human `paused`
+sign-off.
 
 For a member with `current` outputs, `collection pin` records a
 `kind: "current-rig"` pin with the registered project path, the SHA-256 of
@@ -1473,7 +1476,7 @@ so its shape check refuses no earlier record and has no contract date.
 | `PAUSE_STAGE_INVALID` | pause runs on `accepted` or on a stage outside the order | pause only work in progress |
 | `RESUME_NOT_PAUSED` | resume runs on a project whose stage is not `paused` | resume applies to paused projects. Use advance for a forward move or amend for an artifact change |
 | `RESUME_STAGE_MISMATCH` | resume names a stage other than the one the project was paused from (its latest pause's `from_stage`, or for a hand pause the stage its latest recorded move reached) | resume that stage, then use advance or amend as appropriate |
-| `PAUSE_MALFORMED` | `pauses` is not a list, or an entry lacks string `stage`, `from_stage`, `verbatim`, a human `by`, a readable `at` or a text `source`, is dated before the entry before it, neither enters `paused` from a stage before `accepted` nor leaves it for a stage in the order, or a pause carries an invalid sign-off identity. From `CURRENT_PAUSE_SINCE`, current-path pauses may store `signoff: null`. A stored identity must still resolve to a human paused sign-off dated at or before the pause | preserve the history; record pauses through pause and resume |
+| `PAUSE_MALFORMED` | `pauses` is not a list, or an entry lacks string `stage`, `from_stage`, `verbatim`, a human `by`, a readable `at` or a text `source`, is dated before the entry before it, neither enters `paused` from a stage before `accepted` nor leaves it for a stage in the project's or collection's order, or a pause carries an invalid sign-off identity. From `CURRENT_PAUSE_SINCE`, current-path project and collection pauses may store `signoff: null`. A stored identity must still resolve to a human paused sign-off dated at or before the pause | preserve the history; record project pauses through pause and resume |
 
 `SIGNOFF_NOT_HUMAN` refuses either writer run `--by agent`.
 

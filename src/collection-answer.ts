@@ -3,7 +3,7 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { asArray, isObject, COLLECTION_SCHEMA, type Finding } from './check.ts';
 import { COLLECTION_STAGE_VALUES } from './collection.ts';
-import { checkCollectionRecord } from './pins-check.ts';
+import { checkCollectionRecord, readCollectionMemberProjects } from './pins-check.ts';
 import type { CommandResult } from './interview.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -95,8 +95,9 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
     if (!isObject(answer) || 'deferred' in answer || answer.basis === 'inherited') refuse('ANSWER_MALFORMED', `${path}: --value-file needs an ordinary answer object; use --defer-until for a deferral`);
     answer = { ...answer, by: flags['--by']!, at };
   }
+  const members = readCollectionMemberProjects(dir, original);
   const before: Finding[] = [];
-  const effective = checkCollectionRecord(original, stage, before);
+  const effective = checkCollectionRecord(original, stage, before, [], members);
   question.answer = answer;
   if (Array.isArray(question.history)) {
     const priorInterview = original.interview as JsonObject;
@@ -104,7 +105,7 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
     if (prior !== null && prior !== undefined) question.history.push(prior);
   }
   const after: Finding[] = [];
-  checkCollectionRecord(candidate, stage, after);
+  checkCollectionRecord(candidate, stage, after, [], members);
   if (flags['--defer-until'] && COLLECTION_STAGE_VALUES.includes(flags['--defer-until'])
     && COLLECTION_STAGE_VALUES.indexOf(flags['--defer-until']) <= COLLECTION_STAGE_VALUES.indexOf(effective)) {
     refuse('ANSWER_MALFORMED', `${path}: until_stage must be later than ${effective}; choose a later lifecycle stage`);

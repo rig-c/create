@@ -8,8 +8,8 @@ import { asArray, checkProject, isObject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash, PARTS_REPLACEMENT_SPEC, sha256, treeFiles, type CurrentKind } from '../src/current.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
+import { shellWord } from '../src/job-acts.ts';
 import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
-import { currentOutputMove } from '../src/next-stale.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { resolveAdoptSource } from '../src/record-adopt.ts';
 import { recordCommand } from '../src/record.ts';
@@ -884,33 +884,98 @@ test('#1245 current rig producer move also names a rigging amendment config chan
   });
 });
 
-test('#1239 stale current.direction does not pass compose-run.json to validateRunRecord and keeps stage-compose and direction write steps', () => {
+function exampleShell(dir: string, now: number): (command: string) => void {
+  const bin = tempDir('next-stale-bin-');
+  const cli = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()];
+  writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${cli.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
+  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+    PATH: [bin, join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter) };
+  return command => {
+    const result = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+    expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+}
+
+test('#1239 the printed stale motion command replays and records the public example without a config', () => {
+  const atlas = 'outputs/rig/check/build/skeleton.atlas';
+  const dir = fixture(project => {
+    // Plant a prior atlas binding while retaining the public producer files and replay receipt.
+    const motion = obj(obj(project.current).motion);
+    const prior = asArray(motion.built_from).filter(isObject).find(file => file.path === atlas);
+    expect(prior).toBeDefined();
+    prior!.sha256 = sha256(Buffer.from('prior atlas'));
+  }, 'example-current/project.json');
+  const now = EXAMPLE_ANCHOR + 120_000;
+  const stale = { code: 'OUTPUT_STALE', path: 'current.motion' };
+  const report = nextProject(dir, now);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining(stale));
+  const move = report.moves.find(entry => entry.field === 'current.motion');
+  const command = move?.command;
+  expect(move).toMatchObject({ role: 'producer', awaits: 'current.motion' });
+  expect(command).toBeString();
+  expect(command).toEndWith(`rig-create record motion ${shellWord(dir)} --from outputs/motion.next`);
+  expect(nextCommand([dir], now).stdout).toContain(command!);
+  exampleShell(dir, now)(command!);
+
+  const motion = obj(obj(readProject(dir).current).motion);
+  expect(motion.at).toBe(new Date(now).toISOString());
+  expect(motion.built_from).toContainEqual(binding(dir, atlas));
+  expect(existsSync(join(dir, 'outputs/motion.next'))).toBe(false);
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  expect(checked.refusals).toEqual([]);
+  expect(checked.warnings).not.toContainEqual(expect.objectContaining(stale));
+}, 60_000);
+
+test('#1239 the printed stale direction steps stage, rewrite and record the public compose output', () => {
   const dir = join(tempDir('next-stale-current-direction-'), 'project');
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
   const now = EXAMPLE_ANCHOR + 120_000;
-  const render = Bun.spawnSync(
-    [process.execPath, join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs'),
-      'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
-      '--animation', 'idle', '--fps', '2', '--max', '32', '--poser', 'core',
-      '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
-    { cwd: dir, env: { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH }, stderr: 'pipe' },
-  );
-  expect(render.exitCode, `${render.stdout}\n${render.stderr}`).toBe(0);
-  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now).exit).toBe(0);
+  const run = exampleShell(dir, now);
+  const seam = '--loop-seam-bar 8,0 --loop-seam-cap 12';
+  run(`rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps 2 --max 32 --poser core ${seam}`);
+  const recorded = recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now);
+  expect(recorded.exit, recorded.stderr).toBe(0);
 
-  const checked = checkProject(dir, undefined, { now, readOnly: true });
-  expect(checked.refusals).toEqual([]);
-  expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
-
+  const stale = { code: 'OUTPUT_STALE', path: 'current.direction' };
   const report = nextProject(dir, now);
   expect(report.refusals).toEqual([]);
-  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.direction' }));
+  expect(report.warnings).toContainEqual(expect.objectContaining(stale));
+  expect(readObject(dir, DIRECTION_RUN).spec).toBe('rig-compose-run/1');
   const move = report.moves.find(entry => entry.field === 'current.direction');
   expect(move).toMatchObject({ role: 'agent', field: 'current.direction', awaits: 'current.direction', command: null });
   expect(move?.act).not.toContain('unknown producer run spec');
   expect(move?.act).not.toContain('RUN_RECORD_SPEC_UNKNOWN');
   expect(move?.act).not.toContain('Rebuild arguments need operator review');
-  expect(move?.act).toContain(`rig-create scene stage-compose ${dir} --compose-scene specs/direction/compose-scene.json`);
-  expect(move?.act).toContain(`rig-create direction write ${dir} --file '<intent.json>'`);
-  expect(move?.act).toContain(currentOutputMove(dir, 'direction', value => value).command!);
-});
+  expect(nextCommand([dir], now).stdout).toContain(move!.act);
+  const command = (pattern: RegExp): string => {
+    const printed = move!.act.match(pattern)?.[1];
+    expect(printed, move!.act).toBeString();
+    return printed!;
+  };
+  const stage = command(/Run (rig-create scene stage-compose .+?) to verify/);
+  const writeScene = command(/Run (rig-create scene write .+?), then/);
+  const writeDirection = command(/then (rig-create direction write .+?)\. Then/);
+  const compose = command(/and run (rig-parts compose) from the project root/);
+  const target = command(/into a fresh (outputs\/\S+)\. After rebuilding/);
+  const record = command(/After rebuilding, run (rig-create record direction .+)\.$/);
+
+  const build = 'derived/compose-character';
+  renameSync(join(dir, build), join(dir, 'derived/prior-compose-character'));
+  run(stage);
+  expect(treeFiles(dir, build, build)).toEqual(treeFiles(dir, 'derived/prior-compose-character', build));
+  run(writeScene);
+  expect(writeDirection).toEndWith(" --file '<intent.json>'");
+  run(writeDirection.replace("'<intent.json>'", 'specs/direction/intent.json'));
+  // The guidance leaves compose arguments to the operator. Use the public example's recipe.
+  run(`${compose} --scene specs/direction/compose-scene.json --out ${shellWord(target)} ${seam}`);
+  run(record);
+
+  const direction = obj(obj(readProject(dir).current).direction);
+  expect(direction.at).toBe(new Date(now).toISOString());
+  expect(direction.built_from).toContainEqual(binding(dir, FRAMES));
+  expect(existsSync(join(dir, 'outputs/direction.next'))).toBe(false);
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  expect(checked.refusals).toEqual([]);
+  expect(checked.warnings).not.toContainEqual(expect.objectContaining(stale));
+}, 60_000);

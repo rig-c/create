@@ -4,14 +4,15 @@ import { createRequire } from 'node:module';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { optionContext } from '../src/choices.ts';
-import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { hasNumberedOutputs, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { COMPOSE_RUN_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
-import type { JsonObject } from '../src/templates.ts';
+import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj, step } from './fixtures.ts';
 
 const scenePath = 'specs/direction/compose-scene.json';
@@ -330,7 +331,18 @@ function replaceParts(dir: string, channel: number, record: (...args: string[]) 
   return JSON.parse(record('record', 'parts', '.', '--from', 'outputs/parts.next', '--replacement-record', `${staged}/${pointer}`, '--json')) as JsonObject;
 }
 
+function retainedNumberedRig() {
+  const version = obj(arr(readTemplate('example-chain/project.json').versions)[0]);
+  const { evidence: _evidence, provenance: _provenance, review_package: _package, ...history } = version;
+  const output = obj(arr(version.outputs)[0]);
+  const path = String(output.path);
+  const bytes = readFileSync(join(TEMPLATES_DIR, 'example-chain', path));
+  expect(output).toMatchObject({ sha256: sha256(bytes), bytes: bytes.length });
+  return { version: { ...history, provenance: { sections: {} } }, path, bytes };
+}
+
 function windAmendmentWalk(withReplacements: boolean) {
+  const numbered = withReplacements ? retainedNumberedRig() : undefined;
   // Clone the generated example at post-interview, before any post decisions.
   const dir = fixture(project => {
     project.stage = 'post-interview';
@@ -343,7 +355,8 @@ function windAmendmentWalk(withReplacements: boolean) {
     obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
     delete obj(project.current).motion;
     delete obj(project.current).direction;
-  }, 'example-current/project.json');
+    if (numbered) project.versions = [numbered.version];
+  }, 'example-current/project.json', numbered ? { [numbered.path]: numbered.bytes } : {});
   for (const path of ['outputs/motion', 'outputs/direction', 'specs/direction/scene.json', directionPath, build]) {
     rmSync(join(dir, path), { recursive: true });
   }
@@ -425,17 +438,17 @@ function windAmendmentWalk(withReplacements: boolean) {
       '--does', `Prepare ${row} for the synthetic take.`, '--produces', `A recorded ${row} result.`,
       '--rests-on', question, '--bar', 'Match the recorded choice.', '--checkpoint-proposed', 'false');
   }
+  cli('signoff', 'post-interview', '.', ...relay('initial-post-plan', 'The synthetic post plan matches the initial choices.'));
   cli('advance', 'post', '.');
   const status = (id: string, value: string) => cli('step-status', id, value, '.', '--by', 'agent');
   for (const [row] of postRows) status(row, 'in-progress');
   motion();
 
-  const sceneWrite = (tracks: JsonObject[]) => {
+  const authorScene = (tracks: JsonObject[]) => {
     Object.assign(obj(arr(scene.characters)[0]), tiledActor);
     scene.repeats = composeFields.repeats;
     Object.assign(obj(obj(scene.animations).idle), { duration: 12, tracks });
     put(scenePath, scene);
-    cli('scene', 'write', '.', '--compose-scene', scenePath);
     put(intentPath, { take: { duration: 12, loop: true }, citations });
   };
   const compose = (from: string) => {
@@ -444,7 +457,8 @@ function windAmendmentWalk(withReplacements: boolean) {
     produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', from, ...seamFlags);
   };
   const recordDirection = (from: string) => cli('record', 'direction', '.', '--from', from, '--direction', directionPath);
-  sceneWrite([]);
+  authorScene([]);
+  cli('scene', 'write', '.', '--compose-scene', scenePath);
   compose('outputs/direction.next');
   recordDirection('outputs/direction.next');
   const recordedTake = () => obj(arr(read('outputs/direction/scene.json').characters)[0]);
@@ -454,6 +468,9 @@ function windAmendmentWalk(withReplacements: boolean) {
     amend('post-interview', 'interview-answer', question, `evidence/interview/wind-initial-${question.replaceAll('_', '-')}.json`,
       `Revisit the synthetic ${question} plan.`);
   }
+  const latestCamera = pick('camera_depth', 'current');
+  cite('camera', 'camera_depth', latestCamera);
+  cli('plan', 'revise', 'camera', '.', '--by', 'agent', '--reason', 'Keep the camera plan after the confirmed pick.');
   cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Review the first selected twelve-second take.');
   const compositionDraft = step(project(), 'composition');
   const latestPick = pick('post_composition', 'current', 'alternative');
@@ -463,15 +480,16 @@ function windAmendmentWalk(withReplacements: boolean) {
   expect(amendments.map(row => obj(row.target).id)).toEqual(['camera_depth', 'post_composition']);
   const at = (instant: unknown) => Date.parse(String(instant));
   expect(at(firstComposition.at)).toBeLessThan(at(amendments[0]!.at));
+  expect(at(amendments[0]!.at)).toBeLessThan(at(latestCamera.at));
   expect(at(amendments[1]!.at)).toBeLessThan(at(compositionDraft.drafted_at));
   expect(at(compositionDraft.drafted_at)).toBeLessThan(at(latestPick.at));
 
   const repairMoves = (report: ReturnType<typeof nextProject>) => report.moves.filter(move =>
     /^rig-create plan (revise|replace) /.test(move.command ?? ''));
   const noQuestions = (report: ReturnType<typeof nextProject>) => {
-    expect(report.refusals).toEqual([]);
-    expect(report.moves.filter(move => /^rig-create interview-(options|answer) /.test(move.command ?? ''))).toEqual([]);
-    expect(report.moves.filter(move => move.role === 'human' && !move.act.startsWith('optional:'))).toEqual([]);
+    const printed = formatNext(report);
+    expect(report.refusals, printed).toEqual([]);
+    expect(report.moves.filter(move => move.role === 'human' || /^rig-create interview(?:-| )/.test(move.command ?? '')), printed).toEqual([]);
   };
   const baseline = next();
   noQuestions(baseline);
@@ -488,64 +506,139 @@ function windAmendmentWalk(withReplacements: boolean) {
   expect(strengthAmendment).toMatchObject({ target: { stage: 'rigging', kind: 'motion-track', id: 'wind' },
     changes: [{ path: animations, sha256: changeHash }] });
   expect(at(latestPick.at)).toBeLessThan(at(strengthAmendment.at));
-  expect(repairMoves(next())).toEqual(genuine);
-  status('motion', 'in-progress');
 
+  let recordedParts = obj(beforeAmend.current).parts;
   if (withReplacements) {
-    let priorParts = obj(beforeAmend.current).parts;
     for (const channel of [0, 1]) {
       const replacement = replaceParts(dir, channel, cli);
-      expect(replacement.replacement).toMatchObject({ previous: priorParts, source: partsRoot });
-      priorParts = replacement;
+      expect(replacement.replacement).toMatchObject({ previous: recordedParts, source: partsRoot });
+      recordedParts = replacement;
     }
   }
-  rig();
+  const resumed = next();
+  noQuestions(resumed);
+  expect(resumed).toMatchObject({ stage: 'post', effective_stage: 'rigging' });
+  expect(repairMoves(resumed)).toEqual(genuine);
+  expect(resumed.moves, formatNext(resumed)).toContainEqual(expect.objectContaining({
+    field: 'plan.steps[motion].status', command: expect.stringContaining('rig-create step-status motion in-progress '),
+  }));
+  expect(resumed.warnings, formatNext(resumed)).toContainEqual(expect.objectContaining({
+    code: 'OUTPUT_STALE', path: 'current.rig',
+  }));
+  expect(resumed.moves.some(move => move.field === 'current.motion'), formatNext(resumed)).toBe(false);
+  if (numbered) {
+    expect(hasNumberedOutputs(project())).toBe(true);
+    expect(resumed.warnings, formatNext(resumed)).toContainEqual(expect.objectContaining({
+      code: 'OUTPUT_STALE', path: 'current.direction',
+    }));
+  }
+  expect(resumed.moves.filter(move => move.field === 'stage')).toEqual([]);
+  const resetField = `amendments[${amendments.length}]`;
+  const redoRows = (report: ReturnType<typeof nextProject>) => report.moves
+    .filter(move => move.lapse?.target_field.startsWith('plan.steps['));
+  expect(redoRows(resumed), formatNext(resumed)).toEqual(['camera', 'composition'].map(row => expect.objectContaining({
+    field: resetField, awaits: `plan.steps[${row}].status`,
+    lapse: expect.objectContaining({ code: 'AMENDED_STEP', source_field: resetField,
+      target_field: `plan.steps[${row}]`, amendment_id: 'wind' }),
+  })));
+
+  // Execute the shell commands as printed, with fixture binaries and a fixed clock per write.
+  const bin = join(dir, 'derived', 'next-walk-bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [name, args] of [
+    ['rig-create', '"$WALK_CREATE" "$WALK_AT"'], ['rig-parts', '"$WALK_PARTS"'], ['rigc', '"$WALK_CORE"'],
+  ] as const) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec "$WALK_BUN" ${args} "$@"\n`, { mode: 0o700 });
+  }
+  const runPrinted = (command: string, at: number) => Bun.spawnSync(['/bin/sh', '-c', command], {
+    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { ...process.env, PATH: [bin, join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+      WALK_BUN: process.execPath, WALK_AT: new Date(at).toISOString(), WALK_CREATE: join(import.meta.dir, 'cli-at.ts'),
+      WALK_PARTS: partsCli, WALK_CORE: coreCli },
+  });
+  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan revise |record (?:rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const reason = 'The superseding pick explicitly holds the backdrop in place for the same tiled duration.';
+  const executed = new Set<string>();
+  let composedFrom: string | undefined;
+  let recorded = false;
+  for (let i = 0; i < 24 && !recorded; i++) {
+    const report = next();
+    const printed = formatNext(report);
+    noQuestions(report);
+    const prematureRecord = report.moves.find(move => move.command?.startsWith('rig-create record direction ')
+      && !move.command.includes(' --adopt '))?.command;
+    if (!composedFrom && prematureRecord) {
+      // Run a planted premature offer even when another move appears first.
+      const before = readFileSync(join(dir, 'project.json'));
+      const refused = runPrinted(prematureRecord, now + 1000);
+      const receipt = `${refused.stdout}${refused.stderr}`;
+      expect(refused.exitCode, receipt).toBe(1);
+      expect(receipt).toContain('DIRECTION_COMPOSE_RUN:');
+      expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+      throw new Error(`Wind amendment walk offered record direction before compose at ${report.effective_stage}\n${receipt}\n${printed}`);
+    }
+    expect(redoRows(report).every(move => move.lapse?.source_field === resetField), printed).toBe(true);
+    if (report.effective_stage === 'post-interview' && warning(report)) {
+      expect(report.moves.some(move => move.field === 'stage' && move.command?.startsWith('rig-create advance ')), printed).toBe(true);
+      expect(report.moves.filter(move => move.field === 'current.direction' && move.command !== null), printed).toEqual([]);
+      if (report.warnings?.some(row => row.code === 'OUTPUT_STALE' && row.path === 'current.direction')) {
+        expect(report.moves, printed).toContainEqual(expect.objectContaining({
+          field: 'current.direction', command: null, act: expect.stringContaining('Run rig-create scene stage-compose '),
+        }));
+      }
+    }
+    const command = printed.split('\n')
+      .map(line => /^  \[(?:agent|producer)\] \(.*? -> .*?\) (.*)$/.exec(line)?.[1])
+      .find(line => line !== undefined && runnable.test(line));
+    if (!command || executed.has(command)) {
+      throw new Error(`Wind amendment walk stalled at ${report.effective_stage}${command ? ` after repeating ${command}` : ''}\n${printed}`);
+    }
+    executed.add(command);
+    if (command.startsWith('rig-create scene write ')) authorScene(backdropHold);
+    if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, build))) {
+      renameSync(join(dir, build), join(dir, 'derived/compose-character-before-amendment'));
+    }
+    const composing = command.includes('&& rig-parts compose ');
+    if (composing) {
+      expect(warning(report), printed).toContain('post_timing carried (');
+      expect(warning(report), printed).toContain('camera_depth carried pending compose');
+      expect(warning(report), printed).toContain('post_composition carried pending compose');
+      expect(recordsDirection(report)).toBe(false);
+    }
+    recorded = command.startsWith('rig-create record direction ');
+    if (recorded) {
+      expect(warning(report), printed).toContain('camera_depth carried (');
+      expect(warning(report), printed).toContain('post_composition carried (');
+      expect(warning(report), printed).not.toContain('pending compose');
+      expect(command).toContain(` --from ${composedFrom} --direction `);
+    }
+    const filled = command.replace("'<why the revised row fits the current answer>'", `'${reason}'`)
+      .replace("'<frames-per-second>'", '1');
+    const run = runPrinted(filled, now += 1000);
+    if (run.exitCode !== 0) {
+      throw new Error(`Wind amendment walk failed at ${report.effective_stage}: ${filled} (exit ${run.exitCode})\n${run.stdout}${run.stderr}\n${printed}`);
+    }
+    if (composing) {
+      const from = / --out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command)?.[1];
+      expect(from, printed).toBeDefined();
+      expect(existsSync(join(dir, from!, COMPOSE_RUN_PATH)), printed).toBe(true);
+      composedFrom = from;
+    }
+  }
+  if (!recorded) throw new Error(`Wind amendment walk exhausted its move limit\n${formatNext(next())}`);
+
   const expectedMotion = structuredClone(originalMotion);
   const wind = obj(obj(expectedMotion.animations).wind);
   obj(arr(obj(arr(wind.tracks)[0]).keys)[1]).v = [2];
   expect(JSON.stringify(read(motionPath), null, 2)).toBe(JSON.stringify(expectedMotion, null, 2));
-  status('motion', 'done');
-  cli('advance', 'rig-review', '.');
-  cli('advance', 'post-interview', '.');
-
-  const rebuilt = next();
-  noQuestions(rebuilt);
-  expect(repairMoves(rebuilt)).toEqual(genuine);
-  expect(recordsDirection(rebuilt)).toBe(false);
-  const reason = 'The superseding pick explicitly holds the backdrop in place for the same tiled duration.';
-  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--rests-on', 'post_composition', '--reason', reason);
-  const repaired = next();
-  noQuestions(repaired);
-  expect(repairMoves(repaired)).toEqual([]);
-  cli('advance', 'post', '.');
-  for (const [row] of postRows) status(row, 'in-progress');
-  motion();
-  const pending = next();
-  noQuestions(pending);
-  expect(repairMoves(pending)).toEqual([]);
-  expect(warning(pending)).toContain('post_timing carried (');
-  expect(warning(pending)).toContain('camera_depth carried pending compose');
-  expect(warning(pending)).toContain('post_composition carried pending compose');
-  sceneWrite(backdropHold);
-  cli('direction', 'write', '.', '--file', intentPath);
-  renameSync(join(dir, build), join(dir, 'derived/compose-character-before-amendment'));
-  cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
-  const ready = next();
-  noQuestions(ready);
-  expect(repairMoves(ready)).toEqual([]);
-  const command = composeMove(ready)?.command;
-  const from = /--out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command ?? '')?.[1];
-  expect(command, JSON.stringify(ready.moves)).toBe(`(cd ${dir} && rig-parts compose --scene ${scenePath} --out ${from} ${seamFlags.join(' ')})`);
-  expect(from).toBeDefined();
-  produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', from!, ...seamFlags);
-  const green = next();
-  noQuestions(green);
-  expect(repairMoves(green)).toEqual([]);
-  expect(warning(green)).toContain('camera_depth carried (');
-  expect(warning(green)).toContain('post_composition carried (');
-  expect(green.moves).toContainEqual(expect.objectContaining({ command: `rig-create record direction ${dir} --from ${from} --direction ${directionPath}` }));
-  recordDirection(from!);
   const after = project();
+  if (numbered) {
+    expect(after.versions).toEqual([numbered.version]);
+    expect(readFileSync(join(dir, numbered.path))).toEqual(numbered.bytes);
+  }
+  expect(step(after, 'motion').status).toBe('done');
+  expect(obj(after.current).parts).toEqual(recordedParts!);
   expect(after.interview).toEqual(beforeAmend.interview!);
   expect(obj(after.plan).replaced).toEqual([...arr(obj(beforeAmend.plan).replaced), expect.objectContaining({
     action: 'revised', reason, step: compositionDraft,
@@ -560,9 +653,9 @@ function windAmendmentWalk(withReplacements: boolean) {
   expect(repairMoves(checked)).toEqual([]);
 }
 
-test('#1270 strength-only wind rebuild adds no repair to a genuine same-rig superseding pick',
+test('#1239 next drives a strength-only wind rebuild with a genuine superseding pick',
   () => windAmendmentWalk(false), 240_000);
-test('#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements',
+test('#1239 next drives a strength-only wind rebuild after two recorded Parts replacements with retained numbered output',
   () => windAmendmentWalk(true), 240_000);
 
 test('#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers', () => {

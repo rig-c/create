@@ -65,6 +65,22 @@
   status (in the painting / fixed / left, why). Use the true part stack; crop on
   white and mid-grey to show light fringes. Check beyond reviewer-chosen boxes.
 
+## Resuming current work with `next`
+
+- **Stale producer-backed motion.** Rebuild from the current rig and use the offered
+  `rig-create record motion <dir> --from outputs/motion.next` step. The
+  motion writer needs no `--config`.
+- **Stale direction.** Record the current rig and motion first. Follow
+  the direction-specific instructions in `next`: run `rig-create scene stage-compose`,
+  refresh the scene and direction specs with `rig-create scene write` and
+  `rig-create direction write`, then run `rig-parts compose` with the same Parts
+  scene into a fresh `outputs/direction.next`. Finish with
+  `rig-create record direction <dir> --from outputs/direction.next --direction specs/direction/direction.json`.
+- **After an amendment.** If the recorded stage is ahead of the effective
+  stage, follow `next` at the effective stage. It names the applicable
+  writers, plan revisions and `advance` commands as their gates allow.
+  Each remaining pending redo row points to the amendment that reset it.
+
 ## What to read, and why
 
 1. **Before the interview**: INTERVIEW.md; CRAFT.md (waypoint defaults);

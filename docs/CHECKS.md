@@ -1813,6 +1813,11 @@ or an open comment on the recorded direction is input to the current scene,
 direction, compose and record sequence. The move names the source record
 path. Recording a new output alone does not close feedback.
 
+When an amendment puts the effective stage behind the recorded stage, `next`
+names the applicable writer, `plan revise` and `advance` steps as their gates
+allow. Pending plan-step redo rows that remain in the report cite the amendment
+that reset the step.
+
 `restart` does not keep the record it replaces; git history holds it, so
 restart refuses before it writes unless `project.json` is committed: tracked
 and byte-identical to `HEAD:<path>/project.json`, the path resolved from the
@@ -2199,6 +2204,15 @@ by scene@2, so a changed frame PNG under `outputs/motion/` yields
 `OUTPUT_STALE` for direction even if `frames.json` is unchanged. See
 [Recording current motion and direction](PROJECT.md#recording-current-motion-and-direction)
 for the post-stage workflow.
+
+For `OUTPUT_STALE` on producer-backed current motion, `next` offers
+`record motion --from outputs/motion.next` after rendering, with no `--config`
+requirement. For stale direction, `next` uses the scene and compose workflow
+independently of generic producer-run replay. Record current rig and motion
+first, stage the character build for the Parts scene with `scene stage-compose`,
+refresh the specs with `scene write` and `direction write`, run
+`rig-parts compose` into a fresh `outputs/direction.next`, and finish with
+`record direction --from outputs/direction.next --direction specs/direction/direction.json`.
 
 On the current path, a later producer-backed `record parts`, `record rig` or
 `record direction` supersedes the matching optional signature. The signature

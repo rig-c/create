@@ -38,7 +38,7 @@ import {
   type Finding,
   type Item,
 } from './check.ts';
-import { amendedAnswerId, amendmentLapsedSteps, collectAmendments, liveRecordedSignoff } from './amend.ts';
+import { amendedAnswerId, amendmentLapsedSteps, amendmentResetsStep, collectAmendments, liveRecordedSignoff } from './amend.ts';
 import { correctionApprovalFindings } from './corrections.ts';
 import {
   DIFF_MAP_AGENT_SINCE,
@@ -1953,7 +1953,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
       const prepareDirection = reviseDirection || (canReviseDirection
-        && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededPostAnswer || (rebuild && needsDirection)));
+        && ((preCutoffDirection && derived.effective_stage === 'post') || (adoptedInputs && needsDirection) || reviseTiledDirection
+          || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
@@ -1982,14 +1983,27 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         } else if (derived.effective_stage === 'post') {
           producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent, canComposeRebuild, now);
         }
-        // Numbered inventory can supply an adoptable output even before its producer stage.
-        if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
+        // Numbered inventory can fill an absent slot before its producer stage.
+        // Replacing a cutoff direction goes through the compose route above.
+        if (producer === undefined && hasAdoptionSources && node === undefined) {
+          producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
+        }
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
-      const outputWarnings = prepareDirection || awaitingAmendedMotion
-        ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
-        : report.warnings;
-      next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project);
+      const resumingAmendment = currentPath && stageIndex(derived.effective_stage) < stageIndex(derived.stage);
+      // Keep staleness visible while deriving the moves that can run at this boundary.
+      const deferMotionReplay = resumingAmendment && (stale('parts') || stale('rig'));
+      const deferDirectionReplay = prepareDirection || awaitingAmendedMotion;
+      const outputWarnings = report.warnings.filter(warning => {
+        if (warning.code !== 'OUTPUT_STALE') return true;
+        if (warning.path === 'current.motion') return !deferMotionReplay;
+        return warning.path !== directionField || !deferDirectionReplay;
+      });
+      // Stage moves on the current path were derived at the effective stage.
+      // Gate them against that stage's output while retaining the recorded stage in the report.
+      const outputStage = currentPath ? derived.effective_stage : derived.stage;
+      const filtered = withStaleOutputs(dir, current, outputWarnings, { ...derived, stage: outputStage }, shellWord, missing, project);
+      next = { ...filtered, stage: derived.stage };
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
@@ -2678,6 +2692,33 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
   }
 
+  const currentStepResets = new Map<string, JsonObject[]>();
+  if (currentPath && report.amendments?.length) {
+    const amendments = collectAmendments(project, []).sort((a, b) => b.at - a.at || b.index - a.index);
+    const edits = asArray(isObject(project.plan) ? project.plan.replaced : undefined).filter(isObject);
+    for (const step of steps) {
+      if (step.status === 'done') continue;
+      const history = edits.filter(edit => isObject(edit.step) && edit.step.id === step.id);
+      // A revision keeps the step's execution history. A replacement starts a new step.
+      const removal = history.findLastIndex(edit => edit.action === 'removed');
+      const addedAfter = removal < 0 ? -Infinity : Date.parse(String(history[removal]?.at));
+      const revisions = history.slice(removal + 1);
+      const resets = amendments.filter(({ at, target }) => {
+        if (at <= addedAfter) return false;
+        const prior = revisions.find(edit => Date.parse(String(edit.at)) > at)?.step;
+        const definition = isObject(prior) ? prior : step;
+        return !(Date.parse(String(definition.drafted_at)) > at)
+          && amendmentResetsStep(target, definition.phase, definition.id, definition.rests_on);
+      });
+      // Interview-answer resets qualify a step for a redo row. Later resets can change its attribution.
+      const reset = resets[0];
+      if (!reset || !resets.some(amendment => amendment.target.kind === 'interview-answer')) continue;
+      const path = `amendments[${reset.index}]`;
+      const rows = currentStepResets.get(path) ?? [];
+      rows.push(step);
+      currentStepResets.set(path, rows);
+    }
+  }
   for (const amendment of report.amendments ?? []) {
     const amendField = amendment.path;
     const targetId = typeof amendment.target.id === 'string' ? amendment.target.id : undefined;
@@ -2747,26 +2788,28 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         });
       }
     }
-    // An interview-answer amendment names each step resting on the changed answer until it is done again.
-    if (amendment.target.kind !== 'interview-answer') continue;
-    for (const step of amendmentLapsedSteps(project, amendment.target)) {
+    const interviewAnswer = amendment.target.kind === 'interview-answer' ? amendedAnswerId(amendment.target) : undefined;
+    if (!currentPath && interviewAnswer === undefined) continue;
+    const resetSteps = currentPath ? currentStepResets.get(amendField) ?? [] : amendmentLapsedSteps(project, amendment.target);
+    for (const step of resetSteps) {
       const stepId = String(step.id);
       const stepStage = stageOfStep(step.phase as 'rig' | 'post', stepId);
       if (step.status === 'done' || stepStage === effectiveStage) continue;
       const awaitTarget = `plan.steps[${stepId}].status`;
+      const reason = interviewAnswer === undefined ? `reset by ${amendField}${targetId ? ` (${targetId})` : ''}` : `rests on ${interviewAnswer}`;
       addAwait(awaitTarget);
       moves.push({
         role: 'agent',
         field: amendField,
         awaits: awaitTarget,
         command: null,
-        act: `redo plan.steps[${stepId}] at ${stepStage}; it rests on ${amendedAnswerId(amendment.target)}, changed by ${amendField}`,
+        act: `redo plan.steps[${stepId}] at ${stepStage}; ${interviewAnswer === undefined ? reason : `it ${reason}, changed by ${amendField}`}`,
         lapse: {
           code: 'AMENDED_STEP',
           source_field: amendField,
           target_field: `plan.steps[${stepId}]`,
           ...(targetId ? { amendment_id: targetId } : {}),
-          message: `rests on ${amendedAnswerId(amendment.target)}`,
+          message: reason,
         },
       });
     }

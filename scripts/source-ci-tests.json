@@ -1,12 +1,12 @@
 [
   {
     "file": "tests/post-rebuild.test.ts",
-    "name": "#1270 strength-only wind rebuild adds no repair to a genuine same-rig superseding pick",
+    "name": "#1239 next drives a strength-only wind rebuild with a genuine superseding pick",
     "reason": "Preserves the real plan chronology repair and carries retained post answers through compose"
   },
   {
     "file": "tests/post-rebuild.test.ts",
-    "name": "#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements",
+    "name": "#1239 next drives a strength-only wind rebuild after two recorded Parts replacements with retained numbered output",
     "reason": "Runs the consumer-state replacement walk with the real Parts producer"
   },
   {

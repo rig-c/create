@@ -10,6 +10,8 @@ import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
+import { CURRENT_SCENE_PATH } from '../src/scene.ts';
+import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
 import { clockedCli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
@@ -405,4 +407,48 @@ test('#1230 next offers step-status composition done only after direction output
   expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now++).exit).toBe(0);
   const afterRecorded = nextProject(dir, now);
   expect(afterRecorded.moves.some(move => move.command === doneCommand)).toBe(true);
+
+});
+
+test.each([['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#1252 a %s answer newer than the recorded take blocks done and asks for a new take', (ask, stepId) => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const project = read('project.json');
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  for (const postStep of arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
+    postStep.status = 'pending';
+    delete postStep.status_history;
+  }
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+  for (const id of ['camera', 'timing', 'composition']) {
+    expect(stepStatusCommand([id, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
+  }
+  const doneCommand = `rig-create step-status ${stepId} done ${dir} --by agent`;
+  expect(nextProject(dir, now).moves.some(move => move.command === doneCommand)).toBe(true);
+
+  const options = read(`evidence/interview/${ask}.json`);
+  options.id = `${ask}-again`;
+  options.drafted_at = new Date(now).toISOString();
+  options.context = optionContext(read('project.json'), 'post-interview', now, dir);
+  const path = `evidence/interview/${ask}-again.json`;
+  const bytes = JSON.stringify(options);
+  writeFileSync(join(dir, path), bytes);
+  expect(JSON.parse(interviewOptionsCommand([ask, dir, '--file', path], now++)).path).toBe(path);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Keep the proposal.');
+  interviewAnswerCommand([ask, dir, '--set', path, '--sha256', sha256(bytes), '--pick', `${ask}=keep`, '--by', 'owner',
+    ...ownerChatArgs(words, new Date(now).toISOString())], now++);
+  const previous = step(read('project.json'), stepId);
+  expect(planCommand(['replace', stepId, dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
+    '--does', String(previous.does), '--produces', String(previous.produces), '--rests-on', ask,
+    '--bar', String(previous.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+
+  const after = nextProject(dir, now);
+  expect(after.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(after.moves.some(move => move.field === 'current.direction' || move.field === CURRENT_SCENE_PATH
+    || move.field === CURRENT_DIRECTION_PATH)).toBe(true);
 });

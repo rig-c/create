@@ -731,6 +731,12 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
     ...next.awaits.filter(target => !removed.has(target) || moves.some(move => move.awaits === target))])], moves: [...repairs, ...moves] };
 }
 
+function postAnswerNewerThan(items: Item[], at: number): boolean {
+  return items.some(item => item.kind === 'post' && !pendingInterviewOptions(item)
+    && (item.state.state === 'user' || item.state.state === 'delegated')
+    && Date.parse(String(item.state.answer.at)) > at);
+}
+
 function answeredPostCompositionSetLacksScene(dir: string, item: Item | undefined): boolean {
   if (!item || (item.state.state !== 'user' && item.state.state !== 'delegated')) return false;
   const answer = item.state.answer;
@@ -1901,13 +1907,13 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
-      const supersededComposition = currentPath && isObject(direction)
-        && composition !== undefined && (composition.state.state === 'user' || composition.state.state === 'delegated')
-        && Date.parse(String(composition.state.answer.at)) > Date.parse(String(direction.at));
-      const needsDirection = direction === undefined || preCutoffDirection || supersededComposition || stale('direction');
+      // Any post answer newer than the recorded take supersedes it; the post done gate uses the same rule.
+      const supersededPostAnswer = currentPath && isObject(direction)
+        && postAnswerNewerThan(allItems, Date.parse(String(direction.at)));
+      const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction');
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
-      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededComposition));
+      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededPostAnswer));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
@@ -3104,10 +3110,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (effectiveStage === 'post' && openPostSteps.length > 0) {
       const currentDirection = isObject(project.current) ? project.current.direction : undefined;
       const directionAt = isObject(currentDirection) ? Date.parse(String(currentDirection.at)) : NaN;
-      const postAnswerNewer = Number.isFinite(directionAt) && allItems.some(item =>
-        item.kind === 'post' && !pendingInterviewOptions(item)
-        && (item.state.state === 'user' || item.state.state === 'delegated')
-        && Date.parse(String(item.state.answer.at)) > directionAt);
+      const postAnswerNewer = Number.isFinite(directionAt) && postAnswerNewerThan(allItems, directionAt);
       const postOutputRecorded = numberedReadOnly
         || (isObject(currentDirection)
           && liveSignoff(reopens, 'post', directionAt)

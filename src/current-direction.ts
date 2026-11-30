@@ -1,17 +1,16 @@
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { join, resolve, posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { collectItems, isObject, loadCollection } from './check.ts';
+import { collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
 import { ChoiceError } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';
-import type { Finding } from './check.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { lstatSync } from './check-reads.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, isTiledTimingCitation, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
-import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
+import { closed, DirectionError, directionBytes, directionFail, directionFinding, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
 import { replacedTiledTiming, sourceIdlePeriod, TILED_TIMING_SOURCE } from './post-timing.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
@@ -139,6 +138,18 @@ export function matchesComposeValue(value: ComposeValueSpec, scene: JsonObject, 
   return composeValueMismatch(value, scene, character, idle, registered) === undefined;
 }
 
+function validateDerivedTimingCitation(dir: string, project: JsonObject, chosen: { character?: unknown } | undefined,
+  items: readonly Item[], now: number): void {
+  if (!composeTilesIdle(chosen) || !replacedTiledTiming(dir, project, items, now)) {
+    throw new DirectionError(
+      'DIRECTION_TIMING_NOT_DERIVED',
+      'direction.citations.timing',
+      'derived timing requires a cited tiled composition after a rig replacement',
+      'cite the recorded post_timing choice in direction write',
+    );
+  }
+}
+
 /** Validate the spec and producer input against current bindings and the existing owner answers. */
 export function currentDirectionSource(dir: string, project: JsonObject, doc: JsonObject, snapshots: Map<string, Buffer>, now = Date.now()) {
   const bad = (why: string): never => directionFail('DIRECTION_CURRENT_SPEC_INVALID', CURRENT_DIRECTION_PATH, why);
@@ -189,7 +200,7 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   const timingCitation = (doc.citations as JsonObject).timing;
   let timing: JsonObject[];
   if (isTiledTimingCitation(timingCitation)) {
-    if (!composeTilesIdle(chosen)) return bad('derived timing requires a cited tiled composition; cite the recorded post_timing choice for this take');
+    validateDerivedTimingCitation(dir, project, chosen, collectItems(project, { collection: loadCollection(dir, project) }), now);
     const source = (() => {
       try { return sourceIdlePeriod(dir, project, snapshots); }
       catch (error) { return transitionError(error); }
@@ -368,6 +379,20 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
   } catch (error) { return transitionError(error); }
 }
 
+function projectAtDirectionRecord(project: JsonObject, cutoff: number): JsonObject {
+  if (!Number.isFinite(cutoff) || !isObject(project.interview) || !Array.isArray(project.interview.post)) return project;
+  let changed = false;
+  const post = project.interview.post.map(entry => {
+    if (!isObject(entry) || (entry.id !== 'post_composition' && entry.id !== 'post_timing')) return entry;
+    const guide = entry.guide;
+    if (!isObject(guide) || Date.parse(String(guide.at)) <= cutoff) return entry;
+    const prior = objects(entry.history).findLast(answer => Date.parse(String(answer.at)) <= cutoff);
+    changed = true;
+    return { ...entry, guide: prior ?? null };
+  });
+  return changed ? { ...project, interview: { ...project.interview, post } } : project;
+}
+
 /** Replay only the intact, recorded direction inputs. Changed inputs are already OUTPUT_STALE. */
 export function checkCurrentDirectionCamera(dir: string, project: JsonObject, refusals: Finding[], warnings?: Finding[]): void {
   const node = isObject(project.current) ? project.current.direction : undefined;
@@ -383,14 +408,39 @@ export function checkCurrentDirectionCamera(dir: string, project: JsonObject, re
     }
   }
   const spec = retained(inputs.find(row => row.path === CURRENT_DIRECTION_PATH));
-  if (spec?.schema !== CURRENT_DIRECTION_SPEC || !isObject(spec.citations) || !isObject(spec.citations.composition)) return;
+  if (spec?.schema !== CURRENT_DIRECTION_SPEC || !isObject(spec.citations)) return;
+  const at = Date.parse(String(node.at));
+  const stale = warnings?.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.direction') === true;
+  if (!stale && isTiledTimingCitation(spec.citations.timing)) {
+    const cutoff = Number.isFinite(at) ? at : Infinity;
+    const rigAt = isObject(project.current) && isObject(project.current.rig) ? Date.parse(String(project.current.rig.at)) : NaN;
+    const checkAt = Math.max(Date.now(), Number.isFinite(at) ? at : 0, Number.isFinite(rigAt) ? rigAt : 0);
+    let chosen: { character?: unknown } | undefined;
+    if (isObject(spec.citations.composition)) {
+      try {
+        const [cited] = citedAnswerValues(dir, project, spec, 'post_composition', false, undefined, cutoff)
+          .sort((a, b) => Date.parse(String(b.answer.at)) - Date.parse(String(a.answer.at)));
+        if (cited && isObject(cited.value.compose)) chosen = cited.value.compose;
+      } catch {
+        chosen = undefined;
+      }
+    }
+    const snapshot = projectAtDirectionRecord(project, cutoff);
+    const collection = loadCollection(dir, snapshot);
+    try {
+      validateDerivedTimingCitation(dir, snapshot, chosen, collectItems(snapshot, { collection }), checkAt);
+    } catch (error) {
+      if (!(error instanceof DirectionError)) throw error;
+      refusals.push(directionFinding(error));
+    }
+  }
+  if (!isObject(spec.citations.composition)) return;
   const authored = retained(spec.scene);
   const source = authored?.compose;
   if (!sceneBinding(source)) return;
   const scene = retained(source);
   if (!scene) return;
   const keyed = hasKeyedCamera(scene);
-  const at = Date.parse(String(node.at));
   let finding: SceneError | undefined;
   try {
     const [cited] = citedAnswerValues(dir, project, spec, 'post_composition', false, undefined, at)

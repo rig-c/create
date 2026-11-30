@@ -49,8 +49,6 @@ export const checkProject = (dir: string, candidate?: JsonObject, options: { for
 export const checkCorrections = (ctx: Parameters<typeof corrections.checkCorrections>[0]): void => corrections.checkCorrections(ctx, current);
 export const checkDirections = (ctx: Parameters<typeof direction.checkDirections>[0], selected?: number, currentOverride?: boolean): void =>
   direction.checkDirections(ctx, current, selected, currentOverride);
-export const assertDirectionApproval = (dir: string, project: JsonObject, stage: string, n?: number): void =>
-  direction.assertDirectionApproval(dir, project, stage, current, n);
 export const assertCorrectionApproval = (dir: string, project: JsonObject, stage: string, signature?: JsonObject): void =>
   correctionWriters.assertCorrectionApproval(dir, project, stage, current, signature);
 export const handoff = (dir: string, rig: number | null): ReturnType<typeof review.handoff> => review.handoff(dir, rig, current);

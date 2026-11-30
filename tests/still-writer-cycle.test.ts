@@ -12,13 +12,13 @@ import { JOB_BINDING_FILE, writePrivateJson, jobHash } from '../src/job-outbox.t
 import { main } from '../src/cli.ts';
 import { currentJobIdentity, partsEnumerator, prepareLiveManifest, readPublished } from '../src/job-publication.ts';
 import { USAGE_EXIT } from '../src/refusal.ts';
-import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredPartsSignoff, seedStoredReviewVerdictAct, seedStoredVersionSignoff } from './historical-review-fixture.ts';
+import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct, seedStoredVersionSignoff } from './historical-review-fixture.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { seedRetainedDraft, seedRetainedRigVersion } from './numbered-seed.ts';
 
-// Initial interview/plan approvals are fixture inputs. Every record from the
-// draft through the post-interview boundary below is written by main(argv, now).
-test('writer-only draft, parts approval, new producer build and verdict ingestion without still retention reach post-interview', async () => {
+// Initial interview/plan approvals and the retired parts signature are fixture
+// inputs. The later steps exercise the writers across the post-interview boundary.
+test('stored parts approval, new producer build and verdict without a retained still reach post-interview', async () => {
   let draftAt = 0, partsAt = 0;
   let citations: JsonObject = {};
   const dir = fixture(project => {
@@ -56,12 +56,12 @@ test('writer-only draft, parts approval, new producer build and verdict ingestio
     seedRetainedDraft(['example', dir, '--config', `${EXAMPLE_DRAFT}/config.json`, '--from', `${EXAMPLE_DRAFT}/out`, '--parts', `${EXAMPLE_DRAFT}/input`], draftAt);
     command(['diff-classes', dir, '--diff-report', EXAMPLE_DIFF_REPORT, '--component', 'p10-n3=in-painting:the synthetic painting deliberately differs here',
       '--component', 'p1000-n3=in-painting:the synthetic painting deliberately differs here', '--by', 'agent'], partsAt);
-    seedStoredPartsSignoff(dir, 'example', {
-      by: 'user',
-      at: partsAt,
-      verbatim: readFileSync(join(dir, 'approval.txt'), 'utf8'),
-      structureFile: 'evidence/structure-example.json',
-    });
+    const signedParts = JSON.parse(readFileSync(join(import.meta.dir,
+      'fixtures/historical-review/main/parts-review-example-signoff.json'), 'utf8')) as JsonObject;
+    const afterDraft = load();
+    expect(Date.parse(String(signedParts.at))).toBe(partsAt);
+    arr(afterDraft.signoffs).push(signedParts);
+    put('project.json', `${JSON.stringify(afterDraft, null, 2)}\n`);
     const now = EXAMPLE_ANCHOR + 300_000;
     const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
     const producer = (args: string[]): void => {

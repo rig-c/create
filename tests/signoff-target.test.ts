@@ -164,12 +164,17 @@ test.each(currentStages)('%s selects current in a mixed record and retains numbe
   expect(targetFindings(dir, project, historical)).toEqual({ refusals: [], warnings: [] });
 });
 
-test.each([undefined, '2'])('rig writer binds independently hashed inventory, version %s', version => {
-  const dir = setup(); const result = sign(dir, 'rig-review', version);
-  const pkg = obj(obj(arr(load(dir).versions)[1]).review_package);
+test.each([undefined, '2'])('selected rig target matches the stored signature and independently hashed inventory, version %s', version => {
+  const dir = setup(); const project = load(dir);
+  const signature = JSON.parse(readFileSync(join(import.meta.dir,
+    'fixtures/historical-review/main/rig-review-v2-raw-verbatim.json'), 'utf8')) as JsonObject;
+  const target = selectHistoricalSignoffTarget(dir, project, 'rig-review', version, testClock.now());
+  const pkg = obj(obj(arr(project.versions)[1]).review_package);
   const config = obj(pkg.config);
   const independent = JSON.stringify({ config: { path: config.path, sha256: config.sha256 }, files: arr(pkg.files).map(raw => { const f = obj(raw); return { path: f.path, sha256: f.sha256 }; }) });
-  expect(result.target).toEqual({ version: 2, verdict: 'versions[1].verdicts[0]', review_package: { path: 'versions[1].review_package', sha256: hash(independent) } });
+  expect(target).toEqual({ version: 2, verdict: 'versions[1].verdicts[0]', review_package: { path: 'versions[1].review_package', sha256: hash(independent) } });
+  expect<Json | undefined>(target).toEqual(signature.target);
+  expect(targetFindings(dir, project, signature)).toEqual({ refusals: [], warnings: [] });
 });
 
 test.each([undefined, '4'])('unadopted post writer binds recorded take config, version %s', version => {

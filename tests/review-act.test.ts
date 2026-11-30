@@ -24,7 +24,7 @@ import { selectSignoffTarget } from '../src/signoff-target.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, inputCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
-import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct, seedStoredSignoffAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { readHistoricalRigV1Approval, seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct, seedStoredSignoffAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { materializeHistoricalReviewStillCheckpoint } from '../scripts/historical-review-still-fixtures.ts';
 import { HISTORICAL_REVIEW_BUST_AT, materializeHistoricalReviewBustCheckpoint } from '../scripts/historical-review-bust-fixtures.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
@@ -1342,21 +1342,13 @@ test.each(['rig-review/act@3', JOB_COMMENTS_ACT_SCHEMA] as const)('API retains e
   } finally { server.stop(true); }
 });
 
-test('manual accepted rig verdict records without a still', async () => {
+test('reads a stored manual rig acceptance without a still', async () => {
   const { root } = await published();
   const project = projectAt(root);
   const version = (project.versions as JsonObject[])[0]!;
   version.evidence = (version.evidence as JsonObject[]).filter(e => e.kind !== 'still');
-  version.verdicts = [];
+  version.verdicts = [readHistoricalRigV1Approval().verdict];
   putProject(root, project);
-  seedStoredVerdict(root, 1, {
-    verdict: 'accepted',
-    review: 'rig-review',
-    by: 'user',
-    at: testClock.now(),
-    verbatim: 'Synthetic approval',
-    source: 'synthetic review',
-  });
   expect((projectAt(root).versions as JsonObject[])[0]?.verdicts).toEqual([
     expect.objectContaining({ verdict: 'accepted', review: 'rig-review' }),
   ]);

@@ -620,7 +620,7 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
   const { collectItems } = await import('../src/check.ts');
   const { optionContext } = await import('../src/choices.ts');
   const { checkProject, signoffCommand, inputCommand, advanceCommand, planCommand, interviewAnswerCommand,
-    interviewCommand, interviewOptionsCommand, assertDirectionApproval, stepStatusCommand } = await import('./clock.ts');
+    interviewCommand, interviewOptionsCommand, stepStatusCommand } = await import('./clock.ts');
   const f = fixture();
   const dir = filled(() => {}, 'example-numbered/example-project.json'); roots.push(dir);
   testClock.set(EXAMPLE_NOW);
@@ -721,7 +721,6 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
   expect(answer.verbatim).not.toBe(priorAnswer.verbatim);
   expect(checkProject(dir).refusals.map(finding => finding.code)).toEqual(['SIGNOFF_ANSWERS_STALE']);
   expect(directionCommand(['check', '5', dir]).exit).toBe(0);
-  expect(() => assertDirectionApproval(dir, load(), 'direction-review', 5)).toThrow(expect.objectContaining({ code: 'DIRECTION_COMPOSE_CITATION' }));
 
   testClock.set(testClock.now() + 1_000);
   signoffCommand(['post-interview', dir, '--by', 'user', '--steps', 'composition', '--verbatim-file', join(dir, 'words.txt')]);

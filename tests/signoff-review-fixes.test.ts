@@ -63,7 +63,13 @@ test('lost imported outputs refuse before writing', () => {
 });
 
 test.each(['bounced', 'agent'])('withdrawn or nonhuman acceptance %s is refused by writer and reader', kind => {
-  const dir = setup(); const signed = sign(dir); const p = load(dir); const v = obj(arr(p.versions)[1]);
+  const dir = setup(); const p = load(dir); const v = obj(arr(p.versions)[1]);
+  const signed = JSON.parse(readFileSync(join(import.meta.dir,
+    'fixtures/historical-review/main/rig-review-v2-raw-verbatim.json'), 'utf8')) as JsonObject;
+  const baseline: Finding[] = [];
+  checkSignoffTarget(dir, p, signed, 'signoffs[0]', baseline, []);
+  expect(baseline).toEqual([]);
+  arr(p.signoffs).push(signed);
   if (kind === 'bounced') arr(v.verdicts).push({ review: 'rig-review', verdict: 'bounced', by: 'user', at: '2026-11-20T01:00:00Z', verbatim: 'Withdraw approval' });
   else obj(arr(v.verdicts)[0]).by = 'agent';
   save(dir, p); const before = readFileSync(join(dir, 'project.json'));

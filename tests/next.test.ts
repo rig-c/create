@@ -24,7 +24,7 @@ import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
-import { seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
 import { ownerChatArgs, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
@@ -41,6 +41,13 @@ const REMESH_DIR = join(REPO, 'templates/example-remesh');
 const CHAIN_NOW = EXAMPLE_NOW;
 
 afterEach(() => testClock.reset());
+
+function retainChainRigV1Approval(file: string, { verdict, signoff } = readHistoricalRigV1Approval()): void {
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  arr(obj(arr(project.versions)[0]).verdicts).push(verdict);
+  arr(project.signoffs).push(signoff);
+  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+}
 
 test('#467 next keeps numbered direction review read-only with or without a live verdict', () => {
   const dir = join(tempDir(), 'direction-pages');
@@ -677,17 +684,13 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
   ])('#846/#856 next shows only open interview comments and executable moves ($state)', ({ accepted }) => {
     const dir = join(realpathSync(tempDir()), 'routed interview comments');
     cpSync(accepted ? CHAIN_DIR : join(CHECKPOINTS_DIR, '3-rig-review'), dir, { recursive: true });
-    if (!accepted) {
-      seedStoredVerdict(dir, 1, {
-        review: 'rig-review',
-        verdict: 'bounced',
-        by: 'owner',
-        at: CHAIN_NOW,
-        verbatim: 'Revise the synthetic rig.',
-        source: 'synthetic fixture',
-      });
-    }
     const file = join(dir, 'project.json');
+    if (!accepted) {
+      const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+      const bounce = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/chained-mesh-v1-bounce.json'), 'utf8')) as JsonObject;
+      arr(obj(arr(project.versions)[0]).verdicts).push(bounce);
+      writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+    }
     const original = readFileSync(file, 'utf8');
     const project = JSON.parse(original) as JsonObject;
     const originalReceipts = arr(project.review_acts);
@@ -972,14 +975,10 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     const bounceWords = join(rigDir, 'bounce.txt');
     writeFileSync(bounceWords, 'Please adjust the shoulder pivot.\n');
     testClock.set(new Date(CHAIN_NOW));
-    seedStoredVerdict(rigDir, 1, {
-      review: 'rig-review',
-      verdict: 'accepted',
-      by: 'user',
-      at: CHAIN_NOW,
-      verbatim: readFileSync(join(rigDir, 'evidence/approval.txt'), 'utf8'),
-      source: 'synthetic example',
-    });
+    const rigFile = join(rigDir, 'project.json');
+    const rig = JSON.parse(readFileSync(rigFile, 'utf8')) as JsonObject;
+    arr(obj(arr(rig.versions)[0]).verdicts).push(readHistoricalRigV1Approval().verdict);
+    writeFileSync(rigFile, `${JSON.stringify(rig, null, 2)}\n`);
     // After acceptance alone, review-verdict is no longer awaited.
     const acceptedRig = nextProject(rigDir, CHAIN_NOW);
     expect(acceptedRig.awaits).toEqual(['signoffs[stage=rig-review]']);
@@ -2500,16 +2499,10 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
   // Step 1: Rig v1 is accepted and rig-review is signed on it.
   const approvalWords = readFileSync(join(dir, 'evidence/approval.txt'), 'utf8');
   testClock.set(new Date(CHAIN_NOW));
-  const historical = JSON.parse(readFileSync(join(import.meta.dir,
-    'fixtures/historical-review/main/rig-review-v1-accepted-signed.json'), 'utf8')) as {
-    verdict: JsonObject; signoff: JsonObject;
-  };
-  const accepted = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  const historical = readHistoricalRigV1Approval();
   expect(historical.verdict.verbatim).toBe(approvalWords);
   expect(historical.signoff.verbatim).toBe(approvalWords);
-  arr(obj(arr(accepted.versions)[0]).verdicts).push(historical.verdict);
-  arr(accepted.signoffs).push(historical.signoff);
-  writeFileSync(file, `${JSON.stringify(accepted, null, 2)}\n`);
+  retainChainRigV1Approval(file, historical);
 
   // Prepare the synthetic registration source cohort for v2 (pre-reopen) and v3 (post-reopen).
   cpSync(join(REPO, 'tests/fixtures/rig-registration'), join(dir, 'rebuild-source'), { recursive: true });
@@ -2828,15 +2821,7 @@ test('#587 after a parts-review reopen, next reports the retired verdict gate on
   // Record accepted rig v1, register rig v2, and bounce rig v2 so both REOPEN_VERDICT_LAPSED and FEEDBACK_OPEN are live warnings after reopen.
   const ownerWords = readFileSync(words, 'utf8');
   testClock.set(new Date(CHAIN_NOW));
-  seedStoredVerdict(dir, 1, {
-    review: 'rig-review',
-    verdict: 'accepted',
-    by: 'user',
-    at: CHAIN_NOW,
-    verbatim: ownerWords,
-    source: 'synthetic example',
-  });
-  seedStoredVersionSignoff(dir, 'rig-review', 1, { by: 'user', at: CHAIN_NOW, verbatim: ownerWords });
+  retainChainRigV1Approval(file);
 
   cpSync(join(REPO, 'tests/fixtures/rig-registration'), join(dir, 'rebuild-source'), { recursive: true });
   const putSource = (path: string, value: unknown): void =>
@@ -3045,26 +3030,18 @@ test.each([
 test('#773 a reopened rigging reports retired draft review and registration without suggesting current writes', () => {
   const dir = join(tempDir(), 'reopen-draft');
   cpSync(join(CHECKPOINTS_DIR, '3-rig-review'), dir, { recursive: true });
-  const approvalWords = readFileSync(join(dir, 'evidence/approval.txt'), 'utf8');
   testClock.set(new Date(CHAIN_NOW));
-  seedStoredVerdict(dir, 1, {
-    review: 'rig-review',
-    verdict: 'accepted',
-    by: 'user',
-    at: CHAIN_NOW,
-    verbatim: approvalWords,
-    source: 'synthetic example',
-  });
-  seedStoredVersionSignoff(dir, 'rig-review', 1, { by: 'user', at: CHAIN_NOW, verbatim: approvalWords });
+  const file = join(dir, 'project.json');
+  retainChainRigV1Approval(file);
   const reopenAt = CHAIN_NOW + 2000;
   const reopenWords = join(dir, 'reopen-words.txt');
   writeFileSync(reopenWords, 'Reopen rigging to rebuild the synthetic rig.\n');
   testClock.set(new Date(reopenAt));
   plantLegacyReopen(dir, 'rigging', { by: 'owner', wordsFile: reopenWords });
   // Finish the reopened rig steps so only the draft decides which registration moves show.
-  const reopened = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const reopened = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
   for (const step of arr(obj(reopened.plan).steps).map(obj)) if (step.phase === 'rig') step.status = 'done';
-  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(reopened, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify(reopened, null, 2)}\n`);
 
   // A compiled draft built after the reopen, with no verdict yet.
   const draftId = 'reopened';
@@ -3083,8 +3060,8 @@ test('#773 a reopened rigging reports retired draft review and registration with
     role: 'agent', field: 'versions', awaits: 'versions', command: null,
     act: expect.stringContaining('Numbered rig registrations are read-only.'),
   }));
-  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  writeFileSync(join(dir, 'project.json'), JSON.stringify({ ...project, current: {} }));
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  writeFileSync(file, JSON.stringify({ ...project, current: {} }));
   const withCurrent = nextProject(dir, reopenAt + 1000);
   expect(withCurrent.refusals).toEqual([]);
   expect(withCurrent.moves.some(move => move.review_act?.kind === 'review-verdict')).toBe(false);

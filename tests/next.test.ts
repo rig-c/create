@@ -26,7 +26,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
-import { ownerChatArgs, tempDir, treeDigest } from './helpers.ts';
+import { ownerChatArgs, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
@@ -2461,7 +2461,7 @@ test('#1030 canonical rig replacement surfaces stale adopted motion then stale a
   const producer = join(REPO, 'templates/example-draft');
   const from = 'outputs/rig.next';
   const config = 'specs/rig/config.json';
-  cpSync(join(producer, 'out'), join(dir, from), { recursive: true });
+  copyDraftRigOut(join(dir, from));
   mkdirSync(dirname(join(dir, config)), { recursive: true });
   cpSync(join(producer, 'config.json'), join(dir, config));
   cpSync(join(producer, 'interview-requirements.json'), join(dirname(join(dir, config)), 'interview-requirements.json'));

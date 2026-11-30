@@ -1,10 +1,29 @@
 import { afterAll, afterEach } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
 import { testClock } from './clock.ts';
+
+/**
+ * Drop the Parts input stamp (Parts 2.69.0+) from a rig folder's run.json and check/check-run.json, so a
+ * synthetic project that does not lay out the stamped Parts directory reads it as an unbound legacy receipt.
+ */
+export function unstampPartsInput(folder: string): void {
+  for (const receipt of ['run.json', 'check/check-run.json']) {
+    const file = join(folder, receipt);
+    if (!existsSync(file)) continue;
+    const { parts_input: _drop, ...rest } = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    if (_drop !== undefined) writeFileSync(file, `${JSON.stringify(rest, null, 1)}\n`);
+  }
+}
+
+/** The example draft's rig output copied to `to` as an unbound producer folder (see unstampPartsInput). */
+export function copyDraftRigOut(to: string): void {
+  cpSync(join(import.meta.dir, '../templates/example-draft/out'), to, { recursive: true });
+  unstampPartsInput(to);
+}
 
 export const CLI = join(import.meta.dir, '..', 'src', 'cli.ts');
 /** The CLI process at the suite's current instant (tests/cli-at.ts): spawn `[process.execPath, ...clockedCli(), ...args]`. */

@@ -9,7 +9,7 @@ import { partsReplacementApi } from '../src/record-replacement.ts';
 import { Refusal } from '../src/refusal.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir, unstampPartsInput } from './helpers.ts';
 
 const from = 'outputs/rig.next';
 const config = 'specs/rig/config.json';
@@ -20,6 +20,8 @@ function project({ staged = true } = {}): string {
   const dir = tempDir('rig-parts-input-');
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
   if (staged) cpSync(join(dir, 'outputs/rig'), join(dir, from), { recursive: true });
+  // The example's rig carries a Parts 2.69.0 stamp; each test adds the stamp it needs.
+  if (staged) unstampPartsInput(join(dir, from));
   return dir;
 }
 

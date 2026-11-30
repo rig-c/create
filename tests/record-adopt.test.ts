@@ -13,7 +13,7 @@ import { resolveAdoptSource } from '../src/record-adopt.ts';
 import { recordCommand } from '../src/record.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { fixture as exampleFixture } from './fixtures.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir, copyDraftRigOut } from './helpers.ts';
 
 const at = '2026-10-01T00:00:00.000Z';
 const now = Date.parse('2026-10-03T00:00:00.000Z');
@@ -89,7 +89,7 @@ function stagedRig(f: ReturnType<typeof fixture>) {
   const producer = join(TEMPLATES_DIR, 'example-draft');
   const from = 'outputs/rig.next';
   const canonicalConfig = 'specs/rig/config.json';
-  cpSync(join(producer, 'out'), join(f.dir, from), { recursive: true });
+  copyDraftRigOut(join(f.dir, from));
   const configData = JSON.parse(readFileSync(join(producer, 'config.json'), 'utf8')) as JsonObject;
   delete configData.requirements;
   const configBytes = JSON.stringify(configData);

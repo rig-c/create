@@ -112,6 +112,9 @@ function runAt(
   let bytes: Buffer;
   try { bytes = readFileSync(literalFile(dir, path)); }
   catch { return refuse('RECORD_RUN_INVALID', `${path}: the producer run record is missing; re-run the producer into ${from} so it writes ${rel}`); }
+  if (sha256(bytes) !== files.get(`${outputRoot(kind)}/${rel}`)) {
+    return refuse('RECORD_SOURCE_CHANGED', `${path}: the run record changed after the output inventory was read; let the producer finish and record again`);
+  }
   let record: JsonObject;
   try {
     const validated = validateRunRecord(bytes, path, { allowAssembleInputs: command === 'assemble' });

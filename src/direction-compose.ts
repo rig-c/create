@@ -54,10 +54,56 @@ export function composeSceneMismatch(value: ComposeValueSpec, scene: JsonObject,
     ?? (legacyDeclaration ? undefined : composeDeclarationMismatch(value, character, scene));
 }
 
-export function refuseComposeChoiceMismatch(path: string, mismatch: { field: string; actual: unknown; choice: unknown }): never {
+export interface CompositionChoiceRef {
+  setPath: string;
+  optionId: string;
+}
+
+export function compositionChoiceRef(answer: JsonObject | undefined): CompositionChoiceRef | undefined {
+  const choice = isObject(answer?.choice) ? answer.choice : undefined;
+  const setPath = isObject(choice?.set) && typeof choice.set.path === 'string' && choice.set.path.trim() !== ''
+    ? choice.set.path
+    : undefined;
+  const pick = choice ? objects(choice.picks).find(row => row.ask === 'post_composition') : undefined;
+  const optionId = typeof pick?.option_id === 'string' && pick.option_id.trim() !== '' ? pick.option_id : undefined;
+  return setPath && optionId ? { setPath, optionId } : undefined;
+}
+
+export function formatCompositionChoiceRef(picked: CompositionChoiceRef | undefined): string {
+  return picked ? ` (post_composition option ${JSON.stringify(picked.optionId)} in ${picked.setPath})` : '';
+}
+
+export function currentCompositionChoice(dir: string, project: JsonObject, snapshots?: Map<string, Buffer>): {
+  answer: JsonObject;
+  picked?: CompositionChoiceRef;
+  compose?: ComposeValueSpec;
+} | undefined {
+  const item = collectItems(project, { collection: loadCollection(dir) }).find(row => row.id === 'post_composition');
+  if (!item || (item.state.state !== 'user' && item.state.state !== 'delegated')) return;
+  const answer = item.state.answer;
+  const picked = compositionChoiceRef(answer);
+  const citation: JsonObject = answer.delegated === true ? { delegated: true } : { quote: String(answer.verbatim ?? '') };
+  try {
+    const { value } = resolveAnswerValue(dir, item.path, answer, citation, snapshots);
+    const compose = isObject(value) && value.compose !== undefined
+      ? readComposeValue(value.compose, `${item.path}.value.compose`)
+      : undefined;
+    return { answer, ...(picked ? { picked } : {}), ...(compose ? { compose } : {}) };
+  } catch {
+    return { answer, ...(picked ? { picked } : {}) };
+  }
+}
+
+export function refuseComposeChoiceMismatch(
+  path: string,
+  mismatch: { field: string; actual: unknown; choice: unknown },
+  picked?: CompositionChoiceRef,
+): never {
   const { field, actual, choice } = mismatch;
+  const accepted = formatCompositionChoiceRef(picked);
+  const copyTarget = picked ? `option ${JSON.stringify(picked.optionId)} from ${picked.setPath}` : 'the choice';
   directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', `${path}.${field}`,
-    `${field} is ${display(actual)}, cited compose choice is ${display(choice)}; copy the choice into the scene and compose again`);
+    `${field} is ${display(actual)}, cited compose choice${accepted} is ${display(choice)}; copy ${copyTarget} into the scene and compose again`);
 }
 
 type ComposeClocks = {
@@ -361,8 +407,9 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     const take = doc.take as JsonObject;
     const idle = isObject(scene.animations) ? scene.animations.idle : undefined;
     if (!isObject(idle)) {
+      const picked = compositionChoiceRef(compositions[0]?.answer);
       directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', `${paths.scene}.animations.idle`,
-        `declare the scene idle with the take duration and cited idle tracks, then compose again. For an empty-track take, write "animations": {"idle": {"duration": ${take.duration}, "tracks": []}}`);
+        `declare the scene idle with the take duration and cited idle tracks${formatCompositionChoiceRef(picked)}, then compose again. For an empty-track take, write "animations": {"idle": {"duration": ${take.duration}, "tracks": []}}`);
     }
     const plateValues = plates.map((p, i) => ({ name: p.name!, image: registered[i]!.path!, at: p.at!, ...(p.opaque_backdrop === undefined ? {} : { opaque_backdrop: p.opaque_backdrop }) }));
     const matching = compositions.filter(({ compose: v }) => equal(v.canvas, scene.canvas) && equal(v.plates, plateValues)
@@ -371,7 +418,8 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     const legacyDeclaration = (v: ComposeValueSpec) => Number.isFinite(at) && !composeWindEnforced(at) && !hasComposeIdleDeclaration(v)
       && (composeDeclarationMismatch(v, character, scene) !== undefined || composeDeclarationMismatch(v, placed, report) !== undefined);
     const exact = matching.filter(({ compose: v }) => !composeSceneMismatch(v, scene, character, idle, plateValues, legacyDeclaration(v)));
-    const value = (exact.find(({ compose: v }) => (v.idle?.duration ?? take.duration) === idle.duration) ?? exact[0])?.compose;
+    const selected = exact.find(({ compose: v }) => (v.idle?.duration ?? take.duration) === idle.duration) ?? exact[0];
+    const value = selected?.compose;
     // A unique citation with the rest of the scene intact still identifies the intended shift.
     const cited = value ?? (matching.length === 1 ? matching[0]?.compose : undefined);
     const reportCharacterPath = `${paths.report}.characters[0]`;
@@ -390,10 +438,12 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
       }
     }
     if (!value) {
-      const choice = (matching[0] ?? compositions[0])?.compose;
+      const entry = matching[0] ?? compositions[0];
+      const picked = compositionChoiceRef(entry?.answer);
+      const choice = entry?.compose;
       const mismatch = choice && composeSceneMismatch(choice, scene, character, idle, plateValues);
-      if (mismatch) refuseComposeChoiceMismatch(paths.scene, mismatch);
-      directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', paths.scene, 'copy the cited compose value into the scene');
+      if (mismatch) refuseComposeChoiceMismatch(paths.scene, mismatch, picked);
+      directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', paths.scene, `copy the cited compose value${formatCompositionChoiceRef(picked)} into the scene`);
     }
     if (!equal(placed.offset, value.character.offset) || (placed.scale ?? 1) !== (value.character.scale ?? 1)) {
       directionFail('DIRECTION_COMPOSE_PLACEMENT', reportCharacterPath, 'retain the Parts report with the cited character offset and scale');
@@ -404,7 +454,7 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     if (take.loop !== true || !timing.some(v => v.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'take.loop and the cited post_timing.value.loop must both be true; compose green proves closure');
     const legacy = legacyDeclaration(value);
     const mismatch = legacy ? undefined : composeDeclarationMismatch(value, placed, report);
-    if (mismatch) refuseComposeChoiceMismatch(paths.report, mismatch);
+    if (mismatch) refuseComposeChoiceMismatch(paths.report, mismatch, compositionChoiceRef(selected?.answer));
     validateComposeDuration('direction.take.duration', {
       value, take: take.duration!, sceneIdle: idle.duration, timing, legacyDeclaration: legacy,
       produced: { modelIdles: objects(model.animations).filter(a => a.name === 'idle'), report, character: placed },

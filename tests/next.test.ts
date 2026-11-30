@@ -1568,6 +1568,8 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   const file = join(dir, 'project.json');
   const read = (): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
   const project = read();
+  const retainedMotion = structuredClone(obj(obj(project.current).motion));
+  const retainedDirection = structuredClone(obj(obj(project.current).direction));
   project.stage = 'post-interview';
   project.advances = arr(project.advances).filter(row => stageIndex(String(obj(row).stage)) <= stageIndex('post-interview'));
   project.signoffs = arr(project.signoffs).filter(row => stageIndex(String(obj(row).stage)) < stageIndex('post-interview'));
@@ -1597,17 +1599,33 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   write(['advance', 'post', dir], CHAIN_NOW + 2000);
   write(['step-status', 'composition', 'in-progress', dir, '--by', 'agent'], CHAIN_NOW + 3000);
 
-  for (const [index, status] of ['at-checkpoint', 'done'].entries()) {
-    const at = CHAIN_NOW + 4000 + index * 1000;
-    const result = runMainCapture(['next', dir, '--json'], at);
-    expect(result.code, result.stderr).toBe(0);
-    const report = JSON.parse(result.stdout) as NextReport;
-    expect(report.refusals).toEqual([]);
-    expect(report.awaits, result.stdout).not.toContain('signoffs[checkpoint=composition]');
-    const command = report.moves.find(move => move.field === 'plan.steps[composition].status')?.command;
-    expect(command).toBe(`rig-create step-status composition ${status} ${dir} --by agent`);
-    write(printedArgs(command!).slice(1), at);
-  }
+  const atCheckpoint = CHAIN_NOW + 4000;
+  const checkpointResult = runMainCapture(['next', dir, '--json'], atCheckpoint);
+  expect(checkpointResult.code, checkpointResult.stderr).toBe(0);
+  const checkpointReport = JSON.parse(checkpointResult.stdout) as NextReport;
+  expect(checkpointReport.refusals).toEqual([]);
+  expect(checkpointReport.awaits, checkpointResult.stdout).not.toContain('signoffs[checkpoint=composition]');
+  const checkpointCmd = checkpointReport.moves.find(move => move.field === 'plan.steps[composition].status')?.command;
+  expect(checkpointCmd).toBe(`rig-create step-status composition at-checkpoint ${dir} --by agent`);
+  write(printedArgs(checkpointCmd!).slice(1), atCheckpoint);
+
+  const beforeDirection = JSON.parse(runMainCapture(['next', dir, '--json'], CHAIN_NOW + 4500).stdout) as NextReport;
+  expect(beforeDirection.moves.some(move => move.command === `rig-create step-status composition done ${dir} --by agent`)).toBe(false);
+
+  const withOutputs = read();
+  obj(withOutputs.current).motion = retainedMotion;
+  obj(withOutputs.current).direction = { ...retainedDirection, at: new Date(CHAIN_NOW + 4800).toISOString() };
+  writeFileSync(file, `${JSON.stringify(withOutputs, null, 2)}\n`);
+
+  const atDone = CHAIN_NOW + 5000;
+  const doneResult = runMainCapture(['next', dir, '--json'], atDone);
+  expect(doneResult.code, doneResult.stderr).toBe(0);
+  const doneReport = JSON.parse(doneResult.stdout) as NextReport;
+  expect(doneReport.refusals).toEqual([]);
+  expect(doneReport.awaits, doneResult.stdout).not.toContain('signoffs[checkpoint=composition]');
+  const doneCmd = doneReport.moves.find(move => move.field === 'plan.steps[composition].status')?.command;
+  expect(doneCmd).toBe(`rig-create step-status composition done ${dir} --by agent`);
+  write(printedArgs(doneCmd!).slice(1), atDone);
   expect(composition().status).toBe('done');
   expect(obj(arr(composition().status_history).at(-1)).signoff).toBeNull();
 });

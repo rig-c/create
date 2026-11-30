@@ -543,13 +543,22 @@ Draft the loop-seam bar with these three clauses before building the take.
    be no larger than that tip's own largest in-loop frame-to-frame step.
    Compare distances in the same world units and at the same frame rate.
 
-Today's `rigc render --help` offers neither a physics-off pose command nor a
-whole-figure boundary pixel counter. `--environment` controls wind and gravity;
-its help provides no physics-off setting. The whole-figure comparison therefore
-has no reading command today. A bar that requires it is a **STOP before
-sign-off** until a tool supplies that reading. Rendering frames is only an
-input to counting them. Do not give the user an executable-looking command for
-a measurement tool that does not exist.
+Today's `rigc render --help` offers `--physics off` to suppress physics
+constraints; pass `--viewport-from <on-render>` on the `--physics off` render:
+
+```sh
+node_modules/.bin/rigc render --candidate <build-dir> --animation idle --fps 24 --out derived/physics-on
+node_modules/.bin/rigc render --candidate <build-dir> --animation idle --fps 24 --physics off --viewport-from derived/physics-on --out derived/physics-off
+```
+
+Without `--viewport-from`, the on and off renders get different fitted boxes and
+cannot be compared pixel for pixel. `rigc render --help` still offers no
+whole-figure boundary changed-pixel counter (`--loop-seam` measures one
+render's wrap and `--boundary-from` reads outline distance), so a bar that
+requires that count without a declared reading command remains a **STOP before
+sign-off** until a tool supplies it. Rendering frames is only an input to
+counting them. Do not give the user an executable-looking command for a
+measurement tool that does not exist.
 
 The filled example adds only the chain-tip clause that can be read from
 `render --geometry`, with its reduction stated beside the command. It omits

@@ -166,7 +166,7 @@ const NOT_VALUE_READERS: Record<string, string> = {
   'next.ts post_timing': 'maps the post plan step id to its guide id for a move label',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
-const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|citedValues\(|\[\s*'camera'\s*,)/;
+const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
 
 test('#983 every source site that reads an interview value is listed in INTERVIEW_VALUE_READERS', () => {
   const src = join(REPO, 'src');

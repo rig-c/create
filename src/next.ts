@@ -13,8 +13,9 @@ import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
 import { CURRENT_KINDS, currentRigFileBinding, hasNumberedOutputs, isCurrentProject, outputRoot, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
-import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding } from './current-direction.ts';
+import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
+import { currentCompositionChoice, formatCompositionChoiceRef, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
@@ -728,6 +729,12 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
   const { direction_intent_follow_up: _followUp, ...rest } = next;
   return { ...rest, awaits: [...new Set([...awaiting,
     ...next.awaits.filter(target => !removed.has(target) || moves.some(move => move.awaits === target))])], moves: [...repairs, ...moves] };
+}
+
+function postAnswerNewerThan(items: Item[], at: number): boolean {
+  return items.some(item => item.kind === 'post' && !pendingInterviewOptions(item)
+    && (item.state.state === 'user' || item.state.state === 'delegated')
+    && Date.parse(String(item.state.answer.at)) > at);
 }
 
 function answeredPostCompositionSetLacksScene(dir: string, item: Item | undefined): boolean {
@@ -1490,7 +1497,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       act: 'Render the recorded rig at the requested sample rate, then record the staged motion.' };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
+  const compChoice = currentCompositionChoice(dir, project);
+  const choiceNote = formatCompositionChoiceRef(compChoice?.picked);
   let pickedScene: JsonObject | undefined;
+  let sealedComposePath: string | undefined;
   try {
     const binding = currentCameraChoice(dir, project)?.binding;
     if (sceneBinding(binding)) pickedScene = binding;
@@ -1498,6 +1508,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     validateCurrentScene(dir, project, scene);
     if (!sceneBinding(scene.compose)) throw new SceneError('SCENE_MALFORMED', CURRENT_SCENE_PATH, 'expected a Parts compose scene');
     const path = String(scene.compose.path);
+    sealedComposePath = path;
     const source = directionJson(sceneBytes(dir, path, 'SCENE_FILE_CHANGED'), path);
     if (pickedScene && !equal(scene.compose, pickedScene)) {
       throw new SceneError('SCENE_CAMERA_CHOICE_MISMATCH', path, 'scene write must bind the current camera choice');
@@ -1513,19 +1524,30 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
         throw new SceneError('SCENE_MALFORMED', path, 'the Parts scene needs a verified adopted character build');
       }
     }
+    if (compChoice?.compose) {
+      const inputs = readComposeSceneInputs(dir, project, { path, sha256: String(scene.compose.sha256) }, source, new Map());
+      const mismatch = composeValueMismatch(compChoice.compose, source, inputs.character, inputs.idle, inputs.registered);
+      if (mismatch) refuseComposeChoiceMismatch(path, mismatch, compChoice.picked);
+    }
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
     if (adoptedBuild && !adoptedComposeBuildMatches(dir, project)) {
       return { role: 'agent', field, awaits: field, command: `rig-create scene stage-adopted ${shellWord(dir)}`,
         act: `Reuse the verified adopted rig and motion. Stage the retained Parts build at ${ADOPTED_COMPOSE_BUILD}, then run next for scene write.` };
     }
+    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
+      const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
+      return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
+        command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
+        act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
+    }
     if (pickedScene) return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(String(pickedScene.path))}`,
-      act: 'Seal the retained Parts scene shown with the selected camera.' };
+      act: `Seal the retained Parts scene shown with the selected camera${choiceNote}.` };
     const buildHint = adoptedBuild ? ` Set characters[0].build to ${posix.relative(posix.dirname(PARTS_SCENE_PATH), ADOPTED_COMPOSE_BUILD)} to use the staged adopted build.` : '';
     return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${PARTS_SCENE_PATH}`,
-      act: `Author the Parts scene from the owner's composition choice. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
+      act: `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
   }
 
   let input: ReturnType<typeof currentDirectionSource>;
@@ -1535,6 +1557,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     input = currentDirectionSource(dir, project, document, snapshots);
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
+    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
+      const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
+      return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
+        command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
+        act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
+    }
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
       command: directionIntentCommand(dir),
       act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
@@ -1879,10 +1907,13 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
-      const needsDirection = direction === undefined || preCutoffDirection || stale('direction');
+      // Any post answer newer than the recorded take supersedes it; the post done gate uses the same rule.
+      const supersededPostAnswer = currentPath && isObject(direction)
+        && postAnswerNewerThan(allItems, Date.parse(String(direction.at)));
+      const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction');
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
-      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection));
+      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededPostAnswer));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
@@ -3077,12 +3108,20 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
 
     if (effectiveStage === 'post' && openPostSteps.length > 0) {
+      const currentDirection = isObject(project.current) ? project.current.direction : undefined;
+      const directionAt = isObject(currentDirection) ? Date.parse(String(currentDirection.at)) : NaN;
+      const postAnswerNewer = Number.isFinite(directionAt) && postAnswerNewerThan(allItems, directionAt);
+      const postOutputRecorded = numberedReadOnly
+        || (isObject(currentDirection)
+          && liveSignoff(reopens, 'post', directionAt)
+          && !postAnswerNewer
+          && currentAdvanceOutputFinding(dir, project, 'direction-review', report) === undefined);
       for (const step of openPostSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
         const checkpointEnabled = checkpointRequired(project, step, now);
         const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
-        if (nextStatus === undefined) continue;
+        if (nextStatus === undefined || (nextStatus === 'done' && !postOutputRecorded)) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {
           const statusField = `plan.steps[${stepId}].status`;

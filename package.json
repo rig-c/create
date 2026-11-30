@@ -1,6 +1,6 @@
 {
   "name": "@rig-c/create",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "type": "module",
   "description": "Create a rig project: its folder, decision record, repository and pinned rig-c packages",
   "license": "MIT",
@@ -31,8 +31,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@rig-c/core": "3.11.0",
-    "@rig-c/parts": "2.67.0",
+    "@rig-c/core": "3.12.0",
+    "@rig-c/parts": "2.68.0",
     "@rig-c/review": "5.1.1"
   },
   "devDependencies": {

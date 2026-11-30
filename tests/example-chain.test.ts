@@ -267,6 +267,7 @@ test('generator --check verifies every frozen file hash, reader result and check
       expect(manifest.dependencies['@rig-c/create']).toBe(LAST_NUMBERED_CREATE_RELEASE);
       const historicalParts = manifest.dependencies['@rig-c/parts'];
       manifest.dependencies['@rig-c/create'] = runningCreateVersion();
+      manifest.dependencies['@rig-c/core'] = PINNED_PACKAGES['@rig-c/core'];
       manifest.dependencies['@rig-c/parts'] = PINNED_PACKAGES['@rig-c/parts'];
       expected[manifestPath] = sha256(Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`));
 

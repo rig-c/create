@@ -28,7 +28,7 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
 import { writeRecord } from './record-input.ts';
-import { readPartsReplacement } from './record-replacement.ts';
+import { partsReplacementApi, readPartsReplacement } from './record-replacement.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
@@ -303,8 +303,49 @@ function readPartsCheck(dir: string, from: string): string {
   return sha256(reportBytes);
 }
 
+function bindRigPartsInput(dir: string, project: JsonObject, from: string, rig: JsonObject, check: JsonObject | undefined): FileHash | undefined {
+  const stamps = [
+    { receipt: `${from}/${RUN_RECORD_NAME}`, input: rig.parts_input },
+    { receipt: `${from}/${CHECK_RUN_FILE}`, input: check?.parts_input },
+  ].flatMap(({ receipt, input }) => isObject(input)
+    ? [{ receipt, path: posix.normalize(posix.join(posix.dirname(receipt), String(input.path))), sha256: String(input.sha256) }]
+    : []);
+  if (!stamps.length) return;
+  const invalid = (path: string, detail: string): never => refuse('RECORD_INPUT_CHANGED',
+    `${path}.parts_input: ${detail}; rebuild and check the rig against the same recorded Parts set`);
+  const first = stamps[0]!;
+  for (const stamp of stamps) {
+    if (stamp.path !== first.path || stamp.sha256 !== first.sha256) {
+      return invalid(stamp.receipt, 'the rig and check stamps cite different Parts inputs');
+    }
+  }
+  const current = isObject(project.current) ? project.current.parts : undefined;
+  const canonical = isObject(current) && current.adopted === undefined;
+  const partsRoot = outputRoot('parts');
+  if (canonical && first.path !== `${partsRoot}/rig`) {
+    return invalid(first.receipt, `expected the recorded Parts directory ${partsRoot}/rig`);
+  }
+  let actual: string;
+  try {
+    const root = realpathSync(dir);
+    const path = join(root, first.path);
+    if (first.path === '..' || first.path.startsWith('../') || realpathSync(path) !== path || !lstatSync(path).isDirectory()) {
+      throw Error('the input must be a literal Parts directory inside the project');
+    }
+    actual = partsReplacementApi().replacementTreeDigest(path);
+  } catch (error) { return invalid(first.receipt, String(error)); }
+  if (actual !== first.sha256) return invalid(first.receipt, `the Parts tree now hashes to ${actual}, expected ${first.sha256}`);
+  // Only the rig stamp attests which Parts bytes the rig itself consumed.
+  if (!canonical || !isObject(rig.parts_input)) return;
+  const target = currentHash(dir, partsRoot);
+  if (currentShapeFindings('parts', current, project).length || target === undefined || current.files_sha256 !== target) {
+    return invalid(first.receipt, 'the current Parts output differs from its recorded inventory');
+  }
+  return { path: partsRoot, sha256: target };
+}
+
 function recordPartsOrRig(
-  dir: string, kind: 'parts' | 'rig', from: string, config: string, at: string,
+  dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, config: string, at: string,
   files: FileHash[], byPath: Map<string, string>,
 ): RecordDetails {
   const root = outputRoot(kind);
@@ -347,6 +388,10 @@ function recordPartsOrRig(
     refuse('RECORD_BUILT_FROM_INVALID', `record ${kind} --config ${config}: a run record is provenance and never a built_from input; name the config file`);
   }
   const builtFrom: { path: string; sha256: string }[] = [{ path: config, sha256: sha256(configBytes) }];
+  if (kind === 'rig' && !hasBuildRun) {
+    const parts = bindRigPartsInput(dir, project, from, run, checkRun);
+    if (parts) builtFrom.push(parts);
+  }
   if (run.spec === 'rig-run/3') recordRigBuildInputs(dir, from, root, run.inputs as JsonObject[], builtFrom);
   const configRefs: NonNullable<RecordDetails['config_refs']> = [];
   if (kind === 'rig') {
@@ -680,6 +725,11 @@ function adoptedRigReplacementWarning(dir: string, project: JsonObject, config: 
       const retained = details.config_refs.filter(ref => ref.path === path)
         .map(ref => retainedConfigRefs.get(ref.at)).filter(hash => hash !== undefined);
       oldHash = retained.find(hash => hash !== sha256) ?? retained[0] ?? oldHash;
+    } else if (path === outputRoot('parts') && isObject(parts) && parts.files_sha256 === sha256) {
+      const previous = isObject(parts.replacement) ? parts.replacement.previous : undefined;
+      if (isObject(previous) && isObject(previous.adopted) && previous.adopted.version === rig.adopted.version) {
+        oldHash ??= typeof previous.files_sha256 === 'string' ? previous.files_sha256 : undefined;
+      }
     } else {
       if (!path.startsWith(`${partsRoot}/`) || currentFileBinding(project, 'parts', path)?.sha256 !== sha256) continue;
       const relative = path.slice(partsRoot.length + 1);
@@ -833,7 +883,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       stagedDirectionSeam = policy !== undefined;
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
-      details = kind === 'motion' ? recordMotion(dir, project, from, byPath) : recordPartsOrRig(dir, kind, from, config!, at, files, byPath);
+      details = kind === 'motion' ? recordMotion(dir, project, from, byPath) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
     }
     const replacementWarning = kind === 'rig' ? adoptedRigReplacementWarning(dir, project, config!, details, byPath) : undefined;
     const node: JsonObject = {

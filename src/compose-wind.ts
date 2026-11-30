@@ -104,10 +104,11 @@ function characterOf(compose: JsonObject | undefined): JsonObject | undefined {
   return isObject(compose?.character) ? compose.character : undefined;
 }
 
-export function composeTilesIdle(compose: JsonObject | undefined): boolean {
-  const character = characterOf(compose);
-  const counts = isObject(character?.with_idle) ? Object.values(character.with_idle) : [];
-  return (typeof character?.idle_repeats === 'number' && character.idle_repeats > 1)
+export function composeTilesIdle(compose: { character?: unknown } | undefined): boolean {
+  const character = compose?.character as Json | undefined;
+  if (!isObject(character)) return false;
+  const counts = isObject(character.with_idle) ? Object.values(character.with_idle) : [];
+  return (typeof character.idle_repeats === 'number' && character.idle_repeats > 1)
     || counts.some(count => typeof count === 'number' && count > 1);
 }
 

@@ -990,7 +990,13 @@ under that clip's key in the off option's
 Without a matching binding for the current rig, `interview-options` refuses
 `COMPOSE_WIND_DEFAULTED`. A tiling option's `reason` must state the take
 length from `value.compose.idle.duration`, for example “한 바퀴가 30초예요.”
-The owner still chooses the source loop period through `post_timing`.
+Before a tiled composition is recorded, ask for `post_timing` through the
+usual choice flow. If the rig shown in that timing set is later replaced,
+`next` states the bound source idle period and looping requirement from the
+tiled composition. Keep the owner's earlier timing answer as evidence.
+`direction write` records the new source period through the composition
+citation. If the source period changes, use Parts to check whether the
+composition's whole take still fits before reusing it.
 Use the [Parts copy rules](PROJECT.md#physics-clips-in-current-direction)
 to build each composition and its preview.
 

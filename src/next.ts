@@ -1,3 +1,4 @@
+import { recordedPostChoice, replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
@@ -683,12 +684,30 @@ function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: str
   });
 }
 
-function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number): NextReport {
+function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number, derivedTiming: boolean): NextReport {
   const context = next.post_option_context;
   if (!context || next.stage === PAUSED_STAGE || !['post-interview', 'post', 'direction-review'].includes(next.effective_stage)
     || next.warnings?.some(w => w.code === 'OUTPUT_STALE' && (w.path === 'current.parts' || w.path === 'current.rig'))) return next;
+  const timing = items.find(item => item.id === 'post_timing');
+  let retainComposition = false;
+  if (derivedTiming && timing) {
+    let timingGuidance: string;
+    try {
+      const { duration } = sourceIdlePeriod(dir, project);
+      const prior = recordedPostChoice(timing)?.value;
+      retainComposition = isObject(prior) && prior.seconds === duration && prior.loop === true;
+      timingGuidance = `The tiled composition fixes post_timing at ${duration} s with loop:true.`;
+    } catch (error) {
+      if (!(error instanceof ChoiceError)) throw error;
+      timingGuidance = `The tiled composition fixes post_timing. ${error.message}.`;
+    }
+    next = { ...next, post_timing_guidance: timingGuidance,
+      ...(next.warnings ? { warnings: next.warnings.filter(warning =>
+        warning.code !== 'INTERVIEW_REASK_PENDING' || warning.path !== pendingInterviewOptionsPath(timing)) } : {}) };
+  }
   const repairs = items.flatMap((item): NextMove[] => {
     if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) return [];
+    if (derivedTiming && (item.id === 'post_timing' || item.id === 'post_composition' && retainComposition && !pendingInterviewOptions(item))) return [];
     const { choice } = item.state.answer;
     if (!isObject(choice) || !isObject(choice.set)) return [];
     try {
@@ -1856,8 +1875,19 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     return step ? [{ finding, step }] : [];
   });
   const collection = loadCollection(dir);
-  const allItems = collectItems(project, { collection });
-  const currentPath = isCurrentPathProject(project, allItems);
+  const items = collectItems(project, { collection });
+  const currentPath = isCurrentPathProject(project, items);
+  const derivedTiming = currentPath && report.stage !== PAUSED_STAGE
+    && ['post-interview', 'post', 'direction-review'].includes(report.effective_stage ?? '')
+    && !report.warnings.some(w => w.code === 'OUTPUT_STALE' && (w.path === 'current.parts' || w.path === 'current.rig'))
+    && replacedTiledTiming(dir, project, items, now);
+  // Keep a pre-hotfix pending set as evidence without routing another timing pick.
+  const allItems = derivedTiming ? items.map(item => {
+    if (item.id !== 'post_timing' || !pendingInterviewOptions(item)) return item;
+    const record = { ...item.record };
+    delete record.pending_options;
+    return { ...item, record };
+  }) : items;
   const answerRepairs = supersededPlanAnswerRepairs(dir, project, allItems);
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
   const openDirectionVerdicts = openDirectionFeedback(report);
@@ -2095,7 +2125,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
     }
   }
-  if (currentPath) result = withReplacedRigPostAnswers(dir, project, allItems, result, now);
+  if (currentPath) result = withReplacedRigPostAnswers(dir, project, allItems, result, now, derivedTiming);
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {

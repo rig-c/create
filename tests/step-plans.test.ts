@@ -163,7 +163,6 @@ test('an old project with answered option sets checks as before and next asks no
 const NOT_VALUE_READERS: Record<string, string> = {
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
   'next.ts camera_depth': 'maps the post plan step id to its guide id for a move label',
-  'next.ts post_timing': 'maps the post plan step id to its guide id for a move label',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;

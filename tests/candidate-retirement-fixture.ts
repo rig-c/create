@@ -1,7 +1,7 @@
 import { expect, mock } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { JobCommentOnlyAct, JobOwnerHost } from '@rig-c/review/job-host';
+import type { ActV3, JobCommentOnlyAct, JobDisplayReceipt, JobOwnerHost, JobResult } from '@rig-c/review/job-host';
 import * as candidateHost from '../src/candidate-host.ts';
 import * as candidate from '../src/candidate.ts';
 import { collectItems } from '../src/check.ts';
@@ -61,7 +61,7 @@ export async function standingQuestion(root: string): Promise<JobOwnerHost> {
   }
 }
 
-type TestMode = 'prepared' | 'reject-second' | 'close-race' | 'hold-compose' | 'change-adopted-check';
+type TestMode = 'prepared' | 'reject-second' | 'close-race' | 'hold-compose' | 'change-adopted-check' | 'hold-sweep';
 
 export function stageRecord(root: string, kind: 'rig' | 'motion', change?: 'model' | 'rig-check' | 'frames', by = 'synthetic-rerecord') {
   const from = `outputs/${kind}.next`;
@@ -168,6 +168,38 @@ export async function finalizeComment(host: JobOwnerHost, text: string): Promise
   return finalized.value;
 }
 
+export async function commentOverHttp(host: JobOwnerHost, text: string) {
+  const { publication, generation } = host.session.status();
+  if (!publication || publication.source.selector?.kind !== 'candidate') throw Error('Expected a live candidate publication');
+  const { publicationId } = publication;
+  const { optionId } = publication.source.selector;
+  const { jobId } = host.session;
+  const pageId = crypto.randomUUID();
+  const post = (route: string, body: string) => fetch(`${host.origin}/jobs/${jobId}/ui/${route}`, {
+    method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(2000),
+    headers: { Origin: host.origin, 'Content-Type': 'application/json', 'X-Review-Capability': host.session.hostCredentials().ui },
+  });
+  const displayed = await post('displayed', JSON.stringify({ publicationId, pageId, sourceHash: publication.source.sourceHash }));
+  const display = await displayed.json() as JobResult<JobDisplayReceipt>;
+  expect(displayed.status).toBe(200);
+  if (!display.ok) throw Error(`Review could not acknowledge the display: ${display.error.code}`);
+  const submission = {
+    kind: 'comments', publicationId, pageId, displayedNonce: display.value.displayedNonce,
+    submissionId: crypto.randomUUID(), value: { comments: [{ text }] },
+  };
+  const send = async (expectedGeneration: number) => {
+    const body = JSON.stringify({ ...submission, expectedGeneration });
+    const response = await post('acts', body);
+    const reply = await response.json() as JobResult<ActV3>;
+    return { status: response.status, reply, bytes: Buffer.byteLength(body) };
+  };
+  return {
+    jobId, publicationId, optionId,
+    refuse: () => send(generation + 1),
+    resend: () => send(generation),
+  };
+}
+
 export interface TraceRow {
   event: 'compose' | 'opened' | 'publish' | 'close' | 'late-comment';
   jobId?: string;
@@ -247,6 +279,26 @@ function installChildControls(mode: TestMode, tracePath: string) {
   }));
 }
 
+function holdCandidateSweep(tracePath: string) {
+  const spawnSync = Bun.spawnSync;
+  Bun.spawnSync = ((...args: Parameters<typeof spawnSync>) => {
+    const command: unknown = args[0];
+    if (Array.isArray(command) && basename(command.at(-2) ?? '') === 'candidate-runtime.ts' && command.at(-1) === 'sweep') {
+      writeFileSync(tracePath, 'before sweep\n', { flag: 'wx' });
+      const deadline = performance.now() + 4000;
+      while (!existsSync(`${tracePath}.release`)) {
+        if (performance.now() >= deadline) throw Error('Timed out waiting to release the candidate sweep');
+        Bun.sleepSync(10);
+      }
+    }
+    return spawnSync(...args);
+  }) as typeof spawnSync;
+}
+
 const mode = process.env[MODE_ENV] as TestMode | undefined;
 const tracePath = process.env[TRACE_ENV];
-if (mode && tracePath && basename(process.argv[1] ?? '') === 'candidate-runtime.ts') installChildControls(mode, tracePath);
+if (mode && tracePath) {
+  const entry = basename(process.argv[1] ?? '');
+  if (mode === 'hold-sweep' && entry === 'cli-at.ts') holdCandidateSweep(tracePath);
+  else if (entry === 'candidate-runtime.ts' && mode !== 'hold-sweep') installChildControls(mode, tracePath);
+}

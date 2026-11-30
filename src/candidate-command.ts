@@ -4,6 +4,7 @@ import { candidateBatchPaths, candidateStorage, CANDIDATE_STORAGE_PATH } from '.
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { jobRuntimeCommand } from './job-writer.ts';
 import type { PendingJobAct } from './job-acts.ts';
+import { type CandidateSubmitRefusal } from './candidate-submit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 
 export const CANDIDATE_HELP = `  rig-create candidate open <dir> --question <id> --set <id> --reviewer <id> --role owner|delegate
@@ -62,12 +63,26 @@ export function acquireCandidateRecordWrite(root: string): (() => void) | undefi
   return release;
 }
 
+export type CandidatePick = { question: string; setSha256: string; finalized?: string[] };
+type CandidatePickPreflight = { outstanding: CandidateSubmitRefusal[]; finalized: string[] };
+
+export function candidatePickPreflight(root: string, pick: CandidatePick): CandidatePickPreflight {
+  if (!hasCandidateStorage(root)) return { outstanding: [], finalized: [] };
+  const child = Bun.spawnSync(candidateRuntimeCommand('pick-preflight'), {
+    stdin: Buffer.from(JSON.stringify({ root, pick })), stdout: 'pipe', stderr: 'inherit',
+  });
+  if (child.exitCode !== 0) {
+    refuse('JOB_BINDING_INVALID', 'scratch/candidates: the pick could not check for refused reviewer submits; restore the candidate batch and retry');
+  }
+  return JSON.parse(child.stdout.toString()) as CandidatePickPreflight;
+}
+
 /** Called after a writer succeeds and releases its project lock. */
-export function retireSupersededCandidates(root: string, now: number): void {
+export function retireSupersededCandidates(root: string, now: number, pick?: CandidatePick): void {
   if (!hasCandidateStorage(root)) return;
   try { if (!candidateBatchPaths(join(realpathSync(root), CANDIDATE_STORAGE_PATH)).length) return; } catch { /* Sweep reports unsafe state. */ }
   Bun.spawnSync(candidateRuntimeCommand('sweep'), {
-    stdin: Buffer.from(JSON.stringify({ root, now })), stdout: 'ignore', stderr: 'inherit',
+    stdin: Buffer.from(JSON.stringify({ root, now, pick })), stdout: 'ignore', stderr: 'inherit',
   });
 }
 

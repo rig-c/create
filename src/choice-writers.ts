@@ -1,4 +1,5 @@
-import { retireSupersededCandidates } from './candidate-command.ts';
+import { acquireCandidateRecordWrite, candidatePickPreflight, retireSupersededCandidates, type CandidatePick } from './candidate-command.ts';
+import { candidateSubmitMessage, CANDIDATE_SUBMIT_REFUSED, DISCARD_CANDIDATE_SUBMIT } from './candidate-submit.ts';
 import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
 import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { overrideFindings } from './overrides.ts';
@@ -37,6 +38,7 @@ interview-answer <question> [<dir>] --set <path> --sha256 <shown sha> --by <huma
   [--pick <ask>=<option>...] [--other <ask>=<file> --other-fragment <ask>=<JSON file>]...
   [--owner-chat <words file> --said-at <ISO date> --relayed-by <who>]
   [--note-file <file>] [--source <location>] [--why-file <file> for a member override]
+  [${DISCARD_CANDIDATE_SUBMIT} <reason>]
 interview-decision <question> [<dir>] --by <agent> --reasoning-file <file>
   --fragment <ask>=<JSON file>...
 interview-decision <question> [<dir>] --by agent --reasoning-file <file>
@@ -400,13 +402,15 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
   }
   if (args.includes('--close-comment')) return closeInterviewComment(args, now);
   if (args.includes('--picks-file')) refuse('INTERVIEW_PICKS_FILE_REMOVED', `project.json: --picks-file was removed; relay the owner's answer with ${INTERVIEW_OWNER_CHAT_REMEDY}`, USAGE_EXIT);
-  const opts = parse(args,['--set','--sha256','--by','--note-file','--source','--why-file',...OWNER_CHAT_FLAGS],['--pick','--other','--other-fragment']);
+  const opts = parse(args,['--set','--sha256','--by','--note-file','--source','--why-file',DISCARD_CANDIDATE_SUBMIT,...OWNER_CHAT_FLAGS],['--pick','--other','--other-fragment']);
   if (opts.positional.length > 2 || !opts.one['--set'] || !opts.one['--sha256'] || !opts.one['--by']) usage('question and --set/--sha256/--by required');
   if (opts.one['--owner-chat'] !== undefined && opts.one['--by']?.toLowerCase() === 'agent') refuse('INTERVIEW_CHOICE_INVALID', 'project.json.interview: --by must name the owner; relay owner words without claiming agent authority');
   const chat = readOwnerChat(opts.one, opts.one['--by'], now, 'project.json.interview');
   const dir = resolve(opts.positional[1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   let answeredPostSet = false;
+  let candidatePick: CandidatePick | undefined;
+  let releaseCandidates: (() => void) | undefined;
   try {
     const {file,project} = readProject(dir);
     const original = readFileSync(file);
@@ -416,6 +420,22 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     if (!equal(project, captured)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during interview read; retry against the current job');
     const singleItem = itemAt(project, dir, opts.positional[0]);
     const draft = prepareInterviewAnswer(dir, project, singleItem, opts, now, chat);
+    const discardReason = opts.one[DISCARD_CANDIDATE_SUBMIT]?.trim();
+    if (opts.one[DISCARD_CANDIDATE_SUBMIT] !== undefined && (!discardReason || singleItem.kind !== 'post' || !opts.many['--pick'])) {
+      usage(`${DISCARD_CANDIDATE_SUBMIT} requires a post pick and a nonblank reason`);
+    }
+    if (singleItem.kind === 'post' && opts.many['--pick']) {
+      candidatePick = { question: singleItem.id, setSha256: opts.one['--sha256'] };
+      releaseCandidates = acquireCandidateRecordWrite(dir);
+      const { outstanding, finalized } = candidatePickPreflight(dir, candidatePick);
+      candidatePick.finalized = finalized;
+      if (outstanding.length && !discardReason) refuse(CANDIDATE_SUBMIT_REFUSED, candidateSubmitMessage(outstanding[0]!));
+      if (discardReason && outstanding.length) {
+        draft.answer.candidate_submit_discards = outstanding.map(row => ({
+          ...row, by: chat?.relayed_by ?? opts.one['--by'], at: new Date(now).toISOString(), reason: discardReason,
+        }));
+      }
+    }
     const next = structuredClone(project);
     assertTurnBody(draft.item.id, draft.answer, draft.item.path);
     applyInterviewAnswer(dir, next, draft);
@@ -436,8 +456,9 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     answeredPostSet = draft.item.kind === 'post';
     return JSON.stringify(draft.answer);
   } finally {
+    releaseCandidates?.();
     release();
-    if (answeredPostSet) retireSupersededCandidates(dir, now);
+    if (answeredPostSet) retireSupersededCandidates(dir, now, candidatePick);
   }
 }); }
 

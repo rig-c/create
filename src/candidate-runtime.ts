@@ -5,6 +5,9 @@ import { candidateBatchPath, candidateBatchPaths, candidateOptionKey, candidateS
   CANDIDATE_STORAGE_PATH, CANDIDATE_OPTION_RESERVATION_BYTES, CANDIDATE_COMPOSE_DISK_RESERVE_BYTES,
   CANDIDATE_JOB_STATE_RESERVATION_BYTES, candidateOptionPaths, readCandidateBatchIdentity, type CandidateBatchIdentity } from './candidate-storage.ts';
 import { attachCandidateHost, candidateHostBinding, closeCandidateHost, openCandidateHost, awaitCandidateListenerStop } from './candidate-host.ts';
+import type { CandidatePick } from './candidate-command.ts';
+import { candidateSubmitMessage, CANDIDATE_SUBMIT_REFUSED, hasFinalizedCandidateResend, readCandidateSubmit,
+  type CandidateSubmitRefusal } from './candidate-submit.ts';
 import { writeCandidatePackage } from './candidate-package.ts';
 import { CANDIDATE_PROOF_FILE, invalidCandidate, readCandidateProof, type CandidateProof, type CandidateSelector } from './candidate-proof.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from './candidate.ts';
@@ -19,7 +22,7 @@ import { requireOwnerLanguage } from './owner-language.ts';
 import { formatRefusal, Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, fetchReviewAct, reviewActFindings, type ReviewActTransport } from './review-act.ts';
 import { sceneBytes } from './scene.ts';
-import { collectItems, isObject, loadCollection } from './check.ts';
+import { asArray, collectionAnswer, collectItems, isObject, loadCollection } from './check.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import type { JsonObject } from './templates.ts';
 
@@ -37,6 +40,7 @@ interface Request {
   actId?: string;
   jobId?: string;
   now: number;
+  pick?: CandidatePick;
   json?: boolean;
 }
 
@@ -73,7 +77,8 @@ async function ingestFromCandidate(root: string, host: JobOwnerHost, link: Candi
   }, { transport: () => transport, verify: act => assertCandidateAct(act, link, transport) });
 }
 
-async function retireCandidateBatch(root: string, batch: string, now: number, owned: readonly JobOwnerHost[] = []): Promise<void> {
+async function retireCandidateBatch(root: string, batch: string, now: number, owned: readonly JobOwnerHost[] = [],
+  guard?: { batch: CandidateBatchIdentity; project: JsonObject; finalized: Set<string> }): Promise<CandidateSubmitRefusal[]> {
   for (const path of candidateOptionPaths(batch)) {
     const binding = candidateHostBinding(path);
     if (!binding) continue;
@@ -81,7 +86,8 @@ async function retireCandidateBatch(root: string, batch: string, now: number, ow
     const host = original ?? await attachCandidateHost(path, binding, true);
     if (!host) { await awaitCandidateListenerStop(binding); continue; }
     try {
-      await closeCandidateHost(host, async acts => {
+      let held: CandidateSubmitRefusal | undefined;
+      const closed = await closeCandidateHost(host, async acts => {
         const link = readLink(path);
         if (acts.length && !link) invalidCandidate(asRelative(root, path), 'preview');
         const project = readProject(root);
@@ -91,11 +97,16 @@ async function retireCandidateBatch(root: string, batch: string, now: number, ow
           if (act.kind !== 'comments' || stored.has(JSON.stringify([act.jobId, act.actId]))) continue;
           await ingestFromCandidate(root, host, link!, act.actId, Math.max(now, Date.now()));
         }
-      });
+      }, guard && (async () => {
+        held = await outstandingCandidateSubmit(path, guard.batch, guard.project, guard.finalized, host);
+        return held === undefined;
+      }));
+      if (!closed && held) return [held];
     } finally { host.stop(); }
     await awaitCandidateListenerStop({ ...binding, origin: host.origin });
   }
   rmSync(batch, { recursive: true });
+  return [];
 }
 
 function pendingMatches(project: JsonObject, root: string, batch: CandidateBatchIdentity): boolean {
@@ -142,13 +153,74 @@ function hasSupersededSource(root: string, path: string, project: JsonObject): b
   });
 }
 
-async function sweep(root: string, storage: string, now: number, closeQuestion?: string): Promise<void> {
+async function outstandingCandidateSubmit(row: string, batch: CandidateBatchIdentity, project: JsonObject,
+  finalized: Set<string>, attached?: JobOwnerHost): Promise<CandidateSubmitRefusal | undefined> {
+  const link = readLink(row);
+  const binding = link && candidateHostBinding(row);
+  if (!link || !binding) return;
+  const refusal = readCandidateSubmit(row, binding.jobId, link.publicationId);
+  if (!refusal || finalized.has(refusal.id)) return;
+  const answer = collectionAnswer(project, batch.question);
+  const discards = isObject(answer) ? asArray(answer.candidate_submit_discards).filter(isObject) : [];
+  if (discards.some(discard => discard.id === refusal.id && discard.job_id === refusal.job_id
+    && discard.publication_id === refusal.publication_id)) return;
+  let host: JobOwnerHost | undefined;
+  let cleared = false;
+  try {
+    host = attached ?? await attachCandidateHost(row, binding);
+    cleared = host !== undefined && await hasFinalizedCandidateResend(host, refusal);
+  } catch { /* Keep the refusal if the bound job cannot be inspected. */ }
+  finally { if (!attached) host?.stop(); }
+  // A second refusal may have been observed during the event read.
+  const latest = readCandidateSubmit(row, binding.jobId, link.publicationId);
+  if (!latest) return;
+  if (cleared && latest.id === refusal.id) {
+    finalized.add(refusal.id);
+    return;
+  }
+  return {
+    ...latest, question: batch.question, set: batch.setId, ask: link.selector.askId, option: link.selector.optionId,
+  };
+}
+
+async function batchSubmitRefusals(path: string, batch: CandidateBatchIdentity, project: JsonObject,
+  finalized: Set<string>): Promise<CandidateSubmitRefusal[]> {
+  const outstanding: CandidateSubmitRefusal[] = [];
+  for (const row of candidateOptionPaths(path)) {
+    const refusal = await outstandingCandidateSubmit(row, batch, project, finalized);
+    if (refusal) outstanding.push(refusal);
+  }
+  return outstanding;
+}
+
+async function pickPreflight(root: string, pick: CandidatePick) {
+  const finalized = new Set<string>();
+  const storage = join(root, CANDIDATE_STORAGE_PATH);
+  for (const path of candidateBatchPaths(storage)) {
+    const batch = readCandidateBatchIdentity(storage, path);
+    if (batch?.question === pick.question && batch.setSha256 === pick.setSha256) {
+      const outstanding = await batchSubmitRefusals(path, batch, readProject(root), finalized);
+      return { outstanding, finalized: [...finalized] };
+    }
+  }
+  return { outstanding: [], finalized: [] };
+}
+
+async function sweep(root: string, storage: string, now: number, closeQuestion?: string, pick?: CandidatePick): Promise<void> {
   const project = readProject(root);
   for (const path of candidateBatchPaths(storage)) {
     const batch = readCandidateBatchIdentity(storage, path);
     if (!batch || batch.question === closeQuestion || !pendingMatches(project, root, batch)
       || !lstatSync(join(path, 'ready.json'), { throwIfNoEntry: false }) || hasSupersededSource(root, path, project)) {
-      await retireCandidateBatch(root, path, now);
+      const late = pick !== undefined && pick.question === batch?.question && pick.setSha256 === batch.setSha256;
+      // A finalized act read at preflight is durable. Match the exact refusal ID so a new refusal still holds.
+      const finalized = new Set(late ? pick.finalized : []);
+      let refusals = batch ? await batchSubmitRefusals(path, batch, project, finalized) : [];
+      if (!refusals.length) refusals = await retireCandidateBatch(root, path, now, [], batch && { batch, project, finalized });
+      for (const row of refusals) {
+        if (closeQuestion === row.question) refuse(CANDIDATE_SUBMIT_REFUSED, candidateSubmitMessage(row, 'close'));
+        if (late) console.error(`WARN ${CANDIDATE_SUBMIT_REFUSED}: ${candidateSubmitMessage(row, 'late')}`);
+      }
     }
   }
 }
@@ -204,7 +276,10 @@ async function openBatch(root: string, storage: string, request: Request, owned:
       for (const item of cached) console.log(`${item.label.replace(/[\r\n]+/g, ' ')} ${item.url}`);
       return;
     }
-    await retireCandidateBatch(root, path, now);
+    const finalized = new Set<string>();
+    let [outstanding] = await batchSubmitRefusals(path, batch, project, finalized);
+    if (!outstanding) [outstanding] = await retireCandidateBatch(root, path, now, [], { batch, project, finalized });
+    if (outstanding) refuse(CANDIDATE_SUBMIT_REFUSED, candidateSubmitMessage(outstanding));
   }
   if (!selection.options.length) refuse('COMPOSE_VALUE_INVALID', 'project.json: select a pending post set with a concrete compose option');
   mkdirSync(path, { mode: 0o700 });
@@ -386,6 +461,10 @@ async function run() {
   const request = JSON.parse(readFileSync(0, 'utf8')) as Request;
   const root = realpathSync(resolve(request.root));
   const verb = process.argv[2];
+  if (verb === 'pick-preflight') {
+    console.log(JSON.stringify(await pickPreflight(root, request.pick!)));
+    return;
+  }
   if (verb === 'list') {
     console.log(JSON.stringify(await listCandidateActs(root, readProject(root))));
     return;
@@ -403,7 +482,7 @@ async function run() {
   const owned: JobOwnerHost[] = [];
   try {
     if (verb === 'open') await openBatch(root, storage, request, owned);
-    else await sweep(root, storage, request.now, request.question);
+    else await sweep(root, storage, request.now, request.question, request.pick);
   } catch (error) {
     for (const host of owned) host.stop();
     throw error;

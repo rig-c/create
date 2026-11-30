@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { collectItems } from '../src/check.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
@@ -31,8 +31,14 @@ function openAdoptedWalk(tiled: boolean) {
     SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
   };
 
-  const spawn = (entry: string, args: string[]) => {
-    const result = Bun.spawnSync([process.execPath, entry, ...args], {
+  // The walk crosses process boundaries, so share one advancing clock across
+  // CLI calls and the owner words they bind.
+  let instant = EXAMPLE_NOW;
+  const now = () => ++instant;
+  const cli = `import { main } from ${JSON.stringify(join(repo, 'src/cli.ts'))};
+    process.exitCode = main(process.argv.slice(2), Number(process.argv[1]));`;
+  const spawn = (args: string[]) => {
+    const result = Bun.spawnSync([process.execPath, ...args], {
       cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 120_000,
     });
     return {
@@ -41,15 +47,15 @@ function openAdoptedWalk(tiled: boolean) {
       stderr: result.stderr.toString(),
     };
   };
-  const run = (tool: string, entry: string, args: string[]) => {
-    const { exitCode, stdout, stderr } = spawn(entry, args);
+  const createSpawn = (...args: string[]) => spawn(['-e', cli, '--', String(now()), ...args]);
+  const checked = (tool: string, args: string[], { exitCode, stdout, stderr }: ReturnType<typeof spawn>) => {
     if (exitCode !== 0) {
       throw new Error(`${tool} ${args.join(' ')} exited ${exitCode}\n${stdout}\n${stderr}`);
     }
     return { stdout, stderr };
   };
-  const create = (...args: string[]) => run('rig-create', join(repo, 'src/cli.ts'), args);
-  const createSpawn = (...args: string[]) => spawn(join(repo, 'src/cli.ts'), args);
+  const run = (tool: string, entry: string, args: string[]) => checked(tool, args, spawn([entry, ...args]));
+  const create = (...args: string[]) => checked('rig-create', args, createSpawn(...args));
   const parts = (...args: string[]) => run('rig-parts', join(nodeModules, '@rig-c/parts/bin/rig-parts.cjs'), args);
   const read = (path: string) => readFileSync(join(dir, path));
   const project = (): JsonObject => JSON.parse(read('project.json').toString());
@@ -61,7 +67,7 @@ function openAdoptedWalk(tiled: boolean) {
   };
   const relay = (id: string, words: string) => [
     '--by', 'owner', '--owner-chat', put(`evidence/owner/adopted-animations-${id}.txt`, `${words}\n`),
-    '--said-at', new Date().toISOString(), '--relayed-by', 'agent',
+    '--said-at', new Date(now()).toISOString(), '--relayed-by', 'agent',
   ];
   const status = (steps: readonly string[], value: string) => {
     for (const step of steps) create('step-status', step, value, '.', '--by', 'agent');
@@ -112,7 +118,7 @@ function openAdoptedWalk(tiled: boolean) {
   ];
   create('interview-options', '--adopt', '.');
   const draft = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
-    const draftedAt = Date.now();
+    const draftedAt = now();
     const id = `animations-walk-${step}-${revision}`;
     const keepCompose = (keep as { compose?: { idle?: { duration?: unknown } } }).compose;
     const tiledDuration = typeof keepCompose?.idle?.duration === 'number' ? keepCompose.idle.duration : undefined;
@@ -161,7 +167,7 @@ function openAdoptedWalk(tiled: boolean) {
   };
 
   return {
-    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    dir, now, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
     initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   };
@@ -223,7 +229,7 @@ test.each([
 ])('#1257 #1266 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
   const walk = openAdoptedWalk(tiled);
   const {
-    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    dir, now, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
     initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   } = walk;
@@ -297,12 +303,12 @@ test.each([
       expect(text.split('\n').filter(line => line.includes(timingGuidance))).toHaveLength(1);
       const timing = post[1]!;
       const wrong = draft({ ...timing, keep: { seconds: replacementPeriod, loop: true } }, 'wrong', reask.post_option_context);
-      expect(() => interviewOptionsCommand([timing.question, dir, '--file', wrong.path], Date.now()))
+      expect(() => interviewOptionsCommand([timing.question, dir, '--file', wrong.path], now()))
         .toThrow(expect.objectContaining({ code: 'POST_TIMING_TILED_MISMATCH', exitCode: 1,
           message: expect.stringContaining(`${wrong.path}.asks[0].options[1].fragment`) }));
       const fixed = { seconds: replacementPeriod, loop: true };
       const duplicate = draft({ ...timing, keep: fixed, alternative: fixed }, 'duplicate', reask.post_option_context);
-      expect(() => interviewOptionsCommand([timing.question, dir, '--file', duplicate.path], Date.now()))
+      expect(() => interviewOptionsCommand([timing.question, dir, '--file', duplicate.path], now()))
         .toThrow(expect.objectContaining({ code: 'POST_TIMING_FIXED_BY_COMPOSITION', exitCode: 1 }));
     }
     const sourceAnswer = beforeAmend.answers?.find(answer => answer.question_id === 'reference');

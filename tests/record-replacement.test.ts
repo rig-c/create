@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject, isObject } from '../src/check.ts';
-import { sha256 } from '../src/current.ts';
+import { sha256, treeFiles } from '../src/current.ts';
 import { recordCommand } from '../src/record.ts';
-import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
 const load = createRequire(import.meta.url);
@@ -36,11 +36,13 @@ function record(dir: string, receipt: string, now = EXAMPLE_NOW) {
   return recordCommand(['parts', dir, '--from', NEXT, '--replacement-record', receipt, '--json'], now);
 }
 
-function unchangedOnRefusal(dir: string, receipt: string, code: string): void {
+function unchangedOnRefusal(dir: string, receipt: string, code: string, message?: string): void {
   const file = join(dir, 'project.json');
   const before = readFileSync(file);
   const outputs = treeDigest(join(dir, 'outputs'));
-  expect(() => record(dir, receipt)).toThrow(expect.objectContaining({ code }));
+  expect(() => record(dir, receipt)).toThrow(expect.objectContaining({ code,
+    ...(message ? { message: expect.stringContaining(message) } : {}),
+  }));
   expect(readFileSync(file)).toEqual(before);
   expect(treeDigest(join(dir, 'outputs'))).toEqual(outputs);
 }
@@ -65,6 +67,18 @@ test('replacement refuses drift in the prior recorded output outside the Parts p
   unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_SOURCE_MISMATCH');
 });
 
+if (registryWithoutReplacement) {
+  test('replacement names the compatible Parts build when the reader is unavailable', () => {
+    const dir = project();
+    cpSync(join(dir, PARTS), join(dir, NEXT), { recursive: true });
+    const manifest = join(dir, NEXT, 'rig/parts.json');
+    const receipt = `${NEXT}/rig/receipt.json`;
+    writeFileSync(manifest, JSON.stringify({ ...json(manifest), replacement_record: 'receipt.json' }));
+    writeFileSync(join(dir, receipt), '{}\n');
+    unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_INVALID', 'Parts 2.68.0 source build at 94c1e76');
+  });
+}
+
 function runParts(dir: string, args: string[]): void {
   const proc = Bun.spawnSync([process.execPath, load.resolve('@rig-c/parts/cli.ts'), ...args], {
     cwd: dir, stdout: 'pipe', stderr: 'pipe',
@@ -76,7 +90,7 @@ function runParts(dir: string, args: string[]): void {
 function stageReplacement(dir: string, channel: number, source = `${PARTS}/rig`) {
   const api = load('@rig-c/parts/replace-parts') as {
     readReplacementRecord(bytes: Uint8Array): {
-      source_sha256: string; result_sha256: string; copied: string[]; rederived: string[];
+      source_sha256: string; result_sha256: string; copied: string[]; rederived: string[]; omitted: string[];
     };
     replacementTreeDigest(root: string, options?: { result: true }): string;
   };
@@ -112,6 +126,58 @@ function stageReplacement(dir: string, channel: number, source = `${PARTS}/rig`)
   expect(parsed.result_sha256).toBe(api.replacementTreeDigest(join(dir, NEXT, 'rig'), { result: true }));
   return { receipt, bytes, parsed };
 }
+
+const ADOPTED_PARTS = 'outputs/v6/out';
+const NUMBERED_SIBLINGS = ['rig/rig.json', 'check/build/skeleton.model.json'];
+
+function adoptedProject(): string {
+  const dir = tempDir('record-adopted-replacement-');
+  const source = join(dir, ADOPTED_PARTS);
+  cpSync(join(TEMPLATES_DIR, 'example-draft/input'), source, { recursive: true });
+  for (const path of NUMBERED_SIBLINGS) {
+    mkdirSync(dirname(join(source, path)), { recursive: true });
+    writeFileSync(join(source, path), '{"fixture":"numbered rig output"}\n');
+  }
+  const record = readTemplate('project.json');
+  record.versions = [{ n: 6, kind: 'rig', at: new Date(EXAMPLE_NOW - 1_000).toISOString(),
+    built_by: 'synthetic-builder', built_with: { '@rig-c/parts': '2.68.0' }, outputs: treeFiles(dir, ADOPTED_PARTS),
+  }];
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(record));
+  expect(recordCommand(['parts', dir, '--adopt'], EXAMPLE_NOW).exit).toBe(0);
+  return dir;
+}
+
+producerTest('replacement records adopted Parts sharing a numbered tree with omitted rig and check files', () => {
+  const dir = adoptedProject();
+  const prior = json(join(dir, 'project.json'));
+  const numbered = treeDigest(join(dir, 'outputs/v6'));
+  const { receipt, parsed } = stageReplacement(dir, 0, ADOPTED_PARTS);
+  expect(parsed.omitted).toEqual(expect.arrayContaining(NUMBERED_SIBLINGS));
+  expect(record(dir, receipt).exit).toBe(0);
+  const saved = json(join(dir, 'project.json'));
+  expect(saved.versions).toEqual(prior.versions);
+  expect(saved.current).toMatchObject({ parts: { replacement: {
+    source: ADOPTED_PARTS, source_sha256: parsed.source_sha256, previous: (prior.current as JsonObject).parts,
+  } } });
+  expect(treeDigest(join(dir, 'outputs/v6'))).toEqual(numbered);
+  for (const path of NUMBERED_SIBLINGS) expect(existsSync(join(dir, PARTS, 'rig', path))).toBe(false);
+});
+
+producerTest('replacement refuses an adopted source extra file absent from the receipt omissions', () => {
+  const dir = adoptedProject();
+  const { receipt } = stageReplacement(dir, 0, ADOPTED_PARTS);
+  const stray = `${ADOPTED_PARTS}/stray.txt`;
+  writeFileSync(join(dir, stray), 'added after replacement\n');
+  unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_SOURCE_MISMATCH', `${stray} is outside the adopted inventory`);
+});
+
+producerTest('replacement refuses a changed adopted source binding by path', () => {
+  const dir = adoptedProject();
+  const { receipt } = stageReplacement(dir, 0, ADOPTED_PARTS);
+  const changed = `${ADOPTED_PARTS}/parts/lantern.png`;
+  appendFileSync(join(dir, changed), 'changed after replacement');
+  unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_SOURCE_MISMATCH', `${changed} differs from its adopted binding`);
+});
 
 producerTest('replacement refuses a malformed producer receipt', () => {
   const dir = project();

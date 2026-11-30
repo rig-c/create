@@ -25,9 +25,14 @@ type ReplacementApi = {
 };
 
 export function partsReplacementApi(): ReplacementApi {
-  const api = load('@rig-c/parts/replace-parts') as ReplacementApi;
-  if (api.REPLACEMENT_RECORD_SPEC !== PARTS_REPLACEMENT_SPEC) throw Error('install Parts with the supported replacement record reader');
-  return api;
+  try {
+    const api = load('@rig-c/parts/replace-parts') as ReplacementApi;
+    if (api.REPLACEMENT_RECORD_SPEC === PARTS_REPLACEMENT_SPEC && typeof api.readReplacementRecord === 'function'
+      && typeof api.replacementTreeDigest === 'function') return api;
+    throw Error(`expected ${PARTS_REPLACEMENT_SPEC}`);
+  } catch (error) {
+    throw Error(`install the Parts 2.68.0 source build at 94c1e76 or a later Parts release that includes the #1635 replacement reader (${String(error)})`);
+  }
 }
 
 export function readPartsReplacement(dir: string, project: JsonObject, from: string, receipt: string) {
@@ -35,7 +40,7 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   const invalid = (detail: string): never => refuse('RECORD_REPLACEMENT_INVALID',
     `${receipt}: ${detail}. Stage the Parts set and its original replacement receipt under ${staged}`);
   const sourceMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_SOURCE_MISMATCH',
-    `current.parts: ${detail}. Restore the exact recorded Parts set and derive the replacement from it`);
+    `current.parts: ${detail}. Restore changed or missing recorded files and derive a fresh replacement from the recorded Parts directory`);
   const resultMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_RESULT_MISMATCH',
     `${staged}: ${detail}. Stage the exact result of rig-parts replace-parts and check it again`);
   if (from === 'outputs/parts' || !receipt.startsWith(`${staged}/`)) {
@@ -68,28 +73,16 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   const canonical = previous.adopted === undefined;
   const roots = canonical ? ['outputs/parts/rig'] : expected
     .filter(file => posix.basename(file.path) === 'parts.json')
-    .map(file => posix.dirname(file.path))
-    .filter(root => matchesInventory(root));
+    .map(file => posix.dirname(file.path));
   if (roots.length !== 1) return sourceMismatch('the retained inventory does not select one complete Parts directory');
   const source = roots[0]!;
   if (!expected.some(file => file.path === `${source}/parts.json`)) {
     return sourceMismatch('the Parts manifest is absent from the retained inventory');
   }
-  const verifySource = (oldCanonical?: string): void => {
-    if (canonical) {
-      if (!matchesInventory('outputs/parts', oldCanonical)) sourceMismatch('the recorded output inventory differs from disk');
-    } else {
-      if (!matchesInventory(source)) sourceMismatch('the adopted Parts subtree differs from its recorded inventory');
-      for (const file of expected) {
-        try {
-          const content = readFileSync(literalFile(dir, file.path));
-          if (content.length === file.bytes && sha256(content) === file.sha256) continue;
-        } catch { /* Report the missing or changed binding below. */ }
-        sourceMismatch(`${file.path} differs from its adopted binding`);
-      }
-    }
+  const verifyCanonicalSource = (oldCanonical?: string): void => {
+    if (!matchesInventory('outputs/parts', oldCanonical)) sourceMismatch('the recorded output inventory differs from disk');
   };
-  verifySource();
+  if (canonical) verifyCanonicalSource();
 
   let api: ReplacementApi;
   let record: ReturnType<ReplacementApi['readReplacementRecord']>;
@@ -97,10 +90,43 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
     api = partsReplacementApi();
     record = api.readReplacementRecord(bytes);
   } catch (error) { return invalid(String(error)); }
-  let sourceDigest: string;
-  try { sourceDigest = api.replacementTreeDigest(join(dir, source)); }
-  catch (error) { return sourceMismatch(String(error)); }
-  if (sourceDigest !== record.source_sha256) return sourceMismatch('source_sha256 does not match the recorded Parts directory');
+  const sourceFiles = new Map(expected.filter(file => file.path.startsWith(`${source}/`))
+    .map(file => [file.path.slice(source.length + 1), file.sha256]));
+  const omitted = new Set(record.omitted);
+  const verifyAdoptedSource = (): Set<string> => {
+    for (const file of expected) {
+      try {
+        const content = readFileSync(literalFile(dir, file.path));
+        if (content.length === file.bytes && sha256(content) === file.sha256) continue;
+      } catch { /* Report the missing or changed binding below. */ }
+      sourceMismatch(`${file.path} differs from its adopted binding`);
+    }
+    let files: ReturnType<typeof treeFiles>;
+    try { files = treeFiles(dir, source); }
+    catch (error) { return sourceMismatch(String(error)); }
+    const extras = new Set<string>();
+    for (const file of files) {
+      const relative = file.path.slice(source.length + 1);
+      if (sourceFiles.has(relative)) continue;
+      if (!omitted.has(relative)) sourceMismatch(`${file.path} is outside the adopted inventory and is not declared omitted by the receipt`);
+      extras.add(relative);
+    }
+    return extras;
+  };
+  const verifySourceDigest = (): string => {
+    let digest: string;
+    try { digest = api.replacementTreeDigest(join(dir, source)); }
+    catch (error) { return sourceMismatch(String(error)); }
+    if (digest !== record.source_sha256) return sourceMismatch('source_sha256 does not match the recorded Parts directory');
+    return digest;
+  };
+  const extras = canonical ? undefined : verifyAdoptedSource();
+  const sourceDigest = verifySourceDigest();
+  const verifySource = (oldCanonical?: string): void => {
+    if (canonical) return verifyCanonicalSource(oldCanonical);
+    verifyAdoptedSource();
+    verifySourceDigest();
+  };
   const verifyResult = (root: string): void => {
     let digest: string;
     try { digest = api.replacementTreeDigest(join(dir, root), { result: true }); }
@@ -108,8 +134,6 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
     if (digest !== record.result_sha256) resultMismatch('result_sha256 does not match the staged Parts directory');
   };
   verifyResult(staged);
-  const sourceFiles = new Map(expected.filter(file => file.path.startsWith(`${source}/`))
-    .map(file => [file.path.slice(source.length + 1), file.sha256]));
   const resultFiles = new Map(treeFiles(dir, staged).filter(file => file.path !== receipt)
     .map(file => [file.path.slice(staged.length + 1), file.sha256]));
   for (const path of record.copied) {
@@ -117,7 +141,8 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
       return resultMismatch(`${path} does not match the recorded source file declared copied`);
     }
   }
-  if (record.rederived.some(path => !resultFiles.has(path)) || record.omitted.some(path => !sourceFiles.has(path) || resultFiles.has(path))) {
+  if (record.rederived.some(path => !resultFiles.has(path))
+    || record.omitted.some(path => (!sourceFiles.has(path) && !extras?.has(path)) || resultFiles.has(path))) {
     return resultMismatch('the staged files differ from the receipt’s rederived and omitted paths');
   }
 

@@ -1,6 +1,21 @@
 [
   {
     "file": "tests/record-replacement.test.ts",
+    "name": "replacement records adopted Parts sharing a numbered tree with omitted rig and check files",
+    "reason": "Uses the actual Parts replacement receipt to allow omitted numbered rig and check siblings"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses an adopted source extra file absent from the receipt omissions",
+    "reason": "Uses a real Parts replacement receipt to refuse an unlisted extra without writing"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses a changed adopted source binding by path",
+    "reason": "Uses a real Parts replacement receipt to refuse a changed recorded file without writing"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
     "name": "replacement refuses a malformed producer receipt",
     "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
   },

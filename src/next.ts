@@ -11,10 +11,11 @@ import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelega
 import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
+import type { Dirent } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
 import { CURRENT_KINDS, currentRigFileBinding, hasNumberedOutputs, isCurrentProject, outputRoot, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
-import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, refuseComposeChoiceMismatch } from './direction-compose.ts';
@@ -399,6 +400,48 @@ function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: n
       command: `rig-create input add ${shellWord(path.startsWith('-') ? `./${path}` : path)} ${shellWord(dir)} --origin '<origin>'`,
       act: `register ${path} with its source origin before using it in the option set or scene` }];
   });
+}
+
+function hasUnregisteredInputFiles(dir: string, project: JsonObject): boolean {
+  const registeredPaths = new Set(asArray(project.inputs).filter(isObject)
+    .flatMap(entry => typeof entry.path === 'string' ? [entry.path] : []));
+  let rootReal: string;
+  try { rootReal = realpathSync(dir); } catch { return false; }
+  const scan = (relDir: string): boolean => {
+    let entries: Dirent[];
+    try {
+      const target = join(dir, relDir);
+      if (lstatSync(target).isSymbolicLink() || realpathSync(target) !== join(rootReal, relDir)) return false;
+      entries = readdirSync(target, { withFileTypes: true });
+    } catch { return false; }
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue;
+      const relPath = `${relDir}/${entry.name}`;
+      if (relPath === 'inputs/references') continue;
+      if (entry.isDirectory() && !entry.isSymbolicLink()) {
+        if (scan(relPath)) return true;
+        continue;
+      }
+      if (!entry.isFile() || entry.isSymbolicLink()) continue;
+      if (registeredPaths.has(relPath)) continue;
+      try {
+        const bytes = readFileSync(literalFile(dir, relPath));
+        if (plateRegistration(project, { path: relPath, sha256: sha256(bytes) })) continue;
+      } catch { continue; }
+      return true;
+    }
+    return false;
+  };
+  return scan('inputs');
+}
+
+function needsPostPlateRegistration(dir: string, project: JsonObject): boolean {
+  if (hasUnregisteredInputFiles(dir, project)) return true;
+  const isPlatePath = (path: unknown): path is string =>
+    typeof path === 'string' && path.trim().length > 0 && path !== project.painting && !path.startsWith('inputs/references/');
+  if (asArray(project.inputs).some(entry => isObject(entry) && isPlatePath(entry.path))) return false;
+  return !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'prepared-input'
+    && isPlatePath(entry.path) && plateRegistration(project, { path: entry.path, sha256: String(entry.sha256 ?? '') }) !== null);
 }
 
 const OWNER_CHAT_COMMAND_FLAGS = "--by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'";
@@ -1489,9 +1532,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       return currentOutputMove(dir, kind, shellWord);
     }
     if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete render in ${from}.`);
+    const motionSeamNote = seam
+      ? ` with --loop-seam-bar and --loop-seam-cap from ${MOTION_LOOP_SEAM_POLICY_PATH}`
+      : ` (if declaring a loop-seam budget in ${MOTION_LOOP_SEAM_POLICY_PATH}, write it first so next adds --loop-seam-bar and --loop-seam-cap)`;
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
       command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps '<frames-per-second>'${flags}`),
-      act: 'Render the recorded rig at the requested sample rate, then record the staged motion.' };
+      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion.` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
@@ -1541,7 +1587,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (pickedScene) return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(String(pickedScene.path))}`,
       act: `Seal the retained Parts scene shown with the selected camera${choiceNote}.` };
-    const buildHint = adoptedBuild ? ` Set characters[0].build to ${posix.relative(posix.dirname(PARTS_SCENE_PATH), ADOPTED_COMPOSE_BUILD)} to use the staged adopted build.` : '';
+    const buildHint = adoptedBuild
+      ? ` Set characters[0].build to ${posix.relative(posix.dirname(PARTS_SCENE_PATH), ADOPTED_COMPOSE_BUILD)} to use the staged adopted build.`
+      : ' Point characters[0].build at a separate in-project folder (such as ../../derived/compose-character) containing the recorded Parts tree from outputs/parts/rig/ without run records (parts.json, any declared painting_in_rig.png and parts/*), rig/rig.json, rig/motion.json, rig/images/* and check/check.json (or let rig-create scene stage-compose stage it).';
     return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${PARTS_SCENE_PATH}`,
       act: `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
@@ -2335,7 +2383,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     : !isOpenInterviewTodo(r, effectiveStage));
   const registrations = plateInputMoves(dir, project, allItems, now);
   const allowPostOptions = currentPath && effectiveStage === 'post-interview';
-  if (allowPostOptions && registrations.length === 0 && stageItems.some(item =>
+  if (allowPostOptions && registrations.length === 0 && needsPostPlateRegistration(dir, project) && stageItems.some(item =>
     item.id === 'post_composition' && item.state.state === 'silent' && !pendingInterviewOptions(item))) {
     registrations.push({ role: 'agent', field: 'inputs', awaits: 'inputs',
       command: `rig-create input add '<background-image>' ${shellWord(dir)} --origin '<origin>'`,

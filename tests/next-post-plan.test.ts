@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { chmodSync, cpSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -451,4 +451,129 @@ test.each([['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#12
   expect(after.moves.some(move => move.command === doneCommand)).toBe(false);
   expect(after.moves.some(move => move.field === 'current.direction' || move.field === CURRENT_SCENE_PATH
     || move.field === CURRENT_DIRECTION_PATH)).toBe(true);
+});
+
+test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FILE, and INTERVIEW_INCOMPLETE fix names the interview writers', () => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const recordPath = join(dir, 'project.json');
+  const read = (): JsonObject => JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
+  const project = read();
+  project.stage = 'post-interview';
+  project.advances = arr(project.advances).slice(0, 7);
+  project.signoffs = arr(project.signoffs).slice(0, 5);
+  for (const item of arr(obj(obj(project.interview).post).items).map(obj)) item.guide = null;
+  obj(project.plan).steps = arr(obj(project.plan).steps).filter(entry => obj(entry).phase === 'rig');
+  delete obj(project.current).motion;
+  delete obj(project.current).direction;
+  writeFileSync(recordPath, `${JSON.stringify(project, null, 2)}\n`);
+  rmSync(join(dir, 'outputs/motion'), { recursive: true, force: true });
+  rmSync(join(dir, 'outputs/direction'), { recursive: true, force: true });
+  unlinkSync(join(dir, 'specs/direction/scene.json'));
+  unlinkSync(join(dir, 'specs/direction/direction.json'));
+
+  let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+  const reportBefore = nextProject(dir, now);
+  const cameraIncomplete = reportBefore.refusals.find(
+    r => r.code === 'INTERVIEW_INCOMPLETE' && r.field === 'interview.post.items[camera_depth].guide',
+  );
+  expect(cameraIncomplete).toBeDefined();
+  expect(cameraIncomplete?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(cameraIncomplete?.fix).toContain('rig-create interview-options');
+  expect(cameraIncomplete?.fix).toContain('rig-create interview-answer');
+
+  const optionSet = JSON.parse(readFileSync(join(dir, 'evidence/interview/camera_depth.json'), 'utf8')) as JsonObject;
+  optionSet.id = 'fresh-camera-depth';
+  optionSet.drafted_at = new Date(now).toISOString();
+  optionSet.context = optionContext(read(), 'post-interview', now, dir);
+  const optionBytes = `${JSON.stringify(optionSet, null, 2)}\n`;
+  mkdirSync(join(dir, 'scratch'), { recursive: true });
+  writeFileSync(join(dir, 'scratch/camera_depth.json'), optionBytes);
+  const recordBeforeRefusal = readFileSync(recordPath);
+  expect(() => interviewOptionsCommand(['camera_depth', dir, '--file', 'scratch/camera_depth.json'], now))
+    .toThrow(expect.objectContaining({
+      code: 'INTERVIEW_OPTIONS_FILE',
+      message: expect.stringContaining('evidence/interview/'),
+    }));
+  expect(readFileSync(recordPath)).toEqual(recordBeforeRefusal);
+
+  // Planted controls: retaining the same bytes under evidence/interview/ succeeds, and answering clears that INTERVIEW_INCOMPLETE refusal.
+  const retainedPath = 'evidence/interview/fresh-camera-depth.json';
+  writeFileSync(join(dir, retainedPath), optionBytes);
+  expect(JSON.parse(interviewOptionsCommand(['camera_depth', dir, '--file', retainedPath], now++))).toEqual({
+    path: retainedPath,
+    sha256: sha256(optionBytes),
+  });
+  const words = join(dir, 'scratch/owner-words.txt');
+  writeFileSync(words, 'Keep the fixed camera.\n');
+  interviewAnswerCommand(['camera_depth', dir, '--set', retainedPath, '--sha256', sha256(optionBytes), '--pick', 'camera_depth=keep',
+    '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++);
+  const reportAfter = nextProject(dir, now);
+  expect(reportAfter.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE').map(r => r.field)).toEqual([
+    'interview.post.items[post_timing].guide',
+    'interview.post.items[post_composition].guide',
+  ]);
+});
+
+test('#1235 post motion and Parts scene moves name only required flags and the exact character build contents', () => {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const recordPath = join(dir, 'project.json');
+  const full = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
+  const project = structuredClone(full);
+  project.stage = 'post';
+  project.advances = arr(project.advances).slice(0, 8);
+  project.signoffs = arr(project.signoffs).slice(0, 6);
+  for (const postStep of arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
+    postStep.status = 'in-progress';
+    postStep.status_history = arr(postStep.status_history).slice(0, 1);
+  }
+  delete obj(project.current).motion;
+  delete obj(project.current).direction;
+  writeFileSync(recordPath, `${JSON.stringify(project, null, 2)}\n`);
+  rmSync(join(dir, 'specs/motion/loop-seam.json'), { force: true });
+  rmSync(join(dir, 'outputs/motion'), { recursive: true, force: true });
+  rmSync(join(dir, 'outputs/direction'), { recursive: true, force: true });
+  unlinkSync(join(dir, 'specs/direction/scene.json'));
+  unlinkSync(join(dir, 'specs/direction/direction.json'));
+
+  const now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
+  const withoutSeam = nextProject(dir, now).moves.find(move => move.field === 'current.motion')!;
+  expect(withoutSeam).toBeDefined();
+  expect(withoutSeam.command).toBe(`(cd ${dir} && rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps '<frames-per-second>')`);
+  expect(withoutSeam.command).not.toContain('--max');
+  expect(withoutSeam.command).not.toContain('--poser');
+  expect(withoutSeam.act).not.toContain('--max');
+  expect(withoutSeam.act).not.toContain('--poser');
+  expect(withoutSeam.act).toContain('specs/motion/loop-seam.json');
+  expect(withoutSeam.act).toContain('--loop-seam-bar');
+  expect(withoutSeam.act).toContain('--loop-seam-cap');
+
+  // Planted control for #1235.4: declaring specs/motion/loop-seam.json adds the seam flags to the command and switches the act.
+  writeFileSync(join(dir, 'specs/motion/loop-seam.json'), JSON.stringify({ channel_delta: 8, pixels_above: 0, warmup_cap: 12 }));
+  const withSeam = nextProject(dir, now).moves.find(move => move.field === 'current.motion')!;
+  expect(withSeam.command).toBe(`(cd ${dir} && rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps '<frames-per-second>' --loop-seam-bar 8,0 --loop-seam-cap 12)`);
+  expect(withSeam.act).toContain('with --loop-seam-bar and --loop-seam-cap from specs/motion/loop-seam.json');
+  expect(withSeam.act).not.toContain('--max');
+  expect(withSeam.act).not.toContain('--poser');
+
+  // Restore current.motion to reach the Parts scene authoring move (#1235.3).
+  obj(project.current).motion = obj(full.current).motion;
+  writeFileSync(recordPath, `${JSON.stringify(project, null, 2)}\n`);
+  cpSync(join(import.meta.dir, '../templates/example-current/outputs/motion'), join(dir, 'outputs/motion'), { recursive: true });
+  unlinkSync(join(dir, 'specs/direction/compose-scene.json'));
+
+  const sceneMove = nextProject(dir, now).moves.find(move => move.field === CURRENT_SCENE_PATH)!;
+  expect(sceneMove).toBeDefined();
+  expect(sceneMove.command).toBe(`rig-create scene write ${dir} --compose-scene specs/direction/compose-scene.json`);
+  for (const required of ['outputs/parts/rig/', 'parts.json', 'painting_in_rig.png', 'parts/*', 'rig/rig.json', 'rig/motion.json', 'rig/images/*', 'check/check.json']) {
+    expect(sceneMove.act).toContain(required);
+  }
+
+  // Planted control for #1235.3: restoring the sealed scene clears the scene authoring move and advances to direction write.
+  cpSync(join(import.meta.dir, '../templates/example-current/specs/direction/compose-scene.json'), join(dir, 'specs/direction/compose-scene.json'));
+  cpSync(join(import.meta.dir, '../templates/example-current/specs/direction/scene.json'), join(dir, 'specs/direction/scene.json'));
+  const afterScene = nextProject(dir, now);
+  expect(afterScene.moves.some(move => move.field === CURRENT_SCENE_PATH)).toBe(false);
+  expect(afterScene.moves.some(move => move.field === CURRENT_DIRECTION_PATH)).toBe(true);
 });

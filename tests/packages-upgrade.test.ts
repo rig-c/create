@@ -9,7 +9,7 @@ import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from '../src/pi
 import { readTemplate } from '../src/templates.ts';
 import { checkProject, formatReport } from '../src/check.ts';
 import { Refusal } from '../src/refusal.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir, copyDraftRigOut } from './helpers.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
@@ -631,7 +631,7 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   expect(missingAdopt.code).toBe(1);
   expect(missingAdopt.stderr).toContain('RECORD_ADOPT_SOURCE_MISSING');
 
-  cpSync(join(repo, 'templates/example-draft/out'), join(numberedDir, 'outputs/rig.next'), { recursive: true });
+  copyDraftRigOut(join(numberedDir, 'outputs/rig.next'));
   mkdirSync(join(numberedDir, 'specs/rig'), { recursive: true });
   cpSync(join(repo, 'templates/example-draft/config.json'), join(numberedDir, 'specs/rig/config.json'));
   cpSync(join(repo, 'templates/example-draft/interview-requirements.json'), join(numberedDir, 'specs/rig/interview-requirements.json'));

@@ -14,7 +14,7 @@ import { stageIndex } from '../src/stages.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { interviewAnswerCommand, interviewCommand, interviewOptionsCommand, planCommand, signoffCommand, TEST_NOW, testClock } from './clock.ts';
 import { arr, fixture, obj, retainSignoffs } from './fixtures.ts';
-import { tempDir } from './helpers.ts';
+import { tempDir, copyDraftRigOut } from './helpers.ts';
 import { sceneFixture } from './scene-fixture.ts';
 
 const stage = 'post-interview';
@@ -285,7 +285,7 @@ test('the option writer and both publication phases accept the sealed current-ri
 function stageProducerRig(dir: string, config: string, replacement = false): string[] {
   const producer = join(TEMPLATES_DIR, 'example-draft');
   const next = 'outputs/rig.next';
-  cpSync(join(producer, 'out'), join(dir, next), { recursive: true });
+  copyDraftRigOut(join(dir, next));
   write(dir, config, readFileSync(join(producer, 'config.json'), 'utf8'));
   write(dir, join(dirname(config), 'interview-requirements.json'), readFileSync(join(producer, 'interview-requirements.json'), 'utf8'));
   const modelHash = sha256(readFileSync(join(dir, next, 'check/build/skeleton.model.json')));

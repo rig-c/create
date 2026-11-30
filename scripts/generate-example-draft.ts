@@ -113,7 +113,9 @@ export function generateExampleMeshDraft(dir: string, parts: Record<string, Uint
 if (import.meta.main) {
   const { destination, check } = generatorArgs(import.meta.file, 'usage: generate-example-draft.ts <fresh dir> [--check]');
   const dir = resolve(destination);
-  const files = generateExampleDraft(join(dir, 'draft'), generateExampleParts(join(dir, 'producer')));
+  // The retained diff stack ships in input/ beside the parts, so rig reads the same input tree.
+  const stack = readFileSync(join(import.meta.dir, '../templates/example-draft/input/recomposite_rig.png'));
+  const files = generateExampleDraft(join(dir, 'draft'), { ...generateExampleParts(join(dir, 'producer')), 'recomposite_rig.png': stack });
   for (const [path, bytes] of Object.entries(files)) {
     const file = join(import.meta.dir, '../templates/example-draft', path);
     if (check) {

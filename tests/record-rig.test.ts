@@ -9,7 +9,7 @@ import { Refusal } from '../src/refusal.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
 import { fixture } from './fixtures.ts';
-import { cli, gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+import { cli, gitEnv, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 
 const PRODUCER = join(TEMPLATES_DIR, 'example-draft');
 const NEXT = 'outputs/rig.next';
@@ -27,7 +27,7 @@ function write(dir: string, path: string, bytes: string | Buffer): void {
 
 /** A synthetic producer output: the example draft's parts rig and core build, with a check report bound to its model. */
 function producerOut(dir: string, at = NEXT): void {
-  cpSync(join(PRODUCER, 'out'), join(dir, at), { recursive: true });
+  copyDraftRigOut(join(dir, at));
   const model = sha(readFileSync(join(dir, at, 'check/build/skeleton.model.json')));
   write(dir, `${at}/check/check.json`, `${JSON.stringify({ spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: model }, PASS: true }, null, 1)}\n`);
 }

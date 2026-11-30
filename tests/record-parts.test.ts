@@ -17,7 +17,7 @@ import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
 import { syntheticLedgerReport } from './fix-ledger-report-fixture.ts';
 import { fixture } from './fixtures.ts';
-import { cli, gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+import { cli, gitEnv, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 
 const load = createRequire(import.meta.url);
 const { encodePng } = load('@rig-c/core/plate') as {
@@ -412,7 +412,7 @@ function recordDownstreamRig(dir: string, rigConfigPath = 'specs/rig/rig-only.js
     write(dir, rigConfigPath, readFileSync(join(RIG_PRODUCER, 'config.json')));
   }
   const rigCfgBytes = readFileSync(join(dir, rigConfigPath));
-  cpSync(join(RIG_PRODUCER, 'out'), join(dir, RIG_NEXT), { recursive: true });
+  copyDraftRigOut(join(dir, RIG_NEXT));
   const run = JSON.parse(readFileSync(join(dir, RIG_NEXT, 'run.json'), 'utf8')) as { config: { path: string; sha256: string } };
   run.config.sha256 = sha(rigCfgBytes);
   write(dir, `${RIG_NEXT}/run.json`, JSON.stringify(run));

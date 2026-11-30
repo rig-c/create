@@ -16,6 +16,7 @@ import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
 import { arr, obj } from './fixtures.ts';
+import { unstampPartsInput } from './helpers.ts';
 
 const retained = join(import.meta.dir, '../templates/example-current');
 
@@ -166,6 +167,8 @@ test('handoff uses the writer-built replacement of an adopted numbered rig', () 
     expect(handoff(dir, null, now)).toMatchObject({ record: 'current.rig', at: adoptedRig.at });
 
     cpSync(join(retained, 'outputs/rig'), join(dir, 'outputs/rig.next'), { recursive: true });
+    // The chain project has no outputs/parts/rig for the example rig's Parts stamp to bind.
+    unstampPartsInput(join(dir, 'outputs/rig.next'));
     cpSync(join(retained, 'specs/rig'), join(dir, 'specs/rig'), { recursive: true });
     expect(recordCommand(['rig', dir, '--from', 'outputs/rig.next', '--config', 'specs/rig/config.json'], now + 1000).exit).toBe(0);
     const replaced = read();

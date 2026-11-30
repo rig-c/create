@@ -2,12 +2,12 @@
   "schema": "rig-create/structure-decisions@0",
   "target": {
     "subject": "current.parts",
-    "record_sha256": "64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253",
+    "record_sha256": "7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480",
     "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
   },
   "run": {
     "path": "outputs/parts/run.json",
-    "sha256": "fccebcdfd039671c5d7197463e0446073af9fc27b980b7d4182ac86e1dcd3621"
+    "sha256": "0c5239b850b3c5d8149a6bc492ff7f366c0b327b00a0d96b071a0bf3f7d48132"
   },
   "config": {
     "path": "specs/rig/assemble.json",

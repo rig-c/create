@@ -2,7 +2,7 @@
   "schema": "rig-create/project@0",
   "corrections_contract": {
     "schema": "rig-create/corrections@1",
-    "adopted_at": "2026-11-29T16:00:01.000Z"
+    "adopted_at": "2026-11-30T05:00:01.000Z"
   },
   "corrections": [],
   "name": "example-current",
@@ -27,67 +27,67 @@
       "stage": "interview",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:07.000Z",
+      "at": "2026-11-30T05:00:07.000Z",
       "verbatim": "I approve the synthetic interview work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:06.000Z",
+      "said_at": "2026-11-30T05:00:06.000Z",
       "relayed_by": "example-agent",
       "answer_hashes": {
-        "rig_type": "74a6cb82d9855a57367892c2c6a81961f988da97ccb1f83b68e97f75fc3c27dd",
+        "rig_type": "6db72fdb6dd065569ebc07ff725eeae56970a5a675f4ba05887b2a81daf000e6",
         "reference": "46f25257a8d9a08fc12d209024740fa723b3027dfb0fd0e3c5e5ba51c799e148",
         "seethrough": "46f25257a8d9a08fc12d209024740fa723b3027dfb0fd0e3c5e5ba51c799e148",
-        "assemble": "864d8800071fd6aaeb6163edb4c1a4fd550aba0d1022c8547d10bf11650706ce"
+        "assemble": "239a5b0ee4e310e29b26b5b457ece43aeaadfde310fc8b18322bddbef005f9b5"
       }
     },
     {
       "stage": "plan-approved",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:09.000Z",
+      "at": "2026-11-30T05:00:09.000Z",
       "verbatim": "I approve the synthetic plan-approved work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:08.000Z",
+      "said_at": "2026-11-30T05:00:08.000Z",
       "relayed_by": "example-agent",
       "steps": [
         "seethrough",
         "assemble"
       ],
       "step_hashes": {
-        "seethrough": "acb2103a485398bca3a77375b3af8ad0bf150c51fbe563bafb55b81867f6ee9b",
-        "assemble": "a2d2c1f13a468d5bf50245788830300f1da09562697530367fb042182995c883"
+        "seethrough": "74fb1830ab140cbb35c1d6f9e9094eb3b6932d11cad7e292b8949612ac4b11bc",
+        "assemble": "c414c35555e93a8ec01536c519f996e0f7fdd817e40205b74f2245180ebfa9f4"
       },
       "answer_hashes": {
         "seethrough": "46f25257a8d9a08fc12d209024740fa723b3027dfb0fd0e3c5e5ba51c799e148",
-        "assemble": "1ba335e1afbf2652f3564010ffb9cd039916f41ee8e086fad4a0262b59028643"
+        "assemble": "5511d752bcf307811db0964db33b533292a63d760d4291e90ef6601e2bfacd0a"
       }
     },
     {
       "stage": "parts-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:18.000Z",
+      "at": "2026-11-30T05:00:18.000Z",
       "verbatim": "I approve the synthetic parts-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:17.000Z",
+      "said_at": "2026-11-30T05:00:17.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253",
+        "record_sha256": "7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480",
         "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253.json",
-        "sha256": "90052b4e297752a6cc6f3292dbf078f17c6a2ea1299ecbee2b8a29cd0430ba79"
+        "path": "evidence/structure/current-parts/7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480.json",
+        "sha256": "6d5f3c74170726306af04ec7f1cfe00a56507b9774549281632ab389d7a64ca9"
       }
     },
     {
       "stage": "rigging-interview",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:28.000Z",
+      "at": "2026-11-30T05:00:28.000Z",
       "verbatim": "I approve the synthetic rigging-interview work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:27.000Z",
+      "said_at": "2026-11-30T05:00:27.000Z",
       "relayed_by": "example-agent",
       "steps": [
         "bones",
@@ -96,42 +96,42 @@
         "motion"
       ],
       "step_hashes": {
-        "bones": "79938a483b7eb6b58764d08d243c04c51302aa955db63f46b734091c78e82802",
-        "meshes": "498a4650093fd24a5d759145bcfdde9b92a779de2818c8dd9ac26e0e441d39f7",
-        "constraints": "db6fe9805c8af8efa25be492785d5ba26c9c91d537fc165cb187b1c1f4e5ae15",
-        "motion": "b270e2ba6f552ff4cc48537600709e96d1120d0f65d75a54850b3dbdb6710a6e"
+        "bones": "9ad4085663d7bfb869da6035cd32b9746d067d015a5a5e07f47e24547eafcbd4",
+        "meshes": "6d18f43c3b81f9babe6af3b67e95dac9f034d2d668309b35639a29fb7b88b96c",
+        "constraints": "5825946b72558089a45142542819f88327bf6c3a2b6ff8a59e76e4ef93446f8f",
+        "motion": "d7df8520d3d51598282de0060be49bd9206992200e6e61c9ebdfcb7ff5519a10"
       },
       "answer_hashes": {
         "bones": "ec381b505f54dfcb1ab012936d82c8278ca942a7ca00cef959e68fae702841a9",
-        "meshes": "06779d3d73ec48975976b14d594e02dbcf363b2f67226865649740c5dd554917",
+        "meshes": "f4d3a76716dbfe7d251b6910242d0f4b9f4dad136ac352ab8ccccb2030626ee3",
         "constraints": "ec381b505f54dfcb1ab012936d82c8278ca942a7ca00cef959e68fae702841a9",
         "motion": "09d56968ea05186997f4960eb95adc1439fc98ac580c3fa90c666b07146a839a"
       },
       "accepted_parts": {
-        "signoff_at": "2026-11-29T16:00:18.000Z",
+        "signoff_at": "2026-11-30T05:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253",
+          "record_sha256": "7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253.json",
-        "sha256": "90052b4e297752a6cc6f3292dbf078f17c6a2ea1299ecbee2b8a29cd0430ba79"
+        "path": "evidence/structure/current-parts/7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480.json",
+        "sha256": "6d5f3c74170726306af04ec7f1cfe00a56507b9774549281632ab389d7a64ca9"
       }
     },
     {
       "stage": "rig-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:40.000Z",
+      "at": "2026-11-30T05:00:40.000Z",
       "verbatim": "I approve the synthetic rig-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:39.000Z",
+      "said_at": "2026-11-30T05:00:39.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "223c5e07b1f8d3991dd8242f0a786fe4c33d5186faa92f0d677477939d3f0571",
+        "record_sha256": "7e5380526f752c204a677b0771f2c3064c30f19a62354a3a7a0686fec472a191",
         "files_sha256": "58cf4dc9dcbe9126788c8ee4c588ba3927d4f2cc9984647032a701ce5c5fcde9"
       }
     },
@@ -139,10 +139,10 @@
       "stage": "post-interview",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:00:52.000Z",
+      "at": "2026-11-30T05:00:52.000Z",
       "verbatim": "I approve the synthetic post-interview work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:00:51.000Z",
+      "said_at": "2026-11-30T05:00:51.000Z",
       "relayed_by": "example-agent",
       "steps": [
         "camera",
@@ -150,28 +150,28 @@
         "composition"
       ],
       "step_hashes": {
-        "camera": "ec1cdca7bcebd8d6b901a77c43f87cffecebe5e4ca9361b70ff6eac76676b54a",
-        "timing": "2d814a771732e15c60566cbaf24684ddccbb9f970a642096cda88cc24280a900",
-        "composition": "120ca98b000865518fc2b84575258ea3ceb749ad73312ee520ea257cb1c26ba9"
+        "camera": "a61d58f6643e37d42bb51648c33e7724d80e8753201e2cf56975df9e274c6ef7",
+        "timing": "afaff7276855ca7b43e5bfd9cc73cfddad0d1488cdfb9c97231fb4cf1a85d4de",
+        "composition": "21c4e7ba645b8ac8c87ff2d53f1e77b45c1dd465c20476744aedea2f37139654"
       },
       "answer_hashes": {
-        "camera_depth": "45f3a0703310cdaaa16ac2d0bb2a2bca1cd213ce5e546832e686f47a5530d2fe",
-        "post_timing": "e37b74efef067639f588a6c2981bea512bc9f6bd8ab21d7bad8a4db87c755532",
-        "post_composition": "8c469a6ccede57c4c4a74d7009ccc5ff23e8f7d07d45c004fec75bed9f7b2dbb"
+        "camera_depth": "c8666ff3f658b9e61754a23dbe9e9573a324cffcf46583cab92adf5e2e8dfd28",
+        "post_timing": "13f60918c0385050a9a6e993f4612c9c0187a27d0577a63686ffbcf5d4f9e9d0",
+        "post_composition": "5a5eb972b44cb14114f69bdfe71dc9d925a73b6629dfb2bf8ca7fb016175c123"
       }
     },
     {
       "stage": "direction-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-29T16:01:05.000Z",
+      "at": "2026-11-30T05:01:05.000Z",
       "verbatim": "I approve the synthetic direction-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-29T16:01:04.000Z",
+      "said_at": "2026-11-30T05:01:04.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "fd193ccc77470e20e2ecfc51afcc39f156f40334387a559579cdf2b0f49fd781",
+        "record_sha256": "8975aadee20d296d7ec83b0ad7d95ecb235403dacedbf200bce3bc437731533a",
         "files_sha256": "576700bdef30cd59bb11d0aec469ab3610bfe76149123c320bb13e072ae3bd8b"
       }
     }
@@ -194,7 +194,7 @@
         "answer": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-11-29T16:00:03.000Z",
+          "at": "2026-11-30T05:00:03.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "parts",
@@ -203,7 +203,7 @@
           "plan_quote": "Build a standing idle character.",
           "agent_decision": {
             "by": "agent",
-            "at": "2026-11-29T16:00:03.000Z",
+            "at": "2026-11-30T05:00:03.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": "character.idle"
           }
@@ -269,7 +269,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-11-29T16:00:04.000Z",
+          "at": "2026-11-30T05:00:04.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "parts",
@@ -308,7 +308,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-11-29T16:00:04.000Z",
+            "at": "2026-11-30T05:00:04.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {
               "project": "core"
@@ -354,7 +354,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-11-29T16:00:23.000Z",
+          "at": "2026-11-30T05:00:23.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "rigging",
@@ -377,7 +377,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-11-29T16:00:23.000Z",
+            "at": "2026-11-30T05:00:23.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {}
           }
@@ -423,7 +423,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-11-29T16:00:22.000Z",
+          "at": "2026-11-30T05:00:22.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "rigging",
@@ -438,7 +438,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-11-29T16:00:22.000Z",
+            "at": "2026-11-30T05:00:22.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {
               "mode": "fixed"
@@ -489,14 +489,14 @@
           "guide": {
             "delegated": false,
             "by": "owner",
-            "at": "2026-11-29T16:00:44.000Z",
+            "at": "2026-11-30T05:00:44.000Z",
             "verbatim": "Keep the proposed camera_depth\nUse the proposed value.",
             "source": "owner chat, relayed",
             "choice": {
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/camera_depth.json",
-                "sha256": "8e88a711ceff6a774825de253c70b5bef05c97d89744f8ba467697a255bee62d"
+                "sha256": "3586c291191e2bc9040a5b2fc2ab2daac993319277b4cd4148b4047589871d90"
               },
               "picks": [
                 {
@@ -516,7 +516,7 @@
               }
             ],
             "owner_words": "Choose the proposed camera_depth for the synthetic scene.",
-            "said_at": "2026-11-29T16:00:43.000Z",
+            "said_at": "2026-11-30T05:00:43.000Z",
             "relayed_by": "example-agent",
             "value": {
               "camera": "fixed",
@@ -533,14 +533,14 @@
           "guide": {
             "delegated": false,
             "by": "owner",
-            "at": "2026-11-29T16:00:46.000Z",
+            "at": "2026-11-30T05:00:46.000Z",
             "verbatim": "Keep the proposed post_timing\nUse the proposed value.",
             "source": "owner chat, relayed",
             "choice": {
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_timing.json",
-                "sha256": "e9748fa4b3316a13baff3ca6b75075caba6c1180199c5a4a1ca66514d2d84966"
+                "sha256": "f3156122af41caf3b89ba59009b9ca7a2d57630fde4856f084cdc3157311db42"
               },
               "picks": [
                 {
@@ -560,7 +560,7 @@
               }
             ],
             "owner_words": "Choose the proposed post_timing for the synthetic scene.",
-            "said_at": "2026-11-29T16:00:45.000Z",
+            "said_at": "2026-11-30T05:00:45.000Z",
             "relayed_by": "example-agent",
             "value": {
               "seconds": 4,
@@ -577,14 +577,14 @@
           "guide": {
             "delegated": false,
             "by": "owner",
-            "at": "2026-11-29T16:00:48.000Z",
+            "at": "2026-11-30T05:00:48.000Z",
             "verbatim": "Keep the proposed post_composition\nUse the proposed value.",
             "source": "owner chat, relayed",
             "choice": {
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "741d33fbd09052a4a3c2ff70e360d326aca512cb698e0f61d5225d7c12296d89"
+                "sha256": "2ee8f94e0a71377f97bf3500b00639f74c0ec02c10eb6cc0fa951692bd069b68"
               },
               "picks": [
                 {
@@ -604,7 +604,7 @@
               }
             ],
             "owner_words": "Choose the proposed post_composition for the synthetic scene.",
-            "said_at": "2026-11-29T16:00:47.000Z",
+            "said_at": "2026-11-30T05:00:47.000Z",
             "relayed_by": "example-agent",
             "value": {
               "compose": {
@@ -643,8 +643,8 @@
     },
     "order": {
       "spec": "rig-create/stage-order@2",
-      "adopted_at": "2026-11-29T16:00:01.000Z",
-      "choices_adopted_at": "2026-11-29T16:00:01.000Z"
+      "adopted_at": "2026-11-30T05:00:01.000Z",
+      "choices_adopted_at": "2026-11-30T05:00:01.000Z"
     },
     "step_plans": [
       {
@@ -660,7 +660,7 @@
           }
         ],
         "by": "agent",
-        "at": "2026-11-29T16:00:02.000Z",
+        "at": "2026-11-30T05:00:02.000Z",
         "feedback": []
       },
       {
@@ -676,7 +676,7 @@
           }
         ],
         "by": "agent",
-        "at": "2026-11-29T16:00:20.000Z",
+        "at": "2026-11-30T05:00:20.000Z",
         "feedback": []
       },
       {
@@ -692,28 +692,28 @@
           }
         ],
         "by": "agent",
-        "at": "2026-11-29T16:00:21.000Z",
+        "at": "2026-11-30T05:00:21.000Z",
         "feedback": []
       }
     ],
     "rigging_context": {
       "accepted_parts": {
-        "signoff_at": "2026-11-29T16:00:18.000Z",
+        "signoff_at": "2026-11-30T05:00:18.000Z",
         "target": {
           "subject": "current.parts",
-          "record_sha256": "64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253",
+          "record_sha256": "7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480",
           "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
         }
       },
       "structure": {
-        "path": "evidence/structure/current-parts/64e779418bbc7cfd55a24a168fe82f29f6b9f25782f7e03c0c61218b61e15253.json",
-        "sha256": "90052b4e297752a6cc6f3292dbf078f17c6a2ea1299ecbee2b8a29cd0430ba79"
+        "path": "evidence/structure/current-parts/7cc5142eed471604170c78bec63edd26fc77c3c559a2ed2cdc7e1a473b4d8480.json",
+        "sha256": "6d5f3c74170726306af04ec7f1cfe00a56507b9774549281632ab389d7a64ca9"
       }
     }
   },
   "plan": {
     "drafted_by": "agent",
-    "drafted_at": "2026-11-29T16:00:06.000Z",
+    "drafted_at": "2026-11-30T05:00:06.000Z",
     "steps": [
       {
         "id": "seethrough",
@@ -729,18 +729,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:09.000Z",
+          "at": "2026-11-30T05:00:09.000Z",
           "verbatim": "I approve the synthetic plan-approved work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:05.000Z",
+        "drafted_at": "2026-11-30T05:00:05.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:11.000Z",
+            "at": "2026-11-30T05:00:11.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -748,7 +748,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:13.000Z",
+            "at": "2026-11-30T05:00:13.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -768,18 +768,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:09.000Z",
+          "at": "2026-11-30T05:00:09.000Z",
           "verbatim": "I approve the synthetic plan-approved work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:06.000Z",
+        "drafted_at": "2026-11-30T05:00:06.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:12.000Z",
+            "at": "2026-11-30T05:00:12.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -787,7 +787,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:14.000Z",
+            "at": "2026-11-30T05:00:14.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -807,18 +807,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:28.000Z",
+          "at": "2026-11-30T05:00:28.000Z",
           "verbatim": "I approve the synthetic rigging-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:24.000Z",
+        "drafted_at": "2026-11-30T05:00:24.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:30.000Z",
+            "at": "2026-11-30T05:00:30.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -826,7 +826,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:35.000Z",
+            "at": "2026-11-30T05:00:35.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -846,18 +846,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:28.000Z",
+          "at": "2026-11-30T05:00:28.000Z",
           "verbatim": "I approve the synthetic rigging-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:25.000Z",
+        "drafted_at": "2026-11-30T05:00:25.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:31.000Z",
+            "at": "2026-11-30T05:00:31.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -865,7 +865,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:36.000Z",
+            "at": "2026-11-30T05:00:36.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -885,18 +885,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:28.000Z",
+          "at": "2026-11-30T05:00:28.000Z",
           "verbatim": "I approve the synthetic rigging-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:26.000Z",
+        "drafted_at": "2026-11-30T05:00:26.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:32.000Z",
+            "at": "2026-11-30T05:00:32.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -904,7 +904,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:37.000Z",
+            "at": "2026-11-30T05:00:37.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -924,18 +924,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:28.000Z",
+          "at": "2026-11-30T05:00:28.000Z",
           "verbatim": "I approve the synthetic rigging-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:27.000Z",
+        "drafted_at": "2026-11-30T05:00:27.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:33.000Z",
+            "at": "2026-11-30T05:00:33.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -943,7 +943,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:00:38.000Z",
+            "at": "2026-11-30T05:00:38.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -963,18 +963,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:52.000Z",
+          "at": "2026-11-30T05:00:52.000Z",
           "verbatim": "I approve the synthetic post-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:49.000Z",
+        "drafted_at": "2026-11-30T05:00:49.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:54.000Z",
+            "at": "2026-11-30T05:00:54.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -982,7 +982,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:01:01.000Z",
+            "at": "2026-11-30T05:01:01.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -1002,18 +1002,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:52.000Z",
+          "at": "2026-11-30T05:00:52.000Z",
           "verbatim": "I approve the synthetic post-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:50.000Z",
+        "drafted_at": "2026-11-30T05:00:50.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:55.000Z",
+            "at": "2026-11-30T05:00:55.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -1021,7 +1021,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:01:02.000Z",
+            "at": "2026-11-30T05:01:02.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -1041,18 +1041,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-29T16:00:52.000Z",
+          "at": "2026-11-30T05:00:52.000Z",
           "verbatim": "I approve the synthetic post-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-29T16:00:51.000Z",
+        "drafted_at": "2026-11-30T05:00:51.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-29T16:00:56.000Z",
+            "at": "2026-11-30T05:00:56.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -1060,14 +1060,14 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-29T16:01:03.000Z",
+            "at": "2026-11-30T05:01:03.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
         ]
       }
     ],
-    "rigging_drafted_at": "2026-11-29T16:00:27.000Z"
+    "rigging_drafted_at": "2026-11-30T05:00:27.000Z"
   },
   "split": {
     "label_values": [
@@ -1088,14 +1088,14 @@
       "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
       "bytes": 421,
       "origin": "Synthetic geometric painting.",
-      "at": "2026-11-29T16:00:01.000Z"
+      "at": "2026-11-30T05:00:01.000Z"
     },
     {
       "path": "inputs/background.png",
       "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
       "bytes": 300,
       "origin": "Synthetic backdrop from Parts assemble.",
-      "at": "2026-11-29T16:00:42.000Z"
+      "at": "2026-11-30T05:00:42.000Z"
     }
   ],
   "fix_ledger": [],
@@ -1111,20 +1111,20 @@
     {
       "stage": "plan-approved",
       "from_stage": "interview",
-      "at": "2026-11-29T16:00:08.000Z",
+      "at": "2026-11-30T05:00:08.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         }
       ],
       "signoff": {
         "stage": "interview",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:07.000Z"
+        "at": "2026-11-30T05:00:07.000Z"
       },
       "steps_before": [
         {
@@ -1142,25 +1142,25 @@
     {
       "stage": "parts",
       "from_stage": "plan-approved",
-      "at": "2026-11-29T16:00:10.000Z",
+      "at": "2026-11-30T05:00:10.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         }
       ],
       "signoff": {
         "stage": "plan-approved",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:09.000Z"
+        "at": "2026-11-30T05:00:09.000Z"
       },
       "steps_before": [
         {
@@ -1178,25 +1178,25 @@
     {
       "stage": "parts-review",
       "from_stage": "parts",
-      "at": "2026-11-29T16:00:16.000Z",
+      "at": "2026-11-30T05:00:16.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         }
       ],
       "signoff": {
         "stage": "plan-approved",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:09.000Z"
+        "at": "2026-11-30T05:00:09.000Z"
       },
       "steps_before": [
         {
@@ -1266,30 +1266,30 @@
     {
       "stage": "rigging-interview",
       "from_stage": "parts-review",
-      "at": "2026-11-29T16:00:19.000Z",
+      "at": "2026-11-30T05:00:19.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         }
       ],
       "signoff": {
         "stage": "parts-review",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:18.000Z"
+        "at": "2026-11-30T05:00:18.000Z"
       },
       "steps_before": [
         {
@@ -1307,35 +1307,35 @@
     {
       "stage": "rigging",
       "from_stage": "rigging-interview",
-      "at": "2026-11-29T16:00:29.000Z",
+      "at": "2026-11-30T05:00:29.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         }
       ],
       "signoff": {
         "stage": "rigging-interview",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:28.000Z"
+        "at": "2026-11-30T05:00:28.000Z"
       },
       "steps_before": [
         {
@@ -1373,35 +1373,35 @@
     {
       "stage": "rig-review",
       "from_stage": "rigging",
-      "at": "2026-11-29T16:00:39.000Z",
+      "at": "2026-11-30T05:00:39.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         }
       ],
       "signoff": {
         "stage": "rigging-interview",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:28.000Z"
+        "at": "2026-11-30T05:00:28.000Z"
       },
       "steps_before": [
         {
@@ -1439,40 +1439,40 @@
     {
       "stage": "post-interview",
       "from_stage": "rig-review",
-      "at": "2026-11-29T16:00:41.000Z",
+      "at": "2026-11-30T05:00:41.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:40.000Z"
+          "at": "2026-11-30T05:00:40.000Z"
         }
       ],
       "signoff": {
         "stage": "rig-review",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:40.000Z"
+        "at": "2026-11-30T05:00:40.000Z"
       },
       "steps_before": [
         {
@@ -1510,45 +1510,45 @@
     {
       "stage": "post",
       "from_stage": "post-interview",
-      "at": "2026-11-29T16:00:53.000Z",
+      "at": "2026-11-30T05:00:53.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:40.000Z"
+          "at": "2026-11-30T05:00:40.000Z"
         },
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:52.000Z"
+          "at": "2026-11-30T05:00:52.000Z"
         }
       ],
       "signoff": {
         "stage": "post-interview",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:52.000Z"
+        "at": "2026-11-30T05:00:52.000Z"
       },
       "steps_before": [
         {
@@ -1601,45 +1601,45 @@
     {
       "stage": "direction-review",
       "from_stage": "post",
-      "at": "2026-11-29T16:01:04.000Z",
+      "at": "2026-11-30T05:01:04.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:40.000Z"
+          "at": "2026-11-30T05:00:40.000Z"
         },
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:52.000Z"
+          "at": "2026-11-30T05:00:52.000Z"
         }
       ],
       "signoff": {
         "stage": "post-interview",
         "checkpoint": null,
-        "at": "2026-11-29T16:00:52.000Z"
+        "at": "2026-11-30T05:00:52.000Z"
       },
       "steps_before": [
         {
@@ -1692,50 +1692,50 @@
     {
       "stage": "accepted",
       "from_stage": "direction-review",
-      "at": "2026-11-29T16:01:06.000Z",
+      "at": "2026-11-30T05:01:06.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
         {
           "stage": "interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:07.000Z"
+          "at": "2026-11-30T05:00:07.000Z"
         },
         {
           "stage": "plan-approved",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:09.000Z"
+          "at": "2026-11-30T05:00:09.000Z"
         },
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:18.000Z"
+          "at": "2026-11-30T05:00:18.000Z"
         },
         {
           "stage": "rigging-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:28.000Z"
+          "at": "2026-11-30T05:00:28.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:40.000Z"
+          "at": "2026-11-30T05:00:40.000Z"
         },
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-29T16:00:52.000Z"
+          "at": "2026-11-30T05:00:52.000Z"
         },
         {
           "stage": "direction-review",
           "checkpoint": null,
-          "at": "2026-11-29T16:01:05.000Z"
+          "at": "2026-11-30T05:01:05.000Z"
         }
       ],
       "signoff": {
         "stage": "direction-review",
         "checkpoint": null,
-        "at": "2026-11-29T16:01:05.000Z"
+        "at": "2026-11-30T05:01:05.000Z"
       },
       "steps_before": [
         {
@@ -1788,7 +1788,7 @@
   ],
   "current": {
     "parts": {
-      "at": "2026-11-29T16:00:15.000Z",
+      "at": "2026-11-30T05:00:15.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/parts": "2.68.0"
@@ -1861,7 +1861,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "fccebcdfd039671c5d7197463e0446073af9fc27b980b7d4182ac86e1dcd3621",
+          "sha256": "0c5239b850b3c5d8149a6bc492ff7f366c0b327b00a0d96b071a0bf3f7d48132",
           "bytes": 2192
         }
       ],
@@ -1882,7 +1882,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "fccebcdfd039671c5d7197463e0446073af9fc27b980b7d4182ac86e1dcd3621"
+        "sha256": "0c5239b850b3c5d8149a6bc492ff7f366c0b327b00a0d96b071a0bf3f7d48132"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -1890,7 +1890,7 @@
       }
     },
     "rig": {
-      "at": "2026-11-29T16:00:34.000Z",
+      "at": "2026-11-30T05:00:34.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/parts": "2.68.0",
@@ -1904,7 +1904,7 @@
         },
         {
           "path": "outputs/rig/check/build/run.json",
-          "sha256": "b6f21ef05d887c8842df1c9e31c7829f3e5c578668c63fa80985c4dc318d2ca2",
+          "sha256": "7db01027bc6e77329f7ba3203b2ae8e07dee917f08c9cf518a389af8f2bdd984",
           "bytes": 1198
         },
         {
@@ -1929,7 +1929,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "7c2a53f000d55b17937226277c5d330f9725e48c08a8e09ead0a4d0ca0b6703f",
+          "sha256": "170670c52a012c7223417ddb46653acd1e2a48dda0cbf69e9629094fb4d7762b",
           "bytes": 8363
         },
         {
@@ -2209,7 +2209,7 @@
         },
         {
           "path": "outputs/rig/check/idle_frames/render-run.json",
-          "sha256": "ec6e97b3cfa6c91d3551c521ae81863dae3d5f1617743711a80fccba873f1ed9",
+          "sha256": "cf3132626a5d29b3b9c16ea00e67e4d20e43c9546383db63c5efe60638e16bcc",
           "bytes": 7562
         },
         {
@@ -2264,7 +2264,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "5abfa7096687b1b185c6e5c6818cd8081ab75a1fd64cce4b6a6c7aa9e05e8d3d",
+          "sha256": "a7ff0e3374bbd43a7e82e14be9cf32027785c95b8849734a445ee5ea37f8150f",
           "bytes": 1424
         }
       ],
@@ -2281,7 +2281,7 @@
       ],
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "5abfa7096687b1b185c6e5c6818cd8081ab75a1fd64cce4b6a6c7aa9e05e8d3d"
+        "sha256": "a7ff0e3374bbd43a7e82e14be9cf32027785c95b8849734a445ee5ea37f8150f"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -2292,7 +2292,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "7c2a53f000d55b17937226277c5d330f9725e48c08a8e09ead0a4d0ca0b6703f",
+            "sha256": "170670c52a012c7223417ddb46653acd1e2a48dda0cbf69e9629094fb4d7762b",
             "spec": "rig-run/2",
             "argv": [
               "check",
@@ -2317,7 +2317,7 @@
       }
     },
     "motion": {
-      "at": "2026-11-29T16:00:57.000Z",
+      "at": "2026-11-30T05:00:57.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/core": "3.12.0"
@@ -2370,7 +2370,7 @@
         },
         {
           "path": "outputs/motion/render-run.json",
-          "sha256": "aa39326d4c0e39d172c9d8049e48c995fcad22a0c500b04622475fd59f76a8dd",
+          "sha256": "7a7546857e5227a0785cb1ec4458716063ec34afa44df0557c2f4d19c3aecbc2",
           "bytes": 2217
         }
       ],
@@ -2391,14 +2391,14 @@
       ],
       "run": {
         "path": "outputs/motion/render-run.json",
-        "sha256": "aa39326d4c0e39d172c9d8049e48c995fcad22a0c500b04622475fd59f76a8dd"
+        "sha256": "7a7546857e5227a0785cb1ec4458716063ec34afa44df0557c2f4d19c3aecbc2"
       },
       "rebuild": {
         "recorded": true,
         "runs": [
           {
             "path": "outputs/motion/render-run.json",
-            "sha256": "aa39326d4c0e39d172c9d8049e48c995fcad22a0c500b04622475fd59f76a8dd",
+            "sha256": "7a7546857e5227a0785cb1ec4458716063ec34afa44df0557c2f4d19c3aecbc2",
             "spec": "rigc-run/2",
             "argv": [
               "--candidate",
@@ -2423,7 +2423,7 @@
       }
     },
     "direction": {
-      "at": "2026-11-29T16:01:00.000Z",
+      "at": "2026-11-30T05:01:00.000Z",
       "built_by": "agent",
       "built_with": {},
       "files": [
@@ -2434,7 +2434,7 @@
         },
         {
           "path": "outputs/direction/check/build/run.json",
-          "sha256": "f73b647cde718cf3019a55a88ce5d674be29d0f68d551fc1a40e5182d94165c7",
+          "sha256": "3ba3a43107f1ba5d2de8b3b1259557d02ea4250e4ad791bac14a513d830f4ad3",
           "bytes": 1206
         },
         {
@@ -2754,7 +2754,7 @@
         },
         {
           "path": "outputs/direction/check/idle_frames/render-run.json",
-          "sha256": "ee48618db98226765d9332f4c2954b8aa21896ccef652e8466fb2879cdad8960",
+          "sha256": "28be1113a150c9796121bef09d057b93987527efd64ee5e379756251b5c3a690",
           "bytes": 7894
         },
         {

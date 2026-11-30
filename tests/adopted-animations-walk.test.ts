@@ -23,11 +23,7 @@ const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const jsonBytes = (value: Json) => `${JSON.stringify(value, null, 2)}\n`;
 
-test.each([
-  { name: 'non-tiled composition keeps the #1246 and #1247 re-asks', tiled: false, replacementPeriod: 4 },
-  { name: 'tiled composition re-asks only camera', tiled: true, replacementPeriod: 4 },
-  { name: 'tiled composition derives the changed source period', tiled: true, replacementPeriod: 5 },
-])('#1257 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
+function openAdoptedWalk(tiled: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'create-adopted-animations-'));
   const env = {
     ...process.env,
@@ -35,18 +31,25 @@ test.each([
     SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
   };
 
-  const run = (tool: string, entry: string, args: string[]) => {
+  const spawn = (entry: string, args: string[]) => {
     const result = Bun.spawnSync([process.execPath, entry, ...args], {
       cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 120_000,
     });
-    const stdout = result.stdout.toString();
-    const stderr = result.stderr.toString();
-    if (result.exitCode !== 0) {
-      throw new Error(`${tool} ${args.join(' ')} exited ${result.exitCode}\n${stdout}\n${stderr}`);
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout.toString(),
+      stderr: result.stderr.toString(),
+    };
+  };
+  const run = (tool: string, entry: string, args: string[]) => {
+    const { exitCode, stdout, stderr } = spawn(entry, args);
+    if (exitCode !== 0) {
+      throw new Error(`${tool} ${args.join(' ')} exited ${exitCode}\n${stdout}\n${stderr}`);
     }
     return { stdout, stderr };
   };
   const create = (...args: string[]) => run('rig-create', join(repo, 'src/cli.ts'), args);
+  const createSpawn = (...args: string[]) => spawn(join(repo, 'src/cli.ts'), args);
   const parts = (...args: string[]) => run('rig-parts', join(nodeModules, '@rig-c/parts/bin/rig-parts.cjs'), args);
   const read = (path: string) => readFileSync(join(dir, path));
   const project = (): JsonObject => JSON.parse(read('project.json').toString());
@@ -70,83 +73,162 @@ test.each([
     return report;
   };
 
-  try {
-    cpSync(fixture, dir, { recursive: true, filter: path => basename(path) !== '.git' });
-    const initial = project();
-    expect(initial).toMatchObject({
-      stage: 'rig-review',
-      current: { rig: { adopted: { version: 1 } }, parts: { adopted: { version: 1 } } },
-    });
-    expect(initial.versions).toContainEqual(expect.objectContaining({
-      n: 1, kind: 'rig', verdicts: expect.arrayContaining([
-        expect.objectContaining({ review: 'rig-review', verdict: 'accepted' }),
-      ]),
-    }));
-    const painting = String(initial.painting);
-    create('advance', 'post-interview', '.');
-    const adoptedFiles = handoff().files;
-    const adoptedModel = adoptedFiles.find(file => file.path === `${partsRoot}/${model}`);
-    const adoptedHash = sha256(read(`${partsRoot}/${model}`));
-    expect(adoptedModel?.sha256).toBe(adoptedHash);
+  cpSync(fixture, dir, { recursive: true, filter: path => basename(path) !== '.git' });
+  const initial = project();
+  expect(initial).toMatchObject({
+    stage: 'rig-review',
+    current: { rig: { adopted: { version: 1 } }, parts: { adopted: { version: 1 } } },
+  });
+  expect(initial.versions).toContainEqual(expect.objectContaining({
+    n: 1, kind: 'rig', verdicts: expect.arrayContaining([
+      expect.objectContaining({ review: 'rig-review', verdict: 'accepted' }),
+    ]),
+  }));
+  const painting = String(initial.painting);
+  create('advance', 'post-interview', '.');
+  const adoptedFiles = handoff().files;
+  const adoptedModel = adoptedFiles.find(file => file.path === `${partsRoot}/${model}`);
+  const adoptedHash = sha256(read(`${partsRoot}/${model}`));
+  expect(adoptedModel?.sha256).toBe(adoptedHash);
 
-    const plate = 'inputs/adopted-animations-background.png';
-    cpSync(join(dir, partsRoot, 'parts/background.png'), join(dir, plate));
-    create('input', 'add', plate, '.', '--origin', 'Synthetic backdrop from the approved Parts.');
-    const canvas = { width: 128, height: 128 };
-    const plates = [{ name: 'backdrop', image: plate, at: [0, 0], opaque_backdrop: true }];
-    const character = { offset: [0, 0] };
-    const order = ['backdrop', 'actor'];
-    const tile = (period: number): JsonObject => tiled ? { repeats: { idle: 3 }, idle: { duration: period * 3 } } : {};
-    const tileCharacter: JsonObject = tiled ? { idle_repeats: 3 } : {};
-    const baseCompose = { canvas, plates, order, character, idle_tracks: [] };
-    const compose = { ...baseCompose, character: { ...character, ...tileCharacter }, ...tile(4) };
-    const post: { step: string; question: string; keep: Json; alternative: Json; words: string }[] = [
-      { step: 'camera', question: 'camera_depth', keep: { camera: 'fixed', depth: false }, alternative: { camera: 'fixed', depth: true },
-        words: 'Keep the camera fixed with no depth motion.' },
-      { step: 'timing', question: 'post_timing', keep: { seconds: 4, loop: true }, alternative: { seconds: 8, loop: true },
-        words: 'Loop the four-second idle.' },
-      { step: 'composition', question: 'post_composition', keep: { compose }, alternative: { compose: { ...baseCompose, character: { offset: [4, 0] } } },
-        words: 'Keep the full backdrop behind the character at its original position.' },
-    ];
-    create('interview-options', '--adopt', '.');
-    const draft = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
-      const draftedAt = Date.now();
-      const id = `animations-walk-${step}-${revision}`;
-      const set = jsonBytes({
-        schema: OPTIONS_SPEC, id, question, stage: 'post-interview',
-        drafted_by: 'agent', drafted_at: new Date(draftedAt).toISOString(),
-        context: context ?? optionContext(project(), 'post-interview', draftedAt, dir), assembly: { rule: 'single' },
-        asks: [{ id: question, prompt: `Choose ${step} for the synthetic scene.`, options: [
-          { id: 'keep', kind: 'value', label: words, effect: 'Use the proposed value.', fragment: keep,
-            recommended: true, reason: tiled && question === 'post_composition'
-              ? `The tiled take lasts ${(keep as { compose: { idle: { duration: number } } }).compose.idle.duration} seconds.`
-              : 'Fits the recorded synthetic rig.' },
-          { id: 'alternative', kind: 'value', label: `Change ${step}`, effect: 'Use the alternate value.', fragment: alternative, recommended: false },
-          { id: 'other', kind: 'other', label: 'Other', effect: 'Supply different words.', recommended: false },
-          { id: 'auto', kind: 'auto', label: 'Delegate', effect: 'Ask the agent to decide.', recommended: false },
-        ] }],
-      });
-      const path = put(`evidence/interview/${id}.json`, set);
-      return { path, sha256: sha256(set) };
-    };
-    const register = (row: typeof post[number], revision: string, context?: JsonObject) => {
-      const { question, step, words } = row;
-      const { path, sha256 } = draft(row, revision, context);
-      expect(JSON.parse(create('interview-options', question, '.', '--file', path).stdout)).toEqual({ path, sha256 });
-      const retained = optionFile(dir, { path, sha256 }).set;
-      const [keep, alternative] = (retained.asks as { options: JsonObject[] }[])[0]!.options.filter(option => option.kind === 'value');
-      expect(keep!.fragment).not.toEqual(alternative!.fragment);
-      return () => JSON.parse(create('interview-answer', question, '.', '--set', path, '--sha256', sha256,
-        '--pick', `${question}=keep`, ...relay(`${step}-${revision}`, words)).stdout) as { verbatim: string };
-    };
-    const citations: JsonObject = {};
-    for (const row of post) {
-      const answer = register(row, 'original')();
-      citations[row.step] = { guide: row.question, asks: [row.question], quote: answer.verbatim };
+  const plate = 'inputs/adopted-animations-background.png';
+  cpSync(join(dir, partsRoot, 'parts/background.png'), join(dir, plate));
+  create('input', 'add', plate, '.', '--origin', 'Synthetic backdrop from the approved Parts.');
+  const canvas = { width: 128, height: 128 };
+  const plates = [{ name: 'backdrop', image: plate, at: [0, 0], opaque_backdrop: true }];
+  const character = { offset: [0, 0] };
+  const order = ['backdrop', 'actor'];
+  const tile = (period: number): JsonObject => tiled ? { repeats: { idle: 3 }, idle: { duration: period * 3 } } : {};
+  const tileCharacter: JsonObject = tiled ? { idle_repeats: 3 } : {};
+  const baseCompose = { canvas, plates, order, character, idle_tracks: [] };
+  const compose = { ...baseCompose, character: { ...character, ...tileCharacter }, ...tile(4) };
+  const post: { step: string; question: string; keep: Json; alternative: Json; words: string }[] = [
+    { step: 'camera', question: 'camera_depth', keep: { camera: 'fixed', depth: false }, alternative: { camera: 'fixed', depth: true },
+      words: 'Keep the camera fixed with no depth motion.' },
+    { step: 'timing', question: 'post_timing', keep: { seconds: 4, loop: true }, alternative: { seconds: 8, loop: true },
+      words: 'Loop the four-second idle.' },
+    { step: 'composition', question: 'post_composition', keep: { compose }, alternative: { compose: { ...baseCompose, character: { offset: [4, 0] } } },
+      words: 'Keep the full backdrop behind the character at its original position.' },
+  ];
+  create('interview-options', '--adopt', '.');
+  const draft = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
+    const draftedAt = Date.now();
+    const id = `animations-walk-${step}-${revision}`;
+    const keepCompose = (keep as { compose?: { idle?: { duration?: unknown } } }).compose;
+    const tiledDuration = typeof keepCompose?.idle?.duration === 'number' ? keepCompose.idle.duration : undefined;
+    const set = jsonBytes({
+      schema: OPTIONS_SPEC, id, question, stage: 'post-interview',
+      drafted_by: 'agent', drafted_at: new Date(draftedAt).toISOString(),
+      context: context ?? optionContext(project(), 'post-interview', draftedAt, dir), assembly: { rule: 'single' },
+      asks: [{ id: question, prompt: `Choose ${step} for the synthetic scene.`, options: [
+        { id: 'keep', kind: 'value', label: words, effect: 'Use the proposed value.', fragment: keep,
+          recommended: true, reason: question === 'post_composition' && tiledDuration !== undefined
+            ? `The tiled take lasts ${tiledDuration} seconds.`
+            : 'Fits the recorded synthetic rig.' },
+        { id: 'alternative', kind: 'value', label: `Change ${step}`, effect: 'Use the alternate value.', fragment: alternative, recommended: false },
+        { id: 'other', kind: 'other', label: 'Other', effect: 'Supply different words.', recommended: false },
+        { id: 'auto', kind: 'auto', label: 'Delegate', effect: 'Ask the agent to decide.', recommended: false },
+      ] }],
+    });
+    const path = put(`evidence/interview/${id}.json`, set);
+    return { path, sha256: sha256(set) };
+  };
+  const register = (row: typeof post[number], revision: string, context?: JsonObject) => {
+    const { question, step, words } = row;
+    const { path, sha256 } = draft(row, revision, context);
+    expect(JSON.parse(create('interview-options', question, '.', '--file', path).stdout)).toEqual({ path, sha256 });
+    const retained = optionFile(dir, { path, sha256 }).set;
+    const [keep, alternative] = (retained.asks as { options: JsonObject[] }[])[0]!.options.filter(option => option.kind === 'value');
+    expect(keep!.fragment).not.toEqual(alternative!.fragment);
+    return () => JSON.parse(create('interview-answer', question, '.', '--set', path, '--sha256', sha256,
+      '--pick', `${question}=keep`, ...relay(`${step}-${revision}`, words)).stdout) as { verbatim: string };
+  };
+  const citations: JsonObject = {};
+  for (const row of post) {
+    const answer = register(row, 'original')();
+    citations[row.step] = { guide: row.question, asks: [row.question], quote: answer.verbatim };
+  }
+  const beforeAmend = next();
+  expect(beforeAmend.post_option_context?.kind).toBe('adopted-rig');
+  expect(beforeAmend.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+
+  const addPostPlanSteps = () => {
+    for (const [i, { step, question }] of post.entries()) {
+      create('plan', 'add', step, '.', '--by', 'agent', '--phase', 'post', '--order', String(7 + i),
+        '--does', `Prepare the selected ${step}.`, '--produces', `Recorded ${step} for the synthetic scene.`,
+        '--rests-on', question, '--bar', 'Follow the recorded owner choice.', '--checkpoint-proposed', 'false');
     }
-    const beforeAmend = next();
-    expect(beforeAmend.post_option_context?.kind).toBe('adopted-rig');
-    expect(beforeAmend.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+  };
+
+  return {
+    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
+    post, draft, register, citations, beforeAmend, addPostPlanSteps,
+  };
+}
+
+test.each([
+  { name: 'with a tiled composition and no rig replacement', tiled: true },
+  { name: 'without a tiled composition', tiled: false },
+])('#1260 direction write refuses a hand-written derived timing citation $name', ({ tiled }) => {
+  const walk = openAdoptedWalk(tiled);
+  const {
+    dir, create, createSpawn, read, put, status,
+    canvas, plates, character, order, tileCharacter, post, citations, addPostPlanSteps,
+  } = walk;
+  try {
+    addPostPlanSteps();
+    create('advance', 'post', '.');
+    status(post.map(({ step }) => step), 'in-progress');
+    create('record', 'motion', '.', '--adopt');
+
+    const takeDuration = tiled ? 12 : 4;
+    const scene = put('specs/direction/compose-scene.json', jsonBytes({
+      spec: 'spine-parts-scene/1', canvas, order,
+      plates: plates.map(value => ({ ...value, image: `../../${value.image}`, provenance: 'generated' })),
+      characters: [{ id: 'actor', build: '../../derived/compose-character', ...character, ...tileCharacter }],
+      ...(tiled ? { repeats: { idle: 3 } } : {}),
+      animations: { idle: { duration: takeDuration, tracks: [] } },
+    }));
+    create('scene', 'write', '.', '--compose-scene', scene);
+
+    const validIntent = put('specs/direction/intent.json', jsonBytes({
+      take: { duration: takeDuration, loop: true },
+      citations,
+    }));
+    create('direction', 'write', '.', '--file', validIntent);
+    expect(JSON.parse(read('specs/direction/direction.json').toString()).citations).toEqual(citations);
+
+    const beforeProject = read('project.json');
+    const beforeDirection = read('specs/direction/direction.json');
+    const handWrittenIntent = put('specs/direction/intent.json', jsonBytes({
+      take: { duration: takeDuration, loop: true },
+      citations: { ...citations, timing: { derived_from: 'composition', seconds: 4, loop: true } },
+    }));
+    const refused = createSpawn('direction', 'write', '.', '--file', handWrittenIntent);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.stderr).toMatch(/^rig-create: DIRECTION_TIMING_NOT_DERIVED: direction\.citations\.timing: /m);
+    expect(refused.stderr).toContain('post_timing');
+    expect(read('project.json')).toEqual(beforeProject);
+    expect(read('specs/direction/direction.json')).toEqual(beforeDirection);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test.each([
+  { name: 'non-tiled composition keeps the #1246 and #1247 re-asks', tiled: false, replacementPeriod: 4 },
+  { name: 'tiled composition re-asks only camera', tiled: true, replacementPeriod: 4 },
+  { name: 'tiled composition derives the changed source period', tiled: true, replacementPeriod: 5 },
+])('#1257 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
+  const walk = openAdoptedWalk(tiled);
+  const {
+    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
+    post, draft, register, citations, beforeAmend, addPostPlanSteps,
+  } = walk;
+
+  try {
 
     const configBytes = read(config);
     const motion = JSON.parse(read(animations).toString()) as {
@@ -225,11 +307,7 @@ test.each([
     expect(reask.moves.some(move => move.awaits === sourceAnswer!.field)).toBe(false);
     expect(read('project.json')).toEqual(beforeNext);
 
-    for (const [i, { step, question }] of post.entries()) {
-      create('plan', 'add', step, '.', '--by', 'agent', '--phase', 'post', '--order', String(7 + i),
-        '--does', `Prepare the selected ${step}.`, '--produces', `Recorded ${step} for the synthetic scene.`,
-        '--rests-on', question, '--bar', 'Follow the recorded owner choice.', '--checkpoint-proposed', 'false');
-    }
+    addPostPlanSteps();
     create('advance', 'post', '.');
     const postSteps = post.map(({ step }) => step);
     status(postSteps, 'in-progress');
@@ -288,6 +366,20 @@ test.each([
     expect(JSON.parse(read('specs/direction/direction.json').toString()).citations).toEqual(tiled ? {
       ...citations, timing: { derived_from: 'composition', seconds: replacementPeriod, loop: true },
     } : citations);
+    if (!tiled) {
+      const beforeProject = read('project.json');
+      const beforeDirection = read('specs/direction/direction.json');
+      const handWritten = put('specs/direction/hand-written-intent.json', jsonBytes({
+        take: { duration: takeDuration, loop: true },
+        citations: { ...citations, timing: { derived_from: 'composition', seconds: replacementPeriod, loop: true } },
+      }));
+      const refused = createSpawn('direction', 'write', '.', '--file', handWritten);
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr).toMatch(/^rig-create: DIRECTION_TIMING_NOT_DERIVED: direction\.citations\.timing: /m);
+      expect(refused.stderr).toContain('post_timing');
+      expect(read('project.json')).toEqual(beforeProject);
+      expect(read('specs/direction/direction.json')).toEqual(beforeDirection);
+    }
     expect(next().moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
       command: `rig-create scene stage-compose ${dir} --compose-scene ${scene}` }));
     expect(existsSync(join(dir, characterBuild))).toBe(false);
@@ -319,6 +411,16 @@ test.each([
     expect(files).toContainEqual({ path: rebuiltPath, sha256: rebuiltHash });
     expect(rebuiltHash).not.toBe(adoptedHash);
     expect(files.filter(file => file.path.startsWith('outputs/v1/'))).toHaveLength(0);
+    if (tiled && replacementPeriod === 4) {
+      register({ ...post[2]!, keep: { compose: baseCompose } }, 'non-tiled')();
+      create('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Follow the new non-tiled owner choice.');
+      const afterReanswer = JSON.parse(create('interview', '--check', '.', '--json').stdout) as {
+        refusals: { code: string }[];
+        warnings: { code: string }[];
+      };
+      expect(afterReanswer.refusals).toEqual([]);
+      expect(afterReanswer.warnings.map(warning => warning.code)).not.toContain('DIRECTION_TIMING_NOT_DERIVED');
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

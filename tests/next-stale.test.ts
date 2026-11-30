@@ -740,7 +740,7 @@ test('#1245 current rig producer move also names a rigging amendment config chan
   const words = join(dir, 'evidence/amend-config.txt');
   mkdirSync(dirname(words), { recursive: true });
   writeFileSync(words, 'Rebuild the rig from the amended config.\n');
-  const amendAt = Date.parse('2026-11-29T20:00:00.000Z');
+  const amendAt = EXAMPLE_ANCHOR + 120_000;
   expect(amendCommand(['rigging', dir, '--kind', 'config-field', '--target', 'motion', '--change', amendedConfig,
     '--by', 'owner', '--owner-chat', words, '--said-at', new Date(amendAt - 1_000).toISOString(),
     '--relayed-by', 'operator'], amendAt).exit).toBe(0);

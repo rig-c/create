@@ -5,7 +5,7 @@ import { generateCurrentDirectionCorrectionFixture } from '../scripts/generate-c
 import { collectItems, type Finding } from '../src/check.ts';
 import { CAMERA_SCENE_BINDING_SINCE, validateCameraOptions } from '../src/camera-choice.ts';
 import { correctionApprovalFindings, currentDirectionIdentity } from '../src/corrections.ts';
-import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, DIRECTION_TIMING_DERIVED_SINCE } from '../src/current-direction.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { DIRECTION_CORRECTION_SPEC, directionPostIdentity } from '../src/direction.ts';
 import { objects } from '../src/direction.ts';
@@ -525,4 +525,39 @@ test('adopted current.direction binds its legacy direction document on record an
   expect(findings(f.dir).refusals).toEqual([]);
   expect(findings(f.dir).warnings).toEqual([]);
   expect(checkProject(f.dir).refusals.filter(r => r.path.startsWith('corrections') || r.path.startsWith('current') || r.path.startsWith('signoffs'))).toEqual([]);
+});
+
+test('#1260 check WARNs an earlier recorded direction with a non-derived timing citation and refuses from DIRECTION_TIMING_DERIVED_SINCE', () => {
+  const f = cloneFixture();
+  const spec = JSON.parse(readFileSync(join(f.dir, CURRENT_DIRECTION_PATH), 'utf8')) as JsonObject;
+  spec.citations = {
+    ...(spec.citations as JsonObject),
+    timing: { derived_from: 'composition', seconds: 4, loop: true },
+  };
+  const specBytes = `${JSON.stringify(spec, null, 2)}\n`;
+  writeFileSync(join(f.dir, CURRENT_DIRECTION_PATH), specBytes);
+  const specSha = sha256(specBytes);
+
+  const project = f.load();
+  const direction = (project.current as JsonObject).direction as JsonObject;
+  direction.built_from = objects(direction.built_from).map(entry =>
+    entry.path === CURRENT_DIRECTION_PATH ? { path: CURRENT_DIRECTION_PATH, sha256: specSha } : entry);
+
+  direction.at = new Date(Date.parse(DIRECTION_TIMING_DERIVED_SINCE) - 1000).toISOString();
+  const earlier = checkProject(f.dir, project);
+  expect(earlier.warnings).toContainEqual(expect.objectContaining({
+    code: 'DIRECTION_TIMING_NOT_DERIVED',
+    path: 'direction.citations.timing',
+    message: expect.stringContaining('post_timing'),
+  }));
+  expect(earlier.refusals.map(finding => finding.code)).not.toContain('DIRECTION_TIMING_NOT_DERIVED');
+
+  direction.at = DIRECTION_TIMING_DERIVED_SINCE;
+  const fromCutoff = checkProject(f.dir, project);
+  expect(fromCutoff.refusals).toContainEqual(expect.objectContaining({
+    code: 'DIRECTION_TIMING_NOT_DERIVED',
+    path: 'direction.citations.timing',
+    message: expect.stringContaining('post_timing'),
+  }));
+  expect(fromCutoff.warnings.map(finding => finding.code)).not.toContain('DIRECTION_TIMING_NOT_DERIVED');
 });

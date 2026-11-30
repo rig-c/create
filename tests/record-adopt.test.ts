@@ -421,6 +421,8 @@ test.each(['changed', 'uncovered', 'unchanged'] as const)(
     const canonicalConfig = 'specs/rig/config.json';
     const requirements = 'specs/rig/interview-requirements.json';
     const animations = 'specs/rig/animations.json';
+    const partsInput = 'inputs/parts';
+    cpSync(join(TEMPLATES_DIR, 'example-draft/input'), join(f.dir, partsInput), { recursive: true });
     const specs = join(TEMPLATES_DIR, 'example-current/specs/rig');
     const cfg = JSON.parse(readFileSync(join(specs, 'config.json'), 'utf8')) as JsonObject;
     Object.assign(cfg.motion as JsonObject, { animations_from: 'animations.json' });
@@ -440,7 +442,7 @@ test.each(['changed', 'uncovered', 'unchanged'] as const)(
         expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
       };
       producer('parts/bin/rig-parts.cjs', ['rig', '--config', canonicalConfig,
-        '--parts', join(TEMPLATES_DIR, 'example-draft/input'), '--out', out]);
+        '--parts', partsInput, '--out', out]);
       producer('core/bin/rigc.cjs', ['build', '--rig', `${out}/rig.json`, '--motion', `${out}/motion.json`,
         '--out', `${out}/check/build`, '--profile', 'rig-play', '--pack', '--page-edges', 'free', '--pack-shape', 'polygon']);
       const modelSha = sha256(readFileSync(join(f.dir, out, 'check/build/skeleton.model.json')));

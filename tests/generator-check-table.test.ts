@@ -211,8 +211,8 @@ describe('AGENTS.md generator and fixture check table', () => {
         `${command}\nstdout:\n${result.stdout.toString()}\nstderr:\n${result.stderr.toString()}`,
       ).toEqual({ command, exitCode: 0 });
     };
-    if (script === 'scripts/generate-example-current.ts') {
-      consumerOnlyTest('tests/generator-check-table.test.ts', name, runInvocation, 130_000);
+    if (script === 'scripts/generate-example-current.ts' || script === 'scripts/generate-example-draft.ts') {
+      consumerOnlyTest('tests/generator-check-table.test.ts', name, runInvocation, timeoutMs + 5_000);
     } else {
       test(name, runInvocation, timeoutMs + 5_000);
     }

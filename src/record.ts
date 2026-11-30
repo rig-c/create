@@ -28,6 +28,7 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
 import { writeRecord } from './record-input.ts';
+import { readPartsReplacement } from './record-replacement.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
@@ -44,6 +45,8 @@ export const RECORD_HELP = `record:
                  (rig-parts-parts-check/1). --config must be the config the run names by sha256. Supply a retained,
                  project-relative --ledger-report when the fix ledger has a live row or the current parts bind a report.
                  --by defaults to agent.
+  rig-create record parts [<dir>] --from <producer out> --replacement-record <receipt> [--ledger-report <file>] [--by <who>] [--json]
+                 record a derived Parts set under <producer out>/rig with its Parts replacement receipt and green check.
   rig-create record rig [<dir>] --from <producer out> --config <rig config> [--by <who>] [--json]
                  record the producer's rig output as current.rig and rename it into outputs/rig/ (the old tree is deleted
                  after). <producer out> must be a folder beside outputs/rig/ (normally outputs/rig.next) or outputs/rig itself,
@@ -284,6 +287,22 @@ interface RecordDetails {
   rebuild?: JsonObject;
 }
 
+const partsReportRel = `${CHECK_DIR}/${PARTS_CHECK_FILE}`;
+
+function readPartsCheck(dir: string, from: string): string {
+  const reportPath = `${from}/${partsReportRel}`;
+  let reportBytes: Buffer;
+  try { reportBytes = readFileSync(literalFile(dir, reportPath)); }
+  catch (error) { return refuse('RECORD_REPORT_INVALID', `${reportPath}: ${error instanceof Error ? error.message : String(error)}; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`); }
+  const checked = partsCheckRecord(dir, reportPath, `${from}/rig`, reportPath, () => reportBytes);
+  if ('refusal' in checked || checked.record.spec !== PARTS_CHECK_SPEC) {
+    refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a ${PARTS_CHECK_SPEC} report; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`);
+  }
+  const outcome = partsCheckFindings(dir, checked.record, reportPath, true, () => reportBytes)[0];
+  if (outcome) refuse(outcome.code, `${outcome.message}; record parts records a green check only`);
+  return sha256(reportBytes);
+}
+
 function recordPartsOrRig(
   dir: string, kind: 'parts' | 'rig', from: string, config: string, at: string,
   files: FileHash[], byPath: Map<string, string>,
@@ -375,17 +394,8 @@ function recordPartsOrRig(
 
   if (kind === 'parts') {
     recordPartsInputs(dir, from, root, run, builtFrom);
-    reportRel = `${CHECK_DIR}/${PARTS_CHECK_FILE}`;
-    const reportPath = `${from}/${reportRel}`;
-    let reportBytes: Buffer;
-    try { reportBytes = readFileSync(literalFile(dir, reportPath)); }
-    catch (error) { return refuse('RECORD_REPORT_INVALID', `${reportPath}: ${error instanceof Error ? error.message : String(error)}; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`); }
-    const checked = partsCheckRecord(dir, reportPath, `${from}/rig`, reportPath, () => reportBytes);
-    if ('refusal' in checked || checked.record.spec !== PARTS_CHECK_SPEC) {
-      refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a ${PARTS_CHECK_SPEC} report; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`);
-    }
-    const outcome = partsCheckFindings(dir, checked.record, reportPath, true, () => reportBytes)[0];
-    if (outcome) refuse(outcome.code, `${outcome.message}; record parts records a green check only`);
+    reportRel = partsReportRel;
+    readPartsCheck(dir, from);
   } else {
     reportRel = `${CHECK_DIR}/${RIG_CHECK_REPORT_FILE}`;
     const reportPath = `${from}/${reportRel}`;
@@ -698,7 +708,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
   if (!(CURRENT_KINDS as readonly string[]).includes(rawKind ?? '')) return usage(`${JSON.stringify(rawKind ?? null)} is not a kind this release records; choose ${CURRENT_KINDS.join(', ')}`);
   const kind = rawKind as RecordableKind;
   const sourceFlag = kind === 'direction' ? '--direction' : kind === 'motion' ? undefined : '--config';
-  const valueFlags = ['--from', '--by', sourceFlag, ...(kind === 'parts' ? ['--ledger-report'] : [])];
+  const valueFlags = ['--from', '--by', sourceFlag, ...(kind === 'parts' ? ['--ledger-report', '--replacement-record'] : [])];
   const positional: string[] = [];
   const options: Record<string, string> = {};
   const feedbackPairs: string[] = [];
@@ -731,13 +741,15 @@ export function recordCommand(args: string[], now: number): CommandResult {
   if (adopt && (positional.length > 1 || Object.keys(options).length || feedbackPairs.length || feedbackLeaves.length)) {
     usage('pass --adopt with at most one project folder and optional --json', kind);
   }
-  if (!adopt && (positional.length > 1 || !options['--from'] || (sourceFlag && !options[sourceFlag]))) {
+  const replacementFlag = options['--replacement-record'];
+  if (replacementFlag && options['--config']) usage('omit --config when supplying a replacement receipt', kind);
+  if (!adopt && (positional.length > 1 || !options['--from'] || (sourceFlag && !options[sourceFlag] && !replacementFlag))) {
     usage(`pass --from${sourceFlag ? ` and ${sourceFlag}` : ''}, and at most one project folder`, kind);
   }
   const dir = resolve(positional[0] ?? process.cwd());
   const root = outputRoot(kind);
   const from = adopt ? root : projectPath(dir, options['--from']!, '--from', 'RECORD_FROM_INVALID', kind);
-  const config = !adopt && sourceFlag === '--config'
+  const config = !adopt && !replacementFlag && sourceFlag === '--config'
     ? projectPath(dir, options[sourceFlag]!, sourceFlag, 'RECORD_CONFIG_MISMATCH', kind)
     : undefined;
   if (posix.dirname(from) !== posix.dirname(root) || (from !== root && CURRENT_KINDS.some(other => from === outputRoot(other)))) {
@@ -795,10 +807,25 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const byPath = new Map(files.map(f => [f.path, f.sha256]));
 
     const at = new Date(now).toISOString();
+    const replacementPath = replacementFlag
+      ? projectPath(dir, replacementFlag, '--replacement-record', 'RECORD_REPLACEMENT_INVALID', kind) : undefined;
+    const replacement = replacementPath ? readPartsReplacement(dir, project, from, replacementPath) : undefined;
     const snapshots = new Map<string, Buffer>();
     let details: RecordDetails;
     let stagedDirectionSeam = false;
-    if (kind === 'direction') {
+    if (replacement && replacementPath) {
+      const receipt = `${root}${replacementPath.slice(from.length)}`;
+      const report = `${root}/${partsReportRel}`;
+      const reportHash = readPartsCheck(dir, from);
+      if (byPath.get(receipt) !== replacement.sha256 || byPath.get(report) !== reportHash) {
+        refuse('RECORD_SOURCE_CHANGED', `${from}: the replacement receipt or Parts check changed during validation; let the producer finish and record again`);
+      }
+      details = {
+        built_with: {}, built_from: [],
+        run: { path: receipt, sha256: replacement.sha256 },
+        report: { path: report, sha256: reportHash },
+      };
+    } else if (kind === 'direction') {
       const { policy, binding: seamBinding, finding } = readMotionLoopSeamPolicy(dir);
       const direction = readDirectionOutput(dir, project, from, options['--direction']!, byPath, snapshots, now);
       const seamProblem = finding ?? (policy && directionLoopSeamFindings(dir, policy, byPath, from, direction.report, direction.takeDuration)[0]);
@@ -819,6 +846,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
+      ...(replacement ? { replacement: replacement.replacement } : {}),
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
     const ledgerReport = options['--ledger-report'];
@@ -887,8 +915,8 @@ export function recordCommand(args: string[], now: number): CommandResult {
     };
     // The staged report was checked against its staged files. The project-level
     // check reads canonical bindings, so run it once those files are in place.
-    const stagedSeam = from !== root && (stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
-    let after = stagedSeam ? before : checkCandidate();
+    const checkAfterInstall = from !== root && (replacement !== undefined || stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
+    let after = checkAfterInstall ? before : checkCandidate();
     const requireHash = (path: string, expected: string): void => {
       let actual: string | undefined;
       try {
@@ -944,7 +972,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     }
     const staleBefore = new Set(before.warnings.filter(f => f.code === 'OUTPUT_STALE').map(f => f.path));
     const writer = ['record', kind, '--from', from,
-      ...(sourceFlag ? [sourceFlag, config ?? options[sourceFlag]!] : []),
+      ...(replacementPath ? ['--replacement-record', replacementPath] : sourceFlag ? [sourceFlag, config ?? options[sourceFlag]!] : []),
       ...(ledgerReport ? ['--ledger-report', ledgerReport] : []),
       ...(options['--by'] ? ['--by', options['--by']] : []),
       ...feedbackPairs.flatMap(pair => ['--answers-feedback', pair]),
@@ -963,6 +991,8 @@ export function recordCommand(args: string[], now: number): CommandResult {
         renameSync(join(dir, from), join(dir, root));
         movedNew = true;
       }
+      replacement?.verifySource(movedOld ? aside : undefined);
+      replacement?.verifyResult(`${root}/rig`);
       if (!isDeepStrictEqual(treeFiles(dir, root), files)) refuse('RECORD_SOURCE_CHANGED', `${from}: changed while record ${kind} was validating; let the producer finish and record again`);
       migration = migrateProjectGitignore(dir);
       // Check the installed bytes while the output trees and ignore file can still be restored.

@@ -591,7 +591,9 @@ function validateAnsweredPartsContext(dir: string, project: JsonObject, set: Jso
     || target.subject !== 'current.parts' || !digest(target.record_sha256) || !digest(target.files_sha256)
     || !historicalBinding(structure) || !historicalBinding(config) || !historicalBinding(run)
     || !builtFromNameAllowed(config.path) || config.path.startsWith('outputs/parts/') || config.path === 'outputs/parts'
-    || run.path !== 'outputs/parts/run.json') {
+    || (run.path !== 'outputs/parts/run.json'
+      && !(run.path.startsWith('outputs/parts/rig/') && isObject(parts)
+        && asArray(parts.files).some(file => equal(file, run))))) {
     fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed current-parts target, structure, producer run and config shown for this answer');
   }
   if (hasSignoff) {

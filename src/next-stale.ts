@@ -7,7 +7,7 @@ import { readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
@@ -324,6 +324,14 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
     const finding = warnings.find(w => w.code === 'OUTPUT_STALE' && w.path === `current.${kind}`);
     const node = current[kind];
+    if (finding && kind === 'rig' && isObject(node) && supersededByPartsReplacement(current.parts, kind, node)) {
+      const adoptedConfig = isObject(node.adopted) ? asArray(node.built_from).find(isObject)?.path : undefined;
+      const config = amendedConfig ?? (typeof adoptedConfig === 'string' ? adoptedConfig : recordConfig(dir, kind, node));
+      const move = currentOutputMove(dir, kind, quote, config ?? '<rig-config.json>');
+      const parts = 'outputs/parts/rig';
+      const act = `The recorded Parts replacement superseded this rig. Run rig-parts rig and rig-parts check with --parts ${parts}; stage the rig in outputs/rig.next and its check in outputs/rig.next/check. Use the recorded rig configuration or obtain the missing arguments from the operator. Then run ${move.command}.`;
+      return [[kind, { ...move, command: null, act }]] as const;
+    }
     return finding && isObject(node) ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings)]] as const : [];
   }));
 

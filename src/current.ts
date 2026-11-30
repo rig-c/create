@@ -15,9 +15,11 @@ import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolic
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
 import { runArgvProblem } from './run-record.ts';
+import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
+export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export type CurrentKind = (typeof CURRENT_KINDS)[number];
 type FileBinding = { path: string; sha256: string };
 
@@ -56,6 +58,13 @@ const COMPOSE_CHECK_REPORT = 'outputs/direction/check/check.json';
 
 export const outputRoot = (kind: CurrentKind): string => `outputs/${kind}`;
 export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
+export const currentRecordHash = (node: JsonObject): string => sha256(JSON.stringify(sorted(node)));
+export function supersededByPartsReplacement(parts: Json | undefined, kind: CurrentKind, node: JsonObject): boolean {
+  const replacement = isObject(parts) && isObject(parts.replacement) ? parts.replacement : undefined;
+  const superseded = isObject(replacement?.superseded) ? replacement.superseded : undefined;
+  const digest = superseded?.[kind];
+  return typeof digest === 'string' && digest === currentRecordHash(node);
+}
 const hex64 = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const literal = (path: Json | undefined): path is string => typeof path === 'string' && path.length > 0 && !path.startsWith('/')
   && !/^[A-Za-z]:/.test(path) && !path.includes('\\') && !path.includes('\0')
@@ -184,6 +193,17 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
     if (problem) { findings.push(malformed(`${path}.${key}`, problem)); continue; }
     const b = binding as JsonObject;
     if (!pairs.some(pair => pair.path === b.path && pair.sha256 === b.sha256)) findings.push(malformed(`${path}.${key}`, 'names no entry of files[] with the same sha256'));
+  }
+  if (node.replacement !== undefined) {
+    const replacement = node.replacement;
+    if (kind !== 'parts' || version !== undefined || !isObject(replacement) || replacement.spec !== PARTS_REPLACEMENT_SPEC
+      || !literal(replacement.source) || !hex64(replacement.source_sha256) || !hex64(replacement.result_sha256)
+      || !isObject(replacement.previous) || !isObject(replacement.superseded)
+      || Object.entries(replacement.superseded).some(([key, digest]) => !['rig', 'motion', 'direction'].includes(key) || !hex64(digest))
+      || (replacement.assembly_config !== undefined && bindingProblem(replacement.assembly_config))
+      || !isObject(node.run) || !String(node.run.path).startsWith('outputs/parts/rig/')) {
+      findings.push(malformed(`${path}.replacement`, 'expected a bound Parts replacement receipt, previous inventory and superseded output identities'));
+    }
   }
   const builtFrom = asArray(node.built_from);
   if (!Array.isArray(node.built_from)) findings.push(malformed(`${path}.built_from`, 'expected a list'));
@@ -406,7 +426,7 @@ function regularProjectFile(dir: string, rel: string): string | undefined {
  * `record parts` verifies `sha256(config) === run.config.sha256` before sorting `built_from`,
  * and disambiguates any hash tie by excluding the assemble `run.inputs[]` paths.
  */
-function partsConfigPath(dir: string, node: JsonObject): string | undefined {
+export function partsConfigPath(dir: string, node: JsonObject): string | undefined {
   const runPath = isObject(node.run) && typeof node.run.path === 'string' ? node.run.path : undefined;
   if (!runPath) return undefined;
   let run: Json;
@@ -508,7 +528,17 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     if (!(CURRENT_KINDS as readonly string[]).includes(key)) { refusals.push(malformed(`current.${key}`, `unknown kind; the kinds are ${CURRENT_KINDS.join(', ')}`)); continue; }
     const shape = currentShapeFindings(key as CurrentKind, node, project);
     refusals.push(...shape);
-    if (!shape.length) nodes.set(key as CurrentKind, node as JsonObject);
+    if (!shape.length) {
+      nodes.set(key as CurrentKind, node as JsonObject);
+      if (key === 'parts' && isObject(node) && isObject(node.replacement) && isObject(node.run)) {
+        const binding = node.run;
+        const path = String(binding.path);
+        if (!regularProjectFile(dir, path) || currentHash(dir, path) !== binding.sha256) {
+          refusals.push({ code: 'RECORD_REPLACEMENT_INVALID', path: 'current.parts.run',
+            message: `current.parts.run: ${path} is missing or differs from the bound receipt SHA-256. Restore the exact Parts replacement receipt` });
+        }
+      }
+    }
   }
   const motion = nodes.get('motion');
   if (motion && (info || Object.hasOwn(motion, 'provenance'))) {
@@ -544,6 +574,10 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   // Direct staleness: a replaced rig basis or a changed built_from input.
   const changed = new Map<CurrentKind, string>();
   for (const [kind, node] of nodes) {
+    if (supersededByPartsReplacement(nodes.get('parts'), kind, node)) {
+      changed.set(kind, 'the recorded Parts replacement superseded this output');
+      continue;
+    }
     // Partial adoption can leave current.rig absent.
     const requiredRig = rig && requiredAdoptedRigVersion(project, kind, node);
     if (requiredRig !== undefined) {

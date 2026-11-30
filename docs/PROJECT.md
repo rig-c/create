@@ -593,6 +593,25 @@ the post version's `rig_version` holds. It reads the record and writes nothing.
 collection, for example), the sign-off of `post-interview` says so and the
 project moves from there to `accepted`.
 
+### Recording a replacement Parts set
+
+Stage the directory produced by `rig-parts replace-parts` at
+`outputs/parts.next/rig/` and run `rig-parts check-parts --parts
+outputs/parts.next/rig --out outputs/parts.next/check`. Install the checked
+set with the existing writer, passing the receipt path from the staged
+manifest as a project-relative path.
+
+```sh
+rig-create record parts --from outputs/parts.next \
+  --replacement-record outputs/parts.next/rig/.parts-replacements/<source-sha256>.json
+```
+
+The writer binds the replacement receipt and retains the prior Parts record as
+history. It carries the former assembly config binding for structure snapshots
+when that binding is available. The stage and interview answers stay recorded.
+`next` asks for the rig and check against the replacement set, then rebuilds
+dependent outputs in order.
+
 ### Adopting existing numbered outputs
 
 Use `rig-create record <kind> [<dir>] --adopt [--json]` to bring a retained

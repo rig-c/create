@@ -1,0 +1,137 @@
+import { createRequire } from 'node:module';
+import { join, posix } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { readFileSync, realpathSync } from './check-reads.ts';
+import { asArray, isObject } from './check.ts';
+import { literalFile } from './choices.ts';
+import { currentRecordHash, currentShapeFindings, PARTS_REPLACEMENT_SPEC, partsConfigPath, sha256, treeFiles } from './current.ts';
+import { refuse } from './refusal.ts';
+import type { Json, JsonObject } from './templates.ts';
+
+const load = createRequire(import.meta.url);
+
+// The registry pin stays on 2.68 until release. Load the producer API only
+// when recording a replacement so existing commands still run on that pin.
+type ReplacementApi = {
+  REPLACEMENT_RECORD_SPEC: string;
+  readReplacementRecord(bytes: Buffer): {
+    source_sha256: string;
+    result_sha256: string;
+    copied: string[];
+    rederived: string[];
+    omitted: string[];
+  };
+  replacementTreeDigest(root: string, options?: { result: true }): string;
+};
+
+export function partsReplacementApi(): ReplacementApi {
+  const api = load('@rig-c/parts/replace-parts') as ReplacementApi;
+  if (api.REPLACEMENT_RECORD_SPEC !== PARTS_REPLACEMENT_SPEC) throw Error('install Parts with the supported replacement record reader');
+  return api;
+}
+
+export function readPartsReplacement(dir: string, project: JsonObject, from: string, receipt: string) {
+  const staged = `${from}/rig`;
+  const invalid = (detail: string): never => refuse('RECORD_REPLACEMENT_INVALID',
+    `${receipt}: ${detail}. Stage the Parts set and its original replacement receipt under ${staged}`);
+  const sourceMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_SOURCE_MISMATCH',
+    `current.parts: ${detail}. Restore the exact recorded Parts set and derive the replacement from it`);
+  const resultMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_RESULT_MISMATCH',
+    `${staged}: ${detail}. Stage the exact result of rig-parts replace-parts and check it again`);
+  if (from === 'outputs/parts' || !receipt.startsWith(`${staged}/`)) {
+    invalid('the receipt must be inside a separate staged Parts set');
+  }
+  let bytes: Buffer;
+  try {
+    const manifest = JSON.parse(readFileSync(literalFile(dir, `${staged}/parts.json`), 'utf8')) as Json;
+    if (!isObject(manifest) || manifest.replacement_record !== receipt.slice(staged.length + 1)) {
+      return invalid('parts.json does not name this receipt');
+    }
+    bytes = readFileSync(literalFile(dir, receipt));
+  } catch (error) { return invalid(String(error)); }
+
+  const current = isObject(project.current) ? project.current : {};
+  const previous = current.parts;
+  if (!isObject(previous) || currentShapeFindings('parts', previous, project).length) {
+    return sourceMismatch('there is no valid prior parts record');
+  }
+  const expected = asArray(previous.files).filter(isObject).map(file => ({
+    path: String(file.path), sha256: String(file.sha256), bytes: Number(file.bytes),
+  }));
+  const matchesInventory = (root: string, readAt = root): boolean => {
+    try {
+      if (realpathSync(join(dir, readAt)) !== join(realpathSync(dir), readAt)) return false;
+      const rows = expected.filter(file => file.path.startsWith(`${root}/`));
+      return isDeepStrictEqual(treeFiles(dir, readAt, root), rows);
+    } catch { return false; }
+  };
+  const canonical = previous.adopted === undefined;
+  const roots = canonical ? ['outputs/parts/rig'] : expected
+    .filter(file => posix.basename(file.path) === 'parts.json')
+    .map(file => posix.dirname(file.path))
+    .filter(root => matchesInventory(root));
+  if (roots.length !== 1) return sourceMismatch('the retained inventory does not select one complete Parts directory');
+  const source = roots[0]!;
+  if (!expected.some(file => file.path === `${source}/parts.json`)) {
+    return sourceMismatch('the Parts manifest is absent from the retained inventory');
+  }
+  const verifySource = (oldCanonical?: string): void => {
+    if (canonical) {
+      if (!matchesInventory('outputs/parts', oldCanonical)) sourceMismatch('the recorded output inventory differs from disk');
+    } else {
+      if (!matchesInventory(source)) sourceMismatch('the adopted Parts subtree differs from its recorded inventory');
+      for (const file of expected) {
+        try {
+          const content = readFileSync(literalFile(dir, file.path));
+          if (content.length === file.bytes && sha256(content) === file.sha256) continue;
+        } catch { /* Report the missing or changed binding below. */ }
+        sourceMismatch(`${file.path} differs from its adopted binding`);
+      }
+    }
+  };
+  verifySource();
+
+  let api: ReplacementApi;
+  let record: ReturnType<ReplacementApi['readReplacementRecord']>;
+  try {
+    api = partsReplacementApi();
+    record = api.readReplacementRecord(bytes);
+  } catch (error) { return invalid(String(error)); }
+  let sourceDigest: string;
+  try { sourceDigest = api.replacementTreeDigest(join(dir, source)); }
+  catch (error) { return sourceMismatch(String(error)); }
+  if (sourceDigest !== record.source_sha256) return sourceMismatch('source_sha256 does not match the recorded Parts directory');
+  const verifyResult = (root: string): void => {
+    let digest: string;
+    try { digest = api.replacementTreeDigest(join(dir, root), { result: true }); }
+    catch (error) { return resultMismatch(String(error)); }
+    if (digest !== record.result_sha256) resultMismatch('result_sha256 does not match the staged Parts directory');
+  };
+  verifyResult(staged);
+  const sourceFiles = new Map(expected.filter(file => file.path.startsWith(`${source}/`))
+    .map(file => [file.path.slice(source.length + 1), file.sha256]));
+  const resultFiles = new Map(treeFiles(dir, staged).filter(file => file.path !== receipt)
+    .map(file => [file.path.slice(staged.length + 1), file.sha256]));
+  for (const path of record.copied) {
+    if (!sourceFiles.has(path) || sourceFiles.get(path) !== resultFiles.get(path)) {
+      return resultMismatch(`${path} does not match the recorded source file declared copied`);
+    }
+  }
+  if (record.rederived.some(path => !resultFiles.has(path)) || record.omitted.some(path => !sourceFiles.has(path) || resultFiles.has(path))) {
+    return resultMismatch('the staged files differ from the receipt’s rederived and omitted paths');
+  }
+
+  const superseded: JsonObject = {};
+  for (const kind of ['rig', 'motion', 'direction'] as const) {
+    const output = current[kind];
+    if (isObject(output)) superseded[kind] = currentRecordHash(output);
+  }
+  const prior = isObject(previous.replacement) ? previous.replacement : undefined;
+  const configPath = !prior && canonical ? partsConfigPath(dir, previous) : undefined;
+  const config = prior?.assembly_config ?? asArray(previous.built_from).filter(isObject).find(row => row.path === configPath);
+  const replacement: JsonObject = {
+    spec: PARTS_REPLACEMENT_SPEC, source, source_sha256: sourceDigest, result_sha256: record.result_sha256,
+    previous, superseded, ...(isObject(config) ? { assembly_config: config } : {}),
+  };
+  return { replacement, sha256: sha256(bytes), verifySource, verifyResult };
+}

@@ -153,7 +153,9 @@ producerTest('replacement records adopted Parts sharing a numbered tree with omi
   const numbered = treeDigest(join(dir, 'outputs/v6'));
   const { receipt, parsed } = stageReplacement(dir, 0, ADOPTED_PARTS);
   expect(parsed.omitted).toEqual(expect.arrayContaining(NUMBERED_SIBLINGS));
-  expect(record(dir, receipt).exit).toBe(0);
+  const result = recordCommand(['parts', dir, '--from', NEXT, '--replacement-record', receipt], EXAMPLE_NOW);
+  expect(result.exit).toBe(0);
+  expect(result.stdout).toMatch(/^record parts: outputs\/parts recorded \(\d+ files, \d+ bytes\)$/);
   const saved = json(join(dir, 'project.json'));
   expect(saved.versions).toEqual(prior.versions);
   expect(saved.current).toMatchObject({ parts: { replacement: {

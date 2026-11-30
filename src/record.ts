@@ -1083,7 +1083,8 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const notice = migration.changed ? GITIGNORE_MIGRATION_LINE : undefined;
     const stderr = [notice, replacementWarning, migrationWarning, commitWarning].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
-    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes); built from ${details.built_from.map(b => b.path).join(', ')}`;
+    const inputs = details.built_from.map(binding => binding.path).join(', ');
+    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputs ? `; built from ${inputs}` : ''}`;
     return { stdout: json ? JSON.stringify(node, null, 2) : summary,
       exit: 0, ...(stderr ? { stderr } : {}) };
   } catch (error) {

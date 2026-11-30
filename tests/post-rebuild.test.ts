@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { delimiter, dirname, join } from 'node:path';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { optionContext } from '../src/choices.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { formatNext, nextProject } from '../src/next.ts';
@@ -10,7 +12,7 @@ import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, fixture, obj } from './fixtures.ts';
+import { arr, fixture, obj, step } from './fixtures.ts';
 
 const scenePath = 'specs/direction/compose-scene.json';
 const directionPath = 'specs/direction/direction.json';
@@ -186,6 +188,14 @@ test('both carried choices can be registered afresh and re-answered through owne
   expect(text.split('\n').find(line => line.includes('WARN [POST_REBUILD_ANSWERS_CARRIED]:'))).toContain(refusalGuidance);
   expect(next.post_option_context?.kind).toBe('current-rig');
 
+  const red = producer(dir, partsCli, 'compose', '--scene', scenePath, '--out', from, ...seamFlags, '--output-profile', 'preview');
+  expect(red.exitCode).toBe(1);
+  expect(`${red.stdout}${red.stderr}`).toContain('COMPOSE_PREVIEW_REQUIRED_CHECK');
+  expect(existsSync(join(dir, from, 'compose-run.json'))).toBe(false);
+  const afterRed = nextProject(dir, EXAMPLE_NOW);
+  expect(recordsDirection(afterRed)).toBe(false);
+  expect(warning(afterRed)).toBe(warning(next));
+
   const questions = ['camera_depth', 'post_composition'] as const;
   const item = (id: typeof questions[number]) => arr(obj(obj(read('project.json').interview).post).items).map(obj)
     .find(row => row.id === id)!;
@@ -260,4 +270,353 @@ test('an idle period change re-asks timing while a bound matching derived citati
   const derived = nextProject(setup('derived').dir, EXAMPLE_NOW);
   expect(reasks(derived)).toEqual([]);
   expect(warning(derived)).toContain('post_timing carried (its derived citation matches');
+});
+
+const load = createRequire(import.meta.url);
+const coreCli = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
+const partsRoot = 'outputs/parts/rig';
+const rigConfig = 'specs/rig/wind-config.json';
+const animations = 'specs/rig/wind-animations.json';
+const requirements = 'specs/rig/interview-requirements.json';
+const postRows = [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']] as const;
+
+function producer(dir: string, bin: string, ...args: string[]) {
+  return Bun.spawnSync([process.execPath, bin, ...args], {
+    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { ...process.env, PATH: [join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH },
+  });
+}
+
+function produce(dir: string, bin: string, ...args: string[]) {
+  const result = producer(dir, bin, ...args);
+  if (result.exitCode !== 0) throw new Error(`${args.join(' ')} exited ${result.exitCode}\n${result.stdout}${result.stderr}`);
+}
+
+function renderIdle(dir: string) {
+  produce(dir, coreCli, 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
+}
+
+function replaceParts(dir: string, channel: number, record: (...args: string[]) => string) {
+  const { replacementTreeDigest } = load('@rig-c/parts/replace-parts') as { replacementTreeDigest: (root: string) => string };
+  const { decodePng, encodePng } = load('@rig-c/core/plate') as {
+    decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array };
+    encodePng: (width: number, height: number, data: Uint8Array) => Uint8Array;
+  };
+  const manifest = JSON.parse(readFileSync(join(dir, partsRoot, 'parts.json'), 'utf8')) as {
+    rig_size: [number, number]; parts: { name: string; x: number; y: number; w: number; h: number }[];
+  };
+  const part = manifest.parts.find(({ name }) => name === 'lantern')!;
+  const original = readFileSync(join(dir, partsRoot, 'parts/lantern.png'));
+  const { width, height, data } = decodePng(original);
+  data[channel] = (data[channel]! + 1) % 256;
+  const edited = Buffer.from(encodePng(width, height, data));
+  const folder = `derived/wind-replacement-${channel}`;
+  mkdirSync(join(dir, folder), { recursive: true });
+  writeFileSync(join(dir, folder, 'lantern.png'), edited);
+  const edits = `${folder}/edits.json`;
+  writeFileSync(join(dir, edits), JSON.stringify({
+    rig_size: manifest.rig_size, dir: '.', edits: [{ box: [part.x, part.y, part.w, part.h], receipt: {
+      part: part.name, file: 'lantern.png', sha256: sha256(edited), from_sha256: sha256(original), editor: 'synthetic-editor',
+    } }],
+  }));
+  const staged = 'outputs/parts.next/rig';
+  const sourceDigest = replacementTreeDigest(join(dir, partsRoot));
+  produce(dir, partsCli, 'replace-parts', '--parts', partsRoot, '--edits', edits, '--out', staged, '--source-sha256', sourceDigest);
+  produce(dir, partsCli, 'check-parts', '--parts', staged, '--out', 'outputs/parts.next/check');
+  const pointer = JSON.parse(readFileSync(join(dir, staged, 'parts.json'), 'utf8')).replacement_record;
+  expect(typeof pointer).toBe('string');
+  return JSON.parse(record('record', 'parts', '.', '--from', 'outputs/parts.next', '--replacement-record', `${staged}/${pointer}`, '--json')) as JsonObject;
+}
+
+function windAmendmentWalk(withReplacements: boolean) {
+  // Clone the generated example at post-interview, before any post decisions.
+  const dir = fixture(project => {
+    project.stage = 'post-interview';
+    project.advances = arr(project.advances).slice(0, 7);
+    project.signoffs = arr(project.signoffs).slice(0, 5);
+    for (const [, question] of postRows) {
+      const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === question)!;
+      item.guide = null;
+    }
+    obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
+    delete obj(project.current).motion;
+    delete obj(project.current).direction;
+  }, 'example-current/project.json');
+  for (const path of ['outputs/motion', 'outputs/direction', 'specs/direction/scene.json', directionPath, build]) {
+    rmSync(join(dir, path), { recursive: true });
+  }
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const put = (path: string, value: JsonObject) => {
+    const bytes = `${JSON.stringify(value, null, 2)}\n`;
+    writeFileSync(join(dir, path), bytes);
+    return sha256(bytes);
+  };
+  const project = () => read('project.json');
+  let now = EXAMPLE_NOW;
+  const cli = (...args: string[]) => create(dir, now += 1000, ...args);
+  const next = () => nextProject(dir, now);
+  const relay = (subject: string, words: string) => {
+    const file = `evidence/interview/${subject}-words.txt`;
+    writeFileSync(join(dir, file), `${words}\n`);
+    return ['--by', 'owner', '--owner-chat', file, '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent'];
+  };
+  const amend = (stage: string, kind: string, target: string, change: string, words: string) =>
+    cli('amend', stage, '.', '--kind', kind, '--target', target, '--change', change, ...relay(`amend-${target}`, words));
+  const rig = () => {
+    produce(dir, partsCli, 'rig', '--config', rigConfig, '--parts', partsRoot, '--out', 'outputs/rig.next');
+    produce(dir, partsCli, 'check', '--rig', 'outputs/rig.next', '--parts', partsRoot, '--source', 'inputs/painting.png',
+      '--requirements', requirements, '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+    expect(read('outputs/rig.next/check/check.json')).toHaveProperty('PASS', true);
+    cli('record', 'rig', '.', '--from', 'outputs/rig.next', '--config', rigConfig);
+  };
+  const motion = () => {
+    renderIdle(dir);
+    cli('record', 'motion', '.', '--from', 'outputs/motion.next');
+  };
+  const putWind = (strength: number) => put(animations, { spec: 'rigc-motion/1', animations: { wind: {
+    duration: 6, loop: true, tracks: [{ physics: 'body_wind', property: 'wind',
+      keys: [{ t: 0, v: [0] }, { t: 3, v: [strength] }, { t: 6, v: [0] }] }],
+  } } });
+  const config = read('specs/rig/config.json');
+  obj(arr(config.bones)[0]).tip = [64, 16];
+  config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
+  obj(config.motion).animations_from = 'wind-animations.json';
+  put(rigConfig, config);
+  putWind(1);
+  rig();
+
+  const scene = read(scenePath);
+  const tiledActor = { idle_repeats: 3, with_idle: { wind: 2 } };
+  const composeFields = { repeats: { idle: 3 }, idle: { duration: 12 } };
+  const backdropHold = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 4, v: [0, 0] }] }];
+  const pick = (question: typeof postRows[number][1], run: string, selection = 'keep') => {
+    const set = read(`evidence/interview/${question}.json`);
+    set.id = `wind-${run}-${question.replaceAll('_', '-')}`;
+    set.drafted_at = new Date(now).toISOString();
+    set.context = optionContext(project(), 'post-interview', now, dir);
+    if (question === 'post_composition') {
+      const options = arr(obj(arr(set.asks)[0]).options).map(obj);
+      for (const option of options.filter(row => row.kind === 'value')) {
+        const compose = obj(obj(option.fragment).compose);
+        Object.assign(obj(compose.character), tiledActor, { offset: [0, 0] });
+        Object.assign(compose, composeFields);
+        option.reason = 'The tiled take lasts 12 seconds.';
+        if (option.id === 'alternative') compose.idle_tracks = backdropHold;
+      }
+    }
+    const path = `evidence/interview/${set.id}.json`;
+    const digest = put(path, set);
+    cli('interview-options', question, '.', '--file', path);
+    return JSON.parse(cli('interview-answer', question, '.', '--set', path, '--sha256', digest,
+      '--pick', `${question}=${selection}`, ...relay(`${run}-${question}`, `Use ${selection} for ${question}.`))) as JsonObject;
+  };
+  const citations: JsonObject = {};
+  const cite = (row: string, question: string, answer: JsonObject) => {
+    citations[row] = { guide: question, asks: [question], quote: answer.verbatim! };
+  };
+  let firstComposition: JsonObject = {};
+  for (const [index, [row, question]] of postRows.entries()) {
+    const answer = pick(question, 'initial');
+    if (question === 'post_composition') firstComposition = answer;
+    cite(row, question, answer);
+    cli('plan', 'add', row, '.', '--by', 'agent', '--phase', 'post', '--order', String(index + 7),
+      '--does', `Prepare ${row} for the synthetic take.`, '--produces', `A recorded ${row} result.`,
+      '--rests-on', question, '--bar', 'Match the recorded choice.', '--checkpoint-proposed', 'false');
+  }
+  cli('advance', 'post', '.');
+  const status = (id: string, value: string) => cli('step-status', id, value, '.', '--by', 'agent');
+  for (const [row] of postRows) status(row, 'in-progress');
+  motion();
+
+  const sceneWrite = (tracks: JsonObject[]) => {
+    Object.assign(obj(arr(scene.characters)[0]), tiledActor);
+    scene.repeats = composeFields.repeats;
+    Object.assign(obj(obj(scene.animations).idle), { duration: 12, tracks });
+    put(scenePath, scene);
+    cli('scene', 'write', '.', '--compose-scene', scenePath);
+    put(intentPath, { take: { duration: 12, loop: true }, citations });
+  };
+  const compose = (from: string) => {
+    cli('direction', 'write', '.', '--file', intentPath);
+    cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
+    produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', from, ...seamFlags);
+  };
+  const recordDirection = (from: string) => cli('record', 'direction', '.', '--from', from, '--direction', directionPath);
+  sceneWrite([]);
+  compose('outputs/direction.next');
+  recordDirection('outputs/direction.next');
+  const recordedTake = () => obj(arr(read('outputs/direction/scene.json').characters)[0]);
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
+
+  for (const question of ['camera_depth', 'post_composition']) {
+    amend('post-interview', 'interview-answer', question, `evidence/interview/wind-initial-${question.replaceAll('_', '-')}.json`,
+      `Revisit the synthetic ${question} plan.`);
+  }
+  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Review the first selected twelve-second take.');
+  const compositionDraft = step(project(), 'composition');
+  const latestPick = pick('post_composition', 'current', 'alternative');
+  cite('composition', 'post_composition', latestPick);
+  const beforeAmend = project();
+  const amendments = arr(beforeAmend.amendments).map(obj);
+  expect(amendments.map(row => obj(row.target).id)).toEqual(['camera_depth', 'post_composition']);
+  const at = (instant: unknown) => Date.parse(String(instant));
+  expect(at(firstComposition.at)).toBeLessThan(at(amendments[0]!.at));
+  expect(at(amendments[1]!.at)).toBeLessThan(at(compositionDraft.drafted_at));
+  expect(at(compositionDraft.drafted_at)).toBeLessThan(at(latestPick.at));
+
+  const repairMoves = (report: ReturnType<typeof nextProject>) => report.moves.filter(move =>
+    /^rig-create plan (revise|replace) /.test(move.command ?? ''));
+  const noQuestions = (report: ReturnType<typeof nextProject>) => {
+    expect(report.refusals).toEqual([]);
+    expect(report.moves.filter(move => /^rig-create interview-(options|answer) /.test(move.command ?? ''))).toEqual([]);
+    expect(report.moves.filter(move => move.role === 'human' && !move.act.startsWith('optional:'))).toEqual([]);
+  };
+  const baseline = next();
+  noQuestions(baseline);
+  expect(warning(baseline)).toBeUndefined();
+  const genuine = repairMoves(baseline);
+  expect(genuine).toEqual([expect.objectContaining({ field: 'plan.steps[composition]',
+    command: `rig-create plan revise composition ${dir} --by agent --rests-on post_composition --reason '<why the revised row fits the current answer>'`,
+  })]);
+
+  const originalMotion = read(motionPath);
+  const changeHash = putWind(2);
+  amend('rigging', 'motion-track', 'wind', animations, 'Increase only the wind strength.');
+  const strengthAmendment = obj(arr(project().amendments).at(-1));
+  expect(strengthAmendment).toMatchObject({ target: { stage: 'rigging', kind: 'motion-track', id: 'wind' },
+    changes: [{ path: animations, sha256: changeHash }] });
+  expect(at(latestPick.at)).toBeLessThan(at(strengthAmendment.at));
+  expect(repairMoves(next())).toEqual(genuine);
+  status('motion', 'in-progress');
+
+  if (withReplacements) {
+    let priorParts = obj(beforeAmend.current).parts;
+    for (const channel of [0, 1]) {
+      const replacement = replaceParts(dir, channel, cli);
+      expect(replacement.replacement).toMatchObject({ previous: priorParts, source: partsRoot });
+      priorParts = replacement;
+    }
+  }
+  rig();
+  const expectedMotion = structuredClone(originalMotion);
+  const wind = obj(obj(expectedMotion.animations).wind);
+  obj(arr(obj(arr(wind.tracks)[0]).keys)[1]).v = [2];
+  expect(JSON.stringify(read(motionPath), null, 2)).toBe(JSON.stringify(expectedMotion, null, 2));
+  status('motion', 'done');
+  cli('advance', 'rig-review', '.');
+  cli('advance', 'post-interview', '.');
+
+  const rebuilt = next();
+  noQuestions(rebuilt);
+  expect(repairMoves(rebuilt)).toEqual(genuine);
+  expect(recordsDirection(rebuilt)).toBe(false);
+  const reason = 'The superseding pick explicitly holds the backdrop in place for the same tiled duration.';
+  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--rests-on', 'post_composition', '--reason', reason);
+  const repaired = next();
+  noQuestions(repaired);
+  expect(repairMoves(repaired)).toEqual([]);
+  cli('advance', 'post', '.');
+  for (const [row] of postRows) status(row, 'in-progress');
+  motion();
+  const pending = next();
+  noQuestions(pending);
+  expect(repairMoves(pending)).toEqual([]);
+  expect(warning(pending)).toContain('post_timing carried (');
+  expect(warning(pending)).toContain('camera_depth carried pending compose');
+  expect(warning(pending)).toContain('post_composition carried pending compose');
+  sceneWrite(backdropHold);
+  cli('direction', 'write', '.', '--file', intentPath);
+  renameSync(join(dir, build), join(dir, 'derived/compose-character-before-amendment'));
+  cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
+  const ready = next();
+  noQuestions(ready);
+  expect(repairMoves(ready)).toEqual([]);
+  const command = composeMove(ready)?.command;
+  const from = /--out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command ?? '')?.[1];
+  expect(command, JSON.stringify(ready.moves)).toBe(`(cd ${dir} && rig-parts compose --scene ${scenePath} --out ${from} ${seamFlags.join(' ')})`);
+  expect(from).toBeDefined();
+  produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', from!, ...seamFlags);
+  const green = next();
+  noQuestions(green);
+  expect(repairMoves(green)).toEqual([]);
+  expect(warning(green)).toContain('camera_depth carried (');
+  expect(warning(green)).toContain('post_composition carried (');
+  expect(green.moves).toContainEqual(expect.objectContaining({ command: `rig-create record direction ${dir} --from ${from} --direction ${directionPath}` }));
+  recordDirection(from!);
+  const after = project();
+  expect(after.interview).toEqual(beforeAmend.interview!);
+  expect(obj(after.plan).replaced).toEqual([...arr(obj(beforeAmend.plan).replaced), expect.objectContaining({
+    action: 'revised', reason, step: compositionDraft,
+  })]);
+  expect(obj(after.current).direction).toMatchObject({ at: new Date(now).toISOString() });
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
+  expect(read(directionPath)).toMatchObject({ take: { duration: 12, loop: true },
+    citations: { timing: { derived_from: 'composition', seconds: 4, loop: true } } });
+  cli('interview', '--check', '.');
+  const checked = next();
+  noQuestions(checked);
+  expect(repairMoves(checked)).toEqual([]);
+}
+
+const installedParts = JSON.parse(readFileSync(load.resolve('@rig-c/parts/package.json'), 'utf8'));
+const registryWithoutReplacement = installedParts.version === '2.68.0' && !Object.hasOwn(installedParts.exports, './replace-parts');
+test('#1270 strength-only wind rebuild adds no repair to a genuine same-rig superseding pick',
+  () => windAmendmentWalk(false), 240_000);
+test.skipIf(registryWithoutReplacement)('#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements',
+  () => windAmendmentWalk(true), 240_000);
+
+test('#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers', () => {
+  const dir = fixture(() => {}, 'example-current/project.json');
+  const project = (): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const original = project();
+  const rig = obj(original.current).rig;
+  let now = EXAMPLE_NOW;
+  const cli = (...args: string[]) => create(dir, now += 1000, ...args);
+  const words = 'evidence/interview/motion-amendment-words.txt';
+  writeFileSync(join(dir, words), 'Rerender the recorded idle with the same rig.\n');
+  cli('amend', 'rigging', '.', '--kind', 'motion-track', '--target', 'idle', '--change', 'specs/motion/loop-seam.json',
+    '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent');
+  for (const status of ['in-progress', 'done']) cli('step-status', 'motion', status, '.', '--by', 'agent');
+  for (const stage of ['rig-review', 'post-interview', 'post']) cli('advance', stage, '.');
+  const waiting = nextProject(dir, now);
+  expect(waiting.refusals).toEqual([]);
+  expect(warning(waiting)).toBeUndefined();
+  expect(reasks(waiting)).toEqual([]);
+  expect(waiting.moves.some(move => move.field === 'current.motion')).toBe(true);
+  expect(recordsDirection(waiting)).toBe(false);
+
+  renderIdle(dir);
+  cli('record', 'motion', '.', '--from', 'outputs/motion.next');
+  const carried = nextProject(dir, now);
+  expect(carried.refusals).toEqual([]);
+  expect(reasks(carried)).toEqual([]);
+  expect(warning(carried)).toContain('post_timing carried (');
+  expect(warning(carried)).toContain('camera_depth carried pending compose');
+  expect(warning(carried)).toContain('post_composition carried pending compose');
+  expect(recordsDirection(carried)).toBe(false);
+  const after = project();
+  expect(obj(after.current).rig).toEqual(rig!);
+  expect(after.interview).toEqual(original.interview!);
+  expect(obj(after.plan).replaced).toEqual(obj(original.plan).replaced);
+}, 30_000);
+
+test('#1270 a rigging config-field amendment retains the full reset', () => {
+  const dir = fixture(() => {}, 'example-current/project.json');
+  const project = (): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const before = project();
+  const words = 'evidence/interview/config-amendment-words.txt';
+  writeFileSync(join(dir, words), 'Revisit the rig configuration.\n');
+  create(dir, EXAMPLE_NOW, 'amend', 'rigging', '.', '--kind', 'config-field', '--target', 'bones', '--change', 'specs/rig/config.json',
+    '--by', 'owner', '--owner-chat', words, '--said-at', new Date(EXAMPLE_NOW).toISOString(), '--relayed-by', 'agent');
+  const after = project();
+  for (const id of ['bones', 'meshes', 'constraints', 'motion', ...postRows.map(([row]) => row)]) {
+    expect(step(before, id)).toHaveProperty('status', 'done');
+    expect(step(after, id)).toEqual({ ...step(before, id), status: 'pending' });
+  }
+  expect(after.interview).toEqual(before.interview!);
+  const next = nextProject(dir, EXAMPLE_NOW);
+  expect(next).toMatchObject({ effective_stage: 'rigging', refusals: [] });
+  expect(warning(next)).toBeUndefined();
 });

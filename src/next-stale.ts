@@ -3,11 +3,11 @@ import { isDeepStrictEqual } from 'node:util';
 import corePackage from '@rig-c/core/package.json';
 import partsPackage from '@rig-c/parts/package.json';
 import { collectAmendments } from './amend.ts';
-import { readFileSync, realpathSync } from './check-reads.ts';
+import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { CURRENT_KINDS, adoptedRigInventoryProblem, currentShapeFindings, isRunRecordFile, outputRoot, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, adoptedRigInventoryProblem, currentHash, currentShapeFindings, isRunRecordFile, outputRoot, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
@@ -110,9 +110,9 @@ function recordConfig(dir: string, kind: CurrentKind, node: JsonObject): string 
   } catch { /* The operator must name the config when its binding cannot be recovered. */ }
 }
 
-function isPartsRigConfig(dir: string, path: string): boolean {
+function isPartsRigConfig(dir: string, path: string, bytes?: Buffer): boolean {
   try {
-    const value: Json = JSON.parse(readFileSync(literalFile(dir, path), 'utf8'));
+    const value: Json = JSON.parse((bytes ?? readFileSync(literalFile(dir, path))).toString('utf8'));
     if (!isObject(value)) return false;
     const partsDir = locateParts(dir);
     if (partsDir === null) return false;
@@ -127,6 +127,10 @@ function isPartsRigConfig(dir: string, path: string): boolean {
 
 /** Latest rigging amendment after `rig` (if any) whose `--change` names a rig config. */
 export function amendedRigConfig(dir: string, project: JsonObject, rig?: JsonObject): string | undefined {
+  return amendedRigConfigBinding(dir, project, rig)?.path;
+}
+
+function amendedRigConfigBinding(dir: string, project: JsonObject, rig?: JsonObject): { path: string; sha256: string } | undefined {
   const rigAt = isObject(rig) ? Date.parse(String(rig.at)) : -Infinity;
   if (Number.isNaN(rigAt)) return undefined;
   const registered = isObject(rig) ? asArray(rig.built_from).find(isObject)?.path : undefined;
@@ -137,11 +141,142 @@ export function amendedRigConfig(dir: string, project: JsonObject, rig?: JsonObj
   for (const amendment of amendments) {
     const raw = rawAmendments[amendment.index];
     for (const change of asArray(isObject(raw) ? raw.changes : undefined)) {
-      if (!isObject(change) || typeof change.path !== 'string') continue;
-      const { path } = change;
-      if (path === DEFAULT_RIG_CONFIG || path === registered || isPartsRigConfig(dir, path)) return path;
+      if (!isObject(change) || typeof change.path !== 'string' || typeof change.sha256 !== 'string') continue;
+      const { path, sha256 } = change;
+      if (path === DEFAULT_RIG_CONFIG || path === registered || isPartsRigConfig(dir, path)) return { path, sha256 };
     }
   }
+}
+
+const CHECK_SWITCHES = new Set(['--seam-pairs', '--keep-stills', '--all-sets', '--no-extremes', '--json']);
+const CHECK_PATH_FLAGS = new Set(['--source', '--requirements', '--environment', '--wind-band']);
+const CHECK_VALUE_FLAGS = new Set(['--page-edges', '--pack-shape', '--page-size', '--set', '--loop-seam-bar', '--loop-seam-cap']);
+
+function within(path: string, root: string): boolean {
+  return path === root || path.startsWith(`${root}/`);
+}
+
+/** Parts records paths relative to --out. Resolve them before building a command from the project root. */
+function receiptInputPath(receiptDir: string, value: string): string {
+  const path = posix.join(receiptDir, value);
+  if (posix.isAbsolute(value) || /[\\:\0]/.test(value) || posix.normalize(value) !== value
+    || path === '.' || within(path, '..')) throw new Error(`unsafe receipt-relative path ${JSON.stringify(value)}`);
+  return path;
+}
+
+function adoptedCheckArgs(root: string, node: JsonObject, retained: string, receipt: string, parts: string, stage: string): string[] {
+  const entry = asArray(node.files).find(file => isObject(file) && file.path === receipt);
+  if (!isObject(entry)) throw new Error('the adopted inventory has no binding for this receipt');
+  let bytes: Buffer;
+  try { bytes = readFileSync(literalFile(root, receipt)); }
+  catch { throw new Error('the receipt is missing or is not a literal file'); }
+  if (sha256(bytes) !== entry.sha256) throw new Error('the receipt no longer matches its recorded SHA-256');
+  const { record } = validateRunRecord(bytes, receipt, { specs: ['rig-run/2'] });
+  if (record.command !== 'check') throw new Error('expected command check');
+
+  const receiptDir = posix.dirname(receipt);
+  const args = ['check'];
+  const seen = new Set<string>();
+  const argv = record.argv as string[];
+  for (let i = 1; i < argv.length; i++) {
+    const flag = argv[i]!;
+    if (seen.has(flag)) throw new Error(`duplicate check flag ${flag}`);
+    seen.add(flag);
+    if (CHECK_SWITCHES.has(flag)) {
+      args.push(flag);
+      continue;
+    }
+    const value = argv[++i];
+    if (!value || value.startsWith('--') || value.includes('\0')) throw new Error(`invalid value for check flag ${flag}`);
+    if (flag === '--rig') {
+      const path = receiptInputPath(receiptDir, value);
+      if (path !== retained && path !== `${retained}/rig`) throw new Error(`--rig must name the numbered rig under ${retained}`);
+      args.push(flag, stage);
+    } else if (flag === '--out') {
+      if (value !== '.') throw new Error('--out must be . in the recorded check argv');
+      args.push(flag, `${stage}/check`);
+    } else if (flag === '--parts') {
+      receiptInputPath(receiptDir, value);
+      args.push(flag, parts);
+    } else if (CHECK_VALUE_FLAGS.has(flag)) {
+      args.push(flag, value);
+    } else if (CHECK_PATH_FLAGS.has(flag)) {
+      const path = receiptInputPath(receiptDir, value);
+      const absolute = join(root, path);
+      try {
+        if (within(path, stage) || within(path, outputRoot('rig')) || realpathSync(absolute) !== absolute) throw new Error();
+        const stat = lstatSync(absolute);
+        if (!stat.isFile() && !stat.isDirectory()) throw new Error();
+      } catch {
+        throw new Error(`${flag} must name an existing literal input outside the replacement rig paths: ${path}`);
+      }
+      args.push(flag, path.startsWith('-') ? `./${path}` : path);
+    } else {
+      throw new Error(`unsupported check flag ${flag}`);
+    }
+  }
+  if (!seen.has('--rig') || !seen.has('--out')) throw new Error('check argv must include --rig and --out');
+  if (seen.has('--set') && seen.has('--all-sets')) throw new Error('check argv cannot combine --set and --all-sets');
+  if (seen.has('--loop-seam-bar') !== seen.has('--loop-seam-cap')) throw new Error('check argv must pair --loop-seam-bar and --loop-seam-cap');
+  // A numbered check could discover Parts implicitly. The replacement must read the new canonical set.
+  if (!seen.has('--parts')) args.push('--parts', parts);
+  return args;
+}
+
+function adoptedPartsReplacementMove(dir: string, project: JsonObject, node: JsonObject, partsNode: JsonObject,
+  retained: string, quote: ShellWord, amendedConfig: { path: string; sha256: string } | undefined, partsStale: boolean): NextMove {
+  const stage = `${outputRoot('rig')}.next`;
+  const partsRoot = outputRoot('parts');
+  const parts = `${partsRoot}/rig`;
+  const receipt = `${retained}/check/check-run.json`;
+  const act = `The recorded Parts replacement superseded this rig. Retain the previous rig at ${retained}.`;
+  const move = currentOutputMove(dir, 'rig', quote);
+  const pending = (reason: string): NextMove => ({ ...move, command: null, act: `${act} ${reason}` });
+  const root = realpathSync(dir);
+  let checkArgs: string[];
+  try {
+    const shape = currentShapeFindings('rig', node, project)[0];
+    if (shape) throw new Error(shape.message);
+    checkArgs = adoptedCheckArgs(root, node, retained, receipt, parts, stage);
+  } catch (error) {
+    const why = error instanceof RunRecordError ? error.why : error instanceof Error ? error.message : String(error);
+    return pending(`REBUILD_ARGS_UNRECORDED: ${receipt}: ${why}. Obtain the original inventory-bound rig-run/2 check receipt with the recorded argv, or obtain the check arguments from the operator before rebuilding.`);
+  }
+
+  const config = amendedConfig ?? asArray(node.built_from).find(isObject);
+  const configPath = config?.path;
+  try {
+    if (typeof configPath !== 'string' || /[\\:\0]/.test(configPath) || configPath.startsWith('-')
+      || within(configPath, stage) || within(configPath, outputRoot('rig'))) throw new Error('invalid rig config path');
+    const bytes = readFileSync(literalFile(root, configPath));
+    if (sha256(bytes) !== config?.sha256 || !isPartsRigConfig(root, configPath, bytes)) throw new Error('invalid rig config');
+  } catch {
+    return pending(`RECORD_CONFIG_MISMATCH: current.rig needs a readable, matching Parts rig config${typeof configPath === 'string' ? ` at ${configPath}` : ''}. Restore the bound config or obtain the producer config from the operator.`);
+  }
+
+  if (partsStale) return pending(`Rebuild and record current.parts before rebuilding the rig from ${parts}.`);
+  try {
+    literalFile(root, `${parts}/parts.json`);
+    if (currentHash(root, partsRoot) !== partsNode.files_sha256) throw new Error('changed Parts inventory');
+  } catch {
+    return pending(`Verify and restore the recorded Parts inventory at ${partsRoot} before rebuilding from ${parts}.`);
+  }
+  const staged = join(root, stage);
+  try {
+    lstatSync(staged);
+    return pending(`Preserve the occupied ${stage} at an unused path before rebuilding.`);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
+      return pending(`Verify that ${stage} is available as a fresh staging directory before rebuilding.`);
+    }
+  }
+  const build = ['rig-parts', 'rig', '--config', configPath, '--parts', parts, '--out', stage];
+  const check = ['rig-parts', ...checkArgs];
+  const prepare = inDirectory(dirname(staged), `mkdir -- ${quote(basename(stage))}`, quote);
+  const produce = inDirectory(root, [build, check].map(args => args.map(quote).join(' ')).join(' && '), quote);
+  const record = currentOutputMove(dir, 'rig', quote, configPath).command;
+  return { ...move, role: 'producer', command: `${prepare} && ${produce} && ${record}`,
+    act: `${act} Build from ${parts}, check in ${stage}/check with the verified arguments from ${receipt}, then record the green rig.` };
 }
 
 function migratedConfigMove(dir: string, kind: 'parts' | 'rig', quote: ShellWord, node?: JsonObject, amendedConfig?: string): NextMove {
@@ -320,11 +455,17 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
   project: JsonObject = {}): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
-  const amendedConfig = amendedRigConfig(dir, project, rigNode);
+  const amendment = amendedRigConfigBinding(dir, project, rigNode);
+  const amendedConfig = amendment?.path;
+  const partsStale = warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === 'current.parts');
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
     const finding = warnings.find(w => w.code === 'OUTPUT_STALE' && w.path === `current.${kind}`);
     const node = current[kind];
     if (finding && kind === 'rig' && isObject(node) && supersededByPartsReplacement(current.parts, kind, node)) {
+      const retained = adoptedOutputPath(kind, node);
+      if (retained && isObject(current.parts)) {
+        return [[kind, adoptedPartsReplacementMove(dir, project, node, current.parts, retained, quote, amendment, partsStale)]] as const;
+      }
       const adoptedConfig = isObject(node.adopted) ? asArray(node.built_from).find(isObject)?.path : undefined;
       const config = amendedConfig ?? (typeof adoptedConfig === 'string' ? adoptedConfig : recordConfig(dir, kind, node));
       const move = currentOutputMove(dir, kind, quote, config ?? '<rig-config.json>');

@@ -1,4 +1,4 @@
-import { replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
+import { latestPostMotionAmendment, recordedMotionAfterAmendment, replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
@@ -1871,7 +1871,15 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const collection = loadCollection(dir);
   const items = collectItems(project, { collection });
   const currentPath = isCurrentPathProject(project, items);
-  const rebuild = activePostRebuild(dir, project, items, now, report);
+  const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
+  const motionAmendment = currentPath && report.stage !== PAUSED_STAGE
+    && stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview') && !postNotPassed({ items })
+    ? latestPostMotionAmendment(project, now) : undefined;
+  const rebuiltMotion = motionAmendment && !stale('parts') && !stale('rig') && !stale('motion')
+    && !report.refusals.some(finding => finding.code.startsWith('MOTION_LOOP_SEAM_'))
+    ? recordedMotionAfterAmendment(dir, project, motionAmendment, now) : undefined;
+  const rebuild = activePostRebuild(dir, project, items, now, report,
+    motionAmendment && { amendment: motionAmendment, motion: rebuiltMotion });
   const derivedTiming = rebuild?.choices.get('post_timing')?.basis !== undefined && replacedTiledTiming(dir, project, items, now);
   const canComposeRebuild = rebuild && ![...rebuild.choices.values()].some(choice => choice.reask) ? rebuild : undefined;
   // A stale pending set stays in the project as evidence while next uses the carried answer.
@@ -1921,7 +1929,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const recordCommand = [baseDirectionRecord.command?.replace(` --from ${outputRoot('direction')}.next `, ` --from ${from} `),
         ...dispositionFlags].join(' ');
       const directionRecord = { ...baseDirectionRecord, command: recordCommand,
-        act: [baseDirectionRecord.act, answerHints].filter(Boolean).join(' ') };
+        act: [baseDirectionRecord.act.replace(`${outputRoot('direction')}.next`, from), answerHints].filter(Boolean).join(' ') };
       const recordAfterCompose = [answerHints, `After compose succeeds, run\n    ${recordCommand}`].filter(Boolean).join(' ');
       const pendingDirection: NextMove = { role: 'agent', field: directionField, awaits: directionField, command: null,
         act: `Prepare the current rig and motion first. Run next again for the scene and direction writers, then compose the revised take. ${recordAfterCompose}` };
@@ -1932,13 +1940,16 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const motion = isObject(current.motion) ? current.motion : undefined;
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
-      const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
+      const awaitingAmendedMotion = motionAmendment !== undefined && rebuiltMotion === undefined
+        && (derived.effective_stage === 'post' || (derived.effective_stage === 'post-interview' && postQuestionsPending));
+      const canRenderAmendedMotion = awaitingAmendedMotion && !stale('parts') && !stale('rig')
+        && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
+      if (awaitingAmendedMotion) tiledIntent = undefined;
       // Any post answer newer than the recorded take supersedes it; the post done gate uses the same rule.
       const supersededPostAnswer = currentPath && isObject(direction)
         && postAnswerNewerThan(allItems, Date.parse(String(direction.at)));
       const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction')
-        || (rebuild !== undefined && rig !== undefined && isObject(direction)
-          && Date.parse(String(direction.at)) < Date.parse(String(rig.at)));
+        || rebuild !== undefined;
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
       const prepareDirection = reviseDirection || (canReviseDirection
@@ -1946,6 +1957,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
+        if (awaitingAmendedMotion && kind === 'direction') return [];
+        if (canRenderAmendedMotion && kind === 'motion') {
+          const producer = currentPostOutputMove(dir, project, kind);
+          return producer ? [[kind, { producer }]] as const : [];
+        }
         if (prepareDirection && kind === 'direction') {
           const blocked = stale('parts') || stale('rig') || stale('motion');
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
@@ -1970,11 +1986,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
-      const outputWarnings = prepareDirection
+      const outputWarnings = prepareDirection || awaitingAmendedMotion
         ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
         : report.warnings;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project);
-      if (reviseDirection) {
+      if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
         const needsPending = !next.moves.some(isDirectionMove);
@@ -2124,7 +2140,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
     }
   }
-  if (rebuild) result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, derivedTiming);
+  if (rebuild) {
+    rebuild.green &&= result.moves.some(move => move.command?.startsWith('rig-create record direction '));
+    result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, derivedTiming);
+  }
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {

@@ -1,4 +1,6 @@
-import { recordedPostChoice, replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
+import { replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
+import { activePostRebuild, postRebuildWarning, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
+import { DIRECTION_INTENT_PATH, hasPostRebuildAttempt, readPostRebuildRefusal } from './post-rebuild-compose.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
@@ -6,7 +8,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, postOptionRigWasReplaced, selection, validateContext } from './choices.ts';
+import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
 import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -284,6 +286,7 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string): boolean 
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
+const POST_COMPOSE_REASK_PREFIX = 'The Parts compose attempt used';
 
 function delegatedAsks(dir: string, item: Item): string[] {
   const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
@@ -684,69 +687,47 @@ function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: str
   });
 }
 
-function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number, derivedTiming: boolean): NextReport {
-  const context = next.post_option_context;
-  if (!context || next.stage === PAUSED_STAGE || !['post-interview', 'post', 'direction-review'].includes(next.effective_stage)
-    || next.warnings?.some(w => w.code === 'OUTPUT_STALE' && (w.path === 'current.parts' || w.path === 'current.rig'))) return next;
-  const timing = items.find(item => item.id === 'post_timing');
-  let retainComposition = false;
-  if (derivedTiming && timing) {
-    let timingGuidance: string;
-    try {
-      const { duration } = sourceIdlePeriod(dir, project);
-      const prior = recordedPostChoice(timing)?.value;
-      retainComposition = isObject(prior) && prior.seconds === duration && prior.loop === true;
-      timingGuidance = `The tiled composition fixes post_timing at ${duration} s with loop:true.`;
-    } catch (error) {
-      if (!(error instanceof ChoiceError)) throw error;
-      timingGuidance = `The tiled composition fixes post_timing. ${error.message}.`;
-    }
-    next = { ...next, post_timing_guidance: timingGuidance,
-      ...(next.warnings ? { warnings: next.warnings.filter(warning =>
-        warning.code !== 'INTERVIEW_REASK_PENDING' || warning.path !== pendingInterviewOptionsPath(timing)) } : {}) };
+function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number,
+  rebuild: PostRebuild, derivedTiming: boolean): NextReport {
+  const warning = postRebuildWarning(rebuild);
+  if (warning) next = { ...next, warnings: [...(next.warnings ?? []), warning] };
+  if (derivedTiming) {
+    const { duration } = sourceIdlePeriod(dir, project);
+    next = { ...next, post_timing_guidance: `The tiled composition fixes post_timing at ${duration} s with loop:true.` };
   }
   const repairs = items.flatMap((item): NextMove[] => {
-    if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) return [];
-    if (derivedTiming && (item.id === 'post_timing' || item.id === 'post_composition' && retainComposition && !pendingInterviewOptions(item))) return [];
-    const { choice } = item.state.answer;
-    if (!isObject(choice) || !isObject(choice.set)) return [];
-    try {
-      const { set } = optionFile(dir, choice.set);
-      if (!postOptionRigWasReplaced(dir, project, set, context)) return [];
-    } catch (error) {
-      if (!(error instanceof ChoiceError)) throw error;
-      return []; // The check already names the unreadable retained choice.
-    }
-    const pending = pendingInterviewOptions(item);
-    if (pending) {
-      try {
-        validateContext(dir, project, optionFile(dir, pending).set, now, true);
-        const questions = interviewQuestionMoves(dir, [item], next.effective_stage);
-        if (optionPublicationStage(project, next.effective_stage, now) === 'post-interview') {
-          return runnableNextMoves(dir, project, next.effective_stage, questions);
-        }
-        return questions.flatMap(move => [move, ...ownerChatPickMove(dir, project, move, item.id)]);
-      } catch (error) {
-        if (!(error instanceof ChoiceError)) throw error;
-        // A pending set from before the replacement needs redrafting too.
+    const choice = rebuild.choices.get(item.id);
+    if (!choice?.reask) return [];
+    if (choice.reask.code === 'INTERVIEW_REASK_PENDING') {
+      const questions = interviewQuestionMoves(dir, [item], next.effective_stage);
+      if (optionPublicationStage(project, next.effective_stage, now) === 'post-interview') {
+        return runnableNextMoves(dir, project, next.effective_stage, questions);
       }
+      return questions.flatMap(move => [move, ...ownerChatPickMove(dir, project, move, item.id)]);
     }
+    const prefix = choice.reask.producer ? POST_COMPOSE_REASK_PREFIX : POST_RIG_REASK_PREFIX;
     return [{ role: 'agent', field: item.path, awaits: item.path, command: optionCommand(item.id, dir),
-      act: `${POST_RIG_REASK_PREFIX} ${String(choice.set.path)}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat.` }];
+      act: `${prefix} ${choice.setPath}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat. ${choice.reask.code}: ${choice.reask.message}` }];
   });
-  if (repairs.length === 0) return next;
+  if (repairs.length === 0) {
+    // A rebuilt take still needs recording even when the old project is accepted.
+    if (stageIndex(next.effective_stage) < stageIndex('post')) return next;
+    const moves = next.moves.filter(move => move.field !== 'stage'
+      || !/^rig-create advance (?:direction-review|accepted) /.test(move.command ?? ''));
+    return { ...next, accepted: false, moves,
+      awaits: next.awaits.filter(target => target !== 'project.stage' || moves.some(move => move.awaits === target)) };
+  }
 
   const awaiting = new Set(repairs.map(move => move.awaits));
   const removed = new Set<string>();
   const moves = next.moves.filter(move => {
-    const usesDirection = move.field === CURRENT_DIRECTION_PATH
-      || (move.field === 'current.direction' && !move.command?.startsWith('rig-create scene stage-compose '));
+    const usesDirection = [CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH, 'current.direction', 'stage'].includes(move.field);
     if (!usesDirection && !move.awaits.split(', ').some(target => awaiting.has(target))) return true;
     removed.add(move.awaits);
     return false;
   });
   const { direction_intent_follow_up: _followUp, ...rest } = next;
-  return { ...rest, awaits: [...new Set([...awaiting,
+  return { ...rest, accepted: false, awaits: [...new Set([...awaiting,
     ...next.awaits.filter(target => !removed.has(target) || moves.some(move => move.awaits === target))])], moves: [...repairs, ...moves] };
 }
 
@@ -1423,7 +1404,6 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
 }
 
 const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
-const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 
 type TiledDirectionIntent = { duration: number; repair?: string };
@@ -1488,10 +1468,10 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
 }
 
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', directionRecord?: NextMove,
-  adoptedBuild = false, tiledIntent?: TiledDirectionIntent): NextMove | undefined {
+  adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild, now = Date.now()): NextMove | undefined {
   const inProject = (command: string) => `(cd ${shellWord(dir)} && ${command})`;
   const root = outputRoot(kind);
-  const from = `${root}.next`;
+  const from = kind === 'direction' && rebuild ? rebuild.from : `${root}.next`;
   const field = `current.${kind}`;
   const { policy: seam } = readMotionLoopSeamPolicy(dir);
   const flags = seam ? ` --loop-seam-bar ${seam.channel_delta},${seam.pixels_above} --loop-seam-cap ${seam.warmup_cap}` : '';
@@ -1570,10 +1550,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
 
   let input: ReturnType<typeof currentDirectionSource>;
+  const snapshots = new Map<string, Buffer>();
   try {
-    const snapshots = new Map<string, Buffer>();
     const document = directionJson(sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots), CURRENT_DIRECTION_PATH);
-    input = currentDirectionSource(dir, project, document, snapshots);
+    input = currentDirectionSource(dir, project, document, snapshots, now);
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
     if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
@@ -1587,8 +1567,20 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
   }
 
+  const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
+  if (rebuild && (hasPostRebuildAttempt(dir, from) || !composed && retouchPathExists(dir, from))) return {
+    role: 'producer', field, awaits: field, command: null,
+    act: `DIRECTION_COMPOSE_RUN: ${from}: Parts did not leave a complete compose receipt bound to the current inputs. Preserve the tree and the original Parts diagnostics for inspection before proceeding.`,
+  };
   if (composed) {
+    if (rebuild) {
+      try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
+      catch (error) {
+        if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+        return preserveStaging(`${error.code}: ${error.message}.`);
+      }
+    }
     if (seam) {
       const inventory = stagedSeamInventory(dir, root, from, kind);
       const path = `${root}/${COMPOSE_CHECK_PATH}`;
@@ -1603,7 +1595,6 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     };
     if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
   }
-  const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
   if (!currentComposeBuildMatches(dir, project, input.build)) {
     const problem = input.build === outputRoot('rig')
       ? `The character build at ${input.build} lacks the verified Parts compose layout`
@@ -1615,9 +1606,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     return { role: 'agent', field, awaits: field, command: stage,
       act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
   }
-  if (composed) return directionRecord ?? currentOutputMove(dir, kind, shellWord);
+  if (composed) {
+    if (rebuild) rebuild.green = true;
+    return directionRecord ?? currentOutputMove(dir, kind, shellWord);
+  }
+  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
-    command: inProject(`rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`),
+    command: rebuild ? `rig-create scene compose-rebuild ${shellWord(dir)} --out ${from}` : inProject(compose),
     act: `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
 }
 
@@ -1877,13 +1872,25 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const collection = loadCollection(dir);
   const items = collectItems(project, { collection });
   const currentPath = isCurrentPathProject(project, items);
-  const derivedTiming = currentPath && report.stage !== PAUSED_STAGE
-    && ['post-interview', 'post', 'direction-review'].includes(report.effective_stage ?? '')
-    && !report.warnings.some(w => w.code === 'OUTPUT_STALE' && (w.path === 'current.parts' || w.path === 'current.rig'))
-    && replacedTiledTiming(dir, project, items, now);
-  // Keep a pre-hotfix pending set as evidence without routing another timing pick.
-  const allItems = derivedTiming ? items.map(item => {
-    if (item.id !== 'post_timing' || !pendingInterviewOptions(item)) return item;
+  const rebuild = activePostRebuild(dir, project, items, now, report);
+  if (rebuild && !report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.motion')) {
+    const codes = readPostRebuildRefusal(dir, project, items, rebuild.from, now);
+    if (codes.length) for (const item of items) {
+      if ((item.id !== 'camera_depth' && item.id !== 'post_composition') || !('answer' in item.state)) continue;
+      const choice = item.state.answer.choice;
+      const setPath = isObject(choice) && isObject(choice.set) ? String(choice.set.path) : item.path;
+      const prior = rebuild.choices.get(item.id);
+      if (prior?.reask) continue;
+      rebuild.choices.set(item.id, { setPath, reask: { producer: true, code: codes.join(', '),
+        message: `Parts refused the bound compose attempt for camera_depth and post_composition. Register fresh sets for both questions before relaying either pick. Preserve ${rebuild.from} at an unused path before composing again.` } });
+    }
+  }
+  const derivedTiming = rebuild?.choices.get('post_timing')?.basis !== undefined && replacedTiledTiming(dir, project, items, now);
+  const canComposeRebuild = rebuild && ![...rebuild.choices.values()].some(choice => choice.reask) ? rebuild : undefined;
+  // A stale pending set stays in the project as evidence while next uses the carried answer.
+  const allItems = rebuild ? items.map(item => {
+    const choice = rebuild.choices.get(item.id);
+    if (!choice || choice.reask || !pendingInterviewOptions(item)) return item;
     const record = { ...item.record };
     delete record.pending_options;
     return { ...item, record };
@@ -1923,7 +1930,9 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const answerHints = leftPairs.map(pair =>
         `If this take answers ${pair}, replace its --leaves-feedback flag with --answers-feedback ${pair}.`).join(' ');
       const baseDirectionRecord = currentOutputMove(dir, 'direction', shellWord);
-      const recordCommand = [baseDirectionRecord.command, ...dispositionFlags].join(' ');
+      const from = canComposeRebuild?.from ?? `${outputRoot('direction')}.next`;
+      const recordCommand = [baseDirectionRecord.command?.replace(` --from ${outputRoot('direction')}.next `, ` --from ${from} `),
+        ...dispositionFlags].join(' ');
       const directionRecord = { ...baseDirectionRecord, command: recordCommand,
         act: [baseDirectionRecord.act, answerHints].filter(Boolean).join(' ') };
       const recordAfterCompose = [answerHints, `After compose succeeds, run\n    ${recordCommand}`].filter(Boolean).join(' ');
@@ -1940,10 +1949,13 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       // Any post answer newer than the recorded take supersedes it; the post done gate uses the same rule.
       const supersededPostAnswer = currentPath && isObject(direction)
         && postAnswerNewerThan(allItems, Date.parse(String(direction.at)));
-      const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction');
+      const needsDirection = direction === undefined || preCutoffDirection || supersededPostAnswer || stale('direction')
+        || (rebuild !== undefined && rig !== undefined && isObject(direction)
+          && Date.parse(String(direction.at)) < Date.parse(String(rig.at)));
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
-      const prepareDirection = reviseDirection || (canReviseDirection && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededPostAnswer));
+      const prepareDirection = reviseDirection || (canReviseDirection
+        && ((adoptedInputs && needsDirection) || reviseTiledDirection || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
@@ -1952,8 +1964,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
           const producer = blocked ? pendingDirection
             : problem ? { ...pendingDirection, act: `${problem} ${recordAfterCompose}` }
-              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig, tiledIntent) ?? pendingDirection;
-          const adoption = reviseDirection || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
+              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig, tiledIntent, canComposeRebuild, now) ?? pendingDirection;
+          const adoption = reviseDirection || rebuild || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
@@ -1965,7 +1977,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
             producer = currentBuildMove(dir, project, kind, now);
           }
         } else if (derived.effective_stage === 'post') {
-          producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent);
+          producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent, canComposeRebuild, now);
         }
         // Numbered inventory can supply an adoptable output even before its producer stage.
         if (producer === undefined && hasAdoptionSources) producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
@@ -2125,7 +2137,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
     }
   }
-  if (currentPath) result = withReplacedRigPostAnswers(dir, project, allItems, result, now, derivedTiming);
+  if (rebuild) result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, derivedTiming);
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
@@ -3312,7 +3324,8 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
-      || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX) || move.field === 'git.baseline'
+      || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
+      || move.act.startsWith(POST_COMPOSE_REASK_PREFIX) || move.field === 'git.baseline'
       || move.act.startsWith(OPTIONAL_SIGNOFF_PREFIX))) {
       lines.push(`    ${move.act}`);
     }

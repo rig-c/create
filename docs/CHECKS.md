@@ -2272,6 +2272,11 @@ A recorded Parts replacement also marks the prior rig, motion and direction
 records `OUTPUT_STALE`. Rebuild the rig and its check with the new recorded
 Parts directory before rebuilding motion and direction.
 
+| Code | Finding and remedy |
+| --- | --- |
+| `POST_REBUILD_ANSWERS_CARRIED` | WARN from `next` after a rig rebuild. It names the recorded answers whose checks passed, the values or bindings compared, and which answers are carried pending compose. Complete the current motion and compose steps to verify the pending answers before recording direction. |
+| `POST_REBUILD_COMPOSE_INVALID` | The compose attempt could not start safely or its result could not be bound to a normal Parts exit and unchanged inputs. Preserve the occupied output and diagnostics, then run `rig-create next` against the current inputs. |
+
 ## Scratch folder bindings
 
 `scratch/` is git-ignored working storage. Create never deletes it and never binds a record to anything under it (`SCRATCH_BINDING_SINCE = 2026-11-27T00:00:00Z`). Writers that copy UTF-8 words from a temporary file (for example `--owner-chat scratch/owner-words.txt`) store only the text and remain allowed.

@@ -25,9 +25,9 @@ import {
 import { bustLandmarkCommands, prepareBustConfig, retainedRigActPath } from '../src/review-bust.ts';
 import { assertCorrectionApproval, stageReviewMeshDeltaCorrections } from '../src/correction-writers.ts';
 import { checkDiffMap } from '../src/diff-map.ts';
-import { assertDirectionApproval } from '../src/direction.ts';
+import { checkDirections } from '../src/direction.ts';
 import { discardReviewActOutputs, retainReviewSidecar } from '../src/feedback.ts';
-import { collectReopens } from '../src/reopen.ts';
+import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { latestAccepted, readVersions, type RigVersion } from '../src/review.ts';
 import { rigVerdictIngestible } from '../src/signable.ts';
 import { assertPlanSignoffCandidate } from '../src/signoff.ts';
@@ -38,7 +38,7 @@ import { hasStageOrder, stageIndex } from '../src/stages.ts';
 import { checkStructure, structurePathIsIgnored } from '../src/structure.ts';
 import type { JsonObject } from '../src/templates.ts';
 
-export function assertHistoricalRigReviewSignable(project: JsonObject, path: string): void {
+function assertHistoricalRigReviewSignable(project: JsonObject, path: string): void {
   const versions = readVersions(project);
   const accepted = latestAccepted(versions);
   if (accepted !== null) {
@@ -56,6 +56,23 @@ export function assertHistoricalRigReviewSignable(project: JsonObject, path: str
   }
 }
 
+// The retained writer seeds still need the same direction reader and selected-post rules.
+function checkHistoricalDirectionTarget(dir: string, project: JsonObject, now: number, version?: number): void {
+  const versions = asArray(project.versions).filter(isObject);
+  const reopens = collectReopens(project, []);
+  const latest = Math.max(0, ...versions
+    .filter(row => row.kind === 'post' && liveSignoff(reopens, 'post', Date.parse(String(row.at))))
+    .map(row => Number(row.n)));
+  const refusals: Finding[] = [];
+  checkDirections({ dir, project, refusals }, now, version ?? latest, true);
+  const first = refusals[0];
+  if (first) refuse(first.code, first.message);
+  if (version !== undefined && version !== latest
+    && (project.direction_contract !== undefined || versions.some(row => isObject(row.provenance) && row.provenance.direction !== undefined))) {
+    refuse('DIRECTION_VERSION', 'versions: accept only the current post version; select the current post');
+  }
+}
+
 export function selectHistoricalSignoffTarget(
   dir: string,
   project: JsonObject,
@@ -64,10 +81,15 @@ export function selectHistoricalSignoffTarget(
   now = Date.now(),
 ): JsonObject | undefined {
   if (project.current === undefined) {
-    assertDirectionApproval(dir, project, stage, now);
+    if (stage === 'direction-review') checkHistoricalDirectionTarget(dir, project, now);
     if (stage === 'rig-review') assertHistoricalRigReviewSignable(project, `signoffs[${asArray(project.signoffs).length}]`);
   }
   return selectSignoffTarget(dir, project, stage, requested);
+}
+
+/** The 1.0.0 verdict and signoff for example-chain's rig-review checkpoint. */
+export function readHistoricalRigV1Approval(): { verdict: JsonObject; signoff: JsonObject } {
+  return JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/historical-review/main/rig-review-v1-accepted-signed.json'), 'utf8'));
 }
 
 type HistoricalPendingAsk = {
@@ -376,7 +398,7 @@ export function seedStoredPartsSignoff(
   return signoff;
 }
 
-export interface SeedInterviewPicksOptions {
+interface SeedInterviewPicksOptions {
   routeComments?: boolean;
   whyFile?: string;
   now?: number;
@@ -935,7 +957,7 @@ export function seedStoredReviewVerdictAct(
     const verdict = reviewActVerdict(act, by);
     version.verdicts = [...asArray(version.verdicts), verdict];
     if (verdict.verdict === 'accepted') {
-      assertDirectionApproval(dir, candidate, String(verdict.review), now, n);
+      if (verdict.review === 'direction-review') checkHistoricalDirectionTarget(dir, candidate, now, n);
       assertCorrectionApproval(dir, candidate, String(verdict.review), now);
     }
     const receipt: JsonObject = {
@@ -954,7 +976,6 @@ export function seedStoredReviewVerdictAct(
     if (canFoldRigSignoff) {
       if (!Array.isArray(candidate.signoffs)) refuse('SIGNOFF_MALFORMED', 'project.json.signoffs: expected a list');
       const createdSignoff: JsonObject = rigVerdictSignoff(act, by);
-      assertDirectionApproval(dir, candidate, 'rig-review', now);
       assertCorrectionApproval(dir, candidate, 'rig-review', now, createdSignoff);
       assertHistoricalRigReviewSignable(candidate, `signoffs[${candidate.signoffs.length}]`);
       createdSignoff.target = selectSignoffTarget(dir, candidate, 'rig-review', String(n))!;

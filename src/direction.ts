@@ -12,7 +12,6 @@ import { optionFile, selection, validateChoice } from './choices.ts';
 import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
 import { checkEntry } from './provenance.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
-import { refuse } from './refusal.ts';
 import { latestAccepted, readVersions } from './review.ts';
 import { stepHash } from './step-hash.ts';
 import { structurePathIsIgnored } from './structure.ts';
@@ -317,13 +316,6 @@ export function checkDirections(ctx: {dir:string;project:JsonObject;refusals:Fin
       catch(e) { if (!(e instanceof DirectionError)) throw e; ctx.refusals.push(directionFinding(e)); }
     }
   } catch(e) { if (!(e instanceof DirectionError)) throw e; ctx.refusals.push(directionFinding(e)); }
-}
-export function assertDirectionApproval(dir:string,project:JsonObject,stage:string,now:number,n?:number):void {
-  if(stage!=='direction-review')return;
-  const latestPost=Math.max(0,...objects(project.versions).filter(v=>v.kind==='post' && liveSignoff(collectReopens(project,[]),'post',Date.parse(String(v.at)))).map(v=>Number(v.n)));
-  const refusals:Finding[]=[];checkDirections({dir,project,refusals},now,n??latestPost,true);
-  const first=refusals[0];if(first)refuse(first.code,first.message);
-  if(n!==undefined){const latest=Math.max(0,...objects(project.versions).filter(v=>v.kind==='post' && liveSignoff(collectReopens(project,[]),'post',Date.parse(String(v.at)))).map(v=>Number(v.n)));if(n!==latest && (project.direction_contract!==undefined || objects(project.versions).some(v=>isObject(v.provenance)&&v.provenance.direction!==undefined)))refuse('DIRECTION_VERSION','versions: accept only the current post version; select the current post');}
 }
 export function directionPostIdentity(dir:string,project:JsonObject,n:Json|undefined):JsonObject {
   const doc=readDirection(dir,project,n);const v=directionVersion(project,n);const prov=v.provenance as JsonObject;

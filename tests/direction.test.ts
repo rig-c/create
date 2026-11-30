@@ -16,7 +16,7 @@ import type { JsonObject } from '../src/templates.ts';
 import { directionFixture } from './direction-fixture.ts';
 import { clockedCli, tempDir } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedScene } from './numbered-seed.ts';
-import { TEST_NOW, checkProject, correctionCommand, checkCorrections, assertCorrectionApproval, assertDirectionApproval, checkDirections, advanceCommand, directionCommand, planCommand, handoff, signoffCommand, testClock } from './clock.ts';
+import { TEST_NOW, checkProject, correctionCommand, checkCorrections, assertCorrectionApproval, checkDirections, advanceCommand, directionCommand, planCommand, handoff, signoffCommand, testClock } from './clock.ts';
 
 afterEach(() => testClock.reset());
 /** A reopen of the filled example to post or post-interview voids its direction-review sign-off and acceptance (#220). */
@@ -172,13 +172,13 @@ test('malformed present adoption never becomes legacy', () => {
   expect(checked(f.dir, p)).toEqual(['DIRECTION_CONTRACT_INVALID']);
 });
 
-test('new adopted post without direction refuses checker and direct approval gate', () => {
+test('new adopted post without direction refuses in the checker and direction reader', () => {
   const f = setup();
   const p = f.load();
   p.versions = [...objects(p.versions), { n: 2, kind: 'post', rig_version: 1, at: new Date(testClock.now()).toISOString() }];
   f.save(p);
   expect(checked(f.dir)).toEqual(['DIRECTION_DOCUMENT_REQUIRED']);
-  refuses('DIRECTION_DOCUMENT_REQUIRED', () => assertDirectionApproval(f.dir, p, 'direction-review', 2));
+  refuses('DIRECTION_DOCUMENT_REQUIRED', () => readDirection(f.dir, p, 2, true));
   refuses('NUMBERED_WRITER_REMOVED', () => signoffCommand(['direction-review', f.dir, '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]));
 });
 
@@ -279,13 +279,13 @@ test('direction reader accepts a handoff without a historical still', () => {
   expect(write(f.dir).exit).toBe(0);
   expect(checked(f.dir)).toEqual([]);
 });
-test('live approval must still bind current step hashes', () => {
+test('current direction reader requires current step hashes', () => {
   const f = setup();
   write(f.dir);
   const p = f.load();
   objects((p.plan as JsonObject).steps)[0]!.does = 'changed';
   f.save(p);
-  refuses('DIRECTION_CITATION', () => assertDirectionApproval(f.dir, p, 'direction-review'));
+  refuses('DIRECTION_CITATION', () => readDirection(f.dir, p, 2, true));
 });
 
 test('pending described correction warns and blocks direct approval gate', () => {
@@ -399,12 +399,12 @@ test('post → rig / post → draft / post → parts outcomes cannot close direc
     expect(ctx.refusals.map(f => f.code)).toContain('DIRECTION_CORRECTION_OUTCOME');
   }
 });
-test('valid direction cannot be accepted through direct reader after document hash changes', () => {
+test('direction reader refuses after the document hash changes', () => {
   const f = setup();
   write(f.dir);
   writeFileSync(join(f.dir, 'evidence/direction/v2.json'), '{}');
   const before = readFileSync(join(f.dir, 'project.json'));
-  refuses('DIRECTION_HASH', () => assertDirectionApproval(f.dir, f.load(), 'direction-review', 2));
+  refuses('DIRECTION_HASH', () => readDirection(f.dir, f.load(), 2, true));
   expect(readFileSync(join(f.dir, 'project.json'))).toEqual(before);
 });
 

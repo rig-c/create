@@ -882,10 +882,16 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
       expect(sha256(bytes(cloneRepo, path))).toBe(String(file.sha256));
     }
   }
-  // Only gitignored GPU See-through derived/layers/layers.json (excluded by /derived/ per §4.1) is absent in a bare Git clone;
-  // current.rig and current.motion report zero staleness or binding findings, and restoring only derived/layers yields 0/0.
+  // The gitignored GPU See-through layers file is the only missing input. A rig with a
+  // Parts edge propagates Parts staleness to motion until those layers are restored.
   const cloneOnlyReport = checkProject(cloneDir, undefined, { now: EXAMPLE_ANCHOR + 200_000 });
-  expect(cloneOnlyReport.warnings.filter(w => w.path === 'current.rig' || w.path === 'current.motion')).toEqual([]);
+  const rigUsesParts = obj(json(cloneRepo, 'outputs/rig/run.json')).parts_input !== undefined;
+  expect(arr(obj(recordedCurrent.rig).built_from).some(edge => obj(edge).path === 'outputs/parts')).toBe(rigUsesParts);
+  const downstreamWarnings = cloneOnlyReport.warnings.filter(w => w.path === 'current.rig' || w.path === 'current.motion');
+  expect(downstreamWarnings.map(({ code, path }) => ({ code, path }))).toEqual(rigUsesParts ? [
+    { code: 'OUTPUT_STALE', path: 'current.rig' },
+    { code: 'OUTPUT_STALE', path: 'current.motion' },
+  ] : []);
   expect(cloneOnlyReport.refusals.every(r => r.message.includes('derived/layers/layers.json'))).toBe(true);
   cpSync(join(generated, 'derived/layers'), join(cloneDir, 'derived/layers'), { recursive: true });
   const fullReport = checkProject(cloneDir, undefined, { now: EXAMPLE_ANCHOR + 200_000 });

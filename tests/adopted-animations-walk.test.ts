@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
-import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { collectItems } from '../src/check.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
@@ -31,8 +31,12 @@ function openAdoptedWalk(tiled: boolean) {
     SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
   };
 
-  const spawn = (entry: string, args: string[]) => {
-    const result = Bun.spawnSync([process.execPath, entry, ...args], {
+  // The walk crosses process boundaries, so share one advancing clock across
+  // CLI calls and the owner words they bind.
+  let instant = EXAMPLE_NOW;
+  const now = () => ++instant;
+  const spawn = (args: string[]) => {
+    const result = Bun.spawnSync([process.execPath, ...args], {
       cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 120_000,
     });
     return {
@@ -41,15 +45,15 @@ function openAdoptedWalk(tiled: boolean) {
       stderr: result.stderr.toString(),
     };
   };
-  const run = (tool: string, entry: string, args: string[]) => {
-    const { exitCode, stdout, stderr } = spawn(entry, args);
+  const createSpawn = (...args: string[]) => spawn([join(repo, 'tests/cli-at.ts'), new Date(now()).toISOString(), ...args]);
+  const checked = (tool: string, args: string[], { exitCode, stdout, stderr }: ReturnType<typeof spawn>) => {
     if (exitCode !== 0) {
       throw new Error(`${tool} ${args.join(' ')} exited ${exitCode}\n${stdout}\n${stderr}`);
     }
     return { stdout, stderr };
   };
-  const create = (...args: string[]) => run('rig-create', join(repo, 'src/cli.ts'), args);
-  const createSpawn = (...args: string[]) => spawn(join(repo, 'src/cli.ts'), args);
+  const run = (tool: string, entry: string, args: string[]) => checked(tool, args, spawn([entry, ...args]));
+  const create = (...args: string[]) => checked('rig-create', args, createSpawn(...args));
   const parts = (...args: string[]) => run('rig-parts', join(nodeModules, '@rig-c/parts/bin/rig-parts.cjs'), args);
   const read = (path: string) => readFileSync(join(dir, path));
   const project = (): JsonObject => JSON.parse(read('project.json').toString());
@@ -61,7 +65,7 @@ function openAdoptedWalk(tiled: boolean) {
   };
   const relay = (id: string, words: string) => [
     '--by', 'owner', '--owner-chat', put(`evidence/owner/adopted-animations-${id}.txt`, `${words}\n`),
-    '--said-at', new Date().toISOString(), '--relayed-by', 'agent',
+    '--said-at', new Date(now()).toISOString(), '--relayed-by', 'agent',
   ];
   const status = (steps: readonly string[], value: string) => {
     for (const step of steps) create('step-status', step, value, '.', '--by', 'agent');
@@ -112,7 +116,7 @@ function openAdoptedWalk(tiled: boolean) {
   ];
   create('interview-options', '--adopt', '.');
   const draft = ({ step, question, keep, alternative, words }: typeof post[number], revision: string, context?: JsonObject) => {
-    const draftedAt = Date.now();
+    const draftedAt = now();
     const id = `animations-walk-${step}-${revision}`;
     const keepCompose = (keep as { compose?: { idle?: { duration?: unknown } } }).compose;
     const tiledDuration = typeof keepCompose?.idle?.duration === 'number' ? keepCompose.idle.duration : undefined;
@@ -161,8 +165,8 @@ function openAdoptedWalk(tiled: boolean) {
   };
 
   return {
-    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
-    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
+    dir, now, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    initial, painting, adoptedHash, canvas, plates, character, order, tileCharacter, baseCompose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   };
 }
@@ -217,14 +221,14 @@ test.each([
 }, 60_000);
 
 test.each([
-  { name: 'non-tiled composition keeps the #1246 and #1247 re-asks', tiled: false, replacementPeriod: 4 },
-  { name: 'tiled composition re-asks only camera', tiled: true, replacementPeriod: 4 },
-  { name: 'tiled composition derives the changed source period', tiled: true, replacementPeriod: 5 },
-])('#1257 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
+  { name: 'carries the non-tiled choices', tiled: false },
+  { name: 'carries the tiled choices with the same source period', tiled: true },
+])('#1257 #1266 $name and reaches current handoff', ({ tiled }) => {
   const walk = openAdoptedWalk(tiled);
+  const replacementPeriod = 4;
   const {
-    dir, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
-    initial, painting, adoptedHash, canvas, plates, character, order, tile, tileCharacter, baseCompose, compose,
+    dir, now, run, create, createSpawn, parts, read, project, next, put, relay, status, handoff,
+    initial, painting, adoptedHash, canvas, plates, character, order, tileCharacter, baseCompose,
     post, draft, register, citations, beforeAmend, addPostPlanSteps,
   } = walk;
 
@@ -240,15 +244,8 @@ test.each([
     expect(key.v[0]).toBe(1);
     key.v[0] = 2;
     put(animations, jsonBytes(motion));
-    const changedPeriod = replacementPeriod !== 4;
-    if (changedPeriod) {
-      const sourceConfig = JSON.parse(configBytes.toString());
-      sourceConfig.motion.duration = replacementPeriod;
-      sourceConfig.motion.tracks[0].period = replacementPeriod;
-      put(config, jsonBytes(sourceConfig));
-    }
     create('amend', 'rigging', '.', '--kind', 'motion-track', '--target', 'gesture', '--change', animations,
-      ...(changedPeriod ? ['--change', config] : []), ...relay('gesture', 'Rebuild with the revised motion.'));
+      ...relay('gesture', 'Rebuild with the revised motion.'));
     status(rigSteps, 'in-progress');
 
     const requirements = 'specs/rig/rig-check-requirements.json';
@@ -260,7 +257,7 @@ test.each([
     const warnings = [...replacement.stderr.matchAll(/^rig-create: WARN ([A-Z_]+): (.+)$/gm)];
     const changed = warnings.find(([, code]) => code === 'RECORD_ADOPTED_RIG_INPUT_CHANGED');
     expect(changed?.[2]).toContain(`current.rig.files: replacement of accepted v1 changes ${model} after recorded inputs changed at `);
-    if (!changedPeriod) expect(read(config)).toEqual(configBytes);
+    expect(read(config)).toEqual(configBytes);
     expect(JSON.parse(replacement.stdout)).toMatchObject({ built_from: expect.arrayContaining([
       { path: config, sha256: sha256(read(config)) },
       { path: animations, sha256: sha256(read(animations)) },
@@ -270,19 +267,19 @@ test.each([
     create('advance', 'post-interview', '.');
 
     const beforeNext = read('project.json');
-    const reasked = post.filter(row => !tiled || row.step === 'camera' || changedPeriod && row.step === 'composition');
     const timingGuidance = `The tiled composition fixes post_timing at ${replacementPeriod} s with loop:true.`;
     const reask = next();
     expect(reask.refusals).toEqual([]);
     expect(reask.post_option_context?.kind).toBe('current-rig');
-    expect(reask.moves.filter(move => move.command?.startsWith('rig-create interview-options ')).map(move => move.command))
-      .toEqual(reasked.map(({ question }) => `rig-create interview-options ${question} ${dir} --file '<option-set.json>'`));
+    expect(reask.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
     expect(reask.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
     expect(reask.direction_intent_follow_up).toBeUndefined();
     const text = create('next', dir).stdout;
-    for (const { step, question } of reasked) {
-      expect(text).toContain(`evidence/interview/animations-walk-${step}-original.json. Draft ${question}`);
-    }
+    const carriedWarnings = reask.warnings?.filter(warning => warning.code === 'POST_REBUILD_ANSWERS_CARRIED');
+    expect(carriedWarnings).toHaveLength(1);
+    expect(carriedWarnings?.[0]?.message).toContain('camera_depth carried pending compose');
+    expect(carriedWarnings?.[0]?.message).toContain('post_composition carried pending compose');
+    expect(carriedWarnings?.[0]?.message).toContain('post_timing carried');
     if (tiled) {
       expect(reask.awaits.some(path => path.includes('post_timing'))).toBe(false);
       expect(reask.moves.some(move => move.command?.includes('interview-answer post_timing'))).toBe(false);
@@ -290,12 +287,12 @@ test.each([
       expect(text.split('\n').filter(line => line.includes(timingGuidance))).toHaveLength(1);
       const timing = post[1]!;
       const wrong = draft({ ...timing, keep: { seconds: replacementPeriod, loop: true } }, 'wrong', reask.post_option_context);
-      expect(() => interviewOptionsCommand([timing.question, dir, '--file', wrong.path], Date.now()))
+      expect(() => interviewOptionsCommand([timing.question, dir, '--file', wrong.path], now()))
         .toThrow(expect.objectContaining({ code: 'POST_TIMING_TILED_MISMATCH', exitCode: 1,
           message: expect.stringContaining(`${wrong.path}.asks[0].options[1].fragment`) }));
       const fixed = { seconds: replacementPeriod, loop: true };
       const duplicate = draft({ ...timing, keep: fixed, alternative: fixed }, 'duplicate', reask.post_option_context);
-      expect(() => interviewOptionsCommand([timing.question, dir, '--file', duplicate.path], Date.now()))
+      expect(() => interviewOptionsCommand([timing.question, dir, '--file', duplicate.path], now()))
         .toThrow(expect.objectContaining({ code: 'POST_TIMING_FIXED_BY_COMPOSITION', exitCode: 1 }));
     }
     const sourceAnswer = beforeAmend.answers?.find(answer => answer.question_id === 'reference');
@@ -334,27 +331,8 @@ test.each([
     const isReask = (command: string | null) => command?.startsWith('rig-create interview-options ');
     const postNext = next();
     expect(postNext.effective_stage).toBe('post');
-    expect(postNext.moves.filter(move => isReask(move.command))).toHaveLength(reasked.length);
-    expect(postNext.moves.some(move => move.command === writeDirection)).toBe(false);
+    expect(postNext.moves.filter(move => isReask(move.command))).toHaveLength(0);
     expect(postNext.direction_intent_follow_up).toBeUndefined();
-
-    for (const [index, row] of reasked.entries()) {
-      const replacementRow = row.step === 'composition' && changedPeriod
-        ? { ...row, keep: { compose: { ...compose, ...tile(replacementPeriod) } } }
-        : row;
-      const pick = register(replacementRow, 'replacement', reask.post_option_context);
-      if (index === 0) {
-        const pending = next();
-        expect(pending.moves).toContainEqual(expect.objectContaining({
-          command: expect.stringContaining('rig-create interview-answer camera_depth '),
-        }));
-        expect(pending.moves.filter(move => isReask(move.command))).toHaveLength(reasked.length - 1);
-        expect(pending.moves.some(move => move.command === writeDirection)).toBe(false);
-      }
-      const answer = pick();
-      citations[row.step] = { guide: row.question, asks: [row.question], quote: answer.verbatim };
-      create('plan', 'revise', row.step, '.', '--by', 'agent', '--reason', 'The current rig keeps the confirmed post choice.');
-    }
     if (tiled) {
       expect(next().moves.some(move => move.command?.includes('interview-options post_timing'))).toBe(false);
       expect(collectItems(project(), { collection: null }).find(item => item.id === 'post_timing')?.raw)
@@ -390,8 +368,17 @@ test.each([
     expect(read(`${characterBuild}/rig/motion.json`)).toEqual(read('outputs/rig/motion.json'));
     expect(read(`${characterBuild}/rig/motion.json`)).not.toEqual(read(`${partsRoot}/rig/motion.json`));
     expect(read(`${characterBuild}/check/check.json`)).toEqual(read('outputs/rig/check/check.json'));
-    parts('compose', '--scene', scene, '--out', 'outputs/direction.next', ...seamFlags);
-    create('record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json');
+    const ready = next();
+    const command = ready.moves.find(move => move.command?.includes(' && rig-parts compose '))?.command;
+    const from = /--out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command ?? '')?.[1];
+    if (!from) throw new Error(`Expected Parts compose from next: ${JSON.stringify(ready.moves)}`);
+    expect(command).toBe(`(cd ${dir} && rig-parts compose --scene ${scene} --out ${from} ${seamFlags.join(' ')})`);
+    parts('compose', '--scene', scene, '--out', from, ...seamFlags);
+    const directionSpec = 'specs/direction/direction.json';
+    expect(next().moves).toContainEqual(expect.objectContaining({
+      command: `rig-create record direction ${dir} --from ${from} --direction ${directionSpec}`,
+    }));
+    create('record', 'direction', '.', '--from', from, '--direction', directionSpec);
     if (tiled) {
       expect(JSON.parse(read('outputs/direction/scene.json').toString())).toMatchObject({
         idle_duration: takeDuration, characters: [expect.objectContaining({ idle_duration: replacementPeriod })],
@@ -411,7 +398,7 @@ test.each([
     expect(files).toContainEqual({ path: rebuiltPath, sha256: rebuiltHash });
     expect(rebuiltHash).not.toBe(adoptedHash);
     expect(files.filter(file => file.path.startsWith('outputs/v1/'))).toHaveLength(0);
-    if (tiled && replacementPeriod === 4) {
+    if (tiled) {
       register({ ...post[2]!, keep: { compose: baseCompose } }, 'non-tiled')();
       create('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Follow the new non-tiled owner choice.');
       const afterReanswer = JSON.parse(create('interview', '--check', '.', '--json').stdout) as {

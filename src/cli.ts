@@ -162,6 +162,8 @@ ${HISTORY_USAGE}
   rig-create record parts [<dir>] --from <producer out> --config <rig config> [--ledger-report <file>]
                                                     record the current parts output and rename it into outputs/parts/
                                                     --ledger-report binds the project's producer fix-ledger check report for this build
+  rig-create record parts [<dir>] --from <producer out> --replacement-record <receipt> [--ledger-report <file>]
+                                                    record a checked Parts set derived from the recorded parts
   rig-create record rig [<dir>] --from <producer out> --config <rig config>
                                                     record the current rig output and rename it into outputs/rig/
   rig-create record motion [<dir>] --from <render out>

@@ -1,5 +1,55 @@
 [
   {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement records adopted Parts sharing a numbered tree with omitted rig and check files",
+    "reason": "Uses the actual Parts replacement receipt to allow omitted numbered rig and check siblings"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses an adopted source extra file absent from the receipt omissions",
+    "reason": "Uses a real Parts replacement receipt to refuse an unlisted extra without writing"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses a changed adopted source binding by path",
+    "reason": "Uses a real Parts replacement receipt to refuse a changed recorded file without writing"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses a malformed producer receipt",
+    "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses a producer result made from a different source inventory",
+    "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses result drift after Parts checked the staged tree",
+    "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "replacement refuses a receipt that declares the edited PNG was copied unchanged",
+    "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "sequential replacements retain prior records and leave only the downstream outputs stale",
+    "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/rig-parts-binding.test.ts",
+    "name": "producer Parts digests add a current parts edge to a new split rig",
+    "reason": "Binds the recorded Parts set through the real Parts rig and check receipts"
+  },
+  {
+    "file": "tests/rig-parts-binding.test.ts",
+    "name": "matching producer stamps refuse when the recorded Parts tree digest has changed",
+    "reason": "Checks that a changed Parts tree refuses a write after real split rig and check receipts were stamped"
+  },
+  {
     "file": "tests/composed-direction-inputs.test.ts",
     "name": "composed direction [ \"--check\" ] seals the file inventory and passes Parts rig + check without a Review job",
     "reason": "Checks the default input inventory, raw bytes and Parts rig + check build with sibling source resolution"

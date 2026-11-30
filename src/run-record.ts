@@ -139,8 +139,17 @@ export function validateRunRecord(
     : spec === 'rig-run/2'
       ? (parsed.command === 'build' || (parsed.command !== 'check' && Object.hasOwn(parsed, 'config')) ? RIG_RUN_2_BUILD_KEYS : RIG_RUN_2_CHECK_KEYS)
       : TOP_KEYS[spec];
-  if (!isDeepStrictEqual(Object.keys(parsed), [...keys])) {
+  const partsInput = (spec === 'rig-run/1' && parsed.command === 'rig' || spec === 'rig-run/2' && parsed.command === 'check')
+    && Object.hasOwn(parsed, 'parts_input');
+  if (!isDeepStrictEqual(Object.keys(parsed).filter(key => !partsInput || key !== 'parts_input'), [...keys])) {
     fail('RUN_RECORD_MALFORMED', path, `keys must be in published ${spec} order (${keys.join(', ')})`);
+  }
+  if (partsInput) {
+    const input = parsed.parts_input;
+    if (!isObject(input) || !isDeepStrictEqual(Object.keys(input), ['path', 'sha256'])
+      || !(input.path === '.' || relativeRunPath(input.path)) || !hex64(input.sha256)) {
+      fail('RUN_RECORD_MALFORMED', `${path}.parts_input`, 'parts_input must have a receipt-relative path and 64-hex sha256');
+    }
   }
   const pkg = parsed.package;
   if (!isObject(pkg) || !isDeepStrictEqual(Object.keys(pkg), ['name', 'version'])) {

@@ -227,13 +227,22 @@ function readCurrentPartsSubject(dir: string, project: JsonObject) {
 
 function readCurrentPartsSource(dir: string, project: JsonObject, { parts, target }: ReturnType<typeof readCurrentPartsSubject>, at: number) {
   try {
-    if (!isObject(parts.run) || parts.run.path !== PARTS_RUN || !digest(parts.run.sha256) || !(Date.parse(String(parts.at)) <= at)) {
-      throw Error('expected a current parts record with its assemble run available at the requested time');
+    if (!isObject(parts.run) || typeof parts.run.path !== 'string' || !digest(parts.run.sha256) || !(Date.parse(String(parts.at)) <= at)) {
+      throw Error('expected a current parts record with its producer receipt available at the requested time');
     }
-    const run = { path: PARTS_RUN, sha256: parts.run.sha256 };
-    const { record } = validateRunRecord(currentPartsBytes(dir, run), run.path, { specs: ['rig-run/1'], allowAssembleInputs: true });
-    if (record.command !== 'assemble' || !Array.isArray(record.inputs)) throw Error(`${run.path}: expected an assemble run with its inputs`);
-    const config = currentPartsConfig(parts, record);
+    const run = { path: parts.run.path, sha256: parts.run.sha256 };
+    const runBytes = currentPartsBytes(dir, run);
+    let config: Binding;
+    if (isObject(parts.replacement)) {
+      const retained = parts.replacement.assembly_config;
+      if (!structureBinding(retained)) throw Error('the prior Parts record has no retained assembly config binding for the mesh structure snapshot');
+      config = retained;
+    } else {
+      if (run.path !== PARTS_RUN) throw Error('expected the recorded assemble run at outputs/parts/run.json');
+      const { record } = validateRunRecord(runBytes, run.path, { specs: ['rig-run/1'], allowAssembleInputs: true });
+      if (record.command !== 'assemble' || !Array.isArray(record.inputs)) throw Error(`${run.path}: expected an assemble run with its inputs`);
+      config = currentPartsConfig(parts, record);
+    }
     const configValue: unknown = JSON.parse(currentPartsBytes(dir, config).toString('utf8'));
     if (configValue === null || typeof configValue !== 'object' || Array.isArray(configValue)) throw Error(`${config.path}: expected a config object`);
     const warnings: Finding[] = [];

@@ -10,6 +10,7 @@ import { tempDir } from './helpers.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
 import { checkProject } from './clock.ts';
+import { consumerOnlyTest } from './consumer-only.ts';
 
 const sharedDraft = join(import.meta.dir, '../templates/example-draft');
 const frozenDraft = join(import.meta.dir, '../templates/example-numbered', EXAMPLE_DRAFT);
@@ -201,7 +202,7 @@ const originalSignoffs = [
   }
 ];
 
-test('the installed producers reproduce every shared draft output from the retained inputs', () => {
+consumerOnlyTest('tests/example-draft.test.ts', 'the installed producers reproduce every shared draft output from the retained inputs', () => {
   // Rebuild in a copy of the draft root with the generator's own relative layout, so the run records' relative paths match.
   const draft = join(tempDir(), 'draft');
   const source = sharedDraft;

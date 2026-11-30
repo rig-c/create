@@ -1,3 +1,4 @@
+import type { Amendment } from './amend.ts';
 import { hasKeyedCamera, validateCameraSceneBinding } from './camera-choice.ts';
 import { isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
 import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, validateContext } from './choices.ts';
@@ -8,9 +9,10 @@ import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, readComposedTake, type currentDir
 import { COMPOSE_CAMERA_REPORT_SPEC } from './direction-compose.ts';
 import { COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { directionFail } from './direction.ts';
-import { rebuiltTimingBasis, recordedPostChoice } from './post-timing.ts';
+import { postChoicePredatesAmendment, rebuiltTimingBasis, recordedPostChoice } from './post-timing.ts';
 import { sceneBytes } from './scene.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';
+import { sorted } from './step-hash.ts';
 import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -25,7 +27,8 @@ export interface PostRebuild {
   green: boolean;
 }
 
-export function activePostRebuild(dir: string, project: JsonObject, items: readonly Item[], now: number, report: CheckReport) {
+export function activePostRebuild(dir: string, project: JsonObject, items: readonly Item[], now: number, report: CheckReport,
+  motionRebuild?: { amendment: Amendment; motion: JsonObject | undefined }) {
   const outputs = isObject(project.current) ? project.current : undefined;
   const rig = isObject(outputs?.rig) ? outputs.rig : undefined;
   const direction = isObject(outputs?.direction) ? outputs.direction : undefined;
@@ -33,12 +36,16 @@ export function activePostRebuild(dir: string, project: JsonObject, items: reado
   if (!isCurrentPathProject(project, items) || report.stage === PAUSED_STAGE
     || stageIndex(report.effective_stage ?? '') < stageIndex('post-interview')
     || !rig || stale('parts') || stale('rig')) return;
-  if (direction && Date.parse(String(direction.at)) >= Date.parse(String(rig.at)) && !stale('direction')) return;
-  return postRebuildChoices(dir, project, items, now);
+  // A rebuilt rig can already validate its retained answers while motion is pending.
+  const motion = stale('motion') ? undefined : motionRebuild?.motion;
+  const rebuiltAt = Date.parse(String(motion?.at ?? rig.at));
+  if (direction && Date.parse(String(direction.at)) >= rebuiltAt && !stale('direction')) return;
+  return postRebuildChoices(dir, project, items, now, motion ? motionRebuild?.amendment : undefined, motion);
 }
 
-/** Read the choices shown before this recorded rig, using the same replacement test as the writers. */
-function postRebuildChoices(dir: string, project: JsonObject, items: readonly Item[], now: number): PostRebuild | undefined {
+/** Read the retained options from before the rebuilt rig or amended motion. */
+function postRebuildChoices(dir: string, project: JsonObject, items: readonly Item[], now: number,
+  amendment?: Amendment, motion?: JsonObject): PostRebuild | undefined {
   let live: JsonObject;
   try { live = currentRigOptionContext(project, now, dir); }
   catch (error) {
@@ -52,7 +59,9 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
     const choice = item.state.answer.choice;
     if (!isObject(choice) || !isObject(choice.set) || typeof choice.set.path !== 'string') continue;
     try {
-      if (!postOptionRigWasReplaced(dir, project, optionFile(dir, choice.set).set, live)) continue;
+      const { set } = optionFile(dir, choice.set);
+      if (!postOptionRigWasReplaced(dir, project, set, live)
+        && !(amendment && postChoicePredatesAmendment(item, set, amendment))) continue;
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
       continue; // check reports the broken option-set binding.
@@ -68,7 +77,7 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
       if (!(error instanceof ChoiceError)) throw error;
     }
   }
-  if (!choices.size) return;
+  if (!choices.size && !motion) return;
 
   const composition = items.find(item => item.id === 'post_composition');
   const timing = items.find(item => item.id === 'post_timing');
@@ -122,7 +131,12 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
       timingChoice.reask = error;
     }
   }
-  return { from: `${outputRoot('direction')}.next-${live.target.record_sha256}`, choices, green: false };
+  // Parts binds what it consumes. A separate staging path keeps output from
+  // an earlier render or amendment out even when those Parts inputs match.
+  const identity = motion && amendment
+    ? sha256(JSON.stringify(sorted({ rig: live.target, motion, amendment: { at: amendment.at, index: amendment.index } })))
+    : live.target.record_sha256;
+  return { from: `${outputRoot('direction')}.next-${identity}`, choices, green: false };
 }
 
 /** Reuse the direction recorder's input-bound Parts verification before offering its record command. */

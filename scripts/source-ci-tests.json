@@ -1,5 +1,25 @@
 [
   {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "#1270 strength-only wind rebuild adds no repair to a genuine same-rig superseding pick",
+    "reason": "Preserves the real plan chronology repair and carries retained post answers through compose"
+  },
+  {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "#1270 strength-only wind rebuild carries post answers after two recorded Parts replacements",
+    "reason": "Runs the consumer-state replacement walk with the real Parts producer"
+  },
+  {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers",
+    "reason": "Checks the motion recording gate when the rig identity stays the same"
+  },
+  {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "#1270 a rigging config-field amendment retains the full reset",
+    "reason": "Protects the existing reset for other amendment kinds"
+  },
+  {
     "file": "tests/record-replacement.test.ts",
     "name": "replacement records adopted Parts sharing a numbered tree with omitted rig and check files",
     "reason": "Uses the actual Parts replacement receipt to allow omitted numbered rig and check siblings"

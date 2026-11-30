@@ -1,10 +1,13 @@
+import { isRiggingMotionAmendment, type Amendment } from './amend.ts';
 import { isObject, type Item } from './check.ts';
 import { ChoiceError, currentRigOptionContext, hasPendingOther, optionFile, postOptionRigWasReplaced, sha256 } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
-import { currentFileBinding, currentRigFileBinding } from './current.ts';
+import { currentFileBinding, currentRigFileBinding, currentShapeFindings } from './current.ts';
 import { DirectionError, directionJson, objects } from './direction.ts';
 import { isTiledTimingCitation } from './direction-compose.ts';
-import { SceneError, sceneBytes } from './scene.ts';
+import { collectReopens } from './reopen.ts';
+import { currentSceneRig, SceneError, sceneBytes } from './scene.ts';
+import { stageIndex } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const TILED_TIMING_SOURCE = 'composition';
@@ -20,6 +23,37 @@ export function recordedPostChoice(item: Item): PostChoiceValue | undefined {
     && state.answer.agent_decision.value !== undefined) {
     return { value: state.answer.agent_decision.value, path: `${path}.agent_decision.value` };
   }
+}
+
+export function latestPostMotionAmendment(project: JsonObject, at: number): Amendment | undefined {
+  // Reopens and amendments share the cutoff. A later event affecting post
+  // supersedes the shortcut, even if the recorded rig and motion still match.
+  const events = collectReopens(project, []).filter(event => event.at <= at && stageIndex(event.stage) <= stageIndex('post'));
+  const latest = events.reduce<(typeof events)[number] | undefined>((last, event) =>
+    !last || event.at >= last.at ? event : last, undefined);
+  if (latest && 'target' in latest && isRiggingMotionAmendment((latest as Amendment).target)
+    && !events.some(event => event.at === latest.at && !('target' in event))) return latest as Amendment;
+}
+
+export function recordedMotionAfterAmendment(dir: string, project: JsonObject, amendment: Amendment, at: number): JsonObject | undefined {
+  const current = isObject(project.current) ? project.current : undefined;
+  const motion = isObject(current?.motion) ? current.motion : undefined;
+  const rig = isObject(current?.rig) ? current.rig : undefined;
+  if (!motion || !rig || currentShapeFindings('motion', motion, project).length) return;
+  const motionAt = Date.parse(String(motion.at));
+  if (!(motionAt > amendment.at && motionAt >= Date.parse(String(rig.at)) && motionAt <= at)) return;
+  try { currentSceneRig(dir, project); }
+  catch (error) {
+    if (error instanceof SceneError) return;
+    throw error;
+  }
+  return motion;
+}
+
+export function postChoicePredatesAmendment(item: Item, set: JsonObject, amendment: Amendment): boolean {
+  if (set.stage !== 'post-interview' || set.question !== item.id || !('answer' in item.state)) return false;
+  const answeredAt = Date.parse(String(item.state.answer.at));
+  return Date.parse(String(set.drafted_at)) <= answeredAt && answeredAt <= amendment.at && recordedPostChoice(item) !== undefined;
 }
 
 export function sourceIdlePeriod(dir: string, project: JsonObject, snapshots?: Map<string, Buffer>): { duration: number; path: string } {
@@ -48,7 +82,7 @@ export function sourceIdlePeriod(dir: string, project: JsonObject, snapshots?: M
 
 const directionSpec = 'specs/direction/direction.json';
 
-function retainedDerivedPeriod(dir: string, project: JsonObject, item: Item): number | undefined {
+function retainedDerivedPeriod(dir: string, project: JsonObject, item: Item, recordedOnly = false): number | undefined {
   const direction = isObject(project.current) ? project.current.direction : undefined;
   if (!isObject(direction) || direction.adopted !== undefined || !('answer' in item.state)
     || !(Date.parse(String(direction.at)) >= Date.parse(String(item.state.answer.at)))) return;
@@ -60,6 +94,7 @@ function retainedDerivedPeriod(dir: string, project: JsonObject, item: Item): nu
     const citation = isObject(spec.citations) ? spec.citations.timing : undefined;
     if (!isTiledTimingCitation(citation)) return;
     if (sha256(bytes) === binding.sha256) return citation.seconds as number;
+    if (recordedOnly) return;
     // Resealing overwrites the spec. A resealed citation must still match the
     // immutable source clock in the previously recorded Parts scene report.
     const path = 'outputs/direction/scene.json';
@@ -90,7 +125,7 @@ export function rebuiltTimingBasis(dir: string, project: JsonObject, item: Item,
     `${recorded?.path ?? item.path}: the retained timing or derived citation must match ${source.path} (${source.duration} s) with loop:true; redraft timing against the recorded source idle`);
 }
 
-/** After replacement a tiled composition can derive only a still-valid source clock. */
+/** After rebuilding, a tiled composition can derive only a still-valid source clock. */
 export function replacedTiledTiming(dir: string, project: JsonObject, items: readonly Item[], now: number): boolean {
   const composition = items.find(item => item.id === 'post_composition');
   const recorded = composition && recordedPostChoice(composition);
@@ -101,7 +136,18 @@ export function replacedTiledTiming(dir: string, project: JsonObject, items: rea
   try {
     const { set } = optionFile(dir, choice.set);
     const live = currentRigOptionContext(project, now, dir);
-    if (!postOptionRigWasReplaced(dir, project, set, live)) return false;
+    if (!postOptionRigWasReplaced(dir, project, set, live)) {
+      const amendment = latestPostMotionAmendment(project, now);
+      const rebuilt = amendment && postChoicePredatesAmendment(timing, set, amendment)
+        && recordedMotionAfterAmendment(dir, project, amendment, now);
+      if (!rebuilt) {
+        // A later cutoff does not invalidate an already recorded, bound citation.
+        const direction = isObject(project.current) ? project.current.direction : undefined;
+        const historic = isObject(direction) ? latestPostMotionAmendment(project, Date.parse(String(direction.at))) : undefined;
+        if (!historic || !postChoicePredatesAmendment(timing, set, historic)
+          || retainedDerivedPeriod(dir, project, timing, true) !== sourceIdlePeriod(dir, project).duration) return false;
+      }
+    }
     rebuiltTimingBasis(dir, project, timing, true);
     return true;
   } catch (error) {

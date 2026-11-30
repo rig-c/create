@@ -214,7 +214,7 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     }
     const item = itemAt(next,dir,opts.positional[0]); const path = opts.one['--file'];
     if (!isEligibleBoundPath(path)) {
-      refuse('INTERVIEW_OPTIONS_FILE', `${item.path}: retain the option set in a separate file before registering it`);
+      refuse('INTERVIEW_OPTIONS_FILE', `${item.path}: retain the option set under evidence/interview/ (outside scratch/ and reserved paths) before registering it`);
     }
     let binding: { path: string; sha256: string };
     try { binding = {path,sha256:sha256(readFileSync(literalFile(dir,path)))}; } catch (e) { throw new ChoiceError('INTERVIEW_OPTIONS_FILE',String(e)); }

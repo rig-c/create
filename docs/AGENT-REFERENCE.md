@@ -67,6 +67,13 @@
 
 ## Resuming current work with `next`
 
+- **Current motion and Parts scene at `post`.** `next`'s motion render move
+  needs `--fps`, plus `--loop-seam-bar` and `--loop-seam-cap` when
+  `specs/motion/loop-seam.json` declares a seam budget. Point the Parts scene's
+  `characters[0].build` at a separate in-project folder holding the recorded
+  `outputs/parts/rig/` tree without run records (`parts.json`, any declared
+  `painting_in_rig.png` and `parts/*`), `rig/rig.json`, `rig/motion.json`,
+  `rig/images/*` and `check/check.json` (staged by `rig-create scene stage-compose`).
 - **Stale producer-backed motion.** Rebuild from the current rig and use the offered
   `rig-create record motion <dir> --from outputs/motion.next` step. The
   motion writer needs no `--config`.

@@ -225,3 +225,69 @@ test('#504 leading-dash plate names remain positional arguments in the printed c
   expect(inputCommand(args, EXAMPLE_NOW).exit).toBe(0);
   expect(nextProject(f.dir, EXAMPLE_NOW).moves.some(move => move.command?.includes('./-alternate.png'))).toBe(false);
 });
+
+test('#1235 post-interview background registration move clears once plates are registered and reappears when unregistered', () => {
+  const dir = join(tempDir(), 'current-post-plates');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const file = join(dir, 'project.json');
+  const read = (): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  const save = (project: JsonObject): void => writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+
+  const base = read();
+  base.stage = 'post-interview';
+  base.advances = arr(base.advances).slice(0, 7);
+  base.signoffs = arr(base.signoffs).slice(0, 5);
+  for (const item of arr(obj(obj(base.interview).post).items).map(obj)) item.guide = null;
+  obj(base.plan).steps = arr(obj(base.plan).steps).filter(step => obj(step).phase === 'rig');
+  delete obj(base.current).motion;
+  delete obj(base.current).direction;
+  base.inputs = arr(base.inputs).filter(entry => obj(entry).path === base.painting);
+  save(base);
+  rmSync(join(dir, 'inputs/background.png'), { force: true });
+  rmSync(join(dir, 'outputs/motion'), { recursive: true, force: true });
+  rmSync(join(dir, 'outputs/direction'), { recursive: true, force: true });
+  rmSync(join(dir, 'specs/direction/scene.json'), { force: true });
+  rmSync(join(dir, 'specs/direction/direction.json'), { force: true });
+
+  // Reference inputs under inputs/references/ do not count as scene plates.
+  const refPath = 'inputs/references/pose.png';
+  cpSync(join(dir, 'inputs/painting.png'), join(dir, refPath));
+  Bun.spawnSync(['git', 'init'], { cwd: dir });
+  Bun.spawnSync(['git', 'config', 'user.name', 'Synthetic'], { cwd: dir });
+  Bun.spawnSync(['git', 'config', 'user.email', 'synthetic@localhost'], { cwd: dir });
+  Bun.spawnSync(['git', 'add', '-A'], { cwd: dir });
+  Bun.spawnSync(['git', 'commit', '-m', 'seed'], { cwd: dir });
+  expect(inputCommand(['add', refPath, dir, '--origin', 'Synthetic pose reference'], EXAMPLE_NOW + 1000).exit).toBe(0);
+
+  const placeholderCommand = `rig-create input add '<background-image>' ${dir} --origin '<origin>'`;
+  const initial = nextProject(dir, EXAMPLE_NOW + 2000);
+  expect(initial.awaits).toContain('inputs');
+  expect(initial.moves.filter(move => move.field === 'inputs').map(move => move.command)).toEqual([placeholderCommand]);
+
+  // Copy two plates into inputs/; registering only the first leaves the second unregistered so the move stays.
+  cpSync(join(dir, 'outputs/parts/rig/parts/background.png'), join(dir, 'inputs/background.png'));
+  cpSync(join(dir, 'outputs/parts/rig/parts/lantern.png'), join(dir, 'inputs/foreground.png'));
+  expect(inputCommand(['add', 'inputs/background.png', dir, '--origin', 'Synthetic backdrop plate'], EXAMPLE_NOW + 3000).exit).toBe(0);
+  const oneRegistered = nextProject(dir, EXAMPLE_NOW + 4000);
+  expect(oneRegistered.awaits).toContain('inputs');
+  expect(oneRegistered.moves.some(move => move.command === placeholderCommand)).toBe(true);
+
+  // Registering the second plate clears the move and awaits entry before any of the three post answers.
+  expect(inputCommand(['add', 'inputs/foreground.png', dir, '--origin', 'Synthetic foreground plate'], EXAMPLE_NOW + 5000).exit).toBe(0);
+  const bothRegistered = nextProject(dir, EXAMPLE_NOW + 6000);
+  expect(bothRegistered.refusals.map(r => r.code)).toEqual([
+    'INTERVIEW_INCOMPLETE',
+    'INTERVIEW_INCOMPLETE',
+    'INTERVIEW_INCOMPLETE',
+  ]);
+  expect(bothRegistered.awaits).not.toContain('inputs');
+  expect(bothRegistered.moves.filter(move => move.field === 'inputs')).toEqual([]);
+
+  // Planted control: unregistering one plate makes the move and 'inputs' await reappear.
+  const unregisteredOne = read();
+  unregisteredOne.inputs = arr(unregisteredOne.inputs).filter(entry => obj(entry).path !== 'inputs/foreground.png');
+  save(unregisteredOne);
+  const reappeared = nextProject(dir, EXAMPLE_NOW + 7000);
+  expect(reappeared.awaits).toContain('inputs');
+  expect(reappeared.moves.filter(move => move.field === 'inputs').map(move => move.command)).toEqual([placeholderCommand]);
+});

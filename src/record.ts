@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { collectAmendments } from './amend.ts';
 import { acquireCandidateRecordWrite, retireSupersededCandidates } from './candidate-command.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
@@ -444,6 +445,15 @@ function recordPartsOrRig(
     recordPartsInputs(dir, from, root, run, builtFrom);
     reportRel = partsReportRel;
     readPartsCheck(dir, from);
+    const recordedAt = Date.parse(at);
+    const latestPartAmendment = collectAmendments(project, [])
+      .filter(amendment => amendment.target.kind === 'part' && amendment.at <= recordedAt)
+      .sort((a, b) => b.at - a.at || b.index - a.index)[0];
+    const finishedAt = String(run.finished_at);
+    if (latestPartAmendment && Date.parse(finishedAt) < latestPartAmendment.at) {
+      refuse('RECORD_PARTS_RUN_PREDATES_AMENDMENT',
+        `${from}/${RUN_RECORD_NAME}.finished_at: the assemble run finished at ${finishedAt}, before amendments[${latestPartAmendment.index}] at ${new Date(latestPartAmendment.at).toISOString()}; re-run rig-parts assemble with the amended inputs and a current producer clock, run rig-parts check-parts, and record again`);
+    }
   } else {
     reportRel = `${CHECK_DIR}/${RIG_CHECK_REPORT_FILE}`;
     const reportPath = `${from}/${reportRel}`;

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
@@ -12,6 +13,12 @@ import { handoff } from '../src/review.ts';
 import type { JsonObject } from '../src/templates.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, fixture, obj, step, type Mutate } from './fixtures.ts';
+import { treeDigest } from './helpers.ts';
+
+const { decodePng, encodePng } = createRequire(import.meta.url)('@rig-c/core/plate') as {
+  decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array };
+  encodePng: (width: number, height: number, rgba: Uint8Array) => Uint8Array;
+};
 
 const START = EXAMPLE_ANCHOR + 5 * 60_000;
 const CONFIG = 'specs/rig/config.json';
@@ -62,7 +69,7 @@ function cliOnPath(dir: string) {
 
 // Only execute commands returned by next. The retained scene and intent supply the
 // creative inputs. The shell adapters route commands to the installed producers.
-function walk(dir: string, since: number) {
+function walk(dir: string, since: number, terminalRefusal?: string) {
   const run = cliOnPath(dir);
   const executed = new Set<string>();
   const advances: string[] = [];
@@ -72,6 +79,12 @@ function walk(dir: string, since: number) {
   for (let i = 0; i < 56; i++) {
     const report = nextProject(dir, now += 1000);
     const printed = formatNext(report);
+    if (terminalRefusal && (report.refusals.length || report.accepted)) {
+      expect(report.refusals, printed).toEqual([expect.objectContaining({ code: terminalRefusal, field: 'current.rig' })]);
+      expect(report.accepted).toBe(false);
+      expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+      return { advances, counts, now };
+    }
     expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
     if (report.accepted) {
       expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
@@ -80,7 +93,7 @@ function walk(dir: string, since: number) {
         stage: 'accepted', effective_stage: 'accepted', refusals: [],
       });
       expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
-      return { advances, counts };
+      return { advances, counts, now };
     }
 
     const command = report.moves.find(move =>
@@ -121,7 +134,90 @@ function assertPreservedHistory(before: JsonObject, after: JsonObject) {
   expect(after.versions).toEqual(before.versions);
 }
 
-function amendmentWalk(kind: Kind) {
+function editLanternPixel(dir: string) {
+  const file = join(dir, replayCases.part.change);
+  const before = decodePng(readFileSync(file));
+  const edited = Uint8Array.from(before.data);
+  const alpha = edited.findIndex((value, index) => index % 4 === 3 && value === 255);
+  expect(alpha).toBeGreaterThanOrEqual(3);
+  edited[alpha - 3] = edited[alpha - 3]! ^ 1;
+  writeFileSync(file, encodePng(before.width, before.height, edited));
+  const bytes = readFileSync(file);
+  const after = decodePng(bytes);
+  expect([after.width, after.height]).toEqual([before.width, before.height]);
+  expect(Uint8Array.from(after.data)).toEqual(edited);
+  expect(after.data.filter((value, index) => value !== before.data[index]).length).toBe(1);
+  return sha256(bytes);
+}
+
+function expectCleanAccepted(dir: string, now: number) {
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [],
+  });
+}
+
+test('#1288 next cannot hand off the old rig after replaying a changed part', () => {
+  const dir = publicExample();
+  expectCleanAccepted(dir, START);
+  const originalHandoff = handoff(dir, null, START);
+  const before = readProject(dir);
+  const digest = editLanternPixel(dir);
+  amend(dir, 'part', START);
+  const amended = readProject(dir);
+  expect(arr(amended.amendments)).toEqual([expect.objectContaining({
+    changes: [{ path: replayCases.part.change, sha256: digest }],
+  })]);
+  expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
+    .toEqual(replayCases.part.resets);
+
+  const { advances, counts, now } = walk(dir, START, 'HANDOFF_RIG_AMENDED');
+  expect(advances).toEqual([]);
+  expect(counts.status).toBeGreaterThan(0);
+  const file = join(dir, 'project.json');
+  const replayed = readFileSync(file);
+  const after = readProject(dir);
+  assertPreservedHistory(before, after);
+  expect(after.amendments).toEqual(amended.amendments!);
+  expect(arr(obj(after.plan).steps).map(obj).every(row => row.status === 'done')).toBe(true);
+  expect(current(after, 'parts')).toEqual(current(before, 'parts'));
+  expect(current(after, 'rig')).toEqual(current(before, 'rig'));
+  expectCleanAccepted(dir, now);
+  expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'HANDOFF_RIG_AMENDED' }));
+  expect(readFileSync(file)).toEqual(replayed);
+
+  // The scratch record changes only the kind. The `parts` stage still cuts
+  // the same steps, and check still validates the original status chain.
+  obj(obj(arr(after.amendments)[0]).target).kind = 'config-field';
+  writeFileSync(file, `${JSON.stringify(after, null, 2)}\n`);
+  expectCleanAccepted(dir, now);
+  expect(handoff(dir, null, now)).toEqual(originalHandoff);
+  expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [],
+    moves: [{ command: `rig-create handoff ${dir} --json` }],
+  });
+}, 90_000);
+
+test('#1288 record parts refuses to reuse a pre-amendment assemble run without writing', () => {
+  const dir = publicExample();
+  expectCleanAccepted(dir, START);
+  const installed = join(dir, 'outputs/parts');
+  const staged = join(dir, 'outputs/parts.next');
+  const output = treeDigest(installed);
+  cpSync(installed, staged, { recursive: true });
+  expect(treeDigest(staged)).toEqual(output);
+  const run = JSON.parse(readFileSync(join(staged, 'run.json'), 'utf8')) as JsonObject;
+  expect(Date.parse(String(run.finished_at))).toBeLessThan(START);
+  editLanternPixel(dir);
+  amend(dir, 'part', START);
+  const file = join(dir, 'project.json');
+  const amended = readFileSync(file);
+  expect(() => recordCommand(['parts', dir, '--from', 'outputs/parts.next', '--config', 'specs/rig/assemble.json'], START + 1000))
+    .toThrow(expect.objectContaining({ code: 'RECORD_PARTS_RUN_PREDATES_AMENDMENT' }));
+  expect(readFileSync(file)).toEqual(amended);
+  expect(treeDigest(installed)).toEqual(output);
+  expect(treeDigest(staged)).toEqual(output);
+});
+
+function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   const dir = publicExample();
   const before = readProject(dir);
   if (kind === 'config-field') appendFileSync(join(dir, CONFIG), '\n');
@@ -148,7 +244,6 @@ function amendmentWalk(kind: Kind) {
   }
 }
 
-test('#1279 next alone walks a part amendment to accepted', () => amendmentWalk('part'), 90_000);
 test('#1279 next alone walks a config-field amendment to accepted', () => amendmentWalk('config-field'), 90_000);
 test('#1279 next alone walks a rigging motion-track amendment to accepted', () => amendmentWalk('motion-track'), 90_000);
 test('#1279 next alone walks an interview-answer amendment to accepted', () => amendmentWalk('interview-answer'), 90_000);

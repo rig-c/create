@@ -70,6 +70,11 @@
     "reason": "Protects the existing reset for other amendment kinds"
   },
   {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "#1282 next returns to done after a recorded depth-only Parts replacement without re-asking",
+    "reason": "Runs the public depth replacement walk through next with the real Parts producer"
+  },
+  {
     "file": "tests/record-replacement.test.ts",
     "name": "replacement records adopted Parts sharing a numbered tree with omitted rig and check files",
     "reason": "Uses the actual Parts replacement receipt to allow omitted numbered rig and check siblings"
@@ -108,6 +113,21 @@
     "file": "tests/record-replacement.test.ts",
     "name": "sequential replacements retain prior records and leave only the downstream outputs stale",
     "reason": "Runs the replacement writer against the real Parts #1635 CLI and digest export"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "depth replacement records a Parts-produced depth set on top of a colour replacement",
+    "reason": "Records a real Parts #1643 depth bundle, retaining colour and prior receipt bytes"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "depth replacement refuses a receipt for a different source",
+    "reason": "Refuses a real Parts #1643 receipt bound to a different source without writing"
+  },
+  {
+    "file": "tests/record-replacement.test.ts",
+    "name": "depth replacement refuses changed colour with a matching result digest and reclassified file",
+    "reason": "Requires the Parts #1643 depth verifier to reject changed colour despite matching result hash and file declarations"
   },
   {
     "file": "tests/rig-parts-binding.test.ts",

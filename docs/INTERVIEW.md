@@ -439,28 +439,83 @@ keep the painted view, or turn its head with depth?” Offer **Fixed view**,
 step. Head turn records only `{ "mode": "depth" }`; the agent records the chosen
 route and reason in the `turn` plan step text. Draft that step in phase `rig`,
 resting on `turn`, before the steps that run rig. Its bar reads the retained
-producer reports. The default
-per-part sequence runs `depth-prepare`, a separately supplied model (face
-normals, scalar depth for the other parts), then
+producer reports. The default per-part sequence runs `depth-prepare`, a
+separately supplied model (face normals, scalar depth for the other parts), then
 `rig-parts depth-bind --map <numeric-map.json> --input <prepared.png> --part <name>`
-immediately after each inference, then `depth-apply`; the ordinary
-`rig` writes the consumed `depth_sheets.json`. Read parts' `docs/DEPTH.md` for
-the producer contract. Reuse an existing map and its receipt only when prepared
+immediately after each inference. Read parts' `docs/DEPTH.md` for the producer
+contract. Reuse an existing map and its receipt only when prepared
 `inputSha256` is unchanged; changed input requires new inference and a new map
 filename. Never bind an old map to freshly prepared input or overwrite a receipt.
-Keep the prepare manifest, each `<map.binding.json>`
-(`rig-parts-depth-map-binding/1`) and `depth-apply`'s `depth-report.json` in
-tracked project paths, then record the checked rig with
-`record rig --from <dir> --config <file>`, which binds `depth_sheets.json` in
-`current.rig.files` and the build's config and declared run inputs in
-`current.rig.built_from` by SHA-256 without redoing producer measurements
-(historical `versions[].registration.depth` records retain those producer
-manifests and map-binding receipts read-only).
+Then [record the depth-only Parts change](#record-a-depth-only-parts-change).
 
 Post `camera_depth` asks only about fixed framing or a camera-box path such as
 a push-in. Historical question text and citations keep their original bytes.
 Timed head-turn dials, relative plate parallax and take-wide gaze remain
 unavailable in direction; do not promise them in plan bars.
+
+### Record a depth-only Parts change
+
+This route requires the signed Parts depth-receipt producer and the Create
+reader for `change: "depth"` in `rig-parts-replacement/1`. The producer refuses
+a source with `cut_material_sources.json` as `DEPTH_RECORD_MANIFEST_BOUND`.
+For the contracts, see [Parts #1642](https://github.com/rig-c/parts/issues/1642)
+and [Create #1282](https://github.com/rig-c/create/issues/1282).
+
+From the project root, compute the digest of the directory bound by
+`current.parts`. The canonical directory is `outputs/parts/rig`. For an adopted
+set, use the directory of the single `parts.json` in the retained Parts
+inventory. Use the installed Parts package's source digest, which includes any
+existing replacement receipts.
+
+```sh
+parts=outputs/parts/rig
+bundle=specs/rig/depth-apply-01
+digest=$(bun -e 'import { replacementTreeDigest } from "@rig-c/parts/replace-parts"; console.log(replacementTreeDigest(process.argv[1]))' -- "$parts") &&
+  rig-parts depth-apply --parts "$parts" --manifest inference/manifest.json \
+    --config specs/rig/depth.json --rig-config specs/rig/config.json \
+    --source-sha256 "$digest" --out "$bundle"
+```
+
+Use a fresh bundle path for each run. The signed output puts the verified
+Parts tree in `<dir>/set`, with `config.json` and `depth-report.json` beside
+it. Keep the generated config at its original bundle path because `depth-apply`
+rebases its relative references against that directory. Preserve the previous
+bound config bytes. Keep the prepare manifest, each `<map.binding.json>`
+(`rig-parts-depth-map-binding/1`) and the depth report in tracked project paths.
+Historical `versions[].registration.depth` retains its producer evidence
+read-only.
+
+Create requires `--from` to be an immediate child of `outputs/`, with the
+Parts manifest under `rig/` and the integrity report under `check/`. After
+successful depth application, confirm `set/parts.json` exists and move the
+whole set into a fresh `outputs/parts.next/rig`. If the topology differs, stop
+and verify the producer contract. Keep both sidecars at the bundle path. Read
+the active `.parts-replacements/<source_sha256>.json` receipt from
+`parts.json`'s `replacement_record` pointer so the writer gets the new receipt
+even when the set has earlier receipts.
+
+```sh
+stage=outputs/parts.next
+test -f "$bundle/set/parts.json" &&
+  mkdir "$stage" &&
+  mv "$bundle/set" "$stage/rig" &&
+  rig-parts check-parts --parts "$stage/rig" --out "$stage/check" &&
+  receipt=$(bun -e 'const { replacement_record } = await Bun.file(process.argv[1]).json(); if (typeof replacement_record !== "string" || !replacement_record) throw new Error("missing replacement_record"); console.log(replacement_record)' -- "$stage/rig/parts.json") &&
+  rig-create record parts --from "$stage" --replacement-record "$stage/rig/$receipt"
+```
+
+After `record parts`, follow `next` and build the rig from the newly recorded
+`outputs/parts/rig`. Rig replay can select the previous bound config or a
+recorded amendment. If the offered move does not name the generated config,
+run `rig-parts rig` explicitly with `--config "$bundle/config.json"`,
+`--parts outputs/parts/rig` and a fresh `--out outputs/rig.next`. Run
+`rig-parts check` with the applicable check arguments against that rig and
+Parts set, with `--out outputs/rig.next/check`. Record the checked rig with
+`rig-create record rig --from outputs/rig.next --config "$bundle/config.json"`.
+The rig writer binds `depth_sheets.json` in `current.rig.files` and the config
+and declared run inputs in `current.rig.built_from` by SHA-256. Follow `next`
+again for any stale motion and direction outputs. Existing carry rules govern
+the answers that remain in effect.
 
 ## Bars have reading commands
 

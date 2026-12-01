@@ -203,6 +203,8 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
       || (replacement.assembly_config !== undefined && bindingProblem(replacement.assembly_config))
       || !isObject(node.run) || !String(node.run.path).startsWith('outputs/parts/rig/')) {
       findings.push(malformed(`${path}.replacement`, 'expected a bound Parts replacement receipt, previous inventory and superseded output identities'));
+    } else if (replacement.change !== undefined && replacement.change !== 'depth') {
+      findings.push(malformed(`${path}.replacement.change`, 'expected "depth" or an absent change field'));
     }
   }
   const builtFrom = asArray(node.built_from);

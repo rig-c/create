@@ -10,18 +10,22 @@ import type { Json, JsonObject } from './templates.ts';
 
 const load = createRequire(import.meta.url);
 
-// The registry pin stays on 2.68 until release. Load the producer API only
-// when recording a replacement so existing commands still run on that pin.
+// Load the producer API only on replacement paths so other commands can also
+// run against a Parts pin without the replacement reader.
+type ReplacementRecord = {
+  change?: unknown;
+  source_sha256: string;
+  result_sha256: string;
+  copied: string[];
+  rederived: string[];
+  omitted: string[];
+};
+
 type ReplacementApi = {
   REPLACEMENT_RECORD_SPEC: string;
-  readReplacementRecord(bytes: Buffer): {
-    source_sha256: string;
-    result_sha256: string;
-    copied: string[];
-    rederived: string[];
-    omitted: string[];
-  };
+  readReplacementRecord(bytes: Uint8Array): ReplacementRecord;
   replacementTreeDigest(root: string, options?: { result: true }): string;
+  verifyDepthReplacementDelta?(sourceRoot: string, resultRoot: string): ReplacementRecord;
 };
 
 export function partsReplacementApi(): ReplacementApi {
@@ -42,7 +46,7 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   const sourceMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_SOURCE_MISMATCH',
     `current.parts: ${detail}. Restore changed or missing recorded files and derive a fresh replacement from the recorded Parts directory`);
   const resultMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_RESULT_MISMATCH',
-    `${staged}: ${detail}. Stage the exact result of rig-parts replace-parts and check it again`);
+    `${staged}: ${detail}. Stage the exact Parts replacement result and rerun rig-parts check-parts`);
   if (from === 'outputs/parts' || !receipt.startsWith(`${staged}/`)) {
     invalid('the receipt must be inside a separate staged Parts set');
   }
@@ -85,13 +89,15 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   if (canonical) verifyCanonicalSource();
 
   let api: ReplacementApi;
-  let record: ReturnType<ReplacementApi['readReplacementRecord']>;
+  let record: ReplacementRecord;
   try {
     api = partsReplacementApi();
     record = api.readReplacementRecord(bytes);
-  } catch (error) { return invalid(String(error)); }
+  } catch (error) { return invalid(`${String(error)}; use a Parts build that supports this receipt`); }
+  const { change } = record;
+  if (change !== undefined && change !== 'depth') return invalid('change must be "depth" or absent');
   const sourceFiles = new Map(expected.filter(file => file.path.startsWith(`${source}/`))
-    .map(file => [file.path.slice(source.length + 1), file.sha256]));
+    .map(file => [file.path.slice(source.length + 1), { sha256: file.sha256, bytes: file.bytes }]));
   const omitted = new Set(record.omitted);
   const verifyAdoptedSource = (): Set<string> => {
     for (const file of expected) {
@@ -134,16 +140,29 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
     if (digest !== record.result_sha256) resultMismatch('result_sha256 does not match the staged Parts directory');
   };
   verifyResult(staged);
-  const resultFiles = new Map(treeFiles(dir, staged).filter(file => file.path !== receipt)
-    .map(file => [file.path.slice(staged.length + 1), file.sha256]));
-  for (const path of record.copied) {
-    if (!sourceFiles.has(path) || sourceFiles.get(path) !== resultFiles.get(path)) {
-      return resultMismatch(`${path} does not match the recorded source file declared copied`);
+  if (change === 'depth') {
+    if (typeof api.verifyDepthReplacementDelta !== 'function') {
+      return invalid('install Parts with the #1643 depth replacement verifier');
     }
-  }
-  if (record.rederived.some(path => !resultFiles.has(path))
-    || record.omitted.some(path => (!sourceFiles.has(path) && !extras?.has(path)) || resultFiles.has(path))) {
-    return resultMismatch('the staged files differ from the receipt’s rederived and omitted paths');
+    // The verifier also re-reads the active receipt. Bind its verdict to the
+    // same claims Create uses for the source and result digests.
+    let verified: ReplacementRecord;
+    try { verified = api.verifyDepthReplacementDelta(join(dir, source), join(dir, staged)); }
+    catch (error) { return resultMismatch(String(error)); }
+    if (!isDeepStrictEqual(verified, record)) return resultMismatch('the active depth receipt changed during validation');
+  } else {
+    const resultFiles = new Map(treeFiles(dir, staged).filter(file => file.path !== receipt)
+      .map(file => [file.path.slice(staged.length + 1), { sha256: file.sha256, bytes: file.bytes }]));
+    for (const path of record.copied) {
+      const before = sourceFiles.get(path), after = resultFiles.get(path);
+      if (!before || !after || before.sha256 !== after.sha256 || before.bytes !== after.bytes) {
+        return resultMismatch(`${path} does not match the recorded source file declared copied`);
+      }
+    }
+    if (record.rederived.some(path => !resultFiles.has(path))
+      || record.omitted.some(path => (!sourceFiles.has(path) && !extras?.has(path)) || resultFiles.has(path))) {
+      return resultMismatch('the staged files differ from the receipt’s rederived and omitted paths');
+    }
   }
 
   const superseded: JsonObject = {};
@@ -155,7 +174,8 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   const configPath = !prior && canonical ? partsConfigPath(dir, previous) : undefined;
   const config = prior?.assembly_config ?? asArray(previous.built_from).filter(isObject).find(row => row.path === configPath);
   const replacement: JsonObject = {
-    spec: PARTS_REPLACEMENT_SPEC, source, source_sha256: sourceDigest, result_sha256: record.result_sha256,
+    spec: PARTS_REPLACEMENT_SPEC, ...(change === undefined ? {} : { change }),
+    source, source_sha256: sourceDigest, result_sha256: record.result_sha256,
     previous, superseded, ...(isObject(config) ? { assembly_config: config } : {}),
   };
   return { replacement, sha256: sha256(bytes), verifySource, verifyResult };

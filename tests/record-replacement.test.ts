@@ -1,11 +1,13 @@
+import { decodePng, encodePng } from '@rig-c/core/plate';
 import { expect, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject, isObject } from '../src/check.ts';
-import { sha256, treeFiles } from '../src/current.ts';
+import { currentShapeFindings, PARTS_REPLACEMENT_SPEC, sha256, treeFiles } from '../src/current.ts';
 import { recordCommand } from '../src/record.ts';
+import { partsReplacementApi } from '../src/record-replacement.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
@@ -14,6 +16,8 @@ const PARTS = 'outputs/parts';
 const NEXT = `${PARTS}.next`;
 const CHECK = 'check/parts-check.json';
 const ASSEMBLY_CONFIG = 'specs/rig/assemble.json';
+const DEPTH_CONFIG = 'specs/rig/depth-replacement-test.json';
+const DEPTH_PART = 'lantern';
 
 function json(path: string): JsonObject {
   return JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
@@ -40,7 +44,7 @@ function unchangedOnRefusal(dir: string, receipt: string, code: string, message?
   const file = join(dir, 'project.json');
   const before = readFileSync(file);
   const outputs = treeDigest(join(dir, 'outputs'));
-  expect(() => record(dir, receipt)).toThrow(expect.objectContaining({ code,
+  expect(() => record(dir, receipt, EXAMPLE_NOW)).toThrow(expect.objectContaining({ code,
     ...(message ? { message: expect.stringContaining(message) } : {}),
   }));
   expect(readFileSync(file)).toEqual(before);
@@ -67,6 +71,22 @@ test('replacement refuses drift in the prior recorded output outside the Parts p
   unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_SOURCE_MISMATCH');
 });
 
+test('stored replacement accepts absent or depth change and refuses unsupported values', () => {
+  const saved = json(join(TEMPLATES_DIR, 'example-current/project.json'));
+  const previous = (saved.current as JsonObject).parts as JsonObject;
+  const source = `${PARTS}/rig`;
+  const manifest = (previous.files as JsonObject[]).find(file => file.path === `${source}/parts.json`)!;
+  const replacement = { spec: PARTS_REPLACEMENT_SPEC, source, source_sha256: '1'.repeat(64), result_sha256: '2'.repeat(64),
+    previous, superseded: {}, legacy_metadata: 'retained' };
+  const node = { ...previous, run: { path: manifest.path!, sha256: manifest.sha256! }, replacement };
+  expect(currentShapeFindings('parts', node, saved)).toEqual([]);
+  expect(currentShapeFindings('parts', { ...node, replacement: { ...replacement, change: 'depth' } }, saved)).toEqual([]);
+  for (const change of ['colour', 'rebind', null]) {
+    expect(currentShapeFindings('parts', { ...node, replacement: { ...replacement, change } }, saved))
+      .toEqual([expect.objectContaining({ code: 'CURRENT_MALFORMED', path: 'current.parts.replacement.change' })]);
+  }
+});
+
 if (registryWithoutReplacement) {
   test('replacement names the compatible Parts build when the reader is unavailable', () => {
     const dir = project();
@@ -81,23 +101,14 @@ if (registryWithoutReplacement) {
 
 function runParts(dir: string, args: string[]): void {
   const proc = Bun.spawnSync([process.execPath, load.resolve('@rig-c/parts/cli.ts'), ...args], {
-    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    cwd: dir, env: { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH }, stdout: 'pipe', stderr: 'pipe',
   });
   if (proc.exitCode !== 0) throw new Error(`rig-parts ${args[0]} exited ${proc.exitCode}\n${proc.stdout}\n${proc.stderr}`);
 }
 
 /** #1635's documented edit request, using the current example's synthetic lantern crop. */
 function stageReplacement(dir: string, channel: number, source = `${PARTS}/rig`) {
-  const api = load('@rig-c/parts/replace-parts') as {
-    readReplacementRecord(bytes: Uint8Array): {
-      source_sha256: string; result_sha256: string; copied: string[]; rederived: string[]; omitted: string[];
-    };
-    replacementTreeDigest(root: string, options?: { result: true }): string;
-  };
-  const { decodePng, encodePng } = load('@rig-c/core/plate') as {
-    decodePng(bytes: Uint8Array): { width: number; height: number; data: Uint8Array };
-    encodePng(width: number, height: number, rgba: Uint8Array): Uint8Array;
-  };
+  const api = partsReplacementApi();
   const manifest = json(join(dir, source, 'parts.json')) as {
     rig_size: [number, number]; parts: { name: string; x: number; y: number; w: number; h: number }[];
   };
@@ -250,6 +261,7 @@ producerTest('sequential replacements retain prior records and leave only the do
       previous, assembly_config: config,
       source: `${PARTS}/rig`, source_sha256: parsed.source_sha256, result_sha256: parsed.result_sha256,
     });
+    expect(node.replacement).not.toHaveProperty('change');
     expect(node.run).toEqual({ path: installedReceipt, sha256: sha256(bytes) });
     expect(node.report).toEqual({ path: `${PARTS}/${CHECK}`, sha256: sha256(readFileSync(join(dir, PARTS, CHECK))) });
     if (previousReceipt) expect(readFileSync(join(dir, previousReceipt.path))).toEqual(previousReceipt.bytes);
@@ -262,4 +274,117 @@ producerTest('sequential replacements retain prior records and leave only the do
     expect(treeDigest(join(dir, 'evidence'))).toEqual(evidence);
     expect(downstream.map(kind => treeDigest(join(dir, 'outputs', kind)))).toEqual(downstreamTrees);
   }
+});
+
+const hasDepthVerifier = hasReplacementExport && typeof partsReplacementApi().verifyDepthReplacementDelta === 'function';
+const depthTest = (name: string, body: () => void) => hasDepthVerifier
+  ? test(name, body, 30_000)
+  : test.skip(`${name} (requires the Parts #1643 depth replacement verifier and CLI)`, body);
+
+function depthProject(): string {
+  const dir = project();
+  // Parts binds the turn configuration at assembly. Use the same config
+  // for assembly and depth-apply so the source stamp remains valid.
+  writeFileSync(join(dir, DEPTH_CONFIG), JSON.stringify({ ...json(join(dir, 'specs/rig/config.json')),
+    turn: { body: { bone: 'body', pivot: 15, roles: { [DEPTH_PART]: 'surface' } } },
+  }));
+  runParts(dir, ['assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers',
+    '--config', DEPTH_CONFIG, '--out', NEXT]);
+  runParts(dir, ['check-parts', '--parts', `${NEXT}/rig`, '--out', `${NEXT}/check`]);
+  expect(recordCommand(['parts', dir, '--from', NEXT, '--config', DEPTH_CONFIG], EXAMPLE_NOW - 1_000).exit).toBe(0);
+  return dir;
+}
+
+function stageDepthReplacement(dir: string, source = `${PARTS}/rig`) {
+  const { readReplacementRecord, replacementTreeDigest } = partsReplacementApi();
+  const part = DEPTH_PART;
+  const input = 'derived/depth-replacement';
+  const bundle = `${input}/bundle`;
+  const map = `${input}/${part}.json`;
+  const recipe = `${input}/recipe.json`;
+  const manifest = json(join(dir, source, 'parts.json'));
+  const { w, h } = (manifest.parts as { name: string; w: number; h: number }[]).find(row => row.name === part)!;
+  const put = (path: string, data: object) => writeFileSync(join(dir, path), JSON.stringify(data));
+  mkdirSync(join(dir, input), { recursive: true });
+  put(recipe, { spec: 'rig-parts-depth/1', prepare: { longSide: 64, paddingFraction: 0, padding: 0 },
+    groups: { body: { near: 'white', zScale: 30, pivot: 15 } },
+    parts: { [part]: { map: `${part}.json`, source: 'depth', frame: 'part', group: 'body', median: 15, relief: 2 } }, clear: [] });
+  put(map, { spec: 'rig-parts-map/1', width: w, height: h, channels: 1,
+    data: Array.from({ length: w * h }, (_, i) => i / (w * h)) });
+  runParts(dir, ['depth-prepare', '--parts', source, '--config', recipe, '--out', `${input}/prepared`]);
+  runParts(dir, ['depth-bind', '--map', map, '--input', `${input}/prepared/${part}.png`, '--part', part]);
+  runParts(dir, ['depth-apply', '--parts', source, '--manifest', `${input}/prepared/manifest.json`, '--config', recipe,
+    '--rig-config', DEPTH_CONFIG, '--out', bundle, '--source-sha256', replacementTreeDigest(join(dir, source))]);
+  cpSync(join(dir, bundle, 'set'), join(dir, NEXT, 'rig'), { recursive: true });
+  runParts(dir, ['check-parts', '--parts', `${NEXT}/rig`, '--out', `${NEXT}/check`]);
+  const pointer = json(join(dir, NEXT, 'rig/parts.json')).replacement_record;
+  if (typeof pointer !== 'string') throw new Error('Parts did not write a depth replacement_record pointer');
+  const receipt = `${NEXT}/rig/${pointer}`;
+  const parsed = readReplacementRecord(readFileSync(join(dir, receipt)));
+  expect(parsed.change).toBe('depth');
+  expect(parsed.rederived).toEqual(['parts.json', `parts/${part}_depth.png`]);
+  expect(parsed.source_sha256).toBe(replacementTreeDigest(join(dir, source)));
+  expect(parsed.result_sha256).toBe(replacementTreeDigest(join(dir, NEXT, 'rig'), { result: true }));
+  return { receipt, parsed };
+}
+
+depthTest('depth replacement records a Parts-produced depth set on top of a colour replacement', () => {
+  const dir = depthProject();
+  const { receipt: colourReceipt, bytes: colourBytes } = stageReplacement(dir, 0);
+  expect(record(dir, colourReceipt).exit).toBe(0);
+  const saved = json(join(dir, 'project.json'));
+  const current = saved.current as JsonObject;
+  const colour = treeFiles(dir, `${PARTS}/rig`).filter(file => file.path.endsWith('.png'));
+  const colourPaths = new Set(colour.map(file => file.path));
+  const { receipt, parsed } = stageDepthReplacement(dir);
+  const now = EXAMPLE_NOW + 1_000;
+  expect(record(dir, receipt, now).exit).toBe(0);
+  const after = json(join(dir, 'project.json'));
+  const parts = (after.current as JsonObject).parts as JsonObject;
+  expect(parts.replacement).toMatchObject({
+    change: 'depth', previous: current.parts, source_sha256: parsed.source_sha256, result_sha256: parsed.result_sha256,
+  });
+  expect(after).toEqual({ ...saved, current: { ...current, parts } });
+  expect(treeFiles(dir, `${PARTS}/rig`).filter(file => colourPaths.has(file.path))).toEqual(colour);
+  expect(readFileSync(join(dir, `${PARTS}${colourReceipt.slice(NEXT.length)}`))).toEqual(colourBytes);
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  expect(checked.refusals).toEqual([]);
+  expect(checked.warnings.filter(finding => finding.code === 'OUTPUT_STALE').map(finding => finding.path).sort())
+    .toEqual(['current.direction', 'current.motion', 'current.rig']);
+});
+
+depthTest('depth replacement refuses a receipt for a different source', () => {
+  const dir = depthProject();
+  const earlier = 'derived/earlier-parts';
+  cpSync(join(dir, PARTS, 'rig'), join(dir, earlier), { recursive: true });
+  expect(record(dir, stageReplacement(dir, 0).receipt).exit).toBe(0);
+  const { receipt } = stageDepthReplacement(dir, earlier);
+  unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_SOURCE_MISMATCH', 'source_sha256');
+});
+
+depthTest('depth replacement refuses changed colour with a matching result digest and reclassified file', () => {
+  const dir = depthProject();
+  const { receipt, parsed } = stageDepthReplacement(dir);
+  const { readReplacementRecord, replacementTreeDigest } = partsReplacementApi();
+  const staged = join(dir, NEXT, 'rig');
+  const colour = 'parts/lantern.png';
+  const file = join(staged, colour);
+  const { width, height, data } = decodePng(readFileSync(file));
+  const opaque = data.findIndex((value, index) => index % 4 === 3 && value === 255);
+  expect(opaque).toBeGreaterThanOrEqual(3);
+  data[opaque - 3] = data[opaque - 3]! ^ 1;
+  writeFileSync(file, encodePng(width, height, data));
+
+  // Repair the generic hash and path claims so only the producer's depth delta can reject the edit.
+  const resultSha = replacementTreeDigest(staged, { result: true });
+  expect(resultSha).not.toBe(parsed.result_sha256);
+  expect(parsed.copied).toContain(colour);
+  const tampered = { ...parsed, result_sha256: resultSha,
+    copied: parsed.copied.filter(path => path !== colour), rederived: [...parsed.rederived, colour].sort(),
+  };
+  const bytes = Buffer.from(JSON.stringify(tampered));
+  expect(readReplacementRecord(bytes)).toEqual(tampered);
+  writeFileSync(join(dir, receipt), bytes);
+  expect(replacementTreeDigest(staged, { result: true })).toBe(resultSha);
+  unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_RESULT_MISMATCH', `DEPTH_RECORD_DELTA: ${colour}`);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -14,6 +14,7 @@ import { sceneCommand } from '../src/scene-writers.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj, step } from './fixtures.ts';
+import { tempDir } from './helpers.ts';
 
 const scenePath = 'specs/direction/compose-scene.json';
 const directionPath = 'specs/direction/direction.json';
@@ -299,6 +300,24 @@ function renderIdle(dir: string) {
     '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
 }
 
+function printedMoveRunner(dir: string) {
+  // Execute the offered commands with the real CLIs and a fixed clock per write.
+  const bin = join(dir, 'derived', 'next-walk-bin');
+  mkdirSync(bin, { recursive: true });
+  for (const [name, args] of [
+    ['rig-create', '"$WALK_CREATE" "$WALK_AT"'], ['rig-parts', '"$WALK_PARTS"'], ['rigc', '"$WALK_CORE"'],
+  ] as const) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec "$WALK_BUN" ${args} "$@"\n`, { mode: 0o700 });
+  }
+  return (command: string, at: number) => Bun.spawnSync(['/bin/sh', '-c', command], {
+    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { ...process.env, PATH: [bin, join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+      WALK_BUN: process.execPath, WALK_AT: new Date(at).toISOString(), WALK_CREATE: join(import.meta.dir, 'cli-at.ts'),
+      WALK_PARTS: partsCli, WALK_CORE: coreCli },
+  });
+}
+
 function replaceParts(dir: string, channel: number, record: (...args: string[]) => string) {
   const { replacementTreeDigest } = load('@rig-c/parts/replace-parts') as { replacementTreeDigest: (root: string) => string };
   const { decodePng, encodePng } = load('@rig-c/core/plate') as {
@@ -538,21 +557,7 @@ function windAmendmentWalk(withReplacements: boolean) {
     .filter(move => move.lapse?.target_field.startsWith('plan.steps['));
   for (const id of ['camera', 'composition']) expect(step(project(), id).status).toBe('pending');
 
-  // Execute the shell commands as printed, with fixture binaries and a fixed clock per write.
-  const bin = join(dir, 'derived', 'next-walk-bin');
-  mkdirSync(bin, { recursive: true });
-  for (const [name, args] of [
-    ['rig-create', '"$WALK_CREATE" "$WALK_AT"'], ['rig-parts', '"$WALK_PARTS"'], ['rigc', '"$WALK_CORE"'],
-  ] as const) {
-    writeFileSync(join(bin, name), `#!/bin/sh\nexec "$WALK_BUN" ${args} "$@"\n`, { mode: 0o700 });
-  }
-  const runPrinted = (command: string, at: number) => Bun.spawnSync(['/bin/sh', '-c', command], {
-    cwd: dir, stdout: 'pipe', stderr: 'pipe',
-    env: { ...process.env, PATH: [bin, join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
-      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
-      WALK_BUN: process.execPath, WALK_AT: new Date(at).toISOString(), WALK_CREATE: join(import.meta.dir, 'cli-at.ts'),
-      WALK_PARTS: partsCli, WALK_CORE: coreCli },
-  });
+  const runPrinted = printedMoveRunner(dir);
   const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan revise |record (?:rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
   const reason = 'The superseding pick explicitly holds the backdrop in place for the same tiled duration.';
   const executed = new Set<string>();
@@ -653,6 +658,253 @@ test('#1239 next drives a strength-only wind rebuild with a genuine superseding 
   () => windAmendmentWalk(false), 240_000);
 test('#1239 next drives a strength-only wind rebuild after two recorded Parts replacements with retained numbered output',
   () => windAmendmentWalk(true), 240_000);
+
+const depthHelp = producer(import.meta.dir, partsCli, 'depth-apply', '--help', '--source-sha256', '0'.repeat(64));
+const signedDepthUnavailable = depthHelp.exitCode === 2
+  && depthHelp.stdout.toString().includes('depth-apply does not take "--source-sha256"');
+if (depthHelp.exitCode !== 0 && !signedDepthUnavailable) {
+  throw new Error(`rig-parts depth-apply capability probe exited ${depthHelp.exitCode}\n${depthHelp.stdout}${depthHelp.stderr}`);
+}
+const depthWalkTest = signedDepthUnavailable ? test.skip : test;
+
+depthWalkTest('#1282 next returns to done after a recorded depth-only Parts replacement without re-asking', () => {
+  const dir = join(realpathSync(tempDir('create-depth-rebuild-')), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  const bytes = (path: string) => readFileSync(join(dir, path));
+  const read = (path: string) => JSON.parse(bytes(path).toString()) as JsonObject;
+  const put = (path: string, value: JsonObject) => writeFileSync(join(dir, path), JSON.stringify(value));
+  const project = () => read('project.json');
+  const current = () => obj(project().current);
+  const prior = project();
+  const original = obj(prior.current);
+  const priorEvidence = treeFiles(dir, 'evidence');
+  let now = EXAMPLE_NOW;
+  const cli = (...args: string[]) => create(dir, now += 1000, ...args);
+  const runPrinted = printedMoveRunner(dir);
+  const next = () => {
+    const report = JSON.parse(cli('next', '.', '--json')) as ReturnType<typeof nextProject>;
+    const printed = formatNext(report);
+    expect(report.refusals, printed).toEqual([]);
+    expect(report.moves.filter(move => move.role === 'human' || move.unanswered_by_record
+      || /^rig-create (?:interview(?:-| )|signoff )/.test(move.command ?? '')), printed).toEqual([]);
+    return report;
+  };
+  const stale = (report: ReturnType<typeof nextProject>) => (report.warnings ?? [])
+    .filter(row => row.code === 'OUTPUT_STALE').map(row => row.path);
+  const execute = (command: string, report: ReturnType<typeof nextProject>) => {
+    const run = runPrinted(command, now += 1000);
+    expect(run.exitCode, `${command}\n${run.stdout}${run.stderr}\n${formatNext(report)}`).toBe(0);
+  };
+  const accepted = (report: ReturnType<typeof nextProject>) => {
+    expect(report, formatNext(report)).toMatchObject({
+      stage: 'accepted', effective_stage: 'accepted', accepted: true, awaits: [],
+      moves: [expect.objectContaining({
+        role: 'agent', field: 'current.rig', command: expect.stringContaining('rig-create handoff '),
+      })],
+    });
+    expect(report.direction_intent_follow_up).toBeUndefined();
+  };
+  const baseline = next();
+  accepted(baseline);
+  expect(stale(baseline)).toEqual([]);
+
+  const fixedConfig = 'specs/rig/config.json';
+  const turnConfig = 'specs/rig/depth-rebuild-assembly.json';
+  const staged = 'outputs/parts.next';
+  const rigStage = 'outputs/rig.next';
+  const sheetName = 'lantern_depth.png';
+  const sheet = `${partsRoot}/parts/${sheetName}`;
+  const model = 'outputs/rig/check/build/skeleton.model.json';
+  const turn = { body: { bone: 'body', pivot: 15, roles: { lantern: 'surface' } } };
+  put(turnConfig, { ...read(fixedConfig), turn });
+  produce(dir, partsCli, 'assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers',
+    '--config', turnConfig, '--out', staged);
+  produce(dir, partsCli, 'check-parts', '--parts', `${staged}/rig`, '--out', `${staged}/check`);
+  cli('record', 'parts', '.', '--from', staged, '--config', turnConfig);
+  expect(current()).toEqual({ ...original, parts: expect.objectContaining({ built_from: expect.arrayContaining([
+    { path: turnConfig, sha256: sha256(bytes(turnConfig)) },
+  ]) }) });
+  const part = arr(read(`${partsRoot}/parts.json`).parts).map(obj).find(row => row.name === 'lantern')!;
+  const width = Number(part.w), height = Number(part.h);
+  const colours = () => treeFiles(dir, `${partsRoot}/parts`).filter(file => file.path.endsWith('.png') && file.path !== sheet);
+  const colourBefore = colours();
+  const { replacementTreeDigest, readReplacementRecord } = load('@rig-c/parts/replace-parts') as
+    ReturnType<typeof import('../src/record-replacement.ts').partsReplacementApi>;
+  const binding = (path: string) => ({ path, sha256: sha256(bytes(path)) });
+
+  const recordDepth = (pass: string, median: number) => {
+    const before = current();
+    const sourceDigest = replacementTreeDigest(join(dir, partsRoot));
+    const input = `derived/depth-rebuild-${pass}`;
+    const bundle = `specs/rig/depth-rebuild-${pass}`;
+    const recipe = `${input}/recipe.json`;
+    const map = `${input}/lantern.json`;
+    const generatedConfig = `${bundle}/config.json`;
+    mkdirSync(join(dir, input), { recursive: true });
+    put(recipe, { spec: 'rig-parts-depth/1', prepare: { longSide: 64, paddingFraction: 0, padding: 0 },
+      groups: { body: { near: 'white', zScale: 30, pivot: 15 } },
+      parts: { lantern: { map: 'lantern.json', source: 'depth', frame: 'part', group: 'body', median, relief: 2 } }, clear: [] });
+    put(map, { spec: 'rig-parts-map/1', width, height, channels: 1,
+      data: Array.from({ length: width * height }, (_, i) => i / (width * height)) });
+    produce(dir, partsCli, 'depth-prepare', '--parts', partsRoot, '--config', recipe, '--out', `${input}/prepared`);
+    produce(dir, partsCli, 'depth-bind', '--map', map, '--input', `${input}/prepared/lantern.png`, '--part', 'lantern');
+    produce(dir, partsCli, 'depth-apply', '--parts', partsRoot, '--manifest', `${input}/prepared/manifest.json`,
+      '--config', recipe, '--rig-config', turnConfig, '--out', bundle, '--source-sha256', sourceDigest);
+    const depthReport = read(`${bundle}/depth-report.json`);
+    expect(depthReport.spec).toBe('rig-parts-depth-report/1');
+    const [depthRow, ...otherRows] = arr(depthReport.parts).map(obj);
+    expect(otherRows).toEqual([]);
+    expect(depthRow).toMatchObject({ part: 'lantern', median, sheetSha256: binding(`${bundle}/set/parts/${sheetName}`).sha256 });
+    expect(read(generatedConfig)).toMatchObject({ turn });
+    const pointer = read(`${bundle}/set/parts.json`).replacement_record;
+    expect(pointer).toBe(`.parts-replacements/${sourceDigest}.json`);
+    const receipt = bytes(`${bundle}/set/${pointer}`);
+    const replacement = readReplacementRecord(receipt);
+    expect(replacement).toMatchObject({ change: 'depth', source_sha256: sourceDigest,
+      rederived: ['parts.json', `parts/${sheetName}`].sort(), omitted: [] });
+    mkdirSync(join(dir, staged));
+    renameSync(join(dir, bundle, 'set'), join(dir, staged, 'rig'));
+    produce(dir, partsCli, 'check-parts', '--parts', `${staged}/rig`, '--out', `${staged}/check`);
+    cli('record', 'parts', '.', '--from', staged, '--replacement-record', `${staged}/rig/${pointer}`);
+    const parts = obj(current().parts);
+    expect(parts).toMatchObject({
+      replacement: { change: 'depth', previous: before.parts, source: partsRoot,
+        source_sha256: sourceDigest, result_sha256: replacement.result_sha256 },
+      run: { path: `${partsRoot}/${pointer}`, sha256: sha256(receipt) },
+    });
+    expect(current()).toEqual({ ...before, parts });
+    expect(bytes(`${partsRoot}/${pointer}`)).toEqual(receipt);
+    expect(colours()).toEqual(colourBefore);
+    expect(parts.files).toContainEqual(expect.objectContaining(binding(sheet)));
+    return generatedConfig;
+  };
+
+  const rebuildRig = (pass: string, generatedConfig: string, replayConfig?: string) => {
+    const report = next();
+    const printed = formatNext(report);
+    process.stdout.write(`\n${pass} Parts recorded\n${printed}\n`);
+    expect(stale(report), printed).toEqual(['current.rig', 'current.motion', 'current.direction']);
+    const move = report.moves[0];
+    expect(move?.field, printed).toBe('current.rig');
+    expect(report.moves.filter(row => row.command && row.field === 'current.direction'), printed).toEqual([]);
+    // Use the generated config when the seed replay names the public fixed-view
+    // config. The revision starts from a rig that already uses a compatible config.
+    const config = move?.command ? replayConfig ?? generatedConfig : generatedConfig;
+    if (move?.command) {
+      const offeredConfig = replayConfig ?? fixedConfig;
+      expect(move.command, printed).toContain(`rig-parts rig --config ${offeredConfig} --parts ${partsRoot} --out ${rigStage}`);
+      expect(move.command, printed).toContain(`rig-parts check --rig ${rigStage}`);
+      expect(move.command, printed).toContain(`--from ${rigStage} --config ${offeredConfig}`);
+      if (replayConfig === undefined) {
+        const refused = producer(dir, partsCli, 'rig', '--config', fixedConfig, '--parts', partsRoot, '--out', 'derived/old-config-rig');
+        const diagnostic = `${refused.stdout}${refused.stderr}`;
+        expect(refused.exitCode, diagnostic).not.toBe(0);
+        expect(diagnostic).toContain('ASSEMBLY_CONFIG_STALE');
+        expect(existsSync(join(dir, 'derived/old-config-rig'))).toBe(false);
+        expect(move.command.split(`--config ${fixedConfig}`)).toHaveLength(3);
+      }
+      execute(move.command.replaceAll(`--config ${offeredConfig}`, `--config ${config}`), report);
+    } else {
+      expect(move?.act, printed).toContain('The recorded Parts replacement superseded this rig.');
+      if (move?.command === null) {
+        expect(move.act, printed).toContain(`Run rig-parts rig and rig-parts check with --parts ${partsRoot}`);
+      }
+      produce(dir, partsCli, 'rig', '--config', config, '--parts', partsRoot, '--out', rigStage);
+      produce(dir, partsCli, 'check', '--rig', rigStage, '--parts', partsRoot, '--source', 'inputs/painting.png',
+        '--page-edges', 'free', '--pack-shape', 'polygon', '--requirements', requirements, '--no-extremes', '--out', `${rigStage}/check`);
+      cli('record', 'rig', '.', '--from', rigStage, '--config', config);
+    }
+    const live = current();
+    const rig = obj(live.rig);
+    expect(rig.built_from).toEqual(expect.arrayContaining([
+      { path: 'outputs/parts', sha256: obj(live.parts).files_sha256 }, binding(config),
+    ]));
+    const sidecar = 'outputs/rig/depth_sheets.json';
+    expect(rig.files).toContainEqual(expect.objectContaining(binding(sidecar)));
+    const depth = read(sidecar);
+    expect(depth.spec).toBe('rig-parts-depth-sheets/1');
+    const [row, ...otherSheets] = arr(depth.parts).map(obj);
+    expect(otherSheets).toEqual([]);
+    expect(row?.part).toBe('lantern');
+    expect(obj(row?.depth)).toMatchObject({ image: sheetName, near: 'white', zScale: 30 });
+    expect(read('outputs/rig/check/check.json').PASS).toBe(true);
+  };
+
+  const rebuildTake = (pass: string, previousMotion: JsonObject) => {
+    const afterRig = next();
+    const printed = formatNext(afterRig);
+    expect(stale(afterRig), printed).toEqual(['current.motion', 'current.direction']);
+    const motionMove = afterRig.moves.find(move => move.field === 'current.motion');
+    expect(motionMove?.command, printed).not.toBeNull();
+    expect(motionMove?.command ?? '', printed).toContain('rigc render ');
+    expect(motionMove?.command ?? '', printed).toContain('rig-create record motion ');
+    execute(motionMove!.command!, afterRig);
+    const motion = obj(current().motion);
+    expect(motion.at).not.toBe(previousMotion.at);
+    expect(motion.built_from).toContainEqual(binding(model));
+
+    const directionMoves: string[] = [];
+    let composedFrom: string | undefined;
+    for (let i = 0; i < 5 && !directionMoves.includes('record direction'); i++) {
+      const report = next();
+      const formatted = formatNext(report);
+      expect(stale(report), formatted).toEqual(['current.direction']);
+      const [move, ...other] = report.moves.filter(row => row.command !== null);
+      expect(other, formatted).toEqual([]);
+      const command = move?.command ?? '';
+      if (command.startsWith('rig-create scene stage-compose ')) {
+        renameSync(join(dir, build), join(dir, `derived/compose-character-before-${pass}`));
+        directionMoves.push('stage-compose');
+      } else if (command.includes('&& rig-parts compose ')) {
+        composedFrom = / --out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command)?.[1];
+        expect(composedFrom, formatted).toBeDefined();
+        for (const [label, question] of postRows) {
+          expect(warning(report), formatted).toContain(`${question} carried${label === 'timing' ? ' (' : ' pending compose'}`);
+        }
+        directionMoves.push('compose');
+      } else if (command.startsWith('rig-create record direction ')) {
+        expect(composedFrom, formatted).toBeDefined();
+        expect(command, formatted).toContain(`--from ${composedFrom} --direction ${directionPath}`);
+        expect(existsSync(join(dir, composedFrom!, COMPOSE_RUN_PATH)), formatted).toBe(true);
+        for (const [, question] of postRows) expect(warning(report), formatted).toContain(`${question} carried (`);
+        directionMoves.push('record direction');
+      } else if (!/^rig-create (?:scene|direction) write /.test(command)) {
+        throw new Error(`Depth replacement walk stalled at ${report.effective_stage}\n${formatted}`);
+      }
+      execute(command, report);
+    }
+    expect(directionMoves).toEqual(['stage-compose', 'compose', 'record direction']);
+    const direction = obj(current().direction);
+    expect(direction.run).toEqual(binding(`outputs/direction/${COMPOSE_RUN_PATH}`));
+    expect(direction.built_from).toEqual(expect.arrayContaining([
+      binding(model), binding(`${partsRoot}/parts.json`), { path: 'outputs/motion', sha256: motion.files_sha256 },
+    ]));
+    cli('interview', '--check', '.');
+    const done = next();
+    expect(stale(done), formatNext(done)).toEqual([]);
+    accepted(done);
+  };
+
+  // Establish an accepted turn-compatible baseline before reapplying depth.
+  const seedConfig = recordDepth('seed', 14);
+  rebuildRig('seed', seedConfig);
+  rebuildTake('seed', obj(original.motion));
+  const before = current();
+  const seedSheet = binding(sheet);
+  const seedReceipt = obj(obj(before.parts).run);
+  expect(project()).toEqual({ ...prior, current: before });
+
+  const revisedConfig = recordDepth('revision', 15);
+  expect(binding(sheet).sha256).not.toBe(seedSheet.sha256);
+  expect<JsonObject>(binding(String(seedReceipt.path))).toEqual(seedReceipt);
+  expect(bytes(revisedConfig)).toEqual(bytes(seedConfig));
+  rebuildRig('revision', revisedConfig, seedConfig);
+  rebuildTake('revision', obj(before.motion));
+  const after = current();
+  for (const kind of ['rig', 'motion', 'direction']) expect(obj(after[kind]).at).not.toBe(obj(before[kind]).at);
+  expect(project()).toEqual({ ...prior, current: after });
+  expect(treeFiles(dir, 'evidence')).toEqual(priorEvidence);
+}, 240_000);
 
 test('#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers', () => {
   const dir = fixture(() => {}, 'example-current/project.json');

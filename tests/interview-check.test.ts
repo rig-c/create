@@ -1,17 +1,14 @@
-import { resignAfterChange } from './fixtures.ts';
-import { materializeFixture } from './fixtures.ts';
-import { STAGE_ORDER_LEGACY_FINDING } from '../src/check.ts';
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 
-import { APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, type CheckReport } from '../src/check.ts';
+import { APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, STAGE_ORDER_LEGACY_FINDING, type CheckReport } from '../src/check.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { STAGE_VALUES } from '../src/stages.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { deriveWaypoints, SECTION_PLACEMENT } from '../src/waypoints.ts';
-import { rehashSignoffs, supersede } from './fixtures.ts';
+import { materializeFixture, rehashSignoffs, resignAfterChange, supersede } from './fixtures.ts';
 import { cli, gitEnv, tempDir, type TempDirScope } from './helpers.ts';
 import { checkProject } from './clock.ts';
 

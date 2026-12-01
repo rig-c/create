@@ -204,7 +204,7 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
 });
 
 test('#1064 closing a current comment binds comment index, act sha256 and changed file hashes, suppresses the move, and replays cleanly', () => {
-  const { dir, modelPath, manifestPath, partPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
+  const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
   const baselineMoves = nextProject(dir, testClock.now()).moves;
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
 
@@ -364,7 +364,7 @@ test('#1064 numbered non-current projects get no current-comment moves', () => {
 });
 
 test('#1064 multiple comments track independent closure and CLI option misuse refuses COMMENT_OPTION_INVALID', () => {
-  const { dir, modelPath, manifestPath, partPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
+  const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
   const actSha0 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-1', 'First comment.'));
   testClock.set(testClock.now() + 1_000);
   const actSha1 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-2', 'Second comment.'));

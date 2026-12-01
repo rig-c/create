@@ -21,7 +21,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, hasPendingOther, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';

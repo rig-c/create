@@ -10,7 +10,6 @@ import {
   type JobHostReuseBinding,
   type JobOwnerHost,
   type JobPublicationReader,
-  type JobSelector,
 } from '@rig-c/review/job-host';
 import { asArray, checkProject } from './check.ts';
 import { pendingActRemedy, pendingJobActs, pendingJobAsksForTarget, readHostActs, readHostActsAndAsks, shellWord, type JobAskTarget } from './job-acts.ts';

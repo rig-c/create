@@ -4,8 +4,6 @@ import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { Refusal } from '../src/refusal.ts';
 import { DIRECTION_REVIEW_ADVANCE_SINCE, RIGGING_INTERVIEW_PAINTING_SINCE } from '../src/stage-progress.ts';
-/** The retired stage-order contract date (#981), kept as a fixture clock anchor. */
-const STAGE_PROGRESS_SINCE = '2026-11-08T00:00:00Z';
 import { tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -195,9 +193,6 @@ function checkpoint(name: string, handMove = false): string {
     writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
   }
   return dir;
-}
-function hand(dir: string, stage: string): void {
-  const p = read(dir); p.stage = stage; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
 }
 
 test('review the advance after a pre-contract hand move records it', () => {

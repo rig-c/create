@@ -748,7 +748,7 @@ test('Review carries completed scene-answer diagnostics on publication and refus
 });
 
 test.each(['drop', 'reorder', 'version'])('review refuses the C4 %s control', async control => {
-  const { root, entry, host } = await bound();
+  const { entry, host } = await bound();
   // The valid two-row fixture makes positional reordering observable.
   const corrupt: typeof readPublished = async input => {
     const context = await readPublished(input);

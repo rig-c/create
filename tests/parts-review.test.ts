@@ -12,7 +12,7 @@ import { PARTS_VERDICT_RECEIPT_SINCE } from '../src/parts-verdict-record.ts';
 import { describe, expect, test } from 'bun:test';
 import { PARTS_REVIEW_SINCE, STAGE_VALUES, STAGES } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
-import { arr, codes, fixture as baseFixture, historicalFixture, obj, rehashSignoffs, retimeFixture, step, withCode } from './fixtures.ts';
+import { arr, codes, fixture as baseFixture, historicalFixture, obj, rehashSignoffs, retimeFixture, step } from './fixtures.ts';
 import { checkProject, testClock } from './clock.ts';
 
 function fixture(mutate: (project: JsonObject) => void): string {

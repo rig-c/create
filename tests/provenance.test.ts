@@ -1,4 +1,3 @@
-import { resignAfterChange } from './fixtures.ts';
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -7,7 +6,7 @@ import { join } from 'node:path';
 import { repackageFixtureVersion } from './review-fixture.ts';
 import { readTemplate, type JsonObject } from '../src/templates.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
-import { citedSections, codes, fixture, obj, supersede, version, waypoint, withCode } from './fixtures.ts';
+import { citedSections, codes, fixture, obj, resignAfterChange, supersede, version, waypoint, withCode } from './fixtures.ts';
 import { checkProject } from './clock.ts';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');

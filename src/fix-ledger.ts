@@ -6,7 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import { JOB_PRIVATE_DIRECTORY, readFileSync, realpathSync, statSync } from './check-reads.ts';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, type Finding } from './check.ts';
 import { currentPartsManifestHash } from './current.ts';

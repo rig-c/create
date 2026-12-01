@@ -5,7 +5,6 @@ import { stepHash } from '../src/step-hash.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj, step, withdrawSignature } from './fixtures.ts';
-import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { EXAMPLE_VERDICT } from './parts-package.ts';
 import { cli, clockedCli, gitEnv } from './helpers.ts';
 import { checkProject, signoffCommand, testClock } from './clock.ts';

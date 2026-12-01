@@ -2,6 +2,7 @@
   "compilerOptions": {
     "target": "ES2023", "module": "ESNext", "moduleResolution": "Bundler", "customConditions": ["@rig-c/source"],
     "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["bun"],
+    // `noUnusedLocals` and `noUnusedParameters` stay off for now: Create typechecks `@rig-c/core`, `@rig-c/parts` and `@rig-c/review` raw `.ts` sources, which still carry unused findings at the pinned releases (#1297).
     "strict": true, "noEmit": true, "skipLibCheck": true, "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"]

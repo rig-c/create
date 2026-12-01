@@ -27,7 +27,7 @@ function readJson(path: string): JsonObject {
 }
 
 async function commitOwnerAct(host: JobOwnerHost, kind: 'review-verdict', value: object, picture?: Buffer) {
-  const { publication, generation } = host.session.status();
+  const { publication } = host.session.status();
   if (!publication) throw Error('Review has no publication');
   const { publicationId, instanceKey, source: { sourceHash } } = publication;
   const { head, asks } = await readHostActsAndAsks(host);

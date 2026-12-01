@@ -461,7 +461,6 @@ test('historical status entries require an explicit boolean checkpoint snapshot'
   }
 });
 
-const warned = (dir: string): string[] => checkProject(dir).warnings.map(f => f.code);
 const linkage = (dir: string, list: 'refusals' | 'warnings' = 'refusals'): string[][] => checkProject(dir)[list]
   .filter(f => f.code.endsWith('_UNLINKED')).map(f => [f.code, f.path]);
 const entry = (from: string, to: string, at: string): JsonObject => ({ from_status: from, status: to, by: 'agent', at, checkpoint_required: false, signoff: null });

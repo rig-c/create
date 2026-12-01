@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { jobHostStateRoot, jobPrivateRoot, readWriterBinding } from '../src/job-outbox.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { SOURCE_CONDITION, SOURCE_CONDITION_FLAG, jobRuntimeCommand, jobRuntimeExecArgv } from '../src/job-writer.ts';
-import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies, runningCreateVersion } from '../src/pins.ts';
+import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
 
 const EXACT = /^\d+\.\d+\.\d+$/;
@@ -136,7 +136,7 @@ test('package.json, bun.lock, and tsconfig.json declare direct @rig-c/core and t
   expect(lock.workspaces?.['']?.dependencies).toEqual(pkg.dependencies);
   expect(lock.packages?.['@rig-c/core']?.[0]).toBe(`@rig-c/core@${PINNED_PACKAGES['@rig-c/core']}`);
 
-  const tsconfig = JSON.parse(readFileSync(join(REPO, 'tsconfig.json'), 'utf8')) as {
+  const tsconfig = Bun.JSONC.parse(readFileSync(join(REPO, 'tsconfig.json'), 'utf8')) as {
     compilerOptions?: { customConditions?: string[] };
   };
   expect(tsconfig.compilerOptions?.customConditions).toContain(SOURCE_CONDITION);

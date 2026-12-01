@@ -1,4 +1,3 @@
-import type { JsonObject } from '../src/templates.ts';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { cpSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -8,7 +7,7 @@ import { EXAMPLE_DRAFT, exampleDraftFiles } from './draft-fixture.ts';
 import { fixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
-import { readTemplate } from '../src/templates.ts';
+import { readTemplate, type JsonObject } from '../src/templates.ts';
 import { checkProject } from './clock.ts';
 
 const sharedDraft = join(import.meta.dir, '../templates/example-draft');

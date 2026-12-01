@@ -1,9 +1,8 @@
-import { resignAfterChange } from './fixtures.ts';
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, codes, fixture, obj, version, waypoint, withCode } from './fixtures.ts';
+import { arr, codes, fixture, obj, resignAfterChange, version, waypoint, withCode } from './fixtures.ts';
 import { cli, gitEnv } from './helpers.ts';
 import { checkProject } from './clock.ts';
 

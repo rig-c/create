@@ -11,7 +11,7 @@ import { materializeFixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { isSourceLinkedRun } from './source-only.ts';
 
-async function cli(root: string, args: string[]) {
+async function cli(_root: string, args: string[]) {
   const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'cli-at.ts'),
     new Date(TEST_NOW).toISOString(), ...args], { stdout: 'pipe', stderr: 'pipe' });
   const [exit, stdout, stderr] = await Promise.all([

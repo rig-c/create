@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -16,15 +16,13 @@ import { testClock, interviewOptionsCommand, interviewAnswerCommand } from './cl
 import { optionContext } from '../src/choices.ts';
 import { clockedCli } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
-import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
-import { reviewActFindings, decodeReviewAct, reviewActVerdict } from '../src/review-act.ts';
+import { reviewActFindings, decodeReviewAct } from '../src/review-act.ts';
 import { USAGE_EXIT } from '../src/refusal.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredPartsSignoff, seedStoredPartsVerdictAct, seedStoredReviewVerdictAct, seedStoredSignoffAct } from './historical-review-fixture.ts';
-import { plantLegacyReopen } from './fixtures.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 
 const WORDS = '  Synthetic owner review words.\r\n';
@@ -238,7 +236,7 @@ async function page(root: string, url: URL, expectedAsks = 2) {
   const post = async (route: string, body: object) =>
     (await fetch(base + route, { method: 'POST', headers, body: JSON.stringify(body) })).json() as Promise<JsonObject>;
   const pageId = randomUUID();
-  const displayed = await post('ui/displayed', {
+  await post('ui/displayed', {
     publicationId: head!.publicationId,
     pageId,
     sourceHash: (head!.source as JsonObject).sourceHash,

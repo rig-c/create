@@ -125,12 +125,6 @@ function setup(at = '2026-11-08T00:00:00Z') {
   return { dir, baseArgs, args, load };
 }
 
-function refused(args: string[], code: string): void {
-  let caught: unknown;
-  try { seedRetainedRigVersion(args, testClock.now()); } catch (error) { caught = error; }
-  expect((caught as { code?: string })?.code).toBe(code);
-}
-
 describe('producer run records (rig-run/1 and rigc-run/1)', () => {
   test('binds repeatable --run-record files by sha256 and spec in the order given beside toolchain lock', () => {
     const { dir, baseArgs, load } = setup();

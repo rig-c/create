@@ -1,6 +1,6 @@
-import { retainSignoffs } from './fixtures.ts';
 import { expect, test } from 'bun:test';
-import { approvalStageOfStep, approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, STAGE_ORDER_SPEC } from '../src/stages.ts';
+import { approvalStageOfStep, approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
+import { arr, fixture, framing, obj, rehashSignoffs, resignAfterChange, retainSignoffs, step, waypoint } from './fixtures.ts';
 
 test('approval ownership separates parts from rigging only after explicit adoption', () => {
   expect(approvalStageOfStep('rig', 'assemble', true)).toBe('plan-approved');
@@ -13,8 +13,6 @@ test('approval ownership separates parts from rigging only after explicit adopti
   expect(hasStageOrder({ interview: { order: { spec: STAGE_ORDER_SPEC, adopted_at: '2026-11-05T00:00:00Z' } } })).toBe(true);
   expect(hasStageOrder({ interview: { date: '2026-11-30' } })).toBe(false);
 });
-import { fixture, arr, obj, step, waypoint, framing, rehashSignoffs, resignAfterChange } from './fixtures.ts';
-import { STAGE_VALUES } from '../src/stages.ts';
 
 test('source interview can finish with later rig guides and plan absent', () => {
   const dir = fixture(p => {

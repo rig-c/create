@@ -654,7 +654,6 @@ test('bound member supports reopen -> review-tool answer override -> check -> in
   const whyText = 'This member has a translucent veil requiring a member-specific seethrough override.\n';
   const whyFile = join(dirname(memberRoot), 'override-why.txt');
   writeFileSync(whyFile, whyText);
-  const actId = 'pick-member-override-seethrough';
   const selections = arr(seethroughSet.asks)
     .map(obj)
     .map((ask) => ({
@@ -662,28 +661,6 @@ test('bound member supports reopen -> review-tool answer override -> check -> in
       optionId: obj(arr(ask.options)[0]).id,
       otherText: null,
     }));
-  const act = {
-    schema: 'rig-review/act@2',
-    kind: 'interview-picks',
-    jobId,
-    actId,
-    askId: 'synthetic-ask',
-    publicationId: 'synthetic-publication',
-    at: new Date(TEST_NOW).toISOString(),
-    authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'synthetic-owner', role: 'owner' } },
-    source: {
-      sourceHash: '1'.repeat(64),
-      projectHash: '2'.repeat(64),
-      package: { id: 'synthetic-package', revision: 'one' },
-      parts: { enumeratorVersion: '2.30.1' },
-      optionSet: { id: seethroughSet.id, sha256: seethroughSha },
-    },
-    value: {
-      questionId: 'seethrough',
-      selections,
-      note: '',
-    },
-  };
 
   const wordsFile = join(dirname(memberRoot), 'override-owner-chat.txt');
   writeFileSync(wordsFile, 'Override the seethrough settings for this member.\n');

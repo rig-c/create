@@ -1,7 +1,6 @@
 import { sceneFixture } from './scene-fixture.ts';
 import { reviewPackageHash } from '../src/signoff-target.ts';
 import { currentScene, sceneReference } from '../src/scene.ts';
-import { DIRECTION_SCENE_SPEC } from '../src/direction.ts';
 import { plantLegacyReopen } from './fixtures.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,7 +10,7 @@ import { readHostActsAndAsks } from '../src/job-acts.ts';
 import { jobHostStateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { checkProject as checkProjectRaw, type Finding } from '../src/check.ts';
-import { DIRECTION_CONTRACT, DIRECTION_PATCH_SINCE, directionHash, directionPostIdentity, objects, readDirection, validateDirectionCitations, validateDirectionIdentity, validateDirectionShape } from '../src/direction.ts';
+import { DIRECTION_CONTRACT, DIRECTION_PATCH_SINCE, DIRECTION_SCENE_SPEC, directionHash, directionPostIdentity, objects, readDirection, validateDirectionCitations, validateDirectionIdentity, validateDirectionShape } from '../src/direction.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { directionFixture } from './direction-fixture.ts';
 import { clockedCli, tempDir } from './helpers.ts';

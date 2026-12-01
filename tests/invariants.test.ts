@@ -1,4 +1,3 @@
-import { retainSignoffs } from './fixtures.ts';
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -10,7 +9,7 @@ import { generateInvariantsExample } from '../scripts/generate-invariants-exampl
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { tempDir } from './helpers.ts';
 import { stageIndex } from '../src/stages.ts';
-import { arr, fixture, obj, waypoint } from './fixtures.ts';
+import { arr, fixture, obj, retainSignoffs, waypoint } from './fixtures.ts';
 import { checkProject, interviewAnswerCommand, interviewOptionsCommand, testClock } from './clock.ts';
 
 const sha = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');

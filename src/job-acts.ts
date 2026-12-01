@@ -17,7 +17,7 @@ import { collectAmendments } from './amend.ts';
 import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
 
 export type AgentReply = {
   ok?: boolean;

@@ -57,9 +57,6 @@ function freshSyntheticProject(): string {
 const readProjectJson = (dir: string): JsonObject =>
   JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 
-const writeProjectJson = (dir: string, project: JsonObject): void =>
-  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
-
 test('#988 owner-chat and decision files read from scratch/ and copied verbatim are accepted and left untouched on disk', () => {
   testClock.set('2026-11-27T01:00:00Z');
   const dir = freshSyntheticProject();

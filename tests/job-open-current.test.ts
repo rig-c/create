@@ -48,7 +48,6 @@ import { nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
-import { sourceOnlyTest } from './source-only.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
@@ -874,7 +873,7 @@ test('#1049 current rig publication binds chest seeds to its recorded non-defaul
   }]);
 }, 90_000);
 
-sourceOnlyTest('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
+test('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
   const root = cloneExampleCurrent({ git: true });
   const initialRig = await prepareChestRig(root);
   const configPath = join(root, CHEST_CONFIG);

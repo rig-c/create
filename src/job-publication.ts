@@ -3,7 +3,7 @@ import { withdrawnDirectionVerdicts } from './feedback.ts';
 import { pngDimensions } from './scene.ts';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { partsFileReferences } from '@rig-c/parts/src/parts.ts';
 import partsPackage from '@rig-c/parts/package.json';
@@ -860,12 +860,66 @@ function currentDirectionSceneReport(recorded: FileSeal & { bytes: Buffer }, mod
   return { path, sha256 };
 }
 
+function currentDirectionModelPages(modelPath: string, bytes: Buffer): string[] {
+  const invalid = (): never => refuse('JOB_PUBLICATION_INVALID',
+    `project.json.current.direction.files (${modelPath}): expected a compiled rigc-compiled/3 model with literal page paths; rebuild and record direction again`);
+  let model: Json;
+  try { model = JSON.parse(bytes.toString('utf8')) as Json; }
+  catch { return invalid(); }
+  if (!isObject(model) || model.spec !== 'rigc-compiled/3' || !Array.isArray(model.pages)) return invalid();
+  return model.pages.map(page => {
+    const name = isObject(page) ? page.name : undefined;
+    if (typeof name !== 'string' || !name.trim() || REVIEW_REFUSED_JOB_PATH.test(name)
+      || /[\x00-\x1f]/.test(name) || name.split('/').some(piece => !piece)) return invalid();
+    const path = posix.join(posix.dirname(modelPath), name);
+    if (!isPublicationPath(path)) return invalid();
+    return path;
+  });
+}
+
+// Review's documented retained-source limits (docs/REVIEW_PACKAGE.md). Review
+// can add interview and discovered package files to the known direction inputs.
+const REVIEW_SOURCE_MAX_BYTES = 256 * 1024 * 1024;
+const REVIEW_SOURCE_MAX_FILE_BYTES = 64 * 1024 * 1024;
+const REVIEW_SOURCE_MAX_FILES = 4096;
+
+function assertCurrentDirectionSourceLimit(root: string, paths: ReadonlySet<string>, manifestBytes: number, recordBytes: number): void {
+  const files = new Map<string, number>([[CURRENT_LIVE_MANIFEST, manifestBytes], ['project.json', recordBytes]]);
+  for (const path of paths) {
+    if (!files.has(path)) files.set(path, lstatSync(publicationFilePath(root, path)).size);
+  }
+  const overLimit = (detail: string, folder: string): never => refuse('JOB_PUBLICATION_SOURCE_LIMIT',
+    `project.json.current.direction: ${detail} (folder ${folder}); reduce the published source in that folder and retry rig-create job open --current direction`);
+  const folders = new Map<string, { files: number; bytes: number }>();
+  let total = 0;
+  for (const [path, size] of files) {
+    const folder = posix.dirname(path);
+    if (size > REVIEW_SOURCE_MAX_FILE_BYTES) {
+      overLimit(`${path} has ${size} bytes, exceeding Review's ${REVIEW_SOURCE_MAX_FILE_BYTES}-byte file limit`, folder);
+    }
+    const stats = folders.get(folder) ?? { files: 0, bytes: 0 };
+    stats.files += 1;
+    stats.bytes += size;
+    folders.set(folder, stats);
+    total += size;
+  }
+  if (files.size > REVIEW_SOURCE_MAX_FILES) {
+    const [folder, stats] = [...folders].sort(([, a], [, b]) => b.files - a.files)[0]!;
+    overLimit(`at least ${files.size} retained files exceed Review's ${REVIEW_SOURCE_MAX_FILES}-file limit; ${folder} has the most files (${stats.files})`, folder);
+  }
+  if (total > REVIEW_SOURCE_MAX_BYTES) {
+    const [folder, stats] = [...folders].sort(([, a], [, b]) => b.bytes - a.bytes)[0]!;
+    overLimit(`at least ${total} retained bytes exceed Review's ${REVIEW_SOURCE_MAX_BYTES}-byte limit; ${folder} carries the most bytes (${stats.bytes})`, folder);
+  }
+}
+
 export function inspectCurrentPublication(
   root: string,
   project: JsonObject,
   output: CurrentPublicationOutput,
   recordHash: string,
   warnings: Finding[] = [],
+  preflightRecordBytes?: number,
 ): CurrentPublicationInspection {
   root = realpathSync(root);
   const label = `current.${output}`;
@@ -891,11 +945,15 @@ export function inspectCurrentPublication(
   };
 
   let recordedSceneReport: (FileSeal & { bytes: Buffer }) | undefined;
+  let recordedModel: Buffer | undefined;
   for (const raw of asArray(node.files).filter(isObject)) {
     const path = String(raw.path);
     const sha256 = String(raw.sha256);
     const bytes = addSeal(path, sha256, typeof raw.bytes === 'number' ? raw.bytes : undefined);
-    if (output === 'direction' && path === CURRENT_DIRECTION_SCENE_REPORT) recordedSceneReport = { path, sha256, bytes };
+    if (output === 'direction') {
+      if (path === CURRENT_DIRECTION_SCENE_REPORT) recordedSceneReport = { path, sha256, bytes };
+      if (path.endsWith('/check/build/skeleton.model.json')) recordedModel = bytes;
+    }
   }
 
   const revision = recordHash.slice(0, 12);
@@ -974,6 +1032,7 @@ export function inspectCurrentPublication(
   const modelPath = models[0]!;
   let directionField: { direction?: string } = {};
   let sceneReport: FileSeal | undefined;
+  let directionPaths: Set<string> | undefined;
   if (output === 'direction') {
     const builtFrom = asArray(node.built_from).filter(isObject).find(entry => entry.path === CURRENT_DIRECTION_PATH);
     if (!builtFrom || typeof builtFrom.sha256 !== 'string') {
@@ -998,6 +1057,9 @@ export function inspectCurrentPublication(
     }
     if (recordedSceneReport) sceneReport = currentDirectionSceneReport(recordedSceneReport, seals.get(modelPath)!, take);
     directionField = { direction: CURRENT_DIRECTION_PATH };
+    directionPaths = new Set([modelPath, ...currentDirectionModelPages(modelPath, recordedModel!), CURRENT_DIRECTION_PATH]);
+    if (painting) directionPaths.add(painting.file.path);
+    if (sceneReport) directionPaths.add(sceneReport.path);
   }
   const manifest = {
     schema: 'rig-review/1',
@@ -1012,9 +1074,16 @@ export function inspectCurrentPublication(
     checkpoints: [],
     authoring: [],
   };
-  const closureFiles = [...seals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
+  const manifestBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`);
+  if (directionPaths && preflightRecordBytes !== undefined) {
+    assertCurrentDirectionSourceLimit(root, directionPaths, manifestBytes.length, preflightRecordBytes);
+  }
+  // The full inventory was verified above. A direction declares only the
+  // sealed files that its manifest and compiled model expose to Review.
+  const closureFiles = [...seals].filter(([path]) => !directionPaths || directionPaths.has(path))
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
   return {
-    manifestBytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
+    manifestBytes,
     parts: null,
     partIds: [],
     closureFiles,
@@ -1028,8 +1097,14 @@ export function prepareCurrentManifest(
   recordHash: string,
   warnings: Finding[] = [],
 ): { path: string; closurePaths: string[] } {
+  return writeCurrentManifest(root, inspectCurrentPublication(root, project, output, recordHash, warnings));
+}
+
+export function writeCurrentManifest(
+  root: string,
+  { manifestBytes, closureFiles }: CurrentPublicationInspection,
+): { path: string; closurePaths: string[] } {
   root = realpathSync(root);
-  const { manifestBytes, closureFiles } = inspectCurrentPublication(root, project, output, recordHash, warnings);
   const target = join(root, CURRENT_LIVE_MANIFEST);
   const existing = existsSync(target) ? publicationFile(root, CURRENT_LIVE_MANIFEST) : undefined;
   if (!existing || !existing.equals(manifestBytes)) {

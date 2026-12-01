@@ -9,7 +9,8 @@ an optional signoff. Work proceeds through the checks and writers.
 
 1. Start a host with the recorded result you want to show. Use the owner's
    declared language and the Review bootstrap identity. Leave the first
-   process running and share its private URL once.
+   process running. Share its private URL after `job open` reports the
+   current result as `published` or `already published` with a publication ID.
 2. Open with the desired current selector again to show the next recorded
    result. A reused open publishes and exits while the first host stays up
    and the page updates in place.
@@ -36,8 +37,12 @@ rig-create job close [<dir>] --discard-acts --by <owner> --owner-chat <file> --s
 ```
 
 The current selector publishes `review-live.json` with `subjects: []`.
-A missing or invalid recorded output refuses before publishing. Waiting
-for a new act can return `JOB_NEXT_TIMEOUT` (exit 3). The JSON listing
+A missing or invalid recorded output refuses before publishing. `record`
+writes the local output inventory. `job open --current` publishes it.
+The live result is the Review head confirmed by the publication ID in the
+successful command output. A local `review-live.json` revision describes the
+prepared result. `JOB_PUBLISH_PENDING` means acknowledgment is still due.
+Waiting for a new act can return `JOB_NEXT_TIMEOUT` (exit 3). The JSON listing
 still shows the words and comments of historical acts whose ingestion
 writers have retired. See the [act codes](CHECKS.md#finalized-review-acts).
 
@@ -81,9 +86,9 @@ historical evidence. The current workflow uses the current selector above.
 This section describes the historical numbered publication formats and the retained reader. Use the current selector for new work.
 
 Numbered package writers are retired (`NUMBERED_WRITER_REMOVED`, exit 2), and
-current builds publish through `record parts|rig|direction` and
-`job open --current parts|rig|direction`. Existing numbered and draft records
-retain their historical Phase 1 publications below (now opened view-only with
+current builds are recorded through `record parts|rig|direction` and published
+through `job open --current parts|rig|direction`. Existing numbered and draft
+records retain their historical Phase 1 publications below (now opened view-only with
 `subjects: []`):
 
 | Historical writer | Published result | Historical Review subject |
@@ -122,6 +127,23 @@ Open the current selector to publish a recorded output. Entering
 `rig-review` or `direction-review` on a bound current project checks the
 target output and leaves the existing page open. Open the desired selector
 again when ready to show the result.
+
+For current direction, Create verifies each file in `current.direction.files`
+against its recorded bytes and SHA-256. The published package declares the
+compiled model and its image pages, the direction document, the original
+painting when present, and the scene report when it supplies an authored
+idle camera track. Parts diagnostics such as `check/idle_frames` and
+`check/extremes` remain sealed in the project record. The image and geometry
+bytes there support reinspection of the Parts verdict. A hash and the
+producer command identify those bytes and how they were generated. Reinspection
+still needs the original evidence files.
+
+`job open --current direction` checks the known package files plus the generated
+manifest and `project.json` before writing a publication manifest or creating
+an outbox entry. The limits are 64 MiB per file, 256 MiB total, and 4,096 unique
+files. Review also accounts for its discovered inputs, including interview
+assets, and makes the final admission decision. See
+[Review retained-source limits](https://github.com/rig-c/review/blob/v5.1.2/docs/REVIEW_PACKAGE.md#model-free-record-mode-and-source-seam).
 
 The outbox retains committed publication work until Review acknowledges
 it. Pending entries keep their identity and generation across retries,

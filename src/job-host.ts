@@ -7,7 +7,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { DirectionError } from './direction.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
-import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, type RecordPublicationResult } from './job-publication.ts';
+import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
 import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isRecordResult, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
@@ -164,6 +164,11 @@ export async function openCreateJob(
       const project = JSON.parse(readFileSync(file, 'utf8'));
       const next = { ...project, review_job: { jobId: host.session.jobId, origin: host.origin } };
       const changed = !isDeepStrictEqual(project.review_job, next.review_job);
+      const nextBytes = changed ? Buffer.from(`${JSON.stringify(next, null, 2)}\n`) : undefined;
+      // The first open can change the exact project bytes Review will retain.
+      if (nextBytes && git.current === 'direction') {
+        inspectCurrentPublication(root, next, 'direction', jobHash(nextBytes), [], nextBytes.length);
+      }
       if (changed) inspectJobGit(git, 'project.json', () => assertCleanProjectStep(root, ['project.json']));
       const failure = newFindings(baselineOf(checkProject(root, project, { now })), checkProject(root, next, { now }).refusals);
       if (failure[0]) refuse(failure[0].code, failure[0].message);
@@ -180,8 +185,8 @@ export async function openCreateJob(
       } else if (changed) {
         checkOpenPrivateIgnores(root, git);
       }
-      if (changed) {
-        writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
+      if (nextBytes) {
+        writeFileSync(temporary, nextBytes, { flag: 'wx' });
         renameSync(temporary, file);
         if (!git.warning) {
           const warning = commitKeptToolWrite(
@@ -474,7 +479,10 @@ async function reconcileLocked(
       const failure = error instanceof Refusal ? { code: error.code, message: error.message }
         : { code: 'JOB_PUBLISH_PENDING', message: 'project.json: host publication failed; restore the live host before rig-create job reconcile' };
       failPublication(root, entry, failure);
-      refuse('JOB_PUBLISH_PENDING', `project.json: record ${entry.recordHash} remains pending (${failure.code}: ${failure.message}); run rig-create job reconcile after restoring the sources, or job close --retire-refused to archive failed publications and close without publishing them`);
+      const status = !isRecordResult(entry.result) && entry.result.selector?.kind === 'current'
+        ? `${resultLabel(entry.result)} for record ${entry.recordHash} is awaiting Review acknowledgment`
+        : `record ${entry.recordHash} remains pending`;
+      refuse('JOB_PUBLISH_PENDING', `project.json: ${status} (${failure.code}: ${failure.message}); run rig-create job reconcile after restoring the sources, or job close --retire-refused to archive failed publications and close without publishing them`);
     }
     published.push(entry);
   }
@@ -590,7 +598,10 @@ export function assertRequestedCurrent(
   const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
   requireOwnerLanguage(project);
   const record = jobHash(bytes);
-  inspectCurrentPublication(root, project, output, record);
+  // An existing host may reuse its acknowledged publication with older record
+  // bytes. Count the new record under the lock only if the page is republished.
+  const hasLocalBinding = output === 'direction' && readWriterBinding(root)?.identity.root === root;
+  inspectCurrentPublication(root, project, output, record, [], hasLocalBinding ? 0 : bytes.length);
   return { kind: 'current', output, record };
 }
 
@@ -850,11 +861,12 @@ export async function openCurrentPublication(
         refuse('JOB_PUBLISH_PENDING', 'project.json: a record publication is pending; run rig-create job reconcile before opening the current output');
       }
       await refusePendingJobAsks(root, binding.jobId, host, candidateSelector);
+      const inspection = inspectCurrentPublication(root, project, output, recordHash, warnings, bytes.length);
       const priorWarning = git.warning;
       checkOpenPrivateIgnores(root, git);
       const manifestWasDirty = git.warning || git.bindingCommitFailed ? undefined : inspectCurrentManifestGit(root, git);
       if (git.warning && git.warning !== priorWarning) warnings.push(git.warning);
-      const { closurePaths } = prepareCurrentManifest(root, project, output, recordHash, warnings);
+      const { closurePaths } = writeCurrentManifest(root, inspection);
       const committed = manifestWasDirty === undefined ? undefined
         : commitCurrentPublication(root, output, recordHash, closurePaths, !manifestWasDirty);
       if (committed?.warning) warnings.push(committed.warning);

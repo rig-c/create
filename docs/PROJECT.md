@@ -794,7 +794,7 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.69.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.70.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 
@@ -1672,7 +1672,7 @@ that question's `history[]`, ask fresh answers against accepted parts, re-sign
 human `signoff rigging-interview`. That writer records adoption
 and the live parts/structure context. Stage movement remains a separate human
 act, as for existing forward sign-offs. The filled legacy example is frozen in
-`templates/legacy-example-project.json`. Read under the current 2.16.0 pin it warns with that order warning plus
+`templates/legacy-example-project.json`. Checked with Parts 2.16.0, it warns with that order warning plus
 `QUESTION_SET_STALE`, because its frozen question set remains at 2.14.1, and it is refused by the build-identity gate
 (`REVIEW_PACKAGE_CONFIG_MISMATCH` on v1 and v2), because its versions, dated after
 `BUILD_IDENTITY_SINCE`, claim configs their review packages do not carry. Its rig-review and direction-review signatures also postdate `SIGNOFF_TARGET_SINCE` and lack targets, so each refuses `SIGNOFF_TARGET_MISSING`. Its interview, two plan-approved and post-interview signatures also lack answer bindings and each refuses `SIGNOFF_ANSWERS_MISSING`. Its bytes stay frozen.

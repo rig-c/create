@@ -6,7 +6,7 @@ Sealed synthetic inputs for the same 128×128 figure on a narrower frame-bleedin
 - `character.offset`: `[-16, 0]` (instead of `[0, 0]`);
 - `characters[0].canvas_clip`: `true`.
 
-The pinned Parts 2.69.0 `compose` reports shift `[0, 0]` and placement `{ canvas_clip: true, bounds: [-16, 0, 112, 128], clipped_bounds: [0, 0, 96, 128] }`. Without `canvas_clip: true`, the same scene is refused by Parts with `SCENE_CHARACTER_INSIDE_CANVAS`.
+The pinned Parts 2.70.0 `compose` reports shift `[0, 0]` and placement `{ canvas_clip: true, bounds: [-16, 0, 112, 128], clipped_bounds: [0, 0, 96, 128] }`. Without `canvas_clip: true`, the same scene is refused by Parts with `SCENE_CHARACTER_INSIDE_CANVAS`.
 
 ## Check the authored inputs
 

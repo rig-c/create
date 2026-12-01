@@ -773,6 +773,10 @@
    "regions": []
   }
  },
+ "SETUP_SEAM_TRANSMISSION": {
+  "status": "REPORTED",
+  "rows": []
+ },
  "SETUP_MATCHES_PAINTING": {
   "status": "PASS",
   "instrument": "rigc renderer setup textured pieces",

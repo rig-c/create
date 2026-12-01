@@ -86,7 +86,7 @@ function walk(dir: string, since: number, stopAtPartsAdvisory = false) {
     expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
     const command = report.moves.find(move =>
       move.role !== 'human' && move.command && runnable.test(move.command))?.command;
-    if (stopAtPartsAdvisory && !command) {
+    if (stopAtPartsAdvisory && (i === 0 || !command)) {
       expect(report.warnings, printed).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }));
       const advisory = report.moves.find(move => move.field === 'current.parts');
       expect(advisory, printed).toMatchObject({
@@ -94,6 +94,8 @@ function walk(dir: string, since: number, stopAtPartsAdvisory = false) {
         act: expect.stringContaining('Obtain the assemble and parts-check arguments from the operator and prepare green output in a fresh outputs/parts.next.'),
       });
       expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+    }
+    if (stopAtPartsAdvisory && !command) {
       const file = join(dir, 'project.json');
       const beforeHandoff = readFileSync(file);
       expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
@@ -277,7 +279,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   const { advances, counts, now } = walk(dir, START + 1000);
   console.log(`#1288 legacy stamp replay ${JSON.stringify({ advances, counts })}`);
   expect(advances).toEqual([]);
-  expect(counts).toEqual({ moves: 18, status: 18, advance: 0, record: 0, producer: 0, prepare: 0 });
+  expect(counts).toEqual({ moves: 20, status: 18, advance: 0, record: 1, producer: 1, prepare: 0 });
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
     ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
     warnings: [expect.objectContaining({

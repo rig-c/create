@@ -225,7 +225,10 @@ function readCurrentPartsSubject(dir: string, project: JsonObject) {
   } catch (error) { return invalidCurrentParts(error); }
 }
 
-function readCurrentPartsSource(dir: string, project: JsonObject, { parts, target }: ReturnType<typeof readCurrentPartsSubject>, at: number) {
+function readCurrentPartsSource(
+  dir: string, project: JsonObject, { parts, target }: ReturnType<typeof readCurrentPartsSubject>,
+  at: number, requireFreshInputs = true,
+) {
   try {
     if (!isObject(parts.run) || typeof parts.run.path !== 'string' || !digest(parts.run.sha256) || !(Date.parse(String(parts.at)) <= at)) {
       throw Error('expected a current parts record with its producer receipt available at the requested time');
@@ -245,10 +248,12 @@ function readCurrentPartsSource(dir: string, project: JsonObject, { parts, targe
     }
     const configValue: unknown = JSON.parse(currentPartsBytes(dir, config).toString('utf8'));
     if (configValue === null || typeof configValue !== 'object' || Array.isArray(configValue)) throw Error(`${config.path}: expected a config object`);
-    const warnings: Finding[] = [];
-    currentFindings(dir, project, warnings);
-    const stale = warnings.find(finding => finding.path === 'current.parts' && finding.code === 'OUTPUT_STALE');
-    if (stale) throw Error(stale.message);
+    if (requireFreshInputs) {
+      const warnings: Finding[] = [];
+      currentFindings(dir, project, warnings);
+      const stale = warnings.find(finding => finding.path === 'current.parts' && finding.code === 'OUTPUT_STALE');
+      if (stale) throw Error(stale.message);
+    }
     const files = asArray(parts.files).filter(isObject).filter(file => !isRunRecordFile(String(file.path)))
       .map(file => ({ path: String(file.path), sha256: String(file.sha256) }));
     return { target, run, config, configValue: configValue as JsonObject, parts: { path: `${PARTS_ROOT}/rig`, files } };
@@ -311,6 +316,12 @@ function assertPartsSnapshot(dir: string, binding: Json | undefined, source: Ret
 /** Validate the retained bytes a signoff will bind, using the same source as the option reader. */
 export function assertCurrentPartsStructure(dir: string, project: JsonObject, binding: Json | undefined, at = Infinity): void {
   assertPartsSnapshot(dir, binding, readCurrentPartsContext(dir, project, at));
+}
+
+/** Check the bytes an existing signoff bound while leaving upstream staleness to check. */
+export function assertRecordedCurrentPartsStructure(dir: string, project: JsonObject, binding: Json | undefined, at: number): void {
+  const subject = readCurrentPartsSubject(dir, project);
+  assertPartsSnapshot(dir, binding, readCurrentPartsSource(dir, project, subject, at, false));
 }
 
 export function currentPartsReviewContext(dir: string, project: JsonObject, at: number) {

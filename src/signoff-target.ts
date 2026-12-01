@@ -14,7 +14,7 @@ import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { sorted } from './step-hash.ts';
 import { signoffPairFinding } from './signoff-pair.ts';
-import { assertCurrentPartsStructure, retainedCurrentPartsStructure } from './structure.ts';
+import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
@@ -186,7 +186,7 @@ function checkCurrentPartsStructure(dir: string, project: JsonObject, signoff: J
         refuse('STRUCTURE_DECISIONS_INVALID', 'the retained snapshot binds a different parts target; restore the original signature and snapshot');
       }
     } else {
-      assertCurrentPartsStructure(dir, project, binding, Date.parse(String(signoff.at)));
+      assertRecordedCurrentPartsStructure(dir, project, binding, Date.parse(String(signoff.at)));
     }
   } catch (error) {
     if (!(error instanceof Refusal)) throw error;

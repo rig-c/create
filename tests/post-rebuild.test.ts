@@ -896,7 +896,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
 
   const revisedConfig = recordDepth('revision', 15);
   expect(binding(sheet).sha256).not.toBe(seedSheet.sha256);
-  expect(binding(String(seedReceipt.path))).toEqual(seedReceipt);
+  expect<JsonObject>(binding(String(seedReceipt.path))).toEqual(seedReceipt);
   expect(bytes(revisedConfig)).toEqual(bytes(seedConfig));
   rebuildRig('revision', revisedConfig, seedConfig);
   rebuildTake('revision', obj(before.motion));

@@ -201,6 +201,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'meshes', file: 'structure.ts', empty: 'a build with a structure delta is refused (no meshes answer date)' },
   { question: 'camera_depth', file: 'direction.ts', empty: 'direction write refuses DIRECTION_CITATION' },
   { question: 'camera_depth', file: 'direction-compose.ts', empty: 'composed direction has no camera citation' },
+  { question: 'camera_depth', file: 'post-rebuild.ts', empty: 'the rig rebuild loses the fixed-camera exception and uses the composition camera scene binding to decide whether to re-ask' },
   { question: 'post_timing', file: 'direction.ts', empty: 'direction write refuses DIRECTION_CITATION' },
   { question: 'post_timing', file: 'direction-compose.ts', empty: 'composed direction has no timing values' },
   { question: 'post_timing', file: 'current-direction.ts', empty: 'without derived timing, the compose citation reader refuses DIRECTION_COMPOSE_CITATION for a missing answer' },

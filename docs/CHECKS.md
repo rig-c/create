@@ -2247,9 +2247,9 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 | `RECORD_ADOPTED_RIG_INPUT_CHANGED` | WARN when recording a changed model, atlas or atlas page over an accepted adopted rig and the rebuild names a current Parts input, config or config-named file that changed or has no retained binding | inspect the named input and artifact differences, then revisit downstream outputs that depend on the old rig |
 | `RECORD_FROM_INVALID` | `--from` is outside the project, is neither `outputs/<kind>` nor a sibling folder beside `outputs/<kind>/`, is not a real folder, or holds a symlink or other non-regular entry. A genuinely absent direction folder reports `DIRECTION_COMPOSE_RUN` | point `--from` at a folder beside `outputs/<kind>/` (normally `outputs/<kind>.next`) or `outputs/<kind>` itself |
 | `RECORD_CONFIG_MISMATCH` | `--config` is outside the project, inside the output, not a regular file, or its sha256 differs from the config the `rig-run/1` record or the `rig-run/2` or `rig-run/3` build record names | pass the config the parts or rig output was built from, kept under `specs/rig/` |
-| `RECORD_REPLACEMENT_INVALID` | the staged manifest does not identify the supplied literal Parts receipt, its producer reader or spec is unavailable, the receipt is malformed, `change` is present with a value other than `"depth"`, or a stored receipt no longer matches its byte binding | install Parts with the reader for the receipt's change class and stage the original `rig-parts-replacement/1` receipt under the staged `rig/`, or restore the bound receipt |
+| `RECORD_REPLACEMENT_INVALID` | the staged manifest does not identify the supplied literal Parts receipt, its producer reader or spec is unavailable, the depth verifier is unavailable for a depth receipt, the receipt is malformed, `change` is present with a value other than `"depth"`, or a stored receipt no longer matches its byte binding | install Parts with the reader for the receipt's change class (and the #1643 verifier for depth) and stage the original `rig-parts-replacement/1` receipt under the staged `rig/`, or restore the bound receipt |
 | `RECORD_REPLACEMENT_SOURCE_MISMATCH` | the prior parts record fails to select one source manifest, a recorded file differs from disk, an extra adopted source file is absent from the receipt's omissions, or Parts' source digest differs from the receipt | restore changed or missing recorded files and derive a fresh replacement from the recorded Parts directory |
-| `RECORD_REPLACEMENT_RESULT_MISMATCH` | Parts' result digest or the receipt's file declarations differ from the staged set, or a depth receipt fails to classify the complete inventories or declares a change outside `parts.json` and manifest-owned depth sheets | stage the exact replacement result and rerun `rig-parts check-parts` |
+| `RECORD_REPLACEMENT_RESULT_MISMATCH` | Parts' result digest or the colour receipt's file declarations differ from the staged set, or Parts' depth verifier refuses the delta between the recorded source and staged result | stage the exact replacement result and rerun `rig-parts check-parts` |
 | `RECORD_MOTION_RIG_INVALID` | the current rig lacks a valid compiled-model binding, those model bytes are missing or changed, or the render run's skeleton or any supplied atlas or model input differs in path or hash from the recorded rig | restore or record the current rig, render from its bound build and record motion again |
 | `RECORD_MOTION_FRAMES_INVALID` | the render folder lacks a readable `rigc-frames/1` `frames.json` with a nonempty `sets` array, or the supplied render run omits its `frames.json` output | render again into a clean output folder and record motion |
 | `MOTION_LOOP_SEAM_POLICY_INVALID` | `specs/motion/loop-seam.json` is unreadable or has no valid channel delta, pixel count or warm-up cap | set a channel delta from 0 through 255 and nonnegative safe integer counts |
@@ -2290,6 +2290,14 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 `current.parts.replacement.change` is optional. Absence denotes a colour
 replacement. `"depth"` denotes a depth replacement. Another stored value
 refuses with `CURRENT_MALFORMED`.
+
+For depth, run `rig-parts depth-apply --source-sha256 <recorded Parts tree digest>`
+with the prepared recipe, manifest and rig config. Stage the bundle's `set/`
+as `outputs/parts.next/rig/`, run `rig-parts check-parts` with output in
+`outputs/parts.next/check/`, then pass the receipt named by
+`rig/parts.json` to `rig-create record parts --from outputs/parts.next --replacement-record <receipt>`.
+Create binds both tree digests and uses Parts' `verifyDepthReplacementDelta`
+to validate the staged tree against the recorded source.
 
 A recorded Parts replacement also marks the prior rig, motion and direction
 records `OUTPUT_STALE`. Rebuild the rig and its check with the new recorded

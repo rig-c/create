@@ -1,8 +1,13 @@
 [
   {
     "file": "tests/amendment-replay.test.ts",
-    "name": "#1279 next alone walks a part amendment to accepted",
-    "reason": "Replays the Parts-scoped reset through the offered commands and checks the final handoff"
+    "name": "#1288 next cannot hand off the old rig after replaying a changed part",
+    "reason": "Replays a real layer pixel edit through the offered commands and checks that the old rig remains blocked"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1288 record parts refuses to reuse a pre-amendment assemble run without writing",
+    "reason": "Checks that the retained public assemble run cannot satisfy a newer part amendment"
   },
   {
     "file": "tests/amendment-replay.test.ts",

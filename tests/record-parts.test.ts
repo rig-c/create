@@ -32,8 +32,10 @@ const PAINTING = 'inputs/painting.png';
 const LAYERS_DIR = 'derived/layers';
 const LAYERS_MANIFEST = `${LAYERS_DIR}/layers.json`;
 const CONFIG = 'specs/rig/config.json';
+const FULL_PNGS = ['background.png', 'eye_l.png', 'eye_r.png', 'face.png', 'lantern.png', 'torso.png'];
 
 const sha = (bytes: Buffer | string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
+const binding = (dir: string, path: string) => ({ path, sha256: sha(readFileSync(join(dir, path))) });
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 const parts = (dir: string): JsonObject => (read(dir).current as JsonObject).parts as JsonObject;
 const rig = (dir: string): JsonObject => (read(dir).current as JsonObject).rig as JsonObject;
@@ -42,6 +44,18 @@ const codes = (findings: { code: string }[], code: string): number => findings.f
 function write(dir: string, path: string, bytes: string | Buffer | Uint8Array): void {
   mkdirSync(dirname(join(dir, path)), { recursive: true });
   writeFileSync(join(dir, path), bytes);
+}
+
+function produceParts(dir: string, head?: string): void {
+  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
+  const assembled = Bun.spawnSync([process.execPath, PARTS_BIN,
+    'assemble', '--source', PAINTING, '--full', LAYERS_DIR, ...(head ? ['--head', head] : []), '--config', CONFIG, '--out', NEXT],
+    { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  if (assembled.exitCode !== 0) throw new Error(`assemble failed: ${assembled.stderr}\n${assembled.stdout}`);
+  const checked = Bun.spawnSync([process.execPath, PARTS_BIN,
+    'check-parts', '--parts', `${NEXT}/rig`, '--out', `${NEXT}/check`],
+    { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  if (checked.exitCode !== 0) throw new Error(`check-parts failed: ${checked.stderr}\n${checked.stdout}`);
 }
 
 let cachedTemplate: string | undefined;
@@ -81,15 +95,7 @@ function builtTemplate(): string {
     seethrough: EXAMPLE_SEETHROUGH,
     assemble: { rig_scale: 1, plan: blocks.map(block => [block.name, 'full', block.tag]) },
   }, null, 2)}\n`);
-  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
-  const assembled = Bun.spawnSync([process.execPath, PARTS_BIN,
-    'assemble', '--source', PAINTING, '--full', LAYERS_DIR, '--config', CONFIG, '--out', NEXT],
-    { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
-  if (assembled.exitCode !== 0) throw new Error(`assemble failed: ${assembled.stderr}\n${assembled.stdout}`);
-  const checked = Bun.spawnSync([process.execPath, PARTS_BIN,
-    'check-parts', '--parts', `${NEXT}/rig`, '--out', `${NEXT}/check`],
-    { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
-  if (checked.exitCode !== 0) throw new Error(`check-parts failed: ${checked.stderr}\n${checked.stdout}`);
+  produceParts(dir);
   cachedTemplate = dir;
   return dir;
 }
@@ -134,6 +140,9 @@ test('record parts writes current.parts with the §1.3 shape and renames the pro
   const dir = project({ withLedger: false });
   const before = checkProject(dir);
   const producerBytes = treeDigest(join(dir, NEXT));
+  const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as JsonObject;
+  expect(run.wrapper_pngs).toEqual(FULL_PNGS.map(path =>
+    ({ role: 'full', path, sha256: binding(dir, `${LAYERS_DIR}/${path}`).sha256 })));
   expect(record(dir).exit).toBe(0);
   expect(existsSync(join(dir, NEXT))).toBe(false);
   expect(treeDigest(join(dir, 'outputs/parts'))).toEqual(producerBytes);
@@ -141,10 +150,8 @@ test('record parts writes current.parts with the §1.3 shape and renames the pro
   expect(Object.keys(node)).toEqual(['at', 'built_by', 'built_with', 'files', 'files_sha256', 'built_from', 'run', 'report']);
   expect(node.built_with).toEqual({ '@rig-c/parts': PINNED_PACKAGES['@rig-c/parts'] });
   expect(node.built_from).toEqual([
-    { path: LAYERS_MANIFEST, sha256: sha(readFileSync(join(dir, LAYERS_MANIFEST))) },
-    { path: PAINTING, sha256: sha(readFileSync(join(dir, PAINTING))) },
-    { path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) },
-  ]);
+    ...FULL_PNGS.map(path => `${LAYERS_DIR}/${path}`), LAYERS_MANIFEST, PAINTING, CONFIG,
+  ].sort().map(path => binding(dir, path)));
   expect(node.run).toEqual({ path: 'outputs/parts/run.json', sha256: sha(readFileSync(join(dir, 'outputs/parts/run.json'))) });
   expect(node.report).toEqual({ path: 'outputs/parts/check/parts-check.json', sha256: sha(readFileSync(join(dir, 'outputs/parts/check/parts-check.json'))) });
   const files = node.files as { path: string; sha256: string }[];
@@ -192,42 +199,54 @@ test('a second record replaces outputs/parts and deletes the old tree, leaving n
 
 test('a new-convention assemble record (--out-relative paths and <dir>/layers.json) records and rebinds in place with built_from unchanged', () => {
   const dir = project({ withLedger: false });
-  const headManifest = 'derived/head/layers.json';
-  write(dir, headManifest, '{"width":128,"height":128,"layers":[]}\n');
-  // rig-parts#1555 (src/runstamp.ts buildAssembleInputs + src/outputpaths.ts recordedInputPath):
-  // every assemble input is relative to --out, and a See-through directory names <dir>/layers.json directly.
-  const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as {
-    config: { path: string; sha256: string };
-    inputs: { role: string; path: string; sha256: string }[];
+  const head = 'derived/head';
+  const headManifest = `${head}/layers.json`;
+  const fullPng = 'detail/lantern.png';
+  const headPng = 'portraits/face crop.png';
+  const full = JSON.parse(readFileSync(join(dir, LAYERS_MANIFEST), 'utf8')) as {
+    width: number; height: number; layers: { filename: string }[];
   };
-  run.config = { path: posix.relative(NEXT, CONFIG), sha256: sha(readFileSync(join(dir, CONFIG))) };
-  run.inputs = [
-    { role: 'source', path: posix.relative(NEXT, PAINTING), sha256: sha(readFileSync(join(dir, PAINTING))) },
-    { role: 'full', path: posix.relative(NEXT, LAYERS_MANIFEST), sha256: sha(readFileSync(join(dir, LAYERS_MANIFEST))) },
-    { role: 'head', path: posix.relative(NEXT, headManifest), sha256: sha(readFileSync(join(dir, headManifest))) },
-  ];
-  expect(run.inputs.map(i => i.path)).toEqual([
-    '../../inputs/painting.png',
-    '../../derived/layers/layers.json',
-    '../../derived/head/layers.json',
+  const lantern = full.layers.find(layer => layer.filename === 'lantern.png')!;
+  write(dir, `${LAYERS_DIR}/${fullPng}`, readFileSync(join(dir, LAYERS_DIR, lantern.filename)));
+  lantern.filename = fullPng;
+  write(dir, LAYERS_MANIFEST, JSON.stringify(full));
+  const face = full.layers.find(layer => layer.filename === 'face.png')!;
+  const faceBytes = readFileSync(join(dir, LAYERS_DIR, face.filename));
+  write(dir, `${head}/${headPng}`, faceBytes);
+  write(dir, `${head}/portraits/unused.png`, faceBytes);
+  write(dir, headManifest, JSON.stringify({ ...full, layers: [{ ...face, filename: headPng }] }));
+  const config = JSON.parse(readFileSync(join(dir, CONFIG), 'utf8')) as JsonObject;
+  (config.seethrough as JsonObject).head_box = [0, 0, full.width, full.height];
+  write(dir, CONFIG, JSON.stringify(config));
+  rmSync(join(dir, NEXT), { recursive: true });
+  produceParts(dir, head);
+
+  const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as JsonObject;
+  expect(run.inputs).toEqual([
+    { role: 'source', path: '../../inputs/painting.png', sha256: binding(dir, PAINTING).sha256 },
+    { role: 'full', path: '../../derived/layers/layers.json', sha256: binding(dir, LAYERS_MANIFEST).sha256 },
+    { role: 'head', path: '../../derived/head/layers.json', sha256: binding(dir, headManifest).sha256 },
   ]);
-  write(dir, `${NEXT}/run.json`, JSON.stringify(run));
+  const fullPngs = FULL_PNGS.map(path => path === 'lantern.png' ? fullPng : path).sort();
+  expect(run.wrapper_pngs).toEqual([
+    ...fullPngs.map(path => ({ role: 'full', path, sha256: binding(dir, `${LAYERS_DIR}/${path}`).sha256 })),
+    { role: 'head', path: headPng, sha256: binding(dir, `${head}/${headPng}`).sha256 },
+  ]);
 
   expect(record(dir).exit).toBe(0);
   expect(existsSync(join(dir, NEXT))).toBe(false);
   const initialBuiltFrom = parts(dir).built_from;
   expect(initialBuiltFrom).toEqual([
-    { path: headManifest, sha256: sha(readFileSync(join(dir, headManifest))) },
-    { path: LAYERS_MANIFEST, sha256: sha(readFileSync(join(dir, LAYERS_MANIFEST))) },
-    { path: PAINTING, sha256: sha(readFileSync(join(dir, PAINTING))) },
-    { path: CONFIG, sha256: sha(readFileSync(join(dir, CONFIG))) },
-  ]);
+    ...fullPngs.map(path => `${LAYERS_DIR}/${path}`), `${head}/${headPng}`, headManifest, LAYERS_MANIFEST, PAINTING, CONFIG,
+  ].sort().map(path => binding(dir, path)));
 
   // §4.4 in-place rebind (--from outputs/parts --config specs/rig/config.json): same depth as outputs/parts.next, so built_from is unchanged.
   expect(recordCommand(['parts', dir, '--from', 'outputs/parts', '--config', CONFIG], testClock.now()).exit).toBe(0);
   expect(parts(dir).built_from).toEqual(initialBuiltFrom);
   expect(checkProject(dir).refusals.filter(f => f.code === 'CURRENT_MALFORMED')).toEqual([]);
-  expect(codes(checkProject(dir).warnings, 'OUTPUT_STALE')).toBe(0);
+  const { warnings } = checkProject(dir);
+  expect(codes(warnings, 'OUTPUT_STALE')).toBe(0);
+  expect(codes(warnings, 'PARTS_WRAPPER_PNGS_UNBOUND')).toBe(0);
 });
 
 test('an old-convention assemble record (cwd-relative paths and See-through directory path) still records and rebinds in place', () => {
@@ -237,7 +256,9 @@ test('an old-convention assemble record (cwd-relative paths and See-through dire
   write(dir, headManifest, '{"width":128,"height":128,"layers":[]}\n');
   const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as {
     inputs: { role: string; path: string; sha256: string }[];
+    wrapper_pngs?: unknown;
   };
+  delete run.wrapper_pngs;
   run.inputs = [
     { role: 'source', path: PAINTING, sha256: sha(readFileSync(join(dir, PAINTING))) },
     { role: 'full', path: LAYERS_DIR, sha256: sha(readFileSync(join(dir, LAYERS_MANIFEST))) },
@@ -245,7 +266,7 @@ test('an old-convention assemble record (cwd-relative paths and See-through dire
   ];
   write(dir, `${NEXT}/run.json`, JSON.stringify(run));
 
-  expect(record(dir).exit).toBe(0);
+  expect(record(dir)).toMatchObject({ exit: 0, stderr: expect.stringContaining('WARN PARTS_WRAPPER_PNGS_UNBOUND') });
   const expectedBuiltFrom = [
     { path: headManifest, sha256: sha(readFileSync(join(dir, headManifest))) },
     { path: LAYERS_MANIFEST, sha256: sha(readFileSync(join(dir, LAYERS_MANIFEST))) },
@@ -256,6 +277,9 @@ test('an old-convention assemble record (cwd-relative paths and See-through dire
 
   expect(recordCommand(['parts', dir, '--from', 'outputs/parts', '--config', CONFIG], testClock.now()).exit).toBe(0);
   expect(parts(dir).built_from).toEqual(expectedBuiltFrom);
+  expect(checkProject(dir).warnings).toContainEqual(expect.objectContaining({
+    code: 'PARTS_WRAPPER_PNGS_UNBOUND', path: 'outputs/parts/run.json.wrapper_pngs',
+  }));
 });
 
 test.each([
@@ -305,6 +329,12 @@ test.each([
   ['config differs from the run', (dir: string) => write(dir, CONFIG, '{"changed":true}\n'), 'RECORD_CONFIG_MISMATCH'],
   ['painting changed after assemble', (dir: string) => write(dir, PAINTING, 'changed painting bytes'), 'RECORD_INPUT_CHANGED'],
   ['See-through layers.json changed after assemble', (dir: string) => write(dir, LAYERS_MANIFEST, '{"changed":true}\n'), 'RECORD_INPUT_CHANGED'],
+  ['wrapper PNG path traverses outside the manifest directory', (dir: string) => {
+    const path = `${NEXT}/run.json`;
+    const run = JSON.parse(readFileSync(join(dir, path), 'utf8')) as { wrapper_pngs: { path: string }[] };
+    run.wrapper_pngs[0]!.path = '../background.png';
+    write(dir, path, JSON.stringify(run));
+  }, 'RECORD_RUN_INVALID'],
   ['assemble run input resolves outside the project', (dir: string) => {
     const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as { inputs: { role: string; path: string; sha256: string }[] };
     run.inputs[0]!.path = '../outside/painting.png';
@@ -345,12 +375,14 @@ test.each([
   ['run record command is rig instead of assemble', (dir: string) => {
     const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as JsonObject;
     delete run.inputs;
+    delete run.wrapper_pngs;
     run.command = 'rig';
     write(dir, `${NEXT}/run.json`, JSON.stringify(run));
   }, 'RECORD_RUN_INVALID'],
   ['run record lacks assemble inputs', (dir: string) => {
     const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as JsonObject;
     delete run.inputs;
+    delete run.wrapper_pngs;
     write(dir, `${NEXT}/run.json`, JSON.stringify(run));
   }, 'RECORD_RUN_INVALID'],
   ['output differs from the run', (dir: string) => write(dir, `${NEXT}/rig/parts.json`, '{}'), 'RECORD_RUN_INVALID'],
@@ -546,10 +578,10 @@ test('check validates current.parts shape under CURRENT_MALFORMED and leaves pro
   currentParts.rebuild = { recorded: false, note: 'not on parts' };
   // Extra keys on parts are harmless, whereas a built_from naming outputs/parts itself or a broken files_sha256 refuses CURRENT_MALFORMED.
   delete currentParts.rebuild;
-  (currentParts.built_from as JsonObject[]).push({ path: 'outputs/parts/rig/parts.json', sha256: 'a'.repeat(64) });
-  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(p, null, 2)}\n`);
-  const bad = checkProject(dir);
-  expect(bad.refusals.filter(f => f.code === 'CURRENT_MALFORMED').map(f => f.path)).toEqual(['current.parts.built_from[3]']);
+  const bindings = currentParts.built_from as JsonObject[];
+  const index = bindings.push({ path: 'outputs/parts/rig/parts.json', sha256: 'a'.repeat(64) }) - 1;
+  const bad = checkProject(dir, p);
+  expect(bad.refusals.filter(f => f.code === 'CURRENT_MALFORMED').map(f => f.path)).toEqual([`current.parts.built_from[${index}]`]);
   // TreeFiles helper still matches outputs/parts on disk.
   expect(treeFiles(dir, 'outputs/parts').length).toBeGreaterThan(0);
 });

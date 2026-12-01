@@ -261,23 +261,8 @@ interface CurrentHandoff {
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
   (CurrentHandoff & { readonly rig_version?: undefined });
 
-// Keep this part-amendment veto until rig-c/parts#1645 supplies the build input bindings.
-export function currentRigAmendmentFinding(project: JsonObject, rig: JsonObject) {
-  const at = Date.parse(String(rig.at));
-  const cutoff = collectAmendments(project, []).find(amendment =>
-    amendment.target.kind === 'part' && stageIndex(amendment.stage) <= stageIndex(RIG_REVIEW) && at <= amendment.at);
-  if (!cutoff) return;
-  const path = 'current.rig';
-  const fix = 'rebuild the rig, run rig-create record rig --from <dir> --config <file>, then advance past rig-review';
-  return { code: 'HANDOFF_RIG_AMENDED', path, fix,
-    message: `${path}: the rig recorded at ${String(rig.at)} is covered by amendments[${cutoff.index}] at ${new Date(cutoff.at).toISOString()}; ${fix}` };
-}
-
-/** Current rig readiness from part amendments, live bindings and recorded step resets. */
-export function currentRigHandoffFinding(project: JsonObject, rig: JsonObject, report: Pick<CheckReport, 'warnings'>): (Finding & { fix: string }) | undefined {
-  const amended = currentRigAmendmentFinding(project, rig);
-  if (amended) return amended;
-
+/** Current rig readiness from live bindings and recorded step resets. */
+function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport, 'warnings'>): (Finding & { fix: string }) | undefined {
   const path = 'current.rig';
   const stale = report.warnings.find(finding => finding.code === 'OUTPUT_STALE' && finding.path === path);
   if (stale) return { ...stale, fix: 'rebuild upstream outputs first and record the rig with rig-create record rig' };
@@ -305,7 +290,7 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   }
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
-  const finding = currentRigHandoffFinding(project, node, checkProject(dir, project, { now, readOnly: true }));
+  const finding = currentRigHandoffFinding(project, checkProject(dir, project, { now, readOnly: true }));
   if (finding) refuse(finding.code, finding.message);
   const files = (node.files as JsonObject[]).map(file => {
     const path = file.path as string;

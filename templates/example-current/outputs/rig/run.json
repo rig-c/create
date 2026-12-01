@@ -2,7 +2,7 @@
  "spec": "rig-run/1",
  "package": {
   "name": "@rig-c/parts",
-  "version": "2.70.0"
+  "version": "2.71.0"
  },
  "command": "rig",
  "started_at": "2026-11-30T05:00:00.000Z",

@@ -14,12 +14,13 @@ import { asArray, isObject, type Finding } from './check.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
-import { runArgvProblem } from './run-record.ts';
+import { runArgvProblem, validateRunRecord } from './run-record.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
+export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
 export type CurrentKind = (typeof CURRENT_KINDS)[number];
 type FileBinding = { path: string; sha256: string };
 
@@ -423,6 +424,38 @@ function regularProjectFile(dir: string, rel: string): string | undefined {
   } catch { return undefined; }
 }
 
+function partsWrapperPngWarning(dir: string, node: JsonObject): Finding | undefined {
+  const root = outputRoot('parts');
+  const path = `${root}/${RUN_RECORD_NAME}`;
+  if (node.adopted !== undefined || node.replacement !== undefined || !isObject(node.run) || node.run.path !== path) return;
+  const file = regularProjectFile(dir, path);
+  if (!file) return;
+  let run: JsonObject;
+  try {
+    const bytes = readFileSync(file);
+    if (sha256(bytes) !== node.run.sha256) return;
+    const raw = JSON.parse(bytes.toString('utf8')) as Json;
+    if (!isObject(raw) || raw.command !== 'assemble' || Object.hasOwn(raw, 'wrapper_pngs')) return;
+    run = validateRunRecord(bytes, path, { specs: ['rig-run/1'], allowAssembleInputs: true }).record;
+  } catch { return; }
+  const manifests = asArray(node.built_from).filter(isObject)
+    .filter(binding => posix.basename(String(binding.path)) === 'layers.json');
+  const hasWrapper = asArray(run.inputs).filter(isObject).some(input => {
+    if ((input.role !== 'full' && input.role !== 'head') || typeof input.path !== 'string') return false;
+    // New reports name the manifest relative to the original staging directory.
+    // Older reports could name the wrapper directory relative to the project root.
+    const raw = input.path;
+    const namesManifest = posix.basename(raw) === 'layers.json';
+    const legacyManifest = posix.join(raw, 'layers.json');
+    return manifests.some(binding => binding.sha256 === input.sha256
+      && (namesManifest || binding.path === legacyManifest));
+  });
+  if (!hasWrapper) return;
+  const at = `${path}.wrapper_pngs`;
+  return { code: PARTS_WRAPPER_PNGS_UNBOUND, path: at,
+    message: `${at}: the recorded assemble run binds a wrapper manifest but has no PNG inventory; rerun rig-parts assemble with a version that reports wrapper_pngs and record parts again` };
+}
+
 /**
  * Identify the `current.parts.built_from` entry that `record parts` bound from `--config`:
  * `record parts` verifies `sha256(config) === run.config.sha256` before sorting `built_from`,
@@ -571,6 +604,9 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   const rig = nodes.get('rig');
+  const parts = nodes.get('parts');
+  const wrapperWarning = parts && partsWrapperPngWarning(dir, parts);
+  if (wrapperWarning) warnings.push(wrapperWarning);
   const rigVersion = isObject(rig?.adopted) ? rig.adopted.version : undefined;
   const adoptedRigDependents = new Set<CurrentKind>();
   // Direct staleness: a replaced rig basis or a changed built_from input.

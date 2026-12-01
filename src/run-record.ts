@@ -30,6 +30,7 @@ const TOP_KEYS: Record<Exclude<RunSpec, 'rig-run/2'>, readonly string[]> = {
 };
 const ASSEMBLE_RUN_KEYS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs'];
 const ASSEMBLE_INPUT_ROLES = ['source', 'full', 'head'];
+const ASSEMBLE_WRAPPER_KEYS = [...ASSEMBLE_RUN_KEYS.slice(0, -1), 'wrapper_pngs', 'outputs'];
 
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const absolute = (path: string): boolean => isAbsolute(path) || win32.isAbsolute(path);
@@ -119,6 +120,28 @@ function validatePartsBuildInputs(inputs: Json | undefined, path: string): void 
   }
 }
 
+function validateWrapperPngs(rows: Json | undefined, path: string): void {
+  if (!Array.isArray(rows)) fail('RUN_RECORD_MALFORMED', path, 'wrapper_pngs must be an array');
+  let previousRole = '';
+  let previousPath = '';
+  for (const [index, row] of rows.entries()) {
+    const at = `${path}[${index}]`;
+    if (!isObject(row) || !isDeepStrictEqual(Object.keys(row), ['role', 'path', 'sha256'])
+      || (row.role !== 'full' && row.role !== 'head')
+      || typeof row.path !== 'string' || !row.path || absolute(row.path)
+      || /^[a-z]:/i.test(row.path) || row.path.includes('\\') || row.path.includes('\0')
+      || row.path.split('/').some(segment => segment === '' || segment === '.' || segment === '..')
+      || !hex64(row.sha256)) {
+      fail('RUN_RECORD_MALFORMED', at, 'expected role (full or head), a canonical manifest-relative path and a lowercase SHA-256 in that order');
+    }
+    if (row.role < previousRole || (row.role === previousRole && row.path <= previousPath)) {
+      fail('RUN_RECORD_MALFORMED', at, 'rows must sort by full then head and by path within each role, without duplicates');
+    }
+    previousRole = row.role;
+    previousPath = row.path;
+  }
+}
+
 export function validateRunRecord(
   bytes: Buffer,
   path: string,
@@ -134,8 +157,9 @@ export function validateRunRecord(
   }
   const spec = parsed.spec;
   const assembleInputs = options.allowAssembleInputs && spec === 'rig-run/1' && parsed.command === 'assemble' && Object.hasOwn(parsed, 'inputs');
+  const wrapperPngs = assembleInputs && Object.hasOwn(parsed, 'wrapper_pngs');
   const keys = assembleInputs
-    ? ASSEMBLE_RUN_KEYS
+    ? (wrapperPngs ? ASSEMBLE_WRAPPER_KEYS : ASSEMBLE_RUN_KEYS)
     : spec === 'rig-run/2'
       ? (parsed.command === 'build' || (parsed.command !== 'check' && Object.hasOwn(parsed, 'config')) ? RIG_RUN_2_BUILD_KEYS : RIG_RUN_2_CHECK_KEYS)
       : TOP_KEYS[spec];
@@ -189,6 +213,7 @@ export function validateRunRecord(
           fail('RUN_RECORD_MALFORMED', `${path}.inputs[${index}]`, `expected role ${ASSEMBLE_INPUT_ROLES[index]}, a working-directory-relative path and 64-hex sha256 in that order`);
         }
       }
+      if (wrapperPngs) validateWrapperPngs(parsed.wrapper_pngs, `${path}.wrapper_pngs`);
     }
   } else if (spec === 'rigc-run/1' || spec === 'rigc-run/2') {
     const roles = spec === 'rigc-run/1' ? RIGC_INPUT_ROLES : RIGC_RENDER_INPUT_ROLES;
@@ -252,6 +277,37 @@ export function validateRunRecord(
   }
 
   return { spec, record: parsed };
+}
+
+/** The producer already selected the files. Only rebase their paths and collapse identical bindings. */
+export function assembleWrapperPngBindings(
+  run: JsonObject, at: string, inputs: ReadonlyMap<string, string>, outputRoots: readonly string[],
+): { path: string; sha256: string }[] {
+  const rows = run.wrapper_pngs;
+  if (!Array.isArray(rows)) return [];
+  const manifests = new Map([...inputs].filter(([role, path]) =>
+    (role === 'full' || role === 'head') && posix.basename(path) === 'layers.json'));
+  if (manifests.size === 0) {
+    fail('RECORD_BUILT_FROM_INVALID', at, 'wrapper_pngs is present but neither full nor head binds a wrapper manifest');
+  }
+  const bindings = new Map<string, string>();
+  for (const [index, row] of (rows as JsonObject[]).entries()) {
+    const where = `${at}[${index}]`;
+    const manifest = manifests.get(String(row.role));
+    if (!manifest) fail('RECORD_BUILT_FROM_INVALID', where, `role ${String(row.role)} does not bind a wrapper manifest`);
+    const path = posix.join(posix.dirname(manifest), String(row.path));
+    if (outputRoots.some(root => path === root || path.startsWith(`${root}/`)) || isRunRecordOutputName(path)
+      || path === 'outputs/direction/check/check.json') {
+      fail('RECORD_BUILT_FROM_INVALID', where, `${path} is in a protected tree or names a provenance report`);
+    }
+    const digest = String(row.sha256);
+    const previous = bindings.get(path);
+    if (previous !== undefined && previous !== digest) {
+      fail('RECORD_BUILT_FROM_INVALID', where, `conflicting wrapper PNG hashes for ${path}`);
+    }
+    bindings.set(path, digest);
+  }
+  return [...bindings].map(([path, sha256]) => ({ path, sha256 }));
 }
 
 export function checkRegisteredRuns(

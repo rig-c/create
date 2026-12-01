@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, renameSync, rmSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { collectAmendments } from './amend.ts';
 import { acquireCandidateRecordWrite, retireSupersededCandidates } from './candidate-command.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
@@ -15,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -34,7 +33,7 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
-import { RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
+import { assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -242,6 +241,7 @@ function recordPartsInputs(
     return undefined;
   };
 
+  const inputs = new Map<string, string>();
   for (const input of run.inputs as JsonObject[]) {
     const rawInput = String(input.path);
     const expectedSha256 = String(input.sha256);
@@ -259,13 +259,13 @@ function recordPartsInputs(
     const rootCandidate = (input.role === 'full' || input.role === 'head') && rootIsDir
       ? (rawRoot === '.' ? 'layers.json' : `${rawRoot}/layers.json`)
       : rawRoot;
-
     const candidates = fromCandidate === rootCandidate ? [fromCandidate] : [fromCandidate, rootCandidate];
     // The first candidate whose bytes match is the file assemble read; its policy refusal stands, with no fallback.
     const candidate = candidates.find(c => matchesHash(c, expectedSha256));
     if (candidate !== undefined) {
       const problem = policyRefusal(candidate, where);
       if (problem) refuse(problem.code, problem.message);
+      inputs.set(String(input.role), candidate);
       if (!builtFrom.some(entry => entry.path === candidate)) builtFrom.push({ path: candidate, sha256: expectedSha256 });
     } else {
       const observed = candidates.flatMap(c => {
@@ -278,6 +278,23 @@ function recordPartsInputs(
         `${where}: neither ${fromCandidate} (from ${from}) nor ${rootCandidate} (from project root) matches the sha256 ${expectedSha256} assemble read${observed.length ? ` (${observed.join('; ')})` : ''}; run rig-parts assemble from the project root on inputs inside the project and record again`,
       );
     }
+  }
+  const at = `${from}/${RUN_RECORD_NAME}.wrapper_pngs`;
+  let pngs: FileHash[];
+  try { pngs = assembleWrapperPngBindings(run, at, inputs, [from, root, `${root}.next`]); }
+  catch (error) {
+    if (!(error instanceof RunRecordError)) throw error;
+    return refuse(error.code, `${error.path}: ${error.why}; rerun rig-parts assemble with retained project inputs and record again`);
+  }
+  for (const binding of pngs) {
+    const existing = builtFrom.find(entry => entry.path === binding.path);
+    if (existing && existing.sha256 !== binding.sha256) {
+      refuse('RECORD_BUILT_FROM_INVALID', `${at}: ${binding.path} has conflicting input hashes; rerun rig-parts assemble and record again`);
+    }
+    if (!matchesHash(binding.path, binding.sha256)) {
+      refuse('RECORD_INPUT_CHANGED', `${at}: ${binding.path} is not a literal project file with sha256 ${binding.sha256}; restore the consumed PNG or rerun rig-parts assemble and record again`);
+    }
+    if (!existing) builtFrom.push(binding);
   }
 }
 
@@ -445,15 +462,6 @@ function recordPartsOrRig(
     recordPartsInputs(dir, from, root, run, builtFrom);
     reportRel = partsReportRel;
     readPartsCheck(dir, from);
-    const recordedAt = Date.parse(at);
-    const latestPartAmendment = collectAmendments(project, [])
-      .filter(amendment => amendment.target.kind === 'part' && amendment.at <= recordedAt)
-      .sort((a, b) => b.at - a.at || b.index - a.index)[0];
-    const finishedAt = String(run.finished_at);
-    if (latestPartAmendment && Date.parse(finishedAt) < latestPartAmendment.at) {
-      refuse('RECORD_PARTS_RUN_PREDATES_AMENDMENT',
-        `${from}/${RUN_RECORD_NAME}.finished_at: the assemble run finished at ${finishedAt}, before amendments[${latestPartAmendment.index}] at ${new Date(latestPartAmendment.at).toISOString()}; re-run rig-parts assemble with the amended inputs and a current producer clock, run rig-parts check-parts, and record again`);
-    }
   } else {
     reportRel = `${CHECK_DIR}/${RIG_CHECK_REPORT_FILE}`;
     const reportPath = `${from}/${reportRel}`;
@@ -1091,7 +1099,9 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const migrationWarning = migration.changed || migration.failed ? undefined : migration.warning;
     // Keep machine-readable stdout a single JSON value.
     const notice = migration.changed ? GITIGNORE_MIGRATION_LINE : undefined;
-    const stderr = [notice, replacementWarning, migrationWarning, commitWarning].filter(Boolean).join('\n');
+    const unboundPngs = kind === 'parts' && after.warnings.find(warning => warning.code === PARTS_WRAPPER_PNGS_UNBOUND);
+    const stderr = [notice, replacementWarning, migrationWarning, commitWarning,
+      unboundPngs && `rig-create: WARN ${unboundPngs.code}: ${unboundPngs.message}`].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
     const inputs = details.built_from.map(binding => binding.path).join(', ');
     const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputs ? `; built from ${inputs}` : ''}`;

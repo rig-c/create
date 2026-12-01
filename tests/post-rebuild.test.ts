@@ -517,7 +517,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   }
   const resumed = next();
   noQuestions(resumed);
-  expect(resumed).toMatchObject({ stage: 'post', effective_stage: 'rigging' });
+  expect(resumed).toMatchObject({ stage: 'post', effective_stage: 'post' });
   expect(repairMoves(resumed)).toEqual(genuine);
   expect(resumed.moves, formatNext(resumed)).toContainEqual(expect.objectContaining({
     field: 'plan.steps[motion].status', command: expect.stringContaining('rig-create step-status motion in-progress '),
@@ -536,11 +536,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const resetField = `amendments[${amendments.length}]`;
   const redoRows = (report: ReturnType<typeof nextProject>) => report.moves
     .filter(move => move.lapse?.target_field.startsWith('plan.steps['));
-  expect(redoRows(resumed), formatNext(resumed)).toEqual(['camera', 'composition'].map(row => expect.objectContaining({
-    field: resetField, awaits: `plan.steps[${row}].status`,
-    lapse: expect.objectContaining({ code: 'AMENDED_STEP', source_field: resetField,
-      target_field: `plan.steps[${row}]`, amendment_id: 'wind' }),
-  })));
+  for (const id of ['camera', 'composition']) expect(step(project(), id).status).toBe('pending');
 
   // Execute the shell commands as printed, with fixture binaries and a fixed clock per write.
   const bin = join(dir, 'derived', 'next-walk-bin');
@@ -669,6 +665,9 @@ test('#1270 a same-rig motion-track amendment waits for fresh motion before carr
   writeFileSync(join(dir, words), 'Rerender the recorded idle with the same rig.\n');
   cli('amend', 'rigging', '.', '--kind', 'motion-track', '--target', 'idle', '--change', 'specs/motion/loop-seam.json',
     '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent');
+  expect(nextProject(dir, now).moves).toContainEqual(expect.objectContaining({
+    command: `rig-create step-status motion in-progress ${dir} --by agent`,
+  }));
   for (const status of ['in-progress', 'done']) cli('step-status', 'motion', status, '.', '--by', 'agent');
   for (const stage of ['rig-review', 'post-interview', 'post']) cli('advance', stage, '.');
   const waiting = nextProject(dir, now);
@@ -708,6 +707,9 @@ test('#1270 a rigging config-field amendment retains the full reset', () => {
   }
   expect(after.interview).toEqual(before.interview!);
   const next = nextProject(dir, EXAMPLE_NOW);
-  expect(next).toMatchObject({ effective_stage: 'rigging', refusals: [] });
+  expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
+  expect(next.moves).toContainEqual(expect.objectContaining({
+    command: `rig-create step-status bones in-progress ${dir} --by agent`,
+  }));
   expect(warning(next)).toBeUndefined();
 });

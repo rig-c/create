@@ -533,14 +533,17 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
 
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
   missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
-  project: JsonObject = {}): NextReport {
+  project: JsonObject, deferAmendedMotion: boolean): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
   const amendment = amendedRigConfigBinding(dir, project, rigNode);
   const amendedConfig = amendment?.path;
-  const partsStale = warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === 'current.parts');
+  const staleFinding = (kind: CurrentKind) => warnings.find(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
+  const partsStale = staleFinding('parts') !== undefined;
+  const waitForRig = deferAmendedMotion && (partsStale || staleFinding('rig') !== undefined);
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
-    const finding = warnings.find(w => w.code === 'OUTPUT_STALE' && w.path === `current.${kind}`);
+    if (kind === 'motion' && waitForRig) return [];
+    const finding = staleFinding(kind);
     const node = current[kind];
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {
       const replaced = supersededByPartsReplacement(current.parts, kind, node);

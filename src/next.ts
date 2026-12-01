@@ -39,7 +39,7 @@ import {
   type Finding,
   type Item,
 } from './check.ts';
-import { amendedAnswerId, amendmentLapsedSteps, amendmentResetsStep, collectAmendments, liveRecordedSignoff } from './amend.ts';
+import { amendedAnswerId, amendmentLapsedSteps, collectAmendments, historicalStepAmendments, liveRecordedSignoff } from './amend.ts';
 import { correctionApprovalFindings } from './corrections.ts';
 import {
   DIFF_MAP_AGENT_SINCE,
@@ -66,7 +66,7 @@ import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts';
 import { resolveAdoptSource } from './record-adopt.ts';
-import { currentRigAmendmentFinding, humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
+import { handoff, humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
@@ -914,18 +914,6 @@ function candidateStepStatus(
   const step = matches[0];
   if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) return null;
   const stage = stageOfStep(step.phase, String(step.id));
-  const resumes =
-    clone.stage !== PAUSED_STAGE && collectAmendments(clone, []).length > 0
-      ? checkProject(dir, structuredClone(clone), { now, readOnly: true }).effective_stage
-      : null;
-  const running =
-    resumes !== null && resumes !== clone.stage ? [String(clone.stage), resumes] : [String(clone.stage)];
-  const oldOrder =
-    !hasStageOrder(clone) &&
-    running.includes('rigging') &&
-    collectSignoffs(clone, []).some(s => s.stage === 'plan-approved' && s.at < Date.parse(PARTS_REVIEW_SINCE));
-  if (!running.includes(stage) && !(oldOrder && step.phase === 'rig')) return null;
-
   const enabled = checkpointRequired(clone, step, now);
   const entry: JsonObject = {
     from_status: step.status ?? 'pending',
@@ -1919,9 +1907,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const collection = loadCollection(dir);
   const items = collectItems(project, { collection });
   const currentPath = isCurrentPathProject(project, items);
+  const needsPost = !postNotPassed({ items });
   const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   const motionAmendment = currentPath && report.stage !== PAUSED_STAGE
-    && stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview') && !postNotPassed({ items })
+    && stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview') && needsPost
     ? latestPostMotionAmendment(project, now) : undefined;
   const rebuiltMotion = motionAmendment && !stale('parts') && !stale('rig') && !stale('motion')
     && !report.refusals.some(finding => finding.code.startsWith('MOTION_LOOP_SEAM_'))
@@ -1953,7 +1942,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     if (isObject(current)) {
       const postQuestionsPending = optionPublicationStage(project, derived.effective_stage, now) === 'post-interview'
         && allItems.some(item => item.kind === 'post' && pendingInterviewOptions(item));
-      const canReviseDirection = stageIndex(derived.effective_stage) >= stageIndex('post') && !postQuestionsPending;
+      const atOrPastPost = stageIndex(derived.effective_stage) >= stageIndex('post');
+      const canReviseDirection = atOrPastPost && !postQuestionsPending;
       const directionVerdicts = canReviseDirection ? openDirectionVerdicts.filter(feedback =>
         !feedback.left_open_by_current_direction) : [];
       const feedbackFields = [
@@ -1989,7 +1979,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const awaitingAmendedMotion = motionAmendment !== undefined && rebuiltMotion === undefined
-        && (derived.effective_stage === 'post' || (derived.effective_stage === 'post-interview' && postQuestionsPending));
+        && (atOrPastPost || (derived.effective_stage === 'post-interview' && postQuestionsPending));
       const canRenderAmendedMotion = awaitingAmendedMotion && !stale('parts') && !stale('rig')
         && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
       if (awaitingAmendedMotion) tiledIntent = undefined;
@@ -2000,8 +1990,9 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         || rebuild !== undefined;
       if (!inPost && composition && canReviseDirection && (needsDirection || reviseDirection)) tiledIntent = tiledDirectionIntent(dir, composition);
       const reviseTiledDirection = tiledIntent !== undefined && (stale('direction') || (inPost && tiledIntent.repair !== undefined));
+      const replaceLapsedDirection = preCutoffDirection && needsPost;
       const prepareDirection = reviseDirection || (canReviseDirection
-        && ((preCutoffDirection && derived.effective_stage === 'post') || (adoptedInputs && needsDirection) || reviseTiledDirection
+        && (replaceLapsedDirection || (adoptedInputs && needsDirection) || reviseTiledDirection
           || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
@@ -2038,20 +2029,12 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         }
         return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
       }));
-      const resumingAmendment = currentPath && stageIndex(derived.effective_stage) < stageIndex(derived.stage);
-      // Keep staleness visible while deriving the moves that can run at this boundary.
-      const deferMotionReplay = resumingAmendment && (stale('parts') || stale('rig'));
       const deferDirectionReplay = prepareDirection || awaitingAmendedMotion;
-      const outputWarnings = report.warnings.filter(warning => {
-        if (warning.code !== 'OUTPUT_STALE') return true;
-        if (warning.path === 'current.motion') return !deferMotionReplay;
-        return warning.path !== directionField || !deferDirectionReplay;
-      });
-      // Stage moves on the current path were derived at the effective stage.
-      // Gate them against that stage's output while retaining the recorded stage in the report.
-      const outputStage = currentPath ? derived.effective_stage : derived.stage;
-      const filtered = withStaleOutputs(dir, current, outputWarnings, { ...derived, stage: outputStage }, shellWord, missing, project);
-      next = { ...filtered, stage: derived.stage };
+      const outputWarnings = deferDirectionReplay
+        ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
+        : report.warnings;
+      next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
+        currentPath && Boolean(report.amendments?.length));
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
@@ -2086,7 +2069,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         ...deferred.map(move => move.awaits)])] };
   }
   if (currentPath && next.stage !== PAUSED_STAGE && !next.accepted
-    && stageIndex(next.effective_stage) >= stageIndex('post') && !postNotPassed({ items: allItems })) {
+    && stageIndex(next.effective_stage) >= stageIndex('post') && needsPost) {
     const postItems = allItems.filter(item => item.kind === 'post' && answered(item.state));
     const plan = interviewPlanMoves(dir, project, postItems, next.effective_stage, steps, true);
     if (plan.moves.length > 0) {
@@ -2095,6 +2078,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       next = { ...next, awaits: [...new Set(['plan.steps', ...awaits])], moves: [...plan.moves, ...moves] };
     }
   }
+  // Close amended motion work once its fresh output is recorded, before
+  // proposing the direction work that consumes it.
+  const motionStep = rebuiltMotion && next.moves.find(move => move.awaits === 'plan.steps[motion].status'
+    && move.command?.startsWith('rig-create step-status '));
+  if (motionStep) next = { ...next, moves: [motionStep, ...next.moves.filter(move => move !== motionStep)] };
   const languageMove = next.stage !== PAUSED_STAGE && !next.accepted
     && (!blocksOutputMoves || next.moves.length > 0 || staleSteps.length > 0)
     ? ownerLanguageMove(dir, report)
@@ -2117,7 +2105,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       ...answerRepairs.map(repair => `${repair.path}.status`)]);
     if (steps.some(step => supersededPaths.has(`plan.steps[${String(step.id)}]`)
       && stepCoveredByApproval(project, step, next.effective_stage))) blocked.add('plan.steps');
-    const moves = next.moves.filter(move => !blocked.has(move.field));
+    const moves = next.moves.filter(move => !blocked.has(move.field) && !blocked.has(move.awaits));
     const awaits = next.awaits.filter(target => !blocked.has(target) || moves.some(move => move.awaits === target));
     next = { ...next, moves, awaits };
   }
@@ -2209,10 +2197,14 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
-      const amended = currentRigAmendmentFinding(project, project.current.rig);
-      if (amended) return { ...result, accepted: false,
-        refusals: [{ code: amended.code, field: amended.path, message: amended.message, fix: amended.fix }] };
-      if (report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.rig')) return result;
+      try {
+        handoff(dir, null, now);
+      } catch (error) {
+        if (!(error instanceof Refusal)) throw error;
+        if (error.code === 'OUTPUT_STALE') return result;
+        return { ...result, accepted: false,
+          refusals: [{ code: error.code, field: 'current.rig', message: error.message, fix: remedyForFinding(error.code, error.message) }] };
+      }
       return { ...result, moves: [...result.moves, {
         role: 'agent', field: 'current.rig', awaits: 'current.rig',
         command: `rig-create handoff ${shellWord(dir)} --json`,
@@ -2740,30 +2732,25 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
   }
 
-  const currentStepResets = new Map<string, JsonObject[]>();
-  if (currentPath && report.amendments?.length) {
-    const amendments = collectAmendments(project, []).sort((a, b) => b.at - a.at || b.index - a.index);
-    const edits = asArray(isObject(project.plan) ? project.plan.replaced : undefined).filter(isObject);
+  const postOutputRecorded = (): boolean => {
+    if (numberedReadOnly) return true;
+    const direction = isObject(project.current) ? project.current.direction : undefined;
+    if (!isObject(direction)) return false;
+    const at = Date.parse(String(direction.at));
+    return liveSignoff(reopens, 'post', at) && !(Number.isFinite(at) && postAnswerNewerThan(allItems, at))
+      && currentAdvanceOutputFinding(dir, project, 'direction-review', report) === undefined;
+  };
+  const currentStepResets = new Map<string, { step: JsonObject; answerReset: boolean }[]>();
+  if (currentPath && stage !== PAUSED_STAGE && report.amendments?.length) {
+    const amendments = collectAmendments(project, []);
     for (const step of steps) {
       if (step.status === 'done') continue;
-      const history = edits.filter(edit => isObject(edit.step) && edit.step.id === step.id);
-      // A revision keeps the step's execution history. A replacement starts a new step.
-      const removal = history.findLastIndex(edit => edit.action === 'removed');
-      const addedAfter = removal < 0 ? -Infinity : Date.parse(String(history[removal]?.at));
-      const revisions = history.slice(removal + 1);
-      const resets = amendments.filter(({ at, target }) => {
-        if (at <= addedAfter) return false;
-        const prior = revisions.find(edit => Date.parse(String(edit.at)) > at)?.step;
-        const definition = isObject(prior) ? prior : step;
-        return !(Date.parse(String(definition.drafted_at)) > at)
-          && amendmentResetsStep(target, definition.phase, definition.id, definition.rests_on);
-      });
-      // Interview-answer resets qualify a step for a redo row. Later resets can change its attribution.
+      const resets = historicalStepAmendments(project, step, amendments);
       const reset = resets[0];
-      if (!reset || !resets.some(amendment => amendment.target.kind === 'interview-answer')) continue;
+      if (!reset) continue;
       const path = `amendments[${reset.index}]`;
       const rows = currentStepResets.get(path) ?? [];
-      rows.push(step);
+      rows.push({ step, answerReset: resets.some(amendment => amendment.target.kind === 'interview-answer') });
       currentStepResets.set(path, rows);
     }
   }
@@ -2838,20 +2825,29 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     const interviewAnswer = amendment.target.kind === 'interview-answer' ? amendedAnswerId(amendment.target) : undefined;
     if (!currentPath && interviewAnswer === undefined) continue;
-    const resetSteps = currentPath ? currentStepResets.get(amendField) ?? [] : amendmentLapsedSteps(project, amendment.target);
-    for (const step of resetSteps) {
+    const resetSteps = currentPath ? currentStepResets.get(amendField) ?? []
+      : amendmentLapsedSteps(project, amendment.target).map(step => ({ step, answerReset: true }));
+    for (const { step, answerReset } of resetSteps) {
       const stepId = String(step.id);
       const stepStage = stageOfStep(step.phase as 'rig' | 'post', stepId);
       if (step.status === 'done' || stepStage === effectiveStage) continue;
+      if (currentPath && stageIndex(stepStage) >= stageIndex(stage)) continue;
       const awaitTarget = `plan.steps[${stepId}].status`;
       const reason = interviewAnswer === undefined ? `reset by ${amendField}${targetId ? ` (${targetId})` : ''}` : `rests on ${interviewAnswer}`;
+      const currentStatus = String(step.status ?? 'pending');
+      const nextStatus = currentPath ? nextStepStatus(currentStatus, checkpointRequired(project, step, now)) : undefined;
+      if (currentPath && (nextStatus === undefined || (stepStage === 'post' && nextStatus === 'done' && !postOutputRecorded()))) continue;
+      const command = nextStatus === undefined ? null : candidateStepStatus(dir, project, stepId, nextStatus, now);
+      if (currentPath && command === null) continue;
       addAwait(awaitTarget);
       moves.push({
         role: 'agent',
-        field: amendField,
+        field: answerReset ? amendField : awaitTarget,
         awaits: awaitTarget,
-        command: null,
-        act: `redo plan.steps[${stepId}] at ${stepStage}; ${interviewAnswer === undefined ? reason : `it ${reason}, changed by ${amendField}`}`,
+        command,
+        act: nextStatus === undefined
+          ? `redo plan.steps[${stepId}] at ${stepStage}; ${interviewAnswer === undefined ? reason : `it ${reason}, changed by ${amendField}`}`
+          : `advance ${awaitTarget} from ${currentStatus} to ${nextStatus}; ${reason}`,
         lapse: {
           code: 'AMENDED_STEP',
           source_field: amendField,
@@ -2872,7 +2868,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         const plan = currentStepPlan(project, step, now);
         return plan && Date.parse(String(plan.at)) > acceptedAt && plan.sha256 !== currentStepPlan(project, step, acceptedAt)?.sha256;
       });
-      const command = revised.length > 0 ? candidateAdvance(dir, project, 'accepted', now) : null;
+      const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
+      const command = revised.length > 0 && !amendedSinceAcceptance ? candidateAdvance(dir, project, 'accepted', now) : null;
       if (command) return {
         schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
         accepted: false, refusals, ...warningFields, awaits: ['project.stage'],
@@ -3247,20 +3244,13 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
 
     if (effectiveStage === 'post' && openPostSteps.length > 0) {
-      const currentDirection = isObject(project.current) ? project.current.direction : undefined;
-      const directionAt = isObject(currentDirection) ? Date.parse(String(currentDirection.at)) : NaN;
-      const postAnswerNewer = Number.isFinite(directionAt) && postAnswerNewerThan(allItems, directionAt);
-      const postOutputRecorded = numberedReadOnly
-        || (isObject(currentDirection)
-          && liveSignoff(reopens, 'post', directionAt)
-          && !postAnswerNewer
-          && currentAdvanceOutputFinding(dir, project, 'direction-review', report) === undefined);
+      const directionRecorded = postOutputRecorded();
       for (const step of openPostSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
         const checkpointEnabled = checkpointRequired(project, step, now);
         const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
-        if (nextStatus === undefined || (nextStatus === 'done' && !postOutputRecorded)) continue;
+        if (nextStatus === undefined || (nextStatus === 'done' && !directionRecorded)) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {
           const statusField = `plan.steps[${stepId}].status`;

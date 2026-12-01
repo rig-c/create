@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
-import { checkProject, formatReport } from '../src/check.ts';
+import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextProject } from '../src/next.ts';
 import { handoff } from '../src/review.ts';
@@ -71,7 +71,7 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
   }
 });
 
-test('#1237 completing reset steps without rebuilding the amended rig does not authorize handoff', () => {
+test('#1237 completing the motion reset preserves the hash-clean rig handoff', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-amended-handoff-'));
   let now = EXAMPLE_ANCHOR + 5 * 60_000;
   try {
@@ -87,30 +87,19 @@ test('#1237 completing reset steps without rebuilding the amended rig does not a
       '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now - 1000).toISOString(),
       '--relayed-by', 'agent'], now).exit).toBe(0);
     const amended = checkProject(dir, undefined, { now, readOnly: true });
-    expect(amended).toMatchObject({ stage: 'accepted', effective_stage: 'rigging' });
-    expect(formatReport(amended).split('\n').at(-1)).toMatch(/complete for stage rigging \(recorded stage accepted\)$/);
+    expect(amended).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
+    expect(nextProject(dir, now).moves).toContainEqual(expect.objectContaining({
+      command: `rig-create step-status motion in-progress ${dir} --by agent`,
+    }));
 
-    for (const step of arr(obj(read().plan).steps).map(obj).filter(step => step.status === 'pending')) {
-      for (const status of ['in-progress', 'at-checkpoint', 'done']) {
-        expect(stepStatusCommand([String(step.id), status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
-      }
+    for (const status of ['in-progress', 'done']) {
+      expect(stepStatusCommand(['motion', status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
     }
-    for (const stage of ['rig-review', 'post-interview', 'post']) {
-      expect(advanceCommand([stage, dir], now += 1000).exit).toBe(0);
-    }
-    cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
-    expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now += 1000).exit).toBe(0);
-    for (const stage of ['direction-review', 'accepted']) {
+    for (const stage of ['rig-review', 'post-interview']) {
       expect(advanceCommand([stage, dir], now += 1000).exit).toBe(0);
     }
     expect(obj(obj(read().current).rig)).toEqual(rig);
-    expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({
-      code: 'HANDOFF_RIG_AMENDED',
-      message: expect.stringContaining('current.rig:'),
-    }));
-    expect(nextProject(dir, now)).toMatchObject({
-      refusals: [{ code: 'HANDOFF_RIG_AMENDED', field: 'current.rig' }], moves: [],
-    });
+    expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig', at: rig.at });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

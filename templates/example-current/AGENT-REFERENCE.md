@@ -83,10 +83,12 @@
   `rig-create direction write`, then run `rig-parts compose` with the same Parts
   scene into a fresh `outputs/direction.next`. Finish with
   `rig-create record direction <dir> --from outputs/direction.next --direction specs/direction/direction.json`.
-- **After an amendment.** If the recorded stage is ahead of the effective
-  stage, follow `next` at the effective stage. It names the applicable
-  writers, plan revisions and `advance` commands as their gates allow.
-  Each remaining pending redo row points to the amendment that reset it.
+- **After an amendment.** Follow `next` to rebuild and record stale outputs
+  in dependency order. Use `step-status` to complete reset steps, including
+  steps from earlier stages. The recorded stage stays in place during this
+  work. Each redo row points to the amendment that reset the step.
+  A hash-clean rig can be handed off after rig review once any rig steps
+  reset by an interview-answer amendment are done.
 
 ## What to read, and why
 

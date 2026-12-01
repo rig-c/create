@@ -1,5 +1,55 @@
 [
   {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 next alone walks a part amendment to accepted",
+    "reason": "Replays the Parts-scoped reset through the offered commands and checks the final handoff"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 next alone walks a config-field amendment to accepted",
+    "reason": "Exercises stale rig input recovery and fresh downstream producer bindings through the offered replay"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 next alone walks a rigging motion-track amendment to accepted",
+    "reason": "Exercises fresh motion and direction with a retained rig through the offered replay"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 next alone walks an interview-answer amendment to accepted",
+    "reason": "Exercises the answer-scoped reset through the offered replay"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 a completed old replay still checks and detects a broken historical stage link",
+    "reason": "Checks that historical completed replay stays readable and still validates stage linkage"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 an old mid-replay record resumes through next and detects a broken historical step link",
+    "reason": "Checks that historical partial replay resumes and still validates step linkage"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 an amendment with stale rig inputs refuses handoff and an old rig record without writing",
+    "reason": "Exercises the shared stale-output handoff gate and old producer receipt refusal"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 an interview-answer reset blocks direct rig handoff until its rig step is done",
+    "reason": "Exercises handoff before and after the affected rig step reaches done"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 stale Parts inputs block rig handoff through the recorded dependency",
+    "reason": "Checks transitive Parts staleness with the bound Parts output bytes intact"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1279 a hash-clean rigging motion-track amendment retains the direct rig handoff",
+    "reason": "Exercises hash-clean rig handoff while a motion-only reset remains pending"
+  },
+  {
     "file": "tests/post-rebuild.test.ts",
     "name": "#1239 next drives a strength-only wind rebuild with a genuine superseding pick",
     "reason": "Preserves the real plan chronology repair and carries retained post answers through compose"

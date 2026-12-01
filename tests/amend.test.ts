@@ -164,10 +164,15 @@ describe('forward human amendments', () => {
     expect(after.current).toEqual(before.current);
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
-    expect(report.effective_stage).toBe('rigging');
+    const current = template === 'example-current/project.json';
+    expect(report.effective_stage).toBe(current ? before.stage as string : 'rigging');
     const next = nextProject(dir, EXAMPLE_NOW);
     expect(next.refusals).toEqual([]);
-    expect(next.awaits.filter(path => path.startsWith('plan.steps['))).toEqual(['plan.steps[motion].status']);
+    if (current) {
+      expect(next.moves).toContainEqual(expect.objectContaining({ command: `rig-create step-status motion in-progress ${dir} --by agent` }));
+    } else {
+      expect(next.awaits.filter(path => path.startsWith('plan.steps['))).toEqual(['plan.steps[motion].status']);
+    }
     expect(next.awaits).not.toContain('signoffs[checkpoint=constraints]');
     const summary = report.amendments![0]!;
     expect(summary.target).toEqual({ stage: 'rigging', kind: 'motion-track', id: 'idle' });

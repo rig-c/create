@@ -14,8 +14,9 @@ import { attachCreateJob, closeCreateJob, openCreateJob, openCurrentPublication,
 import { reportOwnerSubmitRefusal } from '../src/job-refusal.ts';
 import { acquireJobLock, cancelUncommittedIntent, enqueuePublication, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, retireRefusedPublications, writePrivateJson } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
-import { CURRENT_LIVE_MANIFEST, draftPublicationContext, draftPublishedContext, liveManifestPath, loadedPartsIdentity, partsEnumerator, prepareDraftManifest, prepareLiveManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
+import { CURRENT_LIVE_MANIFEST, draftPublicationContext, draftPublishedContext, inspectCurrentPublication, liveManifestPath, loadedPartsIdentity, partsEnumerator, prepareDraftManifest, prepareLiveManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
 import { checkProject, collectItems, formatReport } from '../src/check.ts';
+import { currentRigConfigBinding, currentRigRun } from '../src/current.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
@@ -1904,6 +1905,20 @@ test('#679 a rig without a bust spec carries no chest field, and a spec without 
   const before = readFileSync(join(region, 'project.json'));
   await expect(read(region)).rejects.toMatchObject({ code: 'JOB_PUBLICATION_INVALID' });
   expect(readFileSync(join(region, 'project.json'))).toEqual(before);
+});
+
+test.each([
+  ['no-bust', '../templates/example-current', 'specs/rig/config.json', 'outputs/rig/run.json'],
+  ['adopted', 'fixtures/adopted-animations', 'evidence/v1/registration/config-source.json', undefined],
+] as const)('#1049 %s current rig retains no chest config', (_kind, fixture, configPath, runPath) => {
+  const root = join(import.meta.dir, fixture);
+  const bytes = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
+  expect(currentRigRun(root, project)?.path).toBe(runPath);
+  expect(currentRigConfigBinding(root, project)?.path).toBe(runPath ? configPath : undefined);
+  const inspection = inspectCurrentPublication(root, project, 'rig', jobHash(bytes));
+  expect(inspection.chestLandmarks).toBeUndefined();
+  expect(inspection.closureFiles.some(file => file.path === configPath)).toBe(false);
 });
 
 test('#679 a draft publication carries no chest field, even when its config has a bust spec', () => {

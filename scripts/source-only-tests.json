@@ -1,5 +1,10 @@
 [
   {
+    "file": "tests/job-open-current.test.ts",
+    "name": "#1049 applies a current rig chest comment and records the rebuilt rig",
+    "reason": "Requires Review's current rig chest-landmark publication and retained act support (review#1344)."
+  },
+  {
     "file": "tests/motion-seam-source.test.ts",
     "name": "#1073 records real Core loop seam evidence and refuses wrong endpoint identities and hashes",
     "reason": "Requires the sibling Core render loop seam bar and cap flags."

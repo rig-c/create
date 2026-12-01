@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
-import { JOB_API_SCHEMA, startJobHost } from '@rig-c/review/job-host';
+import { encodePng } from '@rig-c/core/plate';
+import { JOB_API_SCHEMA, startJobHost, type JobPublishedChestLandmark } from '@rig-c/review/job-host';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -15,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, posix } from 'node:path';
+import { basename, delimiter, dirname, join, posix } from 'node:path';
 import { asArray, isObject } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import { outputSetHash, treeFiles } from '../src/current.ts';
@@ -47,11 +48,20 @@ import { nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { sourceOnlyTest } from './source-only.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
 const EXAMPLE_CURRENT = join(import.meta.dir, '../templates/example-current');
 const NOW = EXAMPLE_NOW;
+const CHEST_CONFIG = 'specs/rig/chest-config.json';
+const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
+const CHEST_PARTS = 'outputs/parts/rig';
+const CHEST_RIG_NEXT = 'outputs/rig.next';
+const CHEST_MODEL = 'outputs/rig/check/build/skeleton.model.json';
+const CHEST_BUST = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] };
+const CHEST_SOURCE = 'inputs/painting.png';
+const CHEST_REQUIREMENTS = 'specs/rig/interview-requirements.json';
 
 const roots: string[] = [];
 const opened: { proc: Bun.Subprocess; root: string }[] = [];
@@ -182,6 +192,72 @@ function latestReceipt(root: string): AcknowledgedPublication {
     .sort((a, b) => b.generation - a.generation)[0]!;
 }
 
+function readJson(root: string, path: string): JsonObject {
+  return JSON.parse(readFileSync(join(root, path), 'utf8')) as JsonObject;
+}
+
+async function runChestParts(root: string, command: string): Promise<void> {
+  const child = Bun.spawn(['/bin/sh', '-c', command], {
+    cwd: root,
+    env: {
+      ...process.env,
+      PATH: `${join(import.meta.dir, '../node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`,
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+    },
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, exit] = await Promise.all([
+    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+  ]);
+  expect(exit, `${command}\n${stdout}\n${stderr}`).toBe(0);
+}
+
+async function buildAndRecordChestRig(root: string): Promise<JsonObject> {
+  await runChestParts(root, `rig-parts rig --config ${CHEST_CONFIG} --parts ${CHEST_PARTS} --out ${CHEST_RIG_NEXT}`);
+  // Check the compiled model against the painting. The synthetic clothing
+  // overlay supplies geometry for propose and has no motion acceptance bar.
+  await runChestParts(root, `rig-parts check --rig ${CHEST_RIG_NEXT} --source ${CHEST_SOURCE} --requirements ${CHEST_REQUIREMENTS} --out ${CHEST_RIG_NEXT}/check --page-edges free --pack-shape polygon --no-extremes`);
+  const recorded = await runCli(root, ['record', 'rig', root, '--from', CHEST_RIG_NEXT, '--config', CHEST_CONFIG, '--json']);
+  expect(recorded.exit, recorded.stderr).toBe(0);
+  const rig = (readJson(root, 'project.json').current as JsonObject).rig as JsonObject;
+  expect(rig.built_from).toContainEqual({ path: CHEST_CONFIG, sha256: jobHash(readFileSync(join(root, CHEST_CONFIG))) });
+  expect(readJson(root, 'outputs/rig/check/check.json').PASS).toBe(true);
+  return rig;
+}
+
+async function prepareChestRig(root: string): Promise<JsonObject> {
+  const layers = 'derived/chest-layers';
+  cpSync(join(root, 'derived/layers'), join(root, layers), {
+    recursive: true, filter: path => basename(path) !== 'layers.json',
+  });
+  const index = readJson(root, 'derived/layers/layers.json');
+  // This bottomwear layer reuses the flat torso colour. It moves propose's
+  // inferred hip below the neck so the chest falls inside the topwear art.
+  const skirt = new Uint8Array(48 * 55 * 4);
+  for (let offset = 0; offset < skirt.length; offset += 4) skirt.set([64, 144, 192, 255], offset);
+  writeFileSync(join(root, layers, 'skirt.png'), encodePng(48, 55, skirt));
+  (index.layers as JsonObject[]).push({
+    name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
+  });
+  writeFileSync(join(root, layers, 'layers.json'), JSON.stringify(index));
+  const assembly = readJson(root, 'specs/rig/assemble.json');
+  ((assembly.assemble as JsonObject).plan as unknown[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
+  const assembleConfig = 'specs/rig/chest-assemble.json';
+  writeFileSync(join(root, assembleConfig), `${JSON.stringify(assembly, null, 2)}\n`);
+  await runChestParts(root, `rig-parts assemble --source ${CHEST_SOURCE} --full ${layers} --config ${assembleConfig} --out outputs/parts.next`);
+  await runChestParts(root, 'rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check');
+  const recorded = await runCli(root, ['record', 'parts', root, '--from', 'outputs/parts.next', '--config', assembleConfig]);
+  expect(recorded.exit, recorded.stderr).toBe(0);
+
+  const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
+  writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
+  const points = 'specs/rig/chest-landmarks.json';
+  writeFileSync(join(root, points), `${JSON.stringify(CHEST_BUST)}\n`);
+  await runChestParts(root, `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out scratch/chest-proposal --write-config ${CHEST_CONFIG} --bust-landmarks ${points}`);
+  return buildAndRecordChestRig(root);
+}
+
 async function openOwnerPage(root: string, url: URL) {
   const jobId = /\/jobs\/([^/]+)\//.exec(url.pathname)![1]!;
   const expected = latestReceipt(root);
@@ -224,7 +300,7 @@ async function openOwnerPage(root: string, url: URL) {
   return {
     head,
     asks,
-    submitComment: async (text: string): Promise<JsonObject> => {
+    submitComment: async (text: string, carriers?: JsonObject[]): Promise<JsonObject> => {
       const reply = await post('ui/acts', {
         publicationId: head.publicationId,
         pageId,
@@ -232,7 +308,7 @@ async function openOwnerPage(root: string, url: URL) {
         expectedGeneration,
         submissionId: randomUUID(),
         kind: 'comments',
-        value: { comments: [{ text }] },
+        value: { comments: [{ text }], ...(carriers ? { carriers } : {}) },
       });
       if (reply.ok) expectedGeneration++;
       return reply;
@@ -778,6 +854,130 @@ test(
   },
   25_000,
 );
+
+test('#1049 current rig publication binds chest seeds to its recorded non-default config', async () => {
+  const root = cloneExampleCurrent();
+  await prepareChestRig(root);
+  const record = { path: 'project.json', sha256: jobHash(readFileSync(join(root, 'project.json'))) };
+  const configSeal = { path: CHEST_CONFIG, sha256: jobHash(readFileSync(join(root, CHEST_CONFIG))) };
+  const prepared = prepareCurrentManifest(root, readJson(root, record.path), 'rig', record.sha256);
+  expect(prepared.closurePaths).toContain(CHEST_CONFIG);
+  expect(prepared.closurePaths).not.toContain(DEFAULT_RIG_CONFIG);
+
+  const selector = { kind: 'current', output: 'rig', record: record.sha256 } as const;
+  const context = await readPublished({ root, record, result: { path: prepared.path, selector } });
+  expect(context.files).toContainEqual(configSeal);
+  expect(context.files.map(file => file.path)).not.toContain(DEFAULT_RIG_CONFIG);
+  expect(context.chestLandmarks).toEqual([{
+    attachment: 'torso', basis: 'setup', bust: CHEST_BUST, skin: 'default', slot: 'torso',
+    source: { configHash: configSeal.sha256, frame: { height: 128, width: 128 }, hash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+  }]);
+}, 90_000);
+
+sourceOnlyTest('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
+  const root = cloneExampleCurrent({ git: true });
+  const initialRig = await prepareChestRig(root);
+  const configPath = join(root, CHEST_CONFIG);
+  const configBytes = readFileSync(configPath);
+  const configHash = jobHash(configBytes);
+  const initialModel = { path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))) };
+  const defaultConfigBytes = readFileSync(join(root, DEFAULT_RIG_CONFIG));
+
+  const { url } = await openBackground(root, ['--current', 'rig']);
+  expect(url.hostname).toBe('127.0.0.1');
+  const page = await openOwnerPage(root, url);
+  const source = page.head.source as JsonObject;
+  expect(source).toMatchObject({ selector: { kind: 'current', output: 'rig', record: source.projectHash }, model: initialModel });
+  expect(source.commit).toMatch(/^[a-f0-9]{40}$/);
+  const seeds = page.head.chestLandmarks as unknown as JobPublishedChestLandmark[];
+  expect(seeds).toHaveLength(1);
+  const seed = seeds[0]!;
+  expect(seed.source.configHash).toBe(configHash);
+  expect(seed.bust).toEqual(CHEST_BUST);
+  const { width, height } = seed.source.frame;
+  // Keys follow Review's canonical JSON order when computing the request digest.
+  const edit = {
+    attachment: seed.attachment, basis: 'setup',
+    bust: { apex_l: [77, 76], apex_r: CHEST_BUST.apex_r, cleavage: CHEST_BUST.cleavage },
+    skin: seed.skin, slot: seed.slot, source: { frame: { height, width }, hash: seed.source.hash },
+  };
+  const submitted = await page.submitComment('Move the left chest landmark one pixel outward.', [{
+    kind: 'chest-landmarks', file: initialModel, chestLandmarks: [{ edit, sha256: jobHash(JSON.stringify(edit)) }],
+  }]);
+  expect(submitted).toMatchObject({
+    ok: true,
+    value: { schema: 'rig-review/act@10', kind: 'comments', source: {
+      model: initialModel, selector: source.selector, projectHash: source.projectHash, sourceHash: source.sourceHash,
+    } },
+  });
+  const actId = String((submitted.value as JsonObject).actId);
+  const acts = await runCli(root, ['job', 'acts', root, '--json']);
+  expect(acts.exit, acts.stderr).toBe(0);
+  expect(JSON.parse(acts.stdout)).toMatchObject({ acts: [expect.objectContaining({
+    actId, command: `rig-create comment ${root} --from-review ${actId}`,
+  })] });
+  const comment = ['comment', root, '--from-review', actId, '--json'];
+  async function expectConfigRefusal(flags: string[]): Promise<void> {
+    const before = treeDigest(root);
+    const refused = await runCli(root, [...comment, ...flags]);
+    expect(refused.exit, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain('REVIEW_ACT_BUST_CONFIG_MISMATCH:');
+    expect(refused.stderr).toContain(CHEST_CONFIG);
+    expect(treeDigest(root)).toEqual(before);
+  }
+  const copy = 'specs/rig/copied-chest-config.json';
+  cpSync(configPath, join(root, copy));
+  await expectConfigRefusal(['--config', copy]);
+  writeFileSync(configPath, Buffer.concat([configBytes, Buffer.from('\n')]));
+  try {
+    await expectConfigRefusal([]);
+  } finally {
+    writeFileSync(configPath, configBytes);
+  }
+
+  const ingested = await runCli(root, comment);
+  expect(ingested.exit, ingested.stderr).toBe(0);
+  const result = JSON.parse(ingested.stdout) as { comment: string; bust_landmark_commands: string[] };
+  expect(result).toMatchObject({ entry: { record: { sha256: source.projectHash, commit: source.commit } } });
+  const project = readJson(root, 'project.json');
+  const receipt = (project.review_acts as JsonObject[]).find(entry => entry.actId === actId)!;
+  expect(receipt).toMatchObject({ kind: 'comments', bust_config: { path: CHEST_CONFIG, sha256: configHash } });
+  const actBytes = Buffer.from(String(receipt.bytes));
+  const actHash = jobHash(actBytes);
+  expect(receipt.sha256).toBe(actHash);
+  const base = `evidence/current-rig/${actHash}`;
+  expect(readFileSync(join(root, `${base}.act.json`))).toEqual(actBytes);
+  expect(readFileSync(configPath)).toEqual(configBytes);
+  expect(result.bust_landmark_commands).toEqual([
+    `rig-parts bust-landmarks --from-act ${base}.act.json --parts ${CHEST_PARTS} --config ${CHEST_CONFIG} --out ${base}.bust-landmarks.json --write-config`,
+    `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out ${base}.bust-proposal --write-config ${CHEST_CONFIG} --bust-landmarks ${base}.bust-landmarks.json`,
+  ]);
+  const beforeReplay = treeDigest(root);
+  const replay = await runCli(root, comment);
+  expect(replay.exit, replay.stderr).toBe(0);
+  expect(JSON.parse(replay.stdout)).toEqual({
+    comment: result.comment, replayed: true, bust_landmark_commands: result.bust_landmark_commands,
+  });
+  expect(treeDigest(root)).toEqual(beforeReplay);
+  for (const command of result.bust_landmark_commands) await runChestParts(root, command);
+  expect(readJson(root, CHEST_CONFIG)).toMatchObject({ meshes: { torso: { contour: { bust: edit.bust } } } });
+
+  const rebuilt = await buildAndRecordChestRig(root);
+  expect(rebuilt.files_sha256).not.toBe(initialRig.files_sha256);
+  expect(rebuilt.files).toContainEqual(expect.objectContaining({
+    path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))),
+  }));
+  expect(jobHash(readFileSync(join(root, CHEST_MODEL)))).not.toBe(initialModel.sha256);
+  expect(readFileSync(join(root, DEFAULT_RIG_CONFIG))).toEqual(defaultConfigBytes);
+  expect(readJson(root, 'project.json').review_acts).toEqual(project.review_acts);
+  const checked = await runCli(root, ['interview', '--check', root, '--json']);
+  expect(checked.exit, checked.stdout + checked.stderr).toBe(0);
+  const checkedProject = JSON.parse(checked.stdout) as { refusals: JsonObject[]; warnings: JsonObject[] };
+  expect(checkedProject.refusals).toEqual([]);
+  expect(checkedProject.warnings).not.toContainEqual(expect.objectContaining({
+    code: 'OUTPUT_STALE', path: 'current.rig',
+  }));
+}, 120_000);
 
 test(
   'Bar (#1065 §5a): agent writes to project.json do not republish an open current output, while output file changes do republish',

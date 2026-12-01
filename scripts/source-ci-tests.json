@@ -367,6 +367,11 @@
   },
   {
     "file": "tests/job-open-current.test.ts",
+    "name": "#1049 applies a current rig chest comment and records the rebuilt rig",
+    "reason": "Requires Review's current rig chest-landmark publication and retained act support (review#1344)."
+  },
+  {
+    "file": "tests/job-open-current.test.ts",
     "name": "#1065 job open --current parts and --current rig publish review-live.json, bind git commits, and ingest act@10 comments with commit verified",
     "reason": "Exercises live Review current parts/rig publication, commit binding, and act@10 comment ingestion against the pinned Review source"
   },

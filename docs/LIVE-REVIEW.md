@@ -591,7 +591,9 @@ owns full PNG decoding, source/instance hashing, retained delivery and EN/KO own
 presentation. Runtime publication requires that extension in the served Review.
 
 A rig publication also carries `chestLandmarks` for Review's chest editor
-(act@9) when the rig build's own config gives a part a `contour.bust` spec. Each
+when the rig build's own config gives a part a `contour.bust` spec. On
+`job open --current rig`, a producer-recorded rig's publication includes its
+bound config file, and the editor requires Review 5.2.0 or later. Each
 row copies that spec as written, with the config's SHA-256, and binds the part's
 setup mesh attachment (default skin, the slot's `setup` attachment, the hash of
 its stored entry) and the model stage. A bust spec whose part has no setup mesh
@@ -599,23 +601,26 @@ in the retained model refuses `JOB_PUBLICATION_INVALID`. A rig without a bust
 spec, a post and a draft publication carry no field, and Review shows the chest
 editor as read-only. Reviews before act@9 drop the field.
 
-Ingest chest-landmark comment carriers (`act@10`) with
-`rig-create comment --from-review <actId> --config <working-config>`
-(historical `act@9` receipts already recorded in `review_acts[]` continue to
-validate in `check`).
+Ingest a current-rig chest-landmark comment carrier (`act@10`) with
+`rig-create comment --from-review <actId>`. It defaults to the rig's recorded
+config. An explicit `--config` must name that same path, and the file must
+match the recorded SHA-256. A numbered rig still takes
+`--config <working-config>` on first ingest. Historical `act@9` receipts in
+`review_acts[]` continue to validate in `check`.
 On first ingest, Create matches the original publication's ID, source hash and
-chest row identities using the live Review event stream. Each seed must name
-the recorded portable config SHA-256. The working config must be a
-project-relative regular file outside `evidence/` and `derived/`, with no
-symlinks, hardlinks or `..` components. Its bytes must match the frozen
-`registration.config_source.sha256`. Create records the working path and its
-pre-edit SHA-256, retains the exact act bytes, and records the comment entry.
+chest row identities using the live Review event stream. Each seed binds
+the published config SHA-256. The working config must be a
+project-relative regular file outside `evidence/`, `derived/` and `outputs/`,
+with no symlinks, hardlinks or `..` components. On a numbered rig its bytes
+must match the frozen `registration.config_source.sha256`. Create records
+the working path and its pre-edit SHA-256, retains the exact act bytes, and
+records the comment entry.
 Mesh edits in a comment carrier follow the mesh correction route. Drafts have
 no chest-landmark carrier ingestion route.
 
-The writer and `rig-create next` print two commands to run in order from the
-project root with Parts 2.55.0 or later. `rig-parts bust-landmarks --from-act`
-uses the retained act, the registered parts directory and the working config
+The comment writer prints two commands to run in order from the project root.
+`rig-create next` also prints them for numbered rigs. `rig-parts bust-landmarks --from-act`
+uses the retained act, the rig's Parts directory and the working config
 with `--write-config`. Keep its landmarks JSON and the adjacent
 `.provenance.json` sidecar together under `evidence/`, outside the parts
 directory. `rig-parts propose` uses the same parts and working config

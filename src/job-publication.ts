@@ -36,7 +36,7 @@ import { hasCurrentParts, latestPartsApproval, previousPartsApproval, retainedJs
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
 import { jobHash, pendingPublications, isRecordResult, type CurrentPublicationOutput, type CurrentPublicationSelector, type JobIdentity, type NumberedPublicationSelector, type PackagePublicationResult, type PendingPublication } from './job-outbox.ts';
 import { CURRENT_DIRECTION_PATH, CURRENT_DIRECTION_SPEC } from './current-direction.ts';
-import { CURRENT_RIG_MODEL, currentShapeFindings } from './current.ts';
+import { CURRENT_RIG_MODEL, currentRigConfigBinding, currentShapeFindings } from './current.ts';
 import { resolvePublishedRecordCommit } from './project-step-commit.ts';
 import { decodeReviewAct, PLAN_BOUND_SIGNOFF_STAGES, retainedActBy, reviewActVerdict } from './review-act.ts';
 import { Refusal, refuse } from './refusal.ts';
@@ -828,6 +828,7 @@ export interface CurrentPublicationInspection {
   readonly parts: JobPublishedContext['parts'];
   readonly partIds: readonly string[];
   readonly closureFiles: { path: string; sha256: string }[];
+  readonly chestLandmarks?: PublishedChestLandmarks;
 }
 
 function currentDirectionSceneReport(recorded: FileSeal & { bytes: Buffer }, modelSha256: string, take: JsonObject): FileSeal | undefined {
@@ -949,10 +950,8 @@ export function inspectCurrentPublication(
     const path = String(raw.path);
     const sha256 = String(raw.sha256);
     const bytes = addSeal(path, sha256, typeof raw.bytes === 'number' ? raw.bytes : undefined);
-    if (output === 'direction') {
-      if (path === CURRENT_DIRECTION_SCENE_REPORT) recordedSceneReport = { path, sha256, bytes };
-      if (path.endsWith('/check/build/skeleton.model.json')) recordedModel = bytes;
-    }
+    if (output === 'direction' && path === CURRENT_DIRECTION_SCENE_REPORT) recordedSceneReport = { path, sha256, bytes };
+    if (output !== 'parts' && path.endsWith('/check/build/skeleton.model.json')) recordedModel = bytes;
   }
 
   const revision = recordHash.slice(0, 12);
@@ -1029,6 +1028,18 @@ export function inspectCurrentPublication(
     refuse('JOB_PUBLICATION_INVALID', `project.json.${label}: expected one compiled skeleton.model.json in ${label}.files; rerun rig-create record ${output}`);
   }
   const modelPath = models[0]!;
+  const config = output === 'rig' ? currentRigConfigBinding(root, project) : undefined;
+  let chest: ReturnType<typeof rigChestLandmarks> = {};
+  if (config) {
+    // Landmark seeds are optional. An unavailable working config leaves the sealed rig viewable.
+    let bytes: Buffer | undefined;
+    try { bytes = publicationFile(root, config.path); } catch { /* No retained config identity can be declared. */ }
+    if (bytes && jobHash(bytes) === config.sha256) {
+      chest = rigChestLandmarks(bytes, config.sha256, () => recordedModel,
+        'project.json.current.rig', 'rebuild from that config and rerun rig-create record rig before publishing');
+      if (chest.chestLandmarks) addSeal(config.path, config.sha256);
+    }
+  }
   let directionField: { direction?: string } = {};
   let sceneReport: FileSeal | undefined;
   let directionPaths: Set<string> | undefined;
@@ -1086,6 +1097,7 @@ export function inspectCurrentPublication(
     parts: null,
     partIds: [],
     closureFiles,
+    ...chest,
   };
 }
 
@@ -1131,7 +1143,7 @@ function readCurrentPublished(
   if (selector.record !== recordHash || path !== CURRENT_LIVE_MANIFEST) {
     refuse('JOB_PUBLICATION_INVALID', 'project.json: current publication result differs from its committed record or manifest path; rerun rig-create job open --current');
   }
-  const { manifestBytes, parts, partIds, closureFiles } = inspectCurrentPublication(root, project, selector.output, recordHash);
+  const { manifestBytes, parts, partIds, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, selector.output, recordHash);
   const manifestDisk = publicationFile(root, CURRENT_LIVE_MANIFEST);
   if (!manifestDisk.equals(manifestBytes)) {
     refuse('JOB_PUBLICATION_INVALID', `project.json.current.${selector.output}: ${CURRENT_LIVE_MANIFEST} differs from the expected current manifest; rerun rig-create job open --current ${selector.output}`);
@@ -1158,6 +1170,7 @@ function readCurrentPublished(
     subjects: [],
     partIds: [...partIds],
     files,
+    ...(chestLandmarks ? { chestLandmarks } : {}),
     ...(commit ? { commit } : {}),
   };
 }
@@ -1240,7 +1253,7 @@ export const readPublished: JobPublicationReader = async ({ root, record, result
   return {
     selector, plan: { steps: steps.map(step => ({ id: String(step.id), hash: stepHash(step) })) },
     parts: { enumeratorVersion: partsEnumerator.version, manifest: { path: manifestPath, sha256: jobHash(manifest) }, images },
-    ...(selector.kind === 'rig' ? rigChestLandmarks(root, rig, packageFiles) : {}),
+    ...(selector.kind === 'rig' ? numberedRigChestLandmarks(root, rig, packageFiles) : {}),
     subjects: [], ...checkpointEvidenceContext(root, project, files),
     partIds: (JSON.parse(manifest.toString('utf8')).parts as { name: string }[]).map(part => part.name), files, ...answered,
   };
@@ -1249,23 +1262,30 @@ export const readPublished: JobPublicationReader = async ({ root, record, result
 /** Review's published chest row type where the installed Review declares it; registry releases before act@9 drop the field. */
 type PublishedChestLandmarks = JobPublishedContext extends { readonly chestLandmarks?: infer Rows } ? Rows : never;
 
+function numberedRigChestLandmarks(root: string, rig: number, packageFiles: Json[]): { chestLandmarks?: PublishedChestLandmarks } {
+  const row = (name: string) => packageFiles.find(raw => isObject(raw) && raw.path === name) as JsonObject | undefined;
+  const config = row('config.json');
+  if (!config) return {};
+  return rigChestLandmarks(publicationFile(root, reviewPackageIdentity(rig, config).path), String(config.sha256), () => {
+    const model = row('out/check/build/skeleton.model.json');
+    return model ? publicationFile(root, reviewPackageIdentity(rig, model).path) : undefined;
+  }, `versions[v${rig}].review_package`, 'rebuild the rig version from that config before publishing');
+}
+
 /**
  * The rig build's own `meshes.<part>.contour.bust` specs (rig-c/review act@9), one row per chest part, sorted by
  * `skin/slot/attachment`. The spec is copied from the config the build read, never derived; the row binds that config's
  * hash, the part's setup attachment in the retained model (the default skin, the slot's `setup` attachment, the hash of
  * its stored entry) and the model stage. A config without a bust spec carries no field.
  */
-function rigChestLandmarks(root: string, rig: number, packageFiles: Json[]): { chestLandmarks?: PublishedChestLandmarks } {
-  const at = `versions[v${rig}].review_package`;
-  const row = (name: string) => packageFiles.find(raw => isObject(raw) && raw.path === name) as JsonObject | undefined;
-  const configRow = row('config.json');
-  if (!configRow) return {};
-  const config = JSON.parse(publicationFile(root, reviewPackageIdentity(rig, configRow).path).toString('utf8')) as Json;
+function rigChestLandmarks(configBytes: Buffer, configHash: string, readModel: () => Buffer | undefined,
+  at: string, remedy: string): { chestLandmarks?: PublishedChestLandmarks } {
+  const config = JSON.parse(configBytes.toString('utf8')) as Json;
   const meshes = isObject(config) && isObject(config.meshes) ? config.meshes : {};
   const chests = Object.entries(meshes).filter(([, entry]) => isObject(entry) && isObject(entry.contour) && Object.hasOwn(entry.contour, 'bust'));
   if (!chests.length) return {};
-  const modelRow = row('out/check/build/skeleton.model.json');
-  const model = modelRow ? JSON.parse(publicationFile(root, reviewPackageIdentity(rig, modelRow).path).toString('utf8')) as Json : undefined;
+  const modelBytes = readModel();
+  const model = modelBytes ? JSON.parse(modelBytes.toString('utf8')) as Json : undefined;
   const stage = isObject(model) && isObject(model.stage) ? model.stage : undefined;
   const skin = isObject(model) ? asArray(model.skins).filter(isObject).find(value => value.name === 'default') : undefined;
   const rows = chests.map(([slot, entry]) => {
@@ -1273,11 +1293,11 @@ function rigChestLandmarks(root: string, rig: number, packageFiles: Json[]): { c
     const attachments = isObject(skin?.attachments) ? skin.attachments[slot] : undefined;
     const attachment = typeof setup === 'string' && isObject(attachments) ? attachments[setup] : undefined;
     if (!stage || !isObject(attachment) || attachment.kind !== 'mesh') {
-      refuse('JOB_PUBLICATION_INVALID', `${at}: config meshes.${slot}.contour.bust needs a setup mesh attachment for slot ${slot} in the retained model; rebuild the rig version from that config before publishing`);
+      refuse('JOB_PUBLICATION_INVALID', `${at}: config meshes.${slot}.contour.bust needs a setup mesh attachment for slot ${slot} in the retained model; ${remedy}`);
     }
     return {
       slot, skin: 'default', attachment: setup as string, basis: 'setup',
-      source: { hash: jobHash(JSON.stringify(attachment)), frame: { width: stage.width, height: stage.height }, configHash: String(configRow.sha256) },
+      source: { hash: jobHash(JSON.stringify(attachment)), frame: { width: stage.width, height: stage.height }, configHash },
       bust: structuredClone(((entry as JsonObject).contour as JsonObject).bust),
     };
   }).sort((a, b) => {

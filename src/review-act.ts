@@ -19,7 +19,7 @@ import { isRiggingDraftAct, partsCarryAmendment } from './parts-act.ts';
 import { jobHash, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, type AcknowledgedPublication } from './job-outbox.ts';
 import { compiledDraftManifestBytes, composedPublishedBuildFiles, draftPackageIdentity, draftPublishedContext, eligibleRigDraftModel, liveManifestPath, publicationFile, publishedSourcePainting } from './job-publication.ts';
 import { DRAFT_ID } from './draft-reuse.ts';
-import { bustConfigPath, frozenBustConfigHash, type BustWorkingConfig } from './review-bust.ts';
+import { bustConfigPath, editableBustConfigPath, frozenBustConfigHash, type BustWorkingConfig } from './review-bust.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { INTAKE_QUESTION, intakeItem } from './intake.ts';
 import { collectItems, asArray, isObject, type Finding } from './check.ts';
@@ -148,12 +148,16 @@ export function commentMeshAct(act: CommentOnlyAct): CommentMeshAct | undefined 
   return { ...act, value: { ...act.value, meshEdits: carrier.meshEdits } } as unknown as CommentMeshAct;
 }
 
-/** A chest carrier must address a numbered rig publication. Keep the original act bytes for Parts. */
+/** Keep the original act bytes for Parts and project the edit rows for config validation. */
 export function commentChestAct(act: CommentOnlyAct) {
   const carrier = act.value.carriers?.find(row => row.kind === 'chest-landmarks');
   if (!carrier) return undefined;
   const source = act.source;
   const selector = source.selector;
+  if ('model' in source && source.model && selector?.kind === 'current' && selector.output === 'rig'
+    && selector.record === source.projectHash) {
+    return { ...act, source: { ...source, model: source.model, selector }, value: { chestLandmarks: carrier.chestLandmarks } };
+  }
   if (!('model' in source) || selector?.kind !== 'rig' || !source.model || !source.parts) {
     return failure('REVIEW_ACT_SOURCE_STALE', 'chest landmark carrier needs a live rig publication; publish the current rig and request a new edit');
   }
@@ -1035,11 +1039,20 @@ export function reviewActFindings(project: JsonObject, warnings?: Finding[], rou
         if (problem) failure('REVIEW_ACT_LEDGER_INVALID', `comments[${String(entry.comment)}]: ${problem}`, 'comments');
         if (Object.hasOwn(entry, 'bust_config')) {
           const chest = commentChestAct(act);
-          const version = asArray(project.versions).filter(isObject)
-            .find(row => row.kind === 'rig' && row.n === chest?.source.selector.version);
-          if (!chest || !file(entry.bust_config) || !bustConfigPath(entry.bust_config.path)
-            || !version || entry.bust_config.sha256 !== frozenBustConfigHash(version)) {
-            failure('REVIEW_ACT_LEDGER_INVALID', 'comment working bust config binding differs from the rig registration or does not name an editable path', 'comments');
+          if (!chest || !file(entry.bust_config) || !bustConfigPath(entry.bust_config.path)) {
+            failure('REVIEW_ACT_LEDGER_INVALID', 'comment working bust config must record an editable path and its pre-edit SHA-256', 'comments');
+          }
+          const selector = chest.source.selector;
+          if (selector.kind === 'current') {
+            if (!editableBustConfigPath(entry.bust_config.path)) {
+              failure('REVIEW_ACT_LEDGER_INVALID', 'current rig bust config must be outside the output trees', 'comments');
+            }
+          } else {
+            const version = asArray(project.versions).filter(isObject)
+              .find(row => row.kind === 'rig' && row.n === selector.version);
+            if (!version || entry.bust_config.sha256 !== frozenBustConfigHash(version)) {
+              failure('REVIEW_ACT_LEDGER_INVALID', 'comment working bust config binding differs from the rig registration', 'comments');
+            }
           }
         }
         const mesh = commentMeshAct(act);

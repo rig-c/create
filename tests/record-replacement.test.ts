@@ -431,7 +431,8 @@ function expectReplacementStaleAfterLayerEdit(dir: string, now: number, commands
   const act = next.moves[0]!.act;
   const replay = /\bre-assemble\b[\s\S]*\bre-apply\b([\s\S]*)/i.exec(act);
   expect(replay).not.toBeNull();
-  expect(replay?.[1]?.match(/\brig-parts (?:replace-parts|depth-apply)\b/g)).toEqual(commands);
+  const producers = Array.from((replay?.[1] ?? '').matchAll(/\brig-parts (?:replace-parts|depth-apply)\b/g), match => match[0]);
+  expect(producers).toEqual(commands);
   expect(next.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
   expect(readFileSync(file)).toEqual(before);
   expect(treeDigest(join(dir, PARTS))).toEqual(outputs);

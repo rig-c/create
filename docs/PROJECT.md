@@ -308,9 +308,9 @@ interview by id or answer path. It resets only the plan steps whose `rests_on` n
 The other steps keep their status, and their own approvals stay live for them.
 Its report moves a checkpoint approval of such a step to `keep_by_binding`.
 Stage signatures and verdicts at or after the amended stage still lapse.
-`next` names each reset step outside the effective stage
-(`AMENDED_STEP`, `plan.steps[<id>]`) until it is done again. A record from the
-earlier writer, which reset every later step, still checks.
+`next` cites the amendment on redo moves for steps from earlier stages
+(`AMENDED_STEP`, `plan.steps[<id>]`). A record from the earlier writer,
+which reset every later step, still checks.
 
 A `motion-track` amendment at `rigging` resets `motion` and all dependent post
 steps (`camera`, `timing` and `composition`). Other rigging steps keep their
@@ -328,14 +328,17 @@ and the keep-by-binding list. A new signature remains a separate act
 from the lapsed historical one. Multiple amendments and reopens accumulate
 cutoffs, so a narrower amendment cannot revive an earlier invalidation.
 
-The writer leaves `project.stage` in place, sets the affected plan steps to
-`pending`, and retains all previous approvals and versions.
-The check's `effective_stage` is the first unfinished stage while re-approval
-is pending, bounded by the stored stage. `step-status` records progress
-on a reset step in any stage (#981).
-For a rig covered by the cutoff, rebuild it, run
-`rig-create record rig --from <dir> --config <file>`, then advance past
-`rig-review` before handoff.
+The amendment writer leaves `project.stage` in place, sets the affected plan
+steps to `pending`, and retains the previous approvals and versions. On the
+current path, follow `next` to complete the affected work. It offers
+`step-status` for reset steps owned by earlier stages while the recorded
+stage stays in place. Rebuild and record stale outputs in dependency order.
+The parts-to-parts-review boundary still needs the Parts check report for the
+recorded assembled tree. A project with earlier replay advances continues
+forward from the stage those advances recorded. Numbered records still
+report the first unfinished stage as `effective_stage` while re-approval is
+pending.
+
 The writer runs the same complete candidate check before writing. Any refusal
 leaves `project.json` byte-identical. After an accepted post is bounced,
 `next` offers `amend direction-review` to record the owner's artifact change.
@@ -575,9 +578,17 @@ rig-create handoff [<project dir>] [--rig <n>] [--json]
 ```
 
 After the current project advances past rig-review, `handoff` reads
-`current.rig` and verifies the recorded files. JSON includes `record`, `at`
-and `files`, with each project-relative path and its sha256. Omit `--rig` on
-the current path. `next` offers handoff at acceptance.
+`current.rig` and verifies the recorded files and input bindings. A stale
+rig refuses with `OUTPUT_STALE`. Rebuild upstream outputs first, then run
+`rig-create record rig --from <dir> --config <file>` with the rebuilt rig.
+A rig step reset by an interview-answer amendment must reach `done` before
+handoff. Until then, handoff refuses with `HANDOFF_RIG_STEP_PENDING`. A
+motion-only amendment can keep a hash-clean rig while its motion and post
+work are refreshed.
+
+JSON includes `record`, `at` and `files`, with each project-relative path and
+its sha256. Omit `--rig` on the current path. `next` offers handoff at
+acceptance when the rig is ready.
 
 Numbered post-production tooling uses this reader to find the latest accepted
 rig version. It exits `0` and prints that version and its acceptance. The

@@ -648,7 +648,8 @@ Exit `0` prints `current.rig`, its recording time and the verified file paths an
 | `PROJECT_JSON_MISSING`, `PROJECT_JSON_INVALID` | as above |
 | `HANDOFF_RIG_INVALID` | `--rig` is used on a current project, or its value is missing or invalid. Omit it on the current path. On a numbered project supply a positive rig version such as `3` or `v3`, or omit it. |
 | `HANDOFF_TOO_MANY_ARGUMENTS` | more than one project folder is supplied. Name one folder or use the current folder. |
-| `HANDOFF_RIG_AMENDED` | an amendment at or before rig-review covers the timestamp of `current.rig`. Rebuild the rig, run `rig-create record rig --from <dir> --config <file>`, then advance past rig-review |
+| `OUTPUT_STALE` | on the current path, `check` reports `OUTPUT_STALE` for `current.rig`, including when a bound Parts output is stale. Rebuild the affected outputs upstream-first and record the rig with `rig-create record rig` |
+| `HANDOFF_RIG_STEP_PENDING` | on the current path, a step at or before rigging that an interview-answer amendment reset is still unfinished. Complete the named step through `rig-create step-status` |
 | `RIG_VERSION_UNACCEPTED` | on the current path, `current.rig` is missing, a recorded file is missing or changed, or the project has yet to advance past rig-review. Record the current rig, restore its recorded files if needed and advance past rig-review. On the numbered path, no live rig version has an accepted human rig-review verdict, or the latest live rig is newer than the accepted rig. If a reopen or amendment made the last acceptance historical, the message names its verdict and the cutoff entry |
 | `PRE_INTERVIEW_CONFIG_LOST` | handoff would select an accepted pre-interview rig with a declared lost config. Build and accept a new rig with its retained config before post work |
 | `PRE_INTERVIEW_OUTPUTS_LOST` | handoff would select an accepted pre-interview rig with lost outputs. Build and accept a new rig with surviving frozen outputs before post work |
@@ -802,7 +803,9 @@ historical reopens. Approvals lapsed by an amendment appear in
 `rig-create amend` records a human correction against an artifact and its
 owning stage. An approval covered by an amendment or historical reopen is
 historical when it is dated at or before the event's cutoff. The writer
-retains the current stage and checks the complete candidate before writing. New records carry
+retains the recorded stage and checks the complete candidate before writing.
+On an active current project, `check` also uses the recorded stage as the
+effective stage. New records carry
 `target`, `by`, clock-supplied `at`, unchanged `verbatim`, optional `source`
 and new input `changes` hashed by the writer. Existing records acquire no new
 obligation. Amended reports add the named lapse and upstream lists and the
@@ -1816,10 +1819,9 @@ or an open comment on the recorded direction is input to the current scene,
 direction, compose and record sequence. The move names the source record
 path. Recording a new output alone does not close feedback.
 
-When an amendment puts the effective stage behind the recorded stage, `next`
-names the applicable writer, `plan revise` and `advance` steps as their gates
-allow. Pending plan-step redo rows that remain in the report cite the amendment
-that reset the step.
+On the current path, `next` can report stale outputs and unfinished plan
+steps at the recorded stage. Plan-step redo rows cite the amendment that
+reset the step. Historical numbered amendments retain their stage resume rule.
 
 `restart` does not keep the record it replaces; git history holds it, so
 restart refuses before it writes unless `project.json` is committed: tracked

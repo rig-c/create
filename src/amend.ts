@@ -10,6 +10,7 @@ import { readProject } from './feedback.ts';
 import { publicationFile } from './job-publication.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { OWNER_CHAT_FLAGS, ownerChatAuthorityFinding, ownerChatFinding, readOwnerChat } from './owner-chat.ts';
+import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim } from './record-input.ts';
@@ -101,6 +102,25 @@ export function amendmentResetsStep(target: JsonObject, phase: Json | undefined,
 export function amendmentLapsedSteps(project: JsonObject, target: JsonObject): JsonObject[] {
   return asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject)
     .filter(step => amendmentResetsStep(target, step.phase, step.id, step.rests_on));
+}
+
+/** The amendments that reset this step's current generation, newest first. */
+export function historicalStepAmendments(
+  project: JsonObject,
+  step: JsonObject,
+  amendments: readonly Amendment[] = collectAmendments(project, []),
+): Amendment[] {
+  const history = collectPlanReplaced(project, []).filter(edit => (edit.step as JsonObject).id === step.id);
+  // Revisions preserve execution history. Removing a definition ends its generation.
+  const removal = history.findLastIndex(edit => edit.action === 'removed');
+  const addedAfter = removal < 0 ? -Infinity : Date.parse(String(history[removal]?.at));
+  const revisions = history.slice(removal + 1);
+  return amendments.filter(({ at, target }) => {
+    if (at <= addedAfter) return false;
+    const definition = retainedPlanStepAt(revisions, step.id, at) ?? step;
+    return !(Date.parse(String(definition.drafted_at)) > at)
+      && amendmentResetsStep(target, definition.phase, definition.id, definition.rests_on);
+  }).sort((a, b) => b.at - a.at || b.index - a.index);
 }
 
 /** The reopens and amendments that cut a step's approvals: all but interview-answer amendments of answers it does not rest on. */

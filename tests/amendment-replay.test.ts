@@ -1,0 +1,271 @@
+import { expect, test } from 'bun:test';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { amendCommand } from '../src/amend.ts';
+import { checkProject } from '../src/check.ts';
+import { currentHash, sha256 } from '../src/current.ts';
+import { formatNext, nextProject } from '../src/next.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
+import { recordCommand } from '../src/record.ts';
+import { handoff } from '../src/review.ts';
+import type { JsonObject } from '../src/templates.ts';
+import oldReplay from './fixtures/amendment-replay-before-1279.json';
+import { arr, fixture, obj, step, type Mutate } from './fixtures.ts';
+
+const START = EXAMPLE_ANCHOR + 5 * 60_000;
+const CONFIG = 'specs/rig/config.json';
+const COMPOSE_BUILD = 'derived/compose-character';
+const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
+const coreCli = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
+const readProject = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
+const publicExample = (mutate?: Mutate) => fixture(mutate, 'example-current/project.json');
+const current = (project: JsonObject, kind: string) => obj(obj(project.current)[kind]);
+const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
+const postSteps = ['camera', 'timing', 'composition'];
+const replayCases = {
+  part: { stage: 'parts', target: 'lantern', change: 'derived/layers/lantern.png',
+    resets: ['seethrough', 'assemble', ...rigSteps, ...postSteps] },
+  'config-field': { stage: 'rigging', target: '/bones', change: CONFIG, resets: [...rigSteps, ...postSteps] },
+  'motion-track': { stage: 'rigging', target: 'idle', change: 'specs/motion/loop-seam.json', resets: ['motion', ...postSteps] },
+  'interview-answer': { stage: 'rigging', target: 'bones', change: CONFIG, resets: ['bones'] },
+};
+type Kind = keyof typeof replayCases;
+
+function amend(dir: string, kind: Kind, now: number) {
+  const { stage, target, change } = replayCases[kind];
+  const words = join(dir, 'amendment-owner-words.txt');
+  writeFileSync(words, 'Revisit the proposed synthetic work.\n');
+  expect(amendCommand([stage, dir, '--kind', kind, '--target', target, '--change', change,
+    '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now - 500).toISOString(), '--relayed-by', 'agent'], now).exit)
+    .toBe(0);
+}
+
+function cliOnPath(dir: string) {
+  const bin = join(dir, 'derived', 'amendment-walk-bin');
+  const home = join(dir, 'derived', 'amendment-walk-codex');
+  mkdirSync(bin, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  for (const [name, args] of [
+    ['rig-create', '"$WALK_CREATE" "$WALK_AT"'], ['rig-parts', '"$WALK_PARTS"'], ['rigc', '"$WALK_CORE"'],
+  ]) {
+    writeFileSync(join(bin, name), `#!/bin/sh\nexec "$WALK_BUN" ${args} "$@"\n`, { mode: 0o700 });
+  }
+  return (command: string, now: number) => Bun.spawnSync(['/bin/sh', '-c', command], {
+    cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { ...process.env, PATH: [bin, process.env.PATH].join(delimiter), CODEX_HOME: home,
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH, WALK_BUN: process.execPath,
+      WALK_AT: new Date(now).toISOString(), WALK_CREATE: join(import.meta.dir, 'cli-at.ts'),
+      WALK_PARTS: partsCli, WALK_CORE: coreCli },
+  });
+}
+
+// Only execute commands returned by next. The retained scene and intent supply the
+// creative inputs. The shell adapters route commands to the installed producers.
+function walk(dir: string, since: number) {
+  const run = cliOnPath(dir);
+  const executed = new Set<string>();
+  const advances: string[] = [];
+  const counts = { moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 };
+  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  let now = since;
+  for (let i = 0; i < 56; i++) {
+    const report = nextProject(dir, now += 1000);
+    const printed = formatNext(report);
+    expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
+    if (report.accepted) {
+      expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
+        moves: [{ command: `rig-create handoff ${dir} --json` }] });
+      expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+        stage: 'accepted', effective_stage: 'accepted', refusals: [],
+      });
+      expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
+      return { advances, counts };
+    }
+
+    const command = report.moves.find(move =>
+      move.role !== 'human' && move.command && runnable.test(move.command))?.command;
+    if (!command || executed.has(command)) {
+      throw new Error(`Replay stalled after ${JSON.stringify({ advances, counts })}\n${printed}`);
+    }
+    executed.add(command);
+    if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
+      // stage-compose requires a new destination. Keep the retained build for comparison.
+      renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
+    }
+    const filled = command.replace("'<frames-per-second>'", '1')
+      .replace("'<intent.json>'", 'specs/direction/intent.json');
+    const receipt = run(filled, now);
+    expect(receipt.exitCode,
+      `${command}\n${receipt.stdout}\n${receipt.stderr}\n${JSON.stringify({ advances, counts })}\n${printed}`).toBe(0);
+    counts.moves++;
+    counts.producer += [...command.matchAll(/(?:^| && )(?:rig-parts|rigc) /g)].length;
+    counts.record += [...command.matchAll(/(?:^| && )rig-create record /g)].length;
+    const advance = /(?:^| && )rig-create advance ([a-z-]+)/.exec(command)?.[1];
+    if (advance !== undefined) {
+      counts.advance++;
+      advances.push(advance);
+    }
+    if (command.startsWith('rig-create step-status ')) counts.status++;
+    if (/^rig-create (?:scene|direction|structure-snapshot)/.test(command)) counts.prepare++;
+  }
+  throw new Error(`Replay exceeded its move budget after ${JSON.stringify({ advances, counts })}`);
+}
+
+function assertPreservedHistory(before: JsonObject, after: JsonObject) {
+  const previousAdvances = arr(before.advances);
+  expect(arr(after.advances).slice(0, previousAdvances.length)).toEqual(previousAdvances);
+  expect(after.reopens).toEqual(before.reopens);
+  expect(after.signoffs).toEqual(before.signoffs!);
+  expect(after.interview).toEqual(before.interview!);
+  expect(after.versions).toEqual(before.versions);
+}
+
+function amendmentWalk(kind: Kind) {
+  const dir = publicExample();
+  const before = readProject(dir);
+  if (kind === 'config-field') appendFileSync(join(dir, CONFIG), '\n');
+  amend(dir, kind, START);
+  const amended = readProject(dir);
+  expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
+    .toEqual(replayCases[kind].resets);
+  const result = walk(dir, START);
+  console.log(`#1279 ${kind} replay ${JSON.stringify({ advances: result.advances, counts: result.counts })}`);
+  expect(result.advances).toEqual([]);
+  const after = readProject(dir);
+  assertPreservedHistory(before, after);
+  expect(after.amendments).toEqual(amended.amendments!);
+  expect(arr(obj(after.plan).steps).map(obj).every(row => row.status === 'done')).toBe(true);
+  expect(after.advances).toEqual(before.advances!);
+  if (kind === 'config-field') {
+    const rig = current(after, 'rig');
+    expect(Date.parse(String(rig.at))).toBeGreaterThan(START);
+    expect(rig.built_from).toContainEqual({ path: CONFIG, sha256: sha256(readFileSync(join(dir, CONFIG))) });
+  }
+  if (kind === 'motion-track') {
+    expect(current(after, 'rig')).toEqual(current(before, 'rig'));
+    expect(Date.parse(String(current(after, 'motion').at))).toBeGreaterThan(START);
+  }
+}
+
+test('#1279 next alone walks a part amendment to accepted', () => amendmentWalk('part'), 90_000);
+test('#1279 next alone walks a config-field amendment to accepted', () => amendmentWalk('config-field'), 90_000);
+test('#1279 next alone walks a rigging motion-track amendment to accepted', () => amendmentWalk('motion-track'), 90_000);
+test('#1279 next alone walks an interview-answer amendment to accepted', () => amendmentWalk('interview-answer'), 90_000);
+
+function historicalReplay(completed: boolean) {
+  // This delta was emitted by the pre-#1279 writers against the retained
+  // public example. The first advance describes the old accepted -> post-interview jump.
+  return publicExample(project => {
+    project.amendments = structuredClone(oldReplay.amendments);
+    project.advances = [...arr(project.advances), ...structuredClone(oldReplay.advances.slice(0, completed ? 4 : 2))];
+    project.stage = completed ? 'accepted' : 'post';
+    for (const [id, history] of Object.entries(oldReplay.postStatusHistory)) {
+      const row = step(project, id);
+      row.status = completed ? 'done' : 'in-progress';
+      row.status_history = [...arr(row.status_history), ...structuredClone(history.slice(0, completed ? 2 : 1))];
+    }
+    if (completed) current(project, 'direction').at = oldReplay.directionAt;
+  });
+}
+
+test('#1279 a completed old replay still checks and detects a broken historical stage link', () => {
+  const dir = historicalReplay(true);
+  const now = START + 10 * 60_000;
+  const project = readProject(dir);
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
+  });
+  expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
+  expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });
+  const index = arr(project.advances).length - 2;
+  obj(arr(project.advances)[index]).from_stage = 'parts';
+  expect(checkProject(dir, project, { now, readOnly: true }).refusals).toContainEqual(
+    expect.objectContaining({ code: 'STAGE_MOVE_UNLINKED', path: `advances[${index}]` }),
+  );
+});
+
+test('#1279 an old mid-replay record resumes through next and detects a broken historical step link', () => {
+  const dir = historicalReplay(false);
+  const now = START + 10 * 60_000;
+  const project = readProject(dir);
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    ok: true, stage: 'post', effective_stage: 'post', refusals: [],
+  });
+  const broken = structuredClone(project);
+  const history = arr(step(broken, 'camera').status_history);
+  obj(history.at(-1)).from_status = 'done';
+  expect(checkProject(dir, broken, { now, readOnly: true }).refusals).toContainEqual(
+    expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: `plan.steps[camera].status_history[${history.length - 1}]` }),
+  );
+  expect(walk(dir, now).advances).toEqual(['direction-review', 'accepted']);
+  assertPreservedHistory(project, readProject(dir));
+}, 90_000);
+
+test('#1279 an amendment with stale rig inputs refuses handoff and an old rig record without writing', () => {
+  const dir = publicExample();
+  appendFileSync(join(dir, CONFIG), '\n');
+  const file = join(dir, 'project.json');
+  const original = readFileSync(file);
+  expect(checkProject(dir, undefined, { now: START, readOnly: true })).toMatchObject({
+    ok: true, stage: 'accepted', effective_stage: 'accepted',
+  });
+  expect(() => handoff(dir, null, START)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
+  expect(nextProject(dir, START).moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+  expect(readFileSync(file)).toEqual(original);
+  amend(dir, 'config-field', START);
+  const before = readFileSync(file);
+  const report = checkProject(dir, undefined, { now: START, readOnly: true });
+  expect(report.warnings.filter(finding => finding.code === 'OUTPUT_STALE').map(finding => finding.path))
+    .toEqual(['current.rig', 'current.motion', 'current.direction']);
+  expect(() => handoff(dir, null, START)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
+  cpSync(join(dir, 'outputs/rig'), join(dir, 'outputs/rig.next'), { recursive: true });
+  expect(() => recordCommand(['rig', dir, '--from', 'outputs/rig.next', '--config', CONFIG], START + 1000))
+    .toThrow(expect.objectContaining({ code: 'RECORD_CONFIG_MISMATCH' }));
+  expect(readFileSync(file)).toEqual(before);
+});
+
+test('#1279 an interview-answer reset blocks direct rig handoff until its rig step is done', () => {
+  const dir = publicExample();
+  const rig = current(readProject(dir), 'rig');
+  amend(dir, 'interview-answer', START);
+  const path = join(dir, 'project.json');
+  const before = readFileSync(path);
+  const pending = expect.objectContaining({
+    code: 'HANDOFF_RIG_STEP_PENDING',
+    message: expect.stringContaining('plan.steps[bones].status'),
+  });
+  expect(() => handoff(dir, null, START)).toThrow(pending);
+  expect(readFileSync(path)).toEqual(before);
+  expect(stepStatusCommand(['bones', 'in-progress', dir, '--by', 'agent'], START + 1000).exit).toBe(0);
+  expect(() => handoff(dir, null, START + 1000)).toThrow(pending);
+  expect(stepStatusCommand(['bones', 'done', dir, '--by', 'agent'], START + 2000).exit).toBe(0);
+  expect(handoff(dir, null, START + 2000)).toMatchObject({ ok: true, record: 'current.rig', at: rig.at });
+  expect(current(readProject(dir), 'rig')).toEqual(rig);
+});
+
+test('#1279 stale Parts inputs block rig handoff through the recorded dependency', () => {
+  const dir = publicExample();
+  const hash = currentHash(dir, 'outputs/parts');
+  expect(handoff(dir, null, START).ok).toBe(true);
+  expect(current(readProject(dir), 'rig').built_from).toContainEqual({ path: 'outputs/parts', sha256: hash! });
+  appendFileSync(join(dir, 'derived/layers/layers.json'), '\n');
+  expect(currentHash(dir, 'outputs/parts')).toBe(hash);
+  expect(checkProject(dir, undefined, { now: START, readOnly: true }).warnings).toContainEqual(
+    expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }),
+  );
+  expect(() => handoff(dir, null, START)).toThrow(expect.objectContaining({
+    code: 'OUTPUT_STALE', message: expect.stringContaining('current.rig:'),
+  }));
+});
+
+test('#1279 a hash-clean rigging motion-track amendment retains the direct rig handoff', () => {
+  const dir = publicExample();
+  const handoffBefore = handoff(dir, null, START);
+  amend(dir, 'motion-track', START);
+  const path = join(dir, 'project.json');
+  const amended = readFileSync(path);
+  expect(step(readProject(dir), 'motion').status).toBe('pending');
+  expect(handoff(dir, null, START)).toEqual(handoffBefore);
+  expect(readFileSync(path)).toEqual(amended);
+});

@@ -32,7 +32,7 @@ function expectDeferredDirectionFeedback(dir: string, version: number, ...verdic
   const command = `rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json ${flags}`;
   const { moves, awaits, refusals } = current;
   expect({ moves, awaits, refusals }).not.toEqual({ moves: [], awaits: [], refusals: [] });
-  expect(current).toMatchObject({ stage: 'accepted', effective_stage: 'direction-review', accepted: false, refusals: [] });
+  expect(current).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: false, refusals: [] });
   expect(current.moves.some(move => /\bdirection write \d|--answers(?:-feedback)? \d+:\d/.test(move.command ?? ''))).toBe(false);
   const routes = current.moves.filter(move => move.field === 'current.direction');
   expect(routes).toHaveLength(1);
@@ -43,7 +43,7 @@ function expectDeferredDirectionFeedback(dir: string, version: number, ...verdic
     .toEqual(verdicts.map(index => `${version}:${index}`));
   expect(route.act).toEndWith(`\n    ${command}`);
   expect(current.awaits).toContain('current.direction');
-  expect(human.split('\n')[0]).toEndWith('stage: accepted (effective: direction-review)');
+  expect(human.split('\n')[0]).toEndWith('stage: accepted');
   expect(human).toContain(`  [agent] (current.direction -> current.direction) ${route.act}`);
   return current;
 }

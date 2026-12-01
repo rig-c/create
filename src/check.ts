@@ -24,7 +24,7 @@ import { checkScenes } from './scene.ts';
 import { checkCorrections } from './corrections.ts';
 import { partEditHoles } from './part-edit-coverage.ts';
 import type { PartImageIdentity } from './edited-part-inputs.ts';
-import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEvents, type Amendment, type AmendmentSummary } from './amend.ts';
+import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEvents, type AmendmentSummary } from './amend.ts';
 /**
  * `interview --check`: reads a project's `project.json` and reports, by name,
  * every place the record breaks the contract in docs/INTERVIEW.md and
@@ -155,7 +155,7 @@ export interface CheckReport {
   readonly ok: boolean;
   readonly project_dir: string;
   readonly stage: string | null;
-  /** The stage the checks were applied as: `stage`, or for `paused` the first stage whose sign-off is missing. */
+  /** The stage the checks were applied as, including paused and numbered amendment resume rules. */
   readonly effective_stage: string | null;
   readonly parts: { version: string; read_from: string; dir: string } | null;
   readonly derived: { waypoints: string[]; post_items: string[] } | null;
@@ -472,50 +472,6 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
     && (pendingInterviewOptions(item) !== undefined
       || ((item.state.state === 'user' || item.state.state === 'delegated') && !stepPlanValue(project, item, item.state.answer))));
   return !usesLegacyRigInterview;
-}
-
-function currentAmendmentResumeStage(
-  project: JsonObject,
-  amendments: readonly Amendment[],
-  steps: readonly Step[],
-  newOrder: boolean,
-  noPost: boolean,
-): string {
-  const amendedFrom = Math.min(...amendments.map(a => stageIndex(a.stage)));
-  const moves = [
-    ...asArray(project.advances).map((record, index) => ({ record, advance: true, index })),
-    ...asArray(project.reopens).map((record, index) => ({ record, advance: false, index })),
-  ].flatMap(({ record, advance, index }) => {
-    if (!isObject(record) || typeof record.stage !== 'string' || record.stage === PAUSED_STAGE) return [];
-    const at = Date.parse(String(record.at));
-    const toIdx = stageIndex(record.stage);
-    return Number.isFinite(at) && toIdx >= 0 ? [{ at, toIdx, advance, index }] : [];
-  }).sort((a, b) => a.at - b.at || Number(b.advance) - Number(a.advance) || a.index - b.index);
-
-  const progressFloor = Math.min(...amendments.map(amendment => {
-    let idx = stageIndex(amendment.stage);
-    for (const move of moves) {
-      if (move.at < amendment.at) continue;
-      if (move.advance) {
-        if (move.toIdx > idx) idx = move.toIdx;
-      } else if (move.toIdx < idx) {
-        idx = move.toIdx;
-      }
-    }
-    return idx;
-  }));
-
-  for (const s of newOrder ? STAGES : LEGACY_STAGES) {
-    if (noPost && SKIPPED_WHEN_NO_POST.includes(s.id)) continue;
-    const idx = stageIndex(s.id);
-    if (s.closed_by === 'bar' && idx >= amendedFrom) {
-      if (steps.some(x => stageOfStep(x.phase, x.id) === s.id && (asString(x.record.status) ?? 'pending') !== 'done')) {
-        return s.id;
-      }
-    }
-    if (idx >= progressFloor) return s.id;
-  }
-  return STAGES[STAGES.length - 1]?.id ?? 'accepted';
 }
 
 /**
@@ -1018,11 +974,10 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const postItems = items.filter(i => i.kind === 'post');
   const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
   const amendedFrom = Math.min(...amendments.map(a => stageIndex(a.stage)));
-  const resumeStage = stage !== PAUSED_STAGE && amendments.length > 0 && currentPath
-    ? currentAmendmentResumeStage(project, amendments, steps, hasStageOrder(project), noPost)
-    : firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost);
-  const effectiveStage = stage === PAUSED_STAGE ? resumeStage
-    : amendments.length > 0 && stageIndex(resumeStage) < stageIndex(stage) ? resumeStage : stage;
+  const resumeStage = stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
+    ? firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost)
+    : stage;
+  const effectiveStage = stage === PAUSED_STAGE || stageIndex(resumeStage) < stageIndex(stage) ? resumeStage : stage;
   // Only a project already past `parts-review` when the stage arrived is exempt; one still at or before it goes through it.
   const predatesPartsReview = planApprovedAt !== null && stageIndex(effectiveStage) > stageIndex(PARTS_REVIEW) ? planApprovedAt : null;
   const ctx: Ctx = { dir, project, refusals, warnings, items, signoffs, steps, stage, effectiveStage, collection, predatesPartsReview };
@@ -1068,20 +1023,14 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
   if (!options.recordPublication && currentPath && stage === 'accepted') {
-    const moves = asArray(project.advances);
-    const move = moves.findLast(entry => isObject(entry) && entry.stage === 'accepted');
+    const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
     const acceptance = isObject(move) ? move : undefined;
     // Adopted outputs keep their numbered build dates, so they do not date the current path.
     const acceptedAt = Date.parse(String(acceptance?.at));
     const hadCurrentOutputs = isObject(project.current) && Object.values(project.current)
       .some(output => isObject(output) && output.adopted === undefined && Date.parse(String(output.at)) <= acceptedAt);
     if (options.forwardWrite || hadCurrentOutputs || !hasNumberedOutputs(project)) {
-      const recordedFrom = asString(acceptance?.from_stage) ?? stage;
-      const priorResume = options.forwardWrite && amendments.length && acceptance !== undefined
-        ? currentAmendmentResumeStage({ ...project, advances: moves.slice(0, -1) }, amendments, steps, hasStageOrder(project), noPost)
-        : effectiveStage;
-      const from = stageIndex(priorResume) < stageIndex(recordedFrom) ? priorResume : recordedFrom;
-      checkAcceptedAdvance(ctx, from, acceptance, reopens, options.forwardWrite === true);
+      checkAcceptedAdvance(ctx, asString(acceptance?.from_stage) ?? stage, acceptance, reopens, options.forwardWrite === true);
     }
   }
   if (!options.recordPublication) checkAppliedReview(ctx);

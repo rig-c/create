@@ -92,6 +92,24 @@ test('record rig writes current.rig with the §1.3 shape and renames the produce
   expect(codes(after.warnings, 'OUTPUT_STALE')).toBe(0);
 });
 
+test('a changed requirements file cited only by the rig check makes the recorded rig stale', () => {
+  const dir = project();
+  const requirements = 'specs/rig/check-requirements.json';
+  const bytes = '{}\n';
+  write(dir, requirements, bytes);
+  const path = `${NEXT}/check/check.json`;
+  const report = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  report.requirements = {
+    file: { path: relative(join(dir, NEXT, 'check'), join(dir, requirements)).split(sep).join('/'), sha256: sha(bytes) },
+    lines: {},
+  };
+  write(dir, path, JSON.stringify(report));
+  expect(record(dir).exit).toBe(0);
+  expect(rig(dir).built_from).toContainEqual({ path: requirements, sha256: sha(bytes) });
+  write(dir, requirements, '{"changed":true}\n');
+  expect(checkProject(dir).warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+});
+
 test('a second record replaces outputs/rig and deletes the old tree, leaving no copy beside it', () => {
   const dir = project();
   expect(record(dir).exit).toBe(0);

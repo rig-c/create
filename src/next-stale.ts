@@ -7,7 +7,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentShapeFindings, isRunRecordFile, outputRoot, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentShapeFindings, isRunRecordFile, outputRoot, partsReplacementChain, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
@@ -450,7 +450,28 @@ function staleOutputReason(kind: CurrentKind, finding: Finding): string {
   return finding.message.replace(`; rebuild it upstream-first and record it with rig-create record ${kind}`, '');
 }
 
+function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Finding, quote: ShellWord): NextMove {
+  const target = `${PARTS_ROOT}.next`;
+  const replacement = node.replacement as JsonObject;
+  const config = isObject(replacement.assembly_config) && typeof replacement.assembly_config.path === 'string'
+    ? replacement.assembly_config.path : undefined;
+  const assemble = currentOutputMove(dir, 'parts', quote, config ?? '<assemble-config.json>');
+  const reapply = partsReplacementChain(node).filter(entry => isObject(entry.replacement)).map(entry => {
+    const change = entry.replacement as JsonObject;
+    return change.change === 'depth' ? 'rig-parts depth-apply --source-sha256 <current Parts tree digest>' : 'rig-parts replace-parts';
+  }).join(', then ');
+  const inputs = config === undefined ? 'the original assemble config and inputs' : `${quote(config)} and the original assemble inputs`;
+  const act = [
+    `${staleOutputReason('parts', finding)}. Preserve the existing Parts tree and replacement receipts at an unused backup path.`,
+    `Re-assemble with ${inputs}, run rig-parts check-parts in ${target}, then record the assemble with ${assemble.command}.`,
+    `Re-apply the recorded changes in order: ${reapply}. Obtain the original arguments and regenerate inputs for the newly recorded Parts set as needed.`,
+    `For each step, stage the new set under ${target}/rig, run rig-parts check-parts with output under ${target}/check, and run rig-create record parts ${quote(dir)} --from ${target} --replacement-record <staged receipt> before starting the next step or rebuilding the rig.`,
+  ].join(' ');
+  return { role: 'agent', field: finding.path, awaits: finding.path, command: null, act };
+}
+
 function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[]): NextMove {
+  if (kind === 'parts' && isObject(node.replacement)) return partsReplacementRebuildMove(dir, node, finding, quote);
   const field = finding.path;
   const why = staleOutputReason(kind, finding);
   const target = `${outputRoot(kind)}.next`;

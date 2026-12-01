@@ -2152,7 +2152,9 @@ deleted after the record is written. It reads `run.json` (`rig-run/1`) or
 the producer folder and never re-runs them. For every supported run spec,
 it records config-named files in `current.rig.built_from` with their hashes
 at recording time. A config-named directory binds its producer's
-`receipt.json`. Later edits to these bindings cause `OUTPUT_STALE`, which
+`receipt.json`. The writer also binds the rig check's requirements file
+when the report provides its digest at a trackable project path. Later
+edits to these bindings cause `OUTPUT_STALE`, which
 `next` uses to offer the rebuild. Earlier records keep their original
 input inventory. Every refusal comes before the
 first rename, so `project.json` and `outputs/<kind>/` stay byte-identical.
@@ -2309,6 +2311,16 @@ to validate the staged tree against the recorded source.
 A recorded Parts replacement also marks the prior rig, motion and direction
 records `OUTPUT_STALE`. Rebuild the rig and its check with the new recorded
 Parts directory before rebuilding motion and direction.
+
+For a replacement, `check` reads the upstream input bindings through the
+retained `replacement.previous` chain back to the assemble. It excludes the
+previous Parts outputs. An edit to a bound input can make the Parts and its
+dependents stale even after the rig has been rebuilt against the replacement.
+Earlier replacement records with empty `built_from` are read the same way.
+If the original assemble used an older Parts release and bound a wrapper
+manifest without a PNG inventory, `PARTS_WRAPPER_PNGS_UNBOUND` still applies.
+For stale Parts, `next` guides the operator through re-assembling and
+recording Parts, then re-applying the replacements in their recorded order.
 
 | Code | Finding and remedy |
 | --- | --- |

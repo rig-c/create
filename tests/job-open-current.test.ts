@@ -1108,9 +1108,10 @@ test.each([
   expect(result.stderr).toContain(`(folder ${posix.dirname(texture)})`);
   expect(jobHash(readFileSync(join(root, 'project.json')))).toBe(record.sha256);
   if (env) {
-    expect(readFileSync(live)).toEqual(priorManifest!);
+    expect(readFileSync(live).equals(priorManifest!)).toBe(true);
     const after = run(['git', 'rev-parse', 'HEAD'], root, env);
-    expect({ code: after.code, stdout: after.stdout }).toEqual({ code: 0, stdout: beforeCommit });
+    expect(after.code).toBe(0);
+    expect(after.stdout).toBe(beforeCommit!);
   } else {
     expect(existsSync(live)).toBe(false);
   }

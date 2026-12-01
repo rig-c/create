@@ -59,7 +59,7 @@ const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
 const CHEST_PARTS = 'outputs/parts/rig';
 const CHEST_RIG_NEXT = 'outputs/rig.next';
 const CHEST_MODEL = 'outputs/rig/check/build/skeleton.model.json';
-const CHEST_BUST = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] };
+const CHEST_BUST = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] } satisfies JobPublishedChestLandmark['bust'];
 const CHEST_SOURCE = 'inputs/painting.png';
 const CHEST_REQUIREMENTS = 'specs/rig/interview-requirements.json';
 

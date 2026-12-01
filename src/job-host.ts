@@ -598,7 +598,10 @@ export function assertRequestedCurrent(
   const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
   requireOwnerLanguage(project);
   const record = jobHash(bytes);
-  inspectCurrentPublication(root, project, output, record, [], bytes.length);
+  // An existing host may reuse its acknowledged publication with older record
+  // bytes. Count the new record under the lock only if the page is republished.
+  const hasLocalBinding = output === 'direction' && readWriterBinding(root)?.identity.root === root;
+  inspectCurrentPublication(root, project, output, record, [], hasLocalBinding ? 0 : bytes.length);
   return { kind: 'current', output, record };
 }
 

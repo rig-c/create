@@ -1,8 +1,10 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { resolveCandidateSet } from '../src/candidate.ts';
+import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
 import { hasNumberedOutputs, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { COMPOSE_RUN_PATH } from '../src/current-direction.ts';
@@ -25,7 +27,7 @@ const build = 'derived/compose-character';
 const seamFlags = ['--loop-seam-bar', '8,0', '--loop-seam-cap', '12'];
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 
-function setup(change: 'strength' | 'removed' | 'added' | 'camera' | 'idle' | 'derived', stage = change === 'strength' ? 'accepted' : 'post') {
+function setup(change: 'strength' | 'removed' | 'added' | 'idle' | 'derived', stage = change === 'strength' ? 'accepted' : 'post') {
   const dir = fixture(project => {
     if (stage === 'accepted') return; // Also exercise a stale direction on an accepted project.
     project.stage = stage;
@@ -61,9 +63,7 @@ function setup(change: 'strength' | 'removed' | 'added' | 'camera' | 'idle' | 'd
   const scene = read(scenePath);
   Object.assign(obj(arr(scene.characters)[0]), obj(compose.character));
   obj(obj(scene.animations).idle).duration = 4;
-  if (change === 'camera') scene.camera = { tracks: { idle: [{ t: 0, zoom: 1 }] } };
-  const sceneBinding = write(scenePath, scene);
-  if (change === 'camera') compose.camera_scene = sceneBinding;
+  write(scenePath, scene);
   const set = read(choicePath);
   const [selected] = arr(obj(arr(set.asks)[0]).options).map(obj);
   selected!.fragment = value;
@@ -95,7 +95,6 @@ function setup(change: 'strength' | 'removed' | 'added' | 'camera' | 'idle' | 'd
   rigNode.files_sha256 = outputSetHash(files);
   rigNode.at = new Date(EXAMPLE_NOW - 60_000).toISOString();
   write('project.json', project);
-  if (change === 'camera') appendFileSync(join(dir, scenePath), ' ');
   return { dir, read, write, originalMotion };
 }
 
@@ -256,14 +255,102 @@ test.each([['removed', 'extra ["wind"]'], ['added', 'missing ["gust"]']] as cons
     expect(composeMove(next)).toBeUndefined();
   });
 
-test('changed selected camera scene bytes re-ask camera and the composition that owns the binding', () => {
-  const { dir } = setup('camera');
-  const next = nextProject(dir, EXAMPLE_NOW);
-  expect(reasks(next).map(({ field, act }) => [field, act])).toEqual([
-    ['interview.post.items[camera_depth].guide', expect.stringContaining('INTERVIEW_CAMERA_SCENE_INVALID:')],
-    ['interview.post.items[post_composition].guide', expect.stringContaining('INTERVIEW_CAMERA_SCENE_INVALID:')],
-  ]);
+test.each(['fixed', 'push_in', 'preview'] as const)('#1291 a changed keyed scene after a rig rebuild with a %s camera pick', mode => {
+  const dir = join(tempDir('rig-create-test-'), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  const bytes = (path: string) => readFileSync(join(dir, path));
+  const read = (path: string): JsonObject => JSON.parse(bytes(path).toString('utf8')) as JsonObject;
+  const write = (path: string, value: JsonObject) => {
+    const contents = Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
+    writeFileSync(join(dir, path), contents);
+    return { path, sha256: sha256(contents) };
+  };
+  const offered = (set: JsonObject) => obj(arr(obj(arr(set.asks)[0]).options)[0]);
+  let now = EXAMPLE_NOW;
+  const rerecordRig = () => {
+    const prior = obj(obj(read('project.json').current).rig);
+    const recorded = recordCommand(['rig', dir, '--from', 'outputs/rig', '--config', 'specs/rig/config.json', '--json'], ++now);
+    expect(recorded.exit, recorded.stderr).toBe(0);
+    const rig = JSON.parse(recorded.stdout) as JsonObject;
+    expect(rig.at).not.toBe(prior.at);
+    expect(rig.files_sha256).toBe(prior.files_sha256);
+  };
+  const register = (question: 'camera_depth' | 'post_composition', value: JsonObject, id = `rebuild-${question}`) => {
+    const set = read(`evidence/interview/${question}.json`);
+    offered(set).fragment = value;
+    const at = ++now;
+    const context = optionContext(read('project.json'), 'post-interview', at, dir);
+    const binding = write(`evidence/interview/${id}.json`, { ...set, id, context, drafted_at: new Date(at).toISOString() });
+    expect(JSON.parse(interviewOptionsCommand([question, dir, '--file', binding.path], at))).toEqual(binding);
+    return binding;
+  };
+  const pick = (question: 'camera_depth' | 'post_composition', binding: ReturnType<typeof register>, words: string) => {
+    const path = join(dir, `evidence/interview/${question}-rebuild-words.txt`);
+    writeFileSync(path, words);
+    const at = ++now;
+    return JSON.parse(interviewAnswerCommand([question, dir, '--set', binding.path, '--sha256', binding.sha256,
+      '--pick', `${question}=keep`, '--by', 'owner', '--owner-chat', path,
+      '--said-at', new Date(at).toISOString(), '--relayed-by', 'agent'], at)) as JsonObject;
+  };
+
+  // Supersede the accepted example's rig before registering the two new picks.
+  expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });
+  rerecordRig();
+  const keyedPath = 'specs/direction/rebuild-camera.json';
+  const scene = read(scenePath);
+  const keyed = (zoom: number) => write(keyedPath, { ...scene, camera: { backdrop: 'backdrop', tracks: {
+    idle: [{ t: 0, zoom: 1 }, { t: 2, zoom }, { t: 4, zoom: 1 }],
+  } } });
+  const originalScene = keyed(1.25);
+  const compositionValue = obj(offered(read(choicePath)).fragment);
+  obj(compositionValue.compose).camera_scene = originalScene;
+  const compositionSet = register('post_composition', compositionValue);
+  pick('post_composition', compositionSet, 'Use this composed shot.\n');
+  const cameraValue = { camera: mode === 'push_in' ? mode : 'fixed', depth: false,
+    ...(mode === 'preview' ? { compose: compositionValue.compose! } : {}) };
+  const cameraSet = register('camera_depth', cameraValue);
+  if (mode === 'preview') {
+    const candidate = resolveCandidateSet(dir, read('project.json'), 'camera_depth', 'rebuild-camera_depth', now);
+    expect(candidate.options).toEqual([expect.objectContaining({
+      askId: 'camera_depth', optionId: 'keep', compose: compositionValue.compose,
+    })]);
+  }
+  const answer = pick('camera_depth', cameraSet, mode === 'preview' ? 'Keep the shot as previewed.\n'
+    : mode === 'push_in' ? 'Use the push-in from the selected scene without parallax.\n' : 'Keep the camera fixed without parallax.\n');
+  expect(answer.value).toEqual(cameraValue);
+  const original = read('project.json');
+  expect(reasks(nextProject(dir, now))).toEqual([]);
+
+  // The rig identity changes even when its producer bytes can be reused.
+  rerecordRig();
+  expect(keyed(1.375).sha256).not.toBe(originalScene.sha256);
+  const projectBeforeNext = bytes('project.json');
+  const evidenceBeforeNext = treeFiles(dir, 'evidence');
+  const next = nextProject(dir, now);
+  expect(next.refusals).toEqual([]);
+  const asks = mode === 'fixed' ? ['post_composition'] : ['camera_depth', 'post_composition'];
+  const repairs = reasks(next);
+  expect(repairs.map(({ field }) => field)).toEqual(asks.map(id => `interview.post.items[${id}].guide`));
+  for (const { act } of repairs) {
+    expect(act).toContain('INTERVIEW_CAMERA_SCENE_INVALID:');
+    expect(act).toContain(keyedPath);
+  }
+  expect(warning(next)).toContain('post_timing carried (');
+  if (mode === 'fixed') expect(warning(next)).toContain('camera_depth carried pending compose (the retained camera value');
   expect(composeMove(next)).toBeUndefined();
+  expect(recordsDirection(next)).toBe(false);
+  expect(bytes('project.json')).toEqual(projectBeforeNext);
+  expect(read('project.json').interview).toEqual(original.interview!);
+  expect(treeFiles(dir, 'evidence')).toEqual(evidenceBeforeNext);
+
+  if (mode === 'fixed') {
+    const pending = register('camera_depth', cameraValue, 'rebuild-camera-intentional-reask');
+    const afterPending = nextProject(dir, now);
+    expect(afterPending.moves).toContainEqual(expect.objectContaining({
+      command: expect.stringContaining(`interview-answer camera_depth ${dir} --set ${pending.path}`),
+    }));
+    expect(warning(afterPending)).not.toContain('camera_depth carried');
+  }
 });
 
 test('an idle period change re-asks timing while a bound matching derived citation carries it', () => {

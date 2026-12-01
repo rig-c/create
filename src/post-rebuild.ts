@@ -1,7 +1,7 @@
 import type { Amendment } from './amend.ts';
 import { hasKeyedCamera, validateCameraSceneBinding } from './camera-choice.ts';
 import { isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
-import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, validateContext } from './choices.ts';
+import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, sameChoiceValue, selection, validateContext } from './choices.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { composeTilesIdle, composeWindDeclaration, readComposeWindResult } from './compose-wind.ts';
 import { outputRoot, sha256 } from './current.ts';
@@ -9,6 +9,7 @@ import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, readComposedTake, type currentDir
 import { COMPOSE_CAMERA_REPORT_SPEC } from './direction-compose.ts';
 import { COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { directionFail } from './direction.ts';
+import { OWNER_CHAT_SOURCE } from './owner-chat.ts';
 import { postChoicePredatesAmendment, rebuiltTimingBasis, recordedPostChoice } from './post-timing.ts';
 import { sceneBytes } from './scene.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';
@@ -25,6 +26,18 @@ export interface PostRebuild {
   from: string;
   choices: Map<string, RebuildChoice>;
   green: boolean;
+}
+
+function isExplicitFixedCamera(item: Item, set: JsonObject, choice: JsonObject): boolean {
+  if (item.state.state !== 'user' || item.state.answer.source !== OWNER_CHAT_SOURCE
+    || set.question !== item.id || !isObject(set.assembly)) return false;
+  const value = recordedPostChoice(item)?.value;
+  if (!sameChoiceValue(value, { camera: 'fixed', depth: false })) return false;
+  try { return sameChoiceValue(value, selection(set, choice).value); }
+  catch (error) {
+    if (!(error instanceof ChoiceError)) throw error;
+    return false; // check reports the invalid selection.
+  }
 }
 
 export function activePostRebuild(dir: string, project: JsonObject, items: readonly Item[], now: number, report: CheckReport,
@@ -54,6 +67,7 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
   }
   if (!isObject(live.target) || typeof live.target.record_sha256 !== 'string') return;
   const choices = new Map<string, RebuildChoice>();
+  let explicitFixedCamera = false;
   for (const item of items) {
     if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) continue;
     const choice = item.state.answer.choice;
@@ -62,6 +76,10 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
       const { set } = optionFile(dir, choice.set);
       if (!postOptionRigWasReplaced(dir, project, set, live)
         && !(amendment && postChoicePredatesAmendment(item, set, amendment))) continue;
+      if (item.id === 'camera_depth' && !amendment && live.kind === 'current-rig'
+        && isObject(set.context) && set.context.kind === 'current-rig') {
+        explicitFixedCamera = isExplicitFixedCamera(item, set, choice);
+      }
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
       continue; // check reports the broken option-set binding.
@@ -105,19 +123,22 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
   }
 
   const camera = choices.get('camera_depth');
+  if (camera && explicitFixedCamera && !camera.reask) {
+    camera.basis = 'the retained camera value still selects a fixed view without depth';
+  }
   if (camera || compositionChoice) {
     try {
       if (isObject(composeValue) && Object.hasOwn(composeValue, 'camera_scene')) {
         validateCameraSceneBinding(dir, `${path}.compose`, composeValue.camera_scene);
       }
-      if (camera && !camera.reask) {
+      if (camera && !camera.reask && !explicitFixedCamera) {
         camera.basis = compose?.camera_scene
           ? `the selected camera scene ${String(compose.camera_scene.path)} matches its retained sha256`
           : 'the composition has no selected keyed camera scene binding';
       }
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
-      if (camera) camera.reask ??= error;
+      if (camera && !explicitFixedCamera) camera.reask ??= error;
       // The binding belongs to the composition pick. A new camera answer alone cannot replace it.
       if (compositionChoice) compositionChoice.reask ??= error;
     }

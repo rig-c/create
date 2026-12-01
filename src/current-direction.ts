@@ -147,7 +147,7 @@ function validateDerivedTimingCitation(dir: string, project: JsonObject, chosen:
       'DIRECTION_TIMING_NOT_DERIVED',
       'direction.citations.timing',
       'derived timing requires a cited tiled composition after a rig replacement',
-      'cite the recorded post_timing choice in direction write',
+      'cite the recorded post_timing choice and run rig-create next',
     );
   }
 }

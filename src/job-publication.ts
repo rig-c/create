@@ -48,6 +48,7 @@ export const JOB_BINDING_ID = 'rig-create/writer-binding/1';
 export const JOB_ENUMERATOR_ID = 'rig-create/parts-file-references/1';
 export const partsEnumerator = { version: partsPackage.version, enumerate: partsFileReferences };
 export const CURRENT_LIVE_MANIFEST = 'review-live.json';
+export const CURRENT_RIG_CONFIG_UNAVAILABLE = 'CURRENT_RIG_CONFIG_UNAVAILABLE';
 
 const CURRENT_DIRECTION_SCENE_REPORT = 'outputs/direction/scene.json';
 const DRAFT_PACKAGE_ID_PREFIX = 'create-draft-';
@@ -1034,10 +1035,17 @@ export function inspectCurrentPublication(
     // Landmark seeds are optional. An unavailable working config leaves the sealed rig viewable.
     let bytes: Buffer | undefined;
     try { bytes = publicationFile(root, config.path); } catch { /* No retained config identity can be declared. */ }
-    if (bytes && jobHash(bytes) === config.sha256) {
+    const found = bytes ? jobHash(bytes) : 'missing';
+    if (bytes && found === config.sha256) {
       chest = rigChestLandmarks(bytes, config.sha256, () => recordedModel,
         'project.json.current.rig', 'rebuild from that config and rerun rig-create record rig before publishing');
       if (chest.chestLandmarks) addSeal(config.path, config.sha256);
+    } else {
+      warnings.push({
+        code: CURRENT_RIG_CONFIG_UNAVAILABLE,
+        path: config.path,
+        message: `${config.path}: current.rig config recorded SHA-256 ${config.sha256}, found ${found}. Restore the recorded config or rebuild and run rig-create record rig to publish chest landmarks.`,
+      });
     }
   }
   let directionField: { direction?: string } = {};

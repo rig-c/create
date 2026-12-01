@@ -873,6 +873,28 @@ test('#1049 current rig publication binds chest seeds to its recorded non-defaul
   }]);
 }, 90_000);
 
+test.each(['missing', 'changed'] as const)('#1049 current rig warns on stderr and republishes without landmarks when its config is %s', async (state) => {
+  const root = cloneExampleCurrent({ git: true });
+  await prepareChestRig(root);
+  const { url } = await openBackground(root, ['--current', 'rig']);
+  const original = await openOwnerPage(root, url);
+  expect(original.head.chestLandmarks).toBeArrayOfSize(1);
+
+  const configPath = join(root, CHEST_CONFIG);
+  if (state === 'missing') rmSync(configPath);
+  else writeFileSync(configPath, Buffer.concat([readFileSync(configPath), Buffer.from('\n')]));
+
+  const openedRig = await runCli(root, [
+    'job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--current', 'rig',
+  ]);
+  expect(openedRig.exit, openedRig.stderr).toBe(0);
+  expect(openedRig.stderr.match(/^WARN CURRENT_RIG_CONFIG_UNAVAILABLE:/gm)).toHaveLength(1);
+  expect(openedRig.stdout).not.toContain('CURRENT_RIG_CONFIG_UNAVAILABLE');
+  const view = await openOwnerPage(root, url);
+  expect(view.head.publicationId).not.toBe(original.head.publicationId);
+  expect(view.head.chestLandmarks).toBeUndefined();
+}, 90_000);
+
 test('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
   const root = cloneExampleCurrent({ git: true });
   const initialRig = await prepareChestRig(root);

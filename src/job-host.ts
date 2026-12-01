@@ -795,10 +795,12 @@ function canReuseCurrentHead(
   output: CurrentPublicationOutput,
   headRecordHash: string,
   warnings: Finding[],
+  hasChestLandmarks: boolean,
   sealedFiles?: readonly { path: string; sha256: string }[],
 ): boolean {
   if (!existsSync(join(root, CURRENT_LIVE_MANIFEST))) return false;
-  const { manifestBytes, closureFiles } = inspectCurrentPublication(root, project, output, headRecordHash, warnings);
+  const { manifestBytes, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, output, headRecordHash, warnings);
+  if (Boolean(chestLandmarks?.length) !== hasChestLandmarks) return false;
   const manifestDisk = publicationFile(root, CURRENT_LIVE_MANIFEST);
   if (!manifestDisk.equals(manifestBytes)) return false;
   if (!sealedFiles) return true;
@@ -853,7 +855,7 @@ export async function openCurrentPublication(
     if (head && acknowledged && headSelector?.kind === 'current' && headSelector.output === output
       && outputHash !== null && acknowledged.versionHash === outputHash
       && pendingPublications(root, true).length === 0
-      && canReuseCurrentHead(root, project, output, headSelector.record, reuseWarnings, source?.files)) {
+      && canReuseCurrentHead(root, project, output, headSelector.record, reuseWarnings, Boolean(head.chestLandmarks?.length), source?.files)) {
       warnings.push(...reuseWarnings);
       publicationId = head.publicationId;
     } else {

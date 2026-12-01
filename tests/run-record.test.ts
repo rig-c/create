@@ -36,6 +36,38 @@ function partsRunRecord(overrides: Partial<Record<string, unknown>> = {}): JsonO
   } as JsonObject;
 }
 
+describe('standalone assemble wrapper PNG run records', () => {
+  const { outputs, ...base } = partsRunRecord({ command: 'assemble' });
+  const inputs = [
+    { role: 'source', path: '../../../inputs/painting.png', sha256: '1'.repeat(64) },
+    { role: 'full', path: '../../../derived/full/layers.json', sha256: '2'.repeat(64) },
+    { role: 'head', path: '../../../derived/head/layers.json', sha256: '3'.repeat(64) },
+  ];
+  const full = { role: 'full', path: 'detail/torso.png', sha256: '4'.repeat(64) };
+  const head = { role: 'head', path: 'portraits/face crop.png', sha256: '5'.repeat(64) };
+  const parse = (record: JsonObject) => validateRunRecord(
+    Buffer.from(` \n${JSON.stringify(record)}\n `), 'run.json', { allowAssembleInputs: true },
+  ).record;
+
+  test('retains nested, role-relative paths including literal spaces and reads legacy absence', () => {
+    const stamped = { ...base, inputs, wrapper_pngs: [full, head], outputs: outputs! };
+    expect(parse(stamped)).toEqual(stamped);
+    const legacy = { ...base, inputs, outputs: outputs! };
+    expect(parse(legacy)).toEqual(legacy);
+  });
+
+  test.each([
+    ['null inventory', null, 'run.json.wrapper_pngs'],
+    ['manifest escape', [{ ...full, path: '../torso.png' }], 'run.json.wrapper_pngs[0]'],
+    ['embedded traversal', [{ ...full, path: 'detail/../torso.png' }], 'run.json.wrapper_pngs[0]'],
+    ['different role', [{ ...full, role: 'source' }], 'run.json.wrapper_pngs[0]'],
+    ['duplicate row', [full, full], 'run.json.wrapper_pngs[1]'],
+  ] as const)('refuses malformed wrapper PNG rows with %s', (_label, rows, path) => {
+    expect(() => parse({ ...base, inputs, wrapper_pngs: rows === null ? null : [...rows], outputs: outputs! }))
+      .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path }));
+  });
+});
+
 function coreRunRecord(overrides: Partial<Record<string, unknown>> = {}): JsonObject {
   return {
     spec: 'rigc-run/1',

@@ -1,13 +1,18 @@
 [
   {
     "file": "tests/amendment-replay.test.ts",
-    "name": "#1288 next cannot hand off the old rig after replaying a changed part",
-    "reason": "Replays a real layer pixel edit through the offered commands and checks that the old rig remains blocked"
+    "name": "#1288 next walks a changed bound layer to the Parts rebuild advisory",
+    "reason": "Replays a producer-bound layer edit through the offered commands and checks transitive staleness and the operator rebuild boundary"
   },
   {
     "file": "tests/amendment-replay.test.ts",
-    "name": "#1288 record parts refuses to reuse a pre-amendment assemble run without writing",
-    "reason": "Checks that the retained public assemble run cannot satisfy a newer part amendment"
+    "name": "#1288 record parts refuses a changed wrapper PNG hash without writing",
+    "reason": "Checks that the ordinary Parts writer verifies the reported PNG hash before changing the record or installed outputs"
+  },
+  {
+    "file": "tests/amendment-replay.test.ts",
+    "name": "#1288 an old assemble stamp replays to accepted with a wrapper PNG warning",
+    "reason": "Records a pre-amendment stamp without PNG bindings and verifies that the compatibility warning survives replay to acceptance"
   },
   {
     "file": "tests/amendment-replay.test.ts",

@@ -487,7 +487,13 @@ function recordPartsOrRig(
             : `${resolvedReq} has sha256 ${actualReq}, differing from ${reqFile.sha256} read by check`;
           refuse('RECORD_INPUT_CHANGED', `${reportPath}.requirements.file: ${detail}; re-run rig-parts check on the current requirements file and record again`);
         }
-        extraBound.push({ path: resolvedReq, sha256: reqFile.sha256 });
+        const binding = { path: resolvedReq, sha256: reqFile.sha256 };
+        if (builtFromNameAllowed(resolvedReq) && !/^[A-Za-z]:|\\\\/.test(resolvedReq) && !isAtOrUnder(resolvedReq, 'scratch')
+          && !isAtOrUnder(resolvedReq, `${root}.next`) && !builtFrom.some(row => row.path === resolvedReq)) {
+          builtFrom.push(binding);
+        } else {
+          extraBound.push(binding);
+        }
       }
     }
 

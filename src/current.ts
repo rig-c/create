@@ -13,6 +13,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExt
 import { asArray, isObject, type Finding } from './check.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
+import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
 import { sorted } from './step-hash.ts';
@@ -424,22 +425,58 @@ function regularProjectFile(dir: string, rel: string): string | undefined {
   } catch { return undefined; }
 }
 
-function partsWrapperPngWarning(dir: string, node: JsonObject): Finding | undefined {
+/** Source records in chronological order, ending with the live Parts record. */
+export function partsReplacementChain(node: JsonObject): JsonObject[] {
+  const chain = [node];
+  let source = node;
+  while (isObject(source.replacement) && isObject(source.replacement.previous)) {
+    source = source.replacement.previous;
+    chain.push(source);
+  }
+  return chain.reverse();
+}
+
+/** Older replacements have no own rows. Read their inputs without changing record identity. */
+function partsUpstreamBindings(chain: JsonObject[]): JsonObject[] {
+  const outputs = new Set<string>();
+  const inputs = new Map<string, JsonObject>();
+  for (const node of chain) {
+    for (const row of asArray(node.files).filter(isObject)) {
+      if (typeof row.path === 'string') outputs.add(row.path);
+    }
+    if (isObject(node.replacement) && typeof node.replacement.source === 'string') outputs.add(node.replacement.source);
+    for (const row of asArray(node.built_from).filter(isObject)) {
+      if (literal(row.path) && hex64(row.sha256) && builtFromNameAllowed(row.path)
+        && upstreamKind(row.path) !== 'parts' && !inputs.has(row.path)) inputs.set(row.path, row);
+    }
+  }
+  return [...inputs.values()].filter(row => !outputs.has(String(row.path)));
+}
+
+function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boolean): Finding | undefined {
   const root = outputRoot('parts');
   const path = `${root}/${RUN_RECORD_NAME}`;
-  if (node.adopted !== undefined || node.replacement !== undefined || !isObject(node.run) || node.run.path !== path) return;
-  const file = regularProjectFile(dir, path);
-  if (!file) return;
+  if (node.adopted !== undefined || !isObject(node.run) || node.run.path !== path) return;
+  const manifests = asArray(node.built_from).filter(isObject)
+    .filter(binding => literal(binding.path) && posix.basename(binding.path) === 'layers.json');
+  if (manifests.length === 0) return;
+  const at = `${path}.wrapper_pngs`;
+  const warning = { code: PARTS_WRAPPER_PNGS_UNBOUND, path: at,
+    message: `${at}: the recorded assemble run binds a wrapper manifest but has no PNG inventory; rerun rig-parts assemble with a version that reports wrapper_pngs and record parts again` };
+  const bytes = readBoundAssembleRun(dir, path, node.run.sha256);
+  if (bytes === undefined) {
+    // Installing a replacement removes the original run. The retained release and
+    // manifest binding identify wrapper assembles from before PNG inventories.
+    const version = isObject(node.built_with) ? node.built_with['@rig-c/parts'] : undefined;
+    if (historical && exactVersion(version) && compareVersions(version, '2.71.0') < 0) return warning;
+    return;
+  }
   let run: JsonObject;
   try {
-    const bytes = readFileSync(file);
-    if (sha256(bytes) !== node.run.sha256) return;
     const raw = JSON.parse(bytes.toString('utf8')) as Json;
     if (!isObject(raw) || raw.command !== 'assemble' || Object.hasOwn(raw, 'wrapper_pngs')) return;
     run = validateRunRecord(bytes, path, { specs: ['rig-run/1'], allowAssembleInputs: true }).record;
   } catch { return; }
-  const manifests = asArray(node.built_from).filter(isObject)
-    .filter(binding => posix.basename(String(binding.path)) === 'layers.json');
   const hasWrapper = asArray(run.inputs).filter(isObject).some(input => {
     if ((input.role !== 'full' && input.role !== 'head') || typeof input.path !== 'string') return false;
     // New reports name the manifest relative to the original staging directory.
@@ -450,10 +487,16 @@ function partsWrapperPngWarning(dir: string, node: JsonObject): Finding | undefi
     return manifests.some(binding => binding.sha256 === input.sha256
       && (namesManifest || binding.path === legacyManifest));
   });
-  if (!hasWrapper) return;
-  const at = `${path}.wrapper_pngs`;
-  return { code: PARTS_WRAPPER_PNGS_UNBOUND, path: at,
-    message: `${at}: the recorded assemble run binds a wrapper manifest but has no PNG inventory; rerun rig-parts assemble with a version that reports wrapper_pngs and record parts again` };
+  if (hasWrapper) return warning;
+}
+
+function readBoundAssembleRun(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
+  try {
+    const file = regularProjectFile(dir, path);
+    if (!file) return;
+    const bytes = readFileSync(file);
+    if (sha256(bytes) === digest) return bytes;
+  } catch { return undefined; }
 }
 
 /**
@@ -605,7 +648,11 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   }
   const rig = nodes.get('rig');
   const parts = nodes.get('parts');
-  const wrapperWarning = parts && partsWrapperPngWarning(dir, parts);
+  const partsChain = parts && partsReplacementChain(parts);
+  const partsRoot = partsChain?.[0];
+  const replacedParts = partsChain !== undefined && partsChain.length > 1;
+  const partsInputs = replacedParts ? partsUpstreamBindings(partsChain) : asArray(parts?.built_from);
+  const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
   const rigVersion = isObject(rig?.adopted) ? rig.adopted.version : undefined;
   const adoptedRigDependents = new Set<CurrentKind>();
@@ -626,9 +673,11 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       }
       adoptedRigDependents.add(kind);
     }
-    const configPath = kind === 'parts' ? partsConfigPath(dir, node) : undefined;
+    const configPath = kind !== 'parts' ? undefined
+      : isObject(node.replacement) && isObject(node.replacement.assembly_config)
+        ? node.replacement.assembly_config.path : partsConfigPath(dir, node);
     const manifest = configPath === undefined ? undefined : partsAssemblyManifest(dir, node);
-    for (const entry of asArray(node.built_from)) {
+    for (const entry of kind === 'parts' ? partsInputs : asArray(node.built_from)) {
       const binding = entry as JsonObject;
       const path = String(binding.path);
       const why = configPath !== undefined && path === configPath
@@ -646,7 +695,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     grew = false;
     for (const [kind, node] of nodes) {
       if (stale.has(kind)) continue;
-      const upstream = asArray(node.built_from).map(entry => {
+      const upstream = (kind === 'parts' ? partsInputs : asArray(node.built_from)).map(entry => {
         const path = String((entry as JsonObject).path);
         return upstreamKind(path) ?? numberedUpstream(path)?.kind;
       }).find(up => up !== undefined && stale.has(up))

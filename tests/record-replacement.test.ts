@@ -6,8 +6,10 @@ import { dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject, isObject } from '../src/check.ts';
 import { currentShapeFindings, PARTS_REPLACEMENT_SPEC, sha256, treeFiles } from '../src/current.ts';
+import { nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
+import { handoff } from '../src/review.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
@@ -295,10 +297,10 @@ function depthProject(): string {
   return dir;
 }
 
-function stageDepthReplacement(dir: string, source = `${PARTS}/rig`) {
+function stageDepthReplacement(dir: string, source = `${PARTS}/rig`, relief = 2) {
   const { readReplacementRecord, replacementTreeDigest } = partsReplacementApi();
   const part = DEPTH_PART;
-  const input = 'derived/depth-replacement';
+  const input = `derived/depth-replacement-${relief}`;
   const bundle = `${input}/bundle`;
   const map = `${input}/${part}.json`;
   const recipe = `${input}/recipe.json`;
@@ -308,7 +310,7 @@ function stageDepthReplacement(dir: string, source = `${PARTS}/rig`) {
   mkdirSync(join(dir, input), { recursive: true });
   put(recipe, { spec: 'rig-parts-depth/1', prepare: { longSide: 64, paddingFraction: 0, padding: 0 },
     groups: { body: { near: 'white', zScale: 30, pivot: 15 } },
-    parts: { [part]: { map: `${part}.json`, source: 'depth', frame: 'part', group: 'body', median: 15, relief: 2 } }, clear: [] });
+    parts: { [part]: { map: `${part}.json`, source: 'depth', frame: 'part', group: 'body', median: 15, relief } }, clear: [] });
   put(map, { spec: 'rig-parts-map/1', width: w, height: h, channels: 1,
     data: Array.from({ length: w * h }, (_, i) => i / (w * h)) });
   runParts(dir, ['depth-prepare', '--parts', source, '--config', recipe, '--out', `${input}/prepared`]);
@@ -387,4 +389,118 @@ depthTest('depth replacement refuses changed colour with a matching result diges
   writeFileSync(join(dir, receipt), bytes);
   expect(replacementTreeDigest(staged, { result: true })).toBe(resultSha);
   unchangedOnRefusal(dir, receipt, 'RECORD_REPLACEMENT_RESULT_MISMATCH', `DEPTH_RECORD_DELTA: ${colour}`);
+});
+
+const LAYER = 'derived/layers/lantern.png';
+const STALE_PARTS = { code: 'OUTPUT_STALE', path: 'current.parts' };
+
+function expectPartsFresh(dir: string, now: number): void {
+  const report = checkProject(dir, undefined, { now, readOnly: true });
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).not.toContainEqual(expect.objectContaining(STALE_PARTS));
+}
+
+function editSourceLayer(dir: string): void {
+  const file = join(dir, LAYER);
+  const before = readFileSync(file);
+  const { width, height, data } = decodePng(before);
+  const alpha = data.findIndex((value, index) => index % 4 === 3 && value === 255);
+  expect(alpha).toBeGreaterThanOrEqual(3);
+  data[alpha - 3] = data[alpha - 3]! ^ 1;
+  const edited = Buffer.from(encodePng(width, height, data));
+  expect(sha256(edited)).not.toBe(sha256(before));
+  writeFileSync(file, edited);
+}
+
+function expectReplacementStaleAfterLayerEdit(dir: string, now: number, commands: string[]): void {
+  expectPartsFresh(dir, now);
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+  const outputs = treeDigest(join(dir, PARTS));
+  editSourceLayer(dir);
+  expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
+  const stale = expect.objectContaining({ ...STALE_PARTS, message: expect.stringContaining(LAYER) });
+  const report = checkProject(dir, undefined, { now, readOnly: true });
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(stale);
+
+  const next = nextProject(dir, now);
+  expect(next.refusals).toEqual([]);
+  expect(next.warnings).toContainEqual(stale);
+  expect(next.moves[0]).toMatchObject({ field: 'current.parts', awaits: 'current.parts', command: null });
+  const act = next.moves[0]!.act;
+  const replay = /\bre-assemble\b[\s\S]*\bre-apply\b([\s\S]*)/i.exec(act);
+  expect(replay).not.toBeNull();
+  const producers = Array.from((replay?.[1] ?? '').matchAll(/\brig-parts (?:replace-parts|depth-apply)\b/g), match => match[0]);
+  expect(producers).toEqual(commands);
+  expect(next.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+  expect(readFileSync(file)).toEqual(before);
+  expect(treeDigest(join(dir, PARTS))).toEqual(outputs);
+}
+
+test('#1298 unchanged ordinary assemble remains fresh and can hand off', () => {
+  const dir = project();
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true })).toMatchObject({ refusals: [], warnings: [] });
+  expect(handoff(dir, null, EXAMPLE_NOW)).toMatchObject({ ok: true, record: 'current.rig' });
+});
+
+producerTest('#1298 a colour replacement becomes stale after an upstream layer edit', () => {
+  const dir = project();
+  expect(record(dir, stageReplacement(dir, 0).receipt).exit).toBe(0);
+  const rig = 'outputs/rig.next';
+  const config = 'specs/rig/config.json';
+  runParts(dir, ['rig', '--config', config, '--parts', `${PARTS}/rig`, '--out', rig]);
+  runParts(dir, ['check', '--rig', rig, '--parts', `${PARTS}/rig`, '--source', 'inputs/painting.png',
+    '--requirements', 'specs/rig/interview-requirements.json', '--out', `${rig}/check`, '--page-edges', 'free', '--pack-shape',
+    'polygon', '--no-extremes']);
+  const now = EXAMPLE_NOW + 1_000;
+  expect(recordCommand(['rig', dir, '--from', rig, '--config', config], now).exit).toBe(0);
+  expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
+  expectReplacementStaleAfterLayerEdit(dir, now, ['rig-parts replace-parts']);
+});
+
+depthTest('#1298 a depth replacement becomes stale after an upstream layer edit', () => {
+  const dir = depthProject();
+  expect(record(dir, stageDepthReplacement(dir).receipt).exit).toBe(0);
+  expectReplacementStaleAfterLayerEdit(dir, EXAMPLE_NOW, ['rig-parts depth-apply']);
+});
+
+depthTest('#1298 colour then two depth replacements still become stale after an upstream layer edit', () => {
+  const dir = depthProject();
+  expect(record(dir, stageReplacement(dir, 0).receipt).exit).toBe(0);
+  expect(record(dir, stageDepthReplacement(dir).receipt, EXAMPLE_NOW + 1_000).exit).toBe(0);
+  expect(record(dir, stageDepthReplacement(dir, `${PARTS}/rig`, 3).receipt, EXAMPLE_NOW + 2_000).exit).toBe(0);
+  expectReplacementStaleAfterLayerEdit(dir, EXAMPLE_NOW + 2_000,
+    ['rig-parts replace-parts', 'rig-parts depth-apply', 'rig-parts depth-apply']);
+});
+
+producerTest('#1298 a legacy replacement with empty built_from still detects layer drift', () => {
+  const dir = project();
+  expect(record(dir, stageReplacement(dir, 0).receipt).exit).toBe(0);
+  const saved = json(join(dir, 'project.json'));
+  expect(saved.current).toMatchObject({ parts: { built_from: [] } });
+  expectPartsFresh(dir, EXAMPLE_NOW);
+  editSourceLayer(dir);
+  const report = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ ...STALE_PARTS, message: expect.stringContaining(LAYER) }));
+});
+
+producerTest('#1298 an old assemble without wrapper_pngs still warns through a replacement', () => {
+  const dir = project();
+  cpSync(join(dir, PARTS), join(dir, NEXT), { recursive: true });
+  const file = join(dir, NEXT, 'run.json');
+  const run = json(file);
+  expect(run).toHaveProperty('wrapper_pngs');
+  run.package = { ...run.package as JsonObject, version: '2.70.0' };
+  delete run.wrapper_pngs;
+  writeFileSync(file, JSON.stringify(run));
+  const code = 'PARTS_WRAPPER_PNGS_UNBOUND';
+  expect(recordCommand(['parts', dir, '--from', NEXT, '--config', ASSEMBLY_CONFIG], EXAMPLE_NOW - 1_000))
+    .toMatchObject({ exit: 0, stderr: expect.stringContaining(`WARN ${code}`) });
+  expect(record(dir, stageReplacement(dir, 0).receipt).exit).toBe(0);
+  const report = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code }));
+  expect(report.warnings).not.toContainEqual(expect.objectContaining(STALE_PARTS));
 });

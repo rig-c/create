@@ -82,8 +82,8 @@ test('explicit lock survives newer builds but refuses missing version and record
     p => { obj(arr(p.versions)[0]).kind = 'post'; },
     p => { arr(obj(arr(p.versions)[0]).outputs).pop(); },
     p => { obj(arr(obj(arr(p.versions)[0]).outputs)[0]).variant = 'changed'; },
-    (p, dir) => { writeFileSync(join(dir, 'members/first/derived/v1/config.json'), 'drift'); },
-    (p, dir) => { writeFileSync(join(dir, 'members/first/outputs/v1/alternate/sheet.png'), 'drift'); },
+    (_p, dir) => { writeFileSync(join(dir, 'members/first/derived/v1/config.json'), 'drift'); },
+    (_p, dir) => { writeFileSync(join(dir, 'members/first/outputs/v1/alternate/sheet.png'), 'drift'); },
   ];
   for (const change of changes) {
     const dir = fixture(); const p = read(dir, 'members/first/project.json'); change(p, dir); save(dir, p, 'members/first/project.json');

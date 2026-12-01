@@ -1,4 +1,3 @@
-import { resignAfterChange } from './fixtures.ts';
 import { describe, expect, test } from 'bun:test';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +7,7 @@ import { FIGURE_MASK_MATTE_RECEIPT_SINCE, FIGURE_MASK_SINCE } from '../src/figur
 import { Refusal } from '../src/refusal.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, obj, version, type Mutate } from './fixtures.ts';
+import { arr, obj, resignAfterChange, version, type Mutate } from './fixtures.ts';
 import { externalMaskProject, historicalMaskEvidence, historicalMaskProject, json, mask, matteProject, project, sha } from './figure-mask-fixture.ts';
 import { checkProject, derivedCommand, handoff, signoffCommand } from './clock.ts';
 

@@ -14,7 +14,7 @@ import { STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, fixture, obj, step } from './fixtures.ts';
 import { seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { CLI, cli, clockedCli, gitEnv, tempDir } from './helpers.ts';
+import { CLI, cli, clockedCli, gitEnv } from './helpers.ts';
 import { advanceCommand, amendCommand, checkProject, correctionCommand, handoff, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { nextProject } from '../src/next.ts';
 

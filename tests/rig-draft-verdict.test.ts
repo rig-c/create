@@ -30,8 +30,6 @@ const verbatim = `[general]\n${comment}`;
 const fixtureNow = Math.min(EXAMPLE_NOW, Date.now() - 1000);
 const at = new Date(fixtureNow).toISOString();
 const testTimeoutMs = 60_000;
-// Each mesh edit is one Parts remesh with its own rigc build.
-const meshTimeoutMs = 300_000;
 const examples = join(import.meta.dir, '../templates/example-chain');
 const roots: string[] = [];
 const hosts: Bun.Subprocess[] = [];

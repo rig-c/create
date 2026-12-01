@@ -7,7 +7,7 @@ import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, fixture, obj, retimeFixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
-import { advanceCommand, checkProject, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { advanceCommand, checkProject, stepStatusCommand, testClock } from './clock.ts';
 
 const CHECKPOINTS = join(import.meta.dir, '../templates/example-chain/checkpoints');
 const CODE = 'REOPEN_STEP_UNLINKED';

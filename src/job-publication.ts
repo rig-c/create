@@ -27,11 +27,10 @@ import {
   withCandidateProject,
 } from './collection-binding-reader.ts';
 import { choiceAdoption, optionContextFiles, optionFile, pendingInterviewOptionsPath, validateContext } from './choices.ts';
-import { approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
+import { hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
 import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
-import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
-import { humanReviewVerdicts, readVersions } from './review.ts';
+import { humanReviewVerdicts } from './review.ts';
 import { isAssembleOnlyDraft } from './draft-layout.ts';
 import { hasCurrentParts, latestPartsApproval, previousPartsApproval, retainedJson } from './structure.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
@@ -285,7 +284,7 @@ function postPlanPicture(root: string, project: JsonObject): { path: string; sha
   return { path, sha256: String(row.sha256) };
 }
 
-function planResignScope(project: JsonObject, steps: readonly JsonObject[], refusals: readonly Finding[]): { stage: string | null; blocking: readonly Finding[] } {
+function planResignScope(project: JsonObject, refusals: readonly Finding[]): { stage: string | null; blocking: readonly Finding[] } {
   const signoffs = asArray(project.signoffs);
   const guides = new Set<string>();
   const stages = new Set<string | null>();
@@ -489,7 +488,7 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
     // even when another refusal depends on producer files outside the retained plan.
     const baseline = canResign && phase === 'inventory' ? checkProject(root, project, { now, readOnly: true }) : undefined;
     const refusals = baseline?.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)) ?? scopedRefusals;
-    const { stage: resignStage, blocking } = canResign ? planResignScope(project, steps, refusals) : { stage: null, blocking: refusals };
+    const { stage: resignStage, blocking } = canResign ? planResignScope(project, refusals) : { stage: null, blocking: refusals };
     // A re-sign can approve an earlier stage's plan while execution stays at the current stage.
     if (resignStage !== null) {
       const stale = (baseline?.refusals ?? report.refusals).find(finding =>

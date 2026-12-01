@@ -6,7 +6,7 @@ import { intakeCommand, intakeWarnings, intakeItem, intakeContext } from '../src
 import { OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
-import { plantLegacyReopen, fixture, obj, arr } from './fixtures.ts';
+import { fixture, obj, arr } from './fixtures.ts';
 import { TEST_NOW, checkProject, interviewOptionsCommand, interviewAnswerCommand, interviewDecisionCommand, intakeReportCommand, signoffCommand, handoff, testClock } from './clock.ts';
 
 const raw = readFileSync(join(import.meta.dir,'fixtures/intake/preflight.json'));

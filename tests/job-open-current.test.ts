@@ -5,7 +5,6 @@ import {
   chmodSync,
   cpSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -46,7 +45,6 @@ import { gitSpawnError, SPAWN_MAX_BUFFER, spawnGitSync } from '../src/git-spawn.
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
-import { Refusal } from '../src/refusal.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';

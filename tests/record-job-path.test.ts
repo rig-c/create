@@ -5,8 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectItems, type CheckReport } from '../src/check.ts';
-import { interviewAnswerCommand } from '../src/choice-writers.ts';
-import { Refusal } from '../src/refusal.ts';
 import { loadedPartsIdentity } from '../src/job-publication.ts';
 import { JOB_COMMENTS_ACT_SCHEMA, parseCommentsAct, startJobHost, type JobHostOptions } from '@rig-c/review/job-host';
 import { openCreateJob } from '../src/job-host.ts';
@@ -185,29 +183,6 @@ async function publication(root: string, url: URL, expectedAsks = 2) {
   receipt({ publication: head, asks });
   return { head: head!, asks, events, base, headers };
 }
-
-/** The owner page: read the job's events over HTTP, acknowledge the display and commit acts. */
-async function page(root: string, url: URL, expectedAsks = 2) {
-  const { head, asks, events, base, headers } = await publication(root, url, expectedAsks);
-  const post = async (route: string, body: object) => (await fetch(base + route, { method: 'POST', headers, body: JSON.stringify(body) })).json() as Promise<JsonObject>;
-  const pageId = randomUUID();
-  const displayed = await post('ui/displayed', { publicationId: head!.publicationId, pageId, sourceHash: (head!.source as JsonObject).sourceHash });
-  // The page acts at the generation of the last event it read; each act is one more.
-  let expectedGeneration = Number(events.at(-1)!.generation);
-  return {
-    head: head!, asks,
-    act: async (subject: string, kind: string, value: object): Promise<JsonObject> => {
-      const ask = asks.find(item => obj(item.subject).kind === subject && (!('stage' in value) || obj(item.subject).stage === value.stage))!;
-      const result = await post('ui/acts', { publicationId: head!.publicationId, askId: ask.askId, pageId,
-        displayedNonce: (displayed.value as JsonObject).displayedNonce, expectedGeneration, submissionId: randomUUID(), kind, value });
-      expect(result.error).toBeUndefined();
-      expectedGeneration++;
-      receipt({ command: ['POST', '/jobs/<job>/ui/acts'], exit: 0, act: result.value });
-      return result.value as JsonObject;
-    },
-  };
-}
-
 
 function synthetic(stage: string, legacy = false, ownerLanguage?: string): string {
   const template = legacy ? 'legacy-example-project.json' : 'example-numbered/example-project.json';

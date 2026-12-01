@@ -7,8 +7,7 @@ import { CAMERA_SCENE_BINDING_SINCE, validateCameraOptions } from '../src/camera
 import { correctionApprovalFindings, currentDirectionIdentity } from '../src/corrections.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, DIRECTION_TIMING_DERIVED_SINCE } from '../src/current-direction.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
-import { DIRECTION_CORRECTION_SPEC, directionPostIdentity } from '../src/direction.ts';
-import { objects } from '../src/direction.ts';
+import { DIRECTION_CORRECTION_SPEC, directionPostIdentity, objects } from '../src/direction.ts';
 import { inspectCurrentPublication, prepareCurrentManifest } from '../src/job-publication.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';

@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { CLI_COMMAND_NAMES, JOB_SUBCOMMANDS, main } from '../src/cli.ts';
 import { commentCommand } from '../src/comment-act.ts';
-import { FALLBACK_IDENTITY, freshProjectRecord, GITIGNORE } from '../src/init.ts';
+import { FALLBACK_IDENTITY, GITIGNORE } from '../src/init.ts';
 import { closeCreateJob, withdrawCreateJobAct } from '../src/job-close.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';

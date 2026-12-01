@@ -481,7 +481,7 @@ export function approvedStructureDelta(dir: string, project: JsonObject, version
   return snapshot === null || !acceptsStructureDelta(project, review, at) ? [] : structureDelta(snapshot, config);
 }
 
-export function checkRiggingContext(dir: string, project: JsonObject, effectiveStage: string, errors: Finding[], warnings: Finding[] = []): void {
+export function checkRiggingContext(dir: string, project: JsonObject, effectiveStage: string, errors: Finding[], _warnings: Finding[] = []): void {
   // checkSignoffTarget checks the active current approval and its structure after the target matches.
   if (!hasCurrentParts(project)) {
     const review = latestPartsApproval(project);

@@ -1,4 +1,3 @@
-import { resignAfterChange } from './fixtures.ts';
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
@@ -7,7 +6,7 @@ import { join } from 'node:path';
 import { ASSEMBLE_CONFIG_MATCH_SINCE, PROJECTION_ASKS_SINCE } from '../src/assemble-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { readTemplate, type Json } from '../src/templates.ts';
-import { arr, fixture, obj, version, waypoint } from './fixtures.ts';
+import { arr, fixture, obj, resignAfterChange, version, waypoint } from './fixtures.ts';
 import { checkProject, interviewCommand } from './clock.ts';
 
 function project(projectRule: string | undefined, ground?: Json, delegated = false, at = PROJECTION_ASKS_SINCE): string {

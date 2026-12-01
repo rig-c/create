@@ -5,8 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync,
 import { dirname, join } from 'node:path';
 
 import { deriveDiffClasses, expandDiffTriage, diffClassesCommand } from '../src/diff-classes.ts';
-import { DIFF_MAP_AGENT_SINCE, DIFF_MAP_SINCE } from '../src/diff-map.ts';
-import { diffStackCandidates } from '../src/diff-map.ts';
+import { DIFF_MAP_AGENT_SINCE, diffStackCandidates } from '../src/diff-map.ts';
 import { acquireJobLock, enqueuePublication, JOB_BINDING_FILE, jobPrivateRoot, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
 import type { JsonObject } from '../src/templates.ts';

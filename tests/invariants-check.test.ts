@@ -1,4 +1,3 @@
-import { retainSignoffs } from './fixtures.ts';
 import { expect, test } from 'bun:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -8,7 +7,7 @@ import { INVARIANTS_SPEC, translateInvariants } from '../src/invariants.ts';
 import { stageIndex } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
-import { arr, fixture, obj, waypoint } from './fixtures.ts';
+import { arr, fixture, obj, retainSignoffs, waypoint } from './fixtures.ts';
 import { clockedCli, tempDir } from './helpers.ts';
 import { checkProject, interviewAnswerCommand, interviewOptionsCommand, interviewCommand, testClock } from './clock.ts';
 

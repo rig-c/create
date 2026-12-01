@@ -3,7 +3,7 @@ import { DIFF_MAP_AGENT_SINCE } from '../src/diff-map.ts';
 import { isSignoffIdentity, matchesSignoff } from '../src/stage-progress.ts';
 import { approvalStageOfStep, hasStageOrder, LEGACY_STAGES, STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
-import { asArray, collectItems, isObject, loadCollection, postNotPassed } from '../src/check.ts';
+import { asArray, collectItems, isObject, loadCollection, postNotPassed, type CheckReport } from '../src/check.ts';
 import { acceptedReviewVerdict } from '../src/review.ts';
 import { outputsHash, reviewPackageHash } from '../src/signoff-target.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
@@ -15,7 +15,6 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import type { CheckReport } from '../src/check.ts';
 import { isLiveMemberRoot } from '../src/collection-binding-reader.ts';
 import { writePackageJson } from '../src/init.ts';
 import { stepHash } from '../src/step-hash.ts';

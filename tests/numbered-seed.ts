@@ -21,7 +21,6 @@ import { ASSEMBLE_ONLY } from '../src/draft-layout.ts';
 import { DRAFT_ID, relativeInventory } from '../src/draft-reuse.ts';
 import { parseFeedbackPair } from '../src/feedback.ts';
 import { checkFixLedger, draftLedgerFields } from '../src/fix-ledger.ts';
-import { jobHash } from '../src/job-outbox.ts';
 import { latestPartsReceipt } from '../src/parts-verdict-record.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import { readOwnerChat } from '../src/owner-chat.ts';

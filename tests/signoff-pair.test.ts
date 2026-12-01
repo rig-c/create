@@ -13,7 +13,7 @@ import { signoffCommand } from '../src/signoff.ts';
 import { ingestedVerdictPairFinding, samePublicationReviewPair, SIGNOFF_PAIR_SINCE, signoffPairFinding } from '../src/signoff-pair.ts';
 import { checkSignoffTarget, outputsHash } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { checkProject, testClock } from './clock.ts';
+import { testClock } from './clock.ts';
 import { arr, fixture, obj, withdrawSignature } from './fixtures.ts';
 import { sceneFixture } from './scene-fixture.ts';
 import { tempDir } from './helpers.ts';

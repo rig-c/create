@@ -1,6 +1,6 @@
 import { tempDir } from './helpers.ts';
 import { afterEach, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
 import { directionHash, objects } from '../src/direction.ts';
@@ -8,11 +8,10 @@ import { checkScenes, currentScene, readScene, sceneReference } from '../src/sce
 import { reviewPackageHash } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
-import { plantLegacyReopen, fixture, materializeFixture } from './fixtures.ts';
+import { PARTS_REVIEW_LAPSES, plantLegacyReopen, fixture, materializeFixture } from './fixtures.ts';
 import { sceneFixture } from './scene-fixture.ts';
 import { checkProject, testClock } from './clock.ts';
 import { seedRetainedScene } from './numbered-seed.ts';
-import { PARTS_REVIEW_LAPSES } from './fixtures.ts';
 
 afterEach(() => testClock.reset());
 function scenes(dir: string, project: JsonObject): Finding[] {

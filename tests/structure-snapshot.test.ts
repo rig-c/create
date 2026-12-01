@@ -1,4 +1,4 @@
-import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
+import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';

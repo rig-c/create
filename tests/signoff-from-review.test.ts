@@ -13,7 +13,7 @@ import { signoffIdentity } from '../src/stage-progress.ts';
 import { stepCoveredByApproval } from '../src/stages.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { advanceCommand, checkProject, diffClassesCommand, signoffCommand, testClock, TEST_NOW } from './clock.ts';
+import { advanceCommand, checkProject, signoffCommand, testClock, TEST_NOW } from './clock.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { arr, fixture, obj, plantLegacyReopen, retimeFixture, step, withdrawSignature } from './fixtures.ts';
 import { preparePartsApproval } from './parts-receipt-fixture.ts';

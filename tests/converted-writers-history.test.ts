@@ -16,7 +16,6 @@ import {
   JOB_BINDING_FILE,
   jobHash,
   jobHostStateRoot,
-  jobPrivateRoot,
   readWriterBinding,
   reconcilePublication,
   writePrivateJson,
@@ -192,7 +191,7 @@ test('#1168 group 1: input add, input painting, and owner-language set commit ex
   assertRefusedUnchanged(repo, ['owner-language', 'set', 'ko_KR', repo.dir], 'OWNER_LANGUAGE_INVALID');
 
   success(cli(repo, 'owner-language', 'set', 'ko', repo.dir));
-  parent = assertCommittedStep(repo, parent, 'owner-language set', [PROJECT], unrelated);
+  assertCommittedStep(repo, parent, 'owner-language set', [PROJECT], unrelated);
 
   // Unchanged retry makes no commit.
   const beforeRetry = fullState(repo);
@@ -730,7 +729,7 @@ test('#1168 group 5: ledger, correction, and diff-classes commit exact paths and
 
   put(repo, 'scratch/retire-reason.txt', 'Superseded by scene loop-seam bar.\n');
   success(cli(repo, 'ledger', 'retire', 'L1', repo.dir, '--by', 'synthetic-owner', '--reason-file', 'scratch/retire-reason.txt'));
-  parent = assertCommittedStep(repo, parent, 'ledger retire', [PROJECT], unrelated);
+  assertCommittedStep(repo, parent, 'ledger retire', [PROJECT], unrelated);
   assertRefusedUnchanged(repo, [
     'ledger', 'retire', 'L1', repo.dir, '--by', 'synthetic-owner', '--reason-file', 'scratch/retire-reason.txt',
   ], 'LEDGER_ROW_RETIRED');
@@ -832,7 +831,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
 
   put(repo, 'derived/ignored-prep.png', 'synthetic ignored derived bytes');
   success(cli(repo, 'derived', 'add', repo.dir, '--source', 'inputs/painting.png', '--file', 'derived/ignored-prep.png', '--operation', 'denoise plate'));
-  parent = assertCommittedStep(repo, parent, 'derived add', [PROJECT], unrelated);
+  assertCommittedStep(repo, parent, 'derived add', [PROJECT], unrelated);
 
   // restart: prepare writer-dated inputs first so restart keeps them cleanly
   const restartDir = fixture(p => {
@@ -846,7 +845,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   git(restartRepo, 'add', '--', '.');
   git(restartRepo, 'commit', '-qm', 'Seed restart repo');
   const restartUnrelated = plantUnrelated(restartRepo);
-  let restartParent = head(restartRepo);
+  const restartParent = head(restartRepo);
 
   put(restartRepo, 'scratch/restart-chat.txt', 'Start v1 fresh while keeping inputs and ledger.\n');
   const saidAt = new Date(TEST_NOW).toISOString();
@@ -858,7 +857,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
     'restart', restartRepo.dir, '--by', 'synthetic-owner',
     '--owner-chat', 'scratch/restart-chat.txt', '--said-at', saidAt, '--relayed-by', 'synthetic-operator',
   ));
-  restartParent = assertCommittedStep(restartRepo, restartParent, 'restart', [PROJECT], restartUnrelated);
+  assertCommittedStep(restartRepo, restartParent, 'restart', [PROJECT], restartUnrelated);
 
   // intake-report: run on a parts-stage project, verify Refusal codes (PROJECT_COMMIT_DIRTY & INTAKE_REPORT_INVALID) and bound report commit
   const intakeDir = fixture(p => { p.stage = 'parts'; }, 'example-numbered/example-project.json');
@@ -869,7 +868,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   git(intakeRepo, 'add', '--', '.');
   git(intakeRepo, 'commit', '-qm', 'Seed intake repo');
   const intakeUnrelated = plantUnrelated(intakeRepo);
-  let intakeParent = head(intakeRepo);
+  const intakeParent = head(intakeRepo);
   put(intakeRepo, 'scratch/pause-words.txt', 'Pause parts stage.\n');
   assertRefusedUnchanged(intakeRepo, ['pause', intakeRepo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/pause-words.txt'], 'PAUSED_UNSIGNED');
 
@@ -892,7 +891,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
     'intake-report', intakeRepo.dir, '--id', 'crop-1', '--report', 'evidence/intake-preflight.json',
     '--sha256', sha256(preflightBytes), '--parts-version', '2.16.0', '--by', 'agent',
   ));
-  intakeParent = assertCommittedStep(intakeRepo, intakeParent, 'intake-report', [PROJECT, 'evidence/intake-preflight.json'], intakeUnrelated);
+  assertCommittedStep(intakeRepo, intakeParent, 'intake-report', [PROJECT, 'evidence/intake-preflight.json'], intakeUnrelated);
 
   // checkpoint-evidence: attach, unchanged replay, clear, and clear replay
   const cw = checkpointWorkspace();
@@ -923,7 +922,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
 
   // --clear commits project.json; repeating --clear makes no commit.
   success(cli(cpRepo, 'checkpoint-evidence', cpRepo.dir, '--clear'));
-  cpParent = assertCommittedStep(cpRepo, cpParent, 'checkpoint-evidence', [PROJECT], cpUnrelated);
+  assertCommittedStep(cpRepo, cpParent, 'checkpoint-evidence', [PROJECT], cpUnrelated);
   const beforeClearReplay = fullState(cpRepo);
   success(cli(cpRepo, 'checkpoint-evidence', cpRepo.dir, '--clear'));
   expect(fullState(cpRepo)).toEqual(beforeClearReplay);

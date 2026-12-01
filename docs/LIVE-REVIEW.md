@@ -143,7 +143,7 @@ manifest and `project.json` before writing a publication manifest or creating
 an outbox entry. The limits are 64 MiB per file, 256 MiB total, and 4,096 unique
 files. Review also accounts for its discovered inputs, including interview
 assets, and makes the final admission decision. See
-[Review retained-source limits](https://github.com/rig-c/review/blob/v5.1.2/docs/REVIEW_PACKAGE.md#model-free-record-mode-and-source-seam).
+[Review retained-source limits](https://github.com/rig-c/review/blob/v5.2.0/docs/REVIEW_PACKAGE.md#model-free-record-mode-and-source-seam).
 
 The outbox retains committed publication work until Review acknowledges
 it. Pending entries keep their identity and generation across retries,
@@ -460,7 +460,7 @@ the completed definition and execution history.
 After recording every pick, run `interview --check` and relay the owner's
 signature with `signoff interview --owner-chat`. Grouped and single-set
 option publications remain available for viewing and comments in
-[Review 5.1.2](https://github.com/rig-c/review/tree/v5.1.2), including the
+[Review 5.2.0](https://github.com/rig-c/review/tree/v5.2.0), including the
 multi-set route from [Review #1004](https://github.com/rig-c/review/issues/1004).
 After advancing, `next` offers the separate `plan-approved` signature.
 
@@ -486,7 +486,7 @@ SHA-256 are the record's own, and the file joins `files` like any sealed read. A
 record without such a row, or whose named file is absent, publishes no field, as
 before. Earlier stages and option sets never carry it. The field needs a served
 Review with the #983 contract, which the release-pinned
-[Review 5.1.2](https://github.com/rig-c/review/tree/v5.1.2) supports.
+[Review 5.2.0](https://github.com/rig-c/review/tree/v5.2.0) supports.
 A Review host without that contract refuses it with `JOB_SOURCE_MISMATCH`.
 
 ## Rig approval in one sitting
@@ -591,7 +591,9 @@ owns full PNG decoding, source/instance hashing, retained delivery and EN/KO own
 presentation. Runtime publication requires that extension in the served Review.
 
 A rig publication also carries `chestLandmarks` for Review's chest editor
-(act@9) when the rig build's own config gives a part a `contour.bust` spec. Each
+when the rig build's own config gives a part a `contour.bust` spec. On
+`job open --current rig`, a producer-recorded rig's publication includes its
+bound config file, and the editor requires Review 5.2.0 or later. Each
 row copies that spec as written, with the config's SHA-256, and binds the part's
 setup mesh attachment (default skin, the slot's `setup` attachment, the hash of
 its stored entry) and the model stage. A bust spec whose part has no setup mesh
@@ -599,23 +601,26 @@ in the retained model refuses `JOB_PUBLICATION_INVALID`. A rig without a bust
 spec, a post and a draft publication carry no field, and Review shows the chest
 editor as read-only. Reviews before act@9 drop the field.
 
-Ingest chest-landmark comment carriers (`act@10`) with
-`rig-create comment --from-review <actId> --config <working-config>`
-(historical `act@9` receipts already recorded in `review_acts[]` continue to
-validate in `check`).
+Ingest a current-rig chest-landmark comment carrier (`act@10`) with
+`rig-create comment --from-review <actId>`. It defaults to the rig's recorded
+config. An explicit `--config` must name that same path, and the file must
+match the recorded SHA-256. A numbered rig still takes
+`--config <working-config>` on first ingest. Historical `act@9` receipts in
+`review_acts[]` continue to validate in `check`.
 On first ingest, Create matches the original publication's ID, source hash and
-chest row identities using the live Review event stream. Each seed must name
-the recorded portable config SHA-256. The working config must be a
-project-relative regular file outside `evidence/` and `derived/`, with no
-symlinks, hardlinks or `..` components. Its bytes must match the frozen
-`registration.config_source.sha256`. Create records the working path and its
-pre-edit SHA-256, retains the exact act bytes, and records the comment entry.
+chest row identities using the live Review event stream. Each seed binds
+the published config SHA-256. The working config must be a
+project-relative regular file outside `evidence/`, `derived/` and `outputs/`,
+with no symlinks, hardlinks or `..` components. On a numbered rig its bytes
+must match the frozen `registration.config_source.sha256`. Create records
+the working path and its pre-edit SHA-256, retains the exact act bytes, and
+records the comment entry.
 Mesh edits in a comment carrier follow the mesh correction route. Drafts have
 no chest-landmark carrier ingestion route.
 
-The writer and `rig-create next` print two commands to run in order from the
-project root with Parts 2.55.0 or later. `rig-parts bust-landmarks --from-act`
-uses the retained act, the registered parts directory and the working config
+The comment writer prints two commands to run in order from the project root.
+`rig-create next` also prints them for numbered rigs. `rig-parts bust-landmarks --from-act`
+uses the retained act, the rig's Parts directory and the working config
 with `--write-config`. Keep its landmarks JSON and the adjacent
 `.provenance.json` sidecar together under `evidence/`, outside the parts
 directory. `rig-parts propose` uses the same parts and working config

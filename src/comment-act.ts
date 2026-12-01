@@ -3,6 +3,7 @@ import { candidateRuntimeCommand } from './candidate-command.ts';
 import { randomUUID } from 'node:crypto';
 import { closeSync, fsyncSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
@@ -11,6 +12,7 @@ import { stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
+import { publicationFile } from './job-publication.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -18,7 +20,9 @@ import { newRefusals } from './refusal-baseline.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertVersionReviewActSource, commentChestAct, commentMeshAct, decodeReviewAct, fetchBustPublicationSeeds, fetchReviewActBytes,
   reviewActBy, reviewActFindings, reviewActTransport, type ReviewActTransport } from './review-act.ts';
-import { bustLandmarkCommands, currentUsesBustVersion, prepareBustConfig, retainedRigActPath } from './review-bust.ts';
+import { bustLandmarkCommands, currentBustLandmarkCommands, currentUsesBustVersion, prepareBustConfig, prepareCurrentBustConfig,
+  retainedCurrentRigActPath, retainedRigActPath } from './review-bust.ts';
+import { currentRigFileBinding } from './current.ts';
 import { readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
@@ -28,7 +32,8 @@ export const COMMENT_HELP = `comment:
     Records a Review comment-only act (rig-review/act@10) as one comments[] entry: the words and pins,
     the files that were on screen (saw), and the publication's record hash and commit. A mesh-edits
     carrier is applied through Parts like a Request changes mesh edit, with no verdict. A chest-landmarks
-    carrier requires a project-relative working --config on first application and returns two Parts commands. A comment pins
+    carrier on a current rig defaults to that rig's recorded config and accepts only that path as --config.
+    A numbered rig carrier requires a project-relative working --config on first application. Both return two Parts commands. A comment pins
     nothing. WARN COMMENT_COMMIT_MISMATCH when the declared commit does not hold the declared record;
     the comment is kept with record.commit null.
   rig-create comment --close <index> [<dir>] --act-sha256 <sha256> --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]
@@ -192,6 +197,27 @@ interface CommentRoute {
   verify: (act: CommentOnlyAct) => void;
 }
 
+function assertCurrentChestSource(root: string, project: JsonObject, original: Buffer, act: CommentOnlyAct,
+  gitShow: NonNullable<CommentHooks['gitShow']>): void {
+  const stale = (): never => refuse('REVIEW_ACT_SOURCE_STALE',
+    'project.json.current.rig: chest carrier belongs to a different current rig record or model; publish the current rig and request a new edit');
+  const source = act.source;
+  if (!('model' in source) || !source.model) return stale();
+  const reviewed = jobHash(original) === source.projectHash ? original
+    : source.commit === undefined ? null : gitShow(root, source.commit);
+  if (reviewed === null || jobHash(reviewed) !== source.projectHash) return stale();
+  const record = JSON.parse(reviewed.toString('utf8')) as JsonObject;
+  const recordedRig = isObject(record.current) ? record.current.rig : undefined;
+  const liveRig = isObject(project.current) ? project.current.rig : undefined;
+  if (!isObject(recordedRig) || !isDeepStrictEqual(recordedRig, liveRig)) return stale();
+  const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
+  if (!model || model.path !== source.model.path || model.sha256 !== source.model.sha256) return stale();
+  let modelHash: string;
+  try { modelHash = jobHash(publicationFile(root, model.path)); }
+  catch { return stale(); }
+  if (modelHash !== model.sha256) return stale();
+}
+
 /** Record a fetched comment using the same immutable receipt and project writer for every job source. */
 export function ingestReviewComment(root: string, { actId, config, json }: { actId: string; config?: string; json: boolean },
   now: number, hooks: CommentHooks = {}, route?: CommentRoute): { stdout: string; exit: number } {
@@ -226,13 +252,24 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
         let commands;
         if (isObject(receipt.bust_config)) {
           const chest = commentChestAct(act)!;
-          if (config !== undefined && config !== receipt.bust_config.path) usage();
-          if (!currentUsesBustVersion(project, chest.source.selector.version)) {
-            refuse('REVIEW_ACT_SOURCE_STALE', 'project.json.current.rig: chest carrier belongs to a replaced rig; publish the current rig and request a new edit');
+          if (chest.source.selector.kind === 'current') {
+            assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject);
+            const binding = prepareCurrentBustConfig(root, project, config, chest.value.chestLandmarks,
+              () => fetchBustPublicationSeeds(root, chest));
+            if (!isDeepStrictEqual(binding, receipt.bust_config)) {
+              refuse('REVIEW_ACT_LEDGER_INVALID', `project.json.review_acts[${existing}].bust_config: the pre-edit config binding differs from the recorded rig; restore the original receipt`);
+            }
+            commands = currentBustLandmarkCommands(root, project, binding.path, String(receipt.sha256), true);
+          } else {
+            if (config !== undefined && config !== receipt.bust_config.path) usage();
+            if (!currentUsesBustVersion(project, chest.source.selector.version)) {
+              refuse('REVIEW_ACT_SOURCE_STALE', 'project.json.current.rig: chest carrier belongs to a replaced rig; publish the current rig and request a new edit');
+            }
+            assertVersionReviewActSource(root, project, chest.source);
+            const n = chest.source.selector.version;
+            const version = asArray(project.versions).filter(isObject).find(row => row.n === n)!;
+            commands = bustLandmarkCommands(root, project, version, String(receipt.bust_config.path), String(receipt.sha256), true);
           }
-          assertVersionReviewActSource(root, project, chest.source);
-          const version = asArray(project.versions).filter(isObject).find(row => row.n === chest.source.selector.version)!;
-          commands = bustLandmarkCommands(root, project, version, String(receipt.bust_config.path), String(receipt.sha256), true);
         }
         const result = { comment: `comments[${String(receipt.comment)}]`, replayed: true, ...(commands ? { bust_landmark_commands: commands } : {}) };
         return { stdout: json ? JSON.stringify(result, null, 2)
@@ -247,7 +284,13 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     const sha256 = jobHash(bytes);
     const chest = commentChestAct(act);
     let evidence, bustConfig, commands;
-    if (chest) {
+    if (chest?.source.selector.kind === 'current') {
+      assertCurrentChestSource(root, project, original, act, hooks.gitShow ?? gitShowProject);
+      bustConfig = prepareCurrentBustConfig(root, project, config, chest.value.chestLandmarks,
+        () => fetchBustPublicationSeeds(root, chest));
+      commands = currentBustLandmarkCommands(root, project, bustConfig.path, sha256);
+      evidence = { path: retainedCurrentRigActPath(sha256), bytes: Buffer.from(bytes) };
+    } else if (chest) {
       if (!config) refuse('REVIEW_OPTION_MISSING', 'project.json.review_acts: chest landmark edits require --config <project-relative working config>', USAGE_EXIT);
       const n = chest.source.selector.version;
       const latest = Math.max(...readVersions(project).rigs.filter(rig => rig.live).map(rig => rig.n));
@@ -256,7 +299,8 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
         refuse('REVIEW_ACT_SOURCE_STALE', 'project.json.versions: chest carrier does not name the latest live rig; publish it and request a new edit');
       }
       assertVersionReviewActSource(root, project, chest.source);
-      bustConfig = prepareBustConfig(root, version, chest, config, fetchBustPublicationSeeds(root, chest));
+      bustConfig = prepareBustConfig(root, version, { source: { selector: { version: n } }, value: chest.value },
+        config, fetchBustPublicationSeeds(root, chest));
       commands = bustLandmarkCommands(root, project, version, config, sha256);
       evidence = { path: retainedRigActPath(n, sha256), bytes: Buffer.from(bytes) };
     }

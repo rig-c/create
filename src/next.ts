@@ -2278,7 +2278,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (!isObject(receipt) || receipt.kind !== 'comments' || !isObject(receipt.bust_config)
         || typeof receipt.bytes !== 'string' || report.refusals.some(finding => finding.path === `review_acts[${i}]`)) return;
       const chest = commentChestAct(decodeReviewAct(receipt.bytes, 'comments'));
-      if (chest?.source.selector.version !== latestRig.n || !currentUsesBustVersion(project, latestRig.n)) return;
+      if (chest?.source.selector.kind !== 'rig' || chest.source.selector.version !== latestRig.n || !currentUsesBustVersion(project, latestRig.n)) return;
       const at = Date.parse(chest.at);
       if (at < newest || !liveSignoff(reopens, 'rig-review', at)) return;
       newest = at;

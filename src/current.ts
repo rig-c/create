@@ -499,6 +499,37 @@ function readBoundAssembleRun(dir: string, path: string, digest: Json | undefine
   } catch { return undefined; }
 }
 
+/** The canonical rig writer's primary Parts run, verified against its recorded file identity. */
+export function currentRigRun(root: string, project: JsonObject): { path: string; record: JsonObject } | undefined {
+  const rig = isObject(project.current) ? project.current.rig : undefined;
+  if (!isObject(rig) || rig.adopted !== undefined || !isObject(rig.run) || currentShapeFindings('rig', rig, project).length) return undefined;
+  const { path, sha256: digest } = rig.run;
+  const split = path === 'outputs/rig/run.json';
+  if (!split && path !== 'outputs/rig/build-run.json') return undefined;
+  const file = regularProjectFile(root, path);
+  if (!file) return undefined;
+  try {
+    const bytes = readFileSync(file);
+    if (sha256(bytes) !== digest) return undefined;
+    const specs = split ? ['rig-run/1'] as const : ['rig-run/2', 'rig-run/3'] as const;
+    const { record } = validateRunRecord(bytes, path, { specs });
+    if (record.command === (split ? 'rig' : 'build')) return { path, record };
+  } catch { return undefined; }
+}
+
+/** The exact config seal recorded by `record rig`. Callers verify the live config file separately. */
+export function currentRigConfigBinding(root: string, project: JsonObject): { path: string; sha256: string } | undefined {
+  const run = currentRigRun(root, project)?.record;
+  const rig = isObject(project.current) ? project.current.rig : undefined;
+  if (!isObject(rig) || !isObject(run?.config) || !hex64(run.config.sha256)) return undefined;
+  const sha256 = run.config.sha256;
+  // The writer accepts a byte-identical --config alias. The original --from and config_refs are not retained,
+  // so neither the run's relative path nor its input roles can resolve a tie in built_from.
+  const matches = asArray(rig.built_from).filter(isObject).filter(entry => entry.sha256 === sha256);
+  const path = matches.length === 1 ? matches[0]!.path : undefined;
+  if (literal(path)) return { path, sha256 };
+}
+
 /**
  * Identify the `current.parts.built_from` entry that `record parts` bound from `--config`:
  * `record parts` verifies `sha256(config) === run.config.sha256` before sorting `built_from`,

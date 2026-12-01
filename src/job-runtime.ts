@@ -8,6 +8,7 @@ import { assertNoPendingJobAsk, attachCreateJobForClose, closeCreateJob, withdra
 import { assertRequestedCurrent, assertRequestedDraft, assertRequestedRig, listCreateJobActs, openCreateJob, openCurrentPublication, openDraftPublication, openRecordPublication, requestedRecordResult, publishPending, reconcileCreateJob, type JobOpenGitState } from './job-host.ts';
 import { failPublication, pendingPublications, readWriterBinding, reconcilePublication } from './job-outbox.ts';
 import { postJobProgress, type JobProgressUpdate } from './job-progress.ts';
+import { CURRENT_RIG_CONFIG_UNAVAILABLE } from './job-publication.ts';
 import { jobActsText, shellWord, type JobWriteAskTarget } from './job-acts.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { replacedRootRefusal } from './job-host-state.ts';
@@ -168,7 +169,12 @@ async function run(): Promise<void> {
             ? openCurrentPublication(root, host, current.output, input.now, git)
             : openDraftPublication(root, host, input.now, input.draft, input.rig, git));
         if (waitForDirectionPublication) console.log(host.ownerUrl);
-        console.log(lines.join('\n'));
+        const report = lines.filter(line => {
+          if (!line.startsWith(`WARN ${CURRENT_RIG_CONFIG_UNAVAILABLE}:`)) return true;
+          console.error(line);
+          return false;
+        });
+        console.log(report.join('\n'));
       }
       catch (error) {
         if (host.reused) {

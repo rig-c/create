@@ -45,18 +45,18 @@
             ],
             "producer": {
               "name": "@rig-c/parts",
-              "version": "2.70.0"
+              "version": "2.71.0"
             },
             "op": {
               "cmd": "rig",
               "args": []
             }
           },
-          "patchSha256": "5f00beb02a8120faacf46f517313f9f063be24021d61d84e7d0a1d65a6e1420b",
+          "patchSha256": "b0a0d75e098642f8b61d9849ce269cbaf564b325287ce09a1208c24a05033838",
           "configHash": "02006a00e6bd712880b53463501c5e0ce676f1dfd276197c40114c7f9d7b8069",
           "producer": {
             "package": "@rig-c/parts",
-            "version": "2.70.0"
+            "version": "2.71.0"
           },
           "compiler": {
             "package": "@rig-c/core",

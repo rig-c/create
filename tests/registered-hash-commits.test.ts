@@ -882,9 +882,27 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
       expect(sha256(bytes(cloneRepo, path))).toBe(String(file.sha256));
     }
   }
-  // The gitignored GPU See-through layers file is the only missing input. A rig with a
-  // Parts edge propagates Parts staleness to motion until those layers are restored.
+  // The only missing Parts inputs are the untracked See-through manifest and the PNGs the producer consumed.
+  const assembleRun = json(cloneRepo, 'outputs/parts/run.json');
+  const full = arr(assembleRun.inputs).map(obj).find(input => input.role === 'full')!;
+  const manifest = 'derived/layers/layers.json';
+  expect(full.path).toBe(`../../${manifest}`);
+  const wrapperPngs = arr(assembleRun.wrapper_pngs).map(obj);
+  expect(wrapperPngs.length).toBeGreaterThan(0);
+  const expectedMissing = [{ path: manifest, sha256: full.sha256 }, ...wrapperPngs.map(png => {
+    expect(png.role).toBe('full');
+    return { path: `derived/layers/${String(png.path)}`, sha256: png.sha256 };
+  })].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const missingPartsInputs = arr(obj(recordedCurrent.parts).built_from).map(obj)
+    .filter(input => !existsSync(join(cloneDir, String(input.path))));
+  expect(missingPartsInputs).toEqual(expectedMissing);
+
+  // A rig with a Parts edge propagates Parts staleness to motion until those inputs are restored.
   const cloneOnlyReport = checkProject(cloneDir, undefined, { now: EXAMPLE_ANCHOR + 200_000 });
+  expect(cloneOnlyReport.refusals).toEqual([]);
+  expect(cloneOnlyReport.warnings.filter(warning => warning.path === 'current.parts')).toEqual([
+    { code: 'OUTPUT_STALE', path: 'current.parts', message: expect.stringContaining(`${expectedMissing[0]!.path} is missing;`) },
+  ]);
   const rigUsesParts = obj(json(cloneRepo, 'outputs/rig/run.json')).parts_input !== undefined;
   expect(arr(obj(recordedCurrent.rig).built_from).some(edge => obj(edge).path === 'outputs/parts')).toBe(rigUsesParts);
   const downstreamWarnings = cloneOnlyReport.warnings.filter(w => w.path === 'current.rig' || w.path === 'current.motion');
@@ -892,7 +910,6 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
     { code: 'OUTPUT_STALE', path: 'current.rig' },
     { code: 'OUTPUT_STALE', path: 'current.motion' },
   ] : []);
-  expect(cloneOnlyReport.refusals.every(r => r.message.includes('derived/layers/layers.json'))).toBe(true);
   cpSync(join(generated, 'derived/layers'), join(cloneDir, 'derived/layers'), { recursive: true });
   const fullReport = checkProject(cloneDir, undefined, { now: EXAMPLE_ANCHOR + 200_000 });
   expect({ refusals: fullReport.refusals, warnings: fullReport.warnings }).toEqual({ refusals: [], warnings: [] });

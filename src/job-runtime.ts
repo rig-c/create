@@ -157,7 +157,8 @@ async function run(): Promise<void> {
         host.stop();
         break;
       }
-      console.log(host.ownerUrl);
+      const waitForDirectionPublication = current?.output === 'direction';
+      if (!waitForDirectionPublication) console.log(host.ownerUrl);
       // The page shows the record's current draft and its asks. A refused publish or ask is
       // named here; a foreground host keeps serving so `job reconcile` and `job open` can retry.
       try {
@@ -166,6 +167,7 @@ async function run(): Promise<void> {
           : current
             ? openCurrentPublication(root, host, current.output, input.now, git)
             : openDraftPublication(root, host, input.now, input.draft, input.rig, git));
+        if (waitForDirectionPublication) console.log(host.ownerUrl);
         console.log(lines.join('\n'));
       }
       catch (error) {

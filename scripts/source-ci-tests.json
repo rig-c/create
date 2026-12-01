@@ -306,6 +306,16 @@
     "reason": "Exercises live Review current direction@4 publication (review#1280) and act@10 comment ingestion against the pinned Review source"
   },
   {
+    "file": "tests/job-open-current.test.ts",
+    "name": "#1281 publishes a 361-frame direction with a compact retained closure and the installed Review page assets",
+    "reason": "Verifies the actual retained source and current direction playback assets with the pinned Review host"
+  },
+  {
+    "file": "tests/job-open-current.test.ts",
+    "name": "#1281 job open refuses an oversized playback page in a repository with a prior manifest",
+    "reason": "Verifies the CLI rejects oversized current direction assets before starting the pinned Review host or changing the project record, prior manifest or commit"
+  },
+  {
     "file": "tests/candidate-publication.test.ts",
     "name": "#1163 publishes a camera-free candidate and routes its attested comment to the ordinary writer",
     "reason": "Exercises the candidate selector and attested comment routing."

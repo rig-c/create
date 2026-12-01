@@ -978,7 +978,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     };
     // The staged report was checked against its staged files. The project-level
     // check reads canonical bindings, so run it once those files are in place.
-    const checkAfterInstall = from !== root && (replacement !== undefined || stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
+    const checkAfterInstall = from !== root && (kind === 'rig' || replacement !== undefined || stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
     let after = checkAfterInstall ? before : checkCandidate();
     const requireHash = (path: string, expected: string): void => {
       let actual: string | undefined;

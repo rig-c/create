@@ -561,3 +561,30 @@ test('#1260 check WARNs an earlier recorded direction with a non-derived timing 
   }));
   expect(fromCutoff.warnings.map(finding => finding.code)).not.toContain('DIRECTION_TIMING_NOT_DERIVED');
 });
+
+test('#1293 check refuses a non-stale invalid derived citation by code and points at rig-create next', () => {
+  expect(DIRECTION_TIMING_DERIVED_SINCE).toBe('2026-11-30T05:00:00Z');
+  const f = cloneFixture();
+  const spec = JSON.parse(readFileSync(join(f.dir, CURRENT_DIRECTION_PATH), 'utf8')) as JsonObject;
+  spec.citations = {
+    ...(spec.citations as JsonObject),
+    timing: { derived_from: 'composition', seconds: 4, loop: true },
+  };
+  const specBytes = `${JSON.stringify(spec, null, 2)}\n`;
+  writeFileSync(join(f.dir, CURRENT_DIRECTION_PATH), specBytes);
+  const specSha = sha256(specBytes);
+
+  const project = f.load();
+  const direction = (project.current as JsonObject).direction as JsonObject;
+  direction.built_from = objects(direction.built_from).map(entry =>
+    entry.path === CURRENT_DIRECTION_PATH ? { path: CURRENT_DIRECTION_PATH, sha256: specSha } : entry);
+  direction.at = DIRECTION_TIMING_DERIVED_SINCE;
+
+  const report = checkProject(f.dir, project);
+  expect(report.warnings.filter(finding => finding.code === 'OUTPUT_STALE')).toEqual([]);
+  const refusal = report.refusals.find(finding => finding.code === 'DIRECTION_TIMING_NOT_DERIVED');
+  expect(refusal).toBeDefined();
+  expect(refusal?.path).toBe('direction.citations.timing');
+  expect(refusal?.message).toContain('rig-create next');
+  expect(refusal?.message).not.toContain('direction write');
+});

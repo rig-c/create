@@ -1,3 +1,4 @@
+import { partsFileReferences } from '@rig-c/parts/src/parts.ts';
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -10,17 +11,20 @@ import type { Json, JsonObject } from './templates.ts';
 
 const load = createRequire(import.meta.url);
 
-// The registry pin stays on 2.68 until release. Load the producer API only
-// when recording a replacement so existing commands still run on that pin.
+// Load the producer API only on replacement paths so other commands can also
+// run against a Parts pin without the replacement reader.
+export type ReadReplacementRecord = (bytes: Buffer) => {
+  change?: unknown;
+  source_sha256: string;
+  result_sha256: string;
+  copied: string[];
+  rederived: string[];
+  omitted: string[];
+};
+
 type ReplacementApi = {
   REPLACEMENT_RECORD_SPEC: string;
-  readReplacementRecord(bytes: Buffer): {
-    source_sha256: string;
-    result_sha256: string;
-    copied: string[];
-    rederived: string[];
-    omitted: string[];
-  };
+  readReplacementRecord: ReadReplacementRecord;
   replacementTreeDigest(root: string, options?: { result: true }): string;
 };
 
@@ -35,14 +39,14 @@ export function partsReplacementApi(): ReplacementApi {
   }
 }
 
-export function readPartsReplacement(dir: string, project: JsonObject, from: string, receipt: string) {
+export function readPartsReplacement(dir: string, project: JsonObject, from: string, receipt: string, readRecord?: ReadReplacementRecord) {
   const staged = `${from}/rig`;
   const invalid = (detail: string): never => refuse('RECORD_REPLACEMENT_INVALID',
     `${receipt}: ${detail}. Stage the Parts set and its original replacement receipt under ${staged}`);
   const sourceMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_SOURCE_MISMATCH',
     `current.parts: ${detail}. Restore changed or missing recorded files and derive a fresh replacement from the recorded Parts directory`);
   const resultMismatch = (detail: string): never => refuse('RECORD_REPLACEMENT_RESULT_MISMATCH',
-    `${staged}: ${detail}. Stage the exact result of rig-parts replace-parts and check it again`);
+    `${staged}: ${detail}. Stage the exact Parts replacement result and rerun rig-parts check-parts`);
   if (from === 'outputs/parts' || !receipt.startsWith(`${staged}/`)) {
     invalid('the receipt must be inside a separate staged Parts set');
   }
@@ -85,13 +89,15 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   if (canonical) verifyCanonicalSource();
 
   let api: ReplacementApi;
-  let record: ReturnType<ReplacementApi['readReplacementRecord']>;
+  let record: ReturnType<ReadReplacementRecord>;
   try {
     api = partsReplacementApi();
-    record = api.readReplacementRecord(bytes);
-  } catch (error) { return invalid(String(error)); }
+    record = (readRecord ?? api.readReplacementRecord)(bytes);
+  } catch (error) { return invalid(`${String(error)}; use a Parts build that supports this receipt`); }
+  const { change } = record;
+  if (change !== undefined && change !== 'depth') return invalid('change must be "depth" or absent');
   const sourceFiles = new Map(expected.filter(file => file.path.startsWith(`${source}/`))
-    .map(file => [file.path.slice(source.length + 1), file.sha256]));
+    .map(file => [file.path.slice(source.length + 1), { sha256: file.sha256, bytes: file.bytes }]));
   const omitted = new Set(record.omitted);
   const verifyAdoptedSource = (): Set<string> => {
     for (const file of expected) {
@@ -135,15 +141,45 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   };
   verifyResult(staged);
   const resultFiles = new Map(treeFiles(dir, staged).filter(file => file.path !== receipt)
-    .map(file => [file.path.slice(staged.length + 1), file.sha256]));
+    .map(file => [file.path.slice(staged.length + 1), { sha256: file.sha256, bytes: file.bytes }]));
   for (const path of record.copied) {
-    if (!sourceFiles.has(path) || sourceFiles.get(path) !== resultFiles.get(path)) {
+    const before = sourceFiles.get(path), after = resultFiles.get(path);
+    if (!before || !after || before.sha256 !== after.sha256 || before.bytes !== after.bytes) {
       return resultMismatch(`${path} does not match the recorded source file declared copied`);
     }
   }
   if (record.rederived.some(path => !resultFiles.has(path))
     || record.omitted.some(path => (!sourceFiles.has(path) && !extras?.has(path)) || resultFiles.has(path))) {
     return resultMismatch('the staged files differ from the receipt’s rederived and omitted paths');
+  }
+  if (change === 'depth') {
+    // Use Parts' manifest references for file ownership. Semantic depth-delta
+    // verification belongs to Parts.
+    let before: ReturnType<typeof partsFileReferences>;
+    let after: ReturnType<typeof partsFileReferences>;
+    try { before = partsFileReferences(join(dir, source)); }
+    catch (error) { return sourceMismatch(String(error)); }
+    try { after = partsFileReferences(join(dir, staged)); }
+    catch (error) { return resultMismatch(String(error)); }
+    const sourceDepth = new Set(before.filter(ref => ref.role === 'depth').map(ref => ref.path));
+    const resultDepth = new Set(after.filter(ref => ref.role === 'depth').map(ref => ref.path));
+    const nonDepth = new Set([...before, ...after].filter(ref => ref.role !== 'depth').map(ref => ref.path));
+    for (const path of record.rederived) {
+      if (path !== 'parts.json' && (!resultDepth.has(path) || nonDepth.has(path)
+        || (sourceFiles.has(path) && !sourceDepth.has(path)))) {
+        return resultMismatch(`${path} is not a depth sheet that can be rederived`);
+      }
+    }
+    for (const path of omitted) {
+      if (!sourceFiles.has(path) || !sourceDepth.has(path) || resultDepth.has(path) || nonDepth.has(path)) {
+        return resultMismatch(`${path} is not a recorded depth sheet that can be omitted`);
+      }
+    }
+    const retained = new Set([...record.copied, ...record.rederived]);
+    if (!record.rederived.includes('parts.json') || [...resultFiles.keys()].some(path => !retained.has(path))
+      || [...sourceFiles.keys()].some(path => !retained.has(path) && !omitted.has(path))) {
+      return resultMismatch('the depth receipt must classify the complete source and result inventories, including rederived parts.json');
+    }
   }
 
   const superseded: JsonObject = {};
@@ -155,7 +191,8 @@ export function readPartsReplacement(dir: string, project: JsonObject, from: str
   const configPath = !prior && canonical ? partsConfigPath(dir, previous) : undefined;
   const config = prior?.assembly_config ?? asArray(previous.built_from).filter(isObject).find(row => row.path === configPath);
   const replacement: JsonObject = {
-    spec: PARTS_REPLACEMENT_SPEC, source, source_sha256: sourceDigest, result_sha256: record.result_sha256,
+    spec: PARTS_REPLACEMENT_SPEC, ...(change === undefined ? {} : { change }),
+    source, source_sha256: sourceDigest, result_sha256: record.result_sha256,
     previous, superseded, ...(isObject(config) ? { assembly_config: config } : {}),
   };
   return { replacement, sha256: sha256(bytes), verifySource, verifyResult };

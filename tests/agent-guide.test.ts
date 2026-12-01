@@ -57,7 +57,13 @@ test('#543 the guide records an owner-accepted retouch through the current recor
   expect(guide).not.toContain('`draft-rig`');
   expect(guide).toContain(createDocUrl(RETOUCH_HANDOFF_LINK.path, RETOUCH_HANDOFF_LINK.anchor));
   expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
-  expect(reference).toContain('`record rig --from <dir> --config <file>`');
+  expect(reference).toMatch(/`record parts --from\s+outputs\/parts\.next --replacement-record <receipt under outputs\/parts\.next\/rig>`/);
+  expect(reference).toMatch(/After recording Parts, read `next`\.[\s\S]*?using the generated config for `rig`\s+and `record rig`/);
+  const interview = readFileSync(join(REPO, 'docs', 'INTERVIEW.md'), 'utf8');
+  expect(interview).toContain('rig-create record parts --from "$stage" --replacement-record "$stage/rig/$receipt"');
+  expect(interview).toContain('`rig-create record rig --from outputs/rig.next --config "$bundle/config.json"`');
+  expect(interview).toContain('`depth_sheets.json` in `current.rig.files`');
+  expect(interview).toContain('declared run inputs in `current.rig.built_from` by SHA-256');
   expect(reference).not.toContain('`rig-version --depth-manifest`');
 });
 

@@ -28,7 +28,7 @@ import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
 import { writeRecord } from './record-input.ts';
-import { partsReplacementApi, readPartsReplacement } from './record-replacement.ts';
+import { partsReplacementApi, readPartsReplacement, type ReadReplacementRecord } from './record-replacement.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
@@ -756,7 +756,8 @@ function adoptedRigReplacementWarning(dir: string, project: JsonObject, config: 
   return `rig-create: WARN RECORD_ADOPTED_RIG_INPUT_CHANGED: ${message} after ${reasons.join(' and ')}; rebuild any stale downstream outputs`;
 }
 
-export function recordCommand(args: string[], now: number): CommandResult {
+/** The decoder can be supplied by tests; the CLI uses the installed Parts reader. */
+export function recordCommand(args: string[], now: number, readReplacementRecord?: ReadReplacementRecord): CommandResult {
   const [rawKind, ...rest] = args;
   if (!(CURRENT_KINDS as readonly string[]).includes(rawKind ?? '')) return usage(`${JSON.stringify(rawKind ?? null)} is not a kind this release records; choose ${CURRENT_KINDS.join(', ')}`);
   const kind = rawKind as RecordableKind;
@@ -862,7 +863,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const at = new Date(now).toISOString();
     const replacementPath = replacementFlag
       ? projectPath(dir, replacementFlag, '--replacement-record', 'RECORD_REPLACEMENT_INVALID', kind) : undefined;
-    const replacement = replacementPath ? readPartsReplacement(dir, project, from, replacementPath) : undefined;
+    const replacement = replacementPath ? readPartsReplacement(dir, project, from, replacementPath, readReplacementRecord) : undefined;
     const snapshots = new Map<string, Buffer>();
     let details: RecordDetails;
     let stagedDirectionSeam = false;

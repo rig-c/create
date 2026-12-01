@@ -10,15 +10,22 @@
   plan step text. Default to per-part depth: parts 2.69.0's `docs/DEPTH.md`
   describes it as better by eye. Run `depth-prepare`, the supplied model,
   then `rig-parts depth-bind --map <numeric-map.json> --input <prepared.png>
-  --part <name>` immediately after each inference, then `depth-apply` and `rig`.
+  --part <name>` immediately after each inference.
   Reuse a map and its existing receipt only when the prepared `inputSha256`
   is unchanged. Changed input needs new inference and a new map filename;
   never bind an old map to freshly prepared input or overwrite its receipt.
-  Keep the prepare manifest, each `<map.binding.json>` (`rig-parts-depth-map-binding/1`)
-  and `depth-apply`'s `depth-report.json` in tracked project paths, then record
-  the checked rig with `record rig --from <dir> --config <file>`, which binds
-  `depth_sheets.json` in `current.rig.files` and the build's config and declared
-  run inputs in `current.rig.built_from` by SHA-256.
+  With the signed producer and reader available, apply depth to the recorded
+  Parts set with `depth-apply --source-sha256 <digest> --out <dir>`. Stage the
+  emitted `<dir>/set` as `outputs/parts.next/rig`, run `check-parts` into
+  `outputs/parts.next/check`, and run `record parts --from
+  outputs/parts.next --replacement-record <receipt under outputs/parts.next/rig>`.
+  Keep the generated `<dir>/config.json` beside `<dir>/depth-report.json` in
+  the original bundle under `specs/rig/` so its relative references still work.
+  After recording Parts, read `next`. If its rig move names an older config,
+  run the rig and its check explicitly, using the generated config for `rig`
+  and `record rig`. Follow `next` for the downstream moves.
+  See the digest command, staging checks and tool requirements in
+  [INTERVIEW.md § Record a depth-only Parts change](https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md#record-a-depth-only-parts-change).
   The layer alternative requires sheets already retained in the recorded
   assembled parts, bound alongside the existing `config.depth` images:
   `assemble` consumes `config.depth`, so declaring it after the build cannot

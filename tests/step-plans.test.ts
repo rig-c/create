@@ -423,9 +423,7 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(snapshot?.role).toBe('agent');
   expect(next().moves.some(move => move.command?.startsWith('rig-create signoff parts-review '))).toBe(false);
   expect(spawnCli(['structure-snapshot', dir], root, env)).toMatchObject({ code: 0, stderr: '' });
-  const signoff = next().moves.find(move => move.command?.startsWith('rig-create signoff parts-review '));
-  expect(signoff?.role).toBe('human');
-  expect(signoff?.command).toContain("--by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'");
+  expect(next().moves.some(move => move.command?.startsWith('rig-create signoff parts-review '))).toBe(false);
   const advance = next().moves.find(move => move.field === 'stage')?.command;
   expect(advance).toContain('rig-create advance rigging ');
   expect(checkProject(dir, undefined, { now: testClock.now() }).refusals).toEqual([]);

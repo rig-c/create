@@ -711,6 +711,15 @@ export function readCollectionMemberProjects(dirArg: string, collection: JsonObj
   return readMembers(dir, collection, [], currentMembers).map(member => member.project);
 }
 
+/** Historical signoff stages consulted to derive `effective_stage` while a collection is `paused`. */
+const PAUSED_COLLECTION_SIGNOFF_ORDER = [
+  'interview',
+  'plan-approved',
+  'reference',
+  'post-interview',
+  'direction-review',
+] as const satisfies readonly (typeof LEGACY_COLLECTION_STAGE_VALUES)[number][];
+
 /** Collection answers as `interview --check` reads a project's, against the collection's own stages. */
 export function checkCollectionRecord(
   collection: JsonObject,
@@ -730,8 +739,7 @@ export function checkCollectionRecord(
       const step = origin === null ? null : canonicalCollectionStage(origin);
       effective = step === null || step === PAUSED_STAGE || step === 'accepted' ? 'parts' : step;
     } else {
-      const pauseSignoffStages = ['interview', 'plan-approved', 'reference', 'post-interview', 'direction-review'];
-      effective = pauseSignoffStages.find(s => !signoffs.some(x => x.stage === s && x.checkpoint === null)) ?? 'accepted';
+      effective = PAUSED_COLLECTION_SIGNOFF_ORDER.find(s => !signoffs.some(x => x.stage === s && x.checkpoint === null)) ?? 'accepted';
     }
   }
   const canonicalEffective = canonicalCollectionStage(effective)!;

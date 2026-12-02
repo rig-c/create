@@ -54,7 +54,7 @@ Feedback and approval never gate writes.
    `rig-create direction write --file <json>` with the take and choice citations.
    Compose as next directs and run
    `rig-create record direction --from <dir> --direction specs/direction/direction.json [--answers-feedback <ref> | --leaves-feedback <value>]`.
-   Answer or leave each open verdict. Use the owner's language for reasons.
+   Migration only: answer or leave retained open numbered verdicts. Use the owner's language for reasons.
    Inspect and check the take. `rig-create advance accepted` needs no approval.
    Resolve open objections first. Relay withdrawals with
    `rig-create feedback withdraw <N>:<K> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.

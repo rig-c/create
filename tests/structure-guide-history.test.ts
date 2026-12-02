@@ -28,9 +28,7 @@ const words = (dir: string): string[] => ['--by', 'owner', '--verbatim-file', jo
 
 function completeParts(dir: string): void {
   for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'at-checkpoint']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-    if (id === 'assemble') signoffCommand(['parts', dir, '--checkpoint', id, ...words(dir)]);
-    stepStatusCommand([id, 'done', dir, '--by', 'agent']);
+    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
   }
 }
 

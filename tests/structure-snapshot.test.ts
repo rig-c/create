@@ -89,9 +89,7 @@ function setup(retouch?: string): string {
   advanceCommand(['parts', dir]);
   testClock.set(new Date('2026-11-19T00:00:03Z'));
   for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'at-checkpoint']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-    if (id === 'assemble') signoffCommand(['parts', dir, '--checkpoint', id, '--by', 'owner', '--verbatim-file', words]);
-    stepStatusCommand([id, 'done', dir, '--by', 'agent']);
+    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
   }
   advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
   testClock.set(new Date('2026-11-20T00:00:00Z'));

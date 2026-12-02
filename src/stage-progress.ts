@@ -95,7 +95,7 @@ export function checkAdvances(ctx: Ctx): void {
       || !(entry.signoff === null || isSignoffIdentity(entry.signoff)) || !Array.isArray(entry.signoffs_before)
       || !entry.signoffs_before.every(isSignoffIdentity)
       || !Array.isArray(entry.steps_before)) { push(path, 'needs reopen-shaped fields and stable signoff identities'); continue; }
-    if (entry.steps_before.some(s => !isObject(s) || typeof s.id !== 'string' || !['rig', 'post'].includes(String(s.phase)) || (s.status !== undefined && !STEP_STATUSES.includes(s.status as typeof STEP_STATUSES[number])))) push(path, 'steps_before must retain step ids, phases and original statuses');
+    if (entry.steps_before.some(s => !isObject(s) || typeof s.id !== 'string' || !['rig', 'post'].includes(String(s.phase)) || (s.status !== undefined && !RECORDED_STEP_STATUSES.includes(s.status as RecordedStepStatus)))) push(path, 'steps_before must retain step ids, phases and original statuses');
     if (stageIndex(String(entry.stage)) < 0 || stageIndex(String(entry.from_stage)) < 0
       || !['legacy', 'split', 'pre-parts'].includes(String(entry.order))) push(path, 'needs a recorded order and stages of that order');
     // A recorded signoff identity must still name a recorded signoff (integrity, not authority).
@@ -344,28 +344,32 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
   else ctx.warnings.push(finding);
 }
 
-export const STEP_STATUSES = ['pending', 'in-progress', 'at-checkpoint', 'done'] as const;
-export type StepStatus = typeof STEP_STATUSES[number];
+const RECORDED_STEP_STATUSES = ['pending', 'in-progress', 'at-checkpoint', 'done'] as const;
+type RecordedStepStatus = typeof RECORDED_STEP_STATUSES[number];
+type StepStatus = Exclude<RecordedStepStatus, 'at-checkpoint'>;
+const STEP_STATUS_SCHEMA = 'rig-create/step-status@2';
 
 /**
  * Whether `to` may follow `from`: one status forward, or in-progress straight to done for a step
  * that needs no checkpoint (#681). A checkpointed step keeps its at-checkpoint hop.
  */
-export function stepStatusFollows(from: Json | undefined, to: Json | undefined, checkpointRequired: Json | undefined): boolean {
-  const a = STEP_STATUSES.indexOf(from as StepStatus);
-  const b = STEP_STATUSES.indexOf(to as StepStatus);
+function legacyStepStatusFollows(from: Json | undefined, to: Json | undefined, checkpointRequired: Json | undefined): boolean {
+  const a = RECORDED_STEP_STATUSES.indexOf(from as RecordedStepStatus);
+  const b = RECORDED_STEP_STATUSES.indexOf(to as RecordedStepStatus);
   if (a < 0 || b < 0) return false;
   // #981: a done step may run again (done → in-progress) without an amendment; dependency decides what is rebuilt.
   return b === a + 1 || (checkpointRequired === false && from === 'in-progress' && to === 'done') || (from === 'done' && to === 'in-progress');
 }
 
-/** The status the writers propose next; a step without a checkpoint skips at-checkpoint. */
-export function nextStepStatus(from: string, checkpointRequired: boolean): StepStatus | undefined {
-  const index = STEP_STATUSES.indexOf(from as StepStatus);
-  if (index < 0) return undefined;
-  if (!checkpointRequired && from === 'in-progress') return 'done';
-  if (from === 'done') return 'in-progress';
-  return STEP_STATUSES[index + 1];
+/** An old step paused at a checkpoint can finish through the current writer. */
+export function nextStepStatus(from: string): StepStatus | undefined {
+  if (from === 'pending' || from === 'done') return 'in-progress';
+  if (from === 'in-progress' || from === 'at-checkpoint') return 'done';
+  return undefined;
+}
+
+export function stepStatusEntry(step: JsonObject, status: string, by: string, now: number): JsonObject {
+  return { schema: STEP_STATUS_SCHEMA, from_status: step.status ?? 'pending', status, by, at: new Date(now).toISOString() };
 }
 
 /** Shared transition validation for the public writer and retained status history. */
@@ -377,8 +381,20 @@ export function statusTransitionFinding(entry: JsonObject, path: string): Findin
       return { code: 'PROGRESS_OPTION_INVALID', path, message: `${path}: retain both note and its matching note_sha256; record a non-empty UTF-8 note of at most 1,000 bytes with no controls except newline through step-status --note-file` };
     }
   }
-  if (!stepStatusFollows(entry.from_status, entry.status, entry.checkpoint_required) || typeof entry.checkpoint_required !== 'boolean' || typeof entry.by !== 'string' || entry.by.trim() === ''
-    || !Number.isFinite(Date.parse(String(entry.at))) || (entry.signoff !== null && !isSignoffIdentity(entry.signoff))) {
+  const hasActorAndDate = typeof entry.by === 'string' && entry.by.trim() !== '' && Number.isFinite(Date.parse(String(entry.at)));
+  if (entry.schema === STEP_STATUS_SCHEMA) {
+    // An explicit schema keeps truncated legacy entries subject to the original snapshot checks.
+    const from = entry.from_status;
+    const next = typeof from === 'string' ? nextStepStatus(from) : undefined;
+    if (!hasActorAndDate || next === undefined || entry.status !== next || 'checkpoint_required' in entry || 'signoff' in entry) {
+      const remedy = next === undefined ? 'restore the last recorded status before running step-status'
+        : `from ${String(from)}, use step-status to record ${next}`;
+      return { code: 'STEP_STATUS_TRANSITION', path, message: `${path}: record one status transition with by and at; ${remedy}` };
+    }
+    return null;
+  }
+  if (!legacyStepStatusFollows(entry.from_status, entry.status, entry.checkpoint_required) || typeof entry.checkpoint_required !== 'boolean'
+    || !hasActorAndDate || (entry.signoff !== null && !isSignoffIdentity(entry.signoff))) {
     return { code: 'STEP_STATUS_TRANSITION', path, message: `${path}: record by, at, boolean checkpoint_required and one forward pending → in-progress → at-checkpoint → done transition (in-progress → done when checkpoint_required is false, done → in-progress to run the step again) with a checkpoint signoff identity or null; use step-status` };
   }
   return null;
@@ -397,7 +413,7 @@ export function checkStepStatusHistory(ctx: Ctx): void {
       const finding = statusTransitionFinding(isObject(raw) ? raw : {}, entryPath);
       if (finding !== null) { ctx.refusals.push(finding); continue; }
       const entry = raw as JsonObject;
-      if (entry.signoff === null) continue;
+      if (entry.signoff === null || entry.signoff === undefined) continue;
       const signature = resolveSignoff(ctx.project, entry.signoff);
       const allowed = [stageOfStep(step.phase, step.id)];
       const legacyAtEvent = collectSignoffs(ctx.project, []).some(s => s.stage === 'plan-approved' && s.checkpoint === null
@@ -508,7 +524,7 @@ export function checkProgressLinkage(ctx: Ctx): void {
     }
     possible = reset(possible, previous, Infinity);
     const current = step.record.status === undefined ? 'pending' : step.record.status;
-    if (typeof current === 'string' && STEP_STATUSES.includes(current as typeof STEP_STATUSES[number]) && !possible.has(current)) {
+    if (typeof current === 'string' && RECORDED_STEP_STATUSES.includes(current as RecordedStepStatus) && !possible.has(current)) {
       push('STEP_STATUS_UNLINKED', `${step.path}.status`, `${current} is not the status its last status_history entry recorded (${[...possible].join(' or ')})`, after(Infinity, previous));
     }
     // A reordered history has no single status at a given time; its break is already reported above.
@@ -521,7 +537,7 @@ export function checkProgressLinkage(ctx: Ctx): void {
       for (const [index, raw] of steps.entries()) {
         if (!isObject(raw) || raw.id !== step.id) continue;
         const claimed = raw.status === undefined ? 'pending' : raw.status;
-        if (typeof claimed !== 'string' || !STEP_STATUSES.includes(claimed as typeof STEP_STATUSES[number])) continue;
+        if (typeof claimed !== 'string' || !RECORDED_STEP_STATUSES.includes(claimed as RecordedStepStatus)) continue;
         // A step with no history before the reopen had no recorded chain then, as #186 leaves a step with no history unjudged.
         // Judging it once a later redo adds history would block that redo with no writer remedy.
         const earlier = (history as JsonObject[]).filter(entry => eventTime(entry.at) < at).at(-1);

@@ -150,25 +150,18 @@ post steps and recording a live `current.direction`. If every post answer
 is not applicable, the accepted boundary can start at `post-interview`.
 Advances need no signature.
 
-`step-status` runs in any stage and records one transition
-through `pending` (also the absent status), `in-progress`, `at-checkpoint`,
-then `done`. A step whose checkpoint is off goes from `in-progress` straight
-to `done`; `at-checkpoint` stays allowed for it, and a checkpointed step keeps
-the hop. A `done` step may return to `in-progress` to run again, with no
-amendment. No checkpoint signature is required for `done`; a live checkpoint
-signoff, when one exists, is recorded as `signoff`, otherwise `signoff` is null.
-Each step's `status_history[]` retains
-`{ from_status, status, by, at, checkpoint_required, signoff }`.
+`step-status` runs in any stage and records one transition from `pending`
+(also the absent status) to `in-progress` to `done`. A `done` step may return
+to `in-progress` to run again. A step left at `at-checkpoint` by an earlier
+release can continue to `done` through the same writer.
+Each new `status_history[]` entry contains
+`{ schema: "rig-create/step-status@2", from_status, status, by, at }`.
 `--note-file <path>` optionally retains verbatim UTF-8 text as `note` and its byte
 sha256 as `note_sha256`. The readable file must contain 1–1,000 bytes and no
-control characters except newline. Both keys are absent without the flag; the
-check refuses incomplete pairs or mismatched hashes. Notes do not change signed
-step content.
-`checkpoint_required` snapshots the resolved boolean requirement at that event.
-History validates that snapshot when checking a done entry. Reopening and
-replanning a checkpoint preserve earlier completion history. Earlier completion history preserves any bound checkpoint signature. Other
-transitions have `signoff` null. Existing status-only history remains readable. Status and its
-history stay outside the signed plan hash.
+control characters except newline. Both keys are absent without the flag.
+Retained events without the new schema preserve and validate their historical
+`checkpoint_required` snapshot and `signoff` binding. Status and its history
+stay outside the signed plan hash.
 History must link: each advance or reopen leaves from the stage the previous
 move reached (starting at `interview`), and each status entry starts from the
 previous entry's status, or `pending` first and after a reopen or amendment
@@ -924,15 +917,15 @@ checkpoints against history. Live approvals bind current steps.
   ([INTERVIEW.md § Questions outside this set](INTERVIEW.md#questions-outside-this-set)).
   A step resting on a delegation is legal; the delegation is read from the
   guide, not restated here.
-- **`checkpoint`** takes the answer shape from INTERVIEW.md: the user's `true` /
-  `false` as `value`, or delegated. The drafter may fill `checkpoint_proposed`;
-  only the user (or a delegation) fills `checkpoint`.
+- **Historical checkpoints** retain the original `checkpoint_proposed` and
+  `checkpoint` values, including the owner's words and any delegation. New plan
+  rows omit those fields.
 - **`bar`** is what *done* is measured by for that step, written before the
   step runs. A sentence that names a part, effect or extent is a bar line
   ([INTERVIEW.md § Direction and exact words](INTERVIEW.md#direction-and-exact-words)).
-- **`status`** records `pending`, `in-progress`, any checkpoint hop and
-  `done`. Record readings before marking completion. Changes in a guide
-  can require rebuilding the outputs that use it.
+- **`status`** records `pending`, `in-progress` and `done`. Older
+  histories may also contain an `at-checkpoint` hop. Record readings before
+  marking completion. Changes in a guide can require rebuilding the outputs that use it.
 - **Provenance**: each version built from a config records, per config
   section, the guide sentence or delegation each entry follows
   (`versions[].provenance`, [INTERVIEW.md § Provenance](INTERVIEW.md#provenance-every-config-section-cites-its-guide)).
@@ -964,11 +957,9 @@ step hashes and version-bound `source.selector` targets).
 
 For new-order `plan-approved`, coverage is the parts steps; `rigging-interview` covers the remaining rig steps. Legacy `plan-approved` covers every rig step. For `post-interview`, it is
 every post step. `--steps` narrows coverage within that phase and stores the
-covered ids in `steps[]`. Execution stages accept `--checkpoint <step id>`
-when that step runs in the
-named stage and its recorded checkpoint is enabled. This records
-`checkpoint: <step id>`, without `steps` or `step_hashes`. It cannot be combined
-with `--steps`.
+covered ids in `steps[]`. The old `--checkpoint` writer is retired.
+Stored execution checkpoint signatures (with a checkpoint step id instead
+of `steps` or `step_hashes`) remain readable.
 
 On `current.parts`, `signoff parts-review` requires `--owner-chat` and binds the
 retained structure snapshot (`structure-snapshot`). The removed `--evidence`
@@ -977,18 +968,13 @@ flag refuses before writing.
 Only `plan-approved`, `rigging-interview` and `post-interview` accept `--steps`. Stage movement
 remains a separate act read by the check.
 
-Each covered step needs a boolean `checkpoint_proposed`. A null checkpoint
-becomes `{ delegated: false, by, at, verbatim, value: checkpoint_proposed }`.
-Existing user answers and decided delegations stay as recorded. An undecided
-delegation, malformed checkpoint or unknown step refuses the whole command
-before the file is written.
-
-Each plan signature also records `step_hashes`, mapping covered step ids to
+Each plan signature records `step_hashes`, mapping covered step ids to
 SHA-256 of UTF-8 JSON with object keys recursively sorted and array order
-preserved. The fields are `id`, `phase`, `order`, `does`, `produces`,
-`rests_on`, `bar`, `checkpoint_proposed` and `checkpoint`, after filling the
-checkpoint. Absent fields are omitted. `status` and other fields are excluded.
-The shared implementation is `src/step-hash.ts`.
+preserved. A new plan step binds `id`, `phase`, `order`, `does`, `produces`,
+`rests_on` and `bar`. Older rows also bind their original
+`checkpoint_proposed` and `checkpoint` when present. Absent fields,
+`status` and other fields are excluded. The shared implementation is
+`src/step-hash.ts`.
 
 The four answer approvals (`interview`, `plan-approved`, `rigging-interview`,
 `post-interview`) also record `answer_hashes`, mapping item ids to SHA-256 of
@@ -2812,11 +2798,7 @@ the project's next moves and whose they are from `project.json`:
       "field": "<source record field>",
       "awaits": "<awaited record target>",
       "command": "<complete runnable command or null>",
-      "act": "<description of the move or review-tool act>",
-      "review_act": {
-        "kind": "parts-verdict|review-verdict|signoff|signoff-checkpoint",
-        "stage": "<stage>"
-      },
+      "act": "<description of the move>",
       "lapse": {
         "code": "REOPEN_SIGNOFF_LAPSED|REOPEN_VERDICT_LAPSED|AMENDED_STEP",
         "source_field": "reopens[0]",
@@ -2830,24 +2812,15 @@ the project's next moves and whose they are from `project.json`:
 ```
 
 
-### Operator withdrawal of an execution checkpoint
+### Retained checkpoint withdrawals
 
-`plan checkpoint-withdraw <id> [<project dir>] --by <operator>
---reason-file <file> --quote-file <file>` appends one optional
-`plan.checkpoint_withdrawals[]` entry. Each entry has schema
-`rig-create/checkpoint-withdrawal@1`, the complete original `step`, its `sha256`
-from stepHash, its per-id replacement `generation`, `by`, `at`, `reason` and
-`verbatim`. Both input files are strict UTF-8 and retain their exact text.
-The operation requires an enabled unfinished checkpoint in the current execution
-stage. Identical retry inputs preserve project bytes. Conflicting retries refuse.
-
-The original step, checkpoint decision, proposal, approval hashes and signatures
-remain unchanged. A withdrawal supplies operator policy without creating a human
-act or signature. Only an exact step hash and replacement generation match makes
-the effective requirement false. A later revision or re-enabled decision needs
-its own policy. Old journal entries and event-time status snapshots remain
-history. Absence of the optional journal preserves existing behavior.
-
+Earlier releases wrote `plan.checkpoint_withdrawals[]` through
+`plan checkpoint-withdraw`. Each entry retains the
+`rig-create/checkpoint-withdrawal@1` schema, original step and its hash,
+replacement generation, operator, date, reason and exact owner words.
+The checker still resolves the original step and generation for recorded
+progress events. The current writer moves an unfinished legacy step to
+`done` with `step-status` and leaves the stored history in place.
 
 ### Operator amendment of an execution bar
 

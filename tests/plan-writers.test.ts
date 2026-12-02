@@ -24,7 +24,7 @@ import { seedRetainedDirectionPost } from './numbered-seed.ts';
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
 const save = (dir: string, project: JsonObject): void => writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
 const fields = ['--phase', 'post', '--order', '1', '--does', 'Frame the approved rig.', '--produces', 'A camera track.',
-  '--rests-on', 'bones', '--bar', 'The frame retains every approved part.', '--checkpoint-proposed', 'false'];
+  '--rests-on', 'bones', '--bar', 'The frame retains every approved part.'];
 const codes = (dir: string): string[] => checkProject(dir).refusals.map(finding => finding.code);
 function draft(): string {
   testClock.set('2026-11-20T00:00:00Z');
@@ -60,18 +60,22 @@ test('add, partial revise and remove preserve previous full steps, hashes and wr
   const first = read(dir);
   expect(obj(first.plan)).toMatchObject({ drafted_by: null, drafted_at: null });
   expect(obj(first.plan).replaced).toBeUndefined();
-  expect(step(first, 'camera')).toMatchObject({ phase: 'post', order: 1, rests_on: ['bones'], checkpoint_proposed: false, checkpoint: null, status: 'pending' });
+  expect(step(first, 'camera')).toMatchObject({ phase: 'post', order: 1, rests_on: ['bones'], status: 'pending' });
+  expect(step(first, 'camera').checkpoint_proposed).toBeUndefined();
+  expect(step(first, 'camera').checkpoint).toBeUndefined();
+  step(first, 'camera').checkpoint_proposed = false;
+  step(first, 'camera').checkpoint = null;
   step(first, 'camera')['x-note'] = { text: 'Retain the whole definition.', values: [1, 2] };
   save(dir, first);
   testClock.set('2026-11-20T00:00:01Z');
-  write(dir, 'revise', 'camera', ['--does', 'Use the revised framing.', '--checkpoint-proposed', 'true']);
+  write(dir, 'revise', 'camera', ['--does', 'Use the revised framing.']);
   const second = read(dir);
   expect(obj(arr(obj(second.plan).replaced)[0])).toEqual({
     ...retained(step(first, 'camera'), '2026-11-20T00:00:01.000Z'), reason: 'Revise the authored step fields.',
   });
   expect(step(second, 'camera')['x-note']).toEqual(step(first, 'camera')['x-note']);
   expect(step(second, 'camera').checkpoint).toBeNull();
-  expect(step(second, 'camera').checkpoint_proposed).toBe(true);
+  expect(step(second, 'camera').checkpoint_proposed).toBe(false);
   testClock.set('2026-11-20T00:00:02Z');
   write(dir, 'remove');
   const third = read(dir);
@@ -246,7 +250,7 @@ function rigReplacement(): { dir: string; original: JsonObject; removedStep: Jso
   const removedStep = step(read(dir), 'seethrough');
   write(dir, 'remove', 'seethrough');
   const flags = ['--phase', 'rig', '--order', String(original.order), '--does', 'Rebuild the approved parts.',
-    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.', '--checkpoint-proposed', 'false'];
+    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.'];
   return { dir, original, removedStep, priorHistory, flags };
 }
 
@@ -262,7 +266,8 @@ test('a removed done rig step accepts its waypoint id after a later plan-approve
   write(dir, 'add', 'seethrough', flags);
   const after = read(dir);
   expect(arr(obj(after.plan).steps).filter(value => obj(value).id === 'seethrough')).toHaveLength(1);
-  expect(step(after, 'seethrough')).toMatchObject({ status: 'pending', checkpoint: null });
+  expect(step(after, 'seethrough')).toMatchObject({ status: 'pending' });
+  expect(step(after, 'seethrough').checkpoint).toBeUndefined();
   expect(step(after, 'seethrough').status_history).toBeUndefined();
   expect(obj(after.plan).replaced).toEqual(history);
   expect(obj(removal.step).status_history).toBeDefined();
@@ -292,7 +297,7 @@ test('#674 a completed step is replaced under the same id after an amendment and
   write(dir, 'remove', 'seethrough');
   const archived = obj(arr(obj(read(dir).plan).replaced).at(-1));
   const flags = ['--phase', 'rig', '--order', String(original.order), '--does', 'Rebuild the approved parts.',
-    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.', '--checkpoint-proposed', 'false'];
+    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.'];
   write(dir, 'add', 'seethrough', flags);
 
   const after = read(dir);
@@ -316,7 +321,7 @@ function postReplacement(stage = 'rig-review'): { dir: string; original: JsonObj
   const removedStep = step(read(dir), 'camera');
   write(dir, 'remove', 'camera');
   const flags = ['--phase', 'post', '--order', String(original.order), '--does', 'Frame the second take.',
-    '--produces', 'The second take camera track.', '--rests-on', 'camera_depth', '--bar', 'The second take push-in closes cleanly.', '--checkpoint-proposed', 'false'];
+    '--produces', 'The second take camera track.', '--rests-on', 'camera_depth', '--bar', 'The second take push-in closes cleanly.'];
   return { dir, original, removedStep, priorHistory, flags };
 }
 
@@ -331,7 +336,8 @@ test.each(['rig-review', 'post-interview'])('a removed done post step accepts it
   write(dir, 'add', 'camera', flags);
   const after = read(dir);
   expect(arr(obj(after.plan).steps).filter(value => obj(value).id === 'camera')).toHaveLength(1);
-  expect(step(after, 'camera')).toMatchObject({ does: 'Frame the second take.', bar: 'The second take push-in closes cleanly.', status: 'pending', checkpoint: null });
+  expect(step(after, 'camera')).toMatchObject({ does: 'Frame the second take.', bar: 'The second take push-in closes cleanly.', status: 'pending' });
+  expect(step(after, 'camera').checkpoint).toBeUndefined();
   expect(step(after, 'camera').status_history).toBeUndefined();
   expect(obj(after.plan).replaced).toEqual(history);
   const archived = obj(removal.step);
@@ -370,7 +376,7 @@ test('after a cycle and rig-review reopen, replacing camera lets post-interview 
   reopen(dir, 'rig-review');
   write(dir, 'remove', 'camera');
   const take2Flags = ['--phase', 'post', '--order', '1', '--does', 'Author second-take camera framing',
-    '--produces', 'second-take direction document', '--rests-on', 'camera_depth', '--bar', 'second-take camera keys validate', '--checkpoint-proposed', 'false'];
+    '--produces', 'second-take direction document', '--rests-on', 'camera_depth', '--bar', 'second-take camera keys validate'];
   write(dir, 'add', 'camera', take2Flags);
 
   const afterAdd = f.load();
@@ -471,10 +477,12 @@ test.each([
   ['add', 'camera', '--by', 'agent'],
   ['remove', 'camera', '--by', 'agent', '--bar', 'Changed.'],
   ['add', 'camera', '--by', 'agent', ...fields, '--phase', 'post'],
-  ['add', 'camera', '--by', 'agent', ...fields.map(value => value === 'false' ? 'yes' : value)],
-  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', '<describe the step for the new pick>', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', 'Bar.', '--checkpoint-proposed', 'false'],
-  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', '<describe the output for the new pick>', '--rests-on', 'camera_depth', '--bar', 'Bar.', '--checkpoint-proposed', 'false'],
-  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', '<acceptance bar for the new pick>', '--checkpoint-proposed', 'false'],
+  ['add', 'camera', '--by', 'agent', ...fields, '--checkpoint-proposed', 'false'],
+  ['revise', 'camera', '--by', 'agent', '--checkpoint-proposed=true'],
+  ['checkpoint-withdraw', 'camera', '--by', 'agent'],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', '<describe the step for the new pick>', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', 'Bar.'],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', '<describe the output for the new pick>', '--rests-on', 'camera_depth', '--bar', 'Bar.'],
+  ['replace', 'camera', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Work.', '--produces', 'Result.', '--rests-on', 'camera_depth', '--bar', '<acceptance bar for the new pick>'],
   ['revise', 'camera', '--by', 'agent', '--reason', '<why the revised row fits the current answer>'],
 ])('invalid %s command leaves bytes unchanged', (...args: string[]) => {
   const dir = draft();
@@ -570,7 +578,7 @@ function postInterviewDraft(): string {
 test('plan add and revise --order stable-sort plan.steps[] by order, keeping ties in array order, while revise without --order and remove do not re-sort', () => {
   const dir = draft();
   const base = ['--phase', 'post', '--does', 'Frame the approved rig.', '--produces', 'A camera track.',
-    '--rests-on', 'bones', '--bar', 'The frame retains every approved part.', '--checkpoint-proposed', 'false'];
+    '--rests-on', 'bones', '--bar', 'The frame retains every approved part.'];
   write(dir, 'add', 'step-a', ['--order', '2', ...base]);
   write(dir, 'add', 'step-b', ['--order', '1', ...base]);
   write(dir, 'add', 'step-c', ['--order', '2', ...base]);
@@ -603,7 +611,7 @@ test('plan add and revise --order stable-sort plan.steps[] by order, keeping tie
 test('after revise --order, the published plan text lists steps in plan order', async () => {
   const dir = postInterviewDraft();
   const base = ['--phase', 'post', '--produces', 'A synthetic post artifact.',
-    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.', '--checkpoint-proposed', 'false'];
+    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.'];
   write(dir, 'add', 'camera', ['--order', '10', '--does', 'First post step.', ...base]);
   write(dir, 'add', 'timing', ['--order', '20', '--does', 'Second post step.', ...base]);
   write(dir, 'add', 'composition', ['--order', '30', '--does', 'Third post step.', ...base]);
@@ -725,7 +733,7 @@ function recordCheckpointAct(dir: string, checkpointId: string, actId: string, j
 test('a pending act made before the reorder is refused as stale with REVIEW_ACT_SOURCE_STALE', () => {
   const dir = postInterviewDraft();
   const base = ['--phase', 'post', '--produces', 'A synthetic post artifact.',
-    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.', '--checkpoint-proposed', 'false'];
+    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.'];
   write(dir, 'add', 'camera', ['--order', '10', '--does', 'First post step.', ...base]);
   write(dir, 'add', 'timing', ['--order', '20', '--does', 'Second post step.', ...base]);
   write(dir, 'add', 'composition', ['--order', '30', '--does', 'Third post step.', ...base]);
@@ -758,7 +766,7 @@ test('a pending act made before the reorder is refused as stale with REVIEW_ACT_
 test('signoff step_hashes still match after the array moves', () => {
   const dir = postInterviewDraft();
   const base = ['--phase', 'post', '--produces', 'A synthetic post artifact.',
-    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.', '--checkpoint-proposed', 'false'];
+    '--rests-on', 'camera_depth', '--bar', 'The post artifact matches the guide.'];
   write(dir, 'add', 'camera', ['--order', '10', '--does', 'First post step.', ...base]);
   write(dir, 'add', 'timing', ['--order', '20', '--does', 'Second post step.', ...base]);
   write(dir, 'add', 'composition', ['--order', '30', '--does', 'Third post step.', ...base]);
@@ -787,7 +795,7 @@ test('signoff step_hashes still match after the array moves', () => {
   expect(codes(dir)).toEqual([]);
 });
 
-test.each(['checkpoint-withdraw', 'bar-amend'] as const)('a %s journal write on a record with an out-of-order array leaves the array bytes and a pending act untouched', action => {
+test('a bar-amend journal write on a record with an out-of-order array leaves the array bytes and a pending act untouched', () => {
   testClock.set(EXAMPLE_NOW);
   const dir = realpathSync(fixture(project => {
     project.stage = 'parts';
@@ -821,16 +829,14 @@ test.each(['checkpoint-withdraw', 'bar-amend'] as const)('a %s journal write on 
   const beforeOrder = arr(obj(read(dir).plan).steps).map(s => [obj(s).id, obj(s).order]);
   expect(beforeOrder.slice(0, 3)).toEqual([['bones', 3], ['seethrough', 1], ['assemble', 2]]);
   // A pending checkpoint act on 'seethrough' captured before the journal write on 'assemble'.
-  const pendingCheckpoint = recordCheckpointAct(dir, 'seethrough', `cp-before-${action}`);
+  const pendingCheckpoint = recordCheckpointAct(dir, 'seethrough', 'cp-before-bar-amend');
   const reason = join(dir, 'reason.txt');
   const quote = join(dir, 'quote.txt');
   const bar = join(dir, 'bar.txt');
   writeFileSync(reason, 'Direct owner instruction.\n');
   writeFileSync(quote, 'Keep the array order untouched.\n');
   writeFileSync(bar, 'Every synthetic part resolves to its registered source.\n');
-  const flags = action === 'bar-amend'
-    ? ['bar-amend', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote, '--bar-file', bar]
-    : ['checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote];
+  const flags = ['bar-amend', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote, '--bar-file', bar];
   expect(planCommand(flags).exit).toBe(0);
   const afterText = readFileSync(join(dir, 'project.json'), 'utf8');
   expect(extractStepsBytes(afterText)).toBe(beforeStepsBytes);
@@ -838,6 +844,6 @@ test.each(['checkpoint-withdraw', 'bar-amend'] as const)('a %s journal write on 
   // Checkpoint --from-review is retired; refusing it leaves the out-of-order steps array untouched.
   expect(pendingCheckpoint.kind).toBe('checkpoint');
   unchanged(dir, 'SIGNOFF_FROM_REVIEW_REMOVED', () =>
-    rawSignoff(['parts', dir, '--checkpoint', 'seethrough', '--from-review', `cp-before-${action}`], testClock.now()));
+    rawSignoff(['parts', dir, '--checkpoint', 'seethrough', '--from-review', 'cp-before-bar-amend'], testClock.now()));
   expect(extractStepsBytes(readFileSync(join(dir, 'project.json'), 'utf8'))).toBe(beforeStepsBytes);
 });

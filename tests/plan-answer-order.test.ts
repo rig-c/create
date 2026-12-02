@@ -90,7 +90,7 @@ function draftAndAnswer(fixture: ReturnType<typeof prepare>, phase: 'rig' | 'pos
   testClock.set(T0);
   expect(run('plan', 'add', id, '--by', 'agent', '--phase', phase, '--order', '3',
     '--does', 'Draft the synthetic step.', '--produces', 'A synthetic result.',
-    '--rests-on', basis, '--bar', 'Keep the synthetic input.', '--checkpoint-proposed', 'false').code).toBe(0);
+    '--rests-on', basis, '--bar', 'Keep the synthetic input.').code).toBe(0);
   const binding = obj(option(read(root), basis).pending_options);
   const set = JSON.parse(readFileSync(join(root, String(binding.path)), 'utf8')) as JsonObject;
   const picks = arr(set.asks).flatMap(ask => ['--pick', `${String(obj(ask).id)}=keep`]);
@@ -346,7 +346,7 @@ test('#561 after an owner amendment next replaces a completed step with its full
   expect(move.role).toBe('agent');
   expect(move.field).toBe(stepPath);
   const command = move.command!;
-  expect(command).toMatch(/^rig-create plan replace bones .* --phase rig .* --checkpoint-proposed false$/);
+  expect(command).toMatch(/^rig-create plan replace bones .* --phase rig .*$/);
   expect(next.moves.some(move => move.review_act?.kind === 'signoff')).toBe(false);
 
   testClock.set(TEST_NOW + 3_000);

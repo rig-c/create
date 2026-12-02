@@ -1,8 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { checkpointRequired } from './plan-history.ts';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { liveRecordedSignoff } from './amend.ts';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { acquireAdvanceJobWrite, commitAdvance, isPublishAdvanceStage } from './job-advance.ts';
@@ -12,8 +10,8 @@ import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.t
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { findingKey, newFindings, carriedRefusals } from './refusal-baseline.ts';
-import { LEGACY_STAGE_VALUES, PARTS_REVIEW_SINCE, STAGE_VALUES, hasStageOrder, isOpenInterviewArrivalStage, silentInterviewItems, stageIndex, stageOfStep } from './stages.ts';
-import { furthestStageSignoff, isSignoffIdentity, nextStepStatus, signoffIdentity, statusTransitionFinding, stepStatusFollows, STEP_STATUSES } from './stage-progress.ts';
+import { LEGACY_STAGE_VALUES, PARTS_REVIEW_SINCE, STAGE_VALUES, hasStageOrder, isOpenInterviewArrivalStage, silentInterviewItems, stageIndex } from './stages.ts';
+import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
 import { isPartsCheckMove, partsCheckLines, partsCheckRecord } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
@@ -30,10 +28,10 @@ export const PROGRESS_HELP = `advance:
   project-relative assembled root it was run on.
 step-status:
   <step> <status> [<project dir>] --by <who> [--note-file <path>]
-  Record pending -> in-progress -> at-checkpoint -> done and status_history[];
-  a step without a checkpoint may go from in-progress straight to done.
+  Record pending -> in-progress -> done and status_history[]. A done step may run again.
+  An existing step at an old checkpoint can move to done.
   The optional note is verbatim UTF-8, 1–1,000 bytes, with no controls except newline.
-  A step may change status in any stage; no checkpoint signature is required.
+  A step may change status in any stage.
 Both accept --json and validate the complete candidate before writing.`;
 
 function options(args: string[], command: string): { positional: string[]; opts: Record<string, string>; json: boolean } {
@@ -172,8 +170,7 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     const matches = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter((s): s is JsonObject => isObject(s) && s.id === positional[0]);
     const step = matches[0];
     if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: no unique executable step; restore the plan before step-status`);
-    const enabled = checkpointRequired(project, step, now);
-    const entry: JsonObject = { from_status: step.status ?? 'pending', status: positional[1]!, by: opts['--by']!, at: new Date(now).toISOString(), checkpoint_required: enabled, signoff: null };
+    const entry = stepStatusEntry(step, positional[1]!, opts['--by']!, now);
     if (opts['--note-file'] !== undefined) {
       const notePath = opts['--note-file'];
       try {
@@ -186,25 +183,8 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
         refuse('PROGRESS_OPTION_INVALID', `plan.steps[${positional[0]}].status_history: ${notePath}: supply a readable non-empty UTF-8 --note-file of at most 1,000 bytes`, USAGE_EXIT);
       }
     }
-    const from = STEP_STATUSES.indexOf(entry.from_status as typeof STEP_STATUSES[number]);
-    if (from >= 0 && !stepStatusFollows(entry.from_status, entry.status, enabled)) {
-      const next = nextStepStatus(String(entry.from_status), enabled);
-      refuse('STEP_STATUS_TRANSITION', next === undefined
-        ? `plan.steps[${positional[0]}].status: ${String(entry.status)} cannot follow ${String(entry.from_status)}; record a known status`
-        : `plan.steps[${positional[0]}].status: ${String(entry.status)} cannot follow ${String(entry.from_status)}; statuses move one at a time through ${STEP_STATUSES.join(' → ')}${enabled ? '' : ' (a step without a checkpoint may go from in-progress straight to done)'} and a done step may return to in-progress, so record rig-create step-status ${String(step.id)} ${next} next`);
-    }
     const invalid = statusTransitionFinding(entry, `plan.steps[${positional[0]}].status_history`);
     if (invalid !== null) refuse(invalid.code, invalid.message);
-    if (entry.status === 'done' && enabled) {
-      // A live checkpoint signoff, when one exists, is recorded; done no longer waits for one (#981).
-      const reopens = collectReopens(project, []);
-      const legacy = collectSignoffs(project, []).some(s => s.stage === 'plan-approved' && s.checkpoint === null && s.at < Date.parse(PARTS_REVIEW_SINCE) && s.at <= now);
-      const stages = [stageOfStep(step.phase, String(step.id)), ...(legacy ? [stageOfStep(step.phase, '')] : [])];
-      const signature = collectSignoffs(project, []).filter(s => s.checkpoint === step.id && stages.includes(s.stage)
-        && typeof s.record.by === 'string' && s.record.by.toLowerCase() !== 'agent'
-        && liveRecordedSignoff(reopens, s) && s.at <= now).sort((a, b) => b.at - a.at || b.index - a.index)[0];
-      if (signature !== undefined) entry.signoff = signoffIdentity(signature.record);
-    }
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;

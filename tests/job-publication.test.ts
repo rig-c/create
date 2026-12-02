@@ -1,7 +1,6 @@
 import { checkExampleParts } from '../scripts/generate-example-parts.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { checkInputs } from '../src/inputs.ts';
-import { planCommand } from '../src/plan-writers.ts';
 import { checkpointProblem } from '../src/signable.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { afterEach, expect, test } from 'bun:test';
@@ -1447,11 +1446,12 @@ test('normal publication omits only the withdrawn checkpoint and retains its sig
   assemble.status = 'at-checkpoint'; assemble.status_history = [];
   project.signoffs = (project.signoffs as JsonObject[]).filter(signoff => signoff.checkpoint !== 'assemble');
   writeFileSync(join(root, 'project.json'), JSON.stringify(project));
-  const reason = join(root, 'reason.txt'); const quote = join(root, 'quote.txt');
-  writeFileSync(reason, 'Retire one checkpoint.'); writeFileSync(quote, 'Keep its evidence.');
   const hash = stepHash(assemble);
   expect(checkpointProblem(project, 'parts', 'assemble')).toBeNull();
-  expect(planCommand(['checkpoint-withdraw', 'assemble', root, '--by', 'operator', '--reason-file', reason, '--quote-file', quote], now).exit).toBe(0);
+  plan.checkpoint_withdrawals = [{ schema: 'rig-create/checkpoint-withdrawal@1', step: structuredClone(assemble),
+    sha256: hash, generation: 0, by: 'operator', at: new Date(now).toISOString(), reason: 'Retire one checkpoint.',
+    verbatim: 'Keep its evidence.' }];
+  writeFileSync(join(root, 'project.json'), JSON.stringify(project));
   const after = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
   expect(checkpointProblem(after, 'parts', 'assemble')).not.toBeNull();
   const path = prepareDraftManifest(root, after, 'chain');

@@ -542,7 +542,7 @@ function windAmendmentWalk(withReplacements: boolean) {
     cite(row, question, answer);
     cli('plan', 'add', row, '.', '--by', 'agent', '--phase', 'post', '--order', String(index + 7),
       '--does', `Prepare ${row} for the synthetic take.`, '--produces', `A recorded ${row} result.`,
-      '--rests-on', question, '--bar', 'Match the recorded choice.', '--checkpoint-proposed', 'false');
+      '--rests-on', question, '--bar', 'Match the recorded choice.');
   }
   cli('signoff', 'post-interview', '.', ...relay('initial-post-plan', 'The synthetic post plan matches the initial choices.'));
   cli('advance', 'post', '.');

@@ -133,7 +133,7 @@ export function checkReplacedSignoffs(project: JsonObject, entries: JsonObject[]
 }
 
 
-/** Replacement generations keep a withdrawal from applying to a later revision under the same id. */
+/** Replacement generations bind policy journals to one revision under the same id. */
 export function checkpointGeneration(project: JsonObject, id: string): number {
   return asArray(isObject(project.plan) ? project.plan.replaced : undefined)
     .filter(entry => isObject(entry) && isObject(entry.step) && entry.step.id === id).length;
@@ -146,7 +146,7 @@ export function checkpointEnabled(step: JsonObject): boolean {
       && checkpoint.answer.agent_decision.value === true;
 }
 
-/** Withdrawals preserve the signed step. Their authority is limited to its exact hash and replacement generation. */
+/** Verify stored withdrawals against their exact historical step hash and replacement generation. */
 export function collectCheckpointWithdrawals(project: JsonObject, refusals: Finding[], now = Infinity): JsonObject[] {
   const plan = isObject(project.plan) ? project.plan : {};
   if (plan.checkpoint_withdrawals === undefined) return [];
@@ -156,7 +156,7 @@ export function collectCheckpointWithdrawals(project: JsonObject, refusals: Find
   let previousAt = -Infinity;
   const fail = (path: string): void => {
     refusals.push({ code: 'CHECKPOINT_WITHDRAWAL_INVALID', path,
-      message: `${path}: retain a withdrawal with its original enabled step, hash, generation, operator, date, reason and exact words; restore the journal and use plan checkpoint-withdraw` });
+      message: `${path}: restore the stored withdrawal with its original enabled step, hash, generation, operator, date, reason and exact words` });
   };
   if (!Array.isArray(plan.checkpoint_withdrawals)) { fail('plan.checkpoint_withdrawals'); return []; }
   for (const [index, raw] of plan.checkpoint_withdrawals.entries()) {
@@ -194,6 +194,7 @@ export function collectCheckpointWithdrawals(project: JsonObject, refusals: Find
   return refusals.length === start ? entries : [];
 }
 
+/** Historical signability only. New progress uses the checkpoint-free transition rules. */
 export function checkpointRequired(project: JsonObject, step: JsonObject, now = Infinity): boolean {
   if (!checkpointEnabled(step)) return false;
   return !collectCheckpointWithdrawals(project, [], now).some(entry => isObject(entry.step)

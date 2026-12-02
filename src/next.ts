@@ -8,7 +8,7 @@ import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts'
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
 import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
-import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
+import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
@@ -76,7 +76,8 @@ import {
   isSignoffIdentity,
   nextStepStatus,
   signoffIdentity,
-  stepStatusFollows,
+  stepStatusEntry,
+  statusTransitionFinding,
 } from './stage-progress.ts';
 import {
   coveredByStepPlan,
@@ -448,10 +449,6 @@ function currentReviewOutput(dir: string, project: JsonObject, stage: 'rig-revie
 }
 
 function ownerChatSignoffCommand(dir: string, project: JsonObject, act: NextReviewAct, writer: string): string | undefined {
-  if (act.kind === 'signoff-checkpoint') {
-    if (act.step_id === undefined || checkpointProblem(project, act.stage, act.step_id) !== null) return;
-    return `rig-create ${writer} ${shellWord(dir)} --checkpoint ${shellWord(act.step_id)} ${OWNER_CHAT_COMMAND_FLAGS}`;
-  }
   if (act.kind !== 'signoff') return;
   if (isCurrentProject(project) && isPublishAdvanceStage(act.stage)) {
     if (!currentReviewOutput(dir, project, act.stage) || correctionApprovalFindings(project, act.stage).length > 0) return;
@@ -678,7 +675,7 @@ function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[]
     if (!item || (item.state.state === 'silent' && !coveredByStepPlan(project, item)) || hasPendingOther(item) || isUndecidedDelegation(item)) continue;
     const order = lastOrder + index + 1;
     moves.push({ role: 'agent', field: 'plan.steps', awaits: 'plan.steps',
-      command: `rig-create plan add ${id} ${shellWord(dir)} --by agent --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>' --checkpoint-proposed false`,
+      command: `rig-create plan add ${id} ${shellWord(dir)} --by agent --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>'`,
       act: postRecovery
         ? `Record the ${id} plan step from the recorded ${guideId} answer; replace the work, result and acceptance bar placeholders.`
         : `author the ${id} plan step at ${stage}; replace the work, result and acceptance bar placeholders`,
@@ -892,30 +889,8 @@ function candidateStepStatus(
   );
   const step = matches[0];
   if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) return null;
-  const stage = stageOfStep(step.phase, String(step.id));
-  const enabled = checkpointRequired(clone, step, now);
-  const entry: JsonObject = {
-    from_status: step.status ?? 'pending',
-    status: nextStatus,
-    by: 'agent',
-    at: new Date(now).toISOString(),
-    checkpoint_required: enabled,
-    signoff: null,
-  };
-  if (!stepStatusFollows(entry.from_status, nextStatus, enabled)) return null;
-  if (nextStatus === 'done' && enabled) {
-    const signoffs = collectSignoffs(clone, []);
-    const reopens = collectReopens(clone, []);
-    const legacy = signoffs.some(s => s.stage === 'plan-approved' && s.checkpoint === null
-      && s.at < Date.parse(PARTS_REVIEW_SINCE) && s.at <= now);
-    const stages = [stage, ...(legacy ? [stageOfStep(step.phase, '')] : [])];
-    const signature = signoffs
-      .filter(s => s.checkpoint === step.id && stages.includes(s.stage)
-        && typeof s.record.by === 'string' && s.record.by.toLowerCase() !== 'agent'
-        && liveRecordedSignoff(reopens, s) && s.at <= now)
-      .sort((a, b) => b.at - a.at || b.index - a.index)[0];
-    if (signature !== undefined) entry.signoff = signoffIdentity(signature.record);
-  }
+  const entry = stepStatusEntry(step, nextStatus, 'agent', now);
+  if (statusTransitionFinding(entry, `project.json.plan.steps[${stepId}].status_history`)) return null;
   if (step.status_history !== undefined && !Array.isArray(step.status_history)) return null;
   step.status_history = [...asArray(step.status_history), entry];
   step.status = nextStatus;
@@ -2419,7 +2394,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           moves: draftState.moves,
         };
       }
-      const runnableDraftMoves = draftState.moves.flatMap(move => reviewCommands(dir, project, move));
+      const runnableDraftMoves = [...draftState.moves];
       if (partsEditHoles.length > 0 && (draftState.hasApprovedPartsVerdict || runnableDraftMoves.length === 0)) {
         for (const hole of partsEditHoles) runnableDraftMoves.push({
           role: 'agent', field: hole.path, awaits: hole.path, command: null,
@@ -2609,13 +2584,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         message: warning.message,
       };
       if (checkpoint !== null) {
-        const command = ownerChatSignoffCommand(dir, project, { kind: 'signoff-checkpoint', stage: lapsedStage, step_id: checkpoint }, `signoff ${shellWord(lapsedStage)}`);
         moves.push({
           role: 'human',
           field: reopenField,
           awaits: awaitTarget,
-          command: command ?? null,
-          act: `re-approve lapsed checkpoint ${checkpoint} (${warning.path}, lapsed by ${reopenField}${reopenId ? ` ${reopenId}` : ''}: ${warning.code})`,
+          command: null,
+          act: `historical checkpoint ${checkpoint} lapsed (${warning.path}, ${reopenField}, ${warning.code}); use Create 2.8.0 to continue its legacy signoff workflow`,
           lapse,
         });
       } else if (numberedReadOnly && (lapsedStage === 'parts-review' || lapsedStage in SIGNOFF_TARGET_KINDS)) {
@@ -2729,13 +2703,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         message: lapsedApproval.reason,
       };
       if (checkpoint !== null) {
-        const command = ownerChatSignoffCommand(dir, project, { kind: 'signoff-checkpoint', stage: targetStage, step_id: checkpoint }, `signoff ${shellWord(targetStage)}`);
         moves.push({
           role: 'human',
           field: amendField,
           awaits: awaitTarget,
-          command: command ?? null,
-          act: `re-approve ${lapsedApproval.path} (${targetStage}) lapsed by ${amendField}${targetId ? ` (${targetId})` : ''}`,
+          command: null,
+          act: `historical checkpoint ${checkpoint} at ${lapsedApproval.path} lapsed after ${amendField}; use Create 2.8.0 to continue its legacy signoff workflow`,
           lapse,
         });
       } else if (numberedReadOnly && (targetStage === 'parts-review' || targetStage in SIGNOFF_TARGET_KINDS)) {
@@ -2766,7 +2739,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       const awaitTarget = `plan.steps[${stepId}].status`;
       const reason = interviewAnswer === undefined ? `reset by ${amendField}${targetId ? ` (${targetId})` : ''}` : `rests on ${interviewAnswer}`;
       const currentStatus = String(step.status ?? 'pending');
-      const nextStatus = currentPath ? nextStepStatus(currentStatus, checkpointRequired(project, step, now)) : undefined;
+      const nextStatus = currentPath ? nextStepStatus(currentStatus) : undefined;
       if (currentPath && (nextStatus === undefined || (stepStage === 'post' && nextStatus === 'done' && !postOutputRecorded()))) continue;
       const command = nextStatus === undefined ? null : candidateStepStatus(dir, project, stepId, nextStatus, now);
       if (currentPath && command === null) continue;
@@ -2965,8 +2938,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       for (const step of openPartsSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
-        const checkpointEnabled = checkpointRequired(project, step, now);
-        const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
+        const nextStatus = nextStepStatus(currentStatus);
         if (nextStatus === undefined) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {
@@ -3069,8 +3041,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       for (const step of openRigSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
-        const checkpointEnabled = checkpointRequired(project, step, now);
-        const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
+        const nextStatus = nextStepStatus(currentStatus);
         if (nextStatus === undefined) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {
@@ -3169,8 +3140,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       for (const step of openPostSteps) {
         const stepId = String(step.id);
         const currentStatus = String(step.status ?? 'pending');
-        const checkpointEnabled = checkpointRequired(project, step, now);
-        const nextStatus = nextStepStatus(currentStatus, checkpointEnabled);
+        const nextStatus = nextStepStatus(currentStatus);
         if (nextStatus === undefined || (nextStatus === 'done' && !directionRecorded)) continue;
         const cmd = candidateStepStatus(dir, project, stepId, nextStatus, now);
         if (cmd !== null) {

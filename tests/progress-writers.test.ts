@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { collectItems } from '../src/check.ts';
+import { collectItems, isCurrentPathProject, isObject } from '../src/check.ts';
 import { applicableAsks, optionContext, sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
 import { renderAgentGuide } from '../src/agent-guide.ts';
 import { isOpenInterviewArrivalStage, LEGACY_STAGE_VALUES, STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
+import { checkpointRequired } from '../src/plan-history.ts';
 import { PROGRESS_HISTORY_SINCE, signoffIdentity } from '../src/stage-progress.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -23,6 +24,20 @@ const codes = (dir: string): string[] => checkProject(dir).refusals.map(f => f.c
 function words(dir: string): string { const path = join(dir, 'words.txt'); writeFileSync(path, '\uFEFFMove the synthetic project.\r\n'); return path; }
 function advance(dir: string, stage = 'parts'): void { advanceCommand([stage, dir, '--source', 'synthetic approval']); }
 function status(dir: string, id: string, value: string): void { stepStatusCommand([id, value, dir, '--by', 'agent']); }
+function seedLegacyCheckpointCompletion(dir: string, id: string, required: boolean): void {
+  const project = read(dir);
+  const row = step(project, id);
+  const at = testClock.iso();
+  const signature = { stage: 'parts', checkpoint: id, by: 'owner', at, verbatim: 'Legacy inspection completed.' };
+  if (required) arr(project.signoffs).push(signature);
+  row.status = 'done';
+  row.status_history = [
+    { ...entry('pending', 'in-progress', at), checkpoint_required: required },
+    { ...entry('in-progress', 'at-checkpoint', at), checkpoint_required: required },
+    { ...entry('at-checkpoint', 'done', at), checkpoint_required: required, signoff: required ? signoffIdentity(signature) : null },
+  ];
+  save(dir, project);
+}
 function refused(dir: string, code: string, action: () => unknown): string {
   const before = readFileSync(join(dir, 'project.json'));
   let message = '';
@@ -203,27 +218,25 @@ test.each([false, true])('signoff then advance uses the public CLI and reconcile
   expect(codes(dir)).toEqual([]); expect(checkProject(dir).warnings.map(f => f.code)).not.toContain('STAGE_VALUES_STALE');
 });
 
-test('step-status records the sequence, checkpoint approval and unchanged signed content', () => {
+test('step-status records the sequence and preserves signed content', () => {
   const dir = partsProject('parts'); const hash = stepHash(step(read(dir), 'assemble'));
   const p = read(dir); delete step(p, 'assemble').status; save(dir, p);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
+  status(dir, 'assemble', 'in-progress');
   status(dir, 'assemble', 'done');
   const done = step(read(dir), 'assemble');
   expect(stepHash(done)).toBe(hash); expect(codes(dir)).toEqual([]);
-  expect(obj(arr(done.status_history)[2])).toMatchObject({ from_status: 'at-checkpoint', status: 'done', by: 'agent', signoff: signoffIdentity(obj(arr(read(dir).signoffs)[2])) });
-  const planted = read(dir); obj(arr(step(planted, 'assemble').status_history)[2]).signoff = signoffIdentity(obj(arr(planted.signoffs)[1])); save(dir, planted);
-  expect(codes(dir)).toContain('STEP_STATUS_SIGNOFF');
+  expect(arr(done.status_history)).toEqual([
+    { schema: 'rig-create/step-status@2', from_status: 'pending', status: 'in-progress', by: 'agent', at: testClock.iso() },
+    { schema: 'rig-create/step-status@2', from_status: 'in-progress', status: 'done', by: 'agent', at: testClock.iso() },
+  ]);
 });
 
-test('a step without a checkpoint completes and then permits the bar-stage exit', () => {
+test('steps complete and then permit the bar-stage exit', () => {
   const dir = partsProject('parts');
   for (const id of ['seethrough', 'assemble']) {
-    status(dir, id, 'in-progress'); status(dir, id, 'at-checkpoint');
-    if (id === 'assemble') signoffCommand(['parts', dir, '--checkpoint', id, '--by', 'owner', '--verbatim-file', words(dir)]);
+    status(dir, id, 'in-progress');
     status(dir, id, 'done');
   }
-  expect(obj(arr(step(read(dir), 'seethrough').status_history)[2]).signoff).toBeNull();
   advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]); expect(codes(dir)).toEqual([]);
   expect(obj(arr(read(dir).advances).at(-1)).signoff).toEqual(signoffIdentity(obj(arr(read(dir).signoffs)[1])));
 });
@@ -233,20 +246,21 @@ test('status skip, reversal and an unrelated candidate refusal preserve bytes', 
   refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'done'));
   status(dir, 'assemble', 'in-progress');
   refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'pending'));
+  refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'at-checkpoint'));
   const p = read(dir); p.schema = 'invalid'; save(dir, p);
-  refused(dir, 'SCHEMA_UNKNOWN', () => status(dir, 'assemble', 'at-checkpoint'));
+  refused(dir, 'SCHEMA_UNKNOWN', () => status(dir, 'assemble', 'done'));
 });
 
 test('#981 after a reopen a checkpointed step completes again and history remains readable', () => {
   const dir = partsProject('parts');
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
-  status(dir, 'assemble', 'done');
+  seedLegacyCheckpointCompletion(dir, 'assemble', true);
+  const before = arr(step(read(dir), 'assemble').status_history);
   testClock.set(new Date('2026-11-21T00:00:00Z'));
   plantLegacyReopen(dir, 'parts', { by: 'owner', wordsFile: words(dir) });
   expect(codes(dir)).toEqual([]);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
+  status(dir, 'assemble', 'in-progress');
   status(dir, 'assemble', 'done');
+  expect(arr(step(read(dir), 'assemble').status_history).slice(0, -2)).toEqual(before);
   expect(codes(dir)).toEqual([]);
 });
 
@@ -281,7 +295,7 @@ test('pre-parts history keeps its rigging checkpoint and bar exit through the wr
     step(p, 'assemble').status = 'pending'; rehashSignoffs(p); bindFixtureAnswers(p);
   });
   expect(codes(dir)).toEqual([]);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint'); status(dir, 'assemble', 'done');
+  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'done');
   advance(dir, 'rig-review'); expect(codes(dir)).toEqual([]);
   expect(obj(arr(read(dir).advances).at(-1)).order).toBe('pre-parts');
 });
@@ -311,9 +325,7 @@ test('existing post-only direction fixture keeps the legacy scoped signoff contr
 
 test('stable stage and checkpoint identities survive reordering and unrelated signature insertion', () => {
   const dir = partsProject(); advance(dir);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
-  status(dir, 'assemble', 'done');
+  seedLegacyCheckpointCompletion(dir, 'assemble', true);
   const p = read(dir); const advanceIdentity = obj(arr(p.advances).at(-1)).signoff;
   const checkpointIdentity = obj(arr(step(p, 'assemble').status_history)[2]).signoff;
   p.signoffs = [...arr(p.signoffs)].reverse();
@@ -330,9 +342,7 @@ test('stable stage and checkpoint identities survive reordering and unrelated si
 
 test('synthetic setup cleanup removes only audit entries dependent on removed signatures', () => {
   const dir = partsProject(); advance(dir);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
-  status(dir, 'assemble', 'done');
+  seedLegacyCheckpointCompletion(dir, 'assemble', true);
   const p = read(dir);
   p.advances = [arr(p.advances).at(-1)!];
   retainSignoffs(p, signature => signature.stage !== 'plan-approved');
@@ -351,7 +361,7 @@ test('step-status CLI records the same validated transition and JSON audit', () 
   const finished = testClock.now();
   expect(result.stderr.toString()).toBe(''); expect(result.exitCode).toBe(0);
   const audit = JSON.parse(result.stdout.toString());
-  expect(audit).toEqual({ from_status: 'pending', status: 'in-progress', by: 'agent', at: audit.at, checkpoint_required: false, signoff: null });
+  expect(audit).toEqual({ schema: 'rig-create/step-status@2', from_status: 'pending', status: 'in-progress', by: 'agent', at: audit.at });
   expect(Date.parse(audit.at)).toBeGreaterThanOrEqual(started);
   expect(Date.parse(audit.at)).toBeLessThanOrEqual(finished);
   expect(arr(step(read(dir), 'seethrough').status_history)).toEqual([audit]);
@@ -367,15 +377,15 @@ test('an unrelated legacy unreadable date stays history without poisoning the au
   expect(obj(arr(read(dir).signoffs)[0]).at).toBe('unreadable legacy date');
 });
 
-test.each([false, true])('historical checkpoint requirement survives reopen and checkpoint replanning, split=%s', split => {
+test.each([false, true])('historical checkpoint requirement survives reopen and current progress, split=%s', split => {
   const dir = partsProject('parts', split);
-  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'at-checkpoint'); status(dir, 'seethrough', 'done');
+  seedLegacyCheckpointCompletion(dir, 'seethrough', false);
   const oldHistory = structuredClone(step(read(dir), 'seethrough').status_history);
   expect(obj(arr(oldHistory)[2]).signoff).toBeNull();
   testClock.set(new Date('2026-11-21T00:00:00Z'));
   plantLegacyReopen(dir, 'plan-approved', { by: 'owner', wordsFile: words(dir) });
   const draft = read(dir);
-  step(draft, 'seethrough').checkpoint = null;
+  step(draft, 'seethrough').checkpoint = { delegated: false, by: 'owner', at: '2026-11-21T00:01:00Z', verbatim: 'Legacy checkpoint inspection.', value: true };
   step(draft, 'seethrough').checkpoint_proposed = true;
   obj(draft.plan).drafted_at = '2026-11-21T00:01:00Z'; save(dir, draft);
   testClock.set(new Date('2026-11-21T00:02:00Z'));
@@ -385,12 +395,11 @@ test.each([false, true])('historical checkpoint requirement survives reopen and 
   expect(codes(dir)).toEqual([]);
   expect(step(read(dir), 'seethrough').status_history).toEqual(oldHistory);
   expect(obj(arr(oldHistory)[2]).checkpoint_required).toBe(false);
-  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'seethrough', '--by', 'owner', '--verbatim-file', words(dir)]);
+  status(dir, 'seethrough', 'in-progress');
   status(dir, 'seethrough', 'done');
   expect(codes(dir)).toEqual([]);
-  expect(obj(arr(step(read(dir), 'seethrough').status_history).at(-1))).toMatchObject({ checkpoint_required: true,
-    signoff: { stage: 'parts', checkpoint: 'seethrough', at: '2026-11-21T00:02:00.000Z' } });
+  expect(obj(arr(step(read(dir), 'seethrough').status_history).at(-1))).toEqual({ schema: 'rig-create/step-status@2',
+    from_status: 'in-progress', status: 'done', by: 'agent', at: testClock.iso() });
 });
 
 test('historical no-post advance survives reopened applicable post answers', () => {
@@ -437,9 +446,7 @@ test('historical no-post advance survives reopened applicable post answers', () 
 
 test('historical required checkpoint approval survives a later disabled checkpoint', () => {
   const dir = partsProject('parts');
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
-  status(dir, 'assemble', 'done');
+  seedLegacyCheckpointCompletion(dir, 'assemble', true);
   const original = structuredClone(step(read(dir), 'assemble').status_history);
   testClock.set(new Date('2026-11-21T00:00:00Z'));
   plantLegacyReopen(dir, 'plan-approved', { by: 'owner', wordsFile: words(dir) });
@@ -452,13 +459,17 @@ test('historical required checkpoint approval survives a later disabled checkpoi
 });
 
 test('historical status entries require an explicit boolean checkpoint snapshot', () => {
-  const dir = partsProject('parts'); status(dir, 'seethrough', 'in-progress');
+  const dir = partsProject('parts'); seedLegacyCheckpointCompletion(dir, 'seethrough', false);
   const malformed = read(dir);
   for (const invalid of [undefined, 'yes']) {
     const entry = obj(arr(step(malformed, 'seethrough').status_history)[0]);
     if (invalid === undefined) delete entry.checkpoint_required; else entry.checkpoint_required = invalid;
     save(dir, malformed); expect(codes(dir)).toContain('STEP_STATUS_TRANSITION');
   }
+  const first = obj(arr(step(malformed, 'seethrough').status_history)[0]);
+  delete first.checkpoint_required;
+  delete first.signoff;
+  save(dir, malformed); expect(codes(dir)).toContain('STEP_STATUS_TRANSITION');
 });
 
 const linkage = (dir: string, list: 'refusals' | 'warnings' = 'refusals'): string[][] => checkProject(dir)[list]
@@ -467,8 +478,7 @@ const entry = (from: string, to: string, at: string): JsonObject => ({ from_stat
 
 test('writer-made status and advance history links through historical same-clock reopen resets', () => {
   const dir = partsProject(); advance(dir);
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
+  status(dir, 'assemble', 'in-progress');
   status(dir, 'assemble', 'done');
   plantLegacyReopen(dir, 'parts', { by: 'owner', wordsFile: words(dir) });
   status(dir, 'assemble', 'in-progress');
@@ -549,84 +559,63 @@ test('a rig acceptance lapsed by a reopen is named with the reopen, not reported
 
 test('a skipped or finished step status names the next writer call', () => {
   const dir = partsProject('parts');
-  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('rig-create step-status seethrough in-progress next');
+  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('use step-status to record in-progress');
   status(dir, 'assemble', 'in-progress');
-  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'done'))).toContain('rig-create step-status assemble at-checkpoint next');
-  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'at-checkpoint'); status(dir, 'seethrough', 'done');
+  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'at-checkpoint'))).toContain('use step-status to record done');
+  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'done');
   // #981: a done step runs again through in-progress, with no amendment.
-  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('rig-create step-status seethrough in-progress next');
+  expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('use step-status to record in-progress');
 });
 
-test('#681 a step without a checkpoint goes from in-progress straight to done; a checkpointed one keeps the hop', () => {
+test('#681 a stored checkpoint-required event must still include the historical hop', () => {
   const dir = partsProject('parts');
-  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'done');
-  expect(arr(step(read(dir), 'seethrough').status_history).map(raw => [obj(raw).from_status, obj(raw).status, obj(raw).checkpoint_required]))
-    .toEqual([['pending', 'in-progress', false], ['in-progress', 'done', false]]);
+  seedLegacyCheckpointCompletion(dir, 'assemble', true);
   expect(codes(dir)).toEqual([]);
-  status(dir, 'assemble', 'in-progress');
-  signoffCommand(['parts', dir, '--checkpoint', 'assemble', '--by', 'owner', '--verbatim-file', words(dir)]);
-  refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'done'));
-  // A hand-written skip on a checkpointed step is refused by the check as by the writer.
   const planted = read(dir);
   const assemble = step(planted, 'assemble');
-  assemble.status_history = [...arr(assemble.status_history), { from_status: 'in-progress', status: 'done', by: 'agent', at: '2026-11-20T00:00:00.000Z', checkpoint_required: true, signoff: null }];
-  assemble.status = 'done';
+  const [start, , done] = arr(assemble.status_history).map(obj);
+  assemble.status_history = [start!, { ...done!, from_status: 'in-progress' }];
   save(dir, planted);
   expect(codes(dir)).toContain('STEP_STATUS_TRANSITION');
 });
 
-
-test('operator withdrawal through public CLI preserves signed content and releases the normal bar', () => {
-  const dir = partsProject('parts');
-  const reason = join(dir, 'withdraw-reason.txt');
-  const quote = join(dir, 'withdraw-quote.txt');
-  writeFileSync(reason, 'The operator retires this checkpoint.\n');
-  writeFileSync(quote, 'Include this evidence in the later parts review.\n');
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint');
+test.each(['in-progress', 'at-checkpoint'])('a current step with a legacy enabled checkpoint completes from %s', from => {
+  testClock.reset();
+  const dir = fixture(project => {
+    const row = step(project, 'assemble');
+    const at = obj(arr(row.status_history)[0]).at as string;
+    row.checkpoint_proposed = true;
+    row.checkpoint = { delegated: false, by: 'owner', at, value: true, verbatim: 'Inspect the assembled parts.' };
+    for (const signoff of arr(project.signoffs).filter(isObject)) {
+      if (isObject(signoff.step_hashes) && 'assemble' in signoff.step_hashes) signoff.step_hashes.assemble = stepHash(row);
+    }
+    row.status = from;
+    row.status_history = [{ ...entry('pending', 'in-progress', at), checkpoint_required: true }];
+    if (from === 'at-checkpoint') arr(row.status_history).push({ ...entry('in-progress', from, at), checkpoint_required: true });
+    project.stage = 'parts';
+    project.advances = arr(project.advances).slice(0, arr(project.advances).findIndex(move => obj(move).stage === 'parts') + 1);
+  }, 'example-current/project.json');
   const before = read(dir);
-  const hash = stepHash(step(before, 'assemble'));
-  const args = ['plan', 'checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote, '--json'];
-  const result = Bun.spawnSync([process.execPath, ...clockedCli(), ...args], { stdout: 'pipe', stderr: 'pipe' });
-  expect(result.exitCode).toBe(0);
-  const withdrawn = read(dir);
-  expect(step(withdrawn, 'assemble')).toEqual(step(before, 'assemble'));
-  expect(stepHash(step(withdrawn, 'assemble'))).toBe(hash);
-  expect(withdrawn.signoffs).toEqual(before.signoffs);
-  const bytes = readFileSync(join(dir, 'project.json'));
-  expect(Bun.spawnSync([process.execPath, ...clockedCli(), ...args], { stdout: 'pipe', stderr: 'pipe' }).exitCode).toBe(0);
-  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
-  status(dir, 'assemble', 'done');
-  expect(obj(arr(step(read(dir), 'assemble').status_history).at(-1))).toMatchObject({ checkpoint_required: false, signoff: null });
-  status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'at-checkpoint'); status(dir, 'seethrough', 'done');
-  advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+  const original = step(before, 'assemble');
+  expect(isCurrentPathProject(before, collectItems(before, { collection: null }))).toBe(true);
+  expect(checkpointRequired(before, original, testClock.now())).toBe(true);
   expect(codes(dir)).toEqual([]);
-  expect(stepHash(step(read(dir), 'assemble'))).toBe(hash);
+  status(dir, 'assemble', 'done');
+  const after = read(dir);
+  const completed = step(after, 'assemble');
+  expect(completed.status).toBe('done');
+  expect(stepHash(completed)).toBe(stepHash(original));
+  expect(arr(completed.status_history).slice(0, -1)).toEqual(arr(original.status_history));
+  expect(after.signoffs).toEqual(before.signoffs);
+  expect(obj(after.plan).checkpoint_withdrawals).toEqual(obj(before.plan).checkpoint_withdrawals);
+  expect(codes(dir)).toEqual([]);
 });
 
-
-test('withdrawal refuses missing text, authored patches, locks, a disabled checkpoint and conflicting replay without writes', () => {
+test('the retired withdrawal route refuses before reading policy files or writing', () => {
   const dir = partsProject('parts');
   const reason = join(dir, 'reason.txt'); const quote = join(dir, 'quote.txt');
-  writeFileSync(reason, '\uFEFFRetire one synthetic checkpoint.\r\n'); writeFileSync(quote, 'Keep the evidence.\n');
   const args = ['checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote];
-  refused(dir, 'PLAN_OPTION_INVALID', () => planCommand(args.filter(value => value !== '--by' && value !== 'operator')));
-  refused(dir, 'PLAN_OPTION_INVALID', () => planCommand([...args, '--bar', 'Changed signed content.']));
-  refused(dir, 'CHECKPOINT_WITHDRAWAL_SCOPE', () => planCommand(args.map(value => value === 'assemble' ? 'seethrough' : value)));
-  writeFileSync(reason, '  ');
-  refused(dir, 'PLAN_OPTION_INVALID', () => planCommand(args));
-  writeFileSync(reason, '\uFEFFRetire one synthetic checkpoint.\r\n');
-  writeFileSync(join(dir, '.plan.lock'), 'another writer');
-  refused(dir, 'PLAN_WRITE_CONFLICT', () => planCommand(args));
-  unlinkSync(join(dir, '.plan.lock'));
-  const before = read(dir);
-  expect(planCommand(args).exit).toBe(0);
-  const after = read(dir);
-  const entry = obj(arr(obj(after.plan).checkpoint_withdrawals)[0]);
-  expect(entry).toMatchObject({ by: 'operator', reason: '\uFEFFRetire one synthetic checkpoint.\r\n', verbatim: 'Keep the evidence.\n', sha256: stepHash(step(before, 'assemble')), generation: 0 });
-  expect(obj(after.plan).steps).toEqual(obj(before.plan).steps);
-  expect(after.signoffs).toEqual(before.signoffs);
-  writeFileSync(quote, 'Different words.');
-  refused(dir, 'CHECKPOINT_WITHDRAWAL_CONFLICT', () => planCommand(args));
+  expect(refused(dir, 'PLAN_OPTION_INVALID', () => planCommand(args))).toContain('continue the step with step-status');
 });
 
 
@@ -642,7 +631,7 @@ test('step-status note round-trips verbatim without changing signed content; old
   expect(JSON.parse(result.stdout)).toEqual(entry);
   expect(stepHash(step(read(dir), 'seethrough'))).toBe(hash);
   expect(codes(dir)).toEqual([]);
-  status(dir, 'seethrough', 'at-checkpoint');
+  status(dir, 'seethrough', 'done');
   const old = obj(arr(step(read(dir), 'seethrough').status_history).at(-1));
   expect('note' in old).toBe(false); expect('note_sha256' in old).toBe(false);
   expect(codes(dir)).toEqual([]);

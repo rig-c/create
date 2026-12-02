@@ -162,25 +162,24 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   runCli(walkRepo, 'correction', 'record', walkDir, '--id', 'c-seam', '--path', 'described', '--stage', 'direction-review', '--by', 'owner', '--verbatim-file', quoteRel);
   runCli(walkRepo, 'ledger', 'add', 'L-seam', walkDir, '--by', 'agent', '--check', 'seam', '--bar', `${SENTINEL} delta <= 8`, '--note', 'corrections[c-seam]', '--verbatim-file', quoteRel);
 
-  // 4. plan add / replace / bar-amend / signoff (--steps) / checkpoint-withdraw / remove
+  // 4. plan add / replace / bar-amend / signoff (--steps) / remove
   runCli(
     walkRepo, 'plan', 'add', 'orbit', walkDir, '--by', 'agent', '--phase', 'post', '--order', '10',
     '--does', `${SENTINEL} Draft orbit pass.`, '--produces', `${SENTINEL} Orbit frames.`,
-    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`, '--checkpoint-proposed', 'true',
+    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`,
   );
   runCli(
     walkRepo, 'plan', 'replace', 'orbit', walkDir, '--by', 'agent', '--phase', 'post', '--order', '10',
     '--does', `${SENTINEL} Replaced orbit pass.`, '--produces', `${SENTINEL} Orbit take.`,
-    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`, '--checkpoint-proposed', 'true',
+    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`,
   );
   runCli(walkRepo, 'signoff', 'post-interview', walkDir, '--steps', 'orbit', '--by', 'owner', '--owner-chat', quoteRel, '--said-at', nextIso(), '--relayed-by', 'agent');
   runCli(walkRepo, 'plan', 'bar-amend', 'orbit', walkDir, '--by', 'operator', '--reason-file', reasonRel, '--quote-file', quoteRel, '--bar-file', barRel);
-  runCli(walkRepo, 'plan', 'checkpoint-withdraw', 'orbit', walkDir, '--by', 'operator', '--reason-file', reasonRel, '--quote-file', quoteRel);
 
   runCli(
     walkRepo, 'plan', 'add', 'scratch-row', walkDir, '--by', 'agent', '--phase', 'post', '--order', '11',
     '--does', `${SENTINEL} Temporary row.`, '--produces', `${SENTINEL} None.`,
-    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`, '--checkpoint-proposed', 'false',
+    '--rests-on', 'post_composition', '--bar', `${SENTINEL} 0check refusals <= 0.`,
   );
   runCli(walkRepo, 'plan', 'remove', 'scratch-row', walkDir, '--by', 'agent');
 
@@ -357,7 +356,6 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(subjects).toContain('plan replace: row orbit');
   expect(subjects).toContain('plan bar-amend: row orbit');
   expect(subjects).toContain('signoff: post-interview (orbit) (relayed)');
-  expect(subjects).toContain('plan checkpoint-withdraw: row orbit');
   expect(subjects).toContain('plan add: row scratch-row');
   expect(subjects).toContain('plan remove: row scratch-row');
   expect(subjects).toContain('step-status: orbit pending -> in-progress');
@@ -576,17 +574,17 @@ test('#1177 remaining converted writers (input painting, interview-decision, int
     'record parts adopt: v4',
   ]);
 
-  // 3. checkpoint-evidence (attach + --clear) and collection-binding
+  // 3. Clear retained checkpoint evidence and record collection binding.
   const cw = checkpointWorkspace();
+  cw.attach();
   const cpRepo: Repo = { dir: cw.root, env };
   put(cw.root, '.gitignore', GITIGNORE);
   git(cpRepo, 'init', '-q');
   git(cpRepo, 'config', '--local', 'user.name', 'Walk Runner');
   git(cpRepo, 'config', '--local', 'user.email', 'walk@example.test');
   git(cpRepo, 'add', '--', '.');
-  git(cpRepo, 'commit', '-qm', 'Seed checkpoint workspace');
-  const packetsRel = put(cw.root, 'scratch/packets.json', `${JSON.stringify([cw.packet], null, 2)}\n`);
-  runCli(cpRepo, 'checkpoint-evidence', cw.root, '--file', packetsRel);
+  git(cpRepo, 'commit', '-qm', `checkpoint-evidence: ${cw.packet.checkpointId}`, '-m',
+    `writer: rig-create checkpoint-evidence --file evidence/checkpoint/packets.json\ncommand: checkpoint-evidence\nchanged: project.json ${jobHash(readFileSync(join(cw.root, 'project.json'))).slice(0, 12)}\nstale: none\ncreate: @rig-c/create 2.8.0`);
   runCli(cpRepo, 'checkpoint-evidence', cw.root, '--clear');
   const cpSubjects = historySubjects(cpRepo);
   expect(cpSubjects).toEqual([

@@ -15,13 +15,13 @@ export function completedPlanRepairCommand(
   dir: string,
   options: { placeholderText?: boolean } = {},
 ): string | null {
-  const { id, phase, order, does, produces, bar, checkpoint_proposed: checkpoint } = step;
+  const { id, phase, order, does, produces, bar } = step;
   const restsOn = asArray(step.rests_on);
   const nextDoes = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.does : does;
   const nextProduces = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.produces : produces;
   const nextBar = options.placeholderText ? PLAN_REPLACE_PLACEHOLDERS.bar : bar;
   if (typeof id !== 'string' || !id.trim() || id.startsWith('-') || (phase !== 'rig' && phase !== 'post')
-    || typeof order !== 'number' || !Number.isFinite(order) || typeof checkpoint !== 'boolean'
+    || typeof order !== 'number' || !Number.isFinite(order)
     || restsOn.length === 0 || new Set(restsOn).size !== restsOn.length
     || restsOn.some(value => typeof value !== 'string' || !value.trim() || value.includes(','))
     || [nextDoes, nextProduces, restsOn.join(','), nextBar].some(value => typeof value !== 'string' || !value.trim() || value.startsWith('--'))) {
@@ -29,7 +29,7 @@ export function completedPlanRepairCommand(
   }
   const target = `${shellWord(id)} ${shellWord(dir)} --by agent`;
   const definition = ['--phase', phase, '--order', String(order), '--does', String(nextDoes), '--produces', String(nextProduces),
-    '--rests-on', restsOn.join(','), '--bar', String(nextBar), '--checkpoint-proposed', String(checkpoint)].map(shellWord).join(' ');
+    '--rests-on', restsOn.join(','), '--bar', String(nextBar)].map(shellWord).join(' ');
   return `rig-create plan replace ${target} ${definition}`;
 }
 

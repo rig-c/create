@@ -160,7 +160,7 @@ function openAdoptedWalk(tiled: boolean) {
     for (const [i, { step, question }] of post.entries()) {
       create('plan', 'add', step, '.', '--by', 'agent', '--phase', 'post', '--order', String(7 + i),
         '--does', `Prepare the selected ${step}.`, '--produces', `Recorded ${step} for the synthetic scene.`,
-        '--rests-on', question, '--bar', 'Follow the recorded owner choice.', '--checkpoint-proposed', 'false');
+        '--rests-on', question, '--bar', 'Follow the recorded owner choice.');
     }
   };
 

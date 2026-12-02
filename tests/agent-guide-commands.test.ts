@@ -28,7 +28,7 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
     code: 'VERBATIM_UNREADABLE',
   },
   {
-    args: ['plan', 'add', 'camera', '.', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Frame the shot.', '--produces', 'Framing.', '--rests-on', 'camera_depth', '--bar', 'Keep framing stable.', '--checkpoint-proposed', 'false'],
+    args: ['plan', 'add', 'camera', '.', '--by', 'agent', '--phase', 'post', '--order', '1', '--does', 'Frame the shot.', '--produces', 'Framing.', '--rests-on', 'camera_depth', '--bar', 'Keep framing stable.'],
     code: missingProject,
   },
   {

@@ -548,11 +548,10 @@ source files refuse `REVIEW_ACT_SOURCE_STALE`.
 
 Historical attachments and validation. The current loop has no checkpoint approval requirement.
 
-The agent attaches a producer's ordered presentation through the writer.
+The lossless table command is still available for producer evidence.
 
 ```sh
 rig-create checkpoint-table --file evidence/classification.json --rows pairFrames --out evidence/checkpoint-table.json
-rig-create checkpoint-evidence --file evidence/checkpoint-packets.json
 ```
 
 `checkpoint-table` converts every object in the selected top-level array into
@@ -562,26 +561,23 @@ become JSON text cells. Scalars retain their values. The command validates the
 complete signed table grammar and size before writing, preserves the producer
 source, and refuses to overwrite different output bytes.
 
-`checkpoint-evidence` takes a JSON array of `rig-review-checkpoint-evidence/1`
-packets. Each packet declares `checkpointId`, `planStepId`, ordered
+Historical `plan.checkpoint_evidence` holds an ordered list of
+`rig-review-checkpoint-evidence/1` packets. Each packet declares `checkpointId`, `planStepId`, ordered
 `tiles[{id,label,path,sha256}]`, `table{path,sha256,label?}`, `routesText` and
 `recommendationText`. Paths are literal project-relative asset paths. The table's
 raw UTF-8 JSON has exactly `schema`, `columns` and `rows`, with schema
 `rig-review-checkpoint-table/1`. Labels, all ordered rows, routes and recommendation
 text remain verbatim. The declaration contains the table seal and optional label.
 
-The writer stores the canonical ordered packets in `plan.checkpoint_evidence`.
-Each checkpoint ID equals its existing plan step ID. It validates the candidate
-with the ordinary check, verifies raw asset seals and table grammar, and commits
-atomically under the attachment lock and any bound job write freeze. Refused writes
-preserve `project.json` bytes. An identical retry writes nothing. The writer adds
-presentation evidence without changing plan approval fields or stage authority.
+Each checkpoint ID equals its existing plan step ID. The checker validates
+the historical declarations and their exact asset seals. New attachments
+through `checkpoint-evidence --file` refuse with
+`CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED`. Share producer evidence with the
+current step plan for viewing.
 
-`checkpoint-evidence --clear` removes the optional `plan.checkpoint_evidence`
-field entirely, allowing its plan steps to be edited or removed through the plan
-writer. Choose one of `--file` and `--clear`. Clear uses the same locks, candidate
-check and atomic commit. Its JSON result is `null`. Repeating clear on an absent
-field writes nothing.
+Use `checkpoint-evidence --clear` to remove a retained attachment before
+editing or removing its plan steps. Clear leaves the asset files in place.
+Its JSON result is `null`. Repeating clear on an absent field writes nothing.
 
 The trusted record-plan and package readers include `checkpointEvidence` whenever
 the record carries sealed packets, without declaring a checkpoint ask. Every supplied asset enters the

@@ -25,6 +25,7 @@ import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, inputCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct, seedStoredSignoffAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
 import { materializeHistoricalReviewStillCheckpoint } from '../scripts/historical-review-still-fixtures.ts';
 import { HISTORICAL_REVIEW_BUST_AT, materializeHistoricalReviewBustCheckpoint } from '../scripts/historical-review-bust-fixtures.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
@@ -676,7 +677,9 @@ test('missing acknowledgment permits explicit bindings with a named ingest warni
 
 test('a later unrelated signoff does not stale an act through projectHash provenance', async () => {
   const { root, act } = await published();
-  signoffCommand(['parts', root, '--checkpoint', 'assemble', '--by', 'user', '--verbatim-file', join(root, 'evidence/approval.txt')]);
+  const project = projectAt(root);
+  seedStoredCheckpointSignoff(project, 'parts', 'assemble', { by: 'user', at: testClock.now(), verbatim: readFileSync(join(root, 'evidence/approval.txt'), 'utf8') });
+  putProject(root, project);
   expect(jobHash(readFileSync(join(root, 'project.json')))).not.toBe(act.source.projectHash!);
   const result = await command(root, act.actId);
   expect(result.stderr).toBe(''); expect(result.exit).toBe(0);
@@ -1617,14 +1620,14 @@ async function publishedComposed(extraValue?: Parameters<typeof published>[8]) {
     testClock.set(testClock.now() + 1_000);
     expect(planCommand(['add', id, root, '--by', 'agent', '--phase', String(step.phase), '--order', String(step.order),
       '--does', String(step.does), '--produces', String(step.produces), '--rests-on', (step.rests_on as string[]).join(','),
-      '--bar', String(step.bar), '--checkpoint-proposed', String(step.checkpoint_proposed)]).exit).toBe(0);
+      '--bar', String(step.bar)]).exit).toBe(0);
   }
   expect((projectAt(root).plan as JsonObject).replaced).toEqual(replacements);
   testClock.set(Date.parse(EXAMPLE_REOPEN_AT) + 60_000);
   signoffCommand(['post-interview', root, '--by', 'user', '--verbatim-file', join(root, 'words.txt')]);
   advanceCommand(['post', root]);
   for (const step of ['camera', 'timing', 'composition']) {
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+    for (const status of ['in-progress', 'done']) {
       stepStatusCommand([step, status, root, '--by', 'agent']);
     }
   }

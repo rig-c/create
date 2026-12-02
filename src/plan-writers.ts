@@ -1,6 +1,5 @@
 import { collectBarAmendments } from './plan-bar-amendments.ts';
-import { checkpointEnabled, checkpointGeneration, checkpointRequired, collectCheckpointWithdrawals,
-  planStepCompleted } from './plan-history.ts';
+import { checkpointGeneration, planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -19,11 +18,9 @@ import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
 
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
-  --rests-on <id,id,...> --bar <text> --checkpoint-proposed true|false
-  checkpoint-withdraw <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file>
+  --rests-on <id,id,...> --bar <text>
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
-  Withdraw one enabled execution checkpoint without changing the signed step.
   Add and replace require all fields. Revise accepts any of these fields and preserves the id.
   Replace removes the current step and adds its new definition with the same id and phase in one write.
   Revise also accepts --reason <text> alone to re-date the same definition after reviewing its answers.
@@ -35,7 +32,7 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   Each candidate passes check's refusal delta before writing.
 ${STEP_PLAN_HELP}`;
 
-const FIELDS = ['phase', 'order', 'does', 'produces', 'rests_on', 'bar', 'checkpoint_proposed'];
+const FIELDS = ['phase', 'order', 'does', 'produces', 'rests_on', 'bar'];
 const AUTHORED_TEXT_FLAGS = new Set(['--by', '--does', '--produces', '--bar', '--reason']);
 const UNFILLED_PLACEHOLDER = /^<[^<>]+>$/;
 
@@ -47,10 +44,14 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   const positional: string[] = [];
   let json = false;
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `plan.steps: ${why}; see plan help`, USAGE_EXIT);
-  if (!['add', 'revise', 'remove', 'replace', 'checkpoint-withdraw', 'bar-amend'].includes(action ?? '')) usage('expected propose, feedback, add, revise, remove, replace, checkpoint-withdraw or bar-amend');
+  if (action === 'checkpoint-withdraw') usage('checkpoint-withdraw was removed; continue the step with step-status');
+  if (!['add', 'revise', 'remove', 'replace', 'bar-amend'].includes(action ?? '')) usage('expected propose, feedback, add, revise, remove, replace or bar-amend');
   const flags = ['--by', '--reason', '--reason-file', '--quote-file', '--bar-file', ...FIELDS.map(field => `--${field.replaceAll('_', '-')}`)];
   for (let index = 1; index < args.length; index++) {
     const arg = args[index]!;
+    if (arg === '--checkpoint-proposed' || arg.startsWith('--checkpoint-proposed=')) {
+      usage('--checkpoint-proposed was removed; author the plan row without a checkpoint flag and record progress with step-status');
+    }
     if (arg === '--json') json = true;
     else if (flags.includes(arg)) {
       const value = args[++index];
@@ -69,15 +70,13 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     const value = opts[`--${field.replaceAll('_', '-')}`];
     if (value !== undefined) patch[field] = value;
   }
-  const withdrawing = action === 'checkpoint-withdraw';
   const amendingBar = action === 'bar-amend';
-  const journalAction = withdrawing || amendingBar;
   if (opts['--reason'] && action !== 'revise') usage('--reason belongs only to revise');
-  if (journalAction && (Object.keys(patch).length || !opts['--reason-file'] || !opts['--quote-file'])) usage('journal actions need reason-file and quote-file and take no authored step fields');
+  if (amendingBar && (Object.keys(patch).length || !opts['--reason-file'] || !opts['--quote-file'])) usage('bar-amend needs reason-file and quote-file and takes no authored step fields');
   if (amendingBar !== (opts['--bar-file'] !== undefined)) usage('bar-amend requires bar-file; other actions do not accept it');
-  if (!journalAction && (opts['--reason-file'] || opts['--quote-file'])) usage('reason-file and quote-file belong only to journal actions');
-  const inputFlags = journalAction ? ['--reason-file', '--quote-file', ...(amendingBar ? ['--bar-file'] : [])] : [];
-  if (inputFlags.some(flag => opts[flag] === '-')) usage('journal actions need retained files, not shared stdin');
+  if (!amendingBar && (opts['--reason-file'] || opts['--quote-file'])) usage('reason-file and quote-file belong only to bar-amend');
+  const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file'] : [];
+  if (inputFlags.some(flag => opts[flag] === '-')) usage('bar-amend needs retained files, not shared stdin');
   const inputs = inputFlags.map(flag => ({ file: opts[flag]!, text: readVerbatim(opts[flag]!) }));
   if (inputs.some(input => !input.text.trim())) usage('journal input files must contain nonempty text');
   const reason = inputs[0]?.text ?? '';
@@ -97,11 +96,6 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     if (ids.some(value => !value.trim()) || new Set(ids).size !== ids.length) usage('--rests-on needs distinct nonempty answer ids');
     patch.rests_on = ids;
   }
-  if (patch.checkpoint_proposed !== undefined) {
-    if (!['true', 'false'].includes(String(patch.checkpoint_proposed))) usage('--checkpoint-proposed is true or false');
-    patch.checkpoint_proposed = patch.checkpoint_proposed === 'true';
-  }
-
   const dir = resolve(positional[1] ?? process.cwd());
   // Validate the target before creating a lock, then reload under the lock.
   readProject(dir);
@@ -140,23 +134,6 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       }
       plan.bar_amendments = [...journal, { schema: 'rig-create/bar-amendment@1', step: structuredClone(previous),
         sha256: stepHash(previous), generation, amended_bar: amendedBar, by: opts['--by']!, at, reason, verbatim }];
-    } else if (withdrawing) {
-      const findings: import('./check.ts').Finding[] = [];
-      const journal = collectCheckpointWithdrawals(project, findings, now);
-      if (findings[0]) refuse(findings[0].code, findings[0].message);
-      const generation = checkpointGeneration(project, id!);
-      const replay = journal.find(entry => isObject(entry.step) && entry.step.id === id
-        && entry.sha256 === stepHash(previous!) && entry.generation === generation);
-      if (replay) {
-        if (replay.by !== opts['--by'] || replay.reason !== reason || replay.verbatim !== verbatim) refuse('CHECKPOINT_WITHDRAWAL_CONFLICT', `plan.checkpoint_withdrawals: ${id} already has different withdrawal words or actor; retain its original journal entry`);
-        return { stdout: json ? JSON.stringify(replay, null, 2) : `plan: checkpoint ${id} already withdrawn`, exit: 0 };
-      }
-      if (!previous || !['rig', 'post'].includes(String(previous.phase))
-        || planStepCompleted(project, previous) || !checkpointEnabled(previous) || !checkpointRequired(project, previous, now)) {
-        refuse('CHECKPOINT_WITHDRAWAL_SCOPE', `plan.steps[${id}]: withdrawal needs one enabled unfinished checkpoint; use the matching step`);
-      }
-      plan.checkpoint_withdrawals = [...journal, { schema: 'rig-create/checkpoint-withdrawal@1', step: structuredClone(previous),
-        sha256: stepHash(previous), generation, by: opts['--by']!, at: new Date(now).toISOString(), reason, verbatim }];
     } else {
       if (previous !== undefined) {
         if (previous.phase !== 'rig' && previous.phase !== 'post') refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: restore rig or post before drafting`);
@@ -168,10 +145,11 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         plan.replaced = [...asArray(plan.replaced), { step: structuredClone(previous), sha256: stepHash(previous),
           action: action === 'revise' ? 'revised' : 'removed', at, by: opts['--by']!, ...(action === 'revise' ? { reason: revisionReason } : {}) }];
         const index = steps.indexOf(previous);
+        // Revision carries any historical checkpoint bytes and status history on the row.
         if (action === 'revise') steps[index] = { ...previous, ...patch, drafted_at: at };
         else steps.splice(index, 1);
       }
-      if (action === 'add' || action === 'replace') steps.push({ id: id!, ...patch, checkpoint: null, status: 'pending', drafted_at: at });
+      if (action === 'add' || action === 'replace') steps.push({ id: id!, ...patch, status: 'pending', drafted_at: at });
       if (action === 'add' || action === 'replace' || (action === 'revise' && patch.order !== undefined)) {
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }

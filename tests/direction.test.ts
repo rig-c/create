@@ -574,7 +574,7 @@ test('N/A fixed camera validates through checkProject; two keys refuse citation 
   testClock.set(testClock.now() + 1_000);
   expect(planCommand(['add', 'camera', dir, '--by', 'agent', '--phase', String(step.phase), '--order', String(step.order),
     '--does', String(step.does), '--produces', String(step.produces), '--rests-on', (step.rests_on as string[]).join(','),
-    '--bar', String(step.bar), '--checkpoint-proposed', String(step.checkpoint_proposed)]).exit).toBe(0);
+    '--bar', String(step.bar)]).exit).toBe(0);
   const replaced = (JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject).plan as JsonObject;
   expect(replaced.replaced).toEqual([...objects(plan.replaced), expect.objectContaining({ step, action: 'removed' })]);
   testClock.set(TEST_NOW + 24 * 60 * 60_000);

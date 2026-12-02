@@ -662,7 +662,7 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
     testClock.set(testClock.now() + 1_000);
     expect(planCommand(['add', id, dir, '--by', 'agent', '--phase', String(step.phase), '--order', String(step.order),
       '--does', String(step.does), '--produces', String(step.produces), '--rests-on', (step.rests_on as string[]).join(','),
-      '--bar', String(step.bar), '--checkpoint-proposed', String(step.checkpoint_proposed)]).exit).toBe(0);
+      '--bar', String(step.bar)]).exit).toBe(0);
   }
   expect((load().plan as JsonObject).replaced).toEqual(retained);
   testClock.set(EXAMPLE_NOW + 60_000);
@@ -688,7 +688,7 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
   expect(JSON.stringify(moves)).not.toContain('rig-create scene write');
 
   for (const step of objects((load().plan as JsonObject).steps).filter(step => step.phase === 'post' && step.status !== 'done')) {
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+    for (const status of ['in-progress', 'done']) {
       testClock.set(testClock.now() + 1_000);
       stepStatusCommand([String(step.id), status, dir, '--by', 'agent']);
     }

@@ -49,9 +49,9 @@ Read this before choosing work. It ranks every issue in this repository.
    issue; it never counts as done even when `check` passes.
 
    Direct owner instructions provide authority. Record the operator,
-   reason file and owner's exact words through `plan checkpoint-withdraw` or
-   `plan bar-amend`. Neither creates or replaces a verdict, pick, correction
-   or signature. If implementation is difficult or regressive, give grounded
+   reason file and owner's exact words through `plan bar-amend`. It does
+   not create or replace a verdict, pick, correction or signature. Older
+   checkpoint answers, signatures and withdrawals remain historical evidence. If implementation is difficult or regressive, give grounded
    pushback to the owner through HQ before acting.
 4. **Pilot projects exist to exercise the cycle.** A pilot that stalls is a
    measurement of the tools. Fix the tool, not the pilot.

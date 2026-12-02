@@ -513,7 +513,7 @@ function assertCompositionRepick(withSignoff: boolean): void {
   const question = 'post_composition';
   const restsOn = ['--rests-on', question];
   expect(planCommand(['add', 'framing', dir, '--by', 'agent', '--phase', 'post', '--order', '10', '--does', 'Check framing',
-    '--produces', 'A reviewed frame', ...restsOn, '--bar', 'Use the chosen canvas', '--checkpoint-proposed', 'false'], now += 1000).exit).toBe(0);
+    '--produces', 'A reviewed frame', ...restsOn, '--bar', 'Use the chosen canvas'], now += 1000).exit).toBe(0);
   expect(commands(nextProject(dir, now), 'rig-create scene write')).toHaveLength(1);
   const beforePick = read('project.json');
   const completed = step(beforePick, 'composition');
@@ -592,7 +592,7 @@ function assertCompositionRepick(withSignoff: boolean): void {
 
   expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '9',
     '--does', 'Prepare the wider composition', '--produces', String(completed.produces), ...restsOn,
-    '--bar', 'Use the wider canvas', '--checkpoint-proposed', 'false'], now += 1000).exit).toBe(0);
+    '--bar', 'Use the wider canvas'], now += 1000).exit).toBe(0);
   expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(revise!) }));
   expect(planCommand(['revise', 'framing', dir, '--by', 'agent', '--does', 'Check the wider frame', ...restsOn],
     now += 1000).exit).toBe(0);

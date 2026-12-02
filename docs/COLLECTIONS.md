@@ -359,7 +359,6 @@ per-variant `rigs[]` file list (`model`, `atlas` `.atlas` and page images, and
 ```
 rig-create record rig [<member dir>] --from <dir> --config <file>
 rig-create collection pin [<dir>] [--changed <sentence>]
-rig-create collection pin [<dir>] [--changed <sentence>] [--member <name>=<version>]...
 ```
 
 Build and record each current member's rig (`rig-create record rig`, committed
@@ -370,22 +369,22 @@ It appends `versions[]` entry `N` to `collection.json` with `at`, `pins`, the
 empty `composition_inputs`, `evidence`, `verdicts` and `answers_feedback`. It
 writes `collection.json` without committing it.
 
-Current-data members always pin their committed `current.rig`: passing
-`--member <name>=<version>` for a current-data member is refused before writing
-with `PIN_SELECTION_INVALID` (omit `--member` for current members). The
-repeatable `--member <name>=<version>` flag is only for historical numbered
-members, where it locks a positive integer rig version `n` with
-`"selection": "explicit"` instead of the member's latest numbered rig version;
+Current-data members always pin their committed `current.rig`, and historical
+numbered members pin their latest numbered rig version. The numbered version
+selector flag (`collection pin --member <name>=<version>`) is retired
+(`NUMBERED_WRITER_REMOVED`, exit 2); stored `"selection": "explicit"` pins
+remain readable and verified by `collection --check`, and
 `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` reproduces
-the numbered selection fixture.
+the historical explicit-lock fixture.
 
 `collection pin` refuses before writing when:
+- `--member` is passed (`NUMBERED_WRITER_REMOVED`, exit 2; commit each member's
+  `current.rig` with `rig-create record rig` and run `rig-create collection pin [<dir>]`);
 - `members[]` is empty (`PIN_NO_MEMBERS`), an entry lacks a string `name`
   (`MEMBER_MALFORMED`), or a member's `project.json` is missing or invalid
   (`MEMBER_PROJECT_MISSING`);
 - a current-data member has duplicate registrations in `members[]`
-  (`PIN_MALFORMED`) or is given `--member <name>=<version>`
-  (`PIN_SELECTION_INVALID`);
+  (`PIN_MALFORMED`);
 - a current-data member lacks a valid `current.rig`, or a numbered member lacks
   a rig version, model/atlas output or file hash (`PIN_NO_BUILD`);
 - a current-data member's registered path is not the literal regular

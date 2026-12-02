@@ -1,8 +1,8 @@
 /**
  * Collection pins (docs/COLLECTIONS.md § Pins) and `collection --check`.
  *
- * `collection pin` records the committed current rig or the selected/latest
- * numbered rig of each member, plus the collection's `outputs/v<N>/` files.
+ * `collection pin` records the committed current rig or the latest numbered rig
+ * of each member, plus the collection's `outputs/v<N>/` files.
  *
  * `collection --check` (also what `interview --check` runs on a collection)
  * verifies the pins of the latest collection version that has outputs. A
@@ -22,6 +22,7 @@ import { currentShapeFindings, hasNumberedOutputs, isCurrentProject, sha256 } fr
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { CommandResult } from './interview.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
+import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { checkScratchBindings } from './scratch-bindings.ts';
@@ -343,26 +344,15 @@ function listFiles(root: string): string[] {
 }
 
 /**
- * Builds pins from an explicitly selected rig version or the member's latest.
+ * Builds pins from each member's committed current rig or latest numbered rig.
  * Refuses by member name — all of them, not the first — a member with
  * no project record, no rig version, no rig file, or a file on disk that no
  * longer hashes to the version that lists it (rebuilt in place: record a new
  * member version first, so the pin names a build that exists).
  */
-export function buildPins(dir: string, collection: JsonObject, selectors: string[] = []): { pins: Pin[]; refusals: Finding[] } {
+export function buildPins(dir: string, collection: JsonObject): { pins: Pin[]; refusals: Finding[] } {
   const refusals: Finding[] = [];
   const members = readMembers(dir, collection, refusals);
-  const selected = new Map<string, number>();
-  for (const selector of selectors) {
-    const match = /^([^=]+)=([1-9][0-9]*)$/.exec(selector);
-    const name = match?.[1];
-    const n = Number(match?.[2]);
-    if (name === undefined || !Number.isSafeInteger(n) || selected.has(name) || !members.some(m => m.name === name)) {
-      refusals.push({ code: 'PIN_SELECTION_INVALID', path: 'members', message: `members: invalid or duplicate --member ${selector}; supply each registered name once as name=positive-integer-version` });
-      continue;
-    }
-    selected.set(name, n);
-  }
   if (members.length === 0 && refusals.length === 0) {
     refusals.push({ code: 'PIN_NO_MEMBERS', path: 'members', message: 'collection.json members[] is empty; there is nothing to pin' });
   }
@@ -374,12 +364,7 @@ export function buildPins(dir: string, collection: JsonObject, selectors: string
       refusals.push({ code: 'MEMBER_PROJECT_MISSING', path: m.path, message: `${m.path}: ${m.why}` });
       continue;
     }
-    const wanted = selected.get(m.name);
     if (isCurrentProject(m.project)) {
-      if (wanted !== undefined) {
-        refusals.push({ code: 'PIN_SELECTION_INVALID', path: m.path, message: `${m.path}: --member cannot select a numbered version for a current member. Omit its --member selector to pin current.rig.` });
-        continue;
-      }
       if (git === undefined) {
         git = openCollectionGit(dir);
         head = git?.(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'])?.toString('utf8').trim();
@@ -389,11 +374,7 @@ export function buildPins(dir: string, collection: JsonObject, selectors: string
       else pins.push(pin);
       continue;
     }
-    const version = wanted === undefined ? latestRigVersion(m.project) : asArray(m.project.versions).filter(isObject).find(v => v.n === wanted && (v.kind === undefined || v.kind === 'rig')) ?? null;
-    if (wanted !== undefined && version === null) {
-      refusals.push({ code: 'PIN_SELECTION_INVALID', path: m.path, message: `${m.path}: selected rig version ${wanted} is absent from versions[]; select an existing rig version` });
-      continue;
-    }
+    const version = latestRigVersion(m.project);
     if (version === null) {
       refusals.push({ code: 'PIN_NO_BUILD', path: m.path, message: `${m.path}: has no rig version in versions[]; build and record one before pinning` });
       continue;
@@ -428,7 +409,7 @@ export function buildPins(dir: string, collection: JsonObject, selectors: string
       }
       rig.files.push({ role: f.role, path: f.path, sha256: current(f) as string });
     }
-    pins.push({ member: m.name, version: n, rigs, ...(wanted === undefined ? {} : { selection: 'explicit' as const }) });
+    pins.push({ member: m.name, version: n, rigs });
   }
   const currentNames = new Set(pins.filter(pin => 'kind' in pin).map(pin => pin.member));
   for (const name of currentNames) {
@@ -451,7 +432,7 @@ function pinSourceDrift(path: string, problem: string): Finding {
 }
 
 /** Writes a new `versions[]` entry with pins and the hashed `outputs/v<N>/` files. */
-export function pinCollection(dirArg: string, changed: string | null, now: Date, selectors: string[] = []): { result: PinResult | null; refusals: Finding[]; dir: string } {
+export function pinCollection(dirArg: string, changed: string | null, now: Date): { result: PinResult | null; refusals: Finding[]; dir: string } {
   const dir = resolve(dirArg);
   const file = join(dir, 'collection.json');
   if (!existsSync(file)) refuse('COLLECTION_JSON_MISSING', `${file} does not exist; run in a collection folder or name one`);
@@ -463,7 +444,7 @@ export function pinCollection(dirArg: string, changed: string | null, now: Date,
   } catch (error) { return refuse('COLLECTION_JSON_INVALID', `${file}: ${error instanceof Error ? error.message : String(error)}`); }
   if (collection === undefined) refuse('COLLECTION_JSON_INVALID', `${file}: not a JSON object`);
   if (collection.schema !== COLLECTION_SCHEMA) refuse('SCHEMA_UNKNOWN', `${file}: schema is ${JSON.stringify(collection.schema ?? null)}; this reads ${COLLECTION_SCHEMA}`);
-  const { pins, refusals } = buildPins(dir, collection, selectors);
+  const { pins, refusals } = buildPins(dir, collection);
   if (refusals.length > 0) return { result: null, refusals, dir };
   const versions = asArray(collection.versions);
   const n = versions.reduce<number>((max, v) => (isObject(v) && typeof v.n === 'number' && v.n > max ? v.n : max), 0) + 1;
@@ -559,7 +540,7 @@ function readPins(raw: Json | undefined, version: number, currentMembers: Readon
       return;
     }
     if (p.selection !== undefined && (p.selection !== 'explicit' || typeof p.version !== 'number' || !Number.isSafeInteger(p.version) || p.version < 1)) {
-      refusals.push({ code: 'PIN_SELECTION_INVALID', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: selection must be explicit with a positive integer rig version; restore the pin or record a new collection pin --member name=version` });
+      refusals.push({ code: 'PIN_SELECTION_INVALID', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: selection must be explicit with a positive integer rig version; restore the pin or record a new collection pin` });
       return;
     }
     // A pin that cannot be compared is malformed, never a silent pass: every rig
@@ -897,9 +878,8 @@ export const COLLECTION_HELP = `collection:
     (--value-file <answer JSON file> | --defer-until <stage> --reason-file <file>)
                    record a collection-scope answer or defer it until a later lifecycle stage;
                    retain the prior answer in history when present, without changing other fields
-  pin [<dir>] [--changed <sentence>] [--member <name>=<version>]...
-                   pin each committed current rig or a numbered rig (--member selects a numbered version),
-                   and hash the collection's outputs/v<N>/
+  pin [<dir>] [--changed <sentence>]
+                   pin each committed current rig (or latest numbered rig) and hash the collection's outputs/v<N>/
   --check [<dir>] [--json]
                    verify the member pins of the latest collection version with outputs and check the collection
                    record (stage, sign-offs, answers, members[]) (docs/CHECKS.md)`;
@@ -908,8 +888,13 @@ export function collectionCommand(args: string[], now: number): CommandResult {
   const [first, ...rest] = args;
   if (first === 'answer') return collectionAnswerCommand(rest, now);
   if (first === 'pin') {
+    if (rest.some(arg => arg === '--member' || arg.startsWith('--member='))) {
+      refuseNumberedWriter('collection pin --member', {
+        path: 'collection.json.versions',
+        replacement: 'commit each member\'s current rig with rig-create record rig and run rig-create collection pin [<dir>]',
+      });
+    }
     let changed: string | null = null;
-    const selectors: string[] = [];
     const positional: string[] = [];
     for (let i = 0; i < rest.length; i++) {
       const arg = rest[i] as string;
@@ -917,15 +902,11 @@ export function collectionCommand(args: string[], now: number): CommandResult {
         const value = rest[++i];
         if (value === undefined) refuse('COLLECTION_USAGE', '--changed takes a sentence', USAGE_EXIT);
         changed = value;
-      } else if (arg === '--member') {
-        const value = rest[++i];
-        if (value === undefined || value.startsWith('--')) refuse('PIN_SELECTION_INVALID', 'members: --member needs name=version; supply a registered member and existing rig version', USAGE_EXIT);
-        selectors.push(value);
       } else if (arg.startsWith('-')) refuse('UNKNOWN_OPTION', `collection pin does not take ${arg}`, USAGE_EXIT);
       else positional.push(arg);
     }
     if (positional.length > 1) refuse('COLLECTION_USAGE', `collection pin takes one folder, got ${positional.join(' ')}`, USAGE_EXIT);
-    const { result, refusals, dir } = pinCollection(positional[0] ?? process.cwd(), changed, new Date(now), selectors);
+    const { result, refusals, dir } = pinCollection(positional[0] ?? process.cwd(), changed, new Date(now));
     if (result === null) {
       const lines = [`collection pin: ${dir}`, ...refusals.map((r) => `  REFUSED ${r.code}: ${r.message}`), `not pinned: ${refusals.length} refusal${refusals.length === 1 ? '' : 's'}`];
       return { stdout: lines.join('\n'), exit: 1 };

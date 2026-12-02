@@ -503,8 +503,8 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     const [checkpointLapse, ...stageLapses] = lapseMoves;
     expect(checkpointLapse?.awaits).toBe('signoffs[checkpoint=assemble]');
     expect(checkpointLapse?.review_act).toBeUndefined();
-    expect(printedArgs(checkpointLapse?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', dir, '--checkpoint', 'assemble',
-      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    expect(checkpointLapse?.command).toBeNull();
+    expect(checkpointLapse?.act).toContain('Create 2.8.0');
     for (const move of stageLapses) expect(move.command).toBeNull();
     expectRetiredVerdict(report, 'signoffs[stage=parts-review]');
 
@@ -545,8 +545,8 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     expect(amendLapses[0]?.role).toBe('human');
     expect(amendLapses[0]?.field).toBe('amendments[0]');
     expect(amendLapses[0]?.awaits).toBe('signoffs[checkpoint=assemble]');
-    expect(printedArgs(amendLapses[0]?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', amendDir, '--checkpoint', 'assemble',
-      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    expect(amendLapses[0]?.command).toBeNull();
+    expect(amendLapses[0]?.act).toContain('Create 2.8.0');
   });
 
   test('#755 later current re-signoffs of the same stage or checkpoint heal an amendment lapse in next', () => {

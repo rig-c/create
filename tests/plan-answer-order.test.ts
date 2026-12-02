@@ -369,8 +369,10 @@ test('#561 after an owner amendment next replaces a completed step with its full
   const repaired = read(root);
   expect(arr(obj(repaired.plan).replaced).at(-1)).toMatchObject({ action: 'removed', step: reset, sha256: stepHash(reset) });
   const fresh = step(repaired, id);
-  const expected: JsonObject = { ...reset, checkpoint: null, drafted_at: testClock.iso() };
+  const expected: JsonObject = { ...reset, drafted_at: testClock.iso() };
   delete expected.status_history;
+  delete expected.checkpoint;
+  delete expected.checkpoint_proposed;
   expect(fresh).toEqual(expected);
   expect(checkProject(root)).toMatchObject({
     refusals: [],

@@ -146,17 +146,19 @@ function recordRigBuildInputs(
   dir: string,
   from: string,
   root: string,
-  inputs: JsonObject[],
-  builtFrom: { path: string; sha256: string }[],
+  run: JsonObject,
+  builtFrom: FileHash[],
 ): void {
-  for (const [index, input] of inputs.entries()) {
+  const inputs = new Map<string, string>();
+  const outputRoots = [from, root, `${root}.next`];
+  for (const [index, input] of (run.inputs as JsonObject[]).entries()) {
     const where = `${from}/${BUILD_RUN_FILE}.inputs[${index}] (${String(input.role)} ${String(input.path)})`;
     // Parts reports paths from --out and names the file it hashed, including layers.json for a See-through directory.
     const path = posix.normalize(posix.join(from, String(input.path)));
     if (path === '.' || path === '..' || path.startsWith('../') || posix.isAbsolute(path)) {
       refuse('RECORD_INPUT_CHANGED', `${where}: resolves outside the project or does not name a project file; rebuild from files inside the project and record again`);
     }
-    if ([root, `${root}.next`, from].some(output => isAtOrUnder(path, output))) {
+    if (outputRoots.some(output => isAtOrUnder(path, output))) {
       refuse('RECORD_BUILT_FROM_INVALID', `${where}: ${path} lies inside a rig output tree; keep build inputs outside the rig output trees and record again`);
     }
     if (!builtFromNameAllowed(path)) {
@@ -175,7 +177,15 @@ function recordRigBuildInputs(
       refuse('RECORD_INPUT_CHANGED', `${where}: ${detail}; rebuild from current input files and record again`);
     }
     if (!builtFrom.some(entry => entry.path === path)) builtFrom.push({ path, sha256: String(input.sha256) });
+    inputs.set(String(input.role), path);
   }
+  recordWrapperPngInputs(run, `${from}/${BUILD_RUN_FILE}.wrapper_pngs`, inputs, outputRoots, builtFrom, 'build',
+    (path, digest) => literalHashMatches(dir, path, digest));
+}
+
+function literalHashMatches(dir: string, path: string, digest: string): boolean {
+  try { return sha256(readFileSync(literalFile(dir, path))) === digest; }
+  catch { return false; }
 }
 
 function bindRunInputs(
@@ -225,11 +235,8 @@ function recordPartsInputs(
     Boolean(path) && path !== '.' && !path.startsWith('..') && !posix.isAbsolute(path)
     && path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 
-  const matchesHash = (candidate: string, expectedSha256: string): boolean => {
-    if (!insideProject(candidate)) return false;
-    try { return sha256(readFileSync(literalFile(dir, candidate))) === expectedSha256; }
-    catch { return false; }
-  };
+  const matchesHash = (candidate: string, expectedSha256: string): boolean =>
+    insideProject(candidate) && literalHashMatches(dir, candidate, expectedSha256);
 
   const policyRefusal = (candidate: string, where: string): { code: string; message: string } | undefined => {
     if (isAtOrUnder(candidate, from) || isAtOrUnder(candidate, root)) {
@@ -279,20 +286,27 @@ function recordPartsInputs(
       );
     }
   }
-  const at = `${from}/${RUN_RECORD_NAME}.wrapper_pngs`;
+  recordWrapperPngInputs(run, `${from}/${RUN_RECORD_NAME}.wrapper_pngs`, inputs, [from, root, `${root}.next`], builtFrom,
+    'assemble', matchesHash);
+}
+
+function recordWrapperPngInputs(
+  run: JsonObject, at: string, inputs: ReadonlyMap<string, string>, outputRoots: readonly string[], builtFrom: FileHash[],
+  command: 'assemble' | 'build', matchesHash: (path: string, digest: string) => boolean,
+): void {
   let pngs: FileHash[];
-  try { pngs = assembleWrapperPngBindings(run, at, inputs, [from, root, `${root}.next`]); }
+  try { pngs = assembleWrapperPngBindings(run, at, inputs, outputRoots); }
   catch (error) {
     if (!(error instanceof RunRecordError)) throw error;
-    return refuse(error.code, `${error.path}: ${error.why}; rerun rig-parts assemble with retained project inputs and record again`);
+    return refuse(error.code, `${error.path}: ${error.why}; rerun rig-parts ${command} with retained project inputs and record again`);
   }
   for (const binding of pngs) {
     const existing = builtFrom.find(entry => entry.path === binding.path);
     if (existing && existing.sha256 !== binding.sha256) {
-      refuse('RECORD_BUILT_FROM_INVALID', `${at}: ${binding.path} has conflicting input hashes; rerun rig-parts assemble and record again`);
+      refuse('RECORD_BUILT_FROM_INVALID', `${at}: ${binding.path} has conflicting input hashes; rerun rig-parts ${command} and record again`);
     }
     if (!matchesHash(binding.path, binding.sha256)) {
-      refuse('RECORD_INPUT_CHANGED', `${at}: ${binding.path} is not a literal project file with sha256 ${binding.sha256}; restore the consumed PNG or rerun rig-parts assemble and record again`);
+      refuse('RECORD_INPUT_CHANGED', `${at}: ${binding.path} is not a literal project file with sha256 ${binding.sha256}; restore the consumed PNG or rerun rig-parts ${command} and record again`);
     }
     if (!existing) builtFrom.push(binding);
   }
@@ -413,7 +427,7 @@ function recordPartsOrRig(
     const parts = bindRigPartsInput(dir, project, from, run, checkRun);
     if (parts) builtFrom.push(parts);
   }
-  if (run.spec === 'rig-run/3') recordRigBuildInputs(dir, from, root, run.inputs as JsonObject[], builtFrom);
+  if (run.spec === 'rig-run/3') recordRigBuildInputs(dir, from, root, run, builtFrom);
   const configRefs: NonNullable<RecordDetails['config_refs']> = [];
   if (kind === 'rig') {
     const projectRoot = realpathSync(dir);

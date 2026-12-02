@@ -30,7 +30,7 @@ import { advanceCommand, signoffCommand, checkProject, testClock } from './clock
 
 export type Mutate = (project: JsonObject) => void;
 
-/** Copy the current example producer tree and restore its original three-answer authoring bytes from 9f8af03d. */
+/** Reuse unchanged example files and overlay the three-answer record and its bound receipts from 9f8af03d. */
 export function copyLegacyCurrentExample(dir: string): void {
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
   cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });

@@ -594,13 +594,13 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
       message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig.` });
   }
 
-  if (primary && run?.spec === 'rig-run/3') {
+  if (primary && run?.spec === 'rig-run/3' && !Object.hasOwn(run, 'wrapper_pngs')) {
     const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
       /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(String(input.role)) && posix.basename(String(input.path)) === 'layers.json');
     if (wrappers.length) {
       const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
       warnings.push({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path: at,
-        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. No command clears this warning for a wrapper build today. See rig-c/parts#1669.` });
+        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig.` });
     }
   }
 

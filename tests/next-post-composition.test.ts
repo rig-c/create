@@ -47,7 +47,10 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
   const now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 1000;
   expect(collectItems(project, { collection: null }).filter(item => item.kind === 'post' && item.state.state === 'user')
     .map(item => item.id)).toEqual(['camera_depth', 'post_timing', 'post_composition']);
-  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({ ok: true, stage: 'accepted', refusals: [], warnings: [] });
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    ok: true, stage: 'accepted', refusals: [],
+    warnings: [{ code: 'QUESTION_SET_STALE', path: 'interview.question_set' }],
+  });
   expect(nextProject(dir, now)).toMatchObject({
     accepted: true, awaits: [], moves: [{ field: 'current.rig' }], refusals: [],
   });

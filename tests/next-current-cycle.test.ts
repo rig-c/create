@@ -106,7 +106,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       if (writer === 'history' && args[1] === 'baseline') {
         throw new Error('current walk must not require history baseline once all tool writers commit');
       }
-      if (writer === 'signoff' && skipSignoffs) {
+      if (writer === 'signoff') {
         const stage = args[1]!;
         const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
         const advanceIdx = report.moves.findIndex(move => move.role === 'agent' && move.command?.startsWith('rig-create advance '));
@@ -116,8 +116,9 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         if (report.awaits.some(target => target.startsWith('signoffs['))) {
           throw new Error(`next at ${report.stage} still awaited ${report.awaits.join(', ')}`);
         }
-        skippedSignoffs++;
         now = at;
+        if (!skipSignoffs) return main(args, at);
+        skippedSignoffs++;
         return 0;
       }
       if (writer !== 'init') {
@@ -180,9 +181,9 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   generateExampleCurrent(destination);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  expect(asArray(project.signoffs)).toHaveLength(skipSignoffs ? 0 : 7);
   if (skipSignoffs) {
-    const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-    if (asArray(project.signoffs).length !== 0) throw new Error(`expected 0 signoffs, found ${asArray(project.signoffs).length}`);
     if (skippedSignoffs !== 7) throw new Error(`expected 7 skipped signoff stops, saw ${skippedSignoffs}`);
     if (humanWriters !== 3) throw new Error(`expected 3 human pick writers, saw ${humanWriters}`);
     const stages = [...toldByStage.keys()];
@@ -218,13 +219,13 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
 if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
 } else {
-  test('#1057 the current example replays only writers offered by next', () => {
+  test('#1057 the current example follows next and accepts volunteered signoffs', () => {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay')], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=10 skipped_signoffs=0 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=3 skipped_signoffs=0 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 

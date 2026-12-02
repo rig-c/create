@@ -1,0 +1,103 @@
+import { expect, spyOn, test } from 'bun:test';
+import { cpSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { checkProject } from '../src/check.ts';
+import { main } from '../src/cli.ts';
+import type { NextReport } from '../src/next.ts';
+import { tempDir } from './helpers.ts';
+
+function run(...args: string[]): { exit: number; stdout: string; stderr: string } {
+  let stdout = '';
+  let stderr = '';
+  const out = spyOn(process.stdout, 'write').mockImplementation(chunk => { stdout += String(chunk); return true; });
+  const err = spyOn(process.stderr, 'write').mockImplementation(chunk => { stderr += String(chunk); return true; });
+  try {
+    const exit = main(args, EXAMPLE_NOW);
+    return { exit, stdout, stderr };
+  } finally {
+    err.mockRestore();
+    out.mockRestore();
+  }
+}
+
+function copyExample(name: 'example-current' | 'example-chain'): string {
+  const dir = tempDir('create-input-coverage-');
+  cpSync(join(import.meta.dir, '../templates', name), dir, { recursive: true });
+  return dir;
+}
+
+test('clean current next and handoff keep their output shapes', () => {
+  const dir = copyExample('example-current');
+  const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(checked).toMatchObject({ ok: true, refusals: [], warnings: [] });
+
+  const json = run('next', dir, '--json');
+  expect(json).toMatchObject({ exit: 0, stderr: '' });
+  const next = JSON.parse(json.stdout) as NextReport;
+  expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [], awaits: [],
+    moves: [{ field: 'current.rig', command: `rig-create handoff ${dir} --json` }], post_option_context: { kind: 'current-rig' } });
+  expect(next).not.toHaveProperty('warnings');
+  expect(run('next', dir)).toEqual({ exit: 0, stderr: '', stdout: [
+    'next: example-current — stage: accepted',
+    `  post_option_context: ${JSON.stringify(next.post_option_context)}`,
+    'moves (1):',
+    `  [agent] (current.rig -> current.rig) rig-create handoff ${dir} --json`,
+    '    Read the handed-off rig files and their sha256 hashes.',
+    '',
+  ].join('\n') });
+
+  const { current: { rig } } = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as {
+    current: { rig: { at: string; files: { path: string; sha256: string }[] } };
+  };
+  const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
+  const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files };
+  expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
+});
+
+test('an adopted rig with no run shows its coverage warning once and keeps the accepted-stage moves', () => {
+  const dir = copyExample('example-chain');
+  const numbered = run('handoff', dir, '--rig', 'v1', '--json');
+  expect(numbered).toMatchObject({ exit: 0, stderr: '' });
+  const numberedReport: unknown = JSON.parse(numbered.stdout);
+  expect(numberedReport).toMatchObject({ ok: true, rig_version: 1 });
+  expect(numberedReport).not.toHaveProperty('warnings');
+
+  const adoption = run('record', 'rig', dir, '--adopt', '--json');
+  expect(adoption.exit, adoption.stderr).toBe(0);
+  const rig = JSON.parse(adoption.stdout) as { at: string; files: { path: string; sha256: string }[] };
+  expect(rig).toMatchObject({ adopted: { version: 1 } });
+  expect(rig).not.toHaveProperty('run');
+
+  const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(checked).toMatchObject({ ok: true, refusals: [] });
+  expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'REBUILD_ARGS_UNRECORDED' }));
+  const code = 'ADOPTED_OUTPUT_INPUTS_UNBOUND';
+  const warnings = checked.warnings.filter(finding => finding.code === code);
+  expect(warnings).toEqual([expect.objectContaining({ code, path: expect.stringMatching(/^current\.rig(?:\.|$)/) })]);
+
+  const text = run('next', dir);
+  expect(text).toMatchObject({ exit: 0, stderr: '' });
+  const warningLine = `  WARN [${code}]: ${warnings[0]!.message}`;
+  expect(text.stdout.split('\n').filter(line => line.includes(code))).toEqual([warningLine]);
+
+  const json = run('next', dir, '--json');
+  expect(json).toMatchObject({ exit: 0, stderr: '' });
+  const next = JSON.parse(json.stdout) as NextReport;
+  expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [], warnings,
+    awaits: ['current.parts', 'current.motion', 'current.direction'] });
+  expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction', 'current.rig']);
+  expect(next.moves.at(-1)?.command).toBe(`rig-create handoff ${dir} --json`);
+
+  const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
+  const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, warnings };
+  expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
+  expect(run('handoff', dir)).toEqual({ exit: 0, stderr: '', stdout: [
+    `handoff: post work is on current.rig recorded at ${rig.at}`,
+    ...files.map(file => `  ${file.path} (sha256 ${file.sha256})`),
+    '',
+  ].join('\n') });
+  const wrongRig = run('handoff', dir, '--rig', 'v1', '--json');
+  expect(wrongRig).toMatchObject({ exit: 2, stdout: '' });
+  expect(wrongRig.stderr).toContain('HANDOFF_RIG_INVALID');
+});

@@ -582,13 +582,15 @@ test('#1177 remaining converted writers (input painting, interview-decision, int
 
   // 3. Clear retained checkpoint evidence and record collection binding.
   const cw = checkpointWorkspace();
-  cw.attach();
   const cpRepo: Repo = { dir: cw.root, env };
   put(cw.root, '.gitignore', GITIGNORE);
   git(cpRepo, 'init', '-q');
   git(cpRepo, 'config', '--local', 'user.name', 'Walk Runner');
   git(cpRepo, 'config', '--local', 'user.email', 'walk@example.test');
   git(cpRepo, 'add', '--', '.');
+  git(cpRepo, 'commit', '-qm', 'Seed checkpoint workspace');
+  cw.attach();
+  git(cpRepo, 'add', '--', 'project.json');
   git(cpRepo, 'commit', '-qm', `checkpoint-evidence: ${cw.packet.checkpointId}`, '-m',
     `writer: rig-create checkpoint-evidence --file evidence/checkpoint/packets.json\ncommand: checkpoint-evidence\nchanged: project.json ${jobHash(readFileSync(join(cw.root, 'project.json'))).slice(0, 12)}\nstale: none\ncreate: @rig-c/create 2.8.0`);
   runCli(cpRepo, 'checkpoint-evidence', cw.root, '--clear');

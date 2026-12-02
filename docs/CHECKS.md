@@ -1230,15 +1230,15 @@ patch, computes a producer check/diff, or launches an Apply.
 
 | Finding | Frozen bar list |
 | --- | --- |
-| `CORRECTION_USAGE` | invalid command arity, unknown/duplicate/conflicting flags or missing values |
+| `CORRECTION_USAGE` | invalid arity or flags, including retired `--version`, `--model-file`, `--draft` and draft repaint flags (exit 2). Record descriptions on `current.direction` or use `--parts-file` with a parts inventory. For current repaints, assemble with `edited_parts` and record current parts. |
 | `CORRECTION_CONTRACT_INVALID` | malformed/unknown explicit adoption, or mutation before adoption |
 | `CORRECTION_MALFORMED` | invalid closed record/union/human time fields, duplicate id or invalid replacement reference |
 | `CORRECTION_FILE` | unavailable/nonregular/symlink/escaping required retained file, or invalid retained JSON |
 | `CORRECTION_HASH` | raw retained bytes differ from their recorded SHA-256 |
-| `CORRECTION_SOURCE` | unknown/ambiguous/stale source (including a missing, malformed or spec-unbound `current.direction` when `--version` is omitted), stage/kind/config/handoff mismatch, or mutation under a live approval |
+| `CORRECTION_SOURCE` | unknown/ambiguous/stale source (including a missing, malformed or spec-unbound `current.direction`), supplied version or draft identity in `--parts-file`, stage/kind/config/handoff mismatch, or mutation under a live approval |
 | `CORRECTION_PATCH_INVALID` | config-patch/1 grammar, keys, flags or pointer syntax invalid; no operation is replayed |
 | `CORRECTION_APPLIED_INVALID` | a config-named input is missing from the handoff (WARN before CONFIG_INPUTS_SINCE) or has an altered hash, a draft handoff path (read relative to the feedback package) or the package itself resolves outside the project or is retained absolute, a draft `--feedback-file` is a directory named `.json` or a manifest file without that suffix, session/item/applied identity or embedded patch differs, optional `stageInputHash` is not a 64-lowercase-hex SHA-256, or a claimed checked result lacks its passing retained summary, has a FAIL/unknown named bar or no PASS bar, or marks a line-named skipped bar PASS |
-| `CORRECTION_OUTCOME` | outcome is invalid/nonlater/unchanged (including an unchanged or missing `current.direction` on resolve, or signing the uncorrected `current.direction`), closure bytes are missing, model differs from Apply, origin differs, or closure is repeated |
+| `CORRECTION_OUTCOME` | a numbered or draft `correction@1` is submitted for closure, outcome is invalid/nonlater/unchanged (including an unchanged or missing `current.direction` on resolve, or signing the uncorrected `current.direction`), closure bytes are missing, model differs from Apply, origin differs, or closure is repeated |
 | `CORRECTION_PART_IMAGE_BEFORE` | `part-image` artifact does not name a `parts-review` parent draft's bound `<parts.path>/parts/<part>.png`, `artifact.draft` disagrees with `on.id`, or `after` has no pixel changes from `before` |
 | `CORRECTION_PART_IMAGE_MASK_SIZE` | `part-image` `before`, `after` or `mask` is not a readable PNG or `mask`/`after` dimensions differ from `before` |
 | `CORRECTION_PART_IMAGE_OUTSIDE_MASK` | `part-image` `after` differs from `before` outside `mask` |
@@ -1787,9 +1787,9 @@ Adopted parts keep the numbered ledger contract.
 | --- | --- | --- |
 | `FIX_LEDGER_MISSING` | WARN: the project has a draft with a rig output and no `fix_ledger` | record each accepted owner fix with `ledger add` |
 | `FIX_LEDGER_MALFORMED` | `fix_ledger` is not a list, or a row has an unknown key, a duplicate or invalid id, a future or unreadable `at`, empty `by`, `check` or `bar`, an invalid `note`, or a `retired` without `{ at, by, reason }` dated after the row | restore the row `ledger add` wrote, or retire it with `ledger retire` |
-| `FIX_LEDGER_NOTE_UNKNOWN` | `ledger add`: `--note` names no recorded correction or verdict | quote an owner note the record holds |
+| `FIX_LEDGER_NOTE_UNKNOWN` | `ledger add`: `--note` names no recorded correction | quote an owner note the record holds |
 | `FIX_LEDGER_NOTE_MISMATCH` | `ledger add`: the `--verbatim-file` words are not in the note `--note` names | quote the owner's words verbatim |
-| `LEDGER_USAGE` | `ledger` arguments are missing, repeated or unsupported, `--note` is not a record path, or the retire reason is empty (exit 2) | use `ledger add <id> --by --check --bar --note --verbatim-file` or `ledger retire <id> --by --reason-file` |
+| `LEDGER_USAGE` | `ledger` arguments are missing, repeated or unsupported, `--note` is not `corrections[<id>]`, or the retire reason is empty (exit 2) | use `ledger add <id> --by --check --bar --note --verbatim-file` or `ledger retire <id> --by --reason-file` |
 | `LEDGER_ROW_UNKNOWN` | `ledger retire` names no row | name a row `ledger add` wrote |
 | `LEDGER_ROW_RETIRED` | `ledger retire` names a row already retired | keep the retirement |
 | `LEDGER_SOURCE_CHANGED` | `project.json` changed while `ledger` was validating | retry against the current record |

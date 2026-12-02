@@ -11,7 +11,8 @@ import { checkAppliedReview } from '../src/applied-review.ts';
 import { readReview, retainedReviewRead, reviewSessionSource, selectedReviewFeedback, type ReviewReadRunner } from '../src/review-read.ts';
 import { parseCommentsSession, parseCommentsCompareSession, projectSelectedCommentsFeedback } from '@rig-c/review/job-host';
 import { correctionFixture, correctionCommentsFixture, commentsComparison, commentsReviewRunner, COMMENTS_APPLY_ID } from './correction-fixture.ts';
-import { checkCorrections, correctionCommand, TEST_NOW, testClock } from './clock.ts';
+import { checkCorrections, TEST_NOW, testClock } from './clock.ts';
+import { retainedCorrectionCommand as correctionCommand } from './retained-correction-writer.ts';
 
 const roots: string[] = [];
 afterEach(() => {

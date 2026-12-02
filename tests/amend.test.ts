@@ -17,6 +17,7 @@ import { seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './histo
 import { seedStoredCheckpointProgress, seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
 import { CLI, cli, clockedCli, gitEnv } from './helpers.ts';
 import { advanceCommand, amendCommand, checkProject, correctionCommand, handoff, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 import { nextProject } from '../src/next.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -391,7 +392,7 @@ describe('forward human amendments', () => {
     amend(dir, 'rig-review');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     correctionCommand(['--adopt', dir]);
-    correctionCommand(['record', dir, '--id', 'panel-fix', '--path', 'described', '--stage', 'rig-review', '--version', '2', '--by', 'owner', '--verbatim-file', words(dir)]);
+    retainedCorrectionCommand(['record', dir, '--id', 'panel-fix', '--path', 'described', '--stage', 'rig-review', '--version', '2', '--by', 'owner', '--verbatim-file', words(dir)]);
     expect(checkProject(dir).refusals).toEqual([]);
     expect(checkProject(dir).warnings.map(w => w.code)).toContain('CORRECTION_OPEN');
     expect(read(dir).stage).toBe('accepted');

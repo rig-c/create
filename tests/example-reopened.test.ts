@@ -10,7 +10,8 @@ import type { JsonObject } from '../src/templates.ts';
 import { correctionFixture } from './correction-fixture.ts';
 import { arr, fixture, obj, PARTS_REVIEW_LAPSES, plantLegacyReopen } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
-import { checkProject, correctionCommand, testClock } from './clock.ts';
+import { checkProject, testClock } from './clock.ts';
+import { retainedCorrectionCommand as correctionCommand } from './retained-correction-writer.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 
 const roots: string[] = [];

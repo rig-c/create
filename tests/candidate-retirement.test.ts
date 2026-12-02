@@ -20,7 +20,7 @@ import { candidateAttachFailure } from '../src/job-runtime.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
 import {
-  commentOverHttp, finalizeComment, NOW, openArgs, question, record, retirementProject, runCli, stageRecord, standingQuestion, startCli, TIMING, type TraceRow,
+  commentOverHttp, finalizeComment, NOW, openArgs, question, record, retirementProject, runCli, stageRecord, standingQuestion, startCli, TIMEOUT_MS, TIMING, type TraceRow,
 } from './candidate-retirement-fixture.ts';
 import { obj } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
@@ -32,6 +32,8 @@ const storage = (root: string) => join(root, CANDIDATE_STORAGE_PATH);
 
 async function startBatch(root: string, trace: string, count = 2, args = openArgs(root), mode: 'prepared' | 'hold-compose' = 'prepared') {
   const child = startCli(root, args, mode, trace);
+  // Bound startup without expiring the live listener while the test is using it.
+  const startup = setTimeout(() => child.kill(), TIMEOUT_MS);
   const reader = child.stdout.getReader();
   const stderr = new Response(child.stderr).text();
   const decoder = new TextDecoder();
@@ -42,11 +44,20 @@ async function startBatch(root: string, trace: string, count = 2, args = openArg
       if (chunk.done) throw Error(`candidate open exited ${await child.exited}: ${await stderr}`);
       stdout += decoder.decode(chunk.value, { stream: true });
     }
+    // The runtime prints the links while it still holds the candidate lock.
+    const lock = join(storage(root), '.lock');
+    while (existsSync(lock)) {
+      if (child.exitCode !== null) throw Error(`candidate open exited ${child.exitCode} before releasing its lock: ${await stderr}`);
+      await Bun.sleep(10);
+    }
   } catch (error) {
     child.kill();
     await Promise.all([child.exited, stderr]);
     throw error;
-  } finally { reader.releaseLock(); }
+  } finally {
+    clearTimeout(startup);
+    reader.releaseLock();
+  }
   return {
     stdout,
     get exitCode() { return child.exitCode; },
@@ -83,6 +94,7 @@ async function collectComment(host: JobOwnerHost, text: string) {
 }
 
 function expectOrdinaryComment(root: string, evidence: { act: JobCommentOnlyAct; bytes?: string; text: string }) {
+  expect(evidence.act.at).toBe(new Date(NOW).toISOString());
   const project = record(root);
   const receipts = objects(project.review_acts).filter(row => row.jobId === evidence.act.jobId && row.actId === evidence.act.actId);
   expect(receipts).toHaveLength(1);
@@ -234,7 +246,7 @@ for (const [action, name] of actions) {
       await batch?.stop();
       standing.stop();
     }
-  }, 12_000);
+  }, TIMEOUT_MS);
 }
 
 const REFUSED_SUBMIT = 'JOB_GENERATION_STALE';
@@ -286,7 +298,7 @@ test('#1264 candidate pick refuses before writing, then a finalized same-host re
     await expectCandidateListenersAlive(hosts);
     expect(batch.exitCode).toBeNull();
 
-    const resent = await submission.resend();
+    const resent = await submission.submit();
     expect(resent.status).toBe(200);
     if (!resent.reply.ok || resent.reply.value.kind !== 'comments') throw Error('Expected a finalized comment from the same listener');
     const act = resent.reply.value;
@@ -308,7 +320,7 @@ test('#1264 candidate pick refuses before writing, then a finalized same-host re
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);
 
 test('#1264 explicit discard records the refused candidate submit on the stored answer', async () => {
   const f = retirementProject();
@@ -346,7 +358,7 @@ test('#1264 explicit discard records the refused candidate submit on the stored 
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);
 
 test('#1264 candidate pick warns and keeps the listener when a submit is refused after preflight', async () => {
   const f = retirementProject();
@@ -386,7 +398,7 @@ test('#1264 candidate pick warns and keeps the listener when a submit is refused
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);
 
 test('#1171 candidate close retries a stale generation and drains the late finalized comment', async () => {
   const { root } = retirementProject();
@@ -417,7 +429,7 @@ test('#1171 candidate close retries a stale generation and drains the late final
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 12_000);
+}, TIMEOUT_MS);
 
 const sourceChanges = [
   ['rig', 'model', '#1171 record rig retires candidates bound to the replaced model and retains finalized comments'],
@@ -466,8 +478,7 @@ for (const [kind, change, name] of sourceChanges) {
       }
       const result = await runCli(root, args);
       expect(result.exit).toBe(0);
-      expect(result.stderr).toContain('PROJECT_NOT_IN_GIT');
-      expect(result.stderr).not.toContain('JOB_WRITE_BUSY');
+      expect(result.stderr).toMatch(/^rig-create: WARN PROJECT_NOT_IN_GIT:[^\n]+\n?$/);
       const projectAfter = record(root);
       const output = obj(projectAfter.current)[kind]!;
       expect(output).toEqual(JSON.parse(result.stdout));
@@ -501,7 +512,7 @@ for (const [kind, change, name] of sourceChanges) {
       await batch?.stop();
       standing.stop();
     }
-  }, 16_000);
+  }, TIMEOUT_MS);
 }
 
 test('#1171 identical rig and motion re-records preserve live candidate links and finalized comments', async () => {
@@ -538,7 +549,7 @@ test('#1171 identical rig and motion re-records preserve live candidate links an
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 12_000);
+}, TIMEOUT_MS);
 
 test('#1171 record motion refuses during candidate compose and retry drains both live batches', async () => {
   const f = retirementProject(true);
@@ -575,8 +586,7 @@ test('#1171 record motion refuses during candidate compose and retry drains both
     for (const host of hosts) comments.push(await collectComment(host, NOTES[0]!));
     const result = await runCli(root, args);
     expect(result.exit).toBe(0);
-    expect(result.stderr).toContain('PROJECT_NOT_IN_GIT');
-    expect(result.stderr).not.toContain('JOB_WRITE_BUSY');
+    expect(result.stderr).toMatch(/^rig-create: WARN PROJECT_NOT_IN_GIT:[^\n]+\n?$/);
     expect(candidateBatchPaths(storage(root))).toEqual([]);
     for (const host of hosts) await expectListenerClosed(host.origin, host.session.jobId);
     for (const comment of comments) expectOrdinaryComment(root, comment);
@@ -589,7 +599,7 @@ test('#1171 record motion refuses during candidate compose and retry drains both
     await first?.stop();
     standing.stop();
   }
-}, 12_000);
+}, TIMEOUT_MS);
 
 test('#1171 candidate open reuses the same links and a partial publish failure exposes none', async () => {
   const f = retirementProject(true);
@@ -644,7 +654,7 @@ test('#1171 candidate open reuses the same links and a partial publish failure e
     for (const batch of batches.reverse()) await batch.stop();
     standing.stop();
   }
-}, 12_000);
+}, TIMEOUT_MS);
 
 test('#1171 candidate open verifies a check retained only in adopted rig registration', async () => {
   const root = join(tempDir(), 'project');
@@ -696,7 +706,7 @@ test('#1171 candidate open verifies a check retained only in adopted rig registr
   expect(refused.stdout).toBe('');
   expect(traceRows(refusalTrace).map(row => row.event)).toEqual(['compose']);
   expect(readFileSync(recordPath)).toEqual(before);
-}, 20_000);
+}, TIMEOUT_MS);
 
 test('#1171 next shows a recorded candidate comment while its package is live', async () => {
   const { root } = retirementProject();
@@ -740,7 +750,7 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);
 
 test('#1209 job acts lists and imports finalized candidate comments after candidate open stops', async () => {
   const { root } = retirementProject();
@@ -794,7 +804,7 @@ test('#1209 job acts lists and imports finalized candidate comments after candid
     for (const host of hosts) host.stop();
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);
 
 test('#1216 job acts reports JOB_HOST_ATTACH_REFUSED when a candidate host binding cannot attach', async () => {
   const { root } = retirementProject();
@@ -837,4 +847,4 @@ test('#1216 job acts reports JOB_HOST_ATTACH_REFUSED when a candidate host bindi
   } finally {
     await batch.stop();
   }
-}, 15_000);
+}, TIMEOUT_MS);

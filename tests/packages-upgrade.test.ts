@@ -651,7 +651,9 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   expect(numberedCanonical.code).toBe(0);
   const numberedAfterReport = checkProject(numberedDir, undefined, { now: EXAMPLE_NOW, readOnly: true, runningCreateVersion: '2.0.0' });
   expect(numberedAfterReport.refusals).toEqual([]);
-  expect(numberedAfterReport.warnings.map(f => f.code)).toEqual(['CREATE_PIN_MISMATCH', 'REBUILD_ARGS_UNRECORDED']);
+  expect(numberedAfterReport.warnings.map(f => f.code)).toEqual([
+    'CREATE_PIN_MISMATCH', 'RIG_PARTS_INPUT_UNSTAMPED', 'REBUILD_ARGS_UNRECORDED',
+  ]);
   const numberedFormatted = formatReport(numberedAfterReport);
   expect(numberedFormatted).toContain('warning CREATE_PIN_MISMATCH:');
   expect(numberedFormatted).toContain('rig-create packages upgrade --by <operator>');
@@ -672,7 +674,9 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
 
     const adoptedReport = checkProject(adoptedClone, undefined, { now: EXAMPLE_NOW, readOnly: true, runningCreateVersion: '2.0.0' });
     expect(adoptedReport.refusals).toEqual([]);
-    expect(adoptedReport.warnings.map(f => f.code)).toEqual(['CREATE_PIN_MISMATCH', 'REBUILD_ARGS_UNRECORDED']);
+    expect(adoptedReport.warnings.map(f => f.code)).toEqual([
+      'CREATE_PIN_MISMATCH', 'ADOPTED_OUTPUT_INPUTS_UNBOUND', 'REBUILD_ARGS_UNRECORDED',
+    ]);
     const formatted = formatReport(adoptedReport);
     expect(formatted).toContain('warning CREATE_PIN_MISMATCH:');
     expect(formatted).toContain('rig-create packages upgrade --by <operator>');

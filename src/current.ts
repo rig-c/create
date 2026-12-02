@@ -22,8 +22,20 @@ import type { Json, JsonObject } from './templates.ts';
 export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
+const CURRENT_INPUT_COVERAGE_CODES = new Set([
+  'RIG_PARTS_INPUT_UNSTAMPED',
+  'RIG_BUILD_INPUTS_UNATTESTED',
+  'RIG_BUILD_WRAPPER_PNGS_UNBOUND',
+  'MOTION_RENDER_INPUTS_UNATTESTED',
+  'ADOPTED_OUTPUT_INPUTS_UNBOUND',
+  'CURRENT_RIG_CONFIG_AMBIGUOUS',
+]);
 export type CurrentKind = (typeof CURRENT_KINDS)[number];
 type FileBinding = { path: string; sha256: string };
+
+export function isCurrentInputCoverageWarning(finding: Finding): boolean {
+  return CURRENT_INPUT_COVERAGE_CODES.has(finding.code);
+}
 
 export function isCurrentProject(project: JsonObject): boolean {
   return project.current !== undefined;
@@ -463,7 +475,7 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   const at = `${path}.wrapper_pngs`;
   const warning = { code: PARTS_WRAPPER_PNGS_UNBOUND, path: at,
     message: `${at}: the recorded assemble run binds a wrapper manifest but has no PNG inventory; rerun rig-parts assemble with a version that reports wrapper_pngs and record parts again` };
-  const bytes = readBoundAssembleRun(dir, path, node.run.sha256);
+  const bytes = readBoundRunBytes(dir, path, node.run.sha256);
   if (bytes === undefined) {
     // Installing a replacement removes the original run. The retained release and
     // manifest binding identify wrapper assembles from before PNG inventories.
@@ -490,7 +502,7 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   if (hasWrapper) return warning;
 }
 
-function readBoundAssembleRun(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
+function readBoundRunBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
   try {
     const file = regularProjectFile(dir, path);
     if (!file) return;
@@ -506,15 +518,18 @@ export function currentRigRun(root: string, project: JsonObject): { path: string
   const { path, sha256: digest } = rig.run;
   const split = path === 'outputs/rig/run.json';
   if (!split && path !== 'outputs/rig/build-run.json') return undefined;
-  const file = regularProjectFile(root, path);
-  if (!file) return undefined;
+  const bytes = readBoundRunBytes(root, path, digest);
+  if (!bytes) return undefined;
   try {
-    const bytes = readFileSync(file);
-    if (sha256(bytes) !== digest) return undefined;
     const specs = split ? ['rig-run/1'] as const : ['rig-run/2', 'rig-run/3'] as const;
     const { record } = validateRunRecord(bytes, path, { specs });
     if (record.command === (split ? 'rig' : 'build')) return { path, record };
   } catch { return undefined; }
+}
+
+function rigConfigMatches(rig: JsonObject, digest: string): { path: string; index: number }[] {
+  return asArray(rig.built_from).flatMap((entry, index) =>
+    isObject(entry) && entry.sha256 === digest && literal(entry.path) ? [{ path: entry.path, index }] : []);
 }
 
 /** The exact config seal recorded by `record rig`. Callers verify the live config file separately. */
@@ -525,9 +540,79 @@ export function currentRigConfigBinding(root: string, project: JsonObject): { pa
   const sha256 = run.config.sha256;
   // The writer accepts a byte-identical --config alias. The original --from and config_refs are not retained,
   // so neither the run's relative path nor its input roles can resolve a tie in built_from.
-  const matches = asArray(rig.built_from).filter(isObject).filter(entry => entry.sha256 === sha256);
-  const path = matches.length === 1 ? matches[0]!.path : undefined;
-  if (literal(path)) return { path, sha256 };
+  const [match, ...others] = rigConfigMatches(rig, sha256);
+  if (match !== undefined && others.length === 0) return { path: match.path, sha256 };
+}
+
+function retainedPathArgs(argv: Json | undefined, flags: readonly string[]): string[] {
+  const args = asArray(argv);
+  return args.flatMap((flag, index) => {
+    const value = args[index + 1];
+    return typeof flag === 'string' && flags.includes(flag) && typeof value === 'string'
+      && value.length > 0 && !value.startsWith('--') && !value.includes('\0') ? [`${flag} ${JSON.stringify(value)}`] : [];
+  });
+}
+
+function retainedCheckPartsArg(dir: string, rig: JsonObject): string | undefined {
+  const path = 'outputs/rig/check/check-run.json';
+  const file = asArray(rig.files).filter(isObject).find(entry => entry.path === path);
+  if (!file) return undefined;
+  const bytes = readBoundRunBytes(dir, path, file.sha256);
+  if (!bytes) return undefined;
+  try {
+    const { record } = validateRunRecord(bytes, path, { specs: ['rig-run/2'] });
+    if (record.command !== 'check') return undefined;
+    const args = retainedPathArgs(record.argv, ['--parts']);
+    if (args.length === 1) return ` Retained check argv in ${path} names ${args[0]} (relative to the check output directory).`;
+  } catch { return undefined; }
+}
+
+function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObject, warnings: Finding[]): void {
+  if (rig.adopted !== undefined || !isObject(rig.run)) return;
+  const { path: runPath, sha256: runDigest } = rig.run;
+  const primary = currentRigRun(dir, project);
+  const run = primary?.record;
+  const at = 'current.rig.run';
+  if (primary && run?.spec === 'rig-run/1' && !Object.hasOwn(run, 'parts_input')
+    && !asArray(rig.built_from).some(entry => isObject(entry) && entry.path === outputRoot('parts'))) {
+    const checkParts = retainedCheckPartsArg(dir, rig) ?? '';
+    warnings.push({ code: 'RIG_PARTS_INPUT_UNSTAMPED', path: at,
+      message: `${at}: ${primary.path} lacks the rig producer's parts_input stamp.${checkParts} Run rig-parts rig with input stamping and rig-parts check against the same recorded set at outputs/parts/rig, then run rig-create record rig.` });
+  }
+
+  const rebuild = isObject(rig.rebuild) ? rig.rebuild : undefined;
+  const recordedBuild = !primary && runPath === 'outputs/rig/build-run.json' && rebuild?.recorded === true
+    ? asArray(rebuild.runs).filter(isObject).find(entry => entry.path === runPath && entry.sha256 === runDigest
+      && entry.spec === 'rig-run/2' && asArray(entry.argv)[0] === 'build')
+    : undefined;
+  const legacyBuild = run?.spec === 'rig-run/2' ? run : recordedBuild;
+  if (legacyBuild) {
+    const args = retainedPathArgs(legacyBuild.argv, ['--config', '--source', '--full', '--head', '--alt', '--requirements', '--environment', '--wind-band']);
+    const evidence = recordedBuild ? 'current.rig.rebuild records' : 'the bound receipt is';
+    const inputs = args.length ? ` Retained build argv names ${args.join(', ')} (relative to the build output directory).` : '';
+    warnings.push({ code: 'RIG_BUILD_INPUTS_UNATTESTED', path: at,
+      message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig.` });
+  }
+
+  if (primary && run?.spec === 'rig-run/3') {
+    const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
+      /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(String(input.role)) && posix.basename(String(input.path)) === 'layers.json');
+    if (wrappers.length) {
+      const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
+      warnings.push({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path: at,
+        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. No command clears this warning for a wrapper build today. See rig-c/parts#1669.` });
+    }
+  }
+
+  if (isObject(run?.config) && hex64(run.config.sha256)) {
+    const matches = rigConfigMatches(rig, run.config.sha256);
+    if (matches.length > 1) {
+      const path = 'current.rig.built_from';
+      const rows = matches.map(match => `[${match.index}] ${match.path}`).join(', ');
+      warnings.push({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS', path,
+        message: `${path}: rows ${rows} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable config binding to publish the seeds.` });
+    }
+  }
 }
 
 /**
@@ -685,6 +770,25 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   const partsInputs = replacedParts ? partsUpstreamBindings(partsChain) : asArray(parts?.built_from);
   const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
+  if (rig) rigInputCoverageWarnings(dir, project, rig, warnings);
+  if (motion && motion.adopted === undefined && motion.run === undefined
+    && isObject(motion.rebuild) && motion.rebuild.recorded === false) {
+    const path = 'current.motion.run';
+    warnings.push({ code: 'MOTION_RENDER_INPUTS_UNATTESTED', path,
+      message: `${path}: no bound render-run.json attests the render inputs. Run rigc render from the recorded rig with a Core version that emits a rigc-run/2 receipt, then run rig-create record motion.` });
+  }
+  for (const [kind, node] of nodes) {
+    const version = adoptedVersion(kind === 'parts' && partsRoot ? partsRoot : node);
+    if (version === undefined) continue;
+    const path = `current.${kind}`;
+    const adoptedRoot = kind === 'parts' && replacedParts;
+    const source = adoptedRoot ? 'the retained Parts replacement root' : 'this output';
+    const remedy = adoptedRoot
+      ? 'Assemble and check fresh Parts, run rig-create record parts --from <dir>, then reapply any needed replacements in order.'
+      : `Produce from verified inputs and run rig-create record ${kind} --from <dir>.`;
+    warnings.push({ code: 'ADOPTED_OUTPUT_INPUTS_UNBOUND', path,
+      message: `${path}: ${source} is adopted from the numbered v${version} output inventory with limited input provenance. ${remedy}` });
+  }
   const rigVersion = isObject(rig?.adopted) ? rig.adopted.version : undefined;
   const adoptedRigDependents = new Set<CurrentKind>();
   // Direct staleness: a replaced rig basis or a changed built_from input.

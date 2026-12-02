@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { literalFile } from './choices.ts';
-import { currentShapeFindings, sha256 } from './current.ts';
+import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -256,6 +256,7 @@ interface CurrentHandoff {
   readonly record: 'current.rig';
   readonly at: string;
   readonly files: readonly { readonly path: string; readonly sha256: string }[];
+  readonly warnings?: readonly Finding[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
@@ -281,7 +282,7 @@ function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport,
   }
 }
 
-function currentHandoff(dir: string, project: JsonObject, rig: number | null, now: number): CurrentHandoff {
+function currentHandoff(dir: string, project: JsonObject, rig: number | null, now: number, includeInputCoverageWarnings: boolean): CurrentHandoff {
   if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
   const node = isObject(project.current) ? project.current.rig : undefined;
   if (!isObject(node)) refuse('RIG_VERSION_UNACCEPTED', 'current.rig: record the rig with rig-create record rig and advance past rig-review before handoff');
@@ -290,7 +291,8 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   }
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
-  const finding = currentRigHandoffFinding(project, checkProject(dir, project, { now, readOnly: true }));
+  const checked = checkProject(dir, project, { now, readOnly: true });
+  const finding = currentRigHandoffFinding(project, checked);
   if (finding) refuse(finding.code, finding.message);
   const files = (node.files as JsonObject[]).map(file => {
     const path = file.path as string;
@@ -302,14 +304,16 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
     if (!matches) refuse('RIG_VERSION_UNACCEPTED', `current.rig.files: ${path} is missing or differs from the record; restore it or rebuild and record the current rig`);
     return { path, sha256: file.sha256 as string };
   });
-  return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files };
+  const warnings = includeInputCoverageWarnings ? checked.warnings.filter(isCurrentInputCoverageWarning) : [];
+  return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
+    ...(warnings.length ? { warnings } : {}) };
 }
 
 /**
  * Read the current or numbered rig post work may run on.
  * A numbered caller can require a particular version with `rig`.
  */
-export function handoff(projectDirArg: string, rig: number | null, now: number): Handoff {
+export function handoff(projectDirArg: string, rig: number | null, now: number, includeInputCoverageWarnings = false): Handoff {
   const dir = resolve(projectDirArg);
   const file = join(dir, 'project.json');
   if (!existsSync(file)) refuse('PROJECT_JSON_MISSING', `${file} does not exist; run in a project folder or name one`);
@@ -322,7 +326,7 @@ export function handoff(projectDirArg: string, rig: number | null, now: number):
   if (!isObject(project as Json)) refuse('PROJECT_JSON_INVALID', `${file}: not a JSON object`);
   const record = project as JsonObject;
   if (isCurrentPathProject(record, collectItems(record, { collection: loadCollection(dir, record) }))) {
-    return currentHandoff(dir, record, rig, now);
+    return currentHandoff(dir, record, rig, now, includeInputCoverageWarnings);
   }
   assertDraftHasRig(assembleOnlyDraftTarget(record, rig), 'project.json.versions');
   assertCorrectionApproval(dir, record, RIG_REVIEW, now);
@@ -397,7 +401,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
     assertDraftHasRig(readAssembleOnlyDraftTarget(dir, requested), 'project.json.versions');
     refuse('HANDOFF_RIG_INVALID', `--rig takes a rig version number, got ${requested}`, USAGE_EXIT);
   }
-  const h = handoff(dir, rig, now);
+  const h = handoff(dir, rig, now, json);
   if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0 };
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,

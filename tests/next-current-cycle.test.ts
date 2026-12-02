@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { PNG } from 'pngjs';
+import { createRequire } from 'node:module';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
@@ -23,6 +23,9 @@ import { stepPlanCommand } from '../src/step-plans.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
 import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+
+const requireCore = createRequire(import.meta.url);
+const { decodePng } = requireCore('@rig-c/core/plate') as { decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array } };
 
 const DIRECTION_STEPS = [
   'rigc render',
@@ -82,13 +85,14 @@ function comparePickedTake(dir: string) {
   expect(new Set(samples).size).toBe(5);
   for (const slot of samples) {
     const frame = `f${String(slot).padStart(4, '0')}.png`;
-    const left = PNG.sync.read(readFileSync(join(candidateFrames, String(frameDir), frame)));
-    const right = PNG.sync.read(readFileSync(join(finalFrames, String(frameDir), frame)));
+    const left = decodePng(readFileSync(join(candidateFrames, String(frameDir), frame)));
+    const right = decodePng(readFileSync(join(finalFrames, String(frameDir), frame)));
     expect([left.width, left.height]).toEqual([right.width, right.height]);
     let differingPixels = 0;
     for (let pixel = 0; pixel < left.width * left.height; pixel++) {
       const offset = pixel * 4;
-      if (left.data.readUInt32BE(offset) !== right.data.readUInt32BE(offset)) differingPixels++;
+      if (left.data[offset] !== right.data[offset] || left.data[offset + 1] !== right.data[offset + 1]
+        || left.data[offset + 2] !== right.data[offset + 2] || left.data[offset + 3] !== right.data[offset + 3]) differingPixels++;
     }
     console.log(`${frame} at ${slot * Number(stride) / Number(fps)} s: ${differingPixels} differing pixels of ${left.width * left.height}`);
     expect(differingPixels).toBe(0);

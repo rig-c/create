@@ -5,6 +5,7 @@ import { openCandidateHost } from '../src/candidate-host.ts';
 import { writeCandidatePackage } from '../src/candidate-package.ts';
 import { readCandidateProof } from '../src/candidate-proof.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
+import { compositionOptionText } from '../src/choices.ts';
 import { agentCall } from '../src/job-acts.ts';
 import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
 import { obj } from './fixtures.ts';
@@ -30,6 +31,9 @@ test('candidate scene copies the option wind declarations and retains the source
     animations: { idle: { duration: 12, tracks: compose.idle_tracks } },
     repeats: { idle: 3 },
   });
+  expect(compositionOptionText(f.root, f.project, option)).toEqual({
+    label: `${option.label} (Fixed camera · 12 s)`, effect: option.effect, reason: option.reason,
+  });
 });
 
 test('#1171 candidate keyed scene preserves the exact option path and raw digest', () => {
@@ -52,6 +56,8 @@ test('#1171 candidate keyed scene preserves the exact option path and raw digest
   expect(preview.scene).toEqual(scene);
   expect(preview.keyed).toBe(true);
   expect(preview.generated).toBe(false);
+  const option = f.options[0]!;
+  expect(compositionOptionText(f.root, f.project, option).label).toBe(`${option.label} (Keyed camera · 4 s)`);
   expect(existsSync(join(f.root, GENERATED_SCENE))).toBe(false);
   expect(readFileSync(sourcePath)).toEqual(original);
   appendFileSync(sourcePath, '\n');

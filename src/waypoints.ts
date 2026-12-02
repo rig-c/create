@@ -53,11 +53,14 @@ export const WAYPOINT_ORDER: readonly string[] = ['seethrough', 'assemble', 'bon
 /** The framing questions asked before the waypoints (INTERVIEW.md F1, F2). */
 export const FRAMING_IDS: readonly string[] = ['rig_type', 'reference'];
 
-/**
- * Post items with no config section of their own (INTERVIEW.md § Post-production).
- * Camera framing remains post; rig depth and turn are asked before rigging.
- */
+/** Reserved post items on retained numbered and three-answer records. */
 export const SECTIONLESS_POST_ITEMS: readonly string[] = ['camera_depth', 'post_timing', 'post_composition'];
+
+export const CURRENT_POST_QUESTION = 'post_composition';
+
+export function isRetiredPostQuestion(id: string): boolean {
+  return id !== CURRENT_POST_QUESTION && SECTIONLESS_POST_ITEMS.includes(id);
+}
 
 export interface DerivedWaypoint {
   readonly id: string;
@@ -84,7 +87,7 @@ function byOrder(a: string, b: string): number {
 }
 
 /** Places every section parts has; the result is what a project's interview is checked against. */
-export function deriveWaypoints(sections: readonly string[], turnInterview = true): DerivedSet {
+export function deriveWaypoints(sections: readonly string[], turnInterview = true, legacyPost = !turnInterview): DerivedSet {
   const waypoints = new Map<string, string[]>();
   const items = new Map<string, string[]>();
   const unplaced: string[] = [];
@@ -99,7 +102,9 @@ export function deriveWaypoints(sections: readonly string[], turnInterview = tru
       items.set(placement.item, [...(items.get(placement.item) ?? []), section]);
     }
   }
-  for (const item of SECTIONLESS_POST_ITEMS) if (!items.has(item)) items.set(item, []);
+  for (const item of legacyPost ? SECTIONLESS_POST_ITEMS : [CURRENT_POST_QUESTION]) {
+    if (!items.has(item)) items.set(item, []);
+  }
   const present = new Set(sections);
   return {
     waypoints: [...waypoints.entries()].sort(([a], [b]) => byOrder(a, b)).map(([id, config]) => ({ id, config })),

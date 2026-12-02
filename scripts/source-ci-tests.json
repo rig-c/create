@@ -1,5 +1,25 @@
 [
   {
+    "file": "tests/next-current-cycle.test.ts",
+    "name": "#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs",
+    "reason": "Walks the public direction example through next and compares the picked candidate with the final take on five frames"
+  },
+  {
+    "file": "tests/job-publication-refusal.test.ts",
+    "name": "#1119 next offers retirement of a refused current publication and post_composition can recover",
+    "reason": "Exercises recovery from a refused rig publication with the single reserved direction question"
+  },
+  {
+    "file": "tests/next-post-composition.test.ts",
+    "name": "#1305 post-interview records motion before composition options and preserves the chat pick binding",
+    "reason": "Checks the single reserved direction pick, the motion prerequisite, and the exact SHA-256 shown in chat"
+  },
+  {
+    "file": "tests/next-post-plan.test.ts",
+    "name": "#1229 next repairs a tiled take with recorded direction and #1233 derives length from composition",
+    "reason": "Checks repair of a recorded tiled take using the picked composition duration"
+  },
+  {
     "file": "tests/amendment-replay.test.ts",
     "name": "#1288 next walks a changed bound layer to the Parts rebuild advisory",
     "reason": "Replays a producer-bound layer edit through the offered commands and checks transitive staleness and the operator rebuild boundary"

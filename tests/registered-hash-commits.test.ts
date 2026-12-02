@@ -706,13 +706,11 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
     '--set', postSet, '--sha256', sha256(bytes(postRepo, postSet)), '--pick', 'post_composition=keep',
     '--by', 'owner', '--owner-chat', 'scratch/pick.txt', '--said-at', iso(pt), '--relayed-by', OPERATOR,
   ));
-  for (const [idx, [step, guide]] of ([['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']] as const).entries()) {
-    success(cli(
-      postRepo, (pt += 1000), 'plan', 'add', step, postRepo.dir, '--by', 'agent', '--phase', 'post', '--order', String(idx + 7),
-      '--does', `Prepare synthetic ${step}.`, '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide,
-      '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
-    ));
-  }
+  success(cli(
+    postRepo, (pt += 1000), 'plan', 'add', 'composition', postRepo.dir, '--by', 'agent', '--phase', 'post', '--order', '7',
+    '--does', 'Prepare synthetic composition.', '--produces', 'Synthetic composition evidence.', '--rests-on', 'post_composition',
+    '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
+  ));
   const composeScenePath = 'specs/direction/compose-scene.json';
   putJson(postRepo, composeScenePath, unkeyed);
   success(cli(postRepo, (pt += 1000), 'scene', 'write', postRepo.dir, '--compose-scene', composeScenePath));
@@ -724,7 +722,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
   const intentPath = 'specs/direction/intent.json';
   putJson(postRepo, intentPath, {
     take: { duration: 4, loop: true },
-    citations: { camera: citeItem('camera_depth'), timing: citeItem('post_timing'), composition: citeItem('post_composition') },
+    citations: { composition: citeItem('post_composition') },
   });
   success(cli(postRepo, (pt += 1000), 'direction', 'write', postRepo.dir, '--file', intentPath));
   expect(committedPaths(postRepo)).toEqual([CURRENT_DIRECTION_PATH, intentPath].sort());
@@ -1053,13 +1051,11 @@ test('#1186 Git exclusions (.gitignore, nested .gitignore, and info/exclude) ref
     '--pick', 'post_composition=orbit_b',
     '--by', 'owner', '--owner-chat', 'scratch/chat.txt', '--said-at', iso(t), '--relayed-by', OPERATOR,
   ));
-  for (const [idx, [step, guide]] of ([['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']] as const).entries()) {
-    success(cli(
-      repo, (t += 1000), 'plan', 'add', step, repo.dir, '--by', 'agent', '--phase', 'post', '--order', String(idx + 7),
-      '--does', `Prepare synthetic ${step}.`, '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide,
-      '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
-    ));
-  }
+  success(cli(
+    repo, (t += 1000), 'plan', 'add', 'composition', repo.dir, '--by', 'agent', '--phase', 'post', '--order', '7',
+    '--does', 'Prepare synthetic composition.', '--produces', 'Synthetic composition evidence.', '--rests-on', 'post_composition',
+    '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
+  ));
   const excludedComposeScene = 'specs/scratch/unkeyed-compose.json';
   const unkeyed = keyedSceneDoc(1);
   delete unkeyed.camera;
@@ -1075,7 +1071,7 @@ test('#1186 Git exclusions (.gitignore, nested .gitignore, and info/exclude) ref
   const excludedIntent = 'specs/info-excluded/intent.json';
   putJson(repo, excludedIntent, {
     take: { duration: 4, loop: true },
-    citations: { camera: citeItem('camera_depth'), timing: citeItem('post_timing'), composition: citeItem('post_composition') },
+    citations: { composition: citeItem('post_composition') },
   });
   success(cli(repo, (t += 1000), 'direction', 'write', repo.dir, '--file', excludedIntent));
   expect(committedPaths(repo)).toEqual([CURRENT_DIRECTION_PATH]);

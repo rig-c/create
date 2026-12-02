@@ -184,8 +184,9 @@ export const STEP_PLAN_SOURCE = 'step plan';
 
 /**
  * Every code site that reads an interview answer's value (or its date), by file and question.
- * A question listed here needs a recorded value even when a step plan covers it: the agent
- * records it with interview-decision --by agent (INTERVIEW.md § Step plans). Pinned by
+ * A live parts or rigging value is recorded with interview-decision --by agent when
+ * covered by a step plan. The current composition is an owner pick. Camera and timing
+ * entries below document the readers for retained answers and citations. Pinned by
  * tests/step-plans.test.ts, which fails by name on a reader that is not listed.
  * `empty` says what goes wrong when the question has no value.
  */
@@ -199,15 +200,13 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'assemble', file: 'choices.ts', empty: 'the ground ask applies only when a set offers a visible projection' },
   { question: 'turn', file: 'rig-version.ts', empty: 'no depth step is required, so a head turn is never built' },
   { question: 'meshes', file: 'structure.ts', empty: 'a build with a structure delta is refused (no meshes answer date)' },
-  { question: 'camera_depth', file: 'direction.ts', empty: 'direction write refuses DIRECTION_CITATION' },
-  { question: 'camera_depth', file: 'direction-compose.ts', empty: 'composed direction has no camera citation' },
-  { question: 'camera_depth', file: 'post-rebuild.ts', empty: 'the rig rebuild loses the fixed-camera exception and uses the composition camera scene binding to decide whether to re-ask' },
-  { question: 'post_timing', file: 'direction.ts', empty: 'direction write refuses DIRECTION_CITATION' },
-  { question: 'post_timing', file: 'direction-compose.ts', empty: 'composed direction has no timing values' },
-  { question: 'post_timing', file: 'current-direction.ts', empty: 'without derived timing, the compose citation reader refuses DIRECTION_COMPOSE_CITATION for a missing answer' },
-  { question: 'post_timing', file: 'post-timing.ts', empty: 'without a prior timing set, rig replacement does not trigger derived timing' },
-  { question: 'post_timing', file: 'post-rebuild.ts', empty: 'next has no prior timing choice to compare with the rebuilt rig idle period' },
-  { question: 'post_timing', file: 'choice-writers.ts', empty: 'composition writers defer the tiled timing check until timing is recorded' },
+  { question: 'camera_depth', file: 'direction.ts', empty: 'a retained direction cannot verify its camera guide citation' },
+  { question: 'camera_depth', file: 'direction-compose.ts', empty: 'a retained composed direction cannot verify its camera citation' },
+  { question: 'post_timing', file: 'direction.ts', empty: 'a retained direction cannot verify its timing guide citation' },
+  { question: 'post_timing', file: 'direction-compose.ts', empty: 'a retained composed direction cannot verify its timing values' },
+  { question: 'post_timing', file: 'current-direction.ts', empty: 'a retained three-answer direction cannot verify its timing citation' },
+  { question: 'post_timing', file: 'post-timing.ts', empty: 'a retained derived timing citation cannot verify its prior timing answer' },
+  { question: 'post_timing', file: 'choice-writers.ts', empty: 'the legacy tiled timing comparison has no recorded timing answer' },
   { question: 'post_composition', file: 'compose-value.ts', empty: 'composed values have no candidates' },
   { question: 'post_composition', file: 'choices.ts', empty: 'the accepted take has no owner pick declaring its physics-only clips' },
   { question: 'post_composition', file: 'choice-writers.ts', empty: 'timing writers defer the tiled timing check until composition is recorded' },

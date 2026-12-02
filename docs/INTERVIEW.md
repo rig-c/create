@@ -5,10 +5,11 @@ owner early. Make each plan about the whole figure, write it in the
 [owner's language](PROJECT.md#owner-language), and tell the owner the plan
 once in chat. Use Review to look at current results and discuss them.
 
-The plan guides agent decisions. In post-interview the owner still chooses
-camera/depth, timing and composition in chat. Keep the shown sets and the
-owner's exact words. Feedback and any signoff are optional records of what a
-person said. Earlier per-ask answers and numbered verdicts remain readable.
+The plan guides agent decisions. In post-interview the owner chooses one
+composition in chat, with its camera and exact take length. Keep the shown
+set and the owner's exact words. Feedback and any signoff are optional
+records of what a person said. Earlier per-ask answers and numbered verdicts
+remain readable.
 
 ## The user's four steps
 
@@ -17,7 +18,7 @@ person said. Earlier per-ask answers and numbered verdicts remain readable.
 | Parts and meshes | `parts` | Source, layers, split and projection. |
 | Rigging interview | `rigging` | Bones, deformation, constraints and depth turn, against the current parts. |
 | Rig and animation | `motion` | Motion, timing within the rig, and readings over the full loop. |
-| Direction | `direction` | Camera, timing and composition against the recorded rig, with three choices in chat. |
+| Direction | `direction` | One composition choice in chat, including the camera and take length, against the recorded rig. |
 
 The [current worked example](../templates/example-current/project.json)
 shows record shapes. The [historical interview](../templates/example-interview.md)
@@ -42,7 +43,7 @@ No check reads the sections.
 | `parts` | `rig_type`, `reference`, `seethrough`, `assemble` (everything placed at `interview` in the split order) |
 | `rigging` | `turn`, `bones`, `meshes`, `constraints` and any other rig waypoint |
 | `motion` | `motion` |
-| `direction` | The plan proposes the direction. Ask the owner in chat for `camera_depth`, `post_timing`, and `post_composition` and relay each concrete pick with `interview-answer --owner-chat`. |
+| `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...
@@ -79,13 +80,12 @@ are refused: feedback is what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
 plan values and executable work rows separately. Read `next` again after
-each write and before advancing. At `post-interview`, `next` offers the
-three owner choices even when the direction plan is already proposed.
-Retain the shown sets and relay `camera_depth`, `post_timing` and
-`post_composition` from chat with `interview-answer --owner-chat`.
-`interview-decision` refuses these three questions with
-`POST_OWNER_CHOICE_REQUIRED`. Earlier registered sets and recorded answers
-keep their bindings and remain checkable.
+each write and before advancing. At `post-interview`, follow `next` to
+propose the direction plan and register the `post_composition` set. Relay
+the owner's pick from chat with `interview-answer --owner-chat`.
+`interview-decision` refuses delegation of that choice with
+`POST_OWNER_CHOICE_REQUIRED`. Earlier registered sets and recorded answers,
+including `camera_depth` and `post_timing`, keep their bindings and checks.
 
 A signature on a plan-covered question binds the step and hash of the
 plan it was signed against. On the current path the retained plan entry
@@ -119,7 +119,9 @@ or by a quote of its plan's text.
 
 ## Every item has an owner
 
-These answer states describe recorded individual answers, including the three post choices and answers retained from earlier projects. A current step plan can cover silent guides as described above.
+These answer states describe the current composition choice and individual
+answers retained from earlier projects. A current step plan can cover silent
+guides as described above.
 
 No answer is left empty for the agent to fill later. Each question ends in
 exactly one of four states:
@@ -422,16 +424,14 @@ it means they look again.
 ## Post-production choices on the recorded rig
 
 Record the current rig and inspect it at a fixed view before discussing
-direction. At `post-interview`, ask the three questions below in chat.
-Record the exact set presented, its hash, the selected option and the
-owner's words. Keep reading `next` in `post-interview` after each choice.
-Use the current output chain for post work.
-
-| id | Config sections | Prompt | What the agent decides there | Guide sentence, example |
-| --- | --- | --- | --- | --- |
-| `camera_depth` | camera boxes | Is the view fixed, or does it move along a camera-box path such as a push-in? | fixed framing or a camera-box path only | *"Fixed camera, no parallax."* · *"A slow push-in."* |
-| `post_timing` | — | How long, does it loop, and where are the beats? | clip length, loop point, timing of motions against each other | *"Ten seconds, looping; the gust comes once, in the middle."* |
-| `post_composition` | — | What is around the figure — background, framing, other figures, light? | framing, background plate, what else is on screen | *"Frame from the knees up; keep the lighthouse in shot."* |
+direction. Share the recorded rig's Review link once in chat at the
+transition to direction. At `post-interview`, offer `post_composition`
+options in chat. Each option describes the framing, background and what
+plays, including the camera and exact take length. Retain the option file
+and record its raw hash, the selected option ID and the owner's words. If
+the owner selects **Other**, use their words to draft concrete options,
+register a fresh set and relay the resulting pick. Keep reading `next`
+through the direction work.
 
 Ask `turn` at rigging-interview, against the recorded parts: “Should this rig
 keep the painted view, or turn its head with depth?” Offer **Fixed view**,
@@ -448,8 +448,8 @@ contract. Reuse an existing map and its receipt only when prepared
 filename. Never bind an old map to freshly prepared input or overwrite a receipt.
 Then [record the depth-only Parts change](#record-a-depth-only-parts-change).
 
-Post `camera_depth` asks only about fixed framing or a camera-box path such as
-a push-in. Historical question text and citations keep their original bytes.
+Offer fixed framing or a keyed camera path such as a push-in in composition
+options. Historical question text and citations keep their original bytes.
 Timed head-turn dials, relative plate parallax and take-wide gaze remain
 unavailable in direction; do not promise them in plan bars.
 
@@ -824,7 +824,8 @@ parts contexts remain historical evidence.
 
 ## Per-ask choices (interview@2)
 
-Use this format for the three current direction choices and when reading or completing already registered individual choices.
+Use this format for the current `post_composition` choice and when reading or
+completing already registered individual choices.
 
 New projects explicitly adopt `interview.order.spec: "rig-create/stage-order@2"`,
 with `adopted_at` for the split order and `choices_adopted_at` for choices.
@@ -850,8 +851,8 @@ whose ask id is its question id. A waypoint uses exactly its applicable
 `WAYPOINT_ASKS` in table order. Motion's game-state asks depend on rig_type;
 assemble includes ground if any offered projection is visible. Sets offering
 both core and visible must make the ground combinations explicit. Other and
-auto are required entries in the file format. For the three reserved post
-choices, relay a concrete owner choice. The writer refuses an auto pick with
+auto are required entries in the file format. For `post_composition` and
+retained reserved post questions, relay a concrete owner choice. The writer refuses an auto pick with
 `POST_OWNER_CHOICE_REQUIRED`. Each ask has at least two value options and
 exactly one recommended value option with a nonempty reason.
 
@@ -996,8 +997,8 @@ as `pending_options`; it never rewrites the option file. Answer flags include
 repeatable `--other <ask>=<text file>` and optional
 `--other-fragment <ask>=<JSON file>`, plus `--note-file` and `--source`.
 For questions that support delegation, the decision writer supplies exactly
-the auto fragments. The three reserved post choices use the owner chat relay
-above. To correct a recorded
+the auto fragments. Reserved post choices use the owner chat relay above.
+To correct a recorded
 answer at a later stage, register a fresh option set and record the owner’s
 selection with `interview-answer`. The stage stays in place. Check reports the
 signoffs whose answer hashes are stale, and `next` offers the corresponding
@@ -1045,13 +1046,12 @@ under that clip's key in the off option's
 Without a matching binding for the current rig, `interview-options` refuses
 `COMPOSE_WIND_DEFAULTED`. A tiling option's `reason` must state the take
 length from `value.compose.idle.duration`, for example “한 바퀴가 30초예요.”
-Before a tiled composition is recorded, ask for `post_timing` through the
-usual choice flow. If the rig shown in that timing set is later replaced,
-`next` states the bound source idle period and looping requirement from the
-tiled composition. Keep the owner's earlier timing answer as evidence.
-`direction write` records the new source period through the composition
-citation. If the source period changes, use Parts to check whether the
-composition's whole take still fits before reusing it.
+The new composition pick supplies the take length for a tiled take. On a
+retained three-answer project, keep the owner's timing answer as evidence.
+If the rig shown in that timing set is replaced, follow `next` for the bound
+source idle period and looping requirement. If the source period changes,
+use Parts to check whether the composition's whole take still fits before
+reusing it.
 Use the [Parts copy rules](PROJECT.md#physics-clips-in-current-direction)
 to build each composition and its preview.
 
@@ -1067,6 +1067,13 @@ Put `camera_scene: {path, sha256}` inside `value.compose` (the option's
 `fragment.compose` for a single-ask set). Use each option's own retained,
 project-relative Parts `spine-parts-scene/1` input. A set may include options
 with and without a keyed camera. Keep the camera keys in the scene file.
+
+Use the bound scene's `animations.idle.duration` for a keyed option. A
+fixed option takes its duration from `fragment.compose.idle.duration`, then
+the common idle track end, then the recorded rig model's idle duration.
+Show that camera mode and exact duration alongside the option text in chat.
+New candidate titles show the same details from the verified candidate take.
+Registration preserves the original option file and its raw hash.
 
 The scene can live at the project root or under a retained folder such as
 `specs/direction/`. In the Parts scene, write `characters[].build` and

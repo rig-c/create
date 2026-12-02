@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { chmodSync, cpSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { resolveCandidateSet } from '../src/candidate.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
@@ -24,8 +25,10 @@ test('#1131 next restores the post plan after a direct advance and direction wri
   const read = (): JsonObject => JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
   const project = read();
   const questions = arr(obj(obj(project.interview).post).items).map(obj);
-  const picks = questions.map(item => ({ id: String(item.id), words: String(obj(item.guide).verbatim) }));
-  for (const item of questions) item.guide = null;
+  expect(questions.map(question => question.id)).toEqual(['post_composition']);
+  const composition = questions[0]!;
+  const words = String(obj(composition.guide).owner_words);
+  composition.guide = null;
   project.stage = 'post-interview';
   project.advances = arr(project.advances).slice(0, 7);
   project.signoffs = arr(project.signoffs).slice(0, 5);
@@ -40,67 +43,60 @@ test('#1131 next restores the post plan after a direct advance and direction wri
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
   writeFileSync(join(dir, 'plans/direction.md'), 'Keep the camera fixed and loop for four seconds.\n');
   expect(planCommand(['propose', 'direction', dir, '--file', 'plans/direction.md', '--by', 'agent'], now++).exit).toBe(0);
-  for (const { id, words } of picks) {
-    const path = `evidence/interview/${id}.json`;
-    const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
-    set.drafted_at = new Date(now).toISOString();
-    set.context = optionContext(read(), 'post-interview', now, dir);
-    const bytes = JSON.stringify(set);
-    writeFileSync(join(dir, path), bytes);
-    interviewOptionsCommand([id, dir, '--file', path], now++);
-    const wordsFile = join(dir, 'words.txt');
-    writeFileSync(wordsFile, words);
-    interviewAnswerCommand([id, dir, '--set', path, '--sha256', sha256(bytes), '--pick', `${id}=keep`,
-      '--by', 'owner', ...ownerChatArgs(wordsFile, new Date(now).toISOString())], now++);
-  }
+  // Reuse the recorded motion producer bytes before setting up the composition pick.
+  renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now++).exit).toBe(0);
+
+  const path = 'evidence/interview/post_composition.json';
+  const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  set.drafted_at = new Date(now).toISOString();
+  set.context = optionContext(read(), 'post-interview', now, dir);
+  const bytes = JSON.stringify(set);
+  writeFileSync(join(dir, path), bytes);
+  interviewOptionsCommand(['post_composition', dir, '--file', path], now++);
+  const wordsFile = join(dir, 'words.txt');
+  writeFileSync(wordsFile, words);
+  interviewAnswerCommand(['post_composition', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'post_composition=keep',
+    '--by', 'owner', ...ownerChatArgs(wordsFile, new Date(now).toISOString())], now++);
 
   const commands = () => nextProject(dir, now).moves.flatMap(move => move.command ? [move.command] : []);
   const addedRows = () => commands().filter(command => command.startsWith('rig-create plan add '));
-  expect(addedRows()).toHaveLength(3);
+  expect(addedRows()).toEqual([expect.stringContaining('rig-create plan add composition ')]);
   expect(advanceCommand(['post', dir], now++).exit).toBe(0);
   expect(nextProject(dir, now)).toMatchObject({ effective_stage: 'post', refusals: [] });
-  const postRows = addedRows();
+  expect(addedRows()).toEqual([expect.stringContaining('rig-create plan add composition ')]);
 
-  // Reuse the example's producer bytes to exercise the real motion and scene writers.
-  renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
-  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now++).exit).toBe(0);
   expect(sceneCommand(['write', dir, '--compose-scene', 'specs/direction/compose-scene.json'], now++).exit).toBe(0);
   const directionArgs = ['write', dir, '--file', 'specs/direction/intent.json'];
   const before = readFileSync(recordPath);
   const blockedCommands = commands();
   expect(() => directionCommand(directionArgs, now)).toThrow(expect.objectContaining({
     code: 'DIRECTION_CITATION',
-    message: expect.stringContaining('plan.steps[camera]'),
+    message: expect.stringMatching(/plan\.steps\[composition\]: missing post plan step composition; run rig-create next in the project/),
   }));
   expect(readFileSync(recordPath)).toEqual(before);
-
-  const rows = [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']];
-  expect(postRows).toHaveLength(rows.length);
   expect(blockedCommands.some(command => command.startsWith('rig-create direction write '))).toBe(false);
-  expect(() => directionCommand(directionArgs, now)).toThrow(expect.objectContaining({
-    code: 'DIRECTION_CITATION',
-    message: expect.stringContaining('missing post plan steps camera, timing, composition'),
-  }));
-  expect(() => directionCommand(directionArgs, now)).toThrow(expect.objectContaining({
-    code: 'DIRECTION_CITATION',
-    message: expect.stringContaining('run rig-create next in the project'),
-  }));
 
-  const planArgs = (id: string, guide: string, order: number): string[] =>
+  const planArgs = (id: string, order: number): string[] =>
     ['add', id, dir, '--by', 'agent', '--phase', 'post', '--order', String(order),
       '--does', 'Prepare the synthetic take.', '--produces', 'A looping take.',
-      '--rests-on', guide, '--bar', 'Match the selected choice.', '--checkpoint-proposed', 'false'];
-  expect(planCommand(planArgs('camera-alias', 'camera_depth', 7), now++).exit).toBe(0);
-  for (const [index, [id, guide]] of rows.entries()) {
-    const command = addedRows().find(row => row.startsWith(`rig-create plan add ${id} `));
-    expect(command).toContain(`--phase post --order ${index + 8} `);
-    expect(command).toContain(`--rests-on ${guide} `);
-    expect(planCommand(planArgs(id!, guide!, index + 8), now++).exit).toBe(0);
-  }
+      '--rests-on', 'post_composition', '--bar', 'Match the selected choice.', '--checkpoint-proposed', 'false'];
+  expect(planCommand(planArgs('composition-alias', 7), now++).exit).toBe(0);
+  const [command] = addedRows();
+  expect(command).toContain('rig-create plan add composition ');
+  expect(command).toContain('--phase post --order 8 ');
+  expect(command).toContain('--rests-on post_composition ');
+  expect(() => directionCommand(directionArgs, now)).toThrow(expect.objectContaining({
+    code: 'DIRECTION_CITATION', message: expect.stringContaining('plan.steps[composition]'),
+  }));
+  expect(planCommand(planArgs('composition', 8), now++).exit).toBe(0);
 
   expect(addedRows()).toEqual([]);
   expect(commands().some(command => command.startsWith('rig-create direction write '))).toBe(true);
   expect(directionCommand(directionArgs, now++).exit).toBe(0);
+  const direction = JSON.parse(readFileSync(join(dir, CURRENT_DIRECTION_PATH), 'utf8')) as JsonObject;
+  expect(Object.keys(obj(direction.citations))).toEqual(['composition']);
+  expect(direction.take).toEqual({ duration: 4, loop: true });
 });
 
 test('an optional post approval retains its signed answer and plan after a repick and replacement', () => {
@@ -109,31 +105,33 @@ test('an optional post approval retains its signed answer and plan after a repic
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   const project = read('project.json');
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
-  const options = read('evidence/interview/camera_depth.json');
-  options.id = 'revised-camera-depth';
+  const options = read('evidence/interview/post_composition.json');
+  options.id = 'revised-composition-wording';
   options.drafted_at = new Date(now).toISOString();
   options.context = optionContext(project, 'post-interview', now, dir);
-  const path = 'evidence/interview/revised-camera-depth.json';
+  const keep = arr(obj(arr(options.asks)[0]).options).map(obj).find(option => option.id === 'keep')!;
+  keep.label = 'Keep the fixed four-second take';
+  const path = 'evidence/interview/revised-composition-wording.json';
   const bytes = JSON.stringify(options);
   writeFileSync(join(dir, path), bytes);
-  interviewOptionsCommand(['camera_depth', dir, '--file', path], now++);
+  interviewOptionsCommand(['post_composition', dir, '--file', path], now++);
   const words = join(dir, 'words.txt');
-  writeFileSync(words, 'Use the alternative camera depth.\n');
-  const answer = JSON.parse(interviewAnswerCommand(['camera_depth', dir, '--set', path, '--sha256', sha256(bytes),
-    '--pick', 'camera_depth=alternative', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++));
+  writeFileSync(words, 'Keep the fixed four-second take.\n');
+  const answer = JSON.parse(interviewAnswerCommand(['post_composition', dir, '--set', path, '--sha256', sha256(bytes),
+    '--pick', 'post_composition=keep', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++));
   expect(sceneCommand(['write', dir, '--compose-scene', 'specs/direction/compose-scene.json'], now++).exit).toBe(0);
   const intent = read('specs/direction/intent.json');
-  obj(obj(intent.citations).camera).quote = answer.verbatim;
+  obj(obj(intent.citations).composition).quote = answer.verbatim;
   writeFileSync(join(dir, 'specs/direction/intent-revised.json'), JSON.stringify(intent));
   const direction = () => directionCommand(['write', dir, '--file', 'specs/direction/intent-revised.json'], now++);
   expect(direction).toThrow(expect.objectContaining({ code: 'DIRECTION_PLAN_ANSWER_SUPERSEDED' }));
-  const camera = step(project, 'camera');
-  expect(planCommand(['replace', 'camera', dir, '--by', 'agent', '--phase', 'post', '--order', String(camera.order),
-    '--does', 'Prepare the alternative camera depth.', '--produces', String(camera.produces),
-    '--rests-on', 'camera_depth,reference', '--bar', String(camera.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+  const compositionStep = step(project, 'composition');
+  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(compositionStep.order),
+    '--does', 'Prepare the reconfirmed four-second take.', '--produces', String(compositionStep.produces),
+    '--rests-on', 'post_composition,reference', '--bar', String(compositionStep.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
   expect(direction().exit).toBe(0);
   const repaired = read('project.json');
-  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: camera, action: 'removed' }));
+  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: compositionStep, action: 'removed' }));
   expect(repaired.signoffs).toEqual(project.signoffs!);
   expect(nextProject(dir, now).refusals).toEqual([]);
 });
@@ -195,7 +193,7 @@ test('#1189 repicking post_composition omits superseded row text and refuses an 
   expect(step(read('project.json'), 'composition')).toEqual(superseded);
 });
 
-test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repairs a tiled take with %s direction and #1233 cites source timing', (_label, recorded) => {
+test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repairs a tiled take with %s direction and #1233 derives length from composition', (_label, recorded) => {
   const dir = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -261,8 +259,8 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
 
   const { stdout, exit } = nextCommand([dir], now);
   expect(exit).toBe(0);
-  expect(stdout).toContain('post_timing.value.seconds cites the source character idle period');
-  expect(stdout).toContain('the whole take length comes from the cited post_composition.value.compose.idle.duration');
+  expect(stdout).toContain(`Set take.duration to 12 s in ${intentPath}.`);
+  expect(stdout).not.toContain('post_timing');
   expect(stdout).toContain(durationHint);
   expect(stdout).toContain(quoteHint);
   expect(stdout.split(rewrite)).toHaveLength(2);
@@ -279,6 +277,9 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
   expect(reseal?.act).not.toContain('Set take.duration');
   expect(reseal?.act).not.toContain('Update citations.composition.quote');
   expect(directionCommand(['write', dir, '--file', intentPath], now++).exit).toBe(0);
+  const sealedDirection = read(CURRENT_DIRECTION_PATH);
+  expect(sealedDirection.take).toEqual({ duration: 12, loop: true });
+  expect(sealedDirection.citations).toEqual({ composition: citation });
   const sealed = nextProject(dir, now);
   expect(sealed.direction_intent_follow_up).toBeUndefined();
   expect(sealed.moves.some(move => move.command === rewrite || move.act.includes('tiled idle.duration'))).toBe(false);
@@ -360,19 +361,18 @@ test('#1230 next offers step-status composition done only after direction output
   project.advances = arr(project.advances).slice(0, 8);
   project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
   delete obj(project.current).direction;
-  for (const postStep of arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
-    postStep.status = 'pending';
-    delete postStep.status_history;
-  }
+  const postSteps = arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post');
+  expect(postSteps.map(entry => entry.id)).toEqual(['composition']);
+  const compositionStep = postSteps[0]!;
+  compositionStep.status = 'pending';
+  delete compositionStep.status_history;
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
   renameSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.saved'));
   unlinkSync(join(dir, 'specs/direction/scene.json'));
   unlinkSync(join(dir, 'specs/direction/direction.json'));
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
 
-  for (const id of ['camera', 'timing', 'composition']) {
-    expect(stepStatusCommand([id, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
-  }
+  expect(stepStatusCommand(['composition', 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
   const doneCommand = `rig-create step-status composition done ${dir} --by agent`;
   const sourcePath = 'specs/direction/compose-scene.json';
   const intentPath = 'specs/direction/intent.json';
@@ -410,7 +410,50 @@ test('#1230 next offers step-status composition done only after direction output
 
 });
 
-test.each([['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#1252 a %s answer newer than the recorded take blocks done and asks for a new take', (ask, stepId) => {
+function seedLegacyPostChoices(dir: string, project: JsonObject, compositionSet: JsonObject): void {
+  const post = obj(obj(project.interview).post);
+  const items = arr(post.items).map(obj);
+  const composition = items.find(item => item.id === 'post_composition')!;
+  const originalGuide = obj(composition.guide);
+  const plan = obj(project.plan);
+  const steps = arr(plan.steps);
+  const compositionStep = step(project, 'composition');
+  const postAdvance = obj(arr(project.advances).at(-1));
+  // These historical rows were added after the optional post-interview signoff and before the take was recorded.
+  const draftedAt = new Date(Date.parse(String(postAdvance.at)) + 1).toISOString();
+  const questions: { ask: string; stepId: string; prompt: string; keep: JsonObject; alternative: JsonObject }[] = [
+    { ask: 'camera_depth', stepId: 'camera', prompt: 'Is the camera fixed?',
+      keep: { camera: 'fixed', depth: false }, alternative: { camera: 'move', depth: false } },
+    { ask: 'post_timing', stepId: 'timing', prompt: 'How long is the looping take?',
+      keep: { seconds: 4, loop: true }, alternative: { seconds: 8, loop: true } },
+  ];
+  for (const [index, { ask, stepId, prompt, keep, alternative }] of questions.entries()) {
+    const set: JsonObject = { ...structuredClone(compositionSet), id: `retained-${ask}`, question: ask };
+    const question = obj(arr(set.asks)[0]);
+    question.id = ask;
+    question.prompt = prompt;
+    const options = arr(question.options).map(obj);
+    const retained = options.find(option => option.id === 'keep')!;
+    retained.label = `Keep the earlier ${ask} value`;
+    retained.fragment = keep;
+    options.find(option => option.id === 'alternative')!.fragment = alternative;
+    const path = `evidence/interview/${ask}.json`;
+    const bytes = JSON.stringify(set);
+    writeFileSync(join(dir, path), bytes);
+    const shown = { label: retained.label, effect: retained.effect };
+    items.push({ id: ask, config: [], text: prompt, source: 'rig-create', history: [], guide: {
+      ...originalGuide, owner_words: `Keep the earlier ${ask} value.`, verbatim: `${shown.label}\n${shown.effect}`, value: keep,
+      choice: { ...obj(originalGuide.choice), set: { path, sha256: sha256(bytes) }, picks: [{ ask, option_id: 'keep', shown }] },
+      asks: [{ id: ask, state: 'user' }],
+    } });
+    steps.push({ ...compositionStep, id: stepId, rests_on: [ask], order: Number(compositionStep.order) + index + 1,
+      drafted_at: draftedAt, status: 'pending', status_history: [] });
+  }
+  post.items = items;
+  plan.steps = steps;
+}
+
+test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#1252 a %s answer newer than the recorded take blocks done and asks for a new take', (ask, stepId) => {
   const dir = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -418,15 +461,14 @@ test.each([['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#12
   project.stage = 'post';
   project.advances = arr(project.advances).slice(0, 8);
   project.signoffs = arr(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
+  if (ask !== 'post_composition') seedLegacyPostChoices(dir, project, read('evidence/interview/post_composition.json'));
   for (const postStep of arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
     postStep.status = 'pending';
     delete postStep.status_history;
   }
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
-  for (const id of ['camera', 'timing', 'composition']) {
-    expect(stepStatusCommand([id, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
-  }
+  expect(stepStatusCommand([stepId, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
   const doneCommand = `rig-create step-status ${stepId} done ${dir} --by agent`;
   expect(nextProject(dir, now).moves.some(move => move.command === doneCommand)).toBe(true);
 
@@ -446,6 +488,8 @@ test.each([['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#12
   expect(planCommand(['replace', stepId, dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
     '--does', String(previous.does), '--produces', String(previous.produces), '--rests-on', ask,
     '--bar', String(previous.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+  expect(stepStatusCommand([stepId, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
+  expect(step(read('project.json'), stepId).status).toBe('in-progress');
 
   const after = nextProject(dir, now);
   expect(after.moves.some(move => move.command === doneCommand)).toBe(false);
@@ -462,35 +506,34 @@ test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FI
   project.stage = 'post-interview';
   project.advances = arr(project.advances).slice(0, 7);
   project.signoffs = arr(project.signoffs).slice(0, 5);
-  for (const item of arr(obj(obj(project.interview).post).items).map(obj)) item.guide = null;
+  const interview = obj(project.interview);
+  for (const item of arr(obj(interview.post).items).map(obj)) item.guide = null;
+  // Reproduce the missing-answer diagnostic before a proposal covers the silent guide.
+  interview.step_plans = arr(interview.step_plans).filter(entry => obj(entry).step !== 'direction');
   obj(project.plan).steps = arr(obj(project.plan).steps).filter(entry => obj(entry).phase === 'rig');
-  delete obj(project.current).motion;
   delete obj(project.current).direction;
   writeFileSync(recordPath, `${JSON.stringify(project, null, 2)}\n`);
-  rmSync(join(dir, 'outputs/motion'), { recursive: true, force: true });
   rmSync(join(dir, 'outputs/direction'), { recursive: true, force: true });
   unlinkSync(join(dir, 'specs/direction/scene.json'));
   unlinkSync(join(dir, 'specs/direction/direction.json'));
 
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
   const reportBefore = nextProject(dir, now);
-  const cameraIncomplete = reportBefore.refusals.find(
-    r => r.code === 'INTERVIEW_INCOMPLETE' && r.field === 'interview.post.items[camera_depth].guide',
+  const compositionIncomplete = reportBefore.refusals.find(
+    r => r.code === 'INTERVIEW_INCOMPLETE' && r.field === 'interview.post.items[post_composition].guide',
   );
-  expect(cameraIncomplete).toBeDefined();
-  expect(cameraIncomplete?.code).toBe('INTERVIEW_INCOMPLETE');
-  expect(cameraIncomplete?.fix).toContain('rig-create interview-options');
-  expect(cameraIncomplete?.fix).toContain('rig-create interview-answer');
+  expect(compositionIncomplete?.fix).toContain('rig-create interview-options');
+  expect(compositionIncomplete?.fix).toContain('rig-create interview-answer');
 
-  const optionSet = JSON.parse(readFileSync(join(dir, 'evidence/interview/camera_depth.json'), 'utf8')) as JsonObject;
-  optionSet.id = 'fresh-camera-depth';
+  const optionSet = JSON.parse(readFileSync(join(dir, 'evidence/interview/post_composition.json'), 'utf8')) as JsonObject;
+  optionSet.id = 'fresh-post-composition';
   optionSet.drafted_at = new Date(now).toISOString();
   optionSet.context = optionContext(read(), 'post-interview', now, dir);
   const optionBytes = `${JSON.stringify(optionSet, null, 2)}\n`;
   mkdirSync(join(dir, 'scratch'), { recursive: true });
-  writeFileSync(join(dir, 'scratch/camera_depth.json'), optionBytes);
+  writeFileSync(join(dir, 'scratch/post_composition.json'), optionBytes);
   const recordBeforeRefusal = readFileSync(recordPath);
-  expect(() => interviewOptionsCommand(['camera_depth', dir, '--file', 'scratch/camera_depth.json'], now))
+  expect(() => interviewOptionsCommand(['post_composition', dir, '--file', 'scratch/post_composition.json'], now))
     .toThrow(expect.objectContaining({
       code: 'INTERVIEW_OPTIONS_FILE',
       message: expect.stringContaining('evidence/interview/'),
@@ -498,21 +541,29 @@ test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FI
   expect(readFileSync(recordPath)).toEqual(recordBeforeRefusal);
 
   // Planted controls: retaining the same bytes under evidence/interview/ succeeds, and answering clears that INTERVIEW_INCOMPLETE refusal.
-  const retainedPath = 'evidence/interview/fresh-camera-depth.json';
+  const retainedPath = 'evidence/interview/fresh-post-composition.json';
   writeFileSync(join(dir, retainedPath), optionBytes);
-  expect(JSON.parse(interviewOptionsCommand(['camera_depth', dir, '--file', retainedPath], now++))).toEqual({
-    path: retainedPath,
-    sha256: sha256(optionBytes),
-  });
+  const binding = { path: retainedPath, sha256: sha256(optionBytes) };
+  expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', retainedPath], now++))).toEqual(binding);
+  expect(readFileSync(join(dir, retainedPath), 'utf8')).toBe(optionBytes);
+  const resolved = resolveCandidateSet(dir, read(), 'post_composition', String(optionSet.id), now);
+  expect(resolved.binding).toEqual(binding);
+  expect(resolved.set).toEqual(optionSet);
+  const pending = nextProject(dir, now).moves;
+  expect(pending).toContainEqual(expect.objectContaining({
+    command: expect.stringContaining(`candidate open ${dir} --question post_composition --set ${optionSet.id}`),
+  }));
+  expect(pending).toContainEqual(expect.objectContaining({ role: 'human', act: expect.stringContaining('Fixed camera · 4 s') }));
+  expect(pending).toContainEqual(expect.objectContaining({
+    command: expect.stringContaining(`--set ${retainedPath} --sha256 ${binding.sha256}`),
+  }));
   const words = join(dir, 'scratch/owner-words.txt');
-  writeFileSync(words, 'Keep the fixed camera.\n');
-  interviewAnswerCommand(['camera_depth', dir, '--set', retainedPath, '--sha256', sha256(optionBytes), '--pick', 'camera_depth=keep',
-    '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++);
+  writeFileSync(words, 'Keep the fixed four-second take.\n');
+  const answer = JSON.parse(interviewAnswerCommand(['post_composition', dir, '--set', retainedPath, '--sha256', binding.sha256,
+    '--pick', 'post_composition=keep', '--by', 'owner', ...ownerChatArgs(words, new Date(now).toISOString())], now++));
+  expect(answer.choice.set).toEqual(binding);
   const reportAfter = nextProject(dir, now);
-  expect(reportAfter.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE').map(r => r.field)).toEqual([
-    'interview.post.items[post_timing].guide',
-    'interview.post.items[post_composition].guide',
-  ]);
+  expect(reportAfter.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE')).toEqual([]);
 });
 
 test('#1235 post motion and Parts scene moves name only required flags and the exact character build contents', () => {

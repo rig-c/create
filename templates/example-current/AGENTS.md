@@ -38,18 +38,20 @@ Feedback and approval never gate writes.
    recorded parts and structure; follow next.
 3. **Rig and animation (`motion`).** Build and check via next, run
    `rig-create record rig --from <dir> --config <file>`, and check the rig and
-   motion against the painting at a fixed view.
-4. **Direction (`direction`).** Ask camera/depth, timing and composition in chat
-   against the recorded rig. See `templates/example-current` for option sets.
+   motion against the painting at a fixed view. Share the recorded rig's
+   Review link once in chat when moving to direction.
+4. **Direction (`direction`).** Ask for one `post_composition` choice in chat
+   against the recorded rig. Show each option's camera and exact take length.
+   See `templates/example-current` for option sets.
    Offer wind in composition and copy Parts' exact counts and take length.
    For a recorded or adopted rig, set `drafted_at` and copy
-   `post_option_context` from `rig-create next` into `context`. Retain each set with
-   `rig-create interview-options <question> --file <set.json>`. Relay picks with
+   `post_option_context` from `rig-create next` into `context`. Retain the set with
+   `rig-create interview-options post_composition --file <set.json>`. Relay the pick with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
-   After each pick, finish next's post-interview work before advancing.
+   Finish next's post-interview work before advancing.
    Register backgrounds with `rig-create input add <path> --origin <words>`.
-   Render as next directs, then run `rig-create record motion --from <dir>`.
-   Bind options to their Parts scene in `value.compose.camera_scene: {path,sha256}`.
+   For previews, render and `rig-create record motion --from <dir>` as next directs.
+   Bind keyed options to their Parts scene with `fragment.compose.camera_scene`.
    `rig-create scene write --compose-scene <file>` and
    `rig-create direction write --file <json>` with the take and choice citations.
    Compose as next directs and run
@@ -79,7 +81,7 @@ run `rig-create job reconcile`. See the [live Review loop](https://github.com/ri
   `produces` and `bar` text, plus `asks[].prompt` and each option's `label`,
   `effect` and `reason`. Keep identifiers, producer data and quotes as supplied.
 - **Prior words.** Quote reused owner words with their source and date. For
-  the three chat choices, retain what was shown and record the concrete pick.
+  the composition choice, retain what was shown and record the concrete pick.
 - **Readings.** Name the producer command for each measurement. Run the
   readings and inspect the report and the visible result.
 

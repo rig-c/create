@@ -1,43 +1,30 @@
 import type { Amendment } from './amend.ts';
 import { hasKeyedCamera, validateCameraSceneBinding } from './camera-choice.ts';
 import { isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
-import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, sameChoiceValue, selection, validateContext } from './choices.ts';
-import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
-import { composeTilesIdle, composeWindDeclaration, readComposeWindResult } from './compose-wind.ts';
+import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, validateContext } from './choices.ts';
+import { ComposeValueError, readComposeValue } from './compose-value.ts';
+import { composeWindDeclaration, readComposeWindResult } from './compose-wind.ts';
 import { outputRoot, sha256 } from './current.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, readComposedTake, type currentDirectionSource } from './current-direction.ts';
 import { COMPOSE_CAMERA_REPORT_SPEC } from './direction-compose.ts';
 import { COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { directionFail } from './direction.ts';
-import { OWNER_CHAT_SOURCE } from './owner-chat.ts';
-import { postChoicePredatesAmendment, rebuiltTimingBasis, recordedPostChoice } from './post-timing.ts';
+import { postChoicePredatesAmendment, recordedPostChoice } from './post-timing.ts';
 import { sceneBytes } from './scene.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
-import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
+import { CURRENT_POST_QUESTION } from './waypoints.ts';
 import type { JsonObject } from './templates.ts';
 
 type Reask = { code: string; message: string };
 type RebuildChoice = { setPath: string; reask?: Reask; basis?: string };
 
-export const POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE = 'If Parts refuses, read the failure code in the terminal, register fresh option sets for camera_depth and post_composition with interview-options, and re-answer both with the owner.';
+export const POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE = 'If Parts refuses, read the failure code in the terminal. If the chosen composition needs to change, register a fresh post_composition option set with interview-options and relay the owner’s pick in chat.';
 
 export interface PostRebuild {
   from: string;
   choices: Map<string, RebuildChoice>;
   green: boolean;
-}
-
-function isExplicitFixedCamera(item: Item, set: JsonObject, choice: JsonObject): boolean {
-  if (item.state.state !== 'user' || item.state.answer.source !== OWNER_CHAT_SOURCE
-    || set.question !== item.id || !isObject(set.assembly)) return false;
-  const value = recordedPostChoice(item)?.value;
-  if (!sameChoiceValue(value, { camera: 'fixed', depth: false })) return false;
-  try { return sameChoiceValue(value, selection(set, choice).value); }
-  catch (error) {
-    if (!(error instanceof ChoiceError)) throw error;
-    return false; // check reports the invalid selection.
-  }
 }
 
 export function activePostRebuild(dir: string, project: JsonObject, items: readonly Item[], now: number, report: CheckReport,
@@ -67,19 +54,15 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
   }
   if (!isObject(live.target) || typeof live.target.record_sha256 !== 'string') return;
   const choices = new Map<string, RebuildChoice>();
-  let explicitFixedCamera = false;
+  const composition = items.find(item => item.kind === 'post' && item.id === 'post_composition');
   for (const item of items) {
-    if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) continue;
+    if (item !== composition || !('answer' in item.state)) continue;
     const choice = item.state.answer.choice;
     if (!isObject(choice) || !isObject(choice.set) || typeof choice.set.path !== 'string') continue;
     try {
       const { set } = optionFile(dir, choice.set);
       if (!postOptionRigWasReplaced(dir, project, set, live)
         && !(amendment && postChoicePredatesAmendment(item, set, amendment))) continue;
-      if (item.id === 'camera_depth' && !amendment && live.kind === 'current-rig'
-        && isObject(set.context) && set.context.kind === 'current-rig') {
-        explicitFixedCamera = isExplicitFixedCamera(item, set, choice);
-      }
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
       continue; // check reports the broken option-set binding.
@@ -97,59 +80,29 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
   }
   if (!choices.size && !motion) return;
 
-  const composition = items.find(item => item.id === 'post_composition');
-  const timing = items.find(item => item.id === 'post_timing');
   const recorded = composition && recordedPostChoice(composition);
   const value = recorded?.value;
   const composeValue = isObject(value) ? value.compose : undefined;
   const path = recorded?.path ?? composition?.path ?? 'interview.post.items[post_composition].guide';
-  let compose: ComposeValueSpec | undefined;
-  const compositionChoice = choices.get('post_composition');
-  try {
-    compose = readComposeValue(composeValue, `${path}.compose`);
-    if (compositionChoice && !compositionChoice.reask) {
+  const compositionChoice = choices.get(CURRENT_POST_QUESTION);
+  if (compositionChoice && !compositionChoice.reask) {
+    try {
+      const compose = readComposeValue(composeValue, `${path}.compose`);
       const wind = readComposeWindResult(dir, project);
       if (!wind.clips) {
         compositionChoice.reask = { code: 'INTERVIEW_OPTIONS_STALE',
           message: `${path}: ${wind.invalidMotion?.diagnostic ?? 'Parts could not read the bound rig motion for its physics-only clip names'}` };
       } else {
         compositionChoice.reask = composeWindDeclaration(value, wind.clips, path);
-        compositionChoice.basis = 'the declaration shape and current Parts physics-only clip names match';
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof ComposeValueError)) throw error;
-    if (compositionChoice) compositionChoice.reask ??= error;
-  }
-
-  const camera = choices.get('camera_depth');
-  if (camera && explicitFixedCamera && !camera.reask) {
-    camera.basis = 'the retained camera value still selects a fixed view without depth';
-  }
-  if (camera || compositionChoice) {
-    try {
-      if (isObject(composeValue) && Object.hasOwn(composeValue, 'camera_scene')) {
-        validateCameraSceneBinding(dir, `${path}.compose`, composeValue.camera_scene);
-      }
-      if (camera && !camera.reask && !explicitFixedCamera) {
-        camera.basis = compose?.camera_scene
-          ? `the selected camera scene ${String(compose.camera_scene.path)} matches its retained sha256`
-          : 'the composition has no selected keyed camera scene binding';
+        if (!compositionChoice.reask) {
+          if (compose.camera_scene) validateCameraSceneBinding(dir, `${path}.compose`, compose.camera_scene);
+          compositionChoice.basis = 'the declaration and current Parts physics-only clip names match'
+            + (compose.camera_scene ? ', and the selected camera scene matches its retained SHA-256' : '');
+        }
       }
     } catch (error) {
-      if (!(error instanceof ChoiceError)) throw error;
-      if (camera && !explicitFixedCamera) camera.reask ??= error;
-      // The binding belongs to the composition pick. A new camera answer alone cannot replace it.
-      if (compositionChoice) compositionChoice.reask ??= error;
-    }
-  }
-
-  const timingChoice = choices.get('post_timing');
-  if (timing && timingChoice && !timingChoice.reask) {
-    try { timingChoice.basis = rebuiltTimingBasis(dir, project, timing, composeTilesIdle(compose)); }
-    catch (error) {
-      if (!(error instanceof ChoiceError)) throw error;
-      timingChoice.reask = error;
+      if (!(error instanceof ComposeValueError) && !(error instanceof ChoiceError)) throw error;
+      compositionChoice.reask = error;
     }
   }
   // Parts binds what it consumes. A separate staging path keeps output from
@@ -178,7 +131,7 @@ export function verifyPostRebuildCompose(dir: string, project: JsonObject, from:
 export function postRebuildWarning(rebuild: PostRebuild): Finding | undefined {
   const summaries = [...rebuild.choices].flatMap(([id, choice]) => {
     if (choice.reask || !choice.basis) return [];
-    const status = id === 'post_timing' || rebuild.green ? 'carried' : 'carried pending compose';
+    const status = rebuild.green ? 'carried' : 'carried pending compose';
     return [`${id} ${status} (${choice.basis})`];
   });
   if (!summaries.length) return;

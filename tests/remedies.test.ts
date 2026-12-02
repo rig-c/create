@@ -479,12 +479,12 @@ test('#1157 REVIEW_ACT_TARGET_MISMATCH, REVIEW_ACT_SUBJECT_UNDECLARED, INTERVIEW
   }, 'pub-1', 1, 'req-1', []);
   const undeclaredAct = {
     kind: 'interview-picks', jobId: 'job-1', actId: 'act-1', publicationId: 'pub-1',
-    source: { optionSet: { id: 'reask-camera-depth', sha256: '2'.repeat(64) } },
-    value: { questionId: 'camera_depth' },
+    source: { optionSet: { id: 'reask-composition', sha256: '2'.repeat(64) } },
+    value: { questionId: 'post_composition' },
   } as unknown as InterviewPicksAct;
   let undeclaredErr: Refusal | undefined;
   try {
-    assertActSubjectDeclared(dir, undeclaredAct, 'interview.post.items[camera_depth]');
+    assertActSubjectDeclared(dir, undeclaredAct, 'interview.post.items[post_composition]');
   } catch (error) {
     undeclaredErr = error as Refusal;
   }
@@ -496,15 +496,15 @@ test('#1157 REVIEW_ACT_TARGET_MISMATCH, REVIEW_ACT_SUBJECT_UNDECLARED, INTERVIEW
   const p = read();
   p.stage = 'post-interview';
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(p, null, 2)}\n`);
-  const setRel = 'evidence/interview/reask-camera.json';
-  const existingItem = collectItems(read(), { collection: null }).find(item => item.id === 'camera_depth')!;
+  const setRel = 'evidence/interview/reask-composition.json';
+  const existingItem = collectItems(read(), { collection: null }).find(item => item.id === 'post_composition')!;
   const existingFragment = (existingItem.raw as JsonObject).value;
   const setBytes = `${JSON.stringify({
-    schema: OPTIONS_SPEC, id: 'reask-camera-depth', question: 'camera_depth', stage: 'post-interview',
+    schema: OPTIONS_SPEC, id: 'reask-composition', question: 'post_composition', stage: 'post-interview',
     drafted_by: 'agent', drafted_at: new Date(now + 2000).toISOString(),
     context: optionContext(read(), 'post-interview', now + 2000, dir),
     assembly: { rule: 'single' },
-    asks: [{ id: 'camera_depth', prompt: 'Confirm camera framing.', options: [
+    asks: [{ id: 'post_composition', prompt: 'Confirm camera framing.', options: [
       { id: 'keep', kind: 'value', label: 'Keep framing', effect: 'Keep current framing.', fragment: existingFragment, recommended: true, reason: 'Matches scene.' },
       { id: 'alt', kind: 'value', label: 'Tighter framing', effect: 'Crop slightly.', fragment: existingFragment, recommended: false },
       { id: 'other', kind: 'other', label: 'Other', effect: 'Custom framing.', recommended: false },
@@ -512,12 +512,12 @@ test('#1157 REVIEW_ACT_TARGET_MISMATCH, REVIEW_ACT_SUBJECT_UNDECLARED, INTERVIEW
     ] }],
   }, null, 2)}\n`;
   writeFileSync(join(dir, setRel), setBytes);
-  expect(main(['interview-options', 'camera_depth', dir, '--file', setRel], now + 2000)).toBe(0);
+  expect(main(['interview-options', 'post_composition', dir, '--file', setRel], now + 2000)).toBe(0);
 
   const reaskReport = checkProject(dir, undefined, { now: now + 3000 });
   const reaskWarn = reaskReport.warnings.find(w => w.code === 'INTERVIEW_REASK_PENDING')!;
   expect(reaskWarn).toBeDefined();
-  expect(reaskWarn.message).toContain('relay the pick with rig-create interview-answer camera_depth --owner-chat');
+  expect(reaskWarn.message).toContain('relay the pick with rig-create interview-answer post_composition --owner-chat');
   expectNoRetiredReview5Control(reaskWarn.message);
 
   let signReaskErr: Refusal | undefined;
@@ -528,14 +528,14 @@ test('#1157 REVIEW_ACT_TARGET_MISMATCH, REVIEW_ACT_SUBJECT_UNDECLARED, INTERVIEW
     signReaskErr = error as Refusal;
   }
   expect(signReaskErr?.code).toBe('SIGNOFF_REASK_PENDING');
-  expect(signReaskErr?.message).toContain('relay the owner\'s pick with rig-create interview-answer camera_depth --owner-chat before signing');
+  expect(signReaskErr?.message).toContain('relay the owner\'s pick with rig-create interview-answer post_composition --owner-chat before signing');
   expectNoRetiredReview5Control(signReaskErr!.message);
 
   // Run the named remedies: interview-answer --owner-chat (exit 0), then signoff --owner-chat (exit 0).
   writeFileSync(wordsFile, 'Keep the framing.\n');
   const ansExit = main([
-    'interview-answer', 'camera_depth', dir, '--set', setRel, '--sha256', sha256(Buffer.from(setBytes)),
-    '--pick', 'camera_depth=keep', '--by', 'owner', '--owner-chat', wordsFile,
+    'interview-answer', 'post_composition', dir, '--set', setRel, '--sha256', sha256(Buffer.from(setBytes)),
+    '--pick', 'post_composition=keep', '--by', 'owner', '--owner-chat', wordsFile,
     '--said-at', new Date(now + 4000).toISOString(), '--relayed-by', 'example-agent',
   ], now + 4000);
   expect(ansExit).toBe(0);

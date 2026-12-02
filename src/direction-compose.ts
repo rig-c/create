@@ -112,18 +112,19 @@ type ComposeClocks = {
   take: Json;
   sceneIdle: Json | undefined;
   timing?: JsonObject[];
+  sourceIdle?: number;
   produced?: { modelIdles: JsonObject[]; report: JsonObject; character: JsonObject };
   legacyDeclaration?: boolean;
 };
 
-export function validateComposeDuration(path: string, { value, take, sceneIdle, timing, produced, legacyDeclaration }: ComposeClocks): void {
+export function validateComposeDuration(path: string, { value, take, sceneIdle, timing, sourceIdle, produced, legacyDeclaration }: ComposeClocks): void {
   const choiceDuration = value.idle?.duration;
   const trackEnd = value.repeats === undefined ? value.end : undefined;
   const seconds = timing?.filter(entry => entry.loop === true).map(entry => entry.seconds);
   const source = produced?.character.idle_duration;
   const reportedTake = produced?.report.idle_duration;
-  // Legacy reports may omit the clocks. A choice using the new fields requires both.
-  const declared = hasComposeIdleDeclaration(value);
+  // Legacy reports may omit the clocks. A composition-only take requires both.
+  const declared = sourceIdle !== undefined || hasComposeIdleDeclaration(value);
   const hasSource = produced && !legacyDeclaration && (declared || source !== undefined);
   const hasReportedTake = produced && !legacyDeclaration && (declared || reportedTake !== undefined);
   const modelIdles = produced?.modelIdles.map(animation => animation.duration);
@@ -134,6 +135,7 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
     || (trackEnd !== undefined && trackEnd !== take)
     || (hasSource && (typeof source !== 'number' || !Number.isFinite(source) || source <= 0
       || (choiceDuration === undefined && source !== take) || (seconds !== undefined && !seconds.includes(source))))
+    || (sourceIdle !== undefined && (source !== sourceIdle || (value.character.idle_repeats === undefined && sourceIdle !== take)))
     || (hasReportedTake && reportedTake !== take)
     || (modelIdles && (modelIdles.length !== 1 || modelIdles[0] !== take))) {
     const figures = [
@@ -142,6 +144,7 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
       ...(seconds === undefined ? [] : [`post_timing.seconds=${seconds.map(display).join(', ') || 'missing'}`]),
       ...(trackEnd === undefined ? [] : [`idle_tracks end=${display(trackEnd)}`]),
       ...(hasSource ? [`report.characters[0].idle_duration=${display(source)}`] : []),
+      ...(sourceIdle === undefined ? [] : [`rig motion idle.duration=${display(sourceIdle)}`]),
       ...(hasReportedTake ? [`report.idle_duration=${display(reportedTake)}`] : []),
       ...(modelIdles ? [`compiled idle.duration=${modelIdles.map(display).join(', ') || 'missing'}`] : []),
     ];
@@ -182,14 +185,28 @@ export function isTiledTimingCitation(value: unknown): value is JsonObject {
     && typeof value.seconds === 'number' && Number.isFinite(value.seconds) && value.seconds > 0 && value.loop === true;
 }
 
-export function validateComposeCitations(doc: JsonObject, bad: (why: string) => never, allowDerivedTiming = false): void {
-  if (!closed(doc.citations, ['camera', 'timing', 'composition'])) bad('citations require camera, timing and composition');
-  for (const [key, guide] of [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']]) {
+export function requireCompositionCitation(citations: Json | undefined): void {
+  if (citations === undefined || (isObject(citations) && !('composition' in citations))) {
+    directionFail('DIRECTION_COMPOSE_CITATION', 'direction.citations.composition',
+      'include the recorded post_composition choice in direction write --file');
+  }
+}
+
+export function validateComposeCitations(doc: JsonObject, bad: (why: string) => never, current = false): 'composition' | 'legacy' {
+  if (current) requireCompositionCitation(doc.citations);
+  const compositionOnly = current && closed(doc.citations, ['composition']);
+  if (!compositionOnly && !closed(doc.citations, ['camera', 'timing', 'composition'])) {
+    bad(current ? 'citations require composition alone or the retained camera, timing and composition forms' : 'citations require camera, timing and composition');
+  }
+  const sections = compositionOnly ? [['composition', 'post_composition']]
+    : [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']];
+  for (const [key, guide] of sections) {
     const c = (doc.citations as JsonObject)[key!];
-    if (key === 'timing' && allowDerivedTiming && isTiledTimingCitation(c)) continue;
+    if (key === 'timing' && current && isTiledTimingCitation(c)) continue;
     if (!(closed(c, ['guide', 'asks', 'quote']) && typeof c.quote === 'string' && c.quote.trim().length > 0
       || closed(c, ['guide', 'asks', 'delegated']) && c.delegated === true) || c.guide !== guide || !equal(c.asks, [guide])) bad(`${key}: cite the exact guide/ask with quote or delegated:true`);
   }
+  return compositionOnly ? 'composition' : 'legacy';
 }
 
 export type ComposeBounds = [number, number, number, number];

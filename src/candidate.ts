@@ -6,7 +6,7 @@ import { hasKeyedCamera, validateCameraOptions } from './camera-choice.ts';
 import { readCandidateWindAttempt, retainWindRefusal } from './candidate-wind-refusal.ts';
 import { eligibleWindRefusalClips } from './compose-wind.ts';
 import { collectItems, isObject, loadCollection, type Item } from './check.ts';
-import { optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
+import { compositionModelIdleDuration, declaredCompositionDuration, optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
 import { composableOptions, readComposeValue } from './compose-value.ts';
 import { currentFileBinding, outputRoot, sha256, treeFiles } from './current.ts';
 import { composeValueMismatch, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
@@ -96,7 +96,7 @@ function cameraFreeScene(sourcePath: string, value: ReturnType<typeof readCompos
     characters: [{ id: ids[0]!, build: relative(build), offset, ...(scale === undefined ? {} : { scale }),
       ...(with_idle === undefined ? {} : { with_idle }), ...(idle_repeats === undefined ? {} : { idle_repeats }), canvas_clip: true }],
     plates: value.plates.map(plate => ({ ...plate, image: relative(plate.image), provenance: 'unknown' })),
-    animations: { idle: { duration: value.idle?.duration ?? value.end ?? duration, loop: true, tracks: value.idle_tracks as unknown as JsonObject[] } },
+    animations: { idle: { duration, loop: true, tracks: value.idle_tracks as unknown as JsonObject[] } },
     ...(value.repeats === undefined ? {} : { repeats: value.repeats }),
   };
 }
@@ -117,12 +117,12 @@ export function prepareCandidateScene(root: string, project: JsonObject, option:
   } else {
     const modelPath = String(rig.model.path);
     const model = directionJson(sceneBytes(root, modelPath, 'SCENE_MODEL_MISMATCH', snapshots), modelPath);
-    const duration = objects(model.animations).find(animation => animation.name === 'idle')?.duration;
-    if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+    const duration = compositionModelIdleDuration(model);
+    if (duration === undefined) {
       directionFail('DIRECTION_COMPOSE_DURATION', modelPath, 'restore a current model with a positive idle duration');
     }
     const build = adopted ? ADOPTED_COMPOSE_BUILD : stageCurrentCandidateBuild(root, project, posix.join(posix.dirname(generatedPath), 'character'), snapshots);
-    scene = cameraFreeScene(generatedPath, value, build, duration);
+    scene = cameraFreeScene(generatedPath, value, build, declaredCompositionDuration(value) ?? duration);
     const bytes = Buffer.from(`${JSON.stringify(scene, null, 2)}\n`);
     source = { path: generatedPath, sha256: sha256(bytes) };
     writeFileSync(join(root, generatedPath), bytes, { flag: 'wx', mode: 0o600 });

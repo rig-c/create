@@ -23,9 +23,11 @@ Read this before choosing work. It ranks every issue in this repository.
    blocks, and follow it until it lands. Don't work around the gap here.
 3. **On the current path no stage waits for an approval; owner words go
    through the relayed chat.** The agent tells the owner each stage's plan
-   once in chat and moves on (owner ruling 2026-11-27). The three
-   post-interview questions (`camera_depth`, `post_timing`,
-   `post_composition`) stay chat questions: they are choices, not approvals.
+   once in chat and moves on (owner ruling 2026-11-27). Share the recorded
+   rig's Review link once in chat at the transition to direction. New
+   post-interviews ask only `post_composition`. The option carries the
+   camera and take length. Relay the choice in chat without an approval gate.
+   Existing `camera_depth` and `post_timing` records retain their validation.
    Interview answers, and a stage signoff when the owner actually said
    something about a stage, relay owner chat through the existing writers
    with

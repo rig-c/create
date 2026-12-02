@@ -32,7 +32,7 @@ test('candidate scene copies the option wind declarations and retains the source
     repeats: { idle: 3 },
   });
   expect(compositionOptionText(f.root, f.project, option)).toEqual({
-    label: `${option.label} (Fixed camera · 12 s)`, effect: option.effect, reason: option.reason,
+    label: `${option.label} (Fixed camera · 12 s)`, effect: String(option.effect), reason: option.reason,
   });
 });
 

@@ -272,12 +272,14 @@ test('#1235 post-interview background registration move clears once plates are r
   expect(oneRegistered.awaits).toContain('inputs');
   expect(oneRegistered.moves.some(move => move.command === placeholderCommand)).toBe(true);
 
-  // Registering the second plate clears the move and awaits entry before the composition pick.
+  // Registering the second plate clears input work while motion still precedes the pick.
   expect(inputCommand(['add', 'inputs/foreground.png', dir, '--origin', 'Synthetic foreground plate'], EXAMPLE_NOW + 5000).exit).toBe(0);
   const bothRegistered = nextProject(dir, EXAMPLE_NOW + 6000);
-  expect(bothRegistered.refusals.map(r => r.code)).toEqual(['INTERVIEW_INCOMPLETE']);
+  expect(bothRegistered.refusals).toEqual([]);
   expect(bothRegistered.awaits).not.toContain('inputs');
   expect(bothRegistered.moves.filter(move => move.field === 'inputs')).toEqual([]);
+  expect(bothRegistered.moves).toContainEqual(expect.objectContaining({ field: 'current.motion' }));
+  expect(bothRegistered.moves.some(move => move.command?.startsWith('rig-create interview-options post_composition '))).toBe(false);
 
   // Planted control: unregistering one plate makes the move and 'inputs' await reappear.
   const unregisteredOne = read();

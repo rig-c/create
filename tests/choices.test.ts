@@ -684,6 +684,55 @@ for(const decided of [false,true]){
   });
 }
 
+test('a new non-correction choice answer on a member with a live stage signoff succeeds while keeping other INTERVIEW_CHOICE_INVALID guards', () => {
+  const w = inheritedWorking();
+  const q = obj(arr(obj(w.parent.interview).framing)[0]);
+  q.answer = { ...obj(q.answer), value: 'per-member' };
+  writeFileSync(w.parentFile, JSON.stringify(w.parent));
+  const parentBytes = readFileSync(w.parentFile);
+
+  // Clear pending_options briefly to record a live stage signoff while reference is silent (non-correction).
+  const p = load(w.dir);
+  const pending = framing(p, 'reference').pending_options;
+  delete framing(p, 'reference').pending_options;
+  p.current = {};
+  save(w.dir, p);
+  const signWords = join(w.dir, 'sign.txt');
+  writeFileSync(signWords, 'Stage signoff in chat.\n');
+  testClock.set(sourceDraftAt + 2_000);
+  expect(signoffCommand(['interview', w.dir, '--by', 'owner', ...ownerChatArgs(signWords)]).exit).toBe(0);
+
+  // Restore the registered pending option set for reference.
+  const signed = load(w.dir);
+  framing(signed, 'reference').pending_options = pending;
+  save(w.dir, signed);
+  expect(collectItems(load(w.dir), { collection: w.parent }).find(i => i.id === 'reference')!.state.state).toBe('silent');
+
+  // Missing parent collection still refuses INTERVIEW_CHOICE_INVALID byte-identically.
+  rmSync(w.parentFile);
+  const before = readFileSync(join(w.dir, 'project.json'));
+  expect(code(() => overrideAnswer(w))).toBe('INTERVIEW_CHOICE_INVALID');
+  expect(readFileSync(join(w.dir, 'project.json'))).toEqual(before);
+  writeFileSync(w.parentFile, parentBytes);
+
+  // Unknown option and agent-authored relay still refuse INTERVIEW_CHOICE_INVALID byte-identically.
+  const chatWords = join(w.dir, 'pick.txt');
+  writeFileSync(chatWords, 'Keep the shown reference.\n');
+  testClock.set(sourceDraftAt + 4_000);
+  expect(code(() => interviewAnswerCommand(['reference', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'user', '--pick', 'reference=missing']))).toBe('INTERVIEW_CHOICE_INVALID');
+  expect(code(() => rawInterviewAnswer(['reference', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'agent', '--pick', 'reference=keep', ...ownerChatArgs(chatWords)], testClock.now()))).toBe('INTERVIEW_CHOICE_INVALID');
+  expect(readFileSync(join(w.dir, 'project.json'))).toEqual(before);
+
+  // The non-correction choice answer records cleanly despite the live interview signoff.
+  const selected = JSON.parse(rawInterviewAnswer(['reference', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'reference=keep', ...ownerChatArgs(chatWords)], testClock.now()));
+  expect(selected.basis).toBe('own');
+  expect(selected.owner_words).toBe('Keep the shown reference.\n');
+  expect(readFileSync(w.parentFile)).toEqual(parentBytes);
+  const report = checkProject(w.dir);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toEqual([]);
+});
+
 test.each(['rig_type','motion'])('owner chat retains exact words beside checked picks with shared images: %s', question => {
   const w=working(question);const words='  Keep the shown choice.\r\n';const file=join(w.dir,'owner.txt');writeFileSync(file,words);
   const said=new Date(testClock.now()-500).toISOString();

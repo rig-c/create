@@ -10,10 +10,9 @@ import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
-import { answered, asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, collectionAnswer, type Item } from './check.ts';
-import { approvalStageOfGuide, currentStepPlan, planStepOfGuide, STEP_PLAN_SOURCE, stepPlanValue, VALUE_QUESTIONS } from './stages.ts';
+import { answered, asArray, checkProject, collectItems, isObject, loadCollection, collectionAnswer, type Item } from './check.ts';
+import { currentStepPlan, planStepOfGuide, STEP_PLAN_SOURCE, stepPlanValue, VALUE_QUESTIONS } from './stages.ts';
 import { SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
-import { collectReopens, liveSignoff } from './reopen.ts';
 import { readProject } from './feedback.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -121,14 +120,11 @@ export function save(file: string, dir: string, original: JsonObject, candidate:
   const tmp = join(dirname(file), `.interview-${process.pid}-${crypto.randomUUID()}.tmp`);
   writeFileSync(tmp,`${JSON.stringify(candidate,null,2)}\n`, { flag: 'wx' }); renameSync(tmp,file);
 }
-function checkNewAnswer(dir: string, project: JsonObject, item: Item, correction = false): void {
+function checkNewAnswer(dir: string, project: JsonObject, item: Item): void {
   if (item.path === 'intake.choice.answer') {
     if (choiceAdoption(project, item) === null) refuse('INTERVIEW_CHOICE_REQUIRED', 'intake.choice: adopt choices before recording a new choice');
     return;
   }
-  const stage = approvalStageOfGuide(item.id,item.kind === 'post',true);
-  const reopens = collectReopens(project,[]);
-  if (!correction && collectSignoffs(project,[]).some(s => s.stage === stage && s.checkpoint === null && liveSignoff(reopens,s.stage,s.at))) refuse('INTERVIEW_CHOICE_INVALID', `${item.path}: approval is still live; resolve the missing earlier answer with the owner and record amend ${stage === 'plan-approved' ? 'interview' : stage} before adding it`);
   if (choiceAdoption(project, item) === null) refuse('INTERVIEW_CHOICE_REQUIRED', `${item.path}: adopt order@2 with interview-options --adopt before recording new choices`);
   if (isObject(item.raw) && item.raw.basis === 'inherited') {
     // This changes the local member record, never its resolved collection source.
@@ -281,7 +277,7 @@ function prepareInterviewAnswer(
   chat: ReturnType<typeof readOwnerChat>,
 ): AnswerDraft {
   const correction = answered(item.state);
-  checkNewAnswer(dir,project,item,correction);
+  checkNewAnswer(dir,project,item);
   const binding = {path:opts.one['--set'] as string,sha256:opts.one['--sha256'] as string};
   const registered = item.record.pending_options;
   if (isObject(registered) && binding.sha256 !== registered.sha256) refuse('INTERVIEW_OPTIONS_STALE',`${item.path}: displayed set sha differs from the registered set; refresh the questionnaire`);

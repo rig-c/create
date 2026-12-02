@@ -969,7 +969,8 @@ test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted deriv
   expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', directionPath], stepNow()).exit).toBe(0);
 
   const accepted = checkProjectAt(dir, undefined, { now });
-  expect(accepted).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [] });
+  expect(accepted).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
+  expect(accepted.warnings.map(f => f.code)).toEqual(['QUESTION_SET_STALE']);
 
   // Rebuild the rig with a mesh change that does not touch motion, then record rig directly.
   const rebuiltConfig = 'specs/rig/rebuilt-mesh.json';

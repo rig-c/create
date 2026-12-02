@@ -367,6 +367,13 @@ test('recording without --version binds current.direction, gates direction-revie
   expect(findings(f.dir).refusals).toEqual([]);
 });
 
+test('current direction without numbered verdicts refuses migration feedback', () => {
+  const { dir } = cloneFixture();
+  refusesByteIdentical(dir, 'DIRECTION_FEEDBACK_REF_INVALID', 1, () => recordCommand([
+    'direction', dir, '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH, '--answers-feedback', '2:0',
+  ], testClock.now()));
+});
+
 test('missing, malformed or spec-unbound current.direction and invalid flag combinations refuse byte-identically', () => {
   const f = cloneFixture('2026-11-26T09:10:00Z');
 

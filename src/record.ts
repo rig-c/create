@@ -946,7 +946,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
         const ref = parseFeedbackPair(pair);
         const key = ref && `${ref.version}:${ref.verdict}`;
         if (!ref || !key || !openPairs.has(key)) {
-          const finding = directionFeedbackRefFinding(`current.direction.answers_feedback[${refs.length}]`, `${JSON.stringify(pair)} does not identify an open direction-review bounce`);
+          const finding = directionFeedbackRefFinding(`current.direction.answers_feedback[${refs.length}]`, `${JSON.stringify(pair)} does not identify a retained open numbered direction-review verdict`);
           refuse(finding.code, finding.message);
         }
         if (!missing.delete(key)) {
@@ -963,7 +963,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
         const verdict = key ? openPairs.get(key) : undefined;
         const path = `current.direction.leaves_feedback[${leaves.length}]`;
         if (!ref || !key || !verdict?.at || !(Date.parse(verdict.at) <= now) || !details) {
-          refuse('DIRECTION_FEEDBACK_LEAVE_INVALID', `${path}: ${JSON.stringify(value)} must name an open direction-review verdict at or before this recording, owner or agent, and a nonblank reason of at most 300 characters. Use --leaves-feedback '<N>:<K>=<owner|agent>:<reason>'`);
+          refuse('DIRECTION_FEEDBACK_LEAVE_INVALID', `${path}: ${JSON.stringify(value)} must name a retained open numbered direction-review verdict at or before this recording, owner or agent, and a nonblank reason of at most 300 characters. Use --leaves-feedback '<N>:<K>=<owner|agent>:<reason>'`);
         }
         if (!missing.delete(key)) {
           refuse('DIRECTION_FEEDBACK_DISPOSITION_CONFLICT', `${path}: ${key} already has a disposition. Use exactly one --answers-feedback or --leaves-feedback flag for this verdict`);

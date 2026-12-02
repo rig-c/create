@@ -141,6 +141,7 @@ test('mesh-only act records both attachments once and adopts their final chained
   const left = entry('left');
   const right = entry('right');
   const f = fixture(left, left, right);
+  expect(load(f.record).corrections).toEqual([]);
   const applied = f.apply();
   expect(applied.map(result => result.status)).toEqual(['applied', 'applied']);
   const project = load(f.record);

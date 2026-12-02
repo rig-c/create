@@ -105,6 +105,14 @@ test('#1106 next routes a live numbered direction bounce through current outputs
     const adopted = JSON.parse(adoptedBytes.toString('utf8')) as JsonObject;
     expect(adopted).toMatchObject({ versions: beforeAdoption.versions, current: { rig: { adopted: { version: 1 } } } });
 
+    const model = 'derived/review/v1/out/check/build/skeleton.model.json';
+    const pending = { ...adopted, corrections: [{ schema: 'rig-create/correction@1', id: 'legacy-open', path: 'described',
+      stage: 'rig-review', at: testClock.iso(), by: 'user', verbatim: 'Review the retained rig.',
+      on: { kind: 'rig', n: 1, config: obj(obj(arr(adopted.versions)[0]).provenance).config!, model: { path: model, sha256: sha256(readFileSync(join(dir, model))) } },
+      artifact: { kind: 'description' }, outcome: null, resolves: null }] };
+    expect(checkProject(dir, pending).refusals).toContainEqual(expect.objectContaining({
+      code: 'CORRECTION_PENDING', path: 'corrections[legacy-open]',
+    }));
     const current = expectDeferredDirectionFeedback(dir, 3, 0);
     expect(current.moves.some(move => move.field === 'current.rig')).toBe(false);
     expect(current.moves).toContainEqual(expect.objectContaining({ field: 'current.motion',

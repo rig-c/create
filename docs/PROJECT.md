@@ -1019,7 +1019,7 @@ Amendments and historical reopens preserve every version and verdict. Numbered
 `versions[]` entries are read-only history; new builds record into `current`
 through `record parts`, `record rig`, `record motion` and `record direction`.
 
-After a human bounce on a numbered post adopted into `current.direction`,
+For migration of a retained human bounce on a numbered post adopted into `current.direction`,
 `next` reads check's `FEEDBACK_OPEN` finding and names the rebuild route.
 For each open numbered direction-review verdict, `record direction --from`
 requires either `--answers-feedback <version>:<verdict-index>` or

@@ -185,7 +185,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         const report = nextProject(dir, now);
         expect(commands(report, `rig-create signoff ${args[1]}`)).toEqual([]);
         expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
-        writers++;
+        expect(report.moves.some(move => move.role === 'agent' && move.command?.startsWith('rig-create advance '))).toBe(true);
       } else if (writer !== 'init') {
         if (skipSignoffs && writer === 'advance' && args[1] === 'motion') {
           const path = join(dir, 'project.json');
@@ -201,6 +201,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         const { report, offered } = assertOffered(`rig-create ${args.slice(0, words).join(' ')}`, now);
         if (writer === 'advance') {
           expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
+          expect(commands(report, 'rig-create signoff')).toEqual([]);
           const stages = report.moves.flatMap(move => /^rig-create advance (\S+) /.exec(move.command ?? '')?.[1] ?? []);
           expect(stages.every(stage => STAGE_VALUES.includes(stage))).toBe(true);
           if (args[1] === 'direction') {
@@ -284,9 +285,9 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   } : undefined, !skipSignoffs);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  expect(asArray(project.signoffs)).toHaveLength(skipSignoffs ? 0 : 3);
   if (skipSignoffs) {
-    const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-    if (asArray(project.signoffs).length !== 0) throw new Error(`expected 0 signoffs, found ${asArray(project.signoffs).length}`);
     if (humanWriters !== 1) throw new Error(`expected 1 human pick writers, saw ${humanWriters}`);
     const planText = new Map([
       ['parts', 'Build a standing idle character. Use core projection and keep the synthetic painted outlines.'],
@@ -322,13 +323,13 @@ if (process.argv[2] === '--render-picked-candidate') {
 } else if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
 } else {
-  test('#1057 the current example replays only writers offered by next', () => {
+  test('#1057 the current example follows next and accepts volunteered signoffs', () => {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay')], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=4 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 

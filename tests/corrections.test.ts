@@ -12,12 +12,12 @@ import { PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
 import { partsCheckRecord } from '../src/parts-check.ts';
 import { Refusal } from '../src/refusal.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
-import { hasStageOrder, LEGACY_STAGE_VALUES } from '../src/stages.ts';
+import { hasStageOrder, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { correctionFixture, correctionCommentsFixture, commentsReviewRunner, COMMENTS_APPLY_ID } from './correction-fixture.ts';
-import { checkCorrections, checkProject, assertCorrectionApproval, correctionCommand, derivedCommand, diffClassesCommand, signoffCommand, testClock } from './clock.ts';
+import { advanceCommand, checkCorrections, checkProject, assertCorrectionApproval, correctionCommand, derivedCommand, diffClassesCommand, signoffCommand, testClock } from './clock.ts';
 import { clockedCli } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
@@ -37,6 +37,40 @@ function close(d:string,args:string[],extra:string[]=[]){testClock.set(new Date(
 test('described post correction preserves exact words, requires explicit output and closes once',()=>{
  const f=fixture();record(f.dir,f.args);let p=load(f.dir);let r=(p.corrections as JsonObject[])[0]!;expect(r.verbatim).toBe('Keep the precise words.  \r\n');expect(check(f.dir).warnings.map(w=>w.code)).toEqual(['CORRECTION_OPEN']);expect(correctionApprovalFindings(p,'direction-review').map(x=>x.code)).toEqual(['CORRECTION_PENDING']);close(f.dir,f.outcome);expect(check(f.dir).refusals).toEqual([]);expect(check(f.dir).warnings).toEqual([]);r=(load(f.dir).corrections as JsonObject[])[0]!;expect((r.closure as JsonObject).by).toBe('agent');rejected(f.dir,'CORRECTION_OUTCOME',()=>close(f.dir,f.outcome));
 });
+test('#1319 a described rig correction records in motion and blocks the move to direction while open', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'correction-motion-'));
+  roots.push(dir);
+  cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review'), dir, { recursive: true });
+
+  const historical = load(dir);
+  expect(historical.stage).toBe('rig-review');
+  expect(checkProject(dir).refusals).toEqual([]);
+  expect(advanceCommand(['motion', dir]).exit).toBe(0);
+  const inMotion = load(dir);
+  expect(inMotion.stage).toBe('motion');
+  const advances = inMotion.advances as JsonObject[];
+  expect(advances.slice(0, -1)).toEqual(historical.advances!);
+  expect(advances.at(-1)).toMatchObject({ stage: 'motion', from_stage: 'rigging', order: PROJECT_STAGE_ORDER });
+
+  testClock.set(testClock.now() + 1000);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Adjust the synthetic rig before continuing.\n');
+  expect(correctionCommand(['record', dir, '--id', 'rig-fix', '--path', 'described', '--stage', 'rig-review',
+    '--version', '1', '--by', 'owner', '--verbatim-file', words]).exit).toBe(0);
+  const recorded = load(dir);
+  expect(recorded.stage).toBe('motion');
+  expect(recorded.advances).toEqual(advances);
+  expect((recorded.corrections as JsonObject[]).at(-1)).toMatchObject({
+    id: 'rig-fix', stage: 'rig-review', outcome: null, on: { kind: 'rig', n: 1 },
+  });
+  const report = checkProject(dir);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'CORRECTION_OPEN' }));
+
+  testClock.set(testClock.now() + 1000);
+  rejected(dir, 'CORRECTION_PENDING', () => advanceCommand(['direction', dir]));
+});
+
 test('explicit adoption is idempotent and malformed contracts cannot become legacy',()=>{const f=fixture();const bytes=readFileSync(join(f.dir,'project.json'));correctionCommand(['--adopt',f.dir]);expect(readFileSync(join(f.dir,'project.json'))).toEqual(bytes);const p=load(f.dir);p.corrections_contract={schema:'unknown',adopted_at:'bad'};expect(check(f.dir,p).refusals.map(f=>f.code)).toContain('CORRECTION_CONTRACT_INVALID');delete p.corrections_contract;expect(check(f.dir,p).warnings.map(f=>f.code)).toEqual(['CORRECTION_PATH_LEGACY']);});
 test('stage-1 parts corrections exist before a version and approved parts must match outcome',()=>{const f=fixture('parts');record(f.dir,f.args);close(f.dir,f.outcome);expect(load(f.dir).versions).toEqual([]);expect(check(f.dir).refusals).toEqual([]);expect(correctionApprovalFindings(load(f.dir),'parts-review',{draft_id:'wrong'}).map(x=>x.code)).toEqual(['CORRECTION_OUTCOME']);});
 test('synthetic shape-only applied-and-checked binds retained session and outcome; no producer gate proof',()=>{const f=fixture('rig');record(f.dir,f.args,'made',['--feedback-file','evidence/feedback.json','--item','synthetic-apply']);close(f.dir,f.outcome);expect(check(f.dir)).toMatchObject({refusals:[],warnings:[]});});

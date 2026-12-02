@@ -31,13 +31,14 @@ function aliasedRoot(root: string): string {
   return alias;
 }
 
-test('checkpoint root aliases preserve writer and normal checker evidence reads', () => {
+test('checkpoint root aliases preserve retained checker evidence reads', () => {
   const f = checkpointWorkspace();
   const alias = aliasedRoot(f.root);
   expect(alias).not.toBe(realpathSync(alias));
   expect(checkProject(alias, undefined, { now: TEST_NOW }).refusals).toEqual([]);
   f.attach();
-  expect(checkpointEvidenceCommand([alias, '--file', 'evidence/checkpoint/packets.json'], TEST_NOW).exit).toBe(0);
+  unchanged(f.root, () => checkpointEvidenceCommand([alias, '--file', 'evidence/checkpoint/packets.json'], TEST_NOW),
+    'CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED');
   const before = readFileSync(join(f.root, 'project.json'));
   expect(checkProject(alias, undefined, { now: TEST_NOW }).refusals).toEqual([]);
   const recorded = checkProject(alias, undefined, { now: TEST_NOW, recordReads: true });
@@ -69,16 +70,16 @@ test('checkpoint missing evidence files retain their named refusal under a root 
   unchanged(f.root, () => f.attach(), 'CHECKPOINT_EVIDENCE_PATH_REFUSED');
 });
 
-test('checkpoint writer and CLI preserve all four images, 103 rows, exact text and historical absence', () => {
+test('retired checkpoint writer refuses while retained evidence preserves all images, rows and exact text', () => {
   const f = checkpointWorkspace();
   expect(checkProject(f.root, undefined, { now: TEST_NOW }).refusals).toEqual([]);
   const before = readFileSync(join(f.root, 'project.json'));
   expect(readCheckpointEvidence(f.root, project(f.root))).toBeUndefined();
-  expect(main(['checkpoint-evidence', f.root, '--file', 'evidence/checkpoint/packets.json'], TEST_NOW)).toBe(1);
+  expect(main(['checkpoint-evidence', f.root, '--file', 'evidence/checkpoint/packets.json'], TEST_NOW)).toBe(2);
   expect(readFileSync(join(f.root, 'project.json'))).toEqual(before);
-  expect(f.attach().exit).toBe(0);
+  f.attach();
   const written = readFileSync(join(f.root, 'project.json'));
-  expect(f.attach().exit).toBe(0);
+  f.attach();
   expect(readFileSync(join(f.root, 'project.json'))).toEqual(written);
   const record = project(f.root);
   expect(readCheckpointEvidence(f.root, record)).toEqual([f.packet]);
@@ -141,8 +142,10 @@ test('attach then clear permits ordinary plan revision and removal of the last a
 test('clear refuses conflicting options, held locks and an unchecked record without changing project bytes', () => {
   const f = checkpointWorkspace();
   f.attach();
-  for (const flags of [['--clear', '--file', 'evidence/checkpoint/packets.json'], ['--file', 'missing.json', '--clear'],
-    ['--clear', '--clear'], ['--clear=true'], ['--clear', '--rows', 'pairFrames'], []]) {
+  for (const flags of [['--clear', '--file', 'evidence/checkpoint/packets.json'], ['--file=missing.json', '--clear']]) {
+    unchanged(f.root, () => checkpointEvidenceCommand([f.root, ...flags], TEST_NOW), 'CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED');
+  }
+  for (const flags of [['--clear', '--clear'], ['--clear=true'], ['--clear', '--rows', 'pairFrames'], []]) {
     unchanged(f.root, () => checkpointEvidenceCommand([f.root, ...flags], TEST_NOW), 'CHECKPOINT_EVIDENCE_USAGE');
   }
   unchanged(f.root, () => checkpointTableCommand([f.root, '--clear']), 'CHECKPOINT_EVIDENCE_USAGE');
@@ -186,7 +189,7 @@ test('#825 reordered legacy input retains the pre-change Create packet bytes', (
   expect(Buffer.from(JSON.stringify(packet))).toEqual(golden);
 });
 
-test('#825 the writer canonicalizes a reordered pair and replays the exact record bytes', () => {
+test('#825 the retained packet parser canonicalizes reordered pairs byte for byte', () => {
   const f = checkpointWorkspace();
   const record = project(f.root);
   const [beforeTile, afterTile] = f.packet.tiles;
@@ -202,10 +205,10 @@ test('#825 the writer canonicalizes a reordered pair and replays the exact recor
   };
   const file = join(f.root, 'project.json');
   obj(record.plan).checkpoint_evidence = [canonical];
-  expect(f.attach([reordered]).exit).toBe(0);
+  f.attach([reordered]);
   const written = readFileSync(file);
   expect(written).toEqual(Buffer.from(JSON.stringify(record, null, 2) + '\n'));
-  expect(f.attach([canonical]).exit).toBe(0);
+  f.attach([canonical]);
   expect(readFileSync(file)).toEqual(written);
   expect(checkProject(f.root, undefined, { now: TEST_NOW }).refusals).toEqual([]);
 });
@@ -215,7 +218,7 @@ function expectPacketRefusal(f: ReturnType<typeof checkpointWorkspace>, packets:
   obj(record.plan).checkpoint_evidence = packets;
   const findings: Finding[] = [];
   checkCheckpointEvidence(f.root, record, findings);
-  const prefix = `${path}: supply the sealed checkpoint packet through checkpoint-evidence --file; `;
+  const prefix = `${path}: restore the original sealed checkpoint packet and its recorded assets; `;
   expect(findings).toEqual([{ code, path, message: expect.stringContaining(prefix) }]);
   expect(findings[0]!.message.length).toBeGreaterThan(prefix.length);
   const file = join(f.root, 'project.json');
@@ -224,7 +227,7 @@ function expectPacketRefusal(f: ReturnType<typeof checkpointWorkspace>, packets:
   expect(readFileSync(file)).toEqual(before);
 }
 
-test('#825 invalid pairs refuse at the packet or side path in the writer and checker', () => {
+test('#825 invalid retained pairs refuse at the packet or side path', () => {
   const f = checkpointWorkspace();
   f.attach();
   const second = { ...f.packet, checkpointId: 'seethrough', planStepId: 'seethrough' };
@@ -273,7 +276,7 @@ test('#825 other Review parser refusals carry their member and tile index', () =
   }
 });
 
-test('unsafe, drifted and symlinked evidence refuses through the writer and the same checker codes', () => {
+test('unsafe, drifted and symlinked retained evidence keeps its checker codes', () => {
   const f = checkpointWorkspace();
   for (const path of ['../escape', '/absolute', 'a//b', 'a/./b', 'a\\b', 'a%2fb', 'a?b']) {
     unchanged(f.root, () => f.attach([{ ...f.packet, table: { ...obj(f.packet.table), path } }]), 'CHECKPOINT_EVIDENCE_INVALID');

@@ -497,13 +497,12 @@ test('a plan replace under a signed plan no longer refuses', () => {
     '--does', 'Assemble updated synthetic layers after plan approval.',
     '--produces', 'Updated assembled parts directory',
     '--bar', 'Parts check passes with zero refusals.',
-    '--checkpoint-proposed', 'false',
     '--by', 'agent',
   ], now);
   expect(replaced.exit).toBe(0);
 
   const afterStep = arr(obj(read(root).plan).steps).map(obj).find(step => step.id === 'assemble')!;
-  expect(afterStep.checkpoint).toBeNull();
+  expect(afterStep).not.toHaveProperty('checkpoint');
   expect(checkProject(root, undefined, { now: now + 1000 }).refusals).toEqual([]);
   const checked = interviewCommand(['--check', root, '--json'], now + 1000);
   expect(checked.exit).toBe(0);

@@ -218,7 +218,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     assertCleanSharedPaths(initRepo, ro[0], false);
   }
 
-  // 1. Exercise input, owner-language, plan (propose/feedback/add/revise/remove/replace/bar-amend/checkpoint-withdraw), interview-decision, interview-options, interview-answer on initRepo
+  // 1. Exercise input, owner-language, plan (propose/feedback/add/revise/remove/replace/bar-amend), interview-decision, interview-options, interview-answer on initRepo
   writeFileSync(join(initDir, 'inputs/painting.png'), readFileSync(join(import.meta.dir, '../templates/example-current/inputs/painting.png')));
   await exercise('input', initRepo, () => {
     runCli(initRepo, 'input', 'add', 'inputs/painting.png', initDir, '--origin', 'census source');
@@ -250,13 +250,13 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
 
   await exercise('plan', initRepo, () => {
     runCli(initRepo, 'plan', 'feedback', 'parts', initDir, '--words-file', 'scratch/fb.txt', '--by', 'owner', '--said-at', saidAt, '--relayed-by', 'agent');
-    runCli(initRepo, 'plan', 'add', 'assemble', initDir, '--by', 'agent', '--phase', 'rig', '--order', '1', '--does', 'Assemble parts.', '--produces', 'Parts output.', '--rests-on', 'assemble', '--bar', 'Parts check exits with <= 0 refusals.', '--checkpoint-proposed', 'false');
+    runCli(initRepo, 'plan', 'add', 'assemble', initDir, '--by', 'agent', '--phase', 'rig', '--order', '1', '--does', 'Assemble parts.', '--produces', 'Parts output.', '--rests-on', 'assemble', '--bar', 'Parts check exits with <= 0 refusals.');
     runCli(initRepo, 'plan', 'revise', 'assemble', initDir, '--by', 'agent', '--does', 'Assemble parts cleanly.');
-    runCli(initRepo, 'plan', 'replace', 'assemble', initDir, '--by', 'agent', '--phase', 'rig', '--order', '1', '--does', 'Assemble parts v2.', '--produces', 'Parts output.', '--rests-on', 'assemble', '--bar', 'Parts check exits with <= 0 refusals.', '--checkpoint-proposed', 'false');
+    runCli(initRepo, 'plan', 'replace', 'assemble', initDir, '--by', 'agent', '--phase', 'rig', '--order', '1', '--does', 'Assemble parts v2.', '--produces', 'Parts output.', '--rests-on', 'assemble', '--bar', 'Parts check exits with <= 0 refusals.');
     writeFileSync(join(initDir, 'scratch/bar-words.txt'), 'Keep parts check refusals = 0.\n');
     writeFileSync(join(initDir, 'scratch/bar-text.txt'), 'Parts check exits with refusals = 0.');
     runCli(initRepo, 'plan', 'bar-amend', 'assemble', initDir, '--by', 'operator', '--reason-file', 'scratch/reason.txt', '--quote-file', 'scratch/bar-words.txt', '--bar-file', 'scratch/bar-text.txt');
-    runCli(initRepo, 'plan', 'add', 'seethrough', initDir, '--by', 'agent', '--phase', 'rig', '--order', '2', '--does', 'Temp.', '--produces', 'Temp.', '--rests-on', 'seethrough', '--bar', 'Parts check exits with <= 0 refusals.', '--checkpoint-proposed', 'false');
+    runCli(initRepo, 'plan', 'add', 'seethrough', initDir, '--by', 'agent', '--phase', 'rig', '--order', '2', '--does', 'Temp.', '--produces', 'Temp.', '--rests-on', 'seethrough', '--bar', 'Parts check exits with <= 0 refusals.');
     runCli(initRepo, 'plan', 'remove', 'seethrough', initDir, '--by', 'agent');
   })();
 
@@ -368,15 +368,14 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
 
   // checkpoint-evidence
   const cw = checkpointWorkspace();
+  cw.attach();
   const cpRepo: Repo = { dir: cw.root, env };
   writeFileSync(join(cw.root, '.gitignore'), GITIGNORE);
   git(cpRepo, 'init', '-q');
   git(cpRepo, 'add', '--', '.');
   seedCommit(cpRepo, 'Seed checkpoint workspace');
   await exercise('checkpoint-evidence', cpRepo, () => {
-    mkdirSync(join(cw.root, 'scratch'), { recursive: true });
-    writeFileSync(join(cw.root, 'scratch/packets.json'), `${JSON.stringify([cw.packet], null, 2)}\n`);
-    runCli(cpRepo, 'checkpoint-evidence', cw.root, '--file', 'scratch/packets.json');
+    runCli(cpRepo, 'checkpoint-evidence', cw.root, '--clear');
   })();
 
   // signoff, pause, resume, step-status, advance, direction, record, correction, ledger, comment

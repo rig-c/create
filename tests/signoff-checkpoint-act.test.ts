@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity, partsEnumerator, readPublished, readRecordPublished } from '../src/job-publication.ts';
 import { JOB_COMMENTS_ACT_SCHEMA, startJobHost } from '@rig-c/review/job-host';
+import { collectCheckpointWithdrawals } from '../src/plan-history.ts';
 import { checkpointActSignoff, decodeReviewAct, fetchReviewAct, reviewActFindings, reviewActTransport } from '../src/review-act.ts';
 import { Refusal } from '../src/refusal.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
@@ -11,10 +12,11 @@ import { nextCommand } from '../src/next.ts';
 import { signoffCommand as rawSignoff } from '../src/signoff.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { checkProject, planCommand, stepStatusCommand, testClock } from './clock.ts';
+import { checkProject, testClock } from './clock.ts';
 import { plantLegacyReopen, arr, fixture, obj } from './fixtures.ts';
 import { clockedCli, gitEnv, tempDir } from './helpers.ts';
 import { seedHistoricalCheckpointAct, seedHistoricalCheckpointAsk } from './historical-review-fixture.ts';
+import { seedStoredCheckpointProgress, seedStoredCheckpointWithdrawal } from './historical-checkpoint-fixture.ts';
 
 afterEach(() => testClock.reset());
 const load = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -148,9 +150,12 @@ test('@6 sealed record checkpoint ingests and replays after normal withdrawal', 
     const signed = seedStoredCheckpointAct(dir, JSON.parse(raw) as JsonObject, 'parts');
     expect(signed.verbatim).toBe('[["checkpoint","assemble"]]\nAccept sealed checkpoint\n\n[general]\nGeneral');
     expect(obj(arr(load(dir).review_acts).at(-1)).bytes).toBe(raw);
-    const words = join(dir, 'comments-quote.txt'); const reason = join(dir, 'comments-reason.txt');
-    writeFileSync(words, 'Accept sealed checkpoint'); writeFileSync(reason, 'Retire the synthetic checkpoint requirement.');
-    expect(planCommand(['checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', words]).exit).toBe(0);
+    const historical = load(dir);
+    seedStoredCheckpointWithdrawal(historical, 'assemble', {
+      at: now, by: 'operator', reason: 'Retire the synthetic checkpoint requirement.', verbatim: 'Accept sealed checkpoint',
+    });
+    save(dir, historical);
+    expect(collectCheckpointWithdrawals(load(dir), [], now)).toHaveLength(1);
     expect(reviewActFindings(load(dir))).toEqual([]);
   } finally { host.stop(); rmSync(stateDir, { recursive: true, force: true }); }
 });
@@ -238,15 +243,22 @@ test('the CLI refuses signoff --checkpoint --from-review with exit 2 without con
 test('stored checkpoint act remains valid after withdrawal and next offers no checkpoint review_act', () => {
   testClock.set('2026-11-20T00:00:00Z');
   const { dir, at } = bound(true);
-  stepStatusCommand(['constraints', 'in-progress', dir, '--by', 'agent']);
-  stepStatusCommand(['constraints', 'at-checkpoint', dir, '--by', 'agent']);
+  const pending = load(dir);
+  seedStoredCheckpointProgress(pending, 'constraints', testClock.now());
+  save(dir, pending);
   const act = checkpointAct(dir, at);
   expect(checkProject(dir).refusals).toEqual([]);
   seedStoredCheckpointAct(dir, act, 'rigging');
   testClock.set(testClock.now() + 1000);
-  const quote = join(dir, 'quote.txt'); const reason = join(dir, 'reason.txt');
-  writeFileSync(quote, 'Keep this evidence in the later review.'); writeFileSync(reason, 'Retire the synthetic checkpoint.');
-  expect(planCommand(['checkpoint-withdraw', 'constraints', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote]).exit).toBe(0);
+  const quote = join(dir, 'quote.txt');
+  const verbatim = 'Keep this evidence in the later review.';
+  writeFileSync(quote, verbatim);
+  const historical = load(dir);
+  seedStoredCheckpointWithdrawal(historical, 'constraints', {
+    at: testClock.now(), by: 'operator', reason: 'Retire the synthetic checkpoint.', verbatim,
+  });
+  save(dir, historical);
+  expect(collectCheckpointWithdrawals(load(dir), [], testClock.now())).toHaveLength(1);
   expect(reviewActFindings(load(dir))).toEqual([]);
   testClock.set(testClock.now() + 1000);
   plantLegacyReopen(dir, 'rigging', { by: 'user', wordsFile: quote });

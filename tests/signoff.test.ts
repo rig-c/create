@@ -20,7 +20,7 @@ function input(dir: string): string {
 afterEach(() => testClock.reset());
 
 describe('signoff', () => {
-  test('one command signs the filled plan, fills null checkpoints and passes the interview check', () => {
+  test('one command signs the authored plan and preserves every plan row', () => {
     testClock.set(new Date('2026-11-20T00:00:00Z'));
     // The recorded plan approvals stay: they authorized recorded moves. The new signature supersedes them.
     const dir = fixture((p) => {
@@ -28,21 +28,20 @@ describe('signoff', () => {
         const s = obj(raw);
         if (s.phase === 'rig' && s.id !== 'constraints') s.checkpoint = null;
       }
+      delete step(p, 'assemble').checkpoint_proposed;
+      delete step(p, 'assemble').checkpoint;
     });
-    const delegated = step(read(dir), 'constraints').checkpoint;
-    const post = step(read(dir), 'camera').checkpoint;
+    const before = read(dir);
     expect(signoffCommand(['plan-approved', dir, '--by', 'user', '--verbatim-file', input(dir)]).exit).toBe(0);
     const p = read(dir);
     const signed = obj(arr(p.signoffs).at(-1));
     expect(signed.at).toBe('2026-11-20T00:00:00.000Z');
     expect(p.stage).toBe('accepted');
-    expect(step(p, 'constraints').checkpoint).toEqual(delegated);
-    expect(step(p, 'camera').checkpoint).toEqual(post);
+    expect(p.plan).toEqual(before.plan);
     for (const raw of arr(obj(p.plan).steps)) {
       const s = obj(raw);
       if (s.phase !== 'rig') continue;
       expect(obj(signed.step_hashes)[s.id as string]).toBe(stepHash(s));
-      if (s.id !== 'constraints') expect(Buffer.from(obj(s.checkpoint).verbatim as string)).toEqual(Buffer.from(words));
     }
     expect(Buffer.from(signed.verbatim as string)).toEqual(readFileSync(join(dir, 'words.txt')));
     expect(checkProject(dir).refusals).toEqual([]);
@@ -83,15 +82,13 @@ describe('signoff', () => {
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
   });
 
-  test.each(['proposal', 'delegation'])('invalid %s refuses the entire write', (kind) => {
+  test('an undecided historical checkpoint delegation still fails the check', () => {
     const dir = fixture((p) => {
-      step(p, 'assemble').checkpoint = null;
-      if (kind === 'proposal') step(p, 'motion').checkpoint_proposed = null;
-      else obj(step(p, 'constraints').checkpoint).agent_decision = null;
+      obj(step(p, 'constraints').checkpoint).agent_decision = null;
     });
-    const before = readFileSync(join(dir, 'project.json'));
-    expect(() => signoffCommand(['plan-approved', dir, '--by', 'user', '--verbatim-file', input(dir)])).toThrow(kind === 'proposal' ? 'motion' : 'constraints');
-    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+    expect(checkProject(dir).refusals).toContainEqual(expect.objectContaining({
+      code: 'DELEGATION_UNDECIDED', path: 'plan.steps[constraints].checkpoint',
+    }));
   });
 
   test('no caller-supplied clock and invalid UTF-8 are refused without writing', () => {
@@ -166,39 +163,30 @@ describe('parts-review evidence and execution checkpoints', () => {
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
   });
 
-  test.each([['rigging', 'constraints'], ['parts', 'assemble']])('signs %s checkpoint %s and clears the check', (stage, id) => {
-    const dir = fixture((p) => { p.signoffs = arr(p.signoffs).filter((s) => obj(s).checkpoint !== id); });
-    expect(cli(['signoff', stage, '--checkpoint', id, '--by', 'user', '--verbatim-file', input(dir)], dir, gitEnv()).code).toBe(0);
-    const signed = obj(arr(read(dir).signoffs).at(-1));
-    expect(signed.checkpoint).toBe(id);
-    expect(signed.step_hashes).toBeUndefined();
-    expect(signed.steps).toBeUndefined();
-    expect(cli(['interview', '--check', '--json'], dir, gitEnv()).code).toBe(0);
-  });
-
-  test.each([['rigging', 'bones'], ['rigging', 'assemble'], ['rigging', 'camera'], ['rigging', 'missing'], ['plan-approved', 'constraints']])('refuses %s checkpoint %s', (stage, id) => {
+  test('historical execution signatures still check against their original step and stage', () => {
     const dir = fixture();
-    const before = readFileSync(join(dir, 'project.json'));
-    const result = cli(['signoff', stage, '--checkpoint', id, '--by', 'user', '--verbatim-file', input(dir)], dir, gitEnv());
-    expect(result.code).toBe(1);
-    expect(result.stderr).toContain('SIGNOFF_CHECKPOINT_INVALID');
-    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
-  });
-
-  test('checkpoint cannot be combined with steps', () => {
-    const dir = fixture();
-    const before = readFileSync(join(dir, 'project.json'));
-    expect(cli(['signoff', 'rigging', '--checkpoint', 'constraints', '--steps', 'constraints', '--by', 'user'], dir, gitEnv()).code).toBe(2);
-    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+    const project = read(dir);
+    const signatures = arr(project.signoffs).map(obj);
+    expect(signatures).toEqual(expect.arrayContaining([
+      expect.objectContaining({ stage: 'rigging', checkpoint: 'constraints' }),
+      expect.objectContaining({ stage: 'parts', checkpoint: 'assemble' }),
+    ]));
+    expect(checkProject(dir).refusals).toEqual([]);
+    const index = signatures.findIndex(s => s.checkpoint === 'assemble');
+    signatures[index]!.checkpoint = 'missing';
+    expect(checkProject(dir, project).refusals).toContainEqual(expect.objectContaining({
+      code: 'SIGNOFF_UNKNOWN_CHECKPOINT', path: `signoffs[${index}]`,
+    }));
   });
 
   test.each([
+    { label: '--checkpoint x', stage: 'parts', flags: ['--checkpoint', 'assemble'] },
+    { label: '--checkpoint=x', stage: 'rigging', flags: ['--checkpoint=constraints'] },
     { label: '--checkpoint=', stage: 'post-interview', flags: ['--checkpoint='] },
     { label: '--checkpoint=x --checkpoint=y', stage: 'rigging', flags: ['--checkpoint=constraints', '--checkpoint=assemble'] },
-    { label: '--checkpoint=x --checkpoint y', stage: 'rigging', flags: ['--checkpoint=constraints', '--checkpoint', 'assemble'] },
-    { label: '--checkpoint x --checkpoint=y', stage: 'rigging', flags: ['--checkpoint', 'constraints', '--checkpoint=assemble'] },
-  ])('refuses malformed or repeated $label with SIGNOFF_OPTION_INVALID before writing', ({ stage, flags }) => {
-    const dir = fixture((p) => { p.signoffs = arr(p.signoffs).filter((s) => obj(s).checkpoint !== 'constraints'); });
+    { label: '--checkpoint x --steps x', stage: 'rigging', flags: ['--checkpoint', 'constraints', '--steps', 'constraints'] },
+  ])('refuses $label with SIGNOFF_CHECKPOINT_REMOVED before writing', ({ stage, flags }) => {
+    const dir = fixture();
     const before = readFileSync(join(dir, 'project.json'));
     let thrown: unknown;
     try {
@@ -207,7 +195,7 @@ describe('parts-review evidence and execution checkpoints', () => {
       thrown = error;
     }
     expect(thrown).toBeInstanceOf(Refusal);
-    expect((thrown as Refusal).code).toBe('SIGNOFF_OPTION_INVALID');
+    expect((thrown as Refusal).code).toBe('SIGNOFF_CHECKPOINT_REMOVED');
     expect((thrown as Refusal).exitCode).toBe(USAGE_EXIT);
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
   });

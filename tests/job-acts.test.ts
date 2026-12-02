@@ -1791,8 +1791,7 @@ test('#633 post composition Other leads to a cited scene through two Review pick
   testClock.set(testClock.now() + 1_000);
   expectExit0(await cli(root, ['plan', 'add', 'composition', root, '--by', 'agent', '--phase', String(previous.phase),
     '--order', String(previous.order), '--does', does, '--produces', String(previous.produces),
-    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar),
-    '--checkpoint-proposed', String(previous.checkpoint_proposed)]));
+    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar),]));
   const replaced = read(root);
   expect(obj(replaced.plan).replaced).toEqual([
     ...arr(obj(beforeReplacement.plan).replaced),

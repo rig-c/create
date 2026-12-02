@@ -10,14 +10,14 @@ import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { readFileSync, recordCheckReads, type CheckRead } from './check-reads.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
-import { assertInterviewRecordSignable, checkpointProblem } from './signable.ts';
+import { assertInterviewRecordSignable } from './signable.ts';
 import { commitIngestedSignoff } from './signoff-checkpoint-act.ts';
 import { dirname, join, resolve } from 'node:path';
 import { jobHash } from './job-outbox.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
 
-import { asArray, checkProject, classify, collectItems, interpretProjectStage, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
+import { asArray, checkProject, collectItems, interpretProjectStage, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
 import { readProject } from './feedback.ts';
 import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -40,13 +40,11 @@ export const SIGNOFF_HELP = `signoff:
   --said-at <ISO date>    explicit owner clock; at remains the write time
   --relayed-by <who>      operator relaying the owner chat
   --steps <id,id,...>     narrow parts plan, rigging-interview rig steps, or post steps
-  --checkpoint <id>       sign an enabled checkpoint in this execution stage
   --structure-file <path> retained structure decisions snapshot for parts-review
                           current parts default to the snapshot written by structure-snapshot
   --json                  print the signature as JSON
   The clock supplies at. With no --steps, signs all steps of the stage's phase.
-  Fills null checkpoints from checkpoint_proposed and hashes covered steps after filling.
-  Existing checkpoints are preserved. Parts-review validates evidence before recording.`;
+  Hashes the covered steps. Parts-review validates evidence before recording.`;
 
 export function currentPartsStructureBinding(dir: string, project: JsonObject, target: JsonObject, path: string | undefined, now: number) {
   const rel = path ?? `evidence/structure/current-parts/${String(target.record_sha256)}.json`;
@@ -79,17 +77,18 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
   let hasVersionFlag = false;
   let hasDraftFlag = false;
   let hasFromReviewFlag = false;
-  const eqFlags = ['--version', '--draft', '--from-review', '--checkpoint'] as const;
+  let hasCheckpointFlag = false;
+  const eqFlags = ['--version', '--draft', '--from-review'] as const;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
+    if (arg === '--checkpoint' || arg.startsWith('--checkpoint=')) {
+      hasCheckpointFlag = true;
+      if (arg === '--checkpoint' && args[i + 1] && !args[i + 1]!.startsWith('-')) i++;
+      continue;
+    }
     const eq = splitEqFlag(arg, eqFlags);
     if (eq) {
       const [name, value] = eq;
-      if (name === '--checkpoint') {
-        if (name in opts || value === '') refuse('SIGNOFF_OPTION_INVALID', `${name} needs one non-empty value`, USAGE_EXIT);
-        opts[name] = value;
-        continue;
-      }
       if (name === '--version') hasVersionFlag = true;
       else if (name === '--draft') hasDraftFlag = true;
       else if (name === '--from-review') hasFromReviewFlag = true;
@@ -115,7 +114,7 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
         opts[arg] = value;
         i++;
       }
-    } else if (['--structure-file', '--by', '--verbatim-file', '--steps', '--checkpoint', ...OWNER_CHAT_FLAGS].includes(arg)) {
+    } else if (['--structure-file', '--by', '--verbatim-file', '--steps', ...OWNER_CHAT_FLAGS].includes(arg)) {
       const value = args[++i];
       if (arg in opts || value === undefined || value === '') refuse('SIGNOFF_OPTION_INVALID', `${arg} needs one non-empty value`, USAGE_EXIT);
       opts[arg] = value;
@@ -125,14 +124,10 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
   const stageArg = positional[0];
   if (hasFromReviewFlag) {
     const stageLabel = stageArg && HISTORICAL_STAGE_VALUES.includes(stageArg) ? stageArg : '<stage>';
-    const checkpoint = opts['--checkpoint'];
-    const removed = checkpoint !== undefined
-      ? `signoff --checkpoint ${checkpoint} --from-review`
-      : `signoff ${stageLabel} --from-review`;
-    const replacement = checkpoint !== undefined
-      ? `signoff ${stageLabel} --checkpoint ${checkpoint} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`
-      : `signoff ${stageLabel} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`;
-    refuse('SIGNOFF_FROM_REVIEW_REMOVED', `project.json.signoffs: ${removed} was removed; use ${replacement}`, USAGE_EXIT);
+    refuse('SIGNOFF_FROM_REVIEW_REMOVED', `project.json.signoffs: signoff ${stageLabel} --from-review was removed; use signoff ${stageLabel} ${OWNER_CHAT_USAGE}`, USAGE_EXIT);
+  }
+  if (hasCheckpointFlag) {
+    refuse('SIGNOFF_CHECKPOINT_REMOVED', 'project.json.signoffs: --checkpoint was removed; record progress with step-status or relay an optional stage signoff with --owner-chat', USAGE_EXIT);
   }
   if (hasVersionFlag) {
     const stageLabel = stageArg === 'rig-review' || stageArg === 'direction-review' ? stageArg : '<stage>';
@@ -179,7 +174,7 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
   try {
     const { file, project } = preview ? { file: resolve(dir, 'project.json'), project: preview.project } : readProject(dir);
     const isReviewStage = stage === PARTS_REVIEW || stage in SIGNOFF_TARGET_KINDS;
-    if (opts['--checkpoint'] === undefined && isReviewStage && project.current === undefined) {
+    if (isReviewStage && project.current === undefined) {
       if (stage === PARTS_REVIEW) {
         refuseNumberedWriter(`signoff ${stage}`, `record current.parts with rig-create record parts --from <producer out> --config <rig config>, run rig-create structure-snapshot, and relay any owner chat signoff with rig-create signoff parts-review ${OWNER_CHAT_USAGE}`);
       }
@@ -196,7 +191,7 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     }
     const original = preview ? undefined : readFileSync(file);
     // A plan publication may still display the record while its questions are pending.
-    if ((preview === undefined || preview.resign) && opts['--checkpoint'] === undefined && isOpenInterviewStage(stage)) {
+    if ((preview === undefined || preview.resign) && isOpenInterviewStage(stage)) {
       const split = hasStageOrder(project);
       const pending = collectItems(project, { collection: loadCollection(dir) }).find(item =>
         interviewStageOfGuide(item.id, item.kind === 'post', split) === stage && pendingInterviewOptions(item));
@@ -216,13 +211,6 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     }
     if (picks && stage === 'interview') assertInterviewRecordSignable(project, asRead);
     if (!Array.isArray(project.signoffs)) refuse('SIGNOFF_MALFORMED', 'signoffs must be a list');
-    const checkpointId = opts['--checkpoint'];
-    if (checkpointId !== undefined) {
-      if (opts['--steps'] !== undefined) refuse('SIGNOFF_OPTION_INVALID', '--checkpoint and --steps cannot be combined', USAGE_EXIT);
-      // The publications declare checkpoint subjects with this same rule (src/signable.ts).
-      const problem = checkpointProblem(project, stage, checkpointId);
-      if (problem !== null) refuse('SIGNOFF_CHECKPOINT_INVALID', problem);
-    }
     if (opts['--structure-file'] !== undefined && stage !== PARTS_REVIEW) refuse('SIGNOFF_OPTION_INVALID', '--structure-file requires parts-review', USAGE_EXIT);
     const phase = stage === 'post-interview' ? 'post' : ['plan-approved', 'rigging-interview'].includes(stage) ? 'rig' : undefined;
     if (phase === undefined && opts['--steps'] !== undefined) refuse('SIGNOFF_OPTION_INVALID', '--steps requires plan-approved, rigging-interview or post-interview', USAGE_EXIT);
@@ -239,24 +227,11 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     if (phase !== undefined && covered.length === 0 && !emptyPost) refuse('SIGNOFF_STEP_INVALID', `no ${phase} steps to sign`);
     const ids = covered.map((step) => step.id);
     if (ids.some((id) => typeof id !== 'string' || id === '') || new Set(ids).size !== ids.length) refuse('SIGNOFF_STEP_INVALID', 'covered steps need distinct non-empty string ids');
-    for (const step of covered) {
-      if (typeof step.checkpoint_proposed !== 'boolean') refuse('SIGNOFF_CHECKPOINT_INVALID', `${String(step.id)}: checkpoint_proposed must be boolean`);
-      const checkpoint = classify(step.checkpoint, { collection: null });
-      if (checkpoint.state === 'silent') continue;
-      const value = checkpoint.state === 'user' ? checkpoint.answer.value
-        : checkpoint.state === 'delegated' && checkpoint.decided && isObject(checkpoint.answer.agent_decision) ? checkpoint.answer.agent_decision.value : undefined;
-      if (typeof value !== 'boolean') refuse('SIGNOFF_CHECKPOINT_INVALID', `${String(step.id)}: checkpoint needs a boolean user answer or a decided boolean delegation`);
-    }
     const verbatim = preview ? 'Publication preflight stand-in.' : chat ? String(chat.owner_words) : picks ? picks.verbatim : readVerbatim(opts['--verbatim-file'] ?? '-');
     const at = new Date(now).toISOString();
     const hashes: JsonObject = Object.create(null) as JsonObject;
-    for (const step of covered) {
-      if (step.checkpoint === null || step.checkpoint === undefined) {
-        step.checkpoint = { delegated: false, by, at, verbatim, value: step.checkpoint_proposed };
-      }
-      hashes[step.id as string] = stepHash(step);
-    }
-    const signoff: JsonObject = { stage, checkpoint: checkpointId ?? null, by, at, verbatim };
+    for (const step of covered) hashes[step.id as string] = stepHash(step);
+    const signoff: JsonObject = { stage, checkpoint: null, by, at, verbatim };
     if (picks) signoff.evidence = picks.evidence;
     if (chat) { signoff.source = chat.source!; signoff.said_at = chat.said_at!; signoff.relayed_by = chat.relayed_by!; }
     if (phase !== undefined) {
@@ -319,13 +294,11 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
       }
     }
     const suffix = chat ? ' (relayed)' : '';
-    const signoffSubject = checkpointId !== undefined
-      ? toolSubject('signoff', `${stage} checkpoint ${checkpointId}`, suffix)
-      : picks
-        ? toolSubject('signoff', `${stage} (from-picks)`)
-        : requested !== undefined
-          ? toolListSubject('signoff', `${stage} (`, requested, `)${suffix}`)
-          : toolSubject('signoff', stage, suffix);
+    const signoffSubject = picks
+      ? toolSubject('signoff', `${stage} (from-picks)`)
+      : requested !== undefined
+        ? toolListSubject('signoff', `${stage} (`, requested, `)${suffix}`)
+        : toolSubject('signoff', stage, suffix);
     commitToolWrite(dir, 'signoff', ['project.json', ...assets], original!, signoffSubject);
     return {
       stdout: json ? JSON.stringify(signoff, null, 2) : `signoff: recorded ${stage} by ${by} at ${at}; stage unchanged`,

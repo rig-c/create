@@ -2,6 +2,7 @@ import { afterEach, expect, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { collectBarAmendments, effectiveBar } from '../src/plan-bar-amendments.ts';
+import { checkpointGeneration } from '../src/plan-history.ts';
 import { Refusal } from '../src/refusal.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { appearanceBarWarnings, type Finding } from '../src/check.ts';
@@ -167,12 +168,17 @@ test('native appearance lint uses only the valid effective bar with unchanged or
 
 test('bar policy does not waive statuses; normal transitions and withdrawal history stay independent', () => {
   const dir = project(); const command = args(dir);
-  const reason = join(dir, 'reason.txt'); const quote = join(dir, 'quote.txt');
-  expect(planCommand(['checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', quote]).exit).toBe(0);
   const before = read(dir);
+  const original = step(before, 'assemble');
+  obj(before.plan).checkpoint_withdrawals = [{ schema: 'rig-create/checkpoint-withdrawal@1', step: structuredClone(original),
+    sha256: stepHash(original), generation: checkpointGeneration(before, 'assemble'), by: 'operator', at: testClock.iso(),
+    reason: 'Relay the owner’s instruction.', verbatim: 'Continue the parts work.' }];
+  fs.writeFileSync(join(dir, 'project.json'), JSON.stringify(before));
+  expect(checkProject(dir).refusals).toEqual([]);
   expect(planCommand(command).exit).toBe(0);
   expect(obj(read(dir).plan).checkpoint_withdrawals).toEqual(obj(before.plan).checkpoint_withdrawals);
-  for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+  unchanged(dir, 'STEP_STATUS_TRANSITION', () => stepStatusCommand(['assemble', 'done', dir, '--by', 'operator']));
+  for (const status of ['in-progress', 'done']) {
     expect(stepStatusCommand(['assemble', status, dir, '--by', 'operator']).exit).toBe(0);
     expect(checkProject(dir).refusals).toEqual([]);
   }
@@ -181,9 +187,8 @@ test('bar policy does not waive statuses; normal transitions and withdrawal hist
   // Replay remains an immutable receipt after normal completion, not a new amendment.
   expect(planCommand(command).exit).toBe(0);
   const other = project(); const otherArgs = args(other);
-  for (const status of ['in-progress', 'at-checkpoint']) expect(stepStatusCommand(['assemble', status, other, '--by', 'operator']).exit).toBe(0);
+  expect(stepStatusCommand(['assemble', 'in-progress', other, '--by', 'operator']).exit).toBe(0);
   expect(planCommand(otherArgs).exit).toBe(0);
-  // #981: done no longer waits for a checkpoint signature.
   expect(stepStatusCommand(['assemble', 'done', other, '--by', 'operator']).exit).toBe(0);
 });
 

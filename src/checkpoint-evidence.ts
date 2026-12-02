@@ -15,7 +15,7 @@ export type CheckpointTable = {
   rows: (string | number | boolean | null)[][];
 };
 const RECORD_PATH = 'plan.checkpoint_evidence';
-const PACKET_REMEDY = 'supply the sealed checkpoint packet through checkpoint-evidence --file';
+const PACKET_REMEDY = 'restore the original sealed checkpoint packet and its recorded assets';
 const hash = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const tableColumn = (value: unknown): value is string => typeof value === 'string' && value.length > 0

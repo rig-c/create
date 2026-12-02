@@ -296,7 +296,7 @@ test('#997 a step-plan value recorded after a dependent step marks that step for
   testClock.set(testClock.now() + 1000);
   expect(cli(['plan', 'add', 'meshes', dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Draft the mesh.', '--produces', 'The synthetic mesh.',
-    '--rests-on', 'meshes', '--bar', 'Keep the synthetic input.', '--checkpoint-proposed', 'false']).code).toBe(0);
+    '--rests-on', 'meshes', '--bar', 'Keep the synthetic input.']).code).toBe(0);
   testClock.set(testClock.now() + 1000);
   decide(dir, 'meshes', {}, quote);
   const report = checkProject(dir, undefined, { now: testClock.now() });
@@ -312,7 +312,7 @@ function preparePartsPlan(dir: string): void {
   decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
   for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
     expect(cli(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order, '--does', 'work', '--produces', 'result',
-      '--rests-on', id, '--bar', 'the parts check passes', '--checkpoint-proposed', 'false']).code).toBe(0);
+      '--rests-on', id, '--bar', 'the parts check passes']).code).toBe(0);
   }
 }
 
@@ -368,7 +368,7 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(cli(['input', 'add', 'inputs/source/painting.png', dir, '--origin', 'synthetic source'])).toEqual({ code: 0, stderr: '' });
   preparePartsPlan(dir);
   for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+    for (const status of ['in-progress', 'done']) {
       testClock.set(testClock.now() + 1000);
       expect(cli(['step-status', id, status, dir, '--by', 'agent'])).toMatchObject({ code: 0, stderr: '' });
     }
@@ -469,7 +469,7 @@ test('#997 re-recording a step-plan value with a step resting on it marks that s
   testClock.set(testClock.now() + 1000);
   decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
   expect(cli(['plan', 'add', 'assemble', dir, '--by', 'agent', '--phase', 'rig', '--order', '1', '--does', 'work', '--produces', 'result',
-    '--rests-on', 'assemble', '--bar', 'the parts check passes', '--checkpoint-proposed', 'false']).code).toBe(0);
+    '--rests-on', 'assemble', '--bar', 'the parts check passes']).code).toBe(0);
   testClock.set(testClock.now() + 1000);
   decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
   const codes = checkProject(dir, undefined, { now: testClock.now() }).refusals.map(r => r.code);

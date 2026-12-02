@@ -116,7 +116,7 @@ export function generateExampleCurrent(
       '--value-file', put('scratch/value.json', jsonBytes(value)), '--plan-quote-file', put('scratch/quote.txt', quote)], ['interview-decision', question]);
   const plan = (step: string, guide: string, phase: string, order: number) =>
     write(['plan', 'add', step, dir, '--by', 'agent', '--phase', phase, '--order', String(order), '--does', `Prepare synthetic ${step}.`,
-      '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide, '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false'], ['plan', 'add', step]);
+      '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide, '--bar', 'Retain the proposed synthetic result.'], ['plan', 'add', step]);
   const status = (steps: readonly string[], value: string) => {
     for (const step of steps) write(['step-status', step, value, dir, '--by', 'agent'], ['step-status', step, value]);
   };

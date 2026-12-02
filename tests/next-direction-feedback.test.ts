@@ -337,7 +337,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
       model: placeholder(`${frozen}/check/build/skeleton.model.json`) });
     tick();
     expect(seedRetainedDirectionPost(['write', '4', dir, '--file', intent, '--rig', '3', '--compose-out', out, '--compose-scene', scenePath], testClock.now()).exit).toBe(0);
-    for (const [section] of postGoals) for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+    for (const [section] of postGoals) for (const status of ['in-progress', 'done']) {
       tick();
       expect(stepStatusCommand([section, status, dir, '--by', 'agent']).exit).toBe(0);
     }

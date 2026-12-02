@@ -2929,7 +2929,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       const stepId = String(step.id);
       const stepStage = stageOfStep(step.phase as 'rig' | 'post', stepId);
       if (step.status === 'done' || stepStage === effectiveStage) continue;
-      if (currentPath && stageIndex(stepStage) >= stageIndex(stage)) continue;
+      // Step bars and the effective phase share the historical execution order.
+      if (currentPath && stageIndex(stepStage) >= stageIndex(effectiveStage)) continue;
       const awaitTarget = `plan.steps[${stepId}].status`;
       const reason = interviewAnswer === undefined ? `reset by ${amendField}${targetId ? ` (${targetId})` : ''}` : `rests on ${interviewAnswer}`;
       const currentStatus = String(step.status ?? 'pending');

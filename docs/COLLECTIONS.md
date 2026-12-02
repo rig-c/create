@@ -112,18 +112,21 @@ Only `interview.questions[]` entries with `scope: "collection"` may be
 explicitly deferred:
 
 ```
-rig-create collection answer composition <dir> --by <who> --defer-until post-interview --reason-file <file>
+rig-create collection answer composition <dir> --by <who> --defer-until motion --reason-file <file>
 rig-create collection answer composition <dir> --by <who> --value-file <file>
 ```
 
 File paths are relative to the collection folder, or absolute. Invalid flag
 combinations refuse `COLLECTION_USAGE` (exit 2). The reason file supplies
 nonblank text unchanged. `--defer-until` records
-`{ "deferred": { "by": "…", "at": "…", "reason": "…", "until_stage": "post-interview" } }`
+`{ "deferred": { "by": "…", "at": "…", "reason": "…", "until_stage": "motion" } }`
 as the question's `answer`, with `at` set from the clock. `until_stage` must
 be an ordered collection lifecycle stage strictly later than the effective
 current stage. `paused` is excluded as a deadline. A paused collection uses
-its effective stage, as the collection check does.
+its effective stage, as the collection check does. The writer stores the
+canonical stage even when given a legacy name. Checks use the historical order
+for a legacy cursor and legacy deadline together, and compare mixed names at
+the canonical step boundary.
 
 Before the deadline the check emits `COLLECTION_ANSWER_DEFERRED`, preserving
 its exit status. At the deadline it refuses `INTERVIEW_INCOMPLETE`, and past
@@ -143,7 +146,8 @@ A deferral supplies no inherited value. New members start with a `null` answer
 where a shared answer is deferred, and an existing inherited reference to a
 deferred answer resolves as silence. Member-local deferrals and deferrals on
 framing, waypoint or post guides refuse `ANSWER_MALFORMED`. Their stage
-boundaries remain the way post items wait for `post-interview`.
+boundaries remain the way post items wait for `motion` (`post-interview` in
+stored legacy records).
 
 ### `shared/conventions.json`
 
@@ -270,8 +274,12 @@ mismatched records refuse without mutating the member tree:
 
 ## Collection stages
 
-`interview` → `plan-approved` → `reference` → `members` → `post-interview` →
-`post` → `direction-review` → `accepted`, plus `paused`.
+`parts` → `reference` → `members` → `motion` → `direction` → `accepted`,
+plus `paused`. The check also reads the historical order `interview` →
+`plan-approved` → `reference` → `members` → `post-interview` → `post` →
+`direction-review` → `accepted`, plus `paused`. Reports show `interview` and
+`plan-approved` as `parts`, `post-interview` and `post` as `motion`, and
+`direction-review` as `direction`.
 
 On the current path, no stage waits on a recorded approval gate: neither
 `collection --check`, `collection pin` nor `next` requires `signoffs[]` entries
@@ -280,19 +288,19 @@ stored `signoffs[]` entries are checked for human authorship (`SIGNOFF_NOT_HUMAN
 and known collection stage names (`SIGNOFF_UNKNOWN_STAGE`). A current-path
 collection at `"paused"` is admitted unsigned with a `pauses[]` entry dated from
 `CURRENT_PAUSE_SINCE` (`signoff: null`), while a stored signed pause validates
-its human `{ "stage": "paused" }` sign-off (`PAUSED_UNSIGNED`, `PAUSE_MALFORMED`);
-while paused its effective stage is the first signoff-capable stage without a
-stage-level signature (or `accepted`).
+its human `{ "stage": "paused" }` sign-off (`PAUSED_UNSIGNED`, `PAUSE_MALFORMED`).
+A paused collection with canonical `stage_values` uses the latest pause's
+origin, or `parts` when there is no usable origin. The historical effective
+stage is the first signoff-capable stage without a stage-level signature
+(or `accepted`).
 
 | Stage | Scope | What happens |
 | --- | --- | --- |
-| `interview` | Collection | Answer the collection questions (`members`, `reference_member`, `style`, `outfits`, `composition`, or defer a collection question) and the shared framing and waypoint guides (or `"per-member"`). |
-| `plan-approved` | Collection | Set the member phase order (`plan.order[]`) and cross-member bars (`plan.cross_bars[]`). |
+| `parts` | Collection | Answer the collection questions (`members`, `reference_member`, `style`, `outfits`, `composition`, or defer a collection question) and the shared framing and waypoint guides (or `"per-member"`). Set the member phase order (`plan.order[]`) and cross-member bars (`plan.cross_bars[]`). |
 | `reference` | Reference member | Take the reference member through its own four-step project workflow to record and inspect its `current.rig` as the shared baseline. |
 | `members` | Remaining members | Build and check the remaining members' rigs against the inherited direction and cross bars. |
-| `post-interview` | Collection | Record the shared post guides (`camera_depth`, `post_timing`, `post_composition`, or `"per-member"`) and composition steps (`plan.steps[]`). |
-| `post` | Collection | Compose the lineup, layers and collection outputs under `outputs/v<N>/`, then freeze each collection build with `rig-create collection pin`. |
-| `direction-review` | Collection | Inspect the pinned collection output with the owner and address any member or composition feedback. |
+| `motion` | Collection | Record the shared post guides (`camera_depth`, `post_timing`, `post_composition`, or `"per-member"`) and composition steps (`plan.steps[]`). Compose the lineup, layers and collection outputs under `outputs/v<N>/`, then freeze each collection build with `rig-create collection pin`. |
+| `direction` | Collection | Inspect the pinned collection output with the owner and address any member or composition feedback. |
 | `accepted` | Collection | Completed collection output. |
 | `paused` | Collection | Work stopped with a current-path `pauses[]` entry (from `CURRENT_PAUSE_SINCE`) or a human `{ "stage": "paused" }` sign-off in `collection.json`. |
 
@@ -441,10 +449,11 @@ The check also validates the collection record: `schema` (`SCHEMA_UNKNOWN`),
 (`SIGNOFF_NOT_HUMAN`, `SIGNOFF_UNKNOWN_STAGE`, `PAUSE_MALFORMED`, and
 `PAUSED_UNSIGNED` when `stage` is `"paused"` without a current pause entry or
 human `paused` sign-off), the collection's own questions, shared framing answers
-and shared waypoint guides (`INTERVIEW_INCOMPLETE` at `interview`,
-`COLLECTION_ITEM_SILENT` after it, and `COLLECTION_ANSWER_DEFERRED` before a
-deferral deadline; `post.items` guides the same from `post-interview`), and
-that every `members[]` entry has a readable `project.json`. It does not check
-`plan.order`, `cross_bars` or `composition`, and it does not run each member's
+and shared waypoint guides (`INTERVIEW_INCOMPLETE` at `parts` or legacy
+`interview`, `COLLECTION_ITEM_SILENT` after that boundary, and
+`COLLECTION_ANSWER_DEFERRED` before a deferral deadline). The same answer
+checks apply to `post.items` from `motion` or legacy `post-interview`. The
+check also verifies that every `members[]` entry has a readable `project.json`.
+It does not check `plan.order`, `cross_bars` or `composition`, and it does not run each member's
 project check: run `rig-create interview --check` and `rig-create next` in each
 member. Codes: [CHECKS.md § Collections](CHECKS.md#collections).

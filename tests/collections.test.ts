@@ -3,12 +3,13 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { COLLECTION_STAGE_VALUES } from '../src/collection.ts';
+import { checkProject as rawCheckProject } from '../src/check.ts';
 import { outputSetHash } from '../src/current.ts';
 import { checkCollection } from '../src/pins-check.ts';
 import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { cli, gitEnv, run, tempDir, type TempDirScope } from './helpers.ts';
-import { checkProject } from './clock.ts';
+import { checkProject, testClock } from './clock.ts';
 
 const ENV = gitEnv({ name: 'Test User', email: 'test@example.com' }, { scope: 'suite' });
 
@@ -181,11 +182,13 @@ describe('init --member', () => {
 
     // Bar 2: the inherited answers resolve through the collection; its null and per-member answers are silence, not missing.
     const report = checkProject(member);
+    expect(report).toMatchObject({ stage: 'parts', effective_stage: 'parts' });
+    expect(rawCheckProject(member, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe('interview');
     const incomplete = report.refusals.filter((f) => f.code === 'INTERVIEW_INCOMPLETE').map((f) => f.path);
     expect(incomplete).not.toContain('interview.framing[rig_type].answer');
     expect(incomplete).not.toContain('interview.waypoints[bones].guide');
     expect(incomplete).not.toContain('interview.waypoints[motion].guide');
-    const later = checkProject(member, { ...project, stage: 'rigging-interview' }).refusals.filter(f => f.code === 'INTERVIEW_INCOMPLETE').map(f => f.path);
+    const later = checkProject(member, { ...project, stage: 'rigging' }).refusals.filter(f => f.code === 'INTERVIEW_INCOMPLETE').map(f => f.path);
     expect(later).toContain('interview.waypoints[motion].guide');
     expect(later).toContain('interview.waypoints[meshes].guide');
     expect(incomplete).not.toContain('interview.waypoints[meshes].guide');
@@ -197,7 +200,7 @@ describe('init --member', () => {
     editCollection(dir, (c) => {
       byId(obj(c.interview).waypoints, 'bones').guide = null;
     });
-    const after = checkProject(member, { ...readJson(join(member, 'project.json')), stage: 'rigging-interview' }).refusals.filter((f) => f.path === 'interview.waypoints[bones].guide');
+    const after = checkProject(member, { ...readJson(join(member, 'project.json')), stage: 'rigging' }).refusals.filter((f) => f.path === 'interview.waypoints[bones].guide');
     expect(after.map((f) => f.code)).toEqual(['INTERVIEW_INCOMPLETE']);
     expect(after[0]?.message).toContain("collection 'harbour' answer 'bones' is null");
   });
@@ -379,10 +382,10 @@ describe('pins', () => {
 });
 
 describe('collection --check on the record', () => {
-  test('a collection past interview with an unanswered question is refused by name', () => {
+  test('a collection past parts with an unanswered question is refused by name', () => {
     const dir = initCollection();
     editCollection(dir, (c) => {
-      c.stage = 'plan-approved';
+      c.stage = 'reference';
     });
     const report = checkCollection(dir);
     expect(report.refusals.some((f) => f.code === 'COLLECTION_ITEM_SILENT' && f.path === 'interview.questions[reference_member].answer')).toBe(true);
@@ -422,7 +425,7 @@ describe('collection answer deferrals', () => {
     writeFileSync(join(dir, 'reason.txt'), 'Decide the lineup after member review.\n');
     return dir;
   }
-  function defer(dir: string, stage = 'post-interview') {
+  function defer(dir: string, stage = 'motion') {
     return cli(['collection', 'answer', 'composition', dir, '--by', 'delegate', '--defer-until', stage, '--reason-file', 'reason.txt'], dir, ENV);
   }
   function composition(dir: string): JsonObject {
@@ -441,7 +444,7 @@ describe('collection answer deferrals', () => {
     const before = readFileSync(join(dir, 'collection.json'), 'utf8');
     expect(defer(dir).code).toBe(0);
     const recorded = obj(composition(dir).answer);
-    expect(recorded).toEqual({ deferred: { by: 'delegate', at: obj(recorded.deferred).at, reason: 'Decide the lineup after member review.\n', until_stage: 'post-interview' } });
+    expect(recorded).toEqual({ deferred: { by: 'delegate', at: obj(recorded.deferred).at, reason: 'Decide the lineup after member review.\n', until_stage: 'motion' } });
     expect(Number.isFinite(Date.parse(String(obj(recorded.deferred).at)))).toBe(true);
     expect(arr(composition(dir).history)).toEqual([ANSWER('question composition')]);
     const report = checkCollection(dir);
@@ -457,10 +460,10 @@ describe('collection answer deferrals', () => {
     const originalQuestion = before.indexOf('"id": "composition"');
     const historyPosition = expected.indexOf('"history": []', originalQuestion);
     expect(after).toBe(expected.slice(0, historyPosition) + expected.slice(historyPosition).replace('"history": []', `"history": ${JSON.stringify([ANSWER('question composition')])}`));
-    advance(dir, 'post-interview');
+    advance(dir, 'motion');
     expect(checkCollection(dir).refusals.map(f => f.code)).toEqual(['INTERVIEW_INCOMPLETE']);
     expect(checkCollection(dir).warnings).toEqual([]);
-    advance(dir, 'post');
+    advance(dir, 'direction');
     expect(checkCollection(dir).refusals.map(f => f.code)).toEqual(['COLLECTION_ITEM_SILENT']);
     writeFileSync(join(dir, 'answer.json'), JSON.stringify(ANSWER('A row with room between members.')));
     const resolved = cli(['collection', 'answer', 'composition', dir, '--by', 'user', '--value-file', 'answer.json'], dir, ENV);
@@ -533,7 +536,7 @@ describe('collection answer deferrals', () => {
     expect(defer(dir).code).toBe(0);
     expect(composition(dir).history).toBeUndefined();
     expect(readFileSync(join(dir, 'collection.json'), 'utf8')).toContain('"title" : "\\u0041"');
-    expect(checkCollection(dir).effective_stage).toBe('interview');
+    expect(checkCollection(dir).effective_stage).toBe('parts');
     expect(checkCollection(dir).refusals).toEqual([]);
     expect(checkCollection(dir).warnings.map(w => w.code)).toEqual(['COLLECTION_ANSWER_DEFERRED']);
   });
@@ -617,7 +620,7 @@ describe('collection pause checks (#1202)', () => {
     expect(report.warnings.map(f => f.code)).toEqual([]);
     expect(report.ok).toBe(true);
     expect(report.stage).toBe('paused');
-    expect(report.effective_stage).toBe('interview');
+    expect(report.effective_stage).toBe('members');
     expect(cli(['collection', '--check', dir], dir, ENV).code).toBe(0);
     expect(cli(['interview', '--check', dir], dir, ENV).code).toBe(0);
     const nextRes = cli(['next', dir, '--json'], dir, ENV);

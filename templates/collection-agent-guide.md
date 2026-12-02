@@ -17,9 +17,9 @@ member's `members/<name>/project.json`, and nowhere else.
 
 ## The order, and what you may not do
 
-`interview` → `plan-approved` → `reference` (one member goes first and sets the
+`parts` → `reference` (one member goes first and sets the
 direction) → `members` (the rest, in parallel once their interviews are signed)
-→ `post-interview` → `post` → `direction-review` → `accepted`. Any stage can
+→ `motion` → `direction` → `accepted`. Any stage can
 become `paused`.
 
 - Never move `stage` forward yourself. Only a person's `signoffs[]` entry does.

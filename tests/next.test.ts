@@ -1415,7 +1415,7 @@ test('#478 answered rigging guides request plan steps before the publishable sig
   }
   expect(before.moves.at(-1)).toMatchObject({
     role: 'human', unanswered_by_record: 'plan.steps',
-    review_act: { kind: 'signoff', stage: 'rigging-interview' },
+    awaits: 'signoffs[stage=rigging-interview]',
   });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(beforeBytes);
   for (const [index, id] of ids.entries()) {
@@ -1900,7 +1900,8 @@ test.each([
   const before = readFileSync(file);
   const report = nextProject(dir, CHAIN_NOW);
   expect(report.refusals).toEqual([]);
-  const signoff = report.moves.find(move => move.review_act?.kind === 'signoff' && move.review_act.stage === 'post-interview')!;
+  const signoff = report.moves.find(move => move.field === 'signoffs' && move.awaits === 'signoffs[stage=post-interview]')!;
+  expect(signoff).not.toHaveProperty('review_act');
   expect(signoff).toMatchObject({ role: 'human', command: null, unanswered_by_record: 'plan.steps',
     act: `numbered stage post-interview signs only on Create 1.27.x (unanswered by record: ${reason} in project.json); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)` });
   expect(readFileSync(file)).toEqual(before);
@@ -1926,7 +1927,8 @@ test.each([
   const before = readFileSync(join(dir, 'project.json'));
   const report = nextProject(dir, CHAIN_NOW);
   expect(report.refusals).toEqual([]);
-  const signoff = report.moves.find(move => move.review_act?.kind === 'signoff' && move.review_act.stage === 'rigging-interview')!;
+  const signoff = report.moves.find(move => move.field === 'signoffs' && move.awaits === 'signoffs[stage=rigging-interview]')!;
+  expect(signoff).not.toHaveProperty('review_act');
   expect(signoff).toMatchObject({ role: 'human', command: null, unanswered_by_record: 'plan.steps',
     act: `numbered stage rigging-interview signs only on Create 1.27.x (unanswered by record: ${reason}); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)` });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
@@ -2998,10 +3000,10 @@ test('#656 after a reopen to rigging-interview with a lapsed post-interview sign
     field: 'reopens[0]',
     awaits: 'signoffs[stage=post-interview]',
     command: null,
-    review_act: { kind: 'signoff', stage: 'post-interview' },
     lapse: expect.objectContaining({ code: 'REOPEN_SIGNOFF_LAPSED' }),
   });
 
+  expect(postMoves[0]).not.toHaveProperty('review_act');
   const rigMoves = report.moves.filter(m => m.awaits === 'signoffs[stage=rigging-interview]');
   expect(rigMoves.some(m => m.command?.includes('--plan'))).toBe(false);
   expect(rigMoves.some(m => m.role === 'human' && m.command?.includes('signoff rigging-interview') && m.command.includes('--owner-chat'))).toBe(true);

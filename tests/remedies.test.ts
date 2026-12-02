@@ -797,7 +797,8 @@ test('#1157 review-act failure() scopes comment vs pick/checkpoint/signoff suffi
   (mpProj.plan as JsonObject).steps = ((mpProj.plan as JsonObject).steps as JsonObject[]).filter(s => s.id !== 'composition');
   writeFileSync(join(missingPlanDir, 'project.json'), `${JSON.stringify(mpProj, null, 2)}\n`);
   const mpNext = nextProject(missingPlanDir, EXAMPLE_NOW);
-  const mpMove = mpNext.moves.find(m => m.review_act?.kind === 'signoff' && m.review_act.stage === 'post-interview')!;
+  const mpMove = mpNext.moves.find(m => m.field === 'signoffs' && m.awaits === 'signoffs[stage=post-interview]')!;
+  expect(mpMove).not.toHaveProperty('review_act');
   expect(mpMove.act).toContain('numbered stage post-interview signs only on Create 1.27.x');
   expect(mpMove.act).toContain('use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)');
   expectNoRetiredReview5Control(mpMove.act);
@@ -813,7 +814,8 @@ test('#1157 review-act failure() scopes comment vs pick/checkpoint/signoff suffi
   expect(signoffCommand(['accepted', reopenDir, '--by', 'owner', '--verbatim-file', acceptedWords], EXAMPLE_NOW + 4000).exit).toBe(0);
   plantLegacyReopen(reopenDir, 'post-interview', { by: 'owner', at: new Date(EXAMPLE_NOW + 5000).toISOString() });
   const reopenNext = nextProject(reopenDir, EXAMPLE_NOW + 6000);
-  const reopenMove = reopenNext.moves.find(m => m.lapse?.code === 'REOPEN_SIGNOFF_LAPSED' && m.review_act?.kind === 'signoff')!;
+  const reopenMove = reopenNext.moves.find(m => m.lapse?.code === 'REOPEN_SIGNOFF_LAPSED' && m.awaits === 'signoffs[stage=accepted]')!;
+  expect(reopenMove).not.toHaveProperty('review_act');
   expect(reopenMove.act).toContain('numbered stage accepted approval lapsed');
   expect(reopenMove.act).toContain('use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)');
   expectNoRetiredReview5Control(reopenMove.act);
@@ -835,10 +837,11 @@ test('#1157 review-act failure() scopes comment vs pick/checkpoint/signoff suffi
   ], EXAMPLE_NOW + 10_000)).toBe(0);
   void projectFile;
   const amendNext = nextProject(amendDir, EXAMPLE_NOW + 11_000);
-  const amendMove = amendNext.moves.find(m => m.lapse?.code === 'AMENDED_STEP' && m.review_act?.kind === 'signoff')!;
+  const amendMove = amendNext.moves.find(m => m.lapse?.code === 'AMENDED_STEP' && m.awaits === 'signoffs[stage=accepted]')!;
+  expect(amendMove).not.toHaveProperty('review_act');
   expect(amendMove.act).toContain('numbered stage accepted approval lapsed');
   expect(amendMove.act).toContain('use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)');
   expectNoRetiredReview5Control(amendMove.act);
   expect(main(['record', 'rig', amendDir, '--adopt'], EXAMPLE_NOW + 12_000)).toBe(0);
-  expect(nextProject(amendDir, EXAMPLE_NOW + 13_000).moves.some(m => m.lapse?.code === 'AMENDED_STEP' && m.review_act?.kind === 'signoff')).toBe(false);
+  expect(nextProject(amendDir, EXAMPLE_NOW + 13_000).moves.some(m => m.lapse?.code === 'AMENDED_STEP' && m.awaits === 'signoffs[stage=accepted]')).toBe(false);
 });

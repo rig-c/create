@@ -53,7 +53,7 @@ import {
 } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
-import { JOB_BINDING_FILE, pendingPublications, type CurrentPublicationOutput, type WriterBinding } from './job-outbox.ts';
+import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress } from './job-writer.ts';
 import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -265,17 +265,6 @@ function parseArgs(args: string[]): { dir: string; json: boolean } {
     refuse('NEXT_USAGE', 'next: expected at most one project directory; usage: rig-create next [<project dir>] [--json]', USAGE_EXIT);
   }
   return { dir: resolve(positional[0] ?? process.cwd()), json };
-}
-
-function readOptionalJobId(dir: string): string | undefined {
-  try {
-    const file = join(dir, JOB_BINDING_FILE);
-    if (!existsSync(file)) return undefined;
-    const raw = JSON.parse(readFileSync(file, 'utf8')) as Partial<WriterBinding>;
-    return typeof raw?.jobId === 'string' && raw.jobId.length > 0 ? raw.jobId : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function isOpenInterviewTodo(finding: Finding, effectiveStage: string): boolean {
@@ -535,20 +524,11 @@ function questionCommands(dir: string, project: JsonObject, move: NextMove, meta
   ];
 }
 
-/** The person acts in Review; the agent only hosts and ingests its exported act. */
-function reviewCommands(dir: string, project: JsonObject, move: NextMove): NextMove[] {
-  const act = move.review_act;
-  if (move.role !== 'human' || move.unanswered_by_record || move.field === 'pauses' || !act) return [move];
-  if (act.kind === 'signoff') {
-    const writer = ['interview', 'plan-approved', 'rigging-interview', 'post-interview'].includes(act.stage)
-      || (isCurrentProject(project) && isPublishAdvanceStage(act.stage))
-      ? `signoff ${act.stage}` : undefined;
-    const chatSignoff = writer ? ownerChatSignoffCommand(dir, project, act, writer) : undefined;
-    return chatSignoff
-      ? [{ ...move, command: chatSignoff, act: 'Relay the owner chat signoff with exact words, owner date and relay identity.', review_act: undefined }]
-      : [move];
-  }
-  return [move];
+function numberedStageSignoffMove(dir: string, stage: string, effectiveStage: string, move: NextMove): NextMove {
+  if (stage !== effectiveStage || move.unanswered_by_record
+    || !['interview', 'plan-approved', 'rigging-interview', 'post-interview'].includes(stage)) return move;
+  return { ...move, command: `rig-create signoff ${stage} ${shellWord(dir)} ${OWNER_CHAT_COMMAND_FLAGS}`,
+    act: 'Relay the owner chat signoff with exact words, owner date and relay identity.' };
 }
 
 function stageQuestionCommands(dir: string, project: JsonObject, questions: { move: NextMove; meta: PendingQuestionMove }[]): NextMove[] {
@@ -723,8 +703,7 @@ function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: str
         ? questionCommands(dir, project, move, questionMeta)
         : [move];
     }
-    if (move.review_act && move.review_act.stage !== effectiveStage) return [move];
-    return reviewCommands(dir, project, move);
+    return [move];
   });
 }
 
@@ -2312,7 +2291,6 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     ...(currentPath && (effectiveStage === 'post-interview' || effectiveStage === 'post')
       ? { post_timing_guidance: 'post_timing.value.seconds cites the source character idle period (characters[0].idle_duration in the Parts scene report). For a tiled take, the whole take length comes from the cited post_composition.value.compose.idle.duration and is written as take.duration.' }
       : {}) };
-  const jobId = readOptionalJobId(dir);
   const holes = report.holes ?? [];
   const partsEditHoles = holes.filter(hole => hole.code === 'PART_EDIT_UNCOVERED');
   const canRepairPartsEdit = stage !== PAUSED_STAGE && (effectiveStage === 'parts' || effectiveStage === 'parts-review');
@@ -2684,19 +2662,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           lapse: { ...lapse, message: detail },
         });
       } else {
-        moves.push({
+        moves.push(numberedStageSignoffMove(dir, lapsedStage, effectiveStage, {
           role: 'human',
           field: reopenField,
           awaits: awaitTarget,
           command: null,
           act: `numbered stage ${lapsedStage} approval lapsed (${warning.path}, lapsed by ${reopenField}${reopenId ? ` ${reopenId}` : ''}: ${warning.code}); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)`,
-          review_act: {
-            kind: 'signoff',
-            stage: lapsedStage,
-            ...(jobId ? { job_id: jobId } : {}),
-          },
           lapse,
-        });
+        }));
       }
     } else if (numberedReadOnly && warning.code === 'REOPEN_VERDICT_LAPSED') {
       const vMatch = /^versions\[v(\d+)\]\.verdicts\[(\d+)\]$/.exec(warning.path);
@@ -2808,19 +2781,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           lapse,
         });
       } else {
-        moves.push({
+        moves.push(numberedStageSignoffMove(dir, targetStage, effectiveStage, {
           role: 'human',
           field: amendField,
           awaits: awaitTarget,
           command: null,
           act: `numbered stage ${targetStage} approval lapsed (${lapsedApproval.path}, lapsed by ${amendField}${targetId ? ` (${targetId})` : ''}); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)`,
-          review_act: {
-            kind: 'signoff',
-            stage: targetStage,
-            ...(jobId ? { job_id: jobId } : {}),
-          },
           lapse,
-        });
+        }));
       }
     }
     const interviewAnswer = amendment.target.kind === 'interview-answer' ? amendedAnswerId(amendment.target) : undefined;
@@ -2944,7 +2912,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           command: `rig-create signoff ${effectiveStage} ${shellWord(dir)} --from-picks`,
           act: `record ${effectiveStage} approval from the ingested owner picks`,
         });
-        else moves.push({
+        else moves.push(numberedStageSignoffMove(dir, effectiveStage, effectiveStage, {
           role: 'human',
           field: 'signoffs',
           awaits: signoffAwait,
@@ -2958,13 +2926,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               : undecidedFields.length > 0
                 ? `numbered stage ${effectiveStage} signs only on Create 1.27.x (unanswered by record: ${undecidedFields.join(', ')} requires agent decision before approval); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)`
                 : `numbered stage ${effectiveStage} signs only on Create 1.27.x; use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)`,
-          review_act: {
-            kind: 'signoff',
-            stage: effectiveStage,
-            ...(jobId ? { job_id: jobId } : {}),
-          },
           ...(unansweredSignoff !== undefined ? { unanswered_by_record: unansweredSignoff } : {}),
-        });
+        }));
       } else if (hasLiveStageSignoff(effectiveStage)) {
         const nextStage = nextStageInOrder(project, stage);
         if (nextStage !== null) {
@@ -3000,18 +2963,13 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           command: `rig-create signoff ${effectiveStage} ${shellWord(dir)} --from-picks`,
           act: `record ${effectiveStage} approval from the ingested owner picks`,
         });
-        else moves.push({
+        else moves.push(numberedStageSignoffMove(dir, 'plan-approved', effectiveStage, {
           role: 'human',
           field: 'signoffs',
           awaits: signoffAwait,
           command: null,
           act: 'numbered stage plan-approved signs only on Create 1.27.x; use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)',
-          review_act: {
-            kind: 'signoff',
-            stage: 'plan-approved',
-            ...(jobId ? { job_id: jobId } : {}),
-          },
-        });
+        }));
       } else if (hasLiveStageSignoff('plan-approved')) {
         const nextStage = nextStageInOrder(project, stage);
         if (nextStage !== null) {

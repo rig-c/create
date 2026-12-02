@@ -1893,9 +1893,9 @@ Paths must be literal project-relative regular files without symlink traversal;
 patch/session evidence belongs in tracked evidence. Outputs and draft files
 must survive handoff/clone when used to close a correction.
 
-An ordinary correction may name the historical version actually inspected.
+Stored corrections keep the version identities they originally inspected.
 An explicit `resolves` replacement must name the latest source at its capture
-time; a future source timestamp always refuses.
+time. A future source timestamp refuses.
 
 A result must be distinct, later and changed. Version and draft times bind the
 ordering; for raw parts, create's later closure records the declared response
@@ -1908,22 +1908,20 @@ operation inventory. A correction does not supply a missing guide citation.
 
 ```sh
 rig-create correction --adopt <dir>
-rig-create correction record <dir> --id refine --path described --stage rig-review \
-  --version 1 --by reviewer --verbatim-file words.txt
-rig-create correction record <dir> --id tune --path made --stage rig-review \
-  --version 1 --by user --patch-file evidence/patch.json --verbatim-file words.txt
-rig-create correction record <dir> --id applied --path made --stage rig-review \
-  --version 1 --by user --feedback-file evidence/session.json --item change-1
-rig-create correction resolve tune <dir> --version 2 --by agent --reasoning-file reasoning.txt \
-  --applied-feedback evidence/session.json --feedback-id change-1
+rig-create correction record <dir> --id refine --path described --stage direction-review \
+  --by owner --verbatim-file words.txt
+rig-create correction resolve refine <dir> --by agent --reasoning-file reasoning.txt
 ```
 
-Use `--draft <id>` or `--parts-file <retained parts identity JSON>` instead of
-`--version`; post versions require `--model-file`. `--resolves <id>` appends a
-replacement. A made record requires `--by user`; its clock is create's ingest
-time. A session item supplies its exact summary as verbatim, otherwise use
-`--verbatim-file`. Review does not invoke create or write project.json. There
-is no new review correction-export schema and no `--correction-file`.
+The described direction writer binds the recorded `current.direction` as its
+source, then binds a changed current output when resolved. New parts corrections
+can use `--parts-file <retained parts identity JSON>`. The former
+`--version`, `--model-file` and `--draft` forms refuse before writing. For
+repaints, assemble with `edited_parts` and record current parts. An existing
+`--resolves <id>` link names the earlier correction.
+A Review session item supplies its exact summary as verbatim. For a description,
+give the owner's exact words with `--verbatim-file`.
+
 Record, resolve and check share validation; writes use a same-directory temporary
 file and atomic rename. Refusals leave project.json byte-identical. Unrelated
 pre-existing interview holes do not prevent capture, but a writer cannot add a
@@ -2146,17 +2144,13 @@ identity is `{kind:"post",n,config,model,direction:{path,sha256}}`; config binds
 the direction file, model binds the source rig's compiled model, and direction
 matches `provenance.direction`. This identity is not accepted by @1.
 
-A described request at direction-review on a post with authored direction
-binds this exact identity, using `artifact:{kind:"description"}`. Record it
-with `--version`; an optional `--model-file` must name the source rig's compiled
-model. Selecting the direction JSON as model refuses before writing. Resolve
-it to a later authored post with a different bound direction document hash
-through `correction resolve --version`. This includes a later accepted rig
-because direction@1 embeds `rig.model`. The agent's closure reasoning carries
-the semantic claim that the request was met. Both source and outcome use
-`validateDirectionIdentity`. An existing @1 description cannot resolve with
-the direction document named as model. Capture a new @2 described record to
-close that legacy request.
+A historical described request at direction-review may bind an authored post
+to `artifact:{kind:"description"}`. Both source and stored outcome are
+validated through `validateDirectionIdentity`. To resolve an eligible retained
+description today, record the changed current direction and run
+`correction resolve <id> --by agent --reasoning-file <file>`. The closure
+binds the exact current output and retains the original historical source.
+The agent's reasoning states how the changed output meets the request.
 
 `DESCRIBED_DIRECTION_SINCE = 2026-11-06T00:00:00Z` dates existing @1 authored
 direction descriptions by their original `at`. Earlier records receive

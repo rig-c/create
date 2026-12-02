@@ -11,7 +11,8 @@ import { checkDrafts } from '../src/drafts.ts';
 import { fixture } from './fixtures.ts';
 import type { Finding } from '../src/check.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { correctionCommand, checkCorrections, testClock } from './clock.ts';
+import { checkCorrections, testClock } from './clock.ts';
+import { retainedCorrectionCommand as correctionCommand } from './retained-correction-writer.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 
 const roots: string[] = [];

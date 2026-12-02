@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readReview, selectedReviewFeedback, ReviewReadError, type ReviewReadRunner } from './review-read.ts';
-import { DIRECTION_CORRECTION_SPEC, DirectionError, directionPostIdentity } from './direction.ts';
+import { DIRECTION_CORRECTION_SPEC, DirectionError } from './direction.ts';
 /** Human correction capture through Review's read-only feedback CLI. */
 import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { lstatSync } from './check-reads.ts';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
-import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, draftPartBinding, meshDeltaKey, validatePartImageArtifact, validateCorrectionIdentity, versionRecord } from './corrections.ts';
+import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { assertDraftHasRig, draftRigDirectory } from './draft-layout.ts';
@@ -25,53 +25,55 @@ import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const CORRECTION_HELP = `correction --adopt [<dir>]
 correction record [<dir>] --id <id> --path described|made --stage <review-stage>
-  [--version <n> | --draft <id> | --parts-file <inventory JSON>] [--model-file <post output>]
+  [--parts-file <inventory JSON>]
   --by <human|agent> [--verbatim-file <UTF-8 file>] [--source <text>] [--resolves <id>]
-  made: (--patch-file <review package> | --feedback-file <review package>) --item <id> | --part-image-file <after.png> --part <name> --mask-file <mask.png> --tool <text> [--before-file <before.png>]
+  made: (--patch-file <review package> | --feedback-file <review package>) --item <id>
 correction resolve <id> [<dir>]
-  [--version <n> | --draft <id> | --parts-file <inventory JSON>] [--model-file <post output>]
+  [--parts-file <inventory JSON>]
   --by agent --reasoning-file <file> [--applied-feedback <review package> --feedback-id <id>]
-  described direction-review: omit --version to bind current.direction, or pass --version for a numbered post.
+  described direction-review: omit --parts-file to bind current.direction.
   --json prints the recorded object. No command executes a patch or producer.
   Config patches come only from the selected applied item through Review feedback.`;
-const common = ['--version', '--draft', '--parts-file', '--model-file', '--by'];
+const common = ['--parts-file', '--by'];
 function usage(why: string): never { refuse('CORRECTION_USAGE', `corrections: ${why}; ${CORRECTION_HELP}`, USAGE_EXIT); }
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }
-function identity(dir: string, project: JsonObject, opts: Record<string, string>, stage: string, partImage = false, draftMesh = false): JsonObject {
-  if (['--version', '--draft', '--parts-file'].filter(f => opts[f] !== undefined).length !== 1) usage('select exactly one version/draft/parts identity');
-  let value: JsonObject;
-  if (opts['--parts-file']) {
-    if (opts['--model-file']) usage('--model-file is post-only');
-    value = correctionJson(correctionBytes(dir, opts['--parts-file']));
-  } else if (opts['--draft']) {
-    if (opts['--model-file']) usage('--model-file is post-only');
-    const draft = objects(project.drafts).find(d => d.id === opts['--draft']);
-    if (!draft || !isObject(draft.parts)) throw new CorrectionError('CORRECTION_SOURCE', 'unknown draft');
-    if (!partImage) assertDraftHasRig(draft, `drafts[${String(draft.id)}]`);
-    const draftParts = draft.parts;
-    const model = objects(draft.files).filter(f => String(f.path).endsWith('/skeleton.model.json'));
-    const manifest = objects(draftParts.files).find(f => f.path === `${String(draftParts.path)}/parts.json`);
-    // A part-image edit is of one part file; it binds the parts inventory and no compiled model.
-    if (!manifest || !partImage && model.length !== 1) throw new CorrectionError('CORRECTION_SOURCE', partImage ? 'draft needs a retained parts manifest' : 'draft needs one retained compiled model and parts manifest');
-    value = { kind: 'draft', id: draft.id as string, config: draft.config as JsonObject, parts: {manifest,files:objects(draftParts.files).sort((a,b)=>String(a.path)<String(b.path)?-1:1)}, model:partImage ? null : model[0] as JsonObject };
-  } else {
-    const n = Number(opts['--version']?.replace(/^v/, ''));
-    const version = versionRecord(project, n);
-    if (!isObject(version.provenance) || !isObject(version.provenance.config)) throw new CorrectionError('CORRECTION_SOURCE', 'version needs retained provenance config');
-    const kind = version.kind;
-    if (kind !== 'rig' && kind !== 'post') throw new CorrectionError('CORRECTION_SOURCE', 'unknown version kind');
-    if (kind === 'post' && !opts['--model-file']) usage('post identity requires --model-file naming a declared retained output');
-    if (kind === 'rig' && opts['--model-file']) usage('--model-file is post-only');
-    const { bytes, ...config } = version.provenance.config;
-    if (!Object.hasOwn(config, 'path') || !Object.hasOwn(config, 'sha256') || Object.keys(config).length !== 2
-      || (Object.hasOwn(version.provenance.config, 'bytes') && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0))) {
-      throw new CorrectionError('CORRECTION_MALFORMED', `versions[v${n}].provenance.config: expected path and sha256 with an optional nonnegative integer byte count`);
-    }
-    const model = kind === 'post' ? correctionBinding(dir, opts['--model-file'] as string) : correctionBinding(dir, `derived/review/v${n}/out/check/build/skeleton.model.json`);
-    value = { kind, n, config, model };
+function partsInventoryIdentity(dir: string, project: JsonObject, file: string | undefined, stage: string): JsonObject {
+  if (!file) usage('supply --parts-file with a parts inventory');
+  const value = correctionJson(correctionBytes(dir, file));
+  if (value.kind !== 'parts') {
+    throw new CorrectionError('CORRECTION_SOURCE', 'use --parts-file with a parts inventory, or record a described correction on current.direction');
   }
-  validateCorrectionIdentity(dir,project,value,stage,false,partImage,draftMesh);
-  return structuredClone(value);
+  return validateCorrectionIdentity(dir, project, value, stage);
+}
+
+function meshDraftIdentity(dir: string, project: JsonObject, id: string): JsonObject {
+  const draft = objects(project.drafts).find(d => d.id === id);
+  if (!draft || !isObject(draft.parts)) throw new CorrectionError('CORRECTION_SOURCE', 'unknown draft');
+  assertDraftHasRig(draft, `drafts[${id}]`);
+  const draftParts = draft.parts;
+  const files = objects(draftParts.files);
+  const models = objects(draft.files).filter(f => String(f.path).endsWith('/skeleton.model.json'));
+  const manifest = files.find(f => f.path === `${String(draftParts.path)}/parts.json`);
+  if (!manifest || models.length !== 1) throw new CorrectionError('CORRECTION_SOURCE', 'draft needs one retained compiled model and parts manifest');
+  const value = { kind: 'draft', id, config: draft.config as JsonObject,
+    parts: { manifest, files: files.sort((a, b) => String(a.path) < String(b.path) ? -1 : 1) }, model: models[0]! };
+  return structuredClone(validateCorrectionIdentity(dir, project, value, 'rig-review', false, false, true));
+}
+
+/** The retained Review mesh carrier has its own source selector, independent of correction CLI flags. */
+function meshRigIdentity(dir: string, project: JsonObject, n: number): JsonObject {
+  const version = versionRecord(project, n);
+  if (!isObject(version.provenance) || !isObject(version.provenance.config)) throw new CorrectionError('CORRECTION_SOURCE', 'version needs retained provenance config');
+  if (version.kind !== 'rig') throw new CorrectionError('CORRECTION_SOURCE', 'mesh edit needs a retained rig version');
+  const { bytes, ...config } = version.provenance.config;
+  if (!Object.hasOwn(config, 'path') || !Object.hasOwn(config, 'sha256') || Object.keys(config).length !== 2
+    || (Object.hasOwn(version.provenance.config, 'bytes') && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0))) {
+    throw new CorrectionError('CORRECTION_MALFORMED', `versions[v${n}].provenance.config: expected path and sha256 with an optional nonnegative integer byte count`);
+  }
+  const model = correctionBinding(dir, `derived/review/v${n}/out/check/build/skeleton.model.json`);
+  const value = { kind: 'rig', n, config, model };
+  validateCorrectionIdentity(dir, project, value, 'rig-review');
+  return value;
 }
 function localValidation(dir: string, project: JsonObject, now: number): Finding[] {
   const refusals: Finding[] = []; checkCorrections({dir,project,refusals,warnings:[]},now); return refusals;
@@ -150,8 +152,8 @@ function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, n
   }
   const selector = act.source.selector;
   const on = selector.kind === 'draft'
-    ? identity(dir, project, { '--draft': selector.id }, 'rig-review', false, true)
-    : identity(dir, project, { '--version': String(selector.version) }, 'rig-review');
+    ? meshDraftIdentity(dir, project, selector.id)
+    : meshRigIdentity(dir, project, selector.version);
   if (!isDeepStrictEqual(on.model, act.source.model)) return meshDeltaRefusal('the displayed act model differs from the retained source rig');
   return on;
 }
@@ -356,7 +358,7 @@ export function correctionCommand(args: string[], now: number, runner?: ReviewRe
 function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:string;exit:number;stderr?:string} {
   if(args.some(arg=>arg==='--direction-patch-file'||arg.startsWith('--direction-patch-file=')))refuse('CORRECTION_DIRECTION_PATCH_FILE_REMOVED','project.json.corrections: --direction-patch-file was removed; numbered direction posts are read-only — write the current direction spec with rig-create direction write [<dir>] --file <intent.json> and record the compose output with rig-create record direction --from <compose out> --direction specs/direction/direction.json',USAGE_EXIT);
   const action=args[0];const opts:Record<string,string>={};const positional:string[]=[];let json=false;
-  const allowed=action==='record'?[...common,'--id','--path','--stage','--verbatim-file','--source','--resolves','--patch-file','--feedback-file','--item','--part-image-file','--part','--mask-file','--tool','--before-file']:action==='resolve'?[...common,'--reasoning-file','--applied-feedback','--feedback-id']:[];
+  const allowed=action==='record'?[...common,'--id','--path','--stage','--verbatim-file','--source','--resolves','--patch-file','--feedback-file','--item']:action==='resolve'?[...common,'--reasoning-file','--applied-feedback','--feedback-id']:[];
   for(let i=1;i<args.length;i++) {const arg=args[i] as string;if(arg==='--json'){if(json)usage('duplicate --json');json=true;}else if(allowed.includes(arg)){const value=args[++i];if(!value||value.startsWith('--')||opts[arg]!==undefined)usage(`${arg} requires one value`);opts[arg]=value;}else if(arg.startsWith('-'))usage(`unknown ${arg}`);else positional.push(arg);}
   if(!['--adopt','record','resolve'].includes(action??'')||positional.length>(action==='resolve'?2:1))usage('invalid action or directory count');
   if(action==='resolve'&&!positional[0])usage('resolve requires correction id');
@@ -380,42 +382,22 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
   let coverage = '';
   if(action==='record') {
     const stage=opts['--stage'];const path=opts['--path'];
-    const partImage=['--part-image-file','--part','--mask-file','--tool','--before-file'].some(f=>opts[f]!==undefined);
-    const by=partImage ? (opts['--by']??'agent') : opts['--by'];
+    const by=opts['--by'];
     if(!opts['--id']||!stage||!CORRECTION_STAGES.includes(stage)||!['described','made'].includes(path??'')||!by)usage('record requires id/path/stage/by');
-    if(partImage && (path!=='made'||stage!=='parts-review'||!opts['--draft']||opts['--version']||opts['--parts-file']||opts['--model-file']||!opts['--part-image-file']||!opts['--part']||!opts['--mask-file']||!opts['--tool']||opts['--patch-file']||opts['--feedback-file']||opts['--item']||opts['--verbatim-file']))usage('part-image requires made at parts-review with --draft, --part, --part-image-file, --mask-file and --tool');
-    const selectors = ['--version', '--draft', '--parts-file'].filter(f => opts[f] !== undefined);
-    const currentDirection = path === 'described' && stage === 'direction-review' && selectors.length === 0;
-    if (currentDirection && opts['--model-file'] !== undefined) usage('--model-file requires --version');
-    if (!currentDirection && selectors.length !== 1) usage('select exactly one version/draft/parts identity');
+    const currentDirection = path === 'described' && stage === 'direction-review';
+    if (currentDirection && opts['--parts-file']) usage('direction description takes no --parts-file');
+    if (!currentDirection && !opts['--parts-file']) usage('supply --parts-file with a parts inventory');
     openStage(next,stage);
-    const version = path === 'described' && stage === 'direction-review' && opts['--version'] && !opts['--draft'] && !opts['--parts-file']
-      ? versionRecord(next, Number(opts['--version'].replace(/^v/, ''))) : null;
-    const describedDirection = currentDirection || (path === 'described' && stage === 'direction-review' && version?.kind === 'post' && isObject(version.provenance) && isObject(version.provenance.direction));
-    let on: JsonObject;
-    if (currentDirection) {
-      on = currentDirectionIdentity(next);
-    } else if (describedDirection && version) {
-      if (opts['--draft'] || opts['--parts-file']) usage('select only --version for a direction description');
-      on = directionPostIdentity(dir, next, version.n);
-      if (opts['--model-file'] && opts['--model-file'] !== (on.model as JsonObject).path) throw new CorrectionError('CORRECTION_SOURCE', '--model-file must name the direction source compiled model');
-    } else on = identity(dir,next,opts,stage,partImage);
-    let artifact:JsonObject;let verbatim:string|null;
+    const on = currentDirection ? currentDirectionIdentity(next) : partsInventoryIdentity(dir, next, opts['--parts-file'], stage);
+    let artifact:JsonObject;let verbatim:string;
     if(path==='described') {
       if(opts['--patch-file']||opts['--feedback-file']||opts['--item']||!opts['--verbatim-file'])usage('described requires only verbatim text, not producer artifact flags');
       artifact={kind:'description'};verbatim=readVerbatim(opts['--verbatim-file']);
-    } else if (partImage) {
-      if(by!=='agent')throw new CorrectionError('CORRECTION_MALFORMED','part-image requires --by agent');
-      const parentDraft=objects(next.drafts).find(d=>d.id===opts['--draft']);
-      const beforeBinding=opts['--before-file']?correctionBinding(dir,opts['--before-file']):parentDraft?draftPartBinding(parentDraft,opts['--part'] as string):null;
-      if(!beforeBinding)throw new CorrectionError('CORRECTION_PART_IMAGE_BEFORE',`parent draft ${String(opts['--draft'])} has no bound part ${String(opts['--part'])}`);
-      artifact={kind:'part-image',draft:String(on.id),part:opts['--part'] as string,before:structuredClone(beforeBinding),after:correctionBinding(dir,opts['--part-image-file'] as string),mask:correctionBinding(dir,opts['--mask-file'] as string),tool:(opts['--tool'] as string).trim()};
-      verbatim=null;
     }else {
       if(by!=='user')throw new CorrectionError('CORRECTION_MALFORMED','made requires --by user');
       if(Number(Boolean(opts['--patch-file']))+Number(Boolean(opts['--feedback-file']))!==1)usage('made requires exactly one patch-file or feedback-file');
       if(!opts['--item']||opts['--verbatim-file'])usage('API capture requires item and uses its summary verbatim');
-      const input = feedbackPackageInput(dir, (opts['--feedback-file'] ?? opts['--patch-file']) as string, on.kind === 'draft');
+      const input = feedbackPackageInput(dir, (opts['--feedback-file'] ?? opts['--patch-file']) as string, false);
       const read = readReview(dir,input,runner);
       const feedback=read.value;
       const items=selectedReviewFeedback(feedback,opts['--item'] as string);const item=items[0];
@@ -425,8 +407,7 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
       if(applied.schema==='rig-review-applied/2' && on.kind!=='post') artifact={kind:'config-patch',state:'preview/pending',feedback:{file:read.file,item_id:opts['--item']},review_read:read.receipt};
       else artifact={kind:'unsupported',operation:applied.schema==='rig-review-applied/3'?'mesh-delta':String(applied.op).includes('retarget')?'retarget':String(applied.op).includes('key')?'keyed-animation':'other',reason:'No checked create adapter for this producer-owned operation',files:[read.file],producer_schema:String(applied.schema),review_read:read.receipt};
     }
-    record={schema:describedDirection?DIRECTION_CORRECTION_SPEC:CORRECTION_SPEC,id:opts['--id'],path:path as string,by,at,verbatim,stage,on,artifact,outcome:null,resolves:opts['--resolves']??null};
-    if(partImage)artifact.added_alpha_texels=validatePartImageArtifact(dir,next,record,artifact,on);
+    record={schema:currentDirection?DIRECTION_CORRECTION_SPEC:CORRECTION_SPEC,id:opts['--id'],path:path as string,by,at,verbatim,stage,on,artifact,outcome:null,resolves:opts['--resolves']??null};
     if(opts['--source']!==undefined)record.source=opts['--source'];
     next.corrections=[...asArray(next.corrections),record];
   } else {
@@ -436,12 +417,20 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
     if(isObject(record.artifact)&&record.artifact.kind==='direction-patch')refuse('CORRECTION_DIRECTION_PATCH_FILE_REMOVED','project.json.corrections: --direction-patch-file was removed; numbered direction posts are read-only — write the current direction spec with rig-create direction write [<dir>] --file <intent.json> and record the compose output with rig-create record direction --from <compose out> --direction specs/direction/direction.json',USAGE_EXIT);
     if(record.outcome!==null)throw new CorrectionError('CORRECTION_OUTCOME','closure is write-once');
     if(!correctionIsLive(next,record))throw new CorrectionError('CORRECTION_SOURCE','superseded correction cannot close a current review');
+    const artifact=record.artifact;
+    if (!isObject(artifact)) throw new CorrectionError('CORRECTION_MALFORMED', 'restore the recorded correction artifact before resolving');
+    if (artifact.kind === 'part-image') {
+      throw new CorrectionError('CORRECTION_OUTCOME', 'retain the part-image correction and record new edited parts through assemble.edited_parts and rig-create record parts');
+    }
+    const directionDescription = record.schema === DIRECTION_CORRECTION_SPEC && artifact.kind === 'description';
+    if (!directionDescription && isObject(record.on) && (record.on.kind === 'rig' || record.on.kind === 'post')) {
+      throw new CorrectionError('CORRECTION_OUTCOME', 'retain the numbered correction and use the current output workflow for new work');
+    }
     if(opts['--by']!=='agent'||!opts['--reasoning-file'])usage('resolve requires --by agent --reasoning-file');
     openStage(next,String(record.stage));
-    const artifact=record.artifact as JsonObject;
     if(artifact.kind==='unsupported')throw new CorrectionError('CORRECTION_UNSUPPORTED_OUTCOME','unsupported operation cannot claim checked completion');
     if((opts['--applied-feedback']===undefined)!==(opts['--feedback-id']===undefined))usage('applied-feedback and feedback-id are paired');
-    if((artifact.kind==='description'||artifact.kind==='part-image')&&(opts['--applied-feedback']||opts['--feedback-id']))usage('described and part-image closures take no Apply flags');
+    if(artifact.kind==='description'&&(opts['--applied-feedback']||opts['--feedback-id']))usage('described closures take no Apply flags');
     if(artifact.kind==='config-patch') {
       if(opts['--applied-feedback']) {
         const previousPatch = artifact.review_read === undefined ? undefined : correctionApplied(dir,artifact).applied.patch;
@@ -458,25 +447,11 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
       if(record.verbatim!==item.summary)throw new CorrectionError('CORRECTION_APPLIED_INVALID','selected feedback summary differs from retained human correction');
       artifact.state='applied-and-checked';
     }
-    if (record.schema === DIRECTION_CORRECTION_SPEC && artifact.kind === 'description') {
-      if (opts['--draft'] || opts['--parts-file']) usage('direction description closure rejects --draft and --parts-file');
-      const onCurrent = isObject(record.on) && record.on.kind === 'current.direction';
-      if (onCurrent) {
-        if (opts['--version'] || opts['--model-file']) usage('current.direction description closure takes no --version or --model-file');
-        record.outcome = currentDirectionIdentity(next, 'CORRECTION_OUTCOME');
-      } else if (opts['--version'] !== undefined) {
-        record.outcome = directionPostIdentity(dir, next, Number(opts['--version'].replace(/^v/, '')));
-        if (opts['--model-file'] && opts['--model-file'] !== (record.outcome.model as JsonObject).path) throw new CorrectionError('CORRECTION_SOURCE', '--model-file must name the direction source compiled model');
-      } else {
-        if (opts['--model-file']) usage('--model-file requires --version');
-        record.outcome = currentDirectionIdentity(next, 'CORRECTION_OUTCOME');
-      }
+    if (directionDescription) {
+      if (opts['--parts-file']) usage('direction description closure takes no --parts-file');
+      record.outcome = currentDirectionIdentity(next, 'CORRECTION_OUTCOME');
     } else {
-      record.outcome=identity(dir,next,opts,String(record.stage),artifact.kind==='part-image');
-      if (artifact.kind === 'description' && record.outcome.kind === 'post') {
-        const version = versionRecord(next, record.outcome.n);
-        if (isObject(version.provenance) && isObject(version.provenance.direction) && (record.outcome.model as JsonObject).path === version.provenance.direction.path) throw new CorrectionError('CORRECTION_SOURCE', '--model-file must not name the authored direction document; capture a new correction@2 description');
-      }
+      record.outcome=partsInventoryIdentity(dir, next, opts['--parts-file'], String(record.stage));
     }
     record.closure={by:'agent',at,reasoning:readVerbatim(opts['--reasoning-file']) + (coverage ? `\n${coverage}` : '')};
   }
@@ -486,8 +461,7 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
   ];
   const subject = toolSubject('correction', `${action!} ${String(record.id)} (${String(record.stage)})`);
   save(dir,file,originalBytes,project,next,now,subject,bound);
-  const alphaReport = isObject(record.artifact) && record.artifact.kind === 'part-image' ? `; added-alpha texels: ${String(record.artifact.added_alpha_texels ?? 0)}` : '';
-  return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${alphaReport}${coverage ? `\n${coverage}` : ''}`,exit:0};
+  return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${coverage ? `\n${coverage}` : ''}`,exit:0};
   } finally { release(); }
 }
 

@@ -9,7 +9,7 @@ import { loadReview } from '../node_modules/@rig-c/review/src/manifest.ts';
 import { prepareLiveManifest } from '../src/job-publication.ts';
 import { jobHash } from '../src/job-outbox.ts';
 import { partsReadFindings } from '../src/parts-verdict-record.ts';
-import { correctionCommand } from '../src/correction-writers.ts';
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 import { checkCorrections } from '../src/corrections.ts';
 import { checkAppliedReview } from '../src/applied-review.ts';
 import { Refusal } from '../src/refusal.ts';
@@ -63,7 +63,7 @@ test('session/2 retains actual package bindings and selected comment projection 
     expect(reviewSessionSource(compared.value)).toBeNull();
     expect(selectedReviewFeedback(compared.value, 'selected-feedback')).toEqual([]);
 });
-const capture = (dir: string, runner: ReviewReadRunner = syntheticReviewRunner, extra: string[] = []) => correctionCommand(['record', dir, '--id', 'api-change', '--path', 'made', '--stage', 'rig-review', '--version', '1', '--by', 'user', '--feedback-file', 'opaque-review-package', '--item', 'synthetic-apply', ...extra], now, runner);
+const capture = (dir: string, runner: ReviewReadRunner = syntheticReviewRunner, extra: string[] = []) => retainedCorrectionCommand(['record', dir, '--id', 'api-change', '--path', 'made', '--stage', 'rig-review', '--version', '1', '--by', 'user', '--feedback-file', 'opaque-review-package', '--item', 'synthetic-apply', ...extra], runner, now);
 function refused(dir: string, code: string, run: () => unknown) {
     const before = readFileSync(join(dir, 'project.json'));
     let caught = '';
@@ -100,7 +100,7 @@ for (const [name, runner] of [
 ] as const)
     test(`${name} refuses without changing project bytes`, () => { const dir = fixture(); refused(dir, 'REVIEW_READ_INVALID', () => capture(dir, runner)); });
 test('missing selected item refuses byte-identically', () => { const dir = fixture(); refused(dir, 'CORRECTION_APPLIED_INVALID', () => capture(dir, (cwd, argv) => { const result = syntheticReviewRunner(cwd, argv); const value = JSON.parse(result.stdout.toString()); value.feedback[0].id = 'other'; return { ...result, stdout: Buffer.from(JSON.stringify(value)) }; })); });
-test('unapplied patch file has no capture route', () => { const dir = fixture(); refused(dir, 'CORRECTION_USAGE', () => correctionCommand(['record', dir, '--id', 'preview', '--path', 'made', '--stage', 'rig-review', '--version', '1', '--by', 'user', '--patch-file', 'evidence/preview.json', '--verbatim-file', join(dir, 'words.txt')], now, syntheticReviewRunner)); });
+test('unapplied patch file has no capture route', () => { const dir = fixture(); refused(dir, 'CORRECTION_USAGE', () => retainedCorrectionCommand(['record', dir, '--id', 'preview', '--path', 'made', '--stage', 'rig-review', '--version', '1', '--by', 'user', '--patch-file', 'evidence/preview.json', '--verbatim-file', join(dir, 'words.txt')], syntheticReviewRunner, now)); });
 test('changed stored stdout and invalid receipt bindings refuse', () => {
     const dir = fixture();
     const read = readReview(dir, 'synthetic-review', syntheticReviewRunner);

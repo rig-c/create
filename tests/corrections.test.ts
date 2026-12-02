@@ -4,12 +4,13 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, sym
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CorrectionError, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, validateCorrectionPatch } from '../src/corrections.ts';
+import { CorrectionError, checkUnrecordedPartRepaints, correctionApplied, correctionApprovalFindings, correctionHash, validateCorrectionPatch } from '../src/corrections.ts';
 import { plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
 import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
-import { Refusal } from '../src/refusal.ts';
+import { readReview, selectedReviewFeedback } from '../src/review-read.ts';
+import { Refusal, formatRefusal } from '../src/refusal.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { hasStageOrder, LEGACY_STAGE_VALUES } from '../src/stages.ts';
 import { stepHash } from '../src/step-hash.ts';
@@ -20,6 +21,7 @@ import { advanceCommand, checkCorrections, checkProject, assertCorrectionApprova
 import { clockedCli } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 import { nextProject } from '../src/next.ts';
 
 const requireCore = createRequire(import.meta.url);
@@ -30,69 +32,268 @@ function fixture(kind:'post'|'rig'|'parts'='post'){const dir=mkdtempSync(join(tm
 const load=(d:string):JsonObject=>JSON.parse(readFileSync(join(d,'project.json'),'utf8'));
 function check(d:string,p=load(d)){const ctx={dir:d,project:p,refusals:[] as {code:string}[],warnings:[] as {code:string}[]};checkCorrections(ctx as Parameters<typeof checkCorrections>[0]);return ctx;}
 function rejected(d:string,code:string,run:()=>unknown){const before=readFileSync(join(d,'project.json'));let caught='';try{run();}catch(e){if(!(e instanceof Refusal))throw e;caught=e.code;}expect(caught).toBe(code);expect(readFileSync(join(d,'project.json'))).toEqual(before);}
-function record(d:string,args:string[],path='described',extra:string[]=[]){testClock.set(new Date('2026-11-04T09:10:00Z'));return correctionCommand(['record',d,'--id','fix','--path',path,'--stage',args.includes('--parts-file')?'parts-review':args.includes('--model-file')?'direction-review':'rig-review','--by',path==='made'?'user':'reviewer',...args,...((extra.includes('--feedback-file')||extra.includes('--patch-file'))?[]:['--verbatim-file',join(d,'words.txt')]),...extra],syntheticReviewRunner);}
-function close(d:string,args:string[],extra:string[]=[]){testClock.set(new Date('2026-11-04T10:00:00Z'));return correctionCommand(['resolve','fix',d,'--by','agent','--reasoning-file',join(d,'reasoning.txt'),...args,...extra],syntheticReviewRunner);}
+function recordPartsCorrection(dir: string, args: string[], id = 'fix', extras: string[] = []) {
+  return correctionCommand(['record', dir, '--id', id, '--path', 'described', '--stage', 'parts-review',
+    '--by', 'reviewer', '--verbatim-file', join(dir, 'words.txt'), ...args, ...extras]);
+}
 
-test('described post correction preserves exact words, requires explicit output and closes once',()=>{
- const f=fixture();record(f.dir,f.args);let p=load(f.dir);let r=(p.corrections as JsonObject[])[0]!;expect(r.verbatim).toBe('Keep the precise words.  \r\n');expect(check(f.dir).warnings.map(w=>w.code)).toEqual(['CORRECTION_OPEN']);expect(correctionApprovalFindings(p,'direction-review').map(x=>x.code)).toEqual(['CORRECTION_PENDING']);close(f.dir,f.outcome);expect(check(f.dir).refusals).toEqual([]);expect(check(f.dir).warnings).toEqual([]);r=(load(f.dir).corrections as JsonObject[])[0]!;expect((r.closure as JsonObject).by).toBe('agent');rejected(f.dir,'CORRECTION_OUTCOME',()=>close(f.dir,f.outcome));
+function closePartsCorrection(dir: string, args: string[], id = 'fix') {
+  return correctionCommand(['resolve', id, dir, '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt'), ...args]);
+}
+
+function retainedCorrection(kind: 'post' | 'rig') {
+  const dir = mkdtempSync(join(tmpdir(), 'retained-correction-'));
+  roots.push(dir);
+  cpSync(join(import.meta.dir, 'fixtures/correction-api-path', kind), dir, { recursive: true });
+  testClock.set(new Date('2026-11-04T11:00:00Z'));
+  const project = load(dir);
+  return { dir, project, correction: (project.corrections as JsonObject[])[0]! };
+}
+
+function openCorrection(row: JsonObject): JsonObject {
+  const open: JsonObject = { ...row, outcome: null };
+  delete open.closure;
+  return open;
+}
+
+test('stored described post correction preserves exact words and resolves the historical obligation', () => {
+  const f = retainedCorrection('post');
+  expect(f.correction.verbatim).toBe('Keep the precise words.  \r\n');
+  expect(check(f.dir)).toMatchObject({ refusals: [], warnings: [] });
+  expect(f.correction.closure).toMatchObject({ by: 'agent' });
+  const pending = { ...f.project, corrections: [openCorrection(f.correction)] };
+  expect(check(f.dir, pending).warnings.map(warning => warning.code)).toEqual(['CORRECTION_OPEN']);
+  expect(correctionApprovalFindings(pending, 'direction-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
+  rejected(f.dir, 'CORRECTION_OUTCOME', () => correctionCommand([
+    'resolve', 'response', f.dir, '--by', 'agent', '--reasoning-file', join(f.dir, 'reasoning.txt'),
+  ]));
 });
-test('explicit adoption is idempotent and malformed contracts cannot become legacy',()=>{const f=fixture();const bytes=readFileSync(join(f.dir,'project.json'));correctionCommand(['--adopt',f.dir]);expect(readFileSync(join(f.dir,'project.json'))).toEqual(bytes);const p=load(f.dir);p.corrections_contract={schema:'unknown',adopted_at:'bad'};expect(check(f.dir,p).refusals.map(f=>f.code)).toContain('CORRECTION_CONTRACT_INVALID');delete p.corrections_contract;expect(check(f.dir,p).warnings.map(f=>f.code)).toEqual(['CORRECTION_PATH_LEGACY']);});
-test('stage-1 parts corrections exist before a version and approved parts must match outcome',()=>{const f=fixture('parts');record(f.dir,f.args);close(f.dir,f.outcome);expect(load(f.dir).versions).toEqual([]);expect(check(f.dir).refusals).toEqual([]);expect(correctionApprovalFindings(load(f.dir),'parts-review',{draft_id:'wrong'}).map(x=>x.code)).toEqual(['CORRECTION_OUTCOME']);});
-test('synthetic shape-only applied-and-checked binds retained session and outcome; no producer gate proof',()=>{const f=fixture('rig');record(f.dir,f.args,'made',['--feedback-file','evidence/feedback.json','--item','synthetic-apply']);close(f.dir,f.outcome);expect(check(f.dir)).toMatchObject({refusals:[],warnings:[]});});
-test('API patch capture preserves the producer patchSha256 claim',()=>{const f=fixture('rig');record(f.dir,f.args,'made',['--patch-file','synthetic-review','--item','synthetic-apply']);close(f.dir,f.outcome,['--applied-feedback','evidence/feedback.json','--feedback-id','synthetic-apply']);expect(check(f.dir).refusals).toEqual([]);});
-test('mismatched applied patch refuses closure byte-identically',()=>{const f=fixture('rig');record(f.dir,f.args,'made',['--patch-file','synthetic-review','--item','synthetic-apply']);const s=JSON.parse(readFileSync(join(f.dir,'evidence/feedback.json'),'utf8'));s.feedback[0].context.applied.patch.ops[0].value='different';writeFileSync(join(f.dir,'evidence/feedback.json'),JSON.stringify(s));rejected(f.dir,'CORRECTION_APPLIED_INVALID',()=>close(f.dir,f.outcome,['--applied-feedback','evidence/feedback.json','--feedback-id','synthetic-apply']));});
 
-test('session/2 replacement Apply with changed patch bytes refuses closure and preserves project and first stdout', () => {
+test('explicit adoption is idempotent and malformed contracts cannot become legacy',()=>{const f=fixture();const bytes=readFileSync(join(f.dir,'project.json'));correctionCommand(['--adopt',f.dir]);expect(readFileSync(join(f.dir,'project.json'))).toEqual(bytes);const p=load(f.dir);p.corrections_contract={schema:'unknown',adopted_at:'bad'};expect(check(f.dir,p).refusals.map(f=>f.code)).toContain('CORRECTION_CONTRACT_INVALID');delete p.corrections_contract;expect(check(f.dir,p).warnings.map(f=>f.code)).toEqual(['CORRECTION_PATH_LEGACY']);});
+
+test('stage-1 parts corrections exist before a version and approved parts must match outcome', () => {
+  const f = fixture('parts');
+  testClock.set(new Date('2026-11-04T09:10:00Z'));
+  expect(recordPartsCorrection(f.dir, f.args).exit).toBe(0);
+  testClock.set(new Date('2026-11-04T10:00:00Z'));
+  expect(closePartsCorrection(f.dir, f.outcome).exit).toBe(0);
+  expect(load(f.dir).versions).toEqual([]);
+  expect(check(f.dir).refusals).toEqual([]);
+  expect(correctionApprovalFindings(load(f.dir), 'parts-review', { draft_id: 'wrong' }).map(finding => finding.code)).toEqual(['CORRECTION_OUTCOME']);
+  rejected(f.dir, 'CORRECTION_OUTCOME', () => closePartsCorrection(f.dir, f.outcome));
+});
+
+test('stored checked Apply binds the synthetic session, patch claim and outcome', () => {
+  const f = retainedCorrection('rig');
+  const { applied } = correctionApplied(f.dir, f.correction.artifact as JsonObject);
+  const origin = (f.project.versions as JsonObject[])[1]!.review_origin as JsonObject;
+  expect(applied.patchSha256).toBe((origin.applied as JsonObject).patchSha256 as string);
+  expect(check(f.dir)).toMatchObject({ refusals: [], warnings: [] });
+});
+
+test('session/2 Apply with different patch bytes cannot substantiate the retained outcome', () => {
+  const example = retainedCorrection('rig');
   const dir = mkdtempSync(join(tmpdir(), 'correction-comments-patch-'));
   roots.push(dir);
   const f = correctionCommentsFixture(dir);
-  testClock.set(new Date('2026-11-04T09:10:00Z'));
-  expect(correctionCommand(['record', dir, '--id', 'fix', '--path', 'made', '--stage', 'rig-review', '--version', '1',
-    '--by', 'user', '--feedback-file', 'evidence/feedback.json', '--item', COMMENTS_APPLY_ID], commentsReviewRunner).exit).toBe(0);
+  testClock.set(new Date('2026-11-04T11:00:00Z'));
+  const row = example.correction;
   const original = readFileSync(join(dir, String(f.read.file.path)));
+  const artifact = row.artifact as JsonObject;
+  row.verbatim = selectedReviewFeedback(f.read.value, COMMENTS_APPLY_ID)[0]!.summary as string;
+  artifact.feedback = { file: f.read.file, item_id: COMMENTS_APPLY_ID };
+  artifact.review_read = f.read.receipt;
+  const project = { ...f.project, corrections: [row] };
+  expect(check(dir, project)).toMatchObject({ refusals: [], warnings: [] });
+
   const changed = structuredClone(f.session);
   const entry = (changed.comments as JsonObject[]).find(comment => (comment.anchor as JsonObject | undefined)?.id === COMMENTS_APPLY_ID)!;
   const applied = ((entry.anchor as JsonObject).context as JsonObject).applied as JsonObject;
   ((applied.patch as JsonObject).ops as JsonObject[])[0]!.value = 'different';
-  // This is a new producer claim, not a request for Create to recompute patchSha256.
+  // Keep the producer claim independent of Create and retain the original read.
   applied.patchSha256 = 'c'.repeat(64);
   writeFileSync(join(dir, 'evidence/feedback.json'), JSON.stringify(changed, null, 3) + '\n');
-  testClock.set(new Date('2026-11-04T10:00:00Z'));
-  rejected(dir, 'CORRECTION_APPLIED_INVALID', () => correctionCommand(['resolve', 'fix', dir, '--version', '2', '--by', 'agent',
-    '--reasoning-file', join(dir, 'reasoning.txt'), '--applied-feedback', 'evidence/feedback.json', '--feedback-id', COMMENTS_APPLY_ID], commentsReviewRunner));
+  const reread = readReview(dir, 'evidence/feedback.json', commentsReviewRunner);
+  artifact.feedback = { file: reread.file, item_id: COMMENTS_APPLY_ID };
+  artifact.review_read = reread.receipt;
+  expect(check(dir, project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_OUTCOME']);
   expect(readFileSync(join(dir, String(f.read.file.path)))).toEqual(original);
   expect(original).toEqual(f.stdout);
-  expect(check(dir)).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }] });
 });
-for(const field of ['pass','gate','exitCode'])test(`failed ${field} cannot claim checked completion`,()=>{const f=fixture('rig');const s=JSON.parse(readFileSync(join(f.dir,'evidence/feedback.json'),'utf8'));s.feedback[0].context.applied.check[field]=field==='exitCode'?1:false;writeFileSync(join(f.dir,'evidence/feedback.json'),JSON.stringify(s));const p=load(f.dir);((p.versions as JsonObject[])[1]!.review_origin as JsonObject).feedback={path:'evidence/feedback.json',sha256:'0'.repeat(64)};writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));record(f.dir,f.args,'made',['--feedback-file','evidence/feedback.json','--item','synthetic-apply']);rejected(f.dir,'CORRECTION_APPLIED_INVALID',()=>close(f.dir,f.outcome));});
-test('mesh delta records as unsupported and cannot be closed',()=>{const f=fixture('rig');const s=JSON.parse(readFileSync(join(f.dir,'evidence/feedback.json'),'utf8'));s.feedback[0].context.applied.schema='rig-review-applied/3';writeFileSync(join(f.dir,'evidence/feedback.json'),JSON.stringify(s));record(f.dir,f.args,'made',['--feedback-file','evidence/feedback.json','--item','synthetic-apply']);expect(check(f.dir).warnings.map(x=>x.code)).toEqual(['CORRECTION_UNSUPPORTED']);rejected(f.dir,'CORRECTION_UNSUPPORTED_OUTCOME',()=>close(f.dir,f.outcome));});
-test('changed retained bytes refuse and do not alter the project',()=>{const f=fixture();record(f.dir,f.args);writeFileSync(join(f.dir,'evidence/source.model.json'),'changed');rejected(f.dir,'CORRECTION_HASH',()=>close(f.dir,f.outcome));});
-test('unchanged output is not a response',()=>{const f=fixture();record(f.dir,f.args);const p=load(f.dir);const v=p.versions as JsonObject[];v[1]!.outputs=v[0]!.outputs;writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));rejected(f.dir,'CORRECTION_OUTCOME',()=>close(f.dir,['--version','2','--model-file','evidence/source.model.json']));});
+
+test.each(['pass', 'gate', 'exitCode'])('a stored Apply with failed %s cannot claim checked completion', field => {
+  const f = retainedCorrection('rig');
+  const path = join(f.dir, 'evidence/feedback.json');
+  const feedback = JSON.parse(readFileSync(path, 'utf8'));
+  feedback.feedback[0].context.applied.check[field] = field === 'exitCode' ? 1 : false;
+  writeFileSync(path, JSON.stringify(feedback));
+  const read = readReview(f.dir, 'evidence/feedback.json', syntheticReviewRunner);
+  const artifact = f.correction.artifact as JsonObject;
+  artifact.feedback = { file: read.file, item_id: 'synthetic-apply' };
+  artifact.review_read = read.receipt;
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_APPLIED_INVALID']);
+});
+
+test('a stored unsupported mesh delta warns and cannot claim a checked outcome', () => {
+  const f = retainedCorrection('rig');
+  const path = join(f.dir, 'evidence/feedback.json');
+  const feedback = JSON.parse(readFileSync(path, 'utf8'));
+  feedback.feedback[0].context.applied.schema = 'rig-review-applied/3';
+  writeFileSync(path, JSON.stringify(feedback));
+  const read = readReview(f.dir, 'evidence/feedback.json', syntheticReviewRunner);
+  const open = openCorrection(f.correction);
+  open.artifact = {
+    kind: 'unsupported', operation: 'mesh-delta', reason: 'Synthetic retained unsupported producer operation',
+    files: [read.file], producer_schema: 'rig-review-applied/3', review_read: read.receipt,
+  };
+  expect(check(f.dir, { ...f.project, corrections: [open] }).warnings.map(finding => finding.code)).toEqual(['CORRECTION_UNSUPPORTED']);
+  f.correction.artifact = open.artifact;
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_UNSUPPORTED_OUTCOME']);
+});
+
+test('changed retained source bytes refuse without altering the project', () => {
+  const f = retainedCorrection('post');
+  const bytes = readFileSync(join(f.dir, 'project.json'));
+  writeFileSync(join(f.dir, 'evidence/source.model.json'), 'changed');
+  expect(check(f.dir).refusals.map(finding => finding.code)).toEqual(['CORRECTION_HASH']);
+  expect(readFileSync(join(f.dir, 'project.json'))).toEqual(bytes);
+});
+
+test('unchanged retained post output is not a response', () => {
+  const f = retainedCorrection('post');
+  const versions = f.project.versions as JsonObject[];
+  versions[1]!.outputs = versions[0]!.outputs;
+  (f.correction.outcome as JsonObject).model = (f.correction.on as JsonObject).model!;
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_OUTCOME']);
+});
+
 test('patch grammar is closed and refuses path flags, unknown keys and malformed pointers',()=>{const f=fixture('rig');const p=JSON.parse(readFileSync(join(f.dir,'evidence/preview.json'),'utf8'));for(const change of [(x:JsonObject)=>{x.extra=true},(x:JsonObject)=>{(x.op as JsonObject).args=['--out','secret']},(x:JsonObject)=>{(x.ops as JsonObject[])[0]!.path='/bad~2'}]){const v=structuredClone(p);change(v);let code='';try{validateCorrectionPatch(v);}catch(e){if(!(e instanceof CorrectionError))throw e;code=e.code;}expect(code).toBe('CORRECTION_PATCH_INVALID');}});
 
-test('valid reopen supersedes pending corrections; a narrower later reopen never resurrects them',()=>{
- const f=fixture();record(f.dir,f.args);const p=load(f.dir);p.reopens=[{stage:'rig-review',from_stage:'direction-review',by:'reviewer',at:'2026-11-04T09:20:00Z',verbatim:'Review again',steps_before:[]},{stage:'direction-review',from_stage:'direction-review',by:'reviewer',at:'2026-11-04T09:21:00Z',verbatim:'Review the post too',steps_before:[]}];expect(check(f.dir,p).warnings).toEqual([]);expect(correctionApprovalFindings(p,'direction-review')).toEqual([]);writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));rejected(f.dir,'CORRECTION_SOURCE',()=>close(f.dir,f.outcome));
+test('valid reopen supersedes pending corrections; a narrower later reopen never resurrects them', () => {
+  const f = retainedCorrection('post');
+  const p: JsonObject = { ...f.project, corrections: [openCorrection(f.correction)] };
+  p.reopens = [
+    { stage: 'rig-review', from_stage: 'direction-review', by: 'reviewer', at: '2026-11-04T09:20:00Z', verbatim: 'Review again', steps_before: [] },
+    { stage: 'direction-review', from_stage: 'direction-review', by: 'reviewer', at: '2026-11-04T09:21:00Z', verbatim: 'Review the post too', steps_before: [] },
+  ];
+  expect(check(f.dir, p).warnings).toEqual([]);
+  expect(correctionApprovalFindings(p, 'direction-review')).toEqual([]);
+  writeFileSync(join(f.dir, 'project.json'), JSON.stringify(p));
+  rejected(f.dir, 'CORRECTION_SOURCE', () => correctionCommand(['resolve', 'response', f.dir]));
 });
-test('malformed reopen supersedes nothing and does not clear a pending correction',()=>{const f=fixture();record(f.dir,f.args);const p=load(f.dir);p.reopens=[{stage:'direction-review',from_stage:'direction-review',by:'agent',at:'2026-11-04T09:20:00Z',verbatim:'bad',steps_before:[]}];expect(correctionApprovalFindings(p,'direction-review').map(f=>f.code)).toEqual(['CORRECTION_PENDING']);});
-test('a live approval blocks new capture until the human reopens it',()=>{const f=fixture();const p=load(f.dir);p.signoffs=[{stage:'direction-review',checkpoint:null,by:'reviewer',at:'2026-11-04T09:05:00Z',verbatim:'approved'}];writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));rejected(f.dir,'CORRECTION_SOURCE',()=>record(f.dir,f.args));});
-test('pending corrections gate direct signoff/acceptance checks, and preclosure approval stays invalid',()=>{const f=fixture();record(f.dir,f.args);const p=load(f.dir);p.signoffs=[{stage:'direction-review',checkpoint:null,by:'reviewer',at:'2026-11-04T09:15:00Z',verbatim:'approved too early'}];expect(check(f.dir,p).refusals.map(f=>f.code)).toContain('CORRECTION_PENDING');close(f.dir,f.outcome);const closed=load(f.dir);closed.signoffs=p.signoffs;expect(check(f.dir,closed).refusals.map(f=>f.code)).toContain('CORRECTION_PENDING');});
-test('replacement appends history and cannot erase an obligation while itself pending',()=>{const f=fixture();record(f.dir,f.args);testClock.set(new Date('2026-11-04T09:11:00Z'));correctionCommand(['record',f.dir,'--id','replacement','--resolves','fix','--path','described','--stage','direction-review','--by','reviewer','--verbatim-file',join(f.dir,'words.txt'),...f.args]);expect((load(f.dir).corrections as JsonObject[]).map(r=>r.id)).toEqual(['fix','replacement']);expect(correctionApprovalFindings(load(f.dir),'direction-review').map(f=>f.code)).toEqual(['CORRECTION_PENDING','CORRECTION_PENDING']);testClock.set(new Date('2026-11-04T10:00:00Z'));correctionCommand(['resolve','replacement',f.dir,...f.outcome,'--by','agent','--reasoning-file',join(f.dir,'reasoning.txt')]);expect(correctionApprovalFindings(load(f.dir),'direction-review')).toEqual([]);});
-test('capture cannot predate the version the person names',()=>{const f=fixture();rejected(f.dir,'CORRECTION_SOURCE',()=>record(f.dir,f.outcome));});
-test('missing source, duplicate ids, wrong stage and unknown flags are named byte-preserving refusals',()=>{const f=fixture();rejected(f.dir,'CORRECTION_SOURCE',()=>record(f.dir,['--version','9','--model-file','evidence/source.model.json']));rejected(f.dir,'CORRECTION_USAGE',()=>record(f.dir,f.args,'described',['--correction-file','evidence/feedback.json']));record(f.dir,f.args);rejected(f.dir,'CORRECTION_MALFORMED',()=>record(f.dir,f.args));});
-test('source feedback hashes and selected item are validated; no fake checked output identity',()=>{const f=fixture('rig');record(f.dir,f.args,'made',['--feedback-file','evidence/feedback.json','--item','synthetic-apply']);const p=load(f.dir);const r=(p.corrections as JsonObject[])[0]!;const a=r.artifact as JsonObject;((a.feedback as JsonObject).file as JsonObject).sha256='0'.repeat(64);expect(check(f.dir,p).refusals.map(f=>f.code)).toContain('REVIEW_READ_INVALID');const p2=load(f.dir);(((p2.corrections as JsonObject[])[0]!.artifact as JsonObject).feedback as JsonObject).item_id='missing';expect(check(f.dir,p2).refusals.map(f=>f.code)).toContain('CORRECTION_APPLIED_INVALID');close(f.dir,f.outcome);const p3=load(f.dir);((p3.corrections as JsonObject[])[0]!.outcome as JsonObject).model={path:'evidence/source.model.json',sha256:((p3.versions as JsonObject[])[0]!.outputs as JsonObject[])[0]!.sha256 as string};expect(check(f.dir,p3).refusals.map(f=>f.code)).toContain('CORRECTION_OUTCOME');});
-test('a parts manifest inventory cannot omit a retained part',()=>{const f=fixture('parts');const path=join(f.dir,'evidence/source/inventory.json');const inv=JSON.parse(readFileSync(path,'utf8'));inv.files.pop();writeFileSync(path,JSON.stringify(inv));rejected(f.dir,'CORRECTION_SOURCE',()=>record(f.dir,f.args));});
 
-test('contained symlinks and traversal are refused before capture',()=>{const f=fixture();symlinkSync(join(f.dir,'evidence/source.model.json'),join(f.dir,'evidence/link.json'));rejected(f.dir,'CORRECTION_FILE',()=>record(f.dir,['--version','1','--model-file','evidence/link.json']));rejected(f.dir,'CORRECTION_FILE',()=>record(f.dir,['--version','1','--model-file','evidence/../evidence/source.model.json']));});
+test('malformed reopen supersedes nothing and does not clear a pending correction', () => {
+  const f = retainedCorrection('post');
+  const project: JsonObject = { ...f.project, corrections: [openCorrection(f.correction)] };
+  project.reopens = [{ stage: 'direction-review', from_stage: 'direction-review', by: 'agent',
+    at: '2026-11-04T09:20:00Z', verbatim: 'bad', steps_before: [] }];
+  expect(correctionApprovalFindings(project, 'direction-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
+});
 
-test('stage-1 described drafts use public draft inventory and bind the corrected approval draft',()=>{
+test('a live approval blocks new capture until the human reopens it', () => {
+  const f = fixture('parts');
+  testClock.set(new Date('2026-11-04T09:10:00Z'));
+  const project = load(f.dir);
+  project.signoffs = [{ stage: 'parts-review', checkpoint: null, by: 'reviewer', at: '2026-11-04T09:05:00Z', verbatim: 'approved' }];
+  writeFileSync(join(f.dir, 'project.json'), JSON.stringify(project));
+  rejected(f.dir, 'CORRECTION_SOURCE', () => recordPartsCorrection(f.dir, f.args));
+});
+
+test('pending and preclosure approvals remain invalid for a stored post correction', () => {
+  const f = retainedCorrection('post');
+  f.project.signoffs = [{ stage: 'direction-review', checkpoint: null, by: 'reviewer', at: '2026-11-04T09:15:00Z',
+    verbatim: 'approved too early' }];
+  const open = { ...f.project, corrections: [openCorrection(f.correction)] };
+  for (const project of [open, f.project]) {
+    expect(check(f.dir, project).refusals.map(finding => finding.code)).toContain('CORRECTION_PENDING');
+  }
+});
+
+test('replacement appends history and cannot erase an obligation while itself pending', () => {
+  const f = fixture('parts');
+  testClock.set(new Date('2026-11-04T09:10:00Z'));
+  recordPartsCorrection(f.dir, f.args);
+  testClock.set(new Date('2026-11-04T09:11:00Z'));
+  recordPartsCorrection(f.dir, f.args, 'replacement', ['--resolves', 'fix']);
+  expect((load(f.dir).corrections as JsonObject[]).map(row => row.id)).toEqual(['fix', 'replacement']);
+  expect(correctionApprovalFindings(load(f.dir), 'parts-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING', 'CORRECTION_PENDING']);
+  testClock.set(new Date('2026-11-04T10:00:00Z'));
+  closePartsCorrection(f.dir, f.outcome, 'replacement');
+  expect(correctionApprovalFindings(load(f.dir), 'parts-review')).toEqual([]);
+});
+
+test('a stored capture cannot predate the version the person names', () => {
+  const f = retainedCorrection('post');
+  f.correction.at = '2026-11-04T08:00:00Z';
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_SOURCE']);
+});
+
+test('missing source, duplicate ids and unknown flags refuse before writing', () => {
+  const f = fixture('parts');
+  testClock.set(new Date('2026-11-04T09:10:00Z'));
+  rejected(f.dir, 'CORRECTION_USAGE', () => recordPartsCorrection(f.dir, []));
+  rejected(f.dir, 'CORRECTION_USAGE', () => recordPartsCorrection(f.dir, f.args, 'fix', ['--correction-file', 'evidence/feedback.json']));
+  recordPartsCorrection(f.dir, f.args);
+  rejected(f.dir, 'CORRECTION_MALFORMED', () => recordPartsCorrection(f.dir, f.args));
+});
+
+test('stored Apply checks response hashes, selected item and outcome model independently', () => {
+  const f = retainedCorrection('rig');
+  const codes = (edit: (row: JsonObject) => void): string[] => {
+    const row = structuredClone(f.correction);
+    edit(row);
+    return check(f.dir, { ...f.project, corrections: [row] }).refusals.map(finding => finding.code);
+  };
+  expect(codes(row => { (((row.artifact as JsonObject).feedback as JsonObject).file as JsonObject).sha256 = '0'.repeat(64); })).toEqual(['REVIEW_READ_INVALID']);
+  expect(codes(row => { ((row.artifact as JsonObject).feedback as JsonObject).item_id = 'missing'; })).toEqual(['CORRECTION_APPLIED_INVALID']);
+  expect(codes(row => { (row.outcome as JsonObject).model = (row.on as JsonObject).model!; })).toEqual(['CORRECTION_OUTCOME']);
+});
+
+test('a parts manifest inventory cannot omit a retained part',()=>{const f=fixture('parts');const path=join(f.dir,'evidence/source/inventory.json');const inv=JSON.parse(readFileSync(path,'utf8'));inv.files.pop();writeFileSync(path,JSON.stringify(inv));rejected(f.dir,'CORRECTION_SOURCE',()=>recordPartsCorrection(f.dir,f.args));});
+
+test('contained symlinks and traversal are refused before capture', () => {
+  const f = fixture('parts');
+  symlinkSync(join(f.dir, 'evidence/source/inventory.json'), join(f.dir, 'evidence/link.json'));
+  for (const path of ['evidence/link.json', 'evidence/../evidence/source/inventory.json']) {
+    rejected(f.dir, 'CORRECTION_FILE', () => recordPartsCorrection(f.dir, ['--parts-file', path]));
+  }
+});
+
+test('retired draft and part-image flags refuse byte-identically on the current command', () => {
+  const f = fixture('parts');
+  const before = readFileSync(join(f.dir, 'project.json'));
+  for (const flag of ['--draft', '--part-image-file', '--part', '--mask-file', '--tool', '--before-file']) {
+    const result = { code: 'CORRECTION_USAGE', exitCode: 2, message: expect.stringContaining(`unknown ${flag}`) };
+    expect(() => recordPartsCorrection(f.dir, f.args, 'fix', [flag, 'synthetic'])).toThrow(expect.objectContaining(result));
+    expect(() => correctionCommand(['resolve', 'fix', f.dir, flag, 'synthetic'])).toThrow(expect.objectContaining(result));
+    expect(readFileSync(join(f.dir, 'project.json'))).toEqual(before);
+  }
+});
+
+test('stored stage-1 draft descriptions bind the corrected approval draft',()=>{
  const dir=projectFixture();roots.push(join(dir,'..'));testClock.set(new Date('2026-12-01T07:00:00Z'));writeFileSync(join(dir,'words.txt'),'Refine the draft mesh.');writeFileSync(join(dir,'reasoning.txt'),'Declared corrected draft, not a measured build.');plantLegacyReopen(dir, 'parts-review', { by: 'reviewer', wordsFile: join(dir,'words.txt') });correctionCommand(['--adopt',dir]);
  const draft=(id:string,hour:string)=>{const root=`derived/drafts/${id}`;mkdirSync(join(dir,root,'input/parts'),{recursive:true});mkdirSync(join(dir,root,'out'),{recursive:true});for(const[path,bytes]of Object.entries({'config.json':'{}','input/parts.json':'{}','input/recomposite_rig.png':'synthetic stack bytes','input/parts/piece.png':'synthetic bytes','out/rig.json':'{}','out/motion.json':'{}','out/mesh_report.json':'{}','out/skeleton.model.json':JSON.stringify({synthetic:id})}))writeFileSync(join(dir,root,path),bytes);testClock.set(new Date(`2026-12-01T${hour}:00:00Z`));seedRetainedDraft([id,dir,'--config',`${root}/config.json`,'--from',`${root}/out`,'--parts',`${root}/input`],testClock.now());};
- draft('before','08');testClock.set(new Date('2026-12-01T09:00:00Z'));correctionCommand(['record',dir,'--id','draft-fix','--path','described','--stage','parts-review','--draft','before','--by','reviewer','--verbatim-file',join(dir,'words.txt')]);draft('after','10');testClock.set(new Date('2026-12-01T11:00:00Z'));correctionCommand(['resolve','draft-fix',dir,'--draft','after','--by','agent','--reasoning-file',join(dir,'reasoning.txt')]);const p=load(dir);expect(check(dir).refusals).toEqual([]);expect(correctionApprovalFindings(p,'parts-review',{draft_id:'before',at:'2026-12-01T12:00:00Z'}).map(f=>f.code)).toEqual(['CORRECTION_OUTCOME']);expect(correctionApprovalFindings(p,'parts-review',{draft_id:'after',at:'2026-12-01T12:00:00Z'})).toEqual([]);
+ draft('before','08');testClock.set(new Date('2026-12-01T09:00:00Z'));retainedCorrectionCommand(['record',dir,'--id','draft-fix','--path','described','--stage','parts-review','--draft','before','--by','reviewer','--verbatim-file',join(dir,'words.txt')]);draft('after','10');testClock.set(new Date('2026-12-01T11:00:00Z'));retainedCorrectionCommand(['resolve','draft-fix',dir,'--draft','after','--by','agent','--reasoning-file',join(dir,'reasoning.txt')]);const p=load(dir);expect(check(dir).refusals).toEqual([]);expect(correctionApprovalFindings(p,'parts-review',{draft_id:'before',at:'2026-12-01T12:00:00Z'}).map(f=>f.code)).toEqual(['CORRECTION_OUTCOME']);expect(correctionApprovalFindings(p,'parts-review',{draft_id:'after',at:'2026-12-01T12:00:00Z'})).toEqual([]);
+ const draftIdentity = (p.corrections as JsonObject[])[0]!.on;
+ writeFileSync(join(dir, 'evidence/draft-identity.json'), JSON.stringify(draftIdentity));
+ rejected(dir, 'CORRECTION_SOURCE', () => recordPartsCorrection(dir, ['--parts-file', 'evidence/draft-identity.json']));
 });
 
-test('ordinary correction may name the historical version actually inspected',()=>{const f=fixture();testClock.set(new Date('2026-11-04T10:00:00Z'));correctionCommand(['record',f.dir,'--id','historical','--path','described','--stage','direction-review','--by','reviewer','--verbatim-file',join(f.dir,'words.txt'),...f.args]);expect(check(f.dir).refusals).toEqual([]);});
-test('replacement must name the latest source at capture while ordinary history remains valid',()=>{const f=fixture();record(f.dir,f.args);testClock.set(new Date('2026-11-04T10:00:00Z'));const base=['record',f.dir,'--id','new','--resolves','fix','--path','described','--stage','direction-review','--by','reviewer','--verbatim-file',join(f.dir,'words.txt')];rejected(f.dir,'CORRECTION_SOURCE',()=>correctionCommand([...base,...f.args]));correctionCommand([...base,...f.outcome]);expect(check(f.dir).refusals).toEqual([]);});
+test('a stored ordinary correction may name the historical version actually inspected', () => {
+  const f = retainedCorrection('post');
+  const open = { ...openCorrection(f.correction), at: '2026-11-04T10:00:00Z' };
+  expect(check(f.dir, { ...f.project, corrections: [open] }).refusals).toEqual([]);
+});
 
+test('a stored replacement must cite the latest source at capture', () => {
+  const f = retainedCorrection('post');
+  const replacement: JsonObject = { ...openCorrection(f.correction), id: 'new', resolves: 'response',
+    at: '2026-11-04T10:05:00Z' };
+  const project = { ...f.project, corrections: [f.correction, replacement] };
+  expect(check(f.dir, project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_SOURCE']);
+  replacement.on = f.correction.outcome!;
+  expect(check(f.dir, project).refusals).toEqual([]);
+});
 
 /** Synthetic retained draft/parts bytes, recorded through the public writers; no producer is run. */
 function mixedStageOne(source:'parts'|'draft', target:'parts'|'draft', partsChanged:boolean, modelChanged:boolean) {
@@ -121,9 +322,9 @@ function mixedStageOne(source:'parts'|'draft', target:'parts'|'draft', partsChan
   };
   const before=draft('before','08','synthetic original part','{"synthetic":"original model"}');
   testClock.set(new Date('2026-12-01T09:00:00Z'));
-  correctionCommand(['record',dir,'--id','mixed-fix','--path','described','--stage','parts-review','--by','reviewer','--verbatim-file',join(dir,'words.txt'),...(source==='parts'?['--parts-file',before]:['--draft','before'])]);
+  retainedCorrectionCommand(['record',dir,'--id','mixed-fix','--path','described','--stage','parts-review','--by','reviewer','--verbatim-file',join(dir,'words.txt'),...(source==='parts'?['--parts-file',before]:['--draft','before'])]);
   const after=draft('after','10',partsChanged?'synthetic changed part':'synthetic original part',modelChanged?'{}':'{"synthetic":"original model"}');
-  const resolve=()=>{testClock.set(new Date('2026-12-01T11:00:00Z'));return correctionCommand(['resolve','mixed-fix',dir,'--by','agent','--reasoning-file',join(dir,'reasoning.txt'),...(target==='parts'?['--parts-file',after]:['--draft','after'])]);};
+  const resolve=()=>{testClock.set(new Date('2026-12-01T11:00:00Z'));return retainedCorrectionCommand(['resolve','mixed-fix',dir,'--by','agent','--reasoning-file',join(dir,'reasoning.txt'),...(target==='parts'?['--parts-file',after]:['--draft','after'])]);};
   return{dir,resolve};
 }
 
@@ -138,7 +339,7 @@ test.each([['parts','draft'],['draft','parts']] as const)('%s → %s with a chan
 test('draft → draft with identical model and parts refuses closure',()=>{const f=mixedStageOne('draft','draft',false,false);rejected(f.dir,'CORRECTION_OUTCOME',f.resolve);});
 test('draft → draft with a different model closes',()=>{const f=mixedStageOne('draft','draft',false,true);f.resolve();expect(check(f.dir).refusals).toEqual([]);});
 test('draft → draft with unchanged model but changed parts closes',()=>{const f=mixedStageOne('draft','draft',true,false);f.resolve();expect(check(f.dir).refusals).toEqual([]);});
-test('capture is refused on a record whose stage check stopped early',()=>{const f=fixture();const p=load(f.dir);p.stage='no-such-stage';writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));const before=readFileSync(join(f.dir,'project.json'));let caught:unknown;try{record(f.dir,f.args);}catch(e){caught=e;}expect(caught).toBeInstanceOf(Refusal);expect((caught as Refusal).code).toBe('STAGE_UNKNOWN');expect(readFileSync(join(f.dir,'project.json'))).toEqual(before);});
+test('capture is refused on a record whose stage check stopped early',()=>{const f=fixture('parts');const p=load(f.dir);p.stage='no-such-stage';writeFileSync(join(f.dir,'project.json'),JSON.stringify(p));const before=readFileSync(join(f.dir,'project.json'));let caught:unknown;try{recordPartsCorrection(f.dir,f.args);}catch(e){caught=e;}expect(caught).toBeInstanceOf(Refusal);expect((caught as Refusal).code).toBe('STAGE_UNKNOWN');expect(readFileSync(join(f.dir,'project.json'))).toEqual(before);});
 
 function syntheticPartPngs() {
   const w = 4, h = 4;
@@ -291,7 +492,7 @@ test('part-image positive control and round trip: masked repaint records, resolv
   const { dir, pngs, writeDraft } = partImageFixture();
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
   testClock.set(new Date('2026-11-06T02:30:00Z'));
-  const res = correctionCommand([
+  const res = retainedCorrectionCommand([
     'record', dir, '--id', 'repaint-torso', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso',
     '--part-image-file', 'evidence/repaint/after.png',
@@ -344,14 +545,15 @@ test('part-image positive control and round trip: masked repaint records, resolv
   expect(correctionApprovalFindings(load(dir), 'parts-review', { draft_id: 'parent', at: '2026-11-06T03:30:00Z' }).map(f => f.code)).toEqual(['CORRECTION_OUTCOME']);
   expect(correctionApprovalFindings(load(dir), 'parts-review', { draft_id: 'repainted', at: '2026-11-06T03:30:00Z' })).toEqual([]);
 
-  // Explicit correction resolve also succeeds on the resolving draft and refuses a non-resolving draft.
+  // The release writer resolves to the matching draft and refuses the parent.
   writeFileSync(join(dir, 'reasoning.txt'), 'Applied masked repaint to torso and rebuilt draft.');
+  rejected(dir, 'CORRECTION_OUTCOME', () => correctionCommand(['resolve', 'repaint-torso', dir, '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]));
   rejected(dir, 'CORRECTION_OUTCOME', () => {
     testClock.set(new Date('2026-11-06T03:10:00Z'));
-    correctionCommand(['resolve', 'repaint-torso', dir, '--draft', 'parent', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
+    retainedCorrectionCommand(['resolve', 'repaint-torso', dir, '--draft', 'parent', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
   });
   testClock.set(new Date('2026-11-06T03:10:00Z'));
-  expect(correctionCommand(['resolve', 'repaint-torso', dir, '--draft', 'repainted', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]).exit).toBe(0);
+  expect(retainedCorrectionCommand(['resolve', 'repaint-torso', dir, '--draft', 'repainted', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]).exit).toBe(0);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 });
 
@@ -374,7 +576,7 @@ test('a post-checkpoint part edit stays uncovered until a later verdict binds th
   testClock.set('2026-11-06T02:30:00Z');
   const source = 'derived/drafts/parent/input/parts/torso.png';
   const output = 'evidence/repaint/after.png';
-  expect(correctionCommand(['record', dir, '--id', 'repaint-coverage', '--path', 'made', '--stage', 'parts-review',
+  expect(retainedCorrectionCommand(['record', dir, '--id', 'repaint-coverage', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso', '--part-image-file', output, '--mask-file', 'evidence/repaint/mask.png', '--tool', 'synthetic repaint']).exit).toBe(0);
   expect(derivedCommand(['add', dir, '--source', source, '--file', output, '--operation', 'synthetic repaint']).exit).toBe(0);
   const uncovered = () => (checkProject(dir).holes ?? []).filter(finding => finding.code === 'PART_EDIT_UNCOVERED');
@@ -416,14 +618,22 @@ const cli = (dir: string, args: string[]) => {
   return { exit: r.exitCode, stdout: r.stdout.toString(), stderr: r.stderr.toString() };
 };
 
-test('part-image on a draft with no compiled model (parts rig output): records through the CLI with model null, a later draft-rig resolves it, check is 0/0; described still needs the model', () => {
+function retainedCli(args: string[]) {
+  try { return { stderr: '', ...retainedCorrectionCommand(args) }; }
+  catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+    return { exit: error.exitCode, stdout: '', stderr: formatRefusal(error) };
+  }
+}
+
+test('a stored model-null part-image correction resolves on rebuild and still checks clean', () => {
   const { dir, pngs, stageDraft } = partImageFixture({ modelless: true });
   const parent = (load(dir).drafts as JsonObject[])[0]!;
   expect((parent.files as JsonObject[]).some(f => String(f.path).endsWith('/skeleton.model.json'))).toBe(false);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 
   testClock.set(new Date('2026-11-06T02:30:00Z'));
-  const recorded = cli(dir, ['correction', 'record', dir, '--id', 'repaint-torso', '--path', 'made', '--stage', 'parts-review',
+  const recorded = retainedCli(['record', dir, '--id', 'repaint-torso', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso', '--part-image-file', 'evidence/repaint/after.png',
     '--mask-file', 'evidence/repaint/mask.png', '--tool', 'hand pass', '--json']);
   expect(recorded.stderr).toBe('');
@@ -436,7 +646,7 @@ test('part-image on a draft with no compiled model (parts rig output): records t
 
   // A described correction on the same model-less draft is refused as before: it binds the draft's compiled model.
   writeFileSync(join(dir, 'words.txt'), 'Smooth the torso edge.');
-  rejected(dir, 'CORRECTION_SOURCE', () => correctionCommand(['record', dir, '--id', 'described-torso', '--path', 'described', '--stage', 'parts-review', '--draft', 'parent', '--by', 'reviewer', '--verbatim-file', join(dir, 'words.txt')]));
+  rejected(dir, 'CORRECTION_SOURCE', () => retainedCorrectionCommand(['record', dir, '--id', 'described-torso', '--path', 'described', '--stage', 'parts-review', '--draft', 'parent', '--by', 'reviewer', '--verbatim-file', join(dir, 'words.txt')]));
   // A described record carrying that model-null identity is refused by check, which shares the writer's validator.
   const planted = load(dir);
   planted.corrections = [...(planted.corrections as JsonObject[]), { schema: 'rig-create/correction@1', id: 'described-planted', path: 'described', by: 'reviewer', at: '2026-11-06T02:30:00Z', verbatim: 'Smooth the torso edge.', stage: 'parts-review', on: structuredClone(on), artifact: { kind: 'description' }, outcome: null, resolves: null }];
@@ -453,8 +663,8 @@ test('part-image on a draft with no compiled model (parts rig output): records t
   // An explicit resolve writes a model-null outcome; check still reads it as changed and stays 0/0.
   writeFileSync(join(dir, 'reasoning.txt'), 'Rebuilt draft binds the masked repaint.');
   testClock.set(new Date('2026-11-06T03:10:00Z'));
-  rejected(dir, 'CORRECTION_OUTCOME', () => correctionCommand(['resolve', 'repaint-torso', dir, '--draft', 'parent', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]));
-  const resolved = cli(dir, ['correction', 'resolve', 'repaint-torso', dir, '--draft', 'repainted', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
+  rejected(dir, 'CORRECTION_OUTCOME', () => retainedCorrectionCommand(['resolve', 'repaint-torso', dir, '--draft', 'parent', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]));
+  const resolved = retainedCli(['resolve', 'repaint-torso', dir, '--draft', 'repainted', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
   expect(resolved.stderr).toBe('');
   expect(resolved.exit).toBe(0);
   expect(((load(dir).corrections as JsonObject[])[0]!.outcome as JsonObject)).toMatchObject({ kind: 'draft', id: 'repainted', model: null });
@@ -467,7 +677,7 @@ for (const [file, mask, count] of [
 ] as const) test(`part-image accepts masked alpha restoration ${file}, retains and reports ${count} texels`, () => {
   const { dir, pngs, writeDraft } = partImageFixture({ modelless: true });
   testClock.set(new Date('2026-11-06T02:30:00Z'));
-  const result = cli(dir, ['correction', 'record', dir, '--id', 'restore', '--path', 'made', '--stage', 'parts-review',
+  const result = retainedCli(['record', dir, '--id', 'restore', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso', '--part-image-file', `evidence/repaint/${file}`,
     '--before-file', 'derived/drafts/parent/input/parts/torso.png', '--mask-file', `evidence/repaint/${mask}`, '--tool', 'masked restoration', '--json']);
   expect(result.exit).toBe(0);
@@ -479,7 +689,7 @@ for (const [file, mask, count] of [
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
   writeFileSync(join(dir, 'reasoning.txt'), 'Restored masked alpha.');
   testClock.set(new Date('2026-11-06T03:10:00Z'));
-  const resolved = cli(dir, ['correction', 'resolve', 'restore', dir, '--draft', 'restored', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
+  const resolved = retainedCli(['resolve', 'restore', dir, '--draft', 'restored', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')]);
   expect(resolved.exit).toBe(0);
   expect(resolved.stdout).toContain(`added-alpha texels: ${count}`);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
@@ -490,11 +700,11 @@ for (const [file, mask, count] of [
   }
 });
 
-test('outside-mask alpha reports the complete outside count and preserves project bytes through the CLI', () => {
+test('the released part-image writer reports the full outside alpha count and preserves project bytes', () => {
   const { dir } = partImageFixture();
   testClock.set(new Date('2026-11-06T02:30:00Z'));
   const before = readFileSync(join(dir, 'project.json'));
-  const result = cli(dir, ['correction', 'record', dir, '--id', 'outside-alpha', '--path', 'made', '--stage', 'parts-review',
+  const result = retainedCli(['record', dir, '--id', 'outside-alpha', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso', '--part-image-file', 'evidence/repaint/outside-alpha.png',
     '--mask-file', 'evidence/repaint/mask.png', '--tool', 'synthetic outside alpha']);
   expect(result.exit).toBe(1);
@@ -508,17 +718,17 @@ test('part-image plants: edit outside mask, outside alpha, wrong before, wrong m
   const baseArgs = ['record', dir, '--id', 'bad-repaint', '--path', 'made', '--stage', 'parts-review', '--draft', 'parent', '--part', 'torso', '--mask-file', 'evidence/repaint/mask.png', '--tool', 'hand pass'];
   testClock.set(new Date('2026-11-06T02:30:00Z'));
   // Plant 1: edit outside the mask refuses
-  rejected(dir, 'CORRECTION_PART_IMAGE_OUTSIDE_MASK', () => correctionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/outside.png']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_OUTSIDE_MASK', () => retainedCorrectionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/outside.png']));
   // Plant 2: outside-mask alpha refuses, even with a valid masked increase.
-  rejected(dir, 'CORRECTION_PART_IMAGE_ADDED_ALPHA', () => correctionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/outside-alpha.png']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_ADDED_ALPHA', () => retainedCorrectionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/outside-alpha.png']));
   // Plant 3: wrong before refuses (via --before-file, unknown part, or identical after)
-  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => correctionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/after.png', '--before-file', 'evidence/repaint/wrong-before.png']));
-  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => correctionCommand(['record', dir, '--id', 'bad-part', '--path', 'made', '--stage', 'parts-review', '--draft', 'parent', '--part', 'no_such_part', '--part-image-file', 'evidence/repaint/after.png', '--mask-file', 'evidence/repaint/mask.png', '--tool', 'hand pass']));
-  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => correctionCommand([...baseArgs, '--part-image-file', 'derived/drafts/parent/input/parts/torso.png']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => retainedCorrectionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/after.png', '--before-file', 'evidence/repaint/wrong-before.png']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => retainedCorrectionCommand(['record', dir, '--id', 'bad-part', '--path', 'made', '--stage', 'parts-review', '--draft', 'parent', '--part', 'no_such_part', '--part-image-file', 'evidence/repaint/after.png', '--mask-file', 'evidence/repaint/mask.png', '--tool', 'hand pass']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_BEFORE', () => retainedCorrectionCommand([...baseArgs, '--part-image-file', 'derived/drafts/parent/input/parts/torso.png']));
   // Mask size mismatch refuses
-  rejected(dir, 'CORRECTION_PART_IMAGE_MASK_SIZE', () => correctionCommand(['record', dir, '--id', 'bad-mask', '--path', 'made', '--stage', 'parts-review', '--draft', 'parent', '--part', 'torso', '--part-image-file', 'evidence/repaint/after.png', '--mask-file', 'evidence/repaint/wrong-size-mask.png', '--tool', 'hand pass']));
+  rejected(dir, 'CORRECTION_PART_IMAGE_MASK_SIZE', () => retainedCorrectionCommand(['record', dir, '--id', 'bad-mask', '--path', 'made', '--stage', 'parts-review', '--draft', 'parent', '--part', 'torso', '--part-image-file', 'evidence/repaint/after.png', '--mask-file', 'evidence/repaint/wrong-size-mask.png', '--tool', 'hand pass']));
   // Routing a human act (--by user) through part-image refuses
-  rejected(dir, 'CORRECTION_MALFORMED', () => correctionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/after.png', '--by', 'user']));
+  rejected(dir, 'CORRECTION_MALFORMED', () => retainedCorrectionCommand([...baseArgs, '--part-image-file', 'evidence/repaint/after.png', '--by', 'user']));
 });
 
 test('part-image unrecorded changes WARN; known withdrawn/superseded/post-dated repaint bytes still refuse', () => {
@@ -538,7 +748,7 @@ test('part-image unrecorded changes WARN; known withdrawn/superseded/post-dated 
   // Plant: a draft binding the after bytes of a withdrawn, superseded, or post-dated part-image correction -> refuses DRAFT_PART_REPAINT_UNRECORDED.
   const { dir: dir2, pngs: pngs2, writeDraft: writeDraft2 } = partImageFixture();
   testClock.set(new Date('2026-11-06T02:30:00Z'));
-  expect(correctionCommand([
+  expect(retainedCorrectionCommand([
     'record', dir2, '--id', 'repaint-torso', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso',
     '--part-image-file', 'evidence/repaint/after.png',
@@ -674,7 +884,7 @@ test('legacy-order project with a resolved part-image correction on a model-less
   const { dir, pngs, stageDraft } = partImageFixture({ modelless: true, legacyOrder: true });
   expect(hasStageOrder(load(dir))).toBe(false);
   testClock.set(new Date('2026-11-06T02:30:00Z'));
-  expect(correctionCommand([
+  expect(retainedCorrectionCommand([
     'record', dir, '--id', 'repaint-torso', '--path', 'made', '--stage', 'parts-review',
     '--draft', 'parent', '--part', 'torso',
     '--part-image-file', 'evidence/repaint/after.png',

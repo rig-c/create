@@ -281,8 +281,9 @@ and known collection stage names (`SIGNOFF_UNKNOWN_STAGE`). A current-path
 collection at `"paused"` is admitted unsigned with a `pauses[]` entry dated from
 `CURRENT_PAUSE_SINCE` (`signoff: null`), while a stored signed pause validates
 its human `{ "stage": "paused" }` sign-off (`PAUSED_UNSIGNED`, `PAUSE_MALFORMED`);
-while paused its effective stage is the first signoff-capable stage without a
-stage-level signature (or `accepted`).
+while paused its effective stage is the first of `interview`, `plan-approved`,
+`reference`, `post-interview` and `direction-review` without a stage-level
+signature (or `accepted`).
 
 | Stage | Scope | What happens |
 | --- | --- | --- |

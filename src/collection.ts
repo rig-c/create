@@ -36,19 +36,19 @@ import { CHOICE_ORDER_SPEC } from './choices.ts';
 import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from './templates.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
 
-/** The collection's stages, in order (COLLECTIONS.md § Collection stages); `closed_by` as in src/stages.ts. */
+/** The collection's stages, in order (COLLECTIONS.md § Collection stages). */
 export const COLLECTION_STAGES = [
-  { id: 'interview', closed_by: 'signoff' },
-  { id: 'plan-approved', closed_by: 'signoff' },
-  { id: 'reference', closed_by: 'signoff' },
-  { id: 'members', closed_by: 'bar' },
-  { id: 'post-interview', closed_by: 'signoff' },
-  { id: 'post', closed_by: 'bar' },
-  { id: 'direction-review', closed_by: 'signoff' },
-  { id: 'accepted', closed_by: 'none' },
-] as const satisfies readonly { id: string; closed_by: 'signoff' | 'bar' | 'none' }[];
+  'interview',
+  'plan-approved',
+  'reference',
+  'members',
+  'post-interview',
+  'post',
+  'direction-review',
+  'accepted',
+] as const;
 
-export const COLLECTION_STAGE_VALUES: readonly string[] = [...COLLECTION_STAGES.map((s) => s.id), 'paused'];
+export const COLLECTION_STAGE_VALUES: readonly string[] = [...COLLECTION_STAGES, 'paused'];
 
 /** A collection folder holds members/ besides a project's tracked folders. */
 export const COLLECTION_TRACKED_EMPTY_DIRS = ['members', ...TRACKED_EMPTY_DIRS] as const;

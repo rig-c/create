@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { COLLECTION_STAGE_VALUES } from '../src/collection.ts';
+import { COLLECTION_STAGES, COLLECTION_STAGE_VALUES } from '../src/collection.ts';
 import { outputSetHash } from '../src/current.ts';
 import { checkCollection } from '../src/pins-check.ts';
 import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
@@ -774,6 +774,79 @@ describe('collection pause checks (#1202)', () => {
       const report = checkCollection(dir);
       expect(report.ok, label).toBe(false);
       expect(report.refusals.map(f => f.code), label).toContain(expectedCode);
+    }
+  });
+
+  test('COLLECTION_STAGES carries stage ids only and paused effective_stage matches every historical signoff prefix', () => {
+    expect(COLLECTION_STAGES).toEqual([
+      'interview',
+      'plan-approved',
+      'reference',
+      'members',
+      'post-interview',
+      'post',
+      'direction-review',
+      'accepted',
+    ]);
+    expect(COLLECTION_STAGE_VALUES).toEqual([...COLLECTION_STAGES, 'paused']);
+
+    const dir = currentCollection(true);
+    const file = join(dir, 'collection.json');
+    const c = readJson(file);
+    for (const item of arr(obj(obj(c.interview).post).items)) obj(item).guide = ANSWER('post direction');
+    c.stage = 'paused';
+    c.pauses = [{
+      from_stage: 'post',
+      stage: 'paused',
+      by: 'owner',
+      at: CURRENT_PAUSE_SINCE,
+      verbatim: 'Hold the synthetic collection.\n',
+      signoff: null,
+    }];
+
+    const mkSignoff = (stage: string, checkpoint: string | null = null): JsonObject => ({
+      stage,
+      checkpoint,
+      by: 'owner',
+      at: '2026-11-11T00:00:00Z',
+      verbatim: 'approved',
+    });
+
+    const cases: readonly [readonly JsonObject[], string][] = [
+      [[], 'interview'],
+      [[mkSignoff('interview', 'step-1'), mkSignoff('members'), mkSignoff('post')], 'interview'],
+      [[mkSignoff('interview')], 'plan-approved'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved')], 'reference'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved'), mkSignoff('reference')], 'post-interview'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved'), mkSignoff('reference'), mkSignoff('members')], 'post-interview'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved'), mkSignoff('reference'), mkSignoff('post-interview')], 'direction-review'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved'), mkSignoff('reference'), mkSignoff('post-interview'), mkSignoff('post')], 'direction-review'],
+      [[mkSignoff('interview'), mkSignoff('plan-approved'), mkSignoff('reference'), mkSignoff('post-interview'), mkSignoff('direction-review')], 'accepted'],
+    ];
+
+    for (const [signoffs, expected] of cases) {
+      c.signoffs = [...signoffs];
+      writeJson(file, c);
+      const report = checkCollection(dir);
+      expect(report.ok, expected).toBe(true);
+      expect(report.refusals, expected).toEqual([]);
+      expect(report.effective_stage, expected).toBe(expected);
+    }
+
+    // Signed historical pause on a numbered collection computes the exact same effective_stage progression.
+    const numbered = initCollection();
+    editCollection(numbered, answerAll);
+    expect(addMember(numbered, 'keeper').code).toBe(0);
+    build(numbered, 'keeper', 1, 'first');
+    const nc = readJson(join(numbered, 'collection.json'));
+    for (const item of arr(obj(obj(nc.interview).post).items)) obj(item).guide = ANSWER('post direction');
+    nc.stage = 'paused';
+    for (const [signoffs, expected] of cases) {
+      nc.signoffs = [...signoffs, mkSignoff('paused')];
+      writeJson(join(numbered, 'collection.json'), nc);
+      const report = checkCollection(numbered);
+      expect(report.ok, `numbered ${expected}`).toBe(true);
+      expect(report.effective_stage, `numbered ${expected}`).toBe(expected);
     }
   });
 });

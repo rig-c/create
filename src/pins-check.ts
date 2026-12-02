@@ -711,6 +711,15 @@ export function readCollectionMemberProjects(dirArg: string, collection: JsonObj
   return readMembers(dir, collection, [], currentMembers).map(member => member.project);
 }
 
+/** Historical signoff stages consulted to derive `effective_stage` while a collection is `paused`. */
+const PAUSED_COLLECTION_SIGNOFF_ORDER = [
+  'interview',
+  'plan-approved',
+  'reference',
+  'post-interview',
+  'direction-review',
+] as const satisfies readonly (typeof COLLECTION_STAGES)[number][];
+
 /** Collection answers as `interview --check` reads a project's, against the collection's own stages. */
 export function checkCollectionRecord(
   collection: JsonObject,
@@ -721,9 +730,9 @@ export function checkCollectionRecord(
 ): string {
   checkScratchBindings(collection, refusals, warnings);
   const signoffs = collectSignoffs(collection, refusals);
-  const order: readonly string[] = COLLECTION_STAGES.map((s) => s.id);
+  const order: readonly string[] = COLLECTION_STAGES;
   const effective = stage === PAUSED_STAGE
-    ? (COLLECTION_STAGES.find((s) => s.closed_by === 'signoff' && !signoffs.some((x) => x.stage === s.id && x.checkpoint === null))?.id ?? 'accepted')
+    ? (PAUSED_COLLECTION_SIGNOFF_ORDER.find((id) => !signoffs.some((x) => x.stage === id && x.checkpoint === null)) ?? 'accepted')
     : stage;
   const cur = order.indexOf(effective);
   for (const s of signoffs) {

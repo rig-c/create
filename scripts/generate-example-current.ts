@@ -83,9 +83,13 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
   };
   const advance = (stage: string, flags: string[] = [], gap = false) =>
     write(['advance', stage, dir, ...flags], ['advance', stage], gap);
-  const sign = (stage: string, gap = false) => {
+  const sign = (stage: string) => {
+    const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
+    if (report.moves.some(move => move.command?.startsWith(`rig-create signoff ${stage} `))) {
+      throw new Error(`next prompted for optional signoff at ${stage}`);
+    }
     const words = put('scratch/owner-words.txt', `I approve the synthetic ${stage} work as presented.\n`);
-    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()], ['signoff', stage], gap);
+    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()]);
   };
   const propose = (step: string, text: string) =>
     write(['plan', 'propose', step, dir, '--file', put(`plans/${step}.md`, text), '--by', 'agent'], ['plan', 'propose', step]);
@@ -139,7 +143,7 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
   parts('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
   advance('parts-review', ['--parts-check', partsCheck, '--parts', partsRoot], true);
   write(['structure-snapshot', dir], ['structure-snapshot'], true);
-  sign('parts-review', true);
+  sign('parts-review');
   advance('rigging-interview');
   propose('rigging', 'Keep the painted view. Keep the torso rigid.\n');
   propose('motion', 'Give the body a four-second breathing loop.\n');

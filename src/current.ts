@@ -527,9 +527,9 @@ export function currentRigRun(root: string, project: JsonObject): { path: string
   } catch { return undefined; }
 }
 
-function rigConfigMatches(rig: JsonObject, digest: string): string[] {
-  return asArray(rig.built_from).filter(isObject)
-    .flatMap(entry => entry.sha256 === digest && literal(entry.path) ? [entry.path] : []);
+function rigConfigMatches(rig: JsonObject, digest: string): { path: string; index: number }[] {
+  return asArray(rig.built_from).flatMap((entry, index) =>
+    isObject(entry) && entry.sha256 === digest && literal(entry.path) ? [{ path: entry.path, index }] : []);
 }
 
 /** The exact config seal recorded by `record rig`. Callers verify the live config file separately. */
@@ -540,8 +540,8 @@ export function currentRigConfigBinding(root: string, project: JsonObject): { pa
   const sha256 = run.config.sha256;
   // The writer accepts a byte-identical --config alias. The original --from and config_refs are not retained,
   // so neither the run's relative path nor its input roles can resolve a tie in built_from.
-  const [path, ...others] = rigConfigMatches(rig, sha256);
-  if (path !== undefined && others.length === 0) return { path, sha256 };
+  const [match, ...others] = rigConfigMatches(rig, sha256);
+  if (match !== undefined && others.length === 0) return { path: match.path, sha256 };
 }
 
 function retainedPathArgs(argv: Json | undefined, flags: readonly string[]): string[] {
@@ -605,11 +605,12 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
   }
 
   if (isObject(run?.config) && hex64(run.config.sha256)) {
-    const paths = [...new Set(rigConfigMatches(rig, run.config.sha256))];
-    if (paths.length > 1) {
+    const matches = rigConfigMatches(rig, run.config.sha256);
+    if (matches.length > 1) {
       const path = 'current.rig.built_from';
+      const rows = matches.map(match => `[${match.index}] ${match.path}`).join(', ');
       warnings.push({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS', path,
-        message: `${path}: ${paths.join(', ')} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable config binding to publish the seeds.` });
+        message: `${path}: rows ${rows} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable config binding to publish the seeds.` });
     }
   }
 }

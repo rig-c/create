@@ -141,8 +141,16 @@ test('a modern build with PSD layers has no coverage warnings and keeps its uniq
   const f = rigFixture('rig-run/3', { recordBuild: true });
   expect(f.warnings()).toEqual([]);
   expect(currentRigConfigBinding(f.dir, f.project)).toEqual(f.config);
-  f.rig.built_from.push(f.config);
+});
+
+test('repeating a unique config binding warns and names both matching row indexes', () => {
+  const f = rigFixture('rig-run/3', { recordBuild: true });
   expect(f.warnings()).toEqual([]);
+  const duplicateIndex = f.rig.built_from.length;
+  f.rig.built_from.push(f.config);
+  expect(currentRigConfigBinding(f.dir, f.project)).toBeUndefined();
+  expect(f.warnings()).toEqual([expect.objectContaining({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS',
+    path: 'current.rig.built_from', message: expect.stringContaining(`rows [0] ${f.config.path}, [${duplicateIndex}] ${f.config.path}`) })]);
 });
 
 test('the bound rig config hash tie lists each path and explains the absent landmark seeds', () => {

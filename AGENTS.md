@@ -36,7 +36,8 @@ Read this before choosing work. It ranks every issue in this repository.
    and the owner's `--by`. Interview picks still bind the displayed set and
    option ids. A signoff recorded on `current.<kind>` binds the live
    recorded output and quotes the owner's words, when they were said and who
-   relayed them; it never gates progression. The numbered verdict and
+   relayed them; it never gates progression. Use `signoff` directly when the
+   owner volunteers a signoff. The numbered verdict and
    stage-review signoff writers (`review`, `parts-review`, and numbered
    `signoff parts-review|rig-review|direction-review`) and Review act signoff,
    checkpoint, and interview-pick ingestion routes are retired; `job open --draft`

@@ -102,8 +102,12 @@ export function generateExampleCurrent(
   // Include optional relay evidence for readers that use the signed example.
   const sign = (stage: 'parts-review' | 'rig-review' | 'direction-review') => {
     if (!withSignoffs) return;
+    const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
+    if (report.moves.some(move => move.command?.startsWith(`rig-create signoff ${stage} `))) {
+      throw new Error(`next prompted for optional signoff at ${stage}`);
+    }
     const words = put('scratch/owner-words.txt', `I approve the synthetic ${stage} work as presented.\n`);
-    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()], ['signoff', stage]);
+    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()]);
   };
   const propose = (step: string, text: string) =>
     write(['plan', 'propose', step, dir, '--file', put(`plans/${step}.md`, text), '--by', 'agent'], ['plan', 'propose', step]);

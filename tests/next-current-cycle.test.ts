@@ -181,7 +181,12 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       if (writer === 'history' && args[1] === 'baseline') {
         throw new Error('current walk must not require history baseline once all tool writers commit');
       }
-      if (writer !== 'init') {
+      if (writer === 'signoff') {
+        const report = nextProject(dir, now);
+        expect(commands(report, `rig-create signoff ${args[1]}`)).toEqual([]);
+        expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
+        writers++;
+      } else if (writer !== 'init') {
         if (skipSignoffs && writer === 'advance' && args[1] === 'motion') {
           const path = join(dir, 'project.json');
           const before = readFileSync(path);

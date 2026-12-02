@@ -633,7 +633,7 @@ Line numbers are `docs/CHECKS.md` rows.
 | `DIRECTION_COMPOSE_INVENTORY` | 2014 | kept, against `outputs/direction/` |
 | `JOB_PUBLICATION_STALE`, `REVIEW_ACT_SOURCE_STALE`, `REVIEW_ACT_VERSION_UNVERIFIED`, `PREVIOUS_DRAFT_UNAVAILABLE` | 51, 99, 107, 69 | act-side codes follow #982; `PREVIOUS_DRAFT_UNAVAILABLE` becomes "no earlier parts commit" |
 | collection `PIN_STALE`, `OUTPUT_CHANGED` | 696, 714 | kept unchanged in #985 (Appendix B Q3) |
-| New: `OUTPUT_STALE` (WARN), `CURRENT_MALFORMED`, `RECORD_*`, `PROJECT_NOT_IN_GIT` (WARN), `PROJECT_COMMIT_FAILED` (WARN), `GITIGNORE_PATTERN_ABSENT` (WARN, §1.2), `VERSION_AFTER_CURRENT` (§6) | — | rows added in #985 |
+| New: `OUTPUT_STALE` (WARN), `CURRENT_MALFORMED`, `RECORD_*`, `PROJECT_NOT_IN_GIT` (WARN), `PROJECT_COMMIT_FAILED` (WARN), `GITIGNORE_PATTERN_ABSENT` (WARN, §1.2) | — | rows added in #985 |
 
 `PACKAGE_UPGRADE_*` (1921-1929) and `RELEASE_TAG_VERSION_MISMATCH` (1943) are
 about package versions, not records. They are unchanged.
@@ -655,7 +655,6 @@ all listed in the contract-date sentence at `docs/CHECKS.md:832`.
 | `DIRECTION_PATCH_SINCE` | `src/direction.ts:25` | old reader |
 | `DESCRIBED_DIRECTION_SINCE` | `src/corrections.ts:22` | old reader |
 | `CG_BEHIND_SEAMS_SINCE` | `docs/CHECKS.md:372` (dated by `versions[].at`) | dated by `current.rig.at` |
-| New `CURRENT_DATA_SINCE` | — | §6 |
 
 ### 5.5 `next` output and Review publication subjects
 
@@ -702,42 +701,10 @@ A project with `versions[]` and `outputs/v<N>/` keeps opening and building.
 - **Once `current` exists,** `versions[]` is history. These findings become
   WARN, so the old folders may be deleted: `RIG_REGISTRATION_FILE_INVALID`,
   `REVIEW_PACKAGE_CHANGED`, `DIRECTION_IDLE_HASH`, `DIRECTION_COMPOSE_INVENTORY`.
-- **`CURRENT_DATA_SINCE` and `VERSION_AFTER_CURRENT` apply only to a project
-  that already has `current`.**
-  - `CURRENT_DATA_SINCE` is the #985 landing day at 00:00Z.
-  - On a project with `current`, a `versions[]` or `drafts[]` entry dated from
-    it refuses as `VERSION_AFTER_CURRENT`. Earlier entries are untouched.
-  - A project without `current` never meets this refusal, whatever its dates.
-  - Before that PR lands, `check` runs on every live pilot (AGENTS.md
-    invariant 3).
-
-  Why a project without `current` cannot reach it:
-
-  1. **The only call site.** The check sits beside the version readers in
-     `checkProject`, after
-     `refusals.push(...rigRegistrationFindings(dir, project, warnings, collection))`
-     (`src/check.ts:1067`).
-  2. **The guard.** The function's first line is
-     `if (!isObject(project.current)) return [];`. That is the guard. Nothing
-     below it runs on a record without `current`, so no date comparison
-     happens.
-  3. **No old-process writer writes `current`.** Those writers append only to
-     `versions[]` and `drafts[]`:
-     - `rig-version`: `src/rig-version.ts:1703`;
-     - `direction write`: `src/direction-writers.ts:117`;
-     - `draft-rig`: `src/drafts.ts:499`.
-
-     Only `record <kind>` and `record <kind> --adopt` write `current` (§1.3,
-     this section).
-  4. **No call is implicit.** `next` offers `--adopt` as a move. It never runs
-     it, and no other writer calls `record`.
-  5. **A finishing run never gets the code.** The run finishing under the old
-     process stays on its pinned release (#980 "Out of scope"; rig-c/review#1226
-     "Constraints"). That release has no `record` command and no
-     `VERSION_AFTER_CURRENT` code.
-
-  A test in #985 pins this. A clone of a `versions[]`-only record, with entries
-  dated after `CURRENT_DATA_SINCE`, checks with no `VERSION_AFTER_CURRENT`.
+- **Mixed records.** Adopting an output keeps its numbered declarations for
+  historical readers. Check applies the existing historical readers and output
+  bindings. It has no separate date gate for the presence of numbered rows
+  alongside `current`. New authoring uses current output writers.
 - A run already at its finishing stage under the old process completes as it
   is, and gets no release from this card (#980 "Out of scope").
 
@@ -807,9 +774,8 @@ reports disk before and after (#980 "Verification").
    signed. Delete version-numbered publication subjects and manifests
    (`src/job-publication.ts:706-712`, `:796-800`).
    Switch `direction-review` and `next` to the current-only flow.
-7. **Old projects:** WARN demotion once `current` exists, `CURRENT_DATA_SINCE`,
-   and the `VERSION_AFTER_CURRENT` row. Run `check` on every live pilot before
-   merge (invariant 3).
+7. **Old projects:** retain the numbered readers and demote historical artifact
+   findings once `current` exists (see §6).
 
 After the §8.6 Review switch, a separate follow-up removes numbered
 `direction write`, `scene write --rig` and `handoff` together. Readers for

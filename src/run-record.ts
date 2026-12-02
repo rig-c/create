@@ -21,6 +21,7 @@ export const RIGC_RENDER_REQUIRED_ROLES = ['skeleton'] as const;
 const RIG_RUN_2_CHECK_KEYS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'outputs', 'argv'] as const;
 const RIG_RUN_2_BUILD_KEYS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'outputs', 'argv'] as const;
 const RIG_RUN_3_BUILD_KEYS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs', 'argv'] as const;
+const RIG_RUN_3_WRAPPER_KEYS = [...RIG_RUN_3_BUILD_KEYS.slice(0, -2), 'wrapper_pngs', 'outputs', 'argv'];
 const PARTS_BUILD_OPTIONAL_ROLES = ['head', 'requirements', 'environment', 'wind-band'] as const;
 const TOP_KEYS: Record<Exclude<RunSpec, 'rig-run/2'>, readonly string[]> = {
   'rig-run/1': ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'outputs'],
@@ -88,13 +89,18 @@ export function runArgvProblem(argv: Json | undefined, spec: 'rig-run/2' | 'rig-
   return undefined;
 }
 
-function validatePartsBuildInputs(inputs: Json | undefined, path: string): void {
+function validatePartsBuildInputs(inputs: Json | undefined, path: string): string[] {
   if (!Array.isArray(inputs)) fail('RUN_RECORD_MALFORMED', path, 'inputs must be an array');
+  const wrapperRoles: string[] = [];
   const roles = inputs.map((input, index) => {
     const at = `${path}[${index}]`;
     if (!isObject(input) || !isDeepStrictEqual(Object.keys(input), ['role', 'path', 'sha256'])
       || !relativeRunPath(input.path) || input.path.includes('\0') || !hex64(input.sha256)) {
       fail('RUN_RECORD_MALFORMED', at, 'input entry must have keys role, path, sha256 in that order with a relative path and 64-hex sha256');
+    }
+    if (typeof input.role === 'string' && /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(input.role)
+      && posix.basename(input.path) === 'layers.json') {
+      wrapperRoles.push(input.role);
     }
     return input.role;
   });
@@ -118,26 +124,29 @@ function validatePartsBuildInputs(inputs: Json | undefined, path: string): void 
     expectRole(`alt[${alt}].full`);
     if (roles[next] === `alt[${alt}].head`) next++;
   }
+  return wrapperRoles;
 }
 
-function validateWrapperPngs(rows: Json | undefined, path: string): void {
+function validateWrapperPngs(rows: Json | undefined, path: string, roles: readonly string[]): void {
   if (!Array.isArray(rows)) fail('RUN_RECORD_MALFORMED', path, 'wrapper_pngs must be an array');
-  let previousRole = '';
+  let previousRole = -1;
   let previousPath = '';
   for (const [index, row] of rows.entries()) {
     const at = `${path}[${index}]`;
     if (!isObject(row) || !isDeepStrictEqual(Object.keys(row), ['role', 'path', 'sha256'])
-      || (row.role !== 'full' && row.role !== 'head')
+      || typeof row.role !== 'string'
       || typeof row.path !== 'string' || !row.path || absolute(row.path)
       || /^[a-z]:/i.test(row.path) || row.path.includes('\\') || row.path.includes('\0')
       || row.path.split('/').some(segment => segment === '' || segment === '.' || segment === '..')
       || !hex64(row.sha256)) {
-      fail('RUN_RECORD_MALFORMED', at, 'expected role (full or head), a canonical manifest-relative path and a lowercase SHA-256 in that order');
+      fail('RUN_RECORD_MALFORMED', at, 'expected role, a canonical manifest-relative path and a lowercase SHA-256 in that order');
     }
-    if (row.role < previousRole || (row.role === previousRole && row.path <= previousPath)) {
-      fail('RUN_RECORD_MALFORMED', at, 'rows must sort by full then head and by path within each role, without duplicates');
+    const role = roles.indexOf(row.role);
+    if (role < 0) fail('RUN_RECORD_MALFORMED', at, `role ${JSON.stringify(row.role)} does not name an allowed wrapper input`);
+    if (role < previousRole || (role === previousRole && row.path <= previousPath)) {
+      fail('RUN_RECORD_MALFORMED', at, 'rows must sort by wrapper input order and then by path in UTF-16 code-unit order, without duplicates');
     }
-    previousRole = row.role;
+    previousRole = role;
     previousPath = row.path;
   }
 }
@@ -157,12 +166,12 @@ export function validateRunRecord(
   }
   const spec = parsed.spec;
   const assembleInputs = options.allowAssembleInputs && spec === 'rig-run/1' && parsed.command === 'assemble' && Object.hasOwn(parsed, 'inputs');
-  const wrapperPngs = assembleInputs && Object.hasOwn(parsed, 'wrapper_pngs');
+  const wrapperPngs = Object.hasOwn(parsed, 'wrapper_pngs');
   const keys = assembleInputs
     ? (wrapperPngs ? ASSEMBLE_WRAPPER_KEYS : ASSEMBLE_RUN_KEYS)
     : spec === 'rig-run/2'
       ? (parsed.command === 'build' || (parsed.command !== 'check' && Object.hasOwn(parsed, 'config')) ? RIG_RUN_2_BUILD_KEYS : RIG_RUN_2_CHECK_KEYS)
-      : TOP_KEYS[spec];
+      : spec === 'rig-run/3' && wrapperPngs ? RIG_RUN_3_WRAPPER_KEYS : TOP_KEYS[spec];
   const partsInput = (spec === 'rig-run/1' && parsed.command === 'rig' || spec === 'rig-run/2' && parsed.command === 'check')
     && Object.hasOwn(parsed, 'parts_input');
   if (!isDeepStrictEqual(Object.keys(parsed).filter(key => !partsInput || key !== 'parts_input'), [...keys])) {
@@ -201,7 +210,10 @@ export function validateRunRecord(
     if (!isObject(config) || !isDeepStrictEqual(Object.keys(config), ['path', 'sha256']) || !relativeRunPath(config.path) || !hex64(config.sha256)) {
       fail('RUN_RECORD_MALFORMED', `${path}.config`, 'config must have relative path and 64-hex sha256 in that order');
     }
-    if (spec === 'rig-run/3') validatePartsBuildInputs(parsed.inputs, `${path}.inputs`);
+    if (spec === 'rig-run/3') {
+      const wrapperRoles = validatePartsBuildInputs(parsed.inputs, `${path}.inputs`);
+      if (wrapperPngs) validateWrapperPngs(parsed.wrapper_pngs, `${path}.wrapper_pngs`, wrapperRoles);
+    }
     if (assembleInputs) {
       const inputs = parsed.inputs;
       if (!Array.isArray(inputs) || inputs.length < 2 || inputs.length > ASSEMBLE_INPUT_ROLES.length) {
@@ -213,7 +225,7 @@ export function validateRunRecord(
           fail('RUN_RECORD_MALFORMED', `${path}.inputs[${index}]`, `expected role ${ASSEMBLE_INPUT_ROLES[index]}, a working-directory-relative path and 64-hex sha256 in that order`);
         }
       }
-      if (wrapperPngs) validateWrapperPngs(parsed.wrapper_pngs, `${path}.wrapper_pngs`);
+      if (wrapperPngs) validateWrapperPngs(parsed.wrapper_pngs, `${path}.wrapper_pngs`, ['full', 'head']);
     }
   } else if (spec === 'rigc-run/1' || spec === 'rigc-run/2') {
     const roles = spec === 'rigc-run/1' ? RIGC_INPUT_ROLES : RIGC_RENDER_INPUT_ROLES;

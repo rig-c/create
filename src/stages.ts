@@ -2,8 +2,8 @@ import type { Item } from './check.ts';
 import type { JsonObject } from './templates.ts';
 
 /**
- * The project's stages, in order, and how each one is left — the one place the
- * order is written (docs/PROJECT.md § Stages). `interview --check` reads it;
+ * The historical stage identities, in order, and how each one was left
+ * (docs/PROJECT.md § Stages). `interview --check` reads them;
  * the review order and the post hand-off (src/review.ts) read `REVIEW_ACCEPTS`
  * below rather than naming stages themselves.
  *
@@ -44,8 +44,48 @@ export const STAGES: readonly StageSpec[] = [
 /** Stopped by a human sign-off; outside the order. Resuming starts at the first stage whose sign-off is missing. */
 export const PAUSED_STAGE = 'paused';
 
-/** What a record's `stage_values` is expected to hold: the order, then `paused`. */
-export const STAGE_VALUES: readonly string[] = [...STAGES.map((s) => s.id), PAUSED_STAGE];
+/** Frozen split order retained by historical records and receipt readers. */
+export const HISTORICAL_STAGE_VALUES: readonly string[] = [...STAGES.map((s) => s.id), PAUSED_STAGE];
+
+/** The writable project cursor and the order discriminator of its move receipts. */
+const PROJECT_STAGES = ['parts', 'rigging', 'motion', 'direction', 'accepted', PAUSED_STAGE] as const;
+export const STAGE_VALUES: readonly string[] = PROJECT_STAGES;
+export type ProjectStage = typeof PROJECT_STAGES[number];
+export const PROJECT_STAGE_ORDER = 'steps';
+
+export function isProjectStage(raw: unknown): raw is ProjectStage {
+  return typeof raw === 'string' && STAGE_VALUES.includes(raw);
+}
+
+/** Each old stage maps to the first project step whose work it does not prove done. */
+export function canonicalProjectStage(raw: unknown): ProjectStage | undefined {
+  if (isProjectStage(raw)) return raw;
+  switch (raw) {
+    case 'interview':
+    case 'plan-approved':
+    case 'parts-review':
+      return 'parts';
+    case 'rigging-interview':
+    case 'rig-review':
+      return 'rigging';
+    case 'post-interview':
+    case 'post':
+      return 'motion';
+    case 'direction-review':
+      return 'direction';
+    default:
+      return undefined;
+  }
+}
+
+export function matchesStageValues(raw: unknown, values: readonly string[]): boolean {
+  return Array.isArray(raw) && raw.length === values.length && values.every((value, index) => raw[index] === value);
+}
+
+/** The historical interview whose unanswered questions are allowed on arrival. */
+export function advanceArrivalInterviewStage(target: ProjectStage): 'rigging-interview' | 'post-interview' | undefined {
+  return target === 'rigging' ? 'rigging-interview' : target === 'direction' ? 'post-interview' : undefined;
+}
 
 /** Stages a `signoff --from-picks` may sign from recorded owner picks. */
 export const PICK_SIGNOFF_STAGES: readonly string[] = ['interview', 'plan-approved', 'rigging-interview'];

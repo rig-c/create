@@ -78,7 +78,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
   const executed = new Set<string>();
   const advances: string[] = [];
   const counts = { moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 };
-  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan propose direction |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
   let now = since;
   for (let i = 0; i < 56; i++) {
     const report = nextProject(dir, now += 1000);
@@ -125,11 +125,16 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
     }
     if (stopAtPartsAdvisory) expect(command, printed).toStartWith('rig-create step-status ');
     executed.add(command);
+    if (command.startsWith('rig-create plan propose direction ')) {
+      expect(report.stage, printed).toBe('direction');
+      writeFileSync(join(dir, 'plans/direction.md'), 'Rebuild the retained synthetic composition with its recorded choices.\n');
+    }
     if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
       // stage-compose requires a new destination. Keep the retained build for comparison.
       renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
     }
     const filled = command.replace("'<frames-per-second>'", '1')
+      .replace("'<plans/direction.md>'", 'plans/direction.md')
       .replace("'<intent.json>'", 'specs/direction/intent.json');
     const receipt = run(filled, now);
     expect(receipt.exitCode,
@@ -143,7 +148,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
       advances.push(advance);
     }
     if (command.startsWith('rig-create step-status ')) counts.status++;
-    if (/^rig-create (?:scene|direction|structure-snapshot)/.test(command)) counts.prepare++;
+    if (/^rig-create (?:scene|direction|structure-snapshot|plan propose)/.test(command)) counts.prepare++;
   }
   throw new Error(`Replay exceeded its move budget after ${JSON.stringify({ advances, counts })}`);
 }
@@ -364,8 +369,9 @@ test('#1279 a completed old replay still checks and detects a broken historical 
   const dir = historicalReplay(true);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
+  expect(arr(project.advances).slice(-4)).toEqual(oldReplay.advances);
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [],
   });
   expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
   expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });
@@ -380,8 +386,10 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   const dir = historicalReplay(false);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
+  expect(project.stage).toBe('post');
+  expect(arr(project.advances).slice(-2)).toEqual(oldReplay.advances.slice(0, 2));
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'post', effective_stage: 'post', refusals: [],
+    ok: true, stage: 'motion', effective_stage: 'motion', refusals: [], warnings: [],
   });
   const broken = structuredClone(project);
   const history = arr(step(broken, 'camera').status_history);
@@ -389,7 +397,7 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   expect(checkProject(dir, broken, { now, readOnly: true }).refusals).toContainEqual(
     expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: `plan.steps[camera].status_history[${history.length - 1}]` }),
   );
-  expect(walk(dir, now).advances).toEqual(['direction-review', 'accepted']);
+  expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
   assertPreservedHistory(project, readProject(dir));
 }, 90_000);
 

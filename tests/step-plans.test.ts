@@ -65,8 +65,10 @@ test('plan propose binds the plan and inputs by sha256 and answers the step ques
   const dir = freshProject();
   mkdirSync(join(dir, 'plans'));
   writeFileSync(join(dir, 'plans/parts.md'), PLAN_TEXT);
-  const before = checkProject(dir, undefined, { now: testClock.now() }).refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE');
-  expect(before.length).toBeGreaterThan(0);
+  const before = checkProject(dir, undefined, { now: testClock.now() });
+  expect(before).toMatchObject({ stage: 'parts', effective_stage: 'parts' });
+  expect(checkProject(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe('interview');
+  expect(before.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE').length).toBeGreaterThan(0);
   const result = planCommand(['propose', 'parts', dir, '--file', join(dir, 'plans/parts.md'), '--by', 'agent']);
   expect(result.exit).toBe(0);
   const [entry] = stepPlans(dir);
@@ -79,6 +81,7 @@ test('plan propose binds the plan and inputs by sha256 and answers the step ques
   const report = checkProject(dir, undefined, { now: testClock.now() });
   expect(report.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE')).toEqual([]);
   expect(report.refusals.filter(r => r.code.startsWith('STEP_PLAN_'))).toEqual([]);
+  expect(checkProject(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe('parts');
   // The same bytes again are a no-op; next no longer asks for the parts plan.
   const bytes = readFileSync(join(dir, 'project.json'));
   expect(planCommand(['propose', 'parts', dir, '--file', join(dir, 'plans/parts.md'), '--by', 'agent']).exit).toBe(0);
@@ -164,6 +167,7 @@ test('an old project with answered option sets checks as before and next asks no
 
 /** Value-reading sites that are not readers of an answer's value: why each is exempt. */
 const NOT_VALUE_READERS: Record<string, string> = {
+  'check.ts assemble': 'checks for an assemble plan step when deciding whether Parts work is complete; reads only step id and status',
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
@@ -301,7 +305,7 @@ test('#997 a step-plan value recorded after a dependent step marks that step for
   }));
 });
 
-function approvePartsPlan(dir: string): void {
+function preparePartsPlan(dir: string): void {
   proposeParts(dir, PARTS_PLAN);
   testClock.set(testClock.now() + 1000);
   decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
@@ -310,6 +314,10 @@ function approvePartsPlan(dir: string): void {
     expect(cli(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order, '--does', 'work', '--produces', 'result',
       '--rests-on', id, '--bar', 'the parts check passes', '--checkpoint-proposed', 'false']).code).toBe(0);
   }
+}
+
+function approvePartsPlan(dir: string): void {
+  preparePartsPlan(dir);
   const words = join(tempDir(), 'words.txt');
   writeFileSync(words, 'Go ahead with the plan.\n');
   const sign = (stage: string) => {
@@ -318,7 +326,6 @@ function approvePartsPlan(dir: string): void {
       '--said-at', new Date(testClock.now() - 500).toISOString(), '--relayed-by', 'agent']);
   };
   expect(sign('interview').code).toBe(0);
-  expect(cli(['advance', 'plan-approved', dir]).code).toBe(0);
   const signed = sign('plan-approved');
   expect(signed.stderr).not.toContain('SIGNOFF_ANSWERS_UNANSWERED');
   expect(signed.code).toBe(0);
@@ -330,7 +337,7 @@ test('#983 current sign-offs verify the plan revision that covered each question
   const signoffs = arr(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')).signoffs).map(obj);
   expect(Object.keys(obj(signoffs.at(-1)?.answer_hashes)).sort()).toEqual(['assemble', 'seethrough']);
   expect(Object.keys(obj(signoffs[0]?.answer_hashes))).toContain('seethrough');
-  expect(cli(['advance', 'parts', dir]).code).toBe(0);
+  expect(signoffs.map(signoff => signoff.stage)).toEqual(['interview', 'plan-approved']);
   expect(checkProject(dir, undefined, { now: testClock.now() }).refusals.map(r => r.code)).toEqual([]);
   // A changed plan is a new revision of every question it covers.
   testClock.set(testClock.now() + 1000);
@@ -359,8 +366,7 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(run(['git', 'config', '--local', 'user.email', 'synthetic@example.test'], dir, env).code).toBe(0);
   cpSync(join(REPO, 'templates/example-composed-direction/inputs/source'), source, { recursive: true });
   expect(cli(['input', 'add', 'inputs/source/painting.png', dir, '--origin', 'synthetic source'])).toEqual({ code: 0, stderr: '' });
-  approvePartsPlan(dir);
-  expect(cli(['advance', 'parts', dir]).code).toBe(0);
+  preparePartsPlan(dir);
   for (const id of ['seethrough', 'assemble']) {
     for (const status of ['in-progress', 'at-checkpoint', 'done']) {
       testClock.set(testClock.now() + 1000);
@@ -400,23 +406,18 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(spawnCli(['record', 'parts', dir, '--from', staged, '--config', config], root, env))
     .toMatchObject({ code: 0, stderr: '' });
 
-  const advance = next().moves.find(move => move.field === 'stage')?.command;
-  expect(advance).toContain('rig-create advance parts-review ');
-  // Run the printed command unchanged, with the repository CLIs and the test clock.
+  // Run the printed commands unchanged, with the repository CLIs and the test clock.
   writeFileSync(join(root, 'rig-create'), '#!/bin/sh\nexec "$TEST_BUN" "$TEST_CLI" "$TEST_TIME" "$@"\n', { mode: 0o700 });
   const [clockedEntry, at] = clockedCli();
-  const moved = run(['/bin/sh', '-c', advance!], root, {
+  const runOffered = (command: string) => run(['/bin/sh', '-c', command], root, {
     ...env, TEST_BUN: process.execPath, TEST_CLI: clockedEntry!, TEST_TIME: at!,
     PATH: [root, join(REPO, 'node_modules/.bin'), env.PATH].join(':'),
   });
-  expect(moved).toMatchObject({ code: 0, stderr: '' });
-  const project = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
-  expect(project.stage).toBe('parts-review');
-  const evidence = obj(obj(arr(project.advances).at(-1)).parts_check);
-  expect(evidence.parts).toBe('outputs/parts/rig');
-  expect(String(evidence.path)).toMatch(/^evidence\/parts-review\.[^/]+\/parts-check\.json$/);
-  expect(evidence.sha256).toBe(createHash('sha256').update(readFileSync(join(dir, String(evidence.path)))).digest('hex'));
-  expect(checkProject(dir, undefined, { now: testClock.now() }).refusals).toEqual([]);
+  const retainCheck = next().moves.find(move => move.field === 'advances[].parts_check');
+  expect(retainCheck?.role).toBe('producer');
+  const retainCommand = retainCheck?.command;
+  expect(retainCommand).toContain('rig-parts check-parts --parts outputs/parts/rig --out evidence');
+  expect(runOffered(retainCommand!)).toMatchObject({ code: 0, stderr: '' });
 
   const snapshot = next().moves.find(move => move.command?.startsWith('rig-create structure-snapshot '));
   expect(snapshot?.role).toBe('agent');
@@ -425,12 +426,31 @@ test('#1054 a fresh project records current parts and advances with a retained c
   const signoff = next().moves.find(move => move.command?.startsWith('rig-create signoff parts-review '));
   expect(signoff?.role).toBe('human');
   expect(signoff?.command).toContain("--by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'");
+  const advance = next().moves.find(move => move.field === 'stage')?.command;
+  expect(advance).toContain('rig-create advance rigging ');
+  expect(checkProject(dir, undefined, { now: testClock.now() }).refusals).toEqual([]);
+  expect(runOffered(advance!)).toMatchObject({ code: 0, stderr: '' });
+  const project = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
+  expect(project).toMatchObject({ stage: 'rigging', signoffs: [] });
+  const evidence = obj(obj(arr(project.advances).at(-1)).parts_check);
+  expect(evidence).toMatchObject({ parts: 'outputs/parts/rig', path: 'evidence/parts-check.json' });
+  expect(evidence.sha256).toBe(createHash('sha256').update(readFileSync(join(dir, String(evidence.path)))).digest('hex'));
+  const arrived = checkProject(dir, undefined, { now: testClock.now(), rawStageReport: true });
+  expect(arrived.effective_stage).toBe('rigging-interview');
+  expect(arrived.refusals.map(({ code, path }) => [code, path])).toEqual(
+    ['bones', 'meshes', 'constraints', 'turn', 'motion'].map(id => ['INTERVIEW_INCOMPLETE', `interview.waypoints[${id}].guide`]),
+  );
   const words = join(root, 'parts-approval.txt');
   writeFileSync(words, 'Approve the synthetic parts.\n');
   testClock.set(testClock.now() + 1000);
   expect(spawnCli(['signoff', 'parts-review', dir, '--by', 'synthetic-owner', '--owner-chat', words,
     '--said-at', testClock.iso(), '--relayed-by', 'agent'], root, env)).toMatchObject({ code: 0, stderr: '' });
-  expect(next().moves.some(move => move.command?.startsWith('rig-create advance rigging-interview '))).toBe(true);
+  const signed = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
+  expect(signed.stage).toBe('rigging');
+  expect(signed.advances).toEqual(project.advances!);
+  expect(obj(arr(signed.signoffs).at(-1))).toMatchObject({
+    stage: 'parts-review', target: { subject: 'current.parts' },
+  });
 });
 
 test('#1054 numbered parts keep draft evidence moves', () => {

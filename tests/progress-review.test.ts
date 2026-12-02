@@ -7,7 +7,7 @@ import { DIRECTION_REVIEW_ADVANCE_SINCE, RIGGING_INTERVIEW_PAINTING_SINCE } from
 import { tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retimeFixture, step } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retimeFixture, step } from './fixtures.ts';
 import { checkProject, advanceCommand, inputCommand, stepStatusCommand, signoffCommand, testClock } from './clock.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
@@ -17,6 +17,20 @@ function words(dir: string): string {
 }
 function advance(dir: string, stage: string): void {
   advanceCommand([stage, dir]);
+}
+function historicalDirectionCandidate(dir: string): JsonObject {
+  const candidate = read(dir);
+  plantHistoricalAdvance(dir, candidate, 'direction-review', testClock.now());
+  return candidate;
+}
+function rejectsHistoricalDirection(dir: string): void {
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+  const candidate = historicalDirectionCandidate(dir);
+  expect(checkProject(dir, candidate, { forwardWrite: true }).refusals).toContainEqual(expect.objectContaining({
+    code: 'DIRECTION_REVIEW_POST_MISSING',
+  }));
+  expect(readFileSync(file)).toEqual(before);
 }
 function sign(dir: string, stage: string): void {
   signoffCommand([stage, dir, '--by', 'owner', '--verbatim-file', words(dir)]);
@@ -64,11 +78,11 @@ test('the rigging-interview exit needs an explicitly declared painting from the 
 
   const cutoff = Date.parse(RIGGING_INTERVIEW_PAINTING_SINCE);
   testClock.set(cutoff);
-  unchangedRefusal(dir, 'RIGGING_INTERVIEW_PAINTING_REQUIRED', () => advance(dir, 'rigging'));
+  unchangedRefusal(dir, 'RIGGING_INTERVIEW_PAINTING_REQUIRED', () => advance(dir, 'motion'));
 
   testClock.set(cutoff - 1);
   const signed = readFileSync(file);
-  advance(dir, 'rigging');
+  advance(dir, 'motion');
   const historical = read(dir);
   expect(checkProject(dir).warnings.filter(f => f.path === 'painting').map(f => f.code))
     .toEqual(['RIGGING_INTERVIEW_PAINTING_LEGACY']);
@@ -79,7 +93,7 @@ test('the rigging-interview exit needs an explicitly declared painting from the 
   testClock.set(cutoff);
   expect(inputCommand(['painting', painting, dir]).exit).toBe(0);
   expect(read(dir).inputs).toEqual(project.inputs);
-  advance(dir, 'rigging');
+  advance(dir, 'motion');
   expect(codes(dir)).toEqual([]);
   expect(checkProject(dir).warnings.some(f => f.path === 'painting')).toBe(false);
 });
@@ -118,10 +132,10 @@ test('review a hand-set next stage is not a stage-order refusal, and the next ad
   const p = read(dir); const recorded = p.advances; p.advances = []; p.stage = 'parts'; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
   // #981: check no longer enforces stage order; the writer still refuses to absorb an unrecorded move.
   expect(codes(dir)).toEqual([]);
-  // The next advance cannot absorb the unrecorded move into plan-approved.
-  p.stage = 'plan-approved'; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
+  // A hand-set stage in another canonical bucket cannot bridge the recorded tail.
+  p.advances = recorded; p.stage = 'rigging'; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
   unchangedRefusal(dir, 'STAGE_MOVE_UNLINKED', () => advance(dir, 'parts'));
-  p.advances = recorded; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
+  p.stage = 'plan-approved'; writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
   advance(dir, 'parts'); expect(codes(dir)).toEqual([]);
 });
 
@@ -142,7 +156,7 @@ test('#981 advancing past unfinished post meets only the post evidence rule', ()
   plantLegacyReopen(dir, 'post', { by: 'owner', wordsFile: words(dir) });
   expect(step(read(dir), 'camera').status).toBe('pending');
   testClock.set(new Date('2026-11-20T00:00:00Z'));
-  unchangedRefusal(dir, 'DIRECTION_REVIEW_POST_MISSING', () => advance(dir, 'direction-review'));
+  rejectsHistoricalDirection(dir);
 });
 
 test('review a fresh project remains green at the initial stage', () => {
@@ -206,8 +220,8 @@ test('review the advance after a pre-contract hand move records it', () => {
   writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
   testClock.set(new Date('2026-11-20T00:00:00Z'));
   expect(progress(dir)).toEqual({ refusals: [], warnings: [] });
-  advance(dir, 'direction-review');
-  expect(obj(arr(read(dir).advances).at(-1)).stage).toBe('direction-review');
+  advance(dir, 'direction');
+  expect(obj(arr(read(dir).advances).at(-1)).stage).toBe('direction');
   expect(progress(dir)).toEqual({ refusals: [], warnings: [] });
 });
 
@@ -218,11 +232,11 @@ test('#503 advance direction-review from post refuses byte-identically when lack
   const withoutContract = read(dir);
   delete withoutContract.direction_contract;
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(withoutContract, null, 2)}\n`);
-  unchangedRefusal(dir, 'DIRECTION_REVIEW_POST_MISSING', () => advance(dir, 'direction-review'));
+  rejectsHistoricalDirection(dir);
 
   // 2. With direction_contract adopted, still lacking scenes[n=1] and versions[n=2].
   const adoptDir = checkpoint('4-direction-post');
-  unchangedRefusal(adoptDir, 'DIRECTION_REVIEW_POST_MISSING', () => advance(adoptDir, 'direction-review'));
+  rejectsHistoricalDirection(adoptDir);
 
   // 3. With direction_contract and scenes[n=1], still lacking versions[n=2].
   const sceneOnlyDir = join(tempDir(), 'scene-only');
@@ -233,7 +247,7 @@ test('#503 advance direction-review from post refuses byte-identically when lack
   sceneOnly.signoffs = arr(sceneOnly.signoffs).filter(s => obj(s).stage !== 'direction-review');
   sceneOnly.advances = arr(sceneOnly.advances).filter(a => !['direction-review', 'accepted'].includes(String(obj(a).stage)));
   writeFileSync(join(sceneOnlyDir, 'project.json'), `${JSON.stringify(sceneOnly, null, 2)}\n`);
-  unchangedRefusal(sceneOnlyDir, 'DIRECTION_REVIEW_POST_MISSING', () => advance(sceneOnlyDir, 'direction-review'));
+  rejectsHistoricalDirection(sceneOnlyDir);
 });
 
 test('#503 advance direction-review succeeds when current scene and live post version exist, and check warns before DIRECTION_REVIEW_ADVANCE_SINCE', () => {
@@ -246,7 +260,9 @@ test('#503 advance direction-review succeeds when current scene and live post ve
   ready.signoffs = arr(ready.signoffs).filter(s => obj(s).stage !== 'direction-review');
   ready.advances = arr(ready.advances).filter(a => !['direction-review', 'accepted'].includes(String(obj(a).stage)));
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(ready, null, 2)}\n`);
-  advance(dir, 'direction-review');
+  const candidate = historicalDirectionCandidate(dir);
+  expect(checkProject(dir, candidate, { forwardWrite: true }).refusals).toEqual([]);
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(candidate, null, 2)}\n`);
   expect(read(dir).stage).toBe('direction-review');
   expect(checkProject(dir).refusals).toEqual([]);
   expect(checkProject(dir).warnings).toEqual([]);

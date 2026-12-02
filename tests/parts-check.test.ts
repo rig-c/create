@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PARTS_CHECK_SINCE } from '../src/parts-check.ts';
 import { sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
+import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj, retimeFixture } from './fixtures.ts';
 import { partsCheckBytes, PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
@@ -15,7 +16,7 @@ const codes = (dir: string): string[] => checkProject(dir).refusals.map(f => f.c
 const report = (): JsonObject => JSON.parse(partsCheckBytes().toString('utf8')) as JsonObject;
 const bytesOf = (value: JsonObject): string => `${JSON.stringify(value, null, 2)}\n`;
 function words(dir: string): string { const path = join(dir, 'words.txt'); writeFileSync(path, 'Move the synthetic parts to review.\n'); return path; }
-function advance(dir: string, flags: string[] = [], stage = 'parts-review', json = false): string {
+function advance(dir: string, flags: string[] = [], stage = 'rigging', json = false): string {
   return advanceCommand([stage, dir, ...flags, ...(json ? ['--json'] : [])]).stdout;
 }
 function refused(dir: string, code: string, action: () => unknown): void {
@@ -26,7 +27,7 @@ function refused(dir: string, code: string, action: () => unknown): void {
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 }
 
-/** A synthetic project at `parts` whose bar is met, ready to move to parts-review. */
+/** A synthetic project at `parts` whose bar is met, ready to move to rigging. */
 function partsDone(): string {
   const dir = fixture(p => {
     p.stage = 'parts'; p.versions = [];
@@ -108,7 +109,7 @@ test.each([
 ] satisfies [string, JsonObject][])('a producer-excluded mask in the %s does not make the report stale', (_name, declaration) => {
   const dir = partsDone();
   advance(dir, withFigureMask(dir, declaration));
-  expect(read(dir).stage).toBe('parts-review');
+  expect(read(dir).stage).toBe('rigging');
   expect(codes(dir)).toEqual([]);
 });
 
@@ -134,7 +135,7 @@ test('a changed producer-excluded mask remains unreported, preserving the known 
   // Known blind spot: the producer never hashes this mask, so its drift is unmeasured.
   writeFileSync(join(dir, PARTS_CHECK_ROOT, 'figure_rig.png'), 'synthetic mask changed after check');
   advance(dir, flags);
-  expect(read(dir).stage).toBe('parts-review');
+  expect(read(dir).stage).toBe('rigging');
   expect(codes(dir)).toEqual([]);
 });
 
@@ -146,7 +147,7 @@ test('a passing report with HOLE rows writes, prints every HOLE as a named line 
   const project = read(dir);
   const index = arr(project.advances).length - 1;
   const entry = obj(arr(project.advances)[index]);
-  expect(entry).toMatchObject({ from_stage: 'parts', stage: 'parts-review' });
+  expect(entry).toMatchObject({ from_stage: 'parts', stage: 'rigging', order: PROJECT_STAGE_ORDER });
   const check = obj(entry.parts_check);
   expect(Object.keys(check)).toEqual(['path', 'sha256', 'spec', 'parts', 'exit_code', 'holes', 'reported']);
   expect(check).toMatchObject({ path: 'evidence/parts-check.json', spec: 'rig-parts-parts-check/1', parts: PARTS_CHECK_ROOT, exit_code: 0 });
@@ -166,7 +167,7 @@ test('a passing report with HOLE rows writes, prints every HOLE as a named line 
 
 test('--json prints the entry with its HOLE rows', () => {
   const dir = partsDone();
-  const entry = JSON.parse(advance(dir, withPartsCheck(dir), 'parts-review', true)) as JsonObject;
+  const entry = JSON.parse(advance(dir, withPartsCheck(dir), 'rigging', true)) as JsonObject;
   expect(obj(entry.parts_check).holes).toEqual(report().holes as Json);
 });
 
@@ -222,7 +223,7 @@ test('Parts 2.53.0 report-only rows are carried verbatim and print as named line
   const project = read(dir);
   const index = arr(project.advances).length - 1;
   expect(obj(obj(arr(project.advances)[index]).parts_check).reported).toEqual(rows as Json);
-  expect(project.stage).toBe('parts-review');
+  expect(project.stage).toBe('rigging');
   expect(codes(dir)).toEqual([]);
   expect(checkProject(dir).warnings.filter(f => f.code.startsWith('PARTS_CHECK'))).toEqual([]);
   const at = `advances[${index}].parts_check.reported`;

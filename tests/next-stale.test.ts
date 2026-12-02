@@ -13,9 +13,9 @@ import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { resolveAdoptSource } from '../src/record-adopt.ts';
 import { recordCommand } from '../src/record.ts';
-import { stageIndex } from '../src/stages.ts';
+import { PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from '../src/templates.ts';
-import { advanceCommand, signoffCommand, testClock } from './clock.ts';
+import { advanceCommand, planCommand, signoffCommand, testClock } from './clock.ts';
 import { fixture, obj, plantLegacyReopen, retainSignoffs, type Mutate } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
@@ -528,7 +528,7 @@ test('post-interview hides stale option authoring, Review groups and answer refr
   (project.current as { rig: JsonObject }).rig.built_from = [binding(dir, PARTS), binding(dir, CONFIG)];
   put(dir, 'project.json', project);
   const fresh = next(dir);
-  expect(fresh.effective_stage).toBe('post-interview');
+  expect(fresh.effective_stage).toBe('motion');
   expect(fresh.refusals.map(finding => finding.code)).toEqual(['INTERVIEW_INCOMPLETE']);
   expect(fresh.moves.some(move => move.command?.startsWith('rig-create interview-answer post_composition '))).toBe(true);
   expect(fresh.moves.some(move => move.command?.startsWith('rig-create job open ') && move.command.includes('--question post_composition'))).toBe(true);
@@ -593,43 +593,43 @@ test('stale rig leads with rebuilds while independent post step statuses stay ru
     command: `rig-create step-status ${id} in-progress ${dir} --by agent`,
     act: `advance plan.steps[${id}].status from pending to in-progress`,
   }));
-  expect(fresh).toMatchObject({ effective_stage: 'post', refusals: [] });
+  expect(fresh).toMatchObject({ effective_stage: 'motion', refusals: [] });
   // A recorded current.motion is replaced only through its rebuild move; staged bytes alone offer no record (#1030).
   expect(fresh.moves).toEqual(plan);
   expect(fresh.awaits).toEqual(plan.map(move => move.awaits));
 
   put(dir, 'project.json', staleRecord);
   const stale = next(dir);
-  expect(stale).toMatchObject({ effective_stage: 'post', refusals: [] });
+  expect(stale).toMatchObject({ effective_stage: 'motion', refusals: [] });
   expect(stale.moves.slice(0, 3).map(({ field, awaits, command }) => ({ field, awaits, command })))
     .toEqual(rebuildTargets.map(field => ({ field, awaits: field, command: field === 'current.motion' ? motionReplayCommand(dir) : null })));
   expect(stale.moves.slice(3)).toEqual(plan);
   expect(stale.awaits).toEqual([...rebuildTargets, ...plan.map(move => move.awaits)]);
 });
 
-test('stale direction suppresses the advance to direction-review and its stage await', () => {
+test('stale rig and motion suppress the advance to direction and its stage await', () => {
   const dir = postFixture('done');
   const staleRecord = readProject(dir);
   const freshRecord = freshPost(dir, staleRecord);
   put(dir, 'project.json', freshRecord);
   const fresh = next(dir);
-  expect(fresh).toMatchObject({ effective_stage: 'post', refusals: [] });
+  expect(fresh).toMatchObject({ effective_stage: 'motion', refusals: [] });
   expect(fresh.moves.filter(move => move.field === 'stage')).toEqual([{
     role: 'agent', field: 'stage', awaits: 'project.stage',
-    command: `rig-create advance direction-review ${dir}`, act: 'advance stage from post to direction-review',
+    command: `rig-create advance direction ${dir}`, act: 'advance stage from motion to direction',
   }]);
   expect(fresh.awaits).toContain('project.stage');
   expect(fresh.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
 
   put(dir, 'project.json', staleRecord);
   const stale = next(dir);
-  expect(stale).toMatchObject({ effective_stage: 'post', refusals: [] });
+  expect(stale).toMatchObject({ effective_stage: 'motion', refusals: [] });
   expect(stale.moves.map(move => move.field)).toEqual(rebuildTargets);
   expect(stale.awaits).not.toContain('project.stage');
 
   put(dir, 'project.json', freshRecord);
-  expect(advanceCommand(['direction-review', dir])).toMatchObject({ exit: 0 });
-  expect(readProject(dir).stage).toBe('direction-review');
+  expect(advanceCommand(['direction', dir])).toMatchObject({ exit: 0 });
+  expect(readProject(dir).stage).toBe('direction');
 });
 
 function bindReviewWriter(dir: string): void {
@@ -642,7 +642,7 @@ function bindReviewWriter(dir: string): void {
 function expectCurrentReview(dir: string, stage: 'rig-review' | 'direction-review'): void {
   const report = next(dir);
   const awaits = `signoffs[stage=${stage}]`;
-  expect(report).toMatchObject({ effective_stage: stage, refusals: [] });
+  expect(report).toMatchObject({ effective_stage: stage === 'rig-review' ? 'motion' : 'direction', refusals: [] });
   expect(report.awaits).not.toContain(awaits);
   expect(report.awaits.some(field => field.startsWith('versions['))).toBe(false);
   expect(report.moves.some(move => move.review_act?.kind === 'review-verdict')).toBe(false);
@@ -653,7 +653,7 @@ function expectCurrentReview(dir: string, stage: 'rig-review' | 'direction-revie
   ]);
 }
 
-test('next guides current rigging through owner chat approval and onward to post-interview without an accepted rig verdict', () => {
+test('next guides current rigging through motion and optional rig signoff toward direction without a numbered verdict', () => {
   const unstartedPost = (readTemplate('project.json').interview as JsonObject).post!;
   const dir = staleFixture(project => {
     project.stage = 'rigging';
@@ -674,14 +674,14 @@ test('next guides current rigging through owner chat approval and onward to post
   bindReviewWriter(dir);
   const rigging = next(dir);
   expect(rigging.refusals).toEqual([]);
-  expect(rigging.moves).toContainEqual(expect.objectContaining({ command: `rig-create advance rig-review ${dir}` }));
-  expect(advanceCommand(['rig-review', dir])).toMatchObject({ exit: 0 });
+  expect(rigging.moves).toContainEqual(expect.objectContaining({ command: `rig-create advance motion ${dir}` }));
+  expect(advanceCommand(['motion', dir])).toMatchObject({ exit: 0 });
   expectCurrentReview(dir, 'rig-review');
   const words = join(dir, 'owner-rig-approval.txt');
   writeFileSync(words, 'The synthetic rig is approved.\n');
   expect(signoffCommand(['rig-review', dir, '--by', 'owner', ...ownerChatArgs(words)])).toMatchObject({ exit: 0 });
   expect(asArray(readProject(dir).signoffs).at(-1)).toMatchObject({ target: { subject: 'current.rig' } });
-  expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance post-interview ${dir}` }));
+  expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance direction ${dir}` }));
 });
 
 test('a bound current direction advances, signs in owner chat and reaches accepted without a numbered post', () => {
@@ -692,10 +692,10 @@ test('a bound current direction advances, signs in owner chat and reaches accept
   bindReviewWriter(dir);
 
   const bound = next(dir);
-  expect(bound).toMatchObject({ effective_stage: 'post', refusals: [] });
+  expect(bound).toMatchObject({ effective_stage: 'motion', refusals: [] });
   expect(bound.moves.filter(move => move.field === 'stage')).toEqual([{
     role: 'agent', field: 'stage', awaits: 'project.stage',
-    command: `rig-create advance direction-review ${dir}`, act: 'advance stage from post to direction-review',
+    command: `rig-create advance direction ${dir}`, act: 'advance stage from motion to direction',
   }]);
   expect(bound.awaits).toContain('project.stage');
   expect(bound.awaits.some(field => field.startsWith('versions['))).toBe(false);
@@ -707,14 +707,17 @@ test('a bound current direction advances, signs in owner chat and reaches accept
   expect(stale.awaits).not.toContain('project.stage');
 
   put(dir, 'project.json', freshRecord);
+  expect(advanceCommand(['direction', dir])).toMatchObject({ exit: 0 });
+  expectCurrentReview(dir, 'direction-review');
   const output = join(dir, 'outputs/direction');
   const moved = join(dir, 'unavailable-direction');
   renameSync(output, moved);
   expect(next(dir).awaits).not.toContain('project.stage');
-  expect(() => advanceCommand(['direction-review', dir])).toThrow(expect.objectContaining({ code: 'JOB_PUBLICATION_INVALID' }));
+  const directionBytes = readFileSync(join(dir, 'project.json'));
+  expect(() => advanceCommand(['accepted', dir])).toThrow(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_INCOMPLETE' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(directionBytes);
   renameSync(moved, output);
 
-  expect(advanceCommand(['direction-review', dir])).toMatchObject({ exit: 0 });
   expectCurrentReview(dir, 'direction-review');
   renameSync(output, moved);
   expect(next(dir).awaits).not.toContain('signoffs[stage=direction-review]');
@@ -724,6 +727,10 @@ test('a bound current direction advances, signs in owner chat and reaches accept
   writeFileSync(words, 'The synthetic direction is approved.\n');
   expect(signoffCommand(['direction-review', dir, '--by', 'owner', ...ownerChatArgs(words)])).toMatchObject({ exit: 0 });
   expect(asArray(readProject(dir).signoffs).at(-1)).toMatchObject({ target: { subject: 'current.direction' } });
+  const planPath = 'plans/direction.md';
+  mkdirSync(join(dir, 'plans'), { recursive: true });
+  writeFileSync(join(dir, planPath), 'Keep the recorded camera and timing for the synthetic take.\n');
+  expect(planCommand(['propose', 'direction', dir, '--file', planPath, '--by', 'agent'])).toMatchObject({ exit: 0 });
   expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance accepted ${dir}` }));
   expect(advanceCommand(['accepted', dir])).toMatchObject({ exit: 0 });
   expect(next(dir)).toMatchObject({ stage: 'accepted', accepted: true, refusals: [] });
@@ -748,7 +755,7 @@ test('a lapsed numbered direction verdict stays visible without a re-signoff gat
   put(dir, 'project.json', freshPost(dir, readProject(dir)));
   plantLegacyReopen(dir, 'direction-review', { at: new Date(testClock.now() - 1_000).toISOString() });
   const report = next(dir);
-  expect(report).toMatchObject({ effective_stage: 'direction-review', refusals: [] });
+  expect(report).toMatchObject({ effective_stage: 'direction', refusals: [] });
   expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'REOPEN_VERDICT_LAPSED' }));
   expect(report.moves.some(move => move.field === 'signoffs')).toBe(false);
 });
@@ -852,13 +859,16 @@ test('#1245 current rig producer move also names a rigging amendment config chan
   obj(asArray(obj(configData.motion).tracks)[0]).amp = 1.2;
   put(dir, amendedConfig, configData);
   const project = readProject(dir);
-  project.stage = 'rigging';
+  const advances = asArray(project.advances).filter(isObject);
+  const arrival = advances.findIndex(row => row.order === PROJECT_STAGE_ORDER && row.stage === 'motion');
+  if (arrival < 0) throw new Error('worked example has no canonical motion arrival');
+  project.stage = 'motion';
+  project.advances = advances.slice(0, arrival + 1);
   project.scenes = [];
   (project.interview as JsonObject).post = (readTemplate('project.json').interview as JsonObject).post!;
   const plan = project.plan as JsonObject;
   plan.steps = asArray(plan.steps).filter(step => isObject(step) && step.phase === 'rig');
   retainSignoffs(project, row => stageIndex(String(row.stage)) < stageIndex('rig-review'));
-  project.advances = asArray(project.advances).filter(row => isObject(row) && stageIndex(String(row.stage)) <= stageIndex('rigging'));
   const current = obj(project.current);
   delete current.rig;
   delete current.motion;

@@ -13,9 +13,7 @@ signature.
 
 ## The order, and what you may not do
 
-`interview` → `plan-approved` → `parts` → `parts-review` (parts, by eye) →
-`rigging-interview` → `rigging` → `rig-review` → `post-interview` → `post` →
-`direction-review` → `accepted`. See [Stages](https://github.com/rig-c/create/blob/main/docs/PROJECT.md#stages).
+`parts` → `rigging` → `motion` → `direction` → `accepted`. See [Stages](https://github.com/rig-c/create/blob/main/docs/PROJECT.md#stages).
 Follow next for `rig-create advance <stage>` and `rig-create step-status <id> <status> --by agent`.
 
 After each step run `rig-create interview --check`. Fix refusals, read warnings
@@ -31,27 +29,27 @@ Feedback and approval never gate writes.
 1. **Parts and meshes (`parts`).** Prepare layers, assemble and check via
    next, then `rig-create record parts --from <dir> --config <file>`. Keep the
    report in evidence for
-   `rig-create advance parts-review --parts-check <report> --parts <assembled-dir>`
-   ([`PARTS_CHECK_MISSING`, `PARTS_CHECK_UNREAD`, `PARTS_CHECK_INVALID`, `PARTS_CHECK_CHANGED`, `PARTS_CHECK_FAILED`, `PARTS_CHECK_STALE`](https://github.com/rig-c/create/blob/main/docs/CHECKS.md#parts-stage-check-at-the-parts--parts-review-move)). Run `rig-create structure-snapshot` when next asks.
+   `rig-create advance rigging --parts-check <report> --parts <assembled-dir>`
+   ([`PARTS_CHECK_MISSING`, `PARTS_CHECK_UNREAD`, `PARTS_CHECK_INVALID`, `PARTS_CHECK_CHANGED`, `PARTS_CHECK_FAILED`, `PARTS_CHECK_STALE`](https://github.com/rig-c/create/blob/main/docs/CHECKS.md#parts-stage-check-at-the-parts--rigging-move)). Run `rig-create structure-snapshot` when next asks.
    Use [SOURCE.md § Handing a retouch to an image editor](https://github.com/rig-c/create/blob/main/docs/SOURCE.md#handing-a-retouch-to-an-image-editor) for retouches; keep `assemble.edited_parts` in config.
 2. **Rigging interview (`rigging`).** Plan bones, deformation and physics from
-   recorded parts and structure; follow next.
+   recorded parts and structure.
 3. **Rig and animation (`motion`).** Build and check via next, run
-   `rig-create record rig --from <dir> --config <file>`, and check the rig and
-   motion against the painting at a fixed view. Share the recorded rig's
-   Review link once in chat when moving to direction.
-4. **Direction (`direction`).** Ask for one `post_composition` choice in chat
-   against the recorded rig. Show each option's camera and exact take length.
+   `rig-create record rig --from <dir> --config <file>`, then inspect it at a
+   fixed view and share its Review link once in chat. Render and run
+   `rig-create record motion --from <dir>` before advancing to `direction`.
+4. **Direction (`direction`).** Propose the direction plan and register the
+   background. Ask for one `post_composition` choice in chat against the
+   recorded rig. Show each option's camera and exact take length.
    See `templates/example-current` for option sets.
    Offer wind in composition and copy Parts' exact counts and take length.
    For a recorded or adopted rig, set `drafted_at` and copy
    `post_option_context` from `rig-create next` into `context`. Retain the set with
    `rig-create interview-options post_composition --file <set.json>`. Relay the pick with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
-   Finish next's post-interview work before advancing.
    Register backgrounds with `rig-create input add <path> --origin <words>`.
-   For previews, render and `rig-create record motion --from <dir>` as next directs.
    Bind keyed options to their Parts scene with `fragment.compose.camera_scene`.
+   Read next after the pick and follow its remaining direction work.
    `rig-create scene write --compose-scene <file>` and
    `rig-create direction write --file <json>` with the take and choice citations.
    Compose as next directs and run
@@ -130,6 +128,6 @@ Read installed docs at the pins in `package.json` and run named remedies; for `C
 Project docs:
 
 - [docs/PROJECT.md](https://github.com/rig-c/create/blob/main/docs/PROJECT.md): project layout, current outputs, stage markers and retained history.
-- [docs/INTERVIEW.md](https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md): step plans and the three choices recorded from chat.
+- [docs/INTERVIEW.md](https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md): step plans and the composition choice recorded from chat.
 - [docs/CRAFT.md](https://github.com/rig-c/create/blob/main/docs/CRAFT.md): the default to propose at each waypoint.
 - [docs/COLLECTIONS.md](https://github.com/rig-c/create/blob/main/docs/COLLECTIONS.md): when this project is a member of a collection.

@@ -21,7 +21,7 @@ test('#1171 candidate next offers preview beside the independent owner chat rout
   expect(existsSync(join(f.root, CANDIDATE_STORAGE_PATH))).toBe(false);
 
   const report = nextProject(f.root, CANDIDATE_NOW);
-  expect(report.effective_stage).toBe('post-interview');
+  expect(report.effective_stage).toBe('motion');
   const moves = report.moves.filter(move => move.field === CANDIDATE_FIELD);
   const open = `rig-create candidate open ${f.root} --question ${CANDIDATE_QUESTION} --set ${CANDIDATE_SET} --reviewer '<reviewer>' --role owner`;
   const relay = `rig-create interview-answer ${CANDIDATE_QUESTION} ${f.root} --set ${set.path} --sha256 ${set.sha256}`

@@ -72,23 +72,34 @@ import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
 import { currentFindings, hasNumberedOutputs, isCurrentProject } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
+import { currentAdvanceOutputFinding } from './job-advance.ts';
+import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import {
+  HISTORICAL_STAGE_VALUES,
   PARTS_REVIEW,
   PARTS_REVIEW_SINCE,
+  PARTS_STEPS,
   PAUSED_STAGE,
+  PROJECT_STAGE_ORDER,
   approvalStageOfStep,
   approvalStageOfGuide,
+  canonicalProjectStage,
   coveredByStepPlan,
+  currentStepPlan,
   hasStageOrder,
   interviewStageOfGuide,
+  isProjectStage,
   LEGACY_STAGES,
   LEGACY_STAGE_VALUES,
+  matchesStageValues,
+  silentInterviewItems,
   SKIPPED_WHEN_NO_POST,
   STAGE_VALUES,
   STAGES,
   stageIndex,
   stageOfStep,
   stepPlanValue,
+  type ProjectStage,
 } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
@@ -483,6 +494,51 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
   return !usesLegacyRigInterview;
 }
 
+function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[]): string {
+  const current = isObject(project.current) ? project.current : {};
+  const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  if (stage === 'parts' && hasStageOrder(project) && !isObject(current.parts)) {
+    const partsSteps = steps.filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
+    const completed = partsSteps.some(step => step.id === 'assemble') && partsSteps.every(step => step.status === 'done');
+    const pending = items.some(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'interview'
+      && pendingInterviewOptions(item) !== undefined);
+    if (!completed && (pending || silentInterviewItems(project, items, 'interview').length > 0)) return 'interview';
+  }
+  if (stage === 'rigging') return 'rigging-interview';
+  if (stage === 'motion') {
+    return isObject(current.rig) && !steps.some(step => step.phase === 'rig'
+      && stageOfStep('rig', String(step.id)) === 'rigging' && step.status !== 'done')
+      ? 'rig-review' : 'rigging';
+  }
+  if (stage === 'direction') {
+    const currentPath = isCurrentPathProject(project, items);
+    const openChoice = items.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id))
+      && (!answered(item.state) || pendingInterviewOptions(item) !== undefined));
+    if (openChoice || (currentPath && currentStepPlan(project, 'direction') === undefined)) return 'post-interview';
+    return isObject(current.direction) && !steps.some(step => step.phase === 'post' && step.status !== 'done')
+      ? 'direction-review' : 'post';
+  }
+  return stage;
+}
+
+/** Interpret the stored cursor for historical phase readers, before pause and amendment handling. */
+export function interpretProjectStage(project: JsonObject, items: readonly Item[]): string | undefined {
+  const raw = project.stage;
+  if (!canonicalProjectStage(raw) || typeof raw !== 'string') return undefined;
+  if (!isProjectStage(raw)) return raw;
+  const latest = [...asArray(project.advances), ...asArray(project.reopens), ...asArray(project.pauses)]
+    .filter(isObject).filter(entry => typeof entry.stage === 'string' && Number.isFinite(time(entry.at)))
+    .sort((a, b) => time(a.at) - time(b.at)).at(-1);
+  const currentValues = matchesStageValues(project.stage_values, STAGE_VALUES);
+  // A step-status write can translate the cursor without changing its last historical move.
+  if (latest && canonicalProjectStage(latest.stage) === raw) {
+    if (latest.order === PROJECT_STAGE_ORDER) return stepCursorSubstage(project, raw, items);
+    if (currentValues) return asString(latest.stage) ?? raw;
+  }
+  const stepCursor = raw === 'motion' || raw === 'direction' || currentValues;
+  return stepCursor ? stepCursorSubstage(project, raw, items) : raw;
+}
+
 /**
  * The date of the project's first `plan-approved` sign-off when it is before
  * `PARTS_REVIEW_SINCE`, else `null`. Read from the sign-off, not from
@@ -696,7 +752,7 @@ function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: b
     // An interview-answer amendment cuts only the approvals of steps resting on the changed answer.
     const stepEvents = stepLapseEvents(events, record.rests_on);
     const approving: Ctx = stepEvents.length === events.length ? ctx
-      : { ...ctx, signoffs: history.filter(s => STAGE_VALUES.includes(s.stage) && liveRecordedSignoff(stepEvents, s)) };
+      : { ...ctx, signoffs: history.filter(s => HISTORICAL_STAGE_VALUES.includes(s.stage) && liveRecordedSignoff(stepEvents, s)) };
     if (seen.has(step.id)) ctx.refusals.push({ code: 'STEP_MALFORMED', path, message: `${path}: id '${step.id}' is used by more than one step` });
     seen.add(step.id);
     if (step.phase === 'rig' && !recordWaypointIds.has(step.id)) {
@@ -750,7 +806,7 @@ function checkStages(ctx: Ctx): void {
   for (const s of ctx.signoffs) {
     const path = `signoffs[${s.index}]`;
     if (stageIndex(s.stage) === -1 && s.stage !== PAUSED_STAGE) {
-      ctx.refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: stage '${s.stage}' is not a stage (${STAGE_VALUES.join(', ')})` });
+      ctx.refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: stage '${s.stage}' is not a stage (${HISTORICAL_STAGE_VALUES.join(', ')})` });
       continue;
     }
     if (s.checkpoint !== null) {
@@ -864,6 +920,8 @@ interface CheckOptions {
   readOnly?: boolean;
   recordReads?: boolean;
   recordPublication?: boolean;
+  /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
+  rawStageReport?: boolean;
   /** Exact target selected by the resume writer when validating the pause exit. */
   resumeStage?: string;
   includeRoutedAnswerWarnings?: boolean;
@@ -928,15 +986,14 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     return fail();
   }
   const stage = asString(project.stage);
-  if (stage === null || !STAGE_VALUES.includes(stage)) {
+  const cursor = canonicalProjectStage(stage);
+  if (stage === null || cursor === undefined) {
     refusals.push({ code: 'STAGE_UNKNOWN', path: 'stage', message: `stage is ${JSON.stringify(project.stage ?? null)}; the stages are ${STAGE_VALUES.join(', ')}` });
     return fail();
   }
   const invariants = translateInvariants(project);
-  const expectedValues = hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES;
-  const recordValues = asArray(project.stage_values).filter((x): x is string => typeof x === 'string');
-  if (recordValues.join(',') !== expectedValues.join(',')) {
-    warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is [${recordValues.join(', ')}]; the order in src/stages.ts is [${expectedValues.join(', ')}]; the next advance or step-status write regenerates it` });
+  if (![STAGE_VALUES, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES].some(values => matchesStageValues(project.stage_values, values))) {
+    warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is [${asArray(project.stage_values).join(', ')}]; the order in src/stages.ts is [${STAGE_VALUES.join(', ')}]; the next advance or step-status write regenerates it` });
   }
 
   refusals.push(...packageUpgradeFindings(project));
@@ -952,7 +1009,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   }
   const reopens = collectReopens(project, refusals, warnings);
   const historySignoffs = collectSignoffs(project, refusals).filter(s => {
-    if (STAGE_VALUES.includes(s.stage)) return true;
+    if (HISTORICAL_STAGE_VALUES.includes(s.stage)) return true;
     const path = `signoffs[${s.index}]`;
     refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: unknown stage ${s.stage}; use a known stage` });
     return false;
@@ -986,10 +1043,17 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const postItems = items.filter(i => i.kind === 'post');
   const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
   const amendedFrom = Math.min(...amendments.map(a => stageIndex(a.stage)));
-  const resumeStage = stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
+  const interpretedStage = interpretProjectStage(project, items) ?? stage;
+  const pause = asArray(project.pauses).at(-1);
+  const pauseOrigin = stage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
+    && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
+  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(project, pauseOrigin, items)
+    : stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
     ? firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost)
-    : stage;
-  const effectiveStage = stage === PAUSED_STAGE || stageIndex(resumeStage) < stageIndex(stage) ? resumeStage : stage;
+    : interpretedStage;
+  const resumed = stage === PAUSED_STAGE || stageIndex(resumeStage) < stageIndex(interpretedStage);
+  const effectiveStage = resumed ? resumeStage : interpretedStage;
+  const effectiveCursor = pauseOrigin ?? (resumed ? canonicalProjectStage(effectiveStage) ?? cursor : cursor);
   // Only a project already past `parts-review` when the stage arrived is exempt; one still at or before it goes through it.
   const predatesPartsReview = planApprovedAt !== null && stageIndex(effectiveStage) > stageIndex(PARTS_REVIEW) ? planApprovedAt : null;
   const ctx: Ctx = { dir, project, refusals, warnings, items, signoffs, steps, stage, effectiveStage, collection, predatesPartsReview };
@@ -1034,6 +1098,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+  if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
+    const move = asArray(project.advances).at(-1);
+    if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {
+      const finding = currentAdvanceOutputFinding(dir, project, stage, { refusals, warnings });
+      if (finding && !refusals.includes(finding)) refusals.push(finding);
+      const amendment = !finding ? latestPostMotionAmendment(project, options.now) : undefined;
+      if (amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now)) {
+        refusals.push({ code: 'JOB_PUBLICATION_INVALID', path: 'current.motion',
+          message: 'current.motion: render and record motion after the amendment before advancing to direction' });
+      }
+    }
+  }
   if (!options.recordPublication && currentPath && stage === 'accepted') {
     const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
     const acceptance = isObject(move) ? move : undefined;
@@ -1119,8 +1195,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   return {
     ok: refusals.length === 0 && holes.length === 0,
     project_dir: dir,
-    stage,
-    effective_stage: effectiveStage,
+    stage: options.rawStageReport ? stage : cursor,
+    effective_stage: options.rawStageReport ? effectiveStage : effectiveCursor,
     parts: parts === null ? null : { version: parts.version, read_from: parts.read_from, dir: parts.dir },
     derived: derived === null ? null : { waypoints: derived.waypoints.map((w) => w.id), post_items: derived.post_items.map((p) => p.id) },
     invariants,

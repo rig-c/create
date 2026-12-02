@@ -1,0 +1,290 @@
+import { afterEach, expect, test } from 'bun:test';
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { asArray, checkProject, isObject } from '../src/check.ts';
+import { freshProjectRecord } from '../src/init.ts';
+import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
+import { pauseCommand, resumeCommand } from '../src/pause.ts';
+import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
+import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+
+const now = Date.parse('2026-12-02T00:00:00Z');
+const roots: string[] = [];
+const records = (value: unknown): JsonObject[] => Array.isArray(value) ? value.filter(isObject) : [];
+const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+const write = (dir: string, project: JsonObject): void => writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+const check = (dir: string, rawStageReport = false) => checkProject(dir, undefined, { now, readOnly: true, rawStageReport });
+afterEach(() => {
+  for (const dir of roots.splice(0)) {
+    rmSync(jobPrivateRoot(dir), { recursive: true, force: true });
+    rmSync(jobHostStateRoot(dir), { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function copyExample(example: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'create-stage-cursor-'));
+  roots.push(dir);
+  cpSync(join(TEMPLATES_DIR, example), dir, { recursive: true });
+  if (example === 'example-numbered') renameSync(join(dir, 'example-project.json'), join(dir, 'project.json'));
+  return dir;
+}
+
+/** Use the current example's real producer bytes before or after it is regenerated for the step cursor. */
+function worked(stage: 'parts' | 'rigging' | 'motion', omit: readonly string[] = []) {
+  const dir = copyExample('example-current');
+  const project = read(dir);
+  const allMoves = records(project.advances);
+  const canonical = allMoves.some(move => move.order === PROJECT_STAGE_ORDER);
+  const legacyTarget = { parts: 'parts-review', rigging: 'rigging-interview', motion: 'post-interview' }[stage];
+  const index = allMoves.findIndex(move => move.stage === (canonical ? stage : legacyTarget));
+  if (index < 0 && stage !== 'parts') throw new Error(`fixture has no advance to ${stage}`);
+  project.stage = canonical ? stage : legacyTarget;
+  project.advances = allMoves.slice(0, index + 1);
+  if (!isObject(project.current)) throw new Error('fixture has no current outputs');
+  for (const kind of omit) delete project.current[kind];
+  const beforePost = stage !== 'motion' || omit.includes('rig') || omit.includes('motion');
+  const omittedSignoffs = new Set([
+    ...(omit.includes('rig') ? ['rig-review'] : []),
+    ...(omit.includes('direction') ? ['direction-review'] : []),
+    ...(beforePost ? ['post-interview'] : []),
+  ]);
+  project.signoffs = records(project.signoffs).filter(signoff => !omittedSignoffs.has(String(signoff.stage)));
+  if (beforePost) {
+    if (!isObject(project.interview) || !isObject(project.interview.post) || !isObject(project.plan)) throw new Error('fixture has no post work');
+    for (const item of records(project.interview.post.items)) { item.guide = null; item.history = []; }
+    project.plan.steps = records(project.plan.steps).filter(step => step.phase !== 'post');
+  }
+  write(dir, project);
+  const partsCheck = allMoves.map(move => move.parts_check).find(isObject);
+  if (!partsCheck) throw new Error('current example has no bound parts-check report');
+  return { dir, partsCheck, partsFlags: ['--parts-check', String(partsCheck.path), '--parts', String(partsCheck.parts)] };
+}
+
+function refuseWithoutWrite(dir: string, code: string, action: () => unknown, path?: string): void {
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+  expect(action).toThrow(expect.objectContaining({ code, ...(path ? { message: expect.stringContaining(path) } : {}) }));
+  expect(readFileSync(file)).toEqual(before);
+}
+
+const oldStages = [
+  ['interview', 'parts'], ['plan-approved', 'parts'], ['parts', 'parts'], ['parts-review', 'parts'],
+  ['rigging-interview', 'rigging'], ['rigging', 'rigging'], ['rig-review', 'rigging'],
+  ['post-interview', 'motion'], ['post', 'motion'], ['direction-review', 'direction'],
+  ['accepted', 'accepted'], ['paused', 'paused'],
+] as const;
+
+test('check publishes the conservative project cursor for every historical stage', () => {
+  const project = readTemplate('project.json');
+  expect(project).toMatchObject({ stage: 'parts', stage_values: ['parts', 'rigging', 'motion', 'direction', 'accepted', 'paused'] });
+  for (const [old, current] of oldStages) {
+    const candidate = { ...project, stage: old, stage_values: [...HISTORICAL_STAGE_VALUES] };
+    expect(canonicalProjectStage(old)).toBe(current);
+    const options = { now, readOnly: true, recordPublication: true };
+    const report = checkProject(TEMPLATES_DIR, candidate, options);
+    const raw = checkProject(TEMPLATES_DIR, candidate, { ...options, rawStageReport: true });
+    expect(report).toEqual({
+      ...raw,
+      stage: current,
+      effective_stage: old === 'paused' ? canonicalProjectStage(raw.effective_stage) ?? null : current,
+    });
+    expect(raw.stage).toBe(old);
+    if (old !== 'paused') expect(raw.effective_stage).toBe(old);
+  }
+  expect(canonicalProjectStage('motion')).toBe('motion');
+  expect(canonicalProjectStage('direction')).toBe('direction');
+  expect(canonicalProjectStage('toString')).toBeUndefined();
+  expect(canonicalProjectStage({ stage: 'parts' })).toBeUndefined();
+  expect(stageIndex('plan-approved')).toBeLessThan(stageIndex('parts-review'));
+  expect(stageIndex('post-interview')).toBeLessThan(stageIndex('post'));
+});
+
+test('the cursor list and both exact historical lists are accepted', () => {
+  const project = readTemplate('project.json');
+  for (const stage_values of [STAGE_VALUES, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES]) {
+    const report = checkProject(TEMPLATES_DIR, { ...project, stage_values: [...stage_values] }, { now, readOnly: true });
+    expect(report.warnings.map(warning => warning.code)).not.toContain('STAGE_VALUES_STALE');
+  }
+  const report = checkProject(TEMPLATES_DIR, { ...project, stage_values: [...HISTORICAL_STAGE_VALUES, null] }, { now, readOnly: true });
+  expect(report.warnings.map(warning => warning.code)).toContain('STAGE_VALUES_STALE');
+});
+
+test('open canonical Parts uses the initial interview phase and completed or historical Parts keeps its phase', () => {
+  const fresh = freshProjectRecord('synthetic', now);
+  const options = { now, readOnly: true, recordPublication: true };
+  const reference = 'interview.framing[reference].answer';
+  const publicReport = checkProject(TEMPLATES_DIR, fresh, options);
+  expect(publicReport).toMatchObject({ stage: 'parts', effective_stage: 'parts' });
+  expect(publicReport.refusals).toContainEqual(expect.objectContaining({ code: 'INTERVIEW_INCOMPLETE', path: reference }));
+  expect(checkProject(TEMPLATES_DIR, fresh, { ...options, rawStageReport: true }).effective_stage).toBe('interview');
+
+  const worked = readTemplate('example-current/project.json');
+  if (!isObject(worked.current) || !isObject(worked.plan)) throw new Error('fixture has no completed Parts');
+  const completedSteps = records(worked.plan.steps).filter(step => step.id === 'assemble' || step.id === 'seethrough');
+  for (const candidate of [
+    { ...fresh, current: { parts: worked.current.parts! } },
+    { ...fresh, plan: { steps: completedSteps } },
+    { ...fresh, stage_values: [...HISTORICAL_STAGE_VALUES] },
+  ]) {
+    const raw = checkProject(TEMPLATES_DIR, candidate, { ...options, rawStageReport: true });
+    expect(raw.effective_stage).toBe('parts');
+    expect(raw.refusals).toContainEqual(expect.objectContaining({ code: 'FRAMING_SILENT', path: reference }));
+  }
+});
+
+test('advance validates the current parts evidence and writes a canonical parts exit', () => {
+  const { dir, partsCheck, partsFlags } = worked('parts', ['rig', 'motion', 'direction']);
+  const before = read(dir);
+  refuseWithoutWrite(dir, 'STAGE_UNKNOWN', () => advanceCommand(['rigging-interview', dir], now));
+  refuseWithoutWrite(dir, 'PROGRESS_OPTION_INVALID', () => advanceCommand(['paused', dir], now));
+  refuseWithoutWrite(dir, 'PARTS_CHECK_MISSING', () => advanceCommand(['rigging', dir], now));
+  expect(advanceCommand(['rigging', dir, ...partsFlags], now).exit).toBe(0);
+  const after = read(dir);
+  expect(after).toMatchObject({ stage: 'rigging', stage_values: [...STAGE_VALUES], signoffs: before.signoffs });
+  const moves = records(after.advances);
+  expect(asArray(after.advances).slice(0, -1)).toEqual(asArray(before.advances));
+  expect(moves.at(-1)).toMatchObject({
+    from_stage: 'parts', stage: 'rigging', order: PROJECT_STAGE_ORDER,
+    parts_check: partsCheck,
+  });
+  expect(check(dir)).toMatchObject({ stage: 'rigging', effective_stage: 'rigging' });
+  expect(check(dir, true)).toMatchObject({ stage: 'rigging', effective_stage: 'rigging-interview' });
+  expect(check(dir).refusals.map(finding => finding.code)).not.toContain('STAGE_MOVE_UNLINKED');
+
+  // The date exemption applies only to receipts from the historical order.
+  const last = moves.at(-1)!;
+  delete last.parts_check;
+  last.at = '2026-11-07T00:00:00Z';
+  write(dir, after);
+  expect(check(dir).refusals).toContainEqual(expect.objectContaining({ code: 'PARTS_CHECK_MISSING' }));
+});
+
+test('a canonical writer links to the sealed historical chain and preserves prior raw IDs', () => {
+  const dir = copyExample('example-chain/checkpoints/3-rig-review');
+  const before = read(dir);
+  expect(before.stage).toBe('rig-review');
+  expect(advanceCommand(['motion', dir], now).exit).toBe(0);
+  const after = read(dir);
+  const moves = records(after.advances);
+  expect(after.signoffs).toEqual(before.signoffs);
+  expect(asArray(after.advances).slice(0, -1)).toEqual(asArray(before.advances));
+  expect(moves.at(-1)).toMatchObject({ from_stage: 'rigging', stage: 'motion', order: PROJECT_STAGE_ORDER });
+  expect([...check(dir).refusals, ...check(dir).warnings]).not.toContainEqual(expect.objectContaining({ code: 'STAGE_MOVE_UNLINKED' }));
+
+  // The old stages occupy the same new bucket, but their historical link must still match exactly.
+  const historicMove = moves[1]!;
+  historicMove.from_stage = 'interview';
+  write(dir, after);
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: 'STAGE_MOVE_UNLINKED', path: 'advances[1]' }));
+});
+
+test('motion starts before a rig exists and direction checks both the rig and the motion', () => {
+  const { dir } = worked('rigging', ['rig', 'motion', 'direction']);
+  expect(advanceCommand(['motion', dir], now).exit).toBe(0);
+  expect(check(dir, true)).toMatchObject({ stage: 'motion', effective_stage: 'rigging' });
+  refuseWithoutWrite(dir, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', dir], now + 1000), 'current.rig');
+
+  const { dir: rigOnly } = worked('motion', ['motion', 'direction']);
+  expect(advanceCommand(['motion', rigOnly], now).exit).toBe(0);
+  expect(check(rigOnly, true)).toMatchObject({ stage: 'motion', effective_stage: 'rig-review' });
+  refuseWithoutWrite(rigOnly, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', rigOnly], now + 1000), 'current.motion');
+
+  const { dir: withMotion } = worked('motion');
+  const projectFile = join(withMotion, 'outputs/motion/idle@1fps/contact.png');
+  const motion = readFileSync(projectFile);
+  writeFileSync(projectFile, Buffer.concat([motion, Buffer.from('\n')]));
+  refuseWithoutWrite(withMotion, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', withMotion], now), 'current.motion');
+  writeFileSync(projectFile, motion);
+  expect(advanceCommand(['direction', withMotion], now).exit).toBe(0);
+  expect(check(withMotion)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
+});
+
+test('step-status normalizes only the cursor and retains an overlapping historical phase', () => {
+  const dir = copyExample('example-chain/checkpoints/4-direction-post');
+  const before = read(dir);
+  expect(stepStatusCommand(['composition', 'in-progress', dir, '--by', 'agent'], now).exit).toBe(0);
+  expect(read(dir)).toMatchObject({
+    stage: 'motion', stage_values: [...STAGE_VALUES], advances: before.advances, signoffs: before.signoffs,
+  });
+  expect(check(dir)).toMatchObject({ stage: 'motion', effective_stage: 'motion' });
+  expect(check(dir, true)).toMatchObject({ stage: 'motion', effective_stage: 'post' });
+});
+
+test('pause and resume write canonical motion endpoints', () => {
+  const { dir } = worked('motion');
+  const before = read(dir);
+  const words = join(dir, 'pause-words.txt');
+  writeFileSync(words, 'Pause this synthetic run.\n');
+  const args = [dir, '--by', 'owner', '--verbatim-file', words];
+  expect(pauseCommand(args, now).exit).toBe(0);
+  expect(read(dir)).toMatchObject({
+    stage: 'paused', stage_values: [...STAGE_VALUES], advances: before.advances, signoffs: before.signoffs,
+    pauses: [{ stage: 'paused', from_stage: 'motion', order: PROJECT_STAGE_ORDER, signoff: null }],
+  });
+  expect(check(dir)).toMatchObject({ stage: 'paused', effective_stage: 'motion' });
+  refuseWithoutWrite(dir, 'RESUME_STAGE_MISMATCH', () => resumeCommand(['post', ...args], now + 1000));
+  expect(resumeCommand(['motion', ...args], now + 1000).exit).toBe(0);
+  expect(asArray(read(dir).pauses).at(-1)).toMatchObject({ from_stage: 'paused', stage: 'motion', order: PROJECT_STAGE_ORDER });
+  expect(check(dir)).toMatchObject({ stage: 'motion', effective_stage: 'motion', refusals: [] });
+});
+
+test('resume uses the latest pause at a tied clock time and refuses an unreadable origin', () => {
+  const { dir } = worked('motion');
+  const words = join(dir, 'pause-words.txt');
+  writeFileSync(words, 'Pause this synthetic run.\n');
+  const args = [dir, '--by', 'owner', '--verbatim-file', words];
+  expect(pauseCommand(args, now).exit).toBe(0);
+  expect(resumeCommand(['motion', ...args], now).exit).toBe(0);
+  expect(advanceCommand(['direction', dir], now).exit).toBe(0);
+  expect(pauseCommand(args, now).exit).toBe(0);
+  const paused = read(dir);
+  expect(resumeCommand(['direction', ...args], now).exit).toBe(0);
+  expect(read(dir).stage).toBe('direction');
+
+  records(paused.pauses).at(-1)!.from_stage = 'unknown';
+  write(dir, paused);
+  refuseWithoutWrite(dir, 'PAUSE_MALFORMED', () => resumeCommand(['parts', ...args], now));
+});
+
+test('acceptance normally requires direction', () => {
+  const { dir } = worked('motion');
+  refuseWithoutWrite(dir, 'ADVANCE_ACCEPTED_INCOMPLETE', () => advanceCommand(['accepted', dir], now), 'advance direction');
+  expect(advanceCommand(['direction', dir], now).exit).toBe(0);
+  expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+  expect(check(dir)).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
+
+});
+
+test('the sealed historical direction boundary still requires its numbered evidence', () => {
+  const historical = copyExample('example-numbered');
+  const project = read(historical);
+  expect(check(historical).refusals).toEqual([]);
+  const historicalMoves = structuredClone(project.advances);
+  delete project.direction_contract;
+  write(historical, project);
+  expect(read(historical).advances).toEqual(historicalMoves);
+  expect(check(historical).refusals).toContainEqual(expect.objectContaining({
+    code: 'DIRECTION_REVIEW_POST_MISSING', path: 'advances[8]',
+  }));
+});
+
+test('the historical no-post path may accept directly from motion', () => {
+  const { dir } = worked('motion', ['direction']);
+  const project = read(dir);
+  project.signoffs = records(project.signoffs).filter(signoff => signoff.stage !== 'post-interview');
+  if (!isObject(project.interview) || !isObject(project.interview.post)) throw new Error('fixture has no post interview');
+  for (const item of records(project.interview.post.items)) {
+    item.guide = { not_applicable: true, because: 'This project needs no post work.', by: 'owner', at: new Date(now - 1000).toISOString() };
+  }
+  if (!isObject(project.plan)) throw new Error('fixture has no plan');
+  project.plan.steps = records(project.plan.steps).filter(step => step.phase !== 'post');
+  write(dir, project);
+  expect(advanceCommand(['accepted', dir], now).exit).toBe(0);
+  expect(records(read(dir).advances).at(-1)).toMatchObject({
+    from_stage: 'motion', stage: 'accepted', order: PROJECT_STAGE_ORDER, post_not_passed: true,
+  });
+  expect(check(dir)).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
+});

@@ -518,7 +518,7 @@ test('an unsigned parts draft publishes view-only without parts-verdict asks, an
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   expect(structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']).exit).toBe(0);
   expect(diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], prepNow).exit).toBe(0);
-  expect(advanceCommand(['parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], prepNow).exit).toBe(0);
+  expect(advanceCommand(['rigging', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], prepNow).exit).toBe(0);
 
   const host = await openCreateJob(root, reviewer, prepNow);
   hosts.push(host);

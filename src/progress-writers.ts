@@ -5,14 +5,14 @@ import { dirname, join, resolve } from 'node:path';
 import { liveRecordedSignoff } from './amend.ts';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
-import { acquireAdvanceJobWrite, commitAdvance, isPublishAdvanceStage } from './job-advance.ts';
+import { acquireAdvanceJobWrite, commitAdvance } from './job-advance.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { findingKey, newFindings, carriedRefusals } from './refusal-baseline.ts';
-import { LEGACY_STAGE_VALUES, PARTS_REVIEW_SINCE, STAGE_VALUES, hasStageOrder, isOpenInterviewArrivalStage, silentInterviewItems, stageIndex, stageOfStep } from './stages.ts';
+import { advanceArrivalInterviewStage, canonicalProjectStage, isProjectStage, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, STAGE_VALUES, stageOfStep } from './stages.ts';
 import { furthestStageSignoff, isSignoffIdentity, nextStepStatus, signoffIdentity, statusTransitionFinding, stepStatusFollows, STEP_STATUSES } from './stage-progress.ts';
 import { isPartsCheckMove, partsCheckLines, partsCheckRecord } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
@@ -23,9 +23,9 @@ export const PROGRESS_HELP = `advance:
   Move the project to any stage and append advances[]. No sign-off is required; when a live
   stage-level signoff exists, the entry records its stable identity, else signoff is null.
   On the current path, accepted requires completed post steps and a live current.direction
-  at direction-review. If every post answer is not applicable, advance from post-interview.
+  at direction. If every post answer is not applicable, advance from motion.
   advance takes no --by or words of its own.
-  parts -> parts-review requires both: a passing rig-parts check-parts report written
+  parts -> rigging requires both: a passing rig-parts check-parts report written
   with --out <project>/evidence (a clone does not carry derived/) and the
   project-relative assembled root it was run on.
 step-status:
@@ -72,11 +72,14 @@ function save(
   assets: readonly string[] = [],
   stepSubject?: string,
 ): void {
-  project.stage_values = [...(hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES)];
+  const cursor = canonicalProjectStage(project.stage);
+  if (cursor !== undefined) project.stage = cursor;
+  project.stage_values = [...STAGE_VALUES];
   const allowed = before === undefined ? new Map<string, number>() : carriedRefusals(dir, before, { now, forwardWrite });
-  if (forwardWrite && typeof project.stage === 'string' && isOpenInterviewArrivalStage(project.stage)) {
+  const arrival = forwardWrite && isProjectStage(project.stage) ? advanceArrivalInterviewStage(project.stage) : undefined;
+  if (arrival !== undefined) {
     const items = collectItems(project, { collection: loadCollection(dir) });
-    for (const item of silentInterviewItems(project, items, project.stage)) {
+    for (const item of silentInterviewItems(project, items, arrival)) {
       const key = findingKey({ code: 'INTERVIEW_INCOMPLETE', path: item.path });
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
@@ -107,23 +110,27 @@ function save(
 export function advanceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   const { positional, opts, json } = options(args, 'advance');
   if (positional.length < 1 || positional.length > 2) refuse('PROGRESS_OPTION_INVALID', 'stage: advance needs a target and optional project directory; see help', USAGE_EXIT);
+  const target = positional[0];
+  if (!isProjectStage(target)) refuse('STAGE_UNKNOWN', `stage: ${String(target)} is not a current project stage; use ${STAGE_VALUES.join(', ')}`, USAGE_EXIT);
+  if (target === PAUSED_STAGE) refuse('PROGRESS_OPTION_INVALID', 'stage: use rig-create pause to enter paused', USAGE_EXIT);
   const dir = resolve(positional[1] ?? process.cwd());
   readProject(dir);
-  const releaseJob = acquireAdvanceJobWrite(dir, positional[0]!);
+  const releaseJob = acquireAdvanceJobWrite(dir, target);
   // The first milestone waits for the job gate: a refused write leaves the project untouched.
   const progress = beginJobProgress(dir, 'other', 'Preparing to advance the project stage');
   try {
     const { file, project, bytes: original } = readProject(dir);
+    const from = canonicalProjectStage(project.stage);
+    if (from === undefined) refuse('STAGE_UNKNOWN', `stage: ${String(project.stage)} is unknown; restore the recorded project stage`);
+    if (from === PAUSED_STAGE) refuse('PROGRESS_OPTION_INVALID', 'stage: use rig-create resume before advancing from paused');
     const history: Finding[] = [];
     const reopens = collectReopens(project, history);
     const latest = furthestStageSignoff(collectSignoffs(project, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)));
-    const preParts = !hasStageOrder(project) && stageIndex(String(project.stage)) > stageIndex('parts-review')
-      && collectSignoffs(project, []).some(s => s.stage === 'plan-approved' && s.checkpoint === null && s.at < Date.parse(PARTS_REVIEW_SINCE));
     const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
     // The entry records the signoff it rests on and no person's words: the authority is that signature.
-    const entry: JsonObject = { stage: positional[0]!, from_stage: project.stage ?? null, at: new Date(now).toISOString(),
+    const entry: JsonObject = { stage: target, from_stage: from, at: new Date(now).toISOString(),
       post_not_passed: postNotPassed({ items: collectItems(project, { collection: loadCollection(dir) }) }),
-      order: preParts ? 'pre-parts' : hasStageOrder(project) ? 'split' : 'legacy', signoffs_before: asArray(project.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity), signoff: latest === undefined ? null : signoffIdentity(latest.record),
+      order: PROJECT_STAGE_ORDER, signoffs_before: asArray(project.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity), signoff: latest === undefined ? null : signoffIdentity(latest.record),
       steps_before: steps.map(s => ({ id: s.id ?? null, phase: s.phase ?? null, ...(s.status === undefined ? {} : { status: s.status }) })) };
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
     if (project.advances !== undefined && !Array.isArray(project.advances)) refuse('ADVANCE_MALFORMED', 'advances: must be a list; preserve existing history');
@@ -131,7 +138,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const report = opts['--parts-check'];
     const root = opts['--parts']?.replace(/\/+$/, '');
     if (!isPartsCheckMove(entry) && (report !== undefined || root !== undefined)) {
-      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: --parts-check and --parts are accepted only on the move from parts to parts-review; see help`, USAGE_EXIT);
+      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: --parts-check and --parts are accepted only on the move from parts to rigging; see help`, USAGE_EXIT);
     }
     if ((report === undefined) !== (root === undefined)) {
       refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --parts-check and --parts together; see help`, USAGE_EXIT);
@@ -143,13 +150,13 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       entry.parts_check = read.record;
     }
     project.advances = [...asArray(project.advances), entry];
-    project.stage = entry.stage!;
+    project.stage = target;
     progress?.('Checking the stage boundary');
     const assets = isObject(entry.parts_check) && typeof entry.parts_check.path === 'string'
       ? eligibleBoundPaths([entry.parts_check.path])
       : [];
     save(dir, file, project, now, true, undefined, original, assets);
-    if (!isPublishAdvanceStage(positional[0]!)) progress?.('Project stage advanced');
+    progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${String(entry.from_stage)} -> ${String(entry.stage)}`, ...lines].join('\n'),

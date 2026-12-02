@@ -64,7 +64,7 @@ export function activePostRebuild(dir: string, project: JsonObject, items: reado
   const direction = isObject(outputs?.direction) ? outputs.direction : undefined;
   const stale = (kind: string) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   if (!isCurrentPathProject(project, items) || report.stage === PAUSED_STAGE
-    || stageIndex(report.effective_stage ?? '') < stageIndex('post-interview')
+    || (stageIndex(report.effective_stage ?? '') < stageIndex('post-interview') && !(report.stage === 'motion' && motionRebuild))
     || !rig || stale('parts') || stale('rig')) return;
   // A rebuilt rig can already validate its retained answers while motion is pending.
   const motion = stale('motion') ? undefined : motionRebuild?.motion;

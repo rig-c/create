@@ -3,6 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node
 import { dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
 import { optionContext } from '../src/choices.ts';
+import { checkProject as rawCheckProject } from '../src/check.ts';
 import { FIX_LEDGER_REPORT_SPEC, FIX_LEDGER_SINCE, ledgerCommand } from '../src/fix-ledger.ts';
 import { nextCommand } from '../src/next.ts';
 import { restartCommand } from '../src/restart.ts';
@@ -315,7 +316,7 @@ test('restart keeps inputs and every ledger row, appends restarts[], and checks 
   expect(result.stdout).toContain('interview.waypoints[motion].guide.additions[0] (source: "polish feedback, v3")');
   expect(result.stdout).not.toContain(motionWords.trim());
   const restarted = load(dir);
-  expect(restarted).toMatchObject({ stage: 'interview', versions: [], signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
+  expect(restarted).toMatchObject({ stage: 'parts', versions: [], signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
   for (const key of ['drafts', 'review_acts', 'advances', 'scenes']) expect(restarted[key]).toBeUndefined();
   expect(obj(restarted.plan).steps).toEqual([]);
   // The example also contains two copies of the same addition in distinct historical answers.
@@ -335,6 +336,7 @@ test('restart keeps inputs and every ledger row, appends restarts[], and checks 
   const fresh = checkProject(dir, { ...freshProjectRecord(String(old.name), testClock.now()), owner: old.owner! });
   expect(checked.refusals.map(f => [f.code, f.path])).toEqual(fresh.refusals.map(f => [f.code, f.path]));
   expect(fresh.refusals.map(f => f.code)).toContain('INTERVIEW_INCOMPLETE');
+  expect(rawCheckProject(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe('interview');
   expect(checked.warnings).toEqual([]);
   expect(fresh.warnings).toEqual([]);
   const open = checked.refusals;
@@ -514,7 +516,9 @@ test('restart leaves out legacy INPUT_WRITER_MISSING entries after re-registrati
   expect(checkProject(dir).warnings).toEqual([]);
   const next = nextCommand([dir], testClock.now());
   expect(next.exit).toBe(0);
-  expect(next.stdout).toContain('stage: interview');
+  expect(next.stdout).toContain('stage: parts');
+  expect(next.stdout).toContain('rig-create plan propose parts ');
+  expect(rawCheckProject(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe('interview');
 });
 
 test('#949: source options put a painting re-added after restart ahead of retained inputs', () => {

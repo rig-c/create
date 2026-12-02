@@ -10,7 +10,7 @@ import { signoffCommand as rawSignoff } from '../src/signoff.ts';
 import { stageIndex } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, signoffCommand, testClock } from './clock.ts';
-import { arr, fixture, obj, withdrawSignature } from './fixtures.ts';
+import { arr, fixture, obj, plantHistoricalAdvance, withdrawSignature } from './fixtures.ts';
 import { clockedCli } from './helpers.ts';
 
 const words = '\uFEFF  Approve this output.\r\n\r\n';
@@ -34,12 +34,12 @@ function setup(stage: 'rig-review' | 'post', numbered = false): string {
   return dir;
 }
 
-function recordFixtureOutput(dir: string, kind: 'rig' | 'direction', at = builtAt): { node: JsonObject; product: string } {
+function recordFixtureOutput(dir: string, kind: 'rig' | 'motion' | 'direction', at = builtAt): { node: JsonObject; product: string } {
   const root = `outputs/${kind}`;
   const product = join(dir, root, 'result.json');
   mkdirSync(join(dir, root), { recursive: true });
   writeFileSync(product, '{"result":"synthetic"}\n');
-  writeFileSync(join(dir, root, 'run.json'), '{}\n');
+  if (kind !== 'motion') writeFileSync(join(dir, root, 'run.json'), '{}\n');
   const files = treeFiles(dir, root);
   const binding = (name: string) => {
     const { path, sha256 } = files.find(file => file.path === `${root}/${name}`)!;
@@ -48,11 +48,19 @@ function recordFixtureOutput(dir: string, kind: 'rig' | 'direction', at = builtA
   // Preserve the writer's rebuild key order while planting the recorded node.
   const node = { at, built_by: 'agent', built_from: [], built_with: {},
     files: files.map(({ bytes, path, sha256 }) => ({ bytes, path, sha256 })), files_sha256: outputSetHash(files),
-    rebuild: { recorded: false, note: 'synthetic fixture' }, report: binding('result.json'), run: binding('run.json') };
+    rebuild: { recorded: false, note: 'synthetic fixture' }, report: binding('result.json'),
+    ...(kind === 'motion' ? {} : { run: binding('run.json') }) };
   const project = load(dir);
-  project.current = { [kind]: node };
+  project.current = { ...project.current as JsonObject | undefined, [kind]: node };
   save(dir, project);
   return { node, product };
+}
+
+function enterCurrentDirection(dir: string): void {
+  recordFixtureOutput(dir, 'rig');
+  recordFixtureOutput(dir, 'motion');
+  expect(advanceCommand(['direction', dir]).exit).toBe(0);
+  expect(load(dir).stage).toBe('direction');
 }
 
 function relayArgs(dir: string, stage: string, omitted?: string): string[] {
@@ -72,7 +80,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
   const { node, product } = recordFixtureOutput(dir, kind);
   if (kind === 'direction') {
     testClock.set('2026-11-25T01:00:01Z');
-    expect(advanceCommand(['direction-review', dir]).exit).toBe(0);
+    enterCurrentDirection(dir);
     testClock.set(writtenAt);
   }
   const before = load(dir);
@@ -105,7 +113,7 @@ test.each(['rig', 'direction'] as const)('current.%s signing refuses a raw verba
   const stage = kind === 'rig' ? 'rig-review' : 'direction-review';
   const dir = setup(kind === 'rig' ? 'rig-review' : 'post');
   recordFixtureOutput(dir, kind);
-  if (kind === 'direction') expect(advanceCommand([stage, dir]).exit).toBe(0);
+  if (kind === 'direction') enterCurrentDirection(dir);
   refusesUnchanged(dir, 'OWNER_CHAT_REQUIRED', () => signoffCommand([stage, dir, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt')]));
 });
 
@@ -174,15 +182,28 @@ test('current CLI rejects --version before relay and assemble-only draft validat
   }
 });
 
-test('current direction must predate a new advance and can be replaced after the move', () => {
+test('current direction must predate a historical direction-review advance and can be replaced after the move', () => {
   const dir = setup('post');
-  const advance = () => advanceCommand(['direction-review', dir]);
-  refusesUnchanged(dir, 'DIRECTION_REVIEW_POST_MISSING', advance);
+  const candidate = () => {
+    const project = load(dir);
+    plantHistoricalAdvance(dir, project, 'direction-review', testClock.now());
+    return project;
+  };
+  const refuses = () => {
+    const path = join(dir, 'project.json');
+    const before = readFileSync(path);
+    const report = checkProject(dir, candidate(), { forwardWrite: true });
+    expect(report.refusals).toContainEqual(expect.objectContaining({ code: 'DIRECTION_REVIEW_POST_MISSING' }));
+    expect(readFileSync(path)).toEqual(before);
+  };
+  refuses();
   recordFixtureOutput(dir, 'direction');
   testClock.set('2026-11-25T00:59:59Z');
-  refusesUnchanged(dir, 'DIRECTION_REVIEW_POST_MISSING', advance);
+  refuses();
   testClock.set(writtenAt);
-  expect(advance().exit).toBe(0);
+  const project = candidate();
+  expect(checkProject(dir, project, { forwardWrite: true }).refusals).toEqual([]);
+  save(dir, project);
   expect(checkProject(dir).refusals).toEqual([]);
   const { advances } = load(dir);
 
@@ -198,8 +219,10 @@ test('a numbered historical move keeps its numbered evidence rules after current
     project.signoffs = arr(project.signoffs).filter(entry => obj(entry).stage !== 'direction-review');
   });
   testClock.set(writtenAt);
-  expect(advanceCommand(['direction-review', dir]).exit).toBe(0);
   const project = load(dir);
+  plantHistoricalAdvance(dir, project, 'direction-review', testClock.now());
+  expect(checkProject(dir, project, { forwardWrite: true }).refusals).toEqual([]);
+  save(dir, project);
   const contract = { schema: DIRECTION_CONTRACT, adopted_at: builtAt, grandfathered_posts: [] };
   const findings = (candidate: JsonObject) => checkProject(dir, candidate).refusals.filter(finding => finding.code === 'DIRECTION_REVIEW_POST_MISSING');
   const numberedRefusals = findings({ ...project, direction_contract: contract });

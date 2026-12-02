@@ -54,7 +54,7 @@ const writes: [string, string, (dir: string) => void][] = [
   ['pause and resume', '3-rig-review', dir => {
     sign(dir, 'paused');
     tick(); pauseCommand([dir, '--by', 'owner', '--verbatim-file', words(dir)]);
-    tick(); resumeCommand(['rig-review', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
+    tick(); resumeCommand(['rigging', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
   }],
 ];
 

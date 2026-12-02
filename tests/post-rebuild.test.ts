@@ -10,12 +10,13 @@ import { hasNumberedOutputs, outputSetHash, sha256, treeFiles } from '../src/cur
 import { COMPOSE_RUN_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { formatNext, nextProject } from '../src/next.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
-import { selectAnswerHashes } from '../src/signoff-answers.ts';
+import { stepHash } from '../src/step-hash.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, copyLegacyCurrentExample, obj, step, type Mutate } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, obj, plantHistoricalAdvance, step, type Mutate } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
 const scenePath = 'specs/direction/compose-scene.json';
@@ -23,6 +24,7 @@ const directionPath = 'specs/direction/direction.json';
 const intentPath = 'specs/direction/intent.json';
 const motionPath = 'outputs/rig/motion.json';
 const choicePath = 'evidence/interview/post_composition.json';
+const windChoicePath = 'evidence/interview/post_composition-wind.json';
 const build = 'derived/compose-character';
 const seamFlags = ['--loop-seam-bar', '8,0', '--loop-seam-cap', '12'];
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
@@ -43,7 +45,7 @@ function setup(change: 'strength' | 'removed' | 'added' | 'idle' | 'derived', st
   const dir = legacyFixture(project => {
     if (stage === 'accepted') return; // Also exercise a stale direction on an accepted project.
     project.stage = stage;
-    project.advances = arr(project.advances).filter(move => !['direction-review', 'accepted'].includes(String(obj(move).stage)));
+    project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
     project.signoffs = arr(project.signoffs).filter(signoff => obj(signoff).stage !== 'direction-review');
   });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -67,7 +69,15 @@ function setup(change: 'strength' | 'removed' | 'added' | 'idle' | 'derived', st
   const originalMotion = read(motionPath);
 
   const composition = arr(obj(obj(project.interview).post).items).map(obj).find(item => item.id === 'post_composition')!;
-  const guide = obj(composition.guide);
+  // The released three-answer record signs the original pick. Plant a later
+  // wind pick and its plan revision while keeping both signed revisions intact.
+  const signedGuide = obj(composition.guide);
+  const approval = arr(project.signoffs).map(obj).find(row => row.stage === 'post-interview')!;
+  const approvedAt = Date.parse(String(approval.at));
+  const saidAt = new Date(approvedAt + 1).toISOString();
+  const guide: JsonObject = { ...structuredClone(signedGuide), said_at: saidAt, at: new Date(approvedAt + 2).toISOString() };
+  composition.history = [...arr(composition.history), signedGuide];
+  composition.guide = guide;
   const value = obj(guide.value);
   const compose = obj(value.compose);
   obj(compose.character).with_idle = { wind: 2 };
@@ -76,13 +86,20 @@ function setup(change: 'strength' | 'removed' | 'added' | 'idle' | 'derived', st
   Object.assign(obj(arr(scene.characters)[0]), obj(compose.character));
   obj(obj(scene.animations).idle).duration = 4;
   write(scenePath, scene);
-  const set = read(choicePath);
+  const set: JsonObject = { ...read(choicePath), id: 'post_composition-wind', drafted_at: saidAt };
   const [selected] = arr(obj(arr(set.asks)[0]).options).map(obj);
   selected!.fragment = value;
   selected!.reason = 'The take lasts 4 seconds.';
-  obj(guide.choice).set = write(choicePath, set);
-  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'post-interview')!;
-  signoff.answer_hashes = selectAnswerHashes(dir, project, signoff)!;
+  obj(guide.choice).set = write(windChoicePath, set);
+
+  const plan = obj(project.plan);
+  const row = step(project, 'composition');
+  const revisedAt = new Date(approvedAt + 3).toISOString();
+  plan.replaced = [...arr(plan.replaced ?? []), {
+    step: structuredClone(row), sha256: stepHash(row), action: 'revised', at: revisedAt, by: 'agent',
+    reason: 'Recheck the same four-second plan against the selected wind clip.',
+  }];
+  row.drafted_at = revisedAt;
 
   const direction = read(directionPath);
   const current = obj(project.current);
@@ -213,7 +230,9 @@ test('after a real Parts preview refusal, a fresh composition pick supersedes th
     .find(row => row.id === id)!;
   const historical = ['camera_depth', 'post_timing'].map(item);
   const question = 'post_composition';
-  const original = read(choicePath);
+  const carried = item(question).guide;
+  const earlierPicks = arr(item(question).history);
+  const original = read(windChoicePath);
   const [, alternative] = arr(obj(arr(original.asks)[0]).options).map(obj);
   const alternateCompose = obj(obj(alternative!.fragment).compose);
   obj(alternateCompose.character).with_idle = { wind: 2 };
@@ -245,6 +264,7 @@ test('after a real Parts preview refusal, a fresh composition pick supersedes th
     '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent'));
   expect(answer).toMatchObject({ source: 'owner chat, relayed', owner_words: ownerWords, choice: { set } });
   expect(item(question).guide).toEqual(answer);
+  expect(item(question).history).toEqual([...earlierPicks, carried]);
   expect(item(question).pending_options).toBeUndefined();
   expect(['camera_depth', 'post_timing'].map(item)).toEqual(historical);
   const reanswered = nextProject(dir, now);
@@ -406,7 +426,7 @@ test('a changed idle period accepts a fresh tiled composition while preserving t
   const retained = legacy();
   const priorComposition = postItems().find(item => item.id === 'post_composition')!.guide;
 
-  const set = read(choicePath);
+  const set = read(windChoicePath);
   for (const option of arr(obj(arr(set.asks)[0]).options).map(obj).filter(row => row.kind === 'value')) {
     const compose = obj(obj(option.fragment).compose);
     Object.assign(obj(compose.character), { idle_repeats: 2, with_idle: { wind: 5 } });
@@ -524,11 +544,14 @@ function retainedNumberedRig() {
 
 function windAmendmentWalk(withReplacements: boolean) {
   const numbered = withReplacements ? retainedNumberedRig() : undefined;
-  // Clone the generated example at post-interview, before any post decisions.
+  // Use the three-answer example at its historical interview boundary.
   const dir = legacyFixture(project => {
     project.stage = 'post-interview';
-    project.advances = arr(project.advances).slice(0, 7);
-    project.signoffs = arr(project.signoffs).slice(0, 5);
+    const advances = arr(project.advances);
+    const arrival = advances.findIndex(entry => obj(entry).stage === 'post-interview');
+    expect(arrival).toBeGreaterThanOrEqual(0);
+    project.advances = advances.slice(0, arrival + 1);
+    project.signoffs = arr(project.signoffs).filter(entry => !['post-interview', 'direction-review'].includes(String(obj(entry).stage)));
     for (const [, question] of postRows) {
       const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === question)!;
       item.guide = null;
@@ -625,7 +648,9 @@ function windAmendmentWalk(withReplacements: boolean) {
       '--rests-on', question, '--bar', 'Match the recorded choice.', '--checkpoint-proposed', 'false');
   }
   cli('signoff', 'post-interview', '.', ...relay('initial-post-plan', 'The synthetic post plan matches the initial choices.'));
-  cli('advance', 'post', '.');
+  const historicalPost = project();
+  plantHistoricalAdvance(dir, historicalPost, 'post', now += 1000);
+  put('project.json', historicalPost);
   const status = (id: string, value: string) => cli('step-status', id, value, '.', '--by', 'agent');
   for (const [row] of postRows) status(row, 'in-progress');
   motion();
@@ -661,7 +686,15 @@ function windAmendmentWalk(withReplacements: boolean) {
   const compositionDraft = step(project(), 'composition');
   const latestPick = pick('post_composition', 'current', 'alternative');
   cite('composition', 'post_composition', latestPick);
+  cli('advance', 'motion', '.');
   const beforeAmend = project();
+  const { step_plans: priorPlans, ...priorInterview } = obj(beforeAmend.interview);
+  const priorInterviewFiles = treeFiles(dir, 'evidence/interview');
+  const directionPlanPath = 'plans/direction.md';
+  const directionPlan = Buffer.from('Keep the selected twelve-second take with the stationary backdrop.\n');
+  const directionPlanAwait = 'interview.step_plans[step=direction]';
+  expect(arr(priorPlans).some(plan => obj(plan).step === 'direction')).toBe(false);
+  expect(existsSync(join(dir, directionPlanPath))).toBe(false);
   const amendments = arr(beforeAmend.amendments).map(obj);
   expect(amendments.map(row => obj(row.target).id)).toEqual(['camera_depth', 'post_composition']);
   const at = (instant: unknown) => Date.parse(String(instant));
@@ -672,10 +705,14 @@ function windAmendmentWalk(withReplacements: boolean) {
 
   const repairMoves = (report: ReturnType<typeof nextProject>) => report.moves.filter(move =>
     /^rig-create plan (revise|replace) /.test(move.command ?? ''));
-  const noQuestions = (report: ReturnType<typeof nextProject>) => {
+  const noInterviewMoves = (report: ReturnType<typeof nextProject>) => {
     const printed = formatNext(report);
     expect(report.refusals, printed).toEqual([]);
-    expect(report.moves.filter(move => move.role === 'human' || /^rig-create interview(?:-| )/.test(move.command ?? '')), printed).toEqual([]);
+    expect(report.moves.filter(move => /^rig-create interview(?:-| )/.test(move.command ?? '')), printed).toEqual([]);
+  };
+  const noQuestions = (report: ReturnType<typeof nextProject>) => {
+    noInterviewMoves(report);
+    expect(report.moves.filter(move => move.role === 'human'), formatNext(report)).toEqual([]);
   };
   const baseline = next();
   noQuestions(baseline);
@@ -687,7 +724,8 @@ function windAmendmentWalk(withReplacements: boolean) {
 
   const originalMotion = read(motionPath);
   const changeHash = putWind(2);
-  amend('rigging', 'motion-track', 'wind', animations, 'Increase only the wind strength.');
+  const strengthWords = 'Increase only the wind strength.';
+  amend('rigging', 'motion-track', 'wind', animations, strengthWords);
   const strengthAmendment = obj(arr(project().amendments).at(-1));
   expect(strengthAmendment).toMatchObject({ target: { stage: 'rigging', kind: 'motion-track', id: 'wind' },
     changes: [{ path: animations, sha256: changeHash }] });
@@ -703,7 +741,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   }
   const resumed = next();
   noQuestions(resumed);
-  expect(resumed).toMatchObject({ stage: 'post', effective_stage: 'post' });
+  expect(resumed).toMatchObject({ stage: 'motion', effective_stage: 'motion' });
   expect(repairMoves(resumed)).toEqual(genuine);
   expect(resumed.moves, formatNext(resumed)).toContainEqual(expect.objectContaining({
     field: 'plan.steps[motion].status', command: expect.stringContaining('rig-create step-status motion in-progress '),
@@ -725,10 +763,11 @@ function windAmendmentWalk(withReplacements: boolean) {
   for (const id of ['camera', 'composition']) expect(step(project(), id).status).toBe('pending');
 
   const runPrinted = printedMoveRunner(dir);
-  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan revise |record (?:rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan (?:propose direction|revise) |record (?:rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
   const reason = 'The superseding pick explicitly holds the backdrop in place for the same tiled duration.';
   const executed = new Set<string>();
   let composedFrom: string | undefined;
+  let directionPlanAt: string | undefined;
   let recorded = false;
   for (let i = 0; i < 24 && !recorded; i++) {
     const report = next();
@@ -747,12 +786,30 @@ function windAmendmentWalk(withReplacements: boolean) {
       throw new Error(`Wind amendment walk offered record direction before compose at ${report.effective_stage}\n${receipt}\n${printed}`);
     }
     expect(redoRows(report).every(move => move.lapse?.source_field === resetField), printed).toBe(true);
-    if (report.effective_stage === 'post-interview' && warning(report)) {
-      expect(report.moves.some(move => move.field === 'stage' && move.command?.startsWith('rig-create advance ')), printed).toBe(true);
-      expect(report.moves.filter(move => move.field === 'current.direction' && move.command !== null), printed).toEqual([]);
-      if (report.warnings?.some(row => row.code === 'OUTPUT_STALE' && row.path === 'current.direction')) {
-        expect(report.moves, printed).toContainEqual(expect.objectContaining({
-          field: 'current.direction', command: null, act: expect.stringContaining('Run rig-create scene stage-compose '),
+    if (report.stage === 'motion' && warning(report)) {
+      const record = project();
+      const current = obj(record.current);
+      const motionAt = at(obj(current.motion).at);
+      const freshMotion = motionAt > at(strengthAmendment.at) && motionAt >= at(obj(current.rig).at) && motionAt <= now
+        && !report.warnings?.some(row => row.code === 'OUTPUT_STALE' && row.path === 'current.motion');
+      const motionDone = step(record, 'motion').status === 'done';
+      const advances = report.moves.filter(move => move.field === 'stage' && move.command !== null);
+      expect(report.moves.filter(move => move.command !== null && (move.field === 'current.direction'
+        || /^rig-create (?:scene (?:write|stage-compose)|direction write|record direction) /.test(move.command))), printed).toEqual([]);
+      if (freshMotion && motionDone) {
+        expect(advances.map(move => move.command), printed).toEqual([`rig-create advance direction ${dir}`]);
+        if (report.warnings?.some(row => row.code === 'OUTPUT_STALE' && row.path === 'current.direction')) {
+          expect(report.moves, printed).toContainEqual(expect.objectContaining({
+            field: 'current.direction', command: null, act: expect.stringContaining('Run rig-create scene stage-compose '),
+          }));
+        }
+      } else {
+        expect(advances, printed).toEqual([]);
+        if (!freshMotion) expect(report.moves, printed).toContainEqual(expect.objectContaining({
+          field: 'current.motion', command: expect.stringContaining('rig-create record motion '),
+        }));
+        else expect(report.moves, printed).toContainEqual(expect.objectContaining({
+          field: 'plan.steps[motion].status', command: expect.stringContaining('rig-create step-status motion '),
         }));
       }
     }
@@ -763,11 +820,27 @@ function windAmendmentWalk(withReplacements: boolean) {
       throw new Error(`Wind amendment walk stalled at ${report.effective_stage}${command ? ` after repeating ${command}` : ''}\n${printed}`);
     }
     executed.add(command);
+    const proposingDirection = command.startsWith('rig-create plan propose direction ');
+    if (proposingDirection) {
+      expect(directionPlanAt, printed).toBeUndefined();
+      expect(report.stage, printed).toBe('direction');
+      expect(report.awaits, printed).toContain(directionPlanAwait);
+      expect(report.moves.filter(move => move.awaits === directionPlanAwait), printed).toEqual([
+        expect.objectContaining({
+          field: 'interview.step_plans',
+          command: `rig-create plan propose direction ${dir} --file '<plans/direction.md>' --by agent`,
+        }),
+      ]);
+      writeFileSync(join(dir, directionPlanPath), directionPlan);
+    }
     if (command.startsWith('rig-create scene write ')) authorScene(backdropHold);
     if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, build))) {
       renameSync(join(dir, build), join(dir, 'derived/compose-character-before-amendment'));
     }
     const composing = command.includes('&& rig-parts compose ');
+    if (composing || /^rig-create (?:scene (?:write|stage-compose)|direction write|record direction) /.test(command)) {
+      expect(report.stage, printed).toBe('direction');
+    }
     if (composing) {
       expect(warning(report), printed).toContain('post_timing carried (');
       expect(warning(report), printed).toContain('camera_depth carried pending compose');
@@ -782,10 +855,16 @@ function windAmendmentWalk(withReplacements: boolean) {
       expect(command).toContain(` --from ${composedFrom} --direction `);
     }
     const filled = command.replace("'<why the revised row fits the current answer>'", `'${reason}'`)
+      .replace("'<plans/direction.md>'", directionPlanPath)
       .replace("'<frames-per-second>'", '1');
     const run = runPrinted(filled, now += 1000);
     if (run.exitCode !== 0) {
       throw new Error(`Wind amendment walk failed at ${report.effective_stage}: ${filled} (exit ${run.exitCode})\n${run.stdout}${run.stderr}\n${printed}`);
+    }
+    if (proposingDirection) {
+      directionPlanAt = new Date(now).toISOString();
+      const planned = next();
+      expect(planned.awaits, formatNext(planned)).not.toContain(directionPlanAwait);
     }
     if (composing) {
       const from = / --out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command)?.[1];
@@ -795,19 +874,34 @@ function windAmendmentWalk(withReplacements: boolean) {
     }
   }
   if (!recorded) throw new Error(`Wind amendment walk exhausted its move limit\n${formatNext(next())}`);
+  expect(executed.has(`rig-create advance direction ${dir}`)).toBe(true);
 
   const expectedMotion = structuredClone(originalMotion);
   const wind = obj(obj(expectedMotion.animations).wind);
   obj(arr(obj(arr(wind.tracks)[0]).keys)[1]).v = [2];
   expect(JSON.stringify(read(motionPath), null, 2)).toBe(JSON.stringify(expectedMotion, null, 2));
   const after = project();
+  expect(after.advances).toEqual([...arr(beforeAmend.advances), expect.objectContaining({
+    from_stage: 'motion', stage: 'direction', order: 'steps',
+  })]);
   if (numbered) {
     expect(after.versions).toEqual([numbered.version]);
     expect(readFileSync(join(dir, numbered.path))).toEqual(numbered.bytes);
   }
   expect(step(after, 'motion').status).toBe('done');
   expect(obj(after.current).parts).toEqual(recordedParts!);
-  expect(after.interview).toEqual(beforeAmend.interview!);
+  expect(directionPlanAt).toBeDefined();
+  const { step_plans: plans, ...interview } = obj(after.interview);
+  expect(JSON.stringify(interview)).toBe(JSON.stringify(priorInterview));
+  expect(plans).toEqual([...arr(priorPlans), expect.objectContaining({
+    schema: 'rig-create/step-plan@1', step: 'direction', by: 'agent', at: directionPlanAt,
+    path: directionPlanPath, sha256: sha256(directionPlan), bytes: directionPlan.length, feedback: [],
+  })]);
+  expect(readFileSync(join(dir, directionPlanPath))).toEqual(directionPlan);
+  const amendmentWordsPath = 'evidence/interview/amend-wind-words.txt';
+  const interviewFiles = treeFiles(dir, 'evidence/interview');
+  expect(interviewFiles.filter(file => file.path !== amendmentWordsPath)).toEqual(priorInterviewFiles);
+  expect(readFileSync(join(dir, amendmentWordsPath))).toEqual(Buffer.from(`${strengthWords}\n`));
   expect(obj(after.plan).replaced).toEqual([...arr(obj(beforeAmend.plan).replaced), expect.objectContaining({
     action: 'revised', reason, step: compositionDraft,
   })]);
@@ -817,7 +911,16 @@ function windAmendmentWalk(withReplacements: boolean) {
     citations: { timing: { derived_from: 'composition', seconds: 4, loop: true } } });
   cli('interview', '--check', '.');
   const checked = next();
-  noQuestions(checked);
+  const printed = formatNext(checked);
+  noInterviewMoves(checked);
+  expect(checked.moves.filter(move => move.role === 'human'), printed).toEqual([{
+    role: 'human', field: 'signoffs', awaits: 'signoffs[stage=direction-review]',
+    command: `rig-create signoff direction-review ${dir} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'`,
+    act: expect.stringMatching(/^optional: if the owner said something about direction-review,/),
+  }]);
+  expect([...checked.awaits].sort(), printed).toEqual([
+    'plan.steps[camera].status', 'plan.steps[composition].status', 'plan.steps[timing].status',
+  ]);
   expect(repairMoves(checked)).toEqual([]);
 }
 
@@ -1089,13 +1192,20 @@ test('#1270 a same-rig motion-track amendment waits for fresh motion before carr
     command: `rig-create step-status motion in-progress ${dir} --by agent`,
   }));
   for (const status of ['in-progress', 'done']) cli('step-status', 'motion', status, '.', '--by', 'agent');
-  for (const stage of ['rig-review', 'post-interview', 'post']) cli('advance', stage, '.');
+  cli('advance', 'motion', '.');
   const waiting = nextProject(dir, now);
   expect(waiting.refusals).toEqual([]);
   expect(warning(waiting)).toBeUndefined();
   expect(reasks(waiting)).toEqual([]);
   expect(waiting.moves.some(move => move.field === 'current.motion')).toBe(true);
+  expect(waiting.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
   expect(recordsDirection(waiting)).toBe(false);
+  const recordFile = join(dir, 'project.json');
+  const beforeAdvance = readFileSync(recordFile);
+  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({
+    code: 'JOB_PUBLICATION_INVALID', message: expect.stringContaining('current.motion'),
+  }));
+  expect(readFileSync(recordFile)).toEqual(beforeAdvance);
 
   renderIdle(dir);
   cli('record', 'motion', '.', '--from', 'outputs/motion.next');

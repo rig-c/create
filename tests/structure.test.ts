@@ -5,10 +5,10 @@ import { expect, test, afterEach } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync, symlinkSync, cpSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
+import { HISTORICAL_STAGE_VALUES, STAGE_ORDER_SPEC } from '../src/stages.ts';
 import { STRUCTURE_SCHEMA, latestPartsApproval, previousPartsApproval, acceptsStructureDelta, structureDelta } from '../src/structure.ts';
 import { Refusal } from '../src/refusal.ts';
-import { plantLegacyReopen, arr, fixture, obj, step, waypoint, rehashSignoffs, supersede } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, step, waypoint, rehashSignoffs, supersede } from './fixtures.ts';
 import { partsPackage, writeReviewedInput } from './parts-package.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
@@ -17,12 +17,24 @@ import { PINNED_PACKAGES } from '../src/pins.ts';
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 const save = (dir: string, p: JsonObject): void => writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
+function historicalAdvance(dir: string, stage: string): JsonObject {
+  if (stage === 'parts-review') withPartsCheck(dir);
+  const project = read(dir);
+  // The live signoff writer normalizes the cursor. The older advance still left its exact prior stage.
+  const previous = arr(project.advances).at(-1);
+  if (stage === 'rigging' && project.stage === 'rigging' && previous && obj(previous).stage === 'rigging-interview') {
+    project.stage = 'rigging-interview';
+  }
+  const entry = plantHistoricalAdvance(dir, project, stage, testClock.now());
+  save(dir, project);
+  return entry;
+}
 function write(dir: string, path: string, data: string): void { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), data); }
 afterEach(() => testClock.reset());
 function setup(density?: number, reopen = true, productionParts = false): string {
   testClock.set(new Date('2026-11-20T00:00:00Z'));
   const dir = fixture(p => {
-    p.stage = 'parts-review'; p.stage_values = [...STAGE_VALUES]; p.versions = [];
+    p.stage = 'parts-review'; p.stage_values = [...HISTORICAL_STAGE_VALUES]; p.versions = [];
     obj(p.interview).order = { spec: STAGE_ORDER_SPEC, adopted_at: '2026-11-19T00:00:00Z' };
     p.signoffs = arr(p.signoffs).filter(s => ['interview', 'plan-approved', 'parts'].includes(String(obj(s).stage)));
     for (const id of ['bones', 'meshes', 'constraints', 'motion']) supersede(waypoint(p, id), 'guide', null);
@@ -53,10 +65,10 @@ function setup(density?: number, reopen = true, productionParts = false): string
     plantLegacyReopen(dir, 'plan-approved', { by: 'owner', wordsFile: join(dir, 'words.txt') });
     testClock.set(new Date('2026-11-19T00:00:02Z'));
     signoffCommand(['plan-approved', dir, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt')]);
-    advanceCommand(['parts', dir]);
+    historicalAdvance(dir, 'parts');
     testClock.set(new Date('2026-11-19T00:00:03Z'));
     completeParts(dir);
-    advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+    historicalAdvance(dir, 'parts-review');
     testClock.set(new Date('2026-11-20T00:00:00Z'));
   }
   if (!reopen) return dir;
@@ -91,7 +103,7 @@ function freshRigInterview(dir: string, answerAt = '2026-11-21T00:00:00Z', appro
     supersede(waypoint(p, id), 'guide', guide);
   }
   save(dir, p); testClock.set(new Date(approvalAt));
-  advanceCommand(['rigging-interview', dir]);
+  historicalAdvance(dir, 'rigging-interview');
 }
 
 test('human snapshot and rigging approval bind exact declarations without rewriting old signatures', () => {
@@ -103,7 +115,7 @@ test('human snapshot and rigging approval bind exact declarations without rewrit
   expect(signed.structure).toEqual(obj(arr(p.signoffs).at(-2)).structure);
   expect(Object.keys(obj(signed.step_hashes))).toEqual(['bones', 'meshes', 'constraints', 'motion']);
   expect(arr(p.signoffs).slice(0, before.length).map(s => sha(JSON.stringify(s)))).toEqual(before);
-  advanceCommand(['rigging', dir]);
+  historicalAdvance(dir, 'rigging');
   expect(checkProject(dir).refusals).toEqual([]);
 });
 
@@ -172,7 +184,7 @@ test.each([false, true])('structure writer refuses ignored storage, including a 
   try { partsSign(dir, 'shape', path); throw Error('expected refusal'); } catch (error) { expect((error as Refusal).code).toBe('STRUCTURE_DECISIONS_INVALID'); }
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
-import { checkProject, diffClassesCommand, advanceCommand, inputCommand, stepStatusCommand, signoffCommand, testClock } from './clock.ts';
+import { checkProject, diffClassesCommand, inputCommand, stepStatusCommand, signoffCommand, testClock } from './clock.ts';
 import { seedRetainedDraft, seedRetainedRigVersion } from './numbered-seed.ts';
 
 test('reopen and re-approved density preserve v1 and bind v2 to its own build-time structure', () => {
@@ -188,7 +200,7 @@ test('reopen and re-approved density preserve v1 and bind v2 to its own build-ti
         meshes: [{ entry: 'torso', guide: 'meshes', quote: 'Fresh synthetic answer after viewing parts.', asks: ['bend'] }],
       } } };
   }
-  advanceCommand(['rigging', dir]);
+  historicalAdvance(dir, 'rigging');
   let p = read(dir); const v1 = production(1, 10, '2026-11-23T00:00:00Z'); arr(p.versions).push(v1); save(dir, p);
   expect(checkProject(dir).refusals).toEqual([]);
   const frozenV1 = JSON.stringify(v1);
@@ -209,12 +221,12 @@ test('reopen and re-approved density preserve v1 and bind v2 to its own build-ti
   expect(previousPartsApproval(dir, p, 'revised')?.draft_id).toBe('shape');
   write(dir, 'evidence/revised-structure.json', JSON.stringify({ schema: STRUCTURE_SCHEMA, draft_id: 'revised', config: draft.config, entries: [{ path: '/meshes/torso', value: { density: 20 } }] }));
   testClock.set(new Date('2026-11-25T00:00:00Z'));
-  advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+  historicalAdvance(dir, 'parts-review');
   recordPartsReceipt(dir, 'revised', testClock.now());
   partsSign(dir, 'revised', 'evidence/revised-structure.json');
   freshRigInterview(dir, '2026-11-26T00:00:00Z', '2026-11-27T00:00:00Z');
   expect(signoffCommand(['rigging-interview', dir, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt')]).exit).toBe(0);
-  advanceCommand(['rigging', dir]);
+  historicalAdvance(dir, 'rigging');
   p = read(dir); arr(p.versions).push(production(2, 20, '2026-11-28T00:00:00Z')); save(dir, p);
   expect(latestPartsApproval(p, Date.parse('2026-11-24T12:00:00Z'))).toBeUndefined();
   expect(latestPartsApproval(p, Date.parse('2026-11-28T00:00:00Z'))?.draft_id).toBe('revised');
@@ -291,7 +303,7 @@ test('historical meshes approval uses the latest answer live at the build, not a
 test.each(['valid', 'missing', 'early', 'unchanged'])('rig registration structure delta: %s', mode => {
   const dir = setup(10, true, true); partsSign(dir); freshRigInterview(dir);
   signoffCommand(['rigging-interview', dir, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt')]);
-  advanceCommand(['rigging', dir]);
+  historicalAdvance(dir, 'rigging');
   for (const path of ['outputs', 'derived/review']) rmSync(join(dir, path), { recursive: true, force: true });
   cpSync(join(import.meta.dir, 'fixtures/rig-registration'), join(dir, 'source'), { recursive: true });
   write(dir, 'source/config.json', JSON.stringify({ key: 'synthetic', meshes: { torso: { density: mode === 'unchanged' ? 10 : 20 } }, requirements: 'requirements.json' }));

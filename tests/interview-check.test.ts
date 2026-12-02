@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, STAGE_ORDER_LEGACY_FINDING, type CheckReport } from '../src/check.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
-import { STAGE_VALUES } from '../src/stages.ts';
+import { HISTORICAL_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { deriveWaypoints, SECTION_PLACEMENT } from '../src/waypoints.ts';
 import { materializeFixture, rehashSignoffs, resignAfterChange, supersede } from './fixtures.ts';
@@ -111,8 +111,13 @@ describe('the filled example', () => {
   });
 });
 
+function atHistoricalInterview(project: JsonObject): void {
+  project.stage = 'interview';
+  project.stage_values = [...HISTORICAL_STAGE_VALUES];
+}
+
 describe('the empty template at stage interview', () => {
-  const report = checkProject(fixture(() => {}, 'project.json', { scope: 'suite' }));
+  const report = checkProject(fixture(atHistoricalInterview, 'project.json', { scope: 'suite' }));
 
   test('reports every unanswered item as INTERVIEW_INCOMPLETE and nothing else', () => {
     expect(new Set(codes(report))).toEqual(new Set(['INTERVIEW_INCOMPLETE']));
@@ -126,7 +131,7 @@ describe('the empty template at stage interview', () => {
   });
 
   test('is not clear to rig: exit 1', () => {
-    const result = cli(['interview', '--check', fixture(() => {}, 'project.json')], tempDir(), gitEnv());
+    const result = cli(['interview', '--check', fixture(atHistoricalInterview, 'project.json')], tempDir(), gitEnv());
     expect(result.code).toBe(1);
     expect(result.stdout).toContain('the interview is incomplete');
     expect(result.stdout).toContain('not clear: 4 refusals');
@@ -237,7 +242,7 @@ describe('a stage moved without a human sign-off', () => {
 
   test('paused is checked as the first stage whose sign-off is missing, and needs its own sign-off', () => {
     const unsigned = checkProject(fixture((p) => { p.stage = 'paused'; dropSignoffs(p, (s) => s.stage === 'interview'); }));
-    expect(unsigned.effective_stage).toBe('plan-approved');
+    expect(unsigned.effective_stage).toBe('parts');
     expect(withCode(unsigned, 'PAUSED_UNSIGNED')).toHaveLength(1);
     const signed = checkProject(
       fixture((p) => {

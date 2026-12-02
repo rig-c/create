@@ -149,7 +149,7 @@ describe('paused, with the parts stage in it', () => {
         pause(p);
       }),
     );
-    expect(report.effective_stage).toBe('parts-review');
+    expect(report.effective_stage).toBe('parts');
     expect(codes(report)).toEqual([]);
   });
 
@@ -163,7 +163,7 @@ describe('paused, with the parts stage in it', () => {
         pause(p);
       }),
     );
-    expect(report.effective_stage).toBe('rig-review');
+    expect(report.effective_stage).toBe('rigging');
     expect(codes(report)).toEqual([]);
   });
 
@@ -228,7 +228,7 @@ describe('a project that passed plan-approved before the stages existed', () => 
         arr(p.signoffs).push({ stage: 'paused', checkpoint: null, by: 'user', at: '2026-10-13T10:00:00Z', verbatim: 'hold' });
       }),
     );
-    expect(report.effective_stage).toBe('rig-review');
+    expect(report.effective_stage).toBe('rigging');
     expect(codes(report)).not.toContain('PARTS_REVIEW_UNSIGNED');
   });
 });

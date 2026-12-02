@@ -5,9 +5,10 @@ import { dirname, join } from 'node:path';
 
 import { jobHostStateRoot, jobPrivateRoot, readWriterBinding } from '../src/job-outbox.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
+import { plantHistoricalAdvance } from './fixtures.ts';
 import { SOURCE_CONDITION, SOURCE_CONDITION_FLAG, jobRuntimeCommand, jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies } from '../src/pins.ts';
-import { readTemplate } from '../src/templates.ts';
+import { readTemplate, type JsonObject } from '../src/templates.ts';
 
 const EXACT = /^\d+\.\d+\.\d+$/;
 const REPO = join(import.meta.dir, '..');
@@ -703,11 +704,14 @@ for (const [label, execFlags] of [
     for (const args of [
       ['structure-snapshot', projectRoot, '--draft', 'chain', '--out', 'evidence/structure-chain.json'],
       ['diff-classes', projectRoot, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'],
-      ['advance', 'parts-review', projectRoot, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'],
     ]) {
       const result = run(args);
       expect({ exit: result.exitCode, stderr: result.stderr.toString('utf8') }).toEqual({ exit: 0, stderr: '' });
     }
+    const projectFile = join(projectRoot, 'project.json');
+    const project = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
+    plantHistoricalAdvance(projectRoot, project, 'parts-review', Date.now());
+    writeFileSync(projectFile, `${JSON.stringify(project, null, 2)}\n`);
     const snapshotPath = join(projectRoot, 'evidence/structure-chain.json');
     const originalSnapshot = readFileSync(snapshotPath);
     const snapshot = JSON.parse(originalSnapshot.toString('utf8')) as { draft_id: string; config: { path: string } };

@@ -1,5 +1,5 @@
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { plantLegacyReopen } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen } from './fixtures.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -619,7 +619,7 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
   const { cpSync, writeFileSync } = await import('node:fs');
   const { collectItems } = await import('../src/check.ts');
   const { optionContext } = await import('../src/choices.ts');
-  const { checkProject, signoffCommand, inputCommand, advanceCommand, planCommand, interviewAnswerCommand,
+  const { checkProject, signoffCommand, inputCommand, planCommand, interviewAnswerCommand,
     interviewCommand, interviewOptionsCommand, stepStatusCommand } = await import('./clock.ts');
   const f = fixture();
   const dir = filled(() => {}, 'example-numbered/example-project.json'); roots.push(dir);
@@ -667,7 +667,10 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
   expect((load().plan as JsonObject).replaced).toEqual(retained);
   testClock.set(EXAMPLE_NOW + 60_000);
   signoffCommand(['post-interview', dir, '--by', 'user', '--verbatim-file', join(dir, 'words.txt')]);
-  advanceCommand(['post', dir]);
+  const post = load();
+  plantHistoricalAdvance(dir, post, 'post', testClock.now());
+  expect(checkProject(dir, post, { forwardWrite: true }).refusals).toEqual([]);
+  save(post);
   cpSync(join(f.dir, 'compose-out'), join(dir, 'compose-out'), { recursive: true }); cpSync(join(f.dir, 'compose.scene.json'), join(dir, 'compose.scene.json'));
   writeFileSync(join(dir, 'compose-out/compose-run.json'), JSON.stringify(composeRunFixture(dir, load(), 2, f.scene)));
   const doc = structuredClone(f.doc); doc.rig = { version: 2 };
@@ -694,8 +697,13 @@ test('direction@3 retains a bounced post citation when the owner re-answers comp
     }
   }
   testClock.set(testClock.now() + 1_000);
-  advanceCommand(['direction-review', dir]);
   const bounced = load();
+  // The status writer normalizes the cursor. The retained numbered move uses its raw arrival stage.
+  const historicalPost = objects(bounced.advances).at(-1)!;
+  expect(historicalPost.stage).toBe('post');
+  bounced.stage = historicalPost.stage!;
+  plantHistoricalAdvance(dir, bounced, 'direction-review', testClock.now());
+  expect(checkProject(dir, bounced, { forwardWrite: true }).refusals).toEqual([]);
   objects(bounced.versions).find(version => version.n === 5)!.verdicts = [{
     review: 'direction-review', verdict: 'bounced', by: 'user', at: testClock.iso(), verbatim: 'Revise the composed post.', on_items: [],
   }];

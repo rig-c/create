@@ -63,12 +63,31 @@ Keep earlier numbered records and their referenced evidence when using a histori
 
 Use the stage names to see where work stands. The usual sequence is:
 
-| User step | Stage markers | Work |
+| User step | Project stage | Work |
 | --- | --- | --- |
-| Parts and meshes | `interview`, `plan-approved`, `parts`, `parts-review` | Propose the parts plan, prepare layers, assemble and check the parts, then record and inspect them. |
-| Rigging interview | `rigging-interview` | Plan the bones, deformation and physics from the current parts and structure. |
-| Rig and animation | `rigging`, `rig-review` | Record the motion plan, build and check the rig, and look at it on a fixed camera. |
-| Direction | `post-interview`, `post`, `direction-review`, `accepted` | Plan direction, ask the three choices in chat, then render, compose, record and inspect the take. |
+| Parts and meshes | `parts` | Propose the parts plan, prepare layers, assemble and check the parts, then record and inspect them. |
+| Rigging interview | `rigging` | Plan the bones, deformation and physics from the current parts and structure. |
+| Rig and animation | `motion` | Build, check and record the rig, inspect it on a fixed camera, then render and record motion before advancing to direction. |
+| Direction | `direction` | Propose the direction plan, register the background, ask one composition choice in chat, then compose, record and inspect the take. |
+
+The canonical `stage_values` are `parts`, `rigging`, `motion`, `direction`,
+`accepted` and `paused`, in that order. An older cursor maps to the first step
+whose work that cursor leaves unproven.
+
+| Older project cursor | Canonical cursor |
+| --- | --- |
+| `interview`, `plan-approved`, `parts`, `parts-review` | `parts` |
+| `rigging-interview`, `rigging`, `rig-review` | `rigging` |
+| `post-interview`, `post` | `motion` |
+| `direction-review` | `direction` |
+| `accepted` | `accepted` |
+| `paused` | `paused` |
+
+`next` reports the canonical cursor and uses the stored stage and bound
+artifacts to find the remaining work. New cursor writes and movement entries
+use the canonical IDs. Stored history, signoff identities, amendment and
+correction targets, and interview option-set stage identities keep their
+original IDs.
 
 Tell the owner each step plan once in chat. Writers, builds and publishing
 do not wait for a signature or approval. Use `next` before advancing and
@@ -96,7 +115,7 @@ stand in for it.
 
 ```sh
 rig-create advance <stage> [<project dir>] [--json]
-rig-create advance parts-review --parts-check evidence/parts-check.json --parts <assembled dir>
+rig-create advance rigging --parts-check evidence/parts-check.json --parts <assembled dir>
 rig-create step-status <step> <status> --by <who> [<project dir>] [--note-file <path>] [--json]
 ```
 
@@ -105,12 +124,12 @@ signature. It takes no `--by` or words of its own (`ADVANCE_WORDS_REMOVED`).
 The reader preserves signature references that older moves already bind.
 `step-status` records execution status and its operator.
 
-Arrival at `rigging-interview` or `post-interview` permits that target
-interview's silent-item findings so its inputs can be recorded there.
+Arrival at `rigging` or `direction` permits the new step's silent-item
+findings so its inputs can be recorded there.
 Finish the plan or chat choices, read `next` again, and run the check
 before leaving the stage.
 
-The move from `parts` to `parts-review` also takes `--parts-check <report>
+The move from `parts` to `rigging` also takes `--parts-check <report>
 --parts <assembled dir>`, both project-relative: the `parts-check.json` that
 `rig-parts check-parts` wrote for the assembled parts, retained in the project
 as evidence with the root it was run on. Write the report
@@ -120,21 +139,22 @@ them, so a report under `derived/`, `outputs/` or `scratch/`, which a clone
 does not carry, is refused. Both are required on
 that move and refused on any other. The report must pass (`exit_code` 0, no
 `refusals`) and match the parts on disk at the move. Its HOLE rows, defect
-classes parts cannot measure yet, are printed one named line each and stored;
-a HOLE is not a pass and does not block (CHECKS.md § Parts-stage check at the
-parts → parts-review move).
+classes parts cannot measure yet, are printed one named line each and stored.
+HOLE rows report unmeasured defects and allow the move to proceed.
+See [Parts-stage check at the parts → rigging move](CHECKS.md#parts-stage-check-at-the-parts--rigging-move).
 
 `advances[]` retains `{ stage, from_stage, at, source?,
 steps_before, signoff, signoffs_before, order, post_not_passed, parts_check? }`,
 with `parts_check { path, sha256, spec, parts, exit_code, holes, reported }` on
-a `parts` → `parts-review` move, copied from the report and bound by its sha256. The clock supplies `at`,
+a `parts` → `rigging` move, copied from the report and bound by its sha256. The clock supplies `at`,
 and `signoff` is the stable `{ stage, checkpoint, at }` identity of the live stage-level signature at the move, or `null` when there is none; it authorizes nothing.
 Entries written before advance stopped taking words also carry the mover's `by` and UTF-8 `verbatim`;
 they stay valid when both are strings and `by` is not `agent`.
 `steps_before` retains each step id, required phase and original status so a historical bar exit still requires completed work after replanning.
 `signoffs_before` preserves the approval identities present at the move,
-including tied timestamps. Reordering signatures preserves these references. `order` retains `legacy`, `split` or `pre-parts` so later
-adoption preserves historical moves. `post_not_passed` captures whether every
+including tied timestamps. Reordering signatures preserves these references.
+`order` records the move's stage order so later adoption preserves historical
+moves. `post_not_passed` captures whether every
 post item was not applicable at the move. A historical post-interview to
 accepted skip reads this boolean snapshot, so reopening and later applicable
 post answers preserve the earlier authorized move. The current frontier still
@@ -144,10 +164,10 @@ the furthest closing stage supplies the frontier, using its latest signature
 by time and then array position. Reopen and amendment rules still invalidate
 approvals. An earlier re-signature leaves the later live stage target unchanged.
 
-An advance may name any stage of the recorded order (#981). On the current
-path, `advance accepted` requires reaching `direction-review`, completing
-post steps and recording a live `current.direction`. If every post answer
-is not applicable, the accepted boundary can start at `post-interview`.
+An advance may name a canonical stage (#981). On the current path,
+`advance accepted` requires reaching `direction`, completing the direction
+work rows and recording a live `current.direction`. If every post answer
+is not applicable, the accepted boundary can start at `motion`.
 Advances need no signature.
 
 `step-status` runs in any stage and records one transition
@@ -170,13 +190,13 @@ replanning a checkpoint preserve earlier completion history. Earlier completion 
 transitions have `signoff` null. Existing status-only history remains readable. Status and its
 history stay outside the signed plan hash.
 History must link: each advance or reopen leaves from the stage the previous
-move reached (starting at `interview`), and each status entry starts from the
+move reached. A current project starts at `parts`. Each status entry starts from the
 previous entry's status, or `pending` first and after a reopen or amendment
 reset; the last entry matches `status`. A reopen's `steps_before` holds each
 step's chained status at the reopen. Breaks are `STAGE_MOVE_UNLINKED`,
 `STEP_STATUS_UNLINKED` and `REOPEN_STEP_UNLINKED`, dated by
 `PROGRESS_HISTORY_SINCE` (CHECKS.md).
-Both writers reconcile `stage_values` with the applicable order and run the
+Both writers reconcile `stage_values` with the canonical order and run the
 same complete `checkProject` candidate validation before writing. Refused
 writes leave `project.json` byte-identical. Neither writer runs a producer.
 
@@ -190,18 +210,18 @@ rig-create resume <stage> --by <who> [--verbatim-file <file>] [--source <text>] 
 On the current path, a person uses `pause` to record the stop and set `stage`
 to `paused`. Numbered projects still require a human `signoff paused` dated at
 or after the latest recorded move. `resume`
-sets `stage` back to the stage the project was paused from, and refuses any
+sets `stage` back to the canonical stage the project was paused from, and refuses any
 other target (`RESUME_STAGE_MISMATCH`). A project paused by hand before the
 writer existed resumes at the stage its latest recorded move reached. Pausing
 a paused project, resuming one that is not paused, and pausing at `accepted`
 are refused by name. A historical reopen can also account for leaving `paused`.
 
-Both append to `pauses[]`: `{ from_stage, stage: "paused", by, at, verbatim,
-source?, signoff }` for a pause, with `signoff: null` for current-path pauses
-from `CURRENT_PAUSE_SINCE` and a stable `{ stage, checkpoint, at }` identity
-for signed pauses. A resume records `{ from_stage:
-"paused", stage, by, at, verbatim, source? }` for a resume. The clock
-supplies `at`. The history is kept apart from `advances[]` and `reopens[]`,
+Both append to `pauses[]`. A pause records `{ from_stage, stage: "paused",
+order: "steps", by, at, verbatim, source?, signoff }`, with `signoff: null` for
+current-path pauses from `CURRENT_PAUSE_SINCE` and a stable
+`{ stage, checkpoint, at }` identity for signed pauses. A resume records
+`{ from_stage: "paused", stage, order: "steps", by, at, verbatim, source? }`.
+The clock supplies `at`. The history is kept apart from `advances[]` and `reopens[]`,
 so their linkage (`STAGE_MOVE_UNLINKED`) and the rule that `stage` equals the
 latest recorded move read the same records as before. The check validates the shape of each entry
 (`PAUSE_MALFORMED`). Both writers run the complete `checkProject` candidate
@@ -333,7 +353,7 @@ steps to `pending`, and retains the previous approvals and versions. On the
 current path, follow `next` to complete the affected work. It offers
 `step-status` for reset steps owned by earlier stages while the recorded
 stage stays in place. Rebuild and record stale outputs in dependency order.
-The parts-to-parts-review boundary still needs the Parts check report for the
+The `parts` → `rigging` boundary still needs the Parts check report for the
 recorded assembled tree. A project with earlier replay advances continues
 forward from the stage those advances recorded. Numbered records still
 report the first unfinished stage as `effective_stage` while re-approval is
@@ -345,10 +365,10 @@ leaves `project.json` byte-identical. After an accepted post is bounced,
 
 ### The parts are reviewed before rigging
 
-For current work, record the checked parts, inspect them in Review and retain a structure snapshot. Relay any actual owner signoff against that output. The numbered draft and verdict workflow below describes historical records.
-
-On a project with `current`, prepare the structure snapshot and relay the
-owner's approval at `parts-review`.
+In `parts`, record the checked parts and prepare a structure snapshot. Use
+Review to inspect the output when useful. If the owner signs off in chat, relay
+their words against `current.parts` with the retained `parts-review` identity.
+`advance rigging` requires the Parts check report. The signoff is optional.
 
 ```sh
 rig-create structure-snapshot <dir>
@@ -363,8 +383,8 @@ checks the recorded inventory against disk. `--structure-file` can select a
 retained custom snapshot. The default is
 `evidence/structure/current-parts/<record_sha256>.json` from `structure-snapshot`.
 The owner's relayed words supply the authority for this target. Replacing the
-parts makes the old approval stale. Prepare a snapshot and relay approval for
-the new output before using it as approved rigging context.
+parts makes the old approval stale. Prepare a new snapshot and relay a
+replacement signoff if the owner gives one.
 
 Numbered parts verdict writers (`parts-review`, `signoff parts-review --draft`,
 and `signoff parts-review` on a numbered project without `current`) are retired
@@ -378,6 +398,7 @@ recorded after a changed-parts draft amendment at `rigging`. To continue a
 numbered project on the current path, adopt or record `current.parts`, prepare
 `structure-snapshot`, and relay any owner chat sign-off against `current.parts`.
 
+The following numbered draft and verdict workflow describes historical records.
 
 A defect in the parts — a part with nothing painted under its occluder, a
 boundary between two parts nobody composed — is cheapest to fix before a bone
@@ -461,6 +482,8 @@ assembled parts before `rigging` starts.
     "components": [ { "id": "<report component id>", "status": "in-painting", "why": "<what was observed>" } ]
   }
   ```
+
+  This was the numbered review sequence on Create 1.27.x.
 
   ```sh
   rig-create diff-classes --diff-report evidence/diff-components.json --component 'p10-n3=in-painting:the painting contains this edge' --by agent
@@ -577,8 +600,8 @@ replaced would accept something that no longer matches the rig.
 rig-create handoff [<project dir>] [--rig <n>] [--json]
 ```
 
-After the current project advances past rig-review, `handoff` reads
-`current.rig` and verifies the recorded files and input bindings. A stale
+From `motion` onward, `handoff` reads `current.rig` and verifies the recorded
+files and input bindings. A stale
 rig refuses with `OUTPUT_STALE`. Rebuild upstream outputs first, then run
 `rig-create record rig --from <dir> --config <file>` with the rebuilt rig.
 A rig step reset by an interview-answer amendment must reach `done` before
@@ -599,10 +622,10 @@ review. With
 (`POST_ON_UNACCEPTED_RIG`, `POST_ON_SUPERSEDED_RIG`). The `n` it prints is what
 the post version's `rig_version` holds. It reads the record and writes nothing.
 
-**When post is not passed.** If every post item is answered *not applicable* in
-`post-interview` (a collection member whose composition belongs to the
-collection, for example), the sign-off of `post-interview` says so and the
-project moves from there to `accepted`.
+**When post is not passed.** If every recorded post item is *not applicable*
+(for example, when a collection owns the composition), the current project can
+advance from `motion` to `accepted`. Retained numbered records preserve the
+`post-interview` signoff and the original move.
 
 ### Recording a replacement Parts set
 
@@ -652,12 +675,18 @@ use the recorded files under `outputs/<kind>/`. See
 
 ### Recording current motion and direction
 
-From the project root, render the recorded current rig into
+In `motion`, build, check and record the rig. Render the recorded rig into
 `outputs/motion.next` and record the result:
 
 ```text
 rig-create record motion --from outputs/motion.next
 ```
+
+With the rig bound and the motion record fresh, run `rig-create advance direction`.
+If using Review, share the recorded rig's link once in chat at the handoff.
+After entering `direction`, propose the direction plan, register the background
+inputs and ask for the single `post_composition` choice in chat. Show the camera
+and take length for each option, then relay the owner's pick.
 
 For looping motion and direction exports, the project spec may declare a seam budget.
 Use this starting value in `specs/motion/loop-seam.json` and adjust it to suit the take.
@@ -709,9 +738,9 @@ When tracks are present, match their common end unless the take declares
 `repeats.idle` as described below. Cite the owner’s `post_composition` chat
 choice and copy its canvas, plates, order, character placement and idle tracks
 into the Parts scene. Use `post_composition` as the `guide` and the sole entry
-in `asks`, with the exact recorded `quote`. Follow `next` for the required work
-rows before advancing from `post-interview`. Existing three-citation documents
-keep their original evidence and validation.
+in `asks`, with the exact recorded `quote`. Follow `next` for the required
+Direction work rows. Existing three-citation documents keep their original
+evidence and validation.
 
 ```text
 rig-create scene write . --compose-scene specs/direction/compose-scene.json
@@ -734,9 +763,10 @@ stale even if `frames.json` stays the same.
 Each unnumbered spec writer commits only its own generated spec. Any unrelated
 staged `project.json` bytes stay staged.
 
-Run `rig-create interview --check <dir> --json` at `post` to verify the current
-record shapes and input hashes. Advancing to `direction-review` still requires
-a live numbered post (#1032).
+After recording direction, complete its work rows and run
+`rig-create interview --check <dir> --json`. Then run `rig-create advance accepted`
+when `next` offers it. Relay any actual owner signoff against `current.direction`
+with `signoff direction-review`. Acceptance does not wait for a signoff.
 
 ### Physics clips in current direction
 
@@ -924,7 +954,7 @@ checkpoints against history. Live approvals bind current steps.
 
 - **Rig steps follow the waypoints**: one step per waypoint the plan passes, in
   pipeline order, with the step's `id` equal to the waypoint's. **Post steps**
-  (`phase: "post"`) are added in `post-interview`, one per post item passed.
+  (`phase: "post"`) are added in `direction`, one per post item passed.
 - **`rests_on` names the answers a step is built on** — waypoint ids, framing
   ids (`rig_type`, `reference`) or post item ids; at least one. A step no answer
   covers is not allowed: ask for the sentence first
@@ -1657,17 +1687,19 @@ must be fixed; free-text `agent_decision.covers` alone is not per-ask coverage.
 
 ## Explicit adoption of the split interview
 
-`interview.order: { "spec": "rig-create/stage-order@1", "adopted_at": "<clock ISO date>" }`
-is the only order switch. A date does not establish which contract was used.
-`init` writes this metadata. An old record keeps its old checks and gets one
+New projects use `rig-create/stage-order@2` for their interview order. The
+historical split used
+`interview.order: { "spec": "rig-create/stage-order@1", "adopted_at": "<clock ISO date>" }`.
+A date does not establish which contract was used. An unsplit record keeps
+its old checks and gets one
 `STAGE_ORDER_LEGACY` warning: its old rig guides are historical answers, never
 certification that they were asked after parts. No signature, checkpoint hash
-or old version is rewritten. To adopt, preserve the old rig guides whole in
-that question's `history[]`, ask fresh answers against accepted parts, re-sign
-`interview` after adopting to approve the changed interview, and record the first
-human `signoff rigging-interview`. That writer records adoption
-and the live parts/structure context. Stage movement remains a separate human
-act, as for existing forward sign-offs. The filled legacy example is frozen in
+or old version is rewritten. Under the historical split adoption procedure,
+the operator preserved the old rig guides whole in
+that question's `history[]`, asked fresh answers against accepted parts,
+re-signed `interview` for the changed answers, and recorded the first human
+`signoff rigging-interview`. The receipt carries adoption and the live
+parts/structure context. The filled legacy example is frozen in
 `templates/legacy-example-project.json`. Checked with Parts 2.16.0, it warns with that order warning plus
 `QUESTION_SET_STALE`, because its frozen question set remains at 2.14.1, and it is refused by the build-identity gate
 (`REVIEW_PACKAGE_CONFIG_MISMATCH` on v1 and v2), because its versions, dated after
@@ -1682,8 +1714,8 @@ Keep `phase: "rig"`; approval is resolved by step, not phase alone. Legacy
 `plan.drafted_at` dates the parts plan; `plan.rigging_drafted_at` dates the later
 rigging plan, so drafting it does not invalidate the earlier parts signature.
 Each plan signature hashes only its covered steps. `--steps` cannot cross
-approval ownership. Pending later steps/answers may remain unfilled before their
-interview; production execution still requires its proper human approval.
+approval ownership. Pending later steps and answers may remain unfilled before
+their interview. Current execution follows `next` without waiting for approval.
 
 The hand pass is the correction loop of `rig-review`, including rig and
 animation inspection, described corrections and direct edits. It adds no stage
@@ -1843,8 +1875,8 @@ camera behaviour require separate producer validation.
 
 ## Correction paths: described and made
 
-A correction lives in project-level `corrections[]`, including at `parts-review`
-before a production version exists. Adopt explicitly with `correction --adopt`;
+A correction lives in project-level `corrections[]`. A Parts correction can
+precede the first production version. Adopt with `correction --adopt`;
 this writes `corrections_contract: {schema: "rig-create/corrections@1", adopted_at}`.
 No stage or interview-order schema changes. New projects and the filled example
 adopt it with an empty list. Older records get `CORRECTION_PATH_LEGACY` without
@@ -1853,8 +1885,9 @@ inventing corrections, rewriting dates, or changing their existing origins.
 Every record has `schema: "rig-create/correction@1"` (or `@2` for authored
 direction descriptions), `id`, `path`, `by`, `at`,
 `verbatim`, optional text `source`, `stage`, `on`, `artifact`, `outcome` and
-`resolves`. `path` is `described` or `made`. The stage is `parts-review`,
-`rig-review` or `direction-review`. `on` is the source identity; `outcome:null`
+`resolves`. `path` is `described` or `made`. The correction's `stage` identity
+is `parts-review`, `rig-review` or `direction-review`. `on` is the source
+identity. `outcome:null`
 means open. A closure sets outcome once and adds `closure:{by:"agent",at,reasoning}`
 with create's clock. That note is an agent declaration, never a human quote or
 acceptance. `resolves:null` or an earlier correction id records an append-only
@@ -2768,11 +2801,11 @@ the project's next moves and whose they are from `project.json`:
   - `human`: an owner-chat question or relay of what the owner actually said.
 - **Show current work.** Publish the current parts, rig or direction into the
   standing [Review job](LIVE-REVIEW.md#the-live-review-loop) for viewing and
-  comments. Ask the three direction questions in chat and use the relay move
+  comments. Ask the composition question in chat and use the relay move
   from `next` with the exact set and option identifiers.
 - **Read next in the same stage.** After each writer or producer, read it
-  again before advancing. It gives the remaining work in `post-interview`
-  after a pick and the build and record commands at `post`.
+  again before advancing. In `direction` it gives the remaining work after
+  each pick, then the compose and record commands.
 - **Current outputs.** When a numbered output can be adopted, `next` can
   offer `record <kind> --adopt`. Otherwise follow its staging guidance for
   `outputs/<kind>.next` and the matching current writer.
@@ -2801,8 +2834,8 @@ the project's next moves and whose they are from `project.json`:
 {
   "schema": "rig-create/next@1",
   "project_id": "<project.name>",
-  "stage": "<project.stage>",
-  "effective_stage": "<check effective_stage>",
+  "stage": "<canonical project stage>",
+  "effective_stage": "<canonical effective stage>",
   "accepted": false,
   "refusals": [
     {

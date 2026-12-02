@@ -128,7 +128,7 @@ test('a model-backed draft is outside the new amendment route', () => {
   expect(nextProject(root, EXAMPLE_NOW).refusals.map(row => row.code)).not.toContain(refusal);
 });
 
-test('a paused project keeps its resume move when its effective stage is rigging, and a draft amendment records', () => {
+test('a paused project keeps its resume move when its effective stage is rigging, and a draft amendment records', async () => {
   const root = fixture(true);
   recordOlderRiggingAmendment(root, EXAMPLE_NOW + 1000);
   const words = join(root, 'pause-words.txt');
@@ -141,8 +141,19 @@ test('a paused project keeps its resume move when its effective stage is rigging
   expect(next).toMatchObject({ stage: 'paused', effective_stage: 'rigging', refusals: [] });
   expect(next.moves).toContainEqual(expect.objectContaining({ field: 'pauses', awaits: 'project.stage' }));
   expect(next.moves.some(move => move.command?.startsWith('rig-create amend '))).toBe(false);
-  expect(assertRequestedDraft(root, id, now)).toMatchObject({ stage: 'rigging', draftId: id });
-  expect(inspectDraftPublication(root, readProject(root), id, [], 'rigging').rigging).toBe(true);
+  const path = join(root, 'project.json');
+  const bytes = readFileSync(path);
+  const project = readProject(root);
+  const requested = assertRequestedDraft(root, id, now);
+  expect(requested).toMatchObject({ stage: 'rigging', draftId: id, bytes });
+  expect(inspectDraftPublication(root, project, id, [], requested.stage)).toMatchObject({ rigging: true, context: { subjects: [] } });
+  const identity = draftPackageIdentity(id, true);
+  expect(prepareDraftManifest(root, project, id)).toBe(identity.path);
+  const context = await readPublished({ root, record: { path: 'project.json', sha256: jobHash(bytes) },
+    result: { path: identity.path, selector: { kind: 'draft', id } } });
+  expect(context.subjects).toEqual([]);
+  expect(context.files).toContainEqual({ path: identity.path, sha256: jobHash(readFileSync(join(root, identity.path))) });
+  expect(readFileSync(path)).toEqual(bytes);
   expectAmendAccepted(root, now);
 });
 
@@ -152,7 +163,7 @@ test('previous amendment redo at effective rigging does not advertise a physical
   recordOlderRiggingAmendment(root, now);
 
   const next = nextProject(root, now);
-  expect(next).toMatchObject({ stage: 'rig-review', effective_stage: 'rigging' });
+  expect(next).toMatchObject({ stage: 'rigging', effective_stage: 'rigging' });
   expect(next.refusals.map(row => row.code)).not.toContain(refusal);
   expect(next.moves.some(move => move.command?.startsWith('rig-create amend parts-review '))).toBe(false);
   expect(assertRequestedDraft(root, id, now)).toMatchObject({ stage: 'rigging', draftId: id });

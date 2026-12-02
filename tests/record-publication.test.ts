@@ -139,7 +139,10 @@ test.each([[-1, false], [0, true]] as const)(
     writeFileSync(join(root, path), JSON.stringify(set));
     interviewOptionsCommand(['reference', root, '--file', path], now);
     const report = checkProject(root, undefined, { now, readOnly: true, recordPublication: true });
+    expect(report).toMatchObject({ stage: 'parts', effective_stage: 'parts' });
+    expect(checkProject(root, undefined, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage).toBe('interview');
     expect(report.refusals.map(finding => finding.code)).not.toContain('INTERVIEW_OPTIONS_STALE');
+    expect(report.refusals).toContainEqual(expect.objectContaining({ code: 'INTERVIEW_INCOMPLETE', path: 'interview.framing[reference].answer' }));
     expect(report.warnings).toEqual([]);
     const publication = readRecordPublished(request(root), now);
     expect(publication.subjects).toEqual([]);
@@ -154,7 +157,7 @@ test('option-set publication leaves silent questions open in the initial intervi
   item.record.guide = null;
   save(root, project);
   const report = checkProject(root, undefined, { now: TEST_NOW, readOnly: true, recordPublication: true });
-  expect(report.effective_stage).toBe('interview');
+  expect(report.effective_stage).toBe('parts');
   expect(report.refusals.map(({ code, path }) => ({ code, path })))
     .toContainEqual({ code: 'INTERVIEW_INCOMPLETE', path: item.path });
   expect(readRecordPublished(request(root), TEST_NOW).subjects).toEqual([]);

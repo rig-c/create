@@ -499,7 +499,7 @@ test('#558 selects by effective stage or explicit order and rejects repetition b
     { stage: 'paused', checkpoint: null, by: 'reviewer', at: new Date(EXAMPLE_NOW).toISOString(), verbatim: 'Pause the synthetic interview.' }];
   writeFileSync(file, JSON.stringify(project));
   const bytes = readFileSync(file);
-  expect(checkProject(root, project, { now: EXAMPLE_NOW, readOnly: true }).effective_stage).toBe('interview');
+  expect(checkProject(root, project, { now: EXAMPLE_NOW, readOnly: true, rawStageReport: true }).effective_stage).toBe('interview');
   const rigType = { questionId: 'rig_type', setId: 'chain-rig_type' };
   const reference = { questionId: 'reference', setId: 'chain-reference' };
   expect(requestedRecordResult(root, true, false, EXAMPLE_NOW))
@@ -597,7 +597,7 @@ test('#676 job open --draft publishes a writer-recorded assemble-only draft and 
   const partsCheck = 'evidence/parts-check.json';
   writeFileSync(join(root, partsCheck), checkExampleParts(join(root, parts), join(root, 'derived/parts-check')));
   structureSnapshotCommand([root, '--draft', 'chain']);
-  advanceCommand(['parts-review', root, '--parts-check', partsCheck, '--parts', parts], now);
+  advanceCommand(['rigging', root, '--parts-check', partsCheck, '--parts', parts], now);
   diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], now);
 
   // Reuse a real host so the public CLI exits after publishing and asking.
@@ -1353,8 +1353,12 @@ test('#389 parts-review drafts publish without unready approval and recover thro
   expect(partsPublished.subjects).toEqual([]);
   structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']);
 
-  // Advance to parts-review without recording diff_map.
-  advanceCommand(['parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], now);
+  // Use the sealed arrival to exercise the historical parts-review diagnostics without a diff map.
+  const sealed = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-chain/project.json'), 'utf8')) as JsonObject;
+  const arrival = (sealed.advances as JsonObject[]).find(move => move.stage === 'parts-review')!;
+  partsProject.stage = 'parts-review';
+  partsProject.advances = [...(partsProject.advances as JsonObject[]), arrival];
+  writeFileSync(join(root, 'project.json'), `${JSON.stringify(partsProject, null, 2)}\n`);
   const unsignedRecordBytes = readFileSync(join(root, 'project.json'));
   const unsignedProject = JSON.parse(unsignedRecordBytes.toString('utf8')) as JsonObject;
   const draftManifest = prepareDraftManifest(root, unsignedProject, 'chain');
@@ -1945,7 +1949,7 @@ test('#743 retry of an unacknowledged pending draft publish uses the stored gene
   cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/1-parts-verdict'), root, { recursive: true });
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']);
-  advanceCommand(['parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], now);
+  advanceCommand(['rigging', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], now);
   diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], now);
 
   const host = await openCreateJob(root, { id: 'reviewer', role: 'owner' }, now);

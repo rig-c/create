@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { JOB_COMMENTS_ACT_SCHEMA, startJobHost, type ActV3, type JobOwnerHost } from '@rig-c/review/job-host';
 import { main } from '../src/cli.ts';
-import { checkProject, PLAN_STEP_ANSWER_SINCE } from '../src/check.ts';
+import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN_STEP_ANSWER_SINCE } from '../src/check.ts';
 import { outputSetHash } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
-import { stageIndex } from '../src/stages.ts';
+import { canonicalProjectStage, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { acknowledgePublication, enqueuePublication, jobHostStateRoot, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { baselineOf, newFindings } from '../src/refusal-baseline.ts';
@@ -25,11 +25,12 @@ import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
 import { ownerChatArgs, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
+import { partsCheckRecord } from '../src/parts-check.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -41,6 +42,21 @@ const REMESH_DIR = join(REPO, 'templates/example-remesh');
 const CHAIN_NOW = EXAMPLE_NOW;
 
 afterEach(() => testClock.reset());
+
+function historicalAdvance(dir: string, stage: string, now: number, partsRoot = 'derived/drafts/chain/input'): void {
+  const file = join(dir, 'project.json');
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  const from = interpretProjectStage(project, collectItems(project, { collection: loadCollection(dir, project) }));
+  if (!from) throw new Error('historical advance fixture has no interpreted source stage');
+  project.stage = from;
+  const entry = plantHistoricalAdvance(dir, project, stage, now);
+  if (entry.parts_check) {
+    const receipt = partsCheckRecord(dir, 'evidence/parts-check.json', partsRoot, 'advances[].parts_check');
+    if ('refusal' in receipt) throw new Error(receipt.refusal.message);
+    entry.parts_check = receipt.record;
+  }
+  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+}
 
 function retainChainRigV1Approval(file: string, { verdict, signoff } = readHistoricalRigV1Approval()): void {
   const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
@@ -152,7 +168,7 @@ function expectNumberedPostReadOnly(report: NextReport): void {
     act: expect.stringContaining('NUMBERED_ACT_RETIRED: Numbered scenes and posts are read-only.'),
   }));
   expect(report.moves.some(move => move.field.startsWith('current.') || move.review_act?.stage === 'direction-review'
-    || /^rig-create (?:direction (?:--adopt|write)|scene write|advance direction-review|signoff direction-review)\b/.test(move.command ?? ''))).toBe(false);
+    || /^rig-create (?:direction (?:--adopt|write)|scene write|advance (?:direction|accepted)|signoff direction-review)\b/.test(move.command ?? ''))).toBe(false);
 }
 
 function moveTuples(moves: NextMove[]) {
@@ -218,7 +234,7 @@ describe('Frozen Bar 1 — The chain is the answer key (example-chain checkpoint
       const project = JSON.parse(readFileSync(join(cpDir, 'project.json'), 'utf8')) as Record<string, unknown>;
 
       expect(report.schema).toBe(NEXT_SCHEMA);
-      expect(report.stage).toBe(String(project.stage));
+      expect(report.stage).toBe(canonicalProjectStage(project.stage)!);
 
       if (spec.name === '0a-interview-options') {
         // The question's registered set takes precedence over the frozen signoff move.
@@ -266,7 +282,7 @@ describe('Frozen Bar 1 — The chain is the answer key (example-chain checkpoint
         expect(report.moves.find(m => m.role === 'producer')?.command).toBe(
           `rig-parts diff-components --stack ${cpDir}/derived/drafts/chain/input/recomposite_rig.png --painting ${cpDir}/inputs/painting.png --parts ${cpDir}/derived/drafts/chain/input/parts.json --floor 2 --threshold 40 --out ${cpDir}/evidence/diff-components.json`,
         );
-        expect(report.moves.some(m => m.command?.startsWith('rig-create advance parts-review'))).toBe(false);
+        expect(report.moves.some(m => m.command?.startsWith('rig-create advance rigging '))).toBe(false);
         expect(report.moves.some(m => m.review_act?.kind === 'parts-verdict')).toBe(false);
         expect(report.moves.some(m => m.review_act?.kind === 'signoff')).toBe(false);
       } else if (spec.name === '2-rigging-answers') {
@@ -493,7 +509,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
 
     // The remesh example retains its accepted stage while resuming at parts-review.
     const remeshReport = nextProject(REMESH_DIR, CHAIN_NOW);
-    expect(remeshReport).toMatchObject({ refusals: [], stage: 'accepted', effective_stage: 'parts-review' });
+    expect(remeshReport).toMatchObject({ refusals: [], stage: 'accepted', effective_stage: 'parts' });
     const remeshLapses = remeshReport.moves.filter(m => m.lapse?.code === 'AMENDED_STEP');
     expect(remeshLapses.length).toBeGreaterThan(0);
     for (const move of remeshLapses) {
@@ -916,13 +932,13 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
       for (const args of [
         ['structure-snapshot', apiDir, '--draft', 'chain', '--out', 'evidence/structure-chain.json'],
         ['diff-classes', apiDir, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'],
-        ['advance', 'parts-review', apiDir, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'],
       ]) {
         const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), join(REPO, 'src/cli.ts'), ...args],
           { cwd: apiDir, stdout: 'pipe', stderr: 'pipe' });
         const [stderr, exit] = await Promise.all([new Response(child.stderr).text(), child.exited, new Response(child.stdout).text()]);
         expect({ exit, stderr }).toEqual({ exit: 0, stderr: '' });
       }
+      historicalAdvance(apiDir, 'parts-review', Date.now());
       const apiProj = JSON.parse(readFileSync(join(apiDir, 'project.json'), 'utf8')) as JsonObject;
       const draftResult = { path: prepareDraftManifest(apiDir, apiProj, 'chain'), selector: { kind: 'draft' as const, id: 'chain' } };
       const binding = readWriterBinding(apiDir)!;
@@ -1072,7 +1088,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
       ).exit,
     ).toBe(0);
     expect(runMainCapture(['direction', 'check', '2', postDir, '--json'], CHAIN_NOW).code).toBe(0);
-    expect(runMainCapture(['advance', 'direction-review', postDir], CHAIN_NOW).code).toBe(0);
+    historicalAdvance(postDir, 'direction-review', CHAIN_NOW);
 
     seedStoredVerdict(postDir, 2, {
       review: 'direction-review',
@@ -1120,20 +1136,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     const dir = join(tempDir(), 'draft-build-layout');
     cpSync(join(CHECKPOINTS_DIR, '1-parts-verdict'), dir, { recursive: true });
     testClock.set(new Date(CHAIN_NOW));
-    expect(
-      runMainCapture(
-        [
-          'advance',
-          'parts-review',
-          '--parts-check',
-          'evidence/parts-check.json',
-          '--parts',
-          'derived/drafts/chain/input',
-          dir,
-        ],
-        CHAIN_NOW,
-      ).code,
-    ).toBe(0);
+    historicalAdvance(dir, 'parts-review', CHAIN_NOW);
 
     // Construct a draft shaped like real draft output (`build/rig/` + `build/render/`).
     const draftId = 'scene-draft';
@@ -1297,20 +1300,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     cpSync(join(CHECKPOINTS_DIR, '1-parts-verdict'), dir, { recursive: true });
     cpSync(join(CHAIN_DIR, 'evidence/diff-components.json'), join(dir, 'evidence/diff-components.json'));
     testClock.set(new Date(CHAIN_NOW));
-    expect(
-      runMainCapture(
-        [
-          'advance',
-          'parts-review',
-          '--parts-check',
-          'evidence/parts-check.json',
-          '--parts',
-          'derived/drafts/chain/input',
-          dir,
-        ],
-        CHAIN_NOW,
-      ).code,
-    ).toBe(0);
+    historicalAdvance(dir, 'parts-review', CHAIN_NOW);
 
     const report = nextProject(dir, CHAIN_NOW + 1000);
     expect(report.awaits).toContain('diff_map');
@@ -1570,12 +1560,13 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   const file = join(dir, 'project.json');
   const read = (): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
   const project = read();
-  const retainedMotion = structuredClone(obj(obj(project.current).motion));
   const retainedDirection = structuredClone(obj(obj(project.current).direction));
-  project.stage = 'post-interview';
-  project.advances = arr(project.advances).filter(row => stageIndex(String(obj(row).stage)) <= stageIndex('post-interview'));
-  project.signoffs = arr(project.signoffs).filter(row => stageIndex(String(obj(row).stage)) < stageIndex('post-interview'));
-  delete obj(project.current).motion;
+  const advances = arr(project.advances).map(obj);
+  const directionArrival = advances.findIndex(row => row.order === PROJECT_STAGE_ORDER && row.stage === 'direction');
+  expect(directionArrival).toBeGreaterThanOrEqual(0);
+  project.stage = 'direction';
+  project.advances = advances.slice(0, directionArrival + 1);
+  project.signoffs = arr(project.signoffs).filter(row => obj(row).stage !== 'direction-review');
   delete obj(project.current).direction;
   for (const step of arr(obj(project.plan).steps).map(obj).filter(step => step.phase === 'post')) {
     step.checkpoint = null;
@@ -1598,7 +1589,6 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   write(['signoff', 'post-interview', dir, '--by', 'owner', '--owner-chat', words,
     '--said-at', new Date(CHAIN_NOW).toISOString(), '--relayed-by', 'operator'], CHAIN_NOW + 1000);
   expect(obj(composition().checkpoint).value).toBe(true);
-  write(['advance', 'post', dir], CHAIN_NOW + 2000);
   write(['step-status', 'composition', 'in-progress', dir, '--by', 'agent'], CHAIN_NOW + 3000);
 
   const atCheckpoint = CHAIN_NOW + 4000;
@@ -1615,7 +1605,6 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   expect(beforeDirection.moves.some(move => move.command === `rig-create step-status composition done ${dir} --by agent`)).toBe(false);
 
   const withOutputs = read();
-  obj(withOutputs.current).motion = retainedMotion;
   obj(withOutputs.current).direction = { ...retainedDirection, at: new Date(CHAIN_NOW + 4800).toISOString() };
   writeFileSync(file, `${JSON.stringify(withOutputs, null, 2)}\n`);
 
@@ -1641,7 +1630,7 @@ test('#557 fresh parts prepares check, structure and diff before advance and the
   cpSync(join(CHECKPOINTS_DIR, '1-parts-verdict'), dir, { recursive: true });
   rmSync(join(dir, 'evidence/parts-check.json'));
   const expected = ['rig-parts check-parts', 'rig-create structure-snapshot', 'rig-parts diff-components',
-    'rig-create diff-classes', 'rig-create advance parts-review'];
+    'rig-create diff-classes', 'rig-create advance rigging'];
   const require = createRequire(import.meta.url);
   const bin = join(require.resolve('@rig-c/parts/package.json'), '..', 'cli.ts');
   for (const prefix of expected) {
@@ -1657,13 +1646,21 @@ test('#557 fresh parts prepares check, structure and diff before advance and the
       expect({ exit: run.exitCode, stderr: run.stderr.toString() }).toEqual({ exit: 0, stderr: '' });
     } else {
       expect(move.role).toBe('agent');
+      if (prefix === 'rig-create advance rigging') {
+        const legacy = join(tempDir(), 'parts-report-legacy');
+        cpSync(dir, legacy, { recursive: true });
+        historicalAdvance(legacy, 'parts-review', CHAIN_NOW);
+        expectRetiredVerdict(nextProject(legacy, CHAIN_NOW), 'review_acts[kind=parts-verdict,draft_id=chain]');
+      }
       expect(runMainCapture(printedArgs(move.command!).slice(1), CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
     }
   }
   const ready = nextProject(dir, CHAIN_NOW);
-  expectRetiredVerdict(ready, 'review_acts[kind=parts-verdict,draft_id=chain]');
+  expect(ready).toMatchObject({ stage: 'rigging', effective_stage: 'rigging' });
+  expect(ready.awaits).toContain('interview.step_plans[step=rigging]');
+  expect(ready.awaits).not.toContain('review_acts[kind=parts-verdict,draft_id=chain]');
   expect(ready.moves.some(move => move.review_act?.kind === 'signoff')).toBe(false);
-  expect(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')).stage).toBe('parts-review');
+  expect(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')).stage).toBe('rigging');
 });
 
 
@@ -1795,7 +1792,7 @@ test('#561 tower shows rig repair at post-interview and gates only covered appro
   const report = JSON.parse(result.stdout) as NextReport;
   const stale = { code: 'PLAN_STEP_PREDATES_ANSWER', field: 'plan.steps[bones]' };
   const repair = { field: 'plan.steps[bones]', awaits: 'plan.steps[bones]', command: expect.stringContaining('plan revise bones ') };
-  expect(report.effective_stage).toBe('post-interview');
+  expect(report.effective_stage).toBe('motion');
   expect(report.refusals).toContainEqual(expect.objectContaining(stale));
   expect(report.refusals.map(finding => finding.code)).toContain('SIGNOFF_ANSWERS_STALE');
   expect(report.moves).toContainEqual(expect.objectContaining(repair));
@@ -1831,7 +1828,7 @@ test('#561 tower shows stale bones repair and missing answered meshes before rig
   }, 'example-numbered/example-project.json'));
   const before = readFileSync(join(dir, 'project.json'));
   const report = nextProject(dir, CHAIN_NOW);
-  expect(report.effective_stage).toBe('rigging-interview');
+  expect(report.effective_stage).toBe('rigging');
   expect(report.refusals).toEqual([expect.objectContaining({ code: 'PLAN_STEP_PREDATES_ANSWER', field: 'plan.steps[bones]' })]);
   expect(report.moves.map(move => printedArgs(move.command!).slice(1, 4))).toEqual([
     ['plan', 'revise', 'bones'], ['plan', 'add', 'meshes'],
@@ -1954,7 +1951,7 @@ function bouncedPartsFixture(): string {
   cpSync(join(CHAIN_DIR, 'evidence/diff-components.json'), join(dir, 'evidence/diff-components.json'));
   expect(runMainCapture(['structure-snapshot', dir, '--draft', 'chain', '--out', 'evidence/structure-chain.json'], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
   expect(runMainCapture(['diff-classes', dir, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
-  expect(runMainCapture(['advance', 'parts-review', dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'parts-review', CHAIN_NOW);
   recordPartsReceipt(dir, 'chain', CHAIN_NOW, 'changes-requested');
   return dir;
 }
@@ -1967,8 +1964,8 @@ test('#557 bounced parts verdict preserves the rejected draft and its feedback w
   expect(latestPartsVerdictStatus(project, 'chain')).toBe('changes-requested');
   const next = nextProject(dir, CHAIN_NOW);
   expect(next.refusals).toEqual([]);
-  expect(next.stage).toBe('parts-review');
-  expect(next.effective_stage).toBe('parts-review');
+  expect(next.stage).toBe('parts');
+  expect(next.effective_stage).toBe('parts');
   expect(next.moves).toEqual([expect.objectContaining({
     role: 'agent', field: 'drafts[chain]', awaits: 'drafts[chain]', command: null,
     act: expect.stringContaining('preserve the draft and its evidence'),
@@ -1983,7 +1980,7 @@ test('#1030 a current parts-review project keeps rejected draft feedback without
   writeFileSync(file, JSON.stringify({ ...project, current: {} }));
   const next = nextProject(dir, CHAIN_NOW);
   expect(next.refusals).toEqual([]);
-  expect(next.effective_stage).toBe('parts-review');
+  expect(next.effective_stage).toBe('parts');
   expect(next.moves).toContainEqual(expect.objectContaining({ field: 'drafts[chain]', command: null,
     act: expect.stringContaining("Read the owner's comments in Review") }));
   expect(next.moves).toContainEqual(expect.objectContaining({ command: expect.stringContaining('rig-create record parts ') }));
@@ -2022,7 +2019,7 @@ test('#557 a retained replacement draft discovers fresh evidence and reports the
   }
   const ready = nextProject(dir, CHAIN_NOW + 1000);
   expect(ready.refusals).toEqual([]);
-  expect(ready.stage).toBe('parts-review');
+  expect(ready.stage).toBe('parts');
   expectRetiredVerdict(ready, `review_acts[kind=parts-verdict,draft_id=${id}]`);
   expect(ready.moves.some(move => move.command?.includes('advance ') || move.command?.includes('reopen '))).toBe(false);
   for (const [index, path] of retained.entries()) expect(readFileSync(join(dir, path))).toEqual(bytes[index]);
@@ -2048,8 +2045,7 @@ test('#557 initial parts-review with many historical drafts reuses global eviden
   expect(arr(beforeAdvance.advances).map(obj).filter(move => move.from_stage === 'parts' && move.stage === 'parts-review')).toEqual([]);
   expect(runMainCapture(['structure-snapshot', dir, '--draft', id, '--out', `evidence/structure-${id}.json`], CHAIN_NOW + 4000)).toMatchObject({ code: 0, stderr: '' });
   expect(runMainCapture(['diff-classes', dir, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], CHAIN_NOW + 4000)).toMatchObject({ code: 0, stderr: '' });
-  expect(runMainCapture(['advance', 'parts-review', dir, '--parts-check', 'evidence/parts-check.json',
-    '--parts', `derived/drafts/${id}/input`], CHAIN_NOW + 4000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'parts-review', CHAIN_NOW + 4000, `derived/drafts/${id}/input`);
   const before = readFileSync(file);
   const project = JSON.parse(before.toString()) as JsonObject;
   const arrival = arr(project.advances).map(obj).filter(move => move.from_stage === 'parts' && move.stage === 'parts-review').at(-1)!;
@@ -2060,9 +2056,13 @@ test('#557 initial parts-review with many historical drafts reuses global eviden
   const retained = paths.map(path => readFileSync(join(dir, path)));
   const next = nextProject(dir, CHAIN_NOW + 5000);
   expect(next.refusals).toEqual([]);
-  expect(next.stage).toBe('parts-review');
-  expect(next.effective_stage).toBe('parts-review');
-  expectRetiredVerdict(next, `review_acts[kind=parts-verdict,draft_id=${id}]`);
+  expect(next.stage).toBe('parts');
+  expect(next.effective_stage).toBe('parts');
+  const verdictAwait = `review_acts[kind=parts-verdict,draft_id=${id}]`;
+  expect(next.awaits).toContain(verdictAwait);
+  expect(next.moves).toContainEqual(expect.objectContaining({
+    role: 'human', awaits: verdictAwait, command: null, act: expect.stringContaining('NUMBERED_ACT_RETIRED'),
+  }));
   expect(next.moves.some(move => move.role === 'producer')).toBe(false);
   expect(next.moves.some(move => move.command?.startsWith('rig-create structure-snapshot') || move.command?.startsWith('rig-create diff-classes'))).toBe(false);
   expect(next.awaits.some(path => path.includes(`evidence/parts-${id}`))).toBe(false);
@@ -2180,7 +2180,7 @@ test('#596 numbered post with an open step stays read-only until there is a curr
     command: `rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json`,
   });
   expect(currentBeforeContract.moves.some(move => move.command?.startsWith('rig-create direction --adopt '))).toBe(false);
-  expect(currentBeforeContract.moves.some(move => move.command?.startsWith('rig-create advance direction-review '))).toBe(false);
+  expect(currentBeforeContract.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
   writeFileSync(file, beforeContract);
   expect(runMainCapture(['direction', '--adopt', dir], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
 
@@ -2658,7 +2658,7 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
     source: 'synthetic example',
   });
   seedStoredVersionSignoff(dir, 'rig-review', 3, { by: 'user', at: acceptAt, verbatim: approvalWords });
-  expect(runMainCapture(['advance', 'post-interview', dir], acceptAt + 1000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'post-interview', acceptAt + 1000);
   for (const q of ['camera_depth', 'post_timing', 'post_composition']) {
     const optProject = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
     const set = JSON.parse(readFileSync(join(CHAIN_DIR, `evidence/interview/${q}.json`), 'utf8')) as JsonObject;
@@ -2682,7 +2682,7 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
   }
   testClock.set(new Date(acceptAt + 2000));
   signoffCommand(['post-interview', dir, '--by', 'user', '--verbatim-file', join(dir, 'evidence/approval.txt')]);
-  expect(runMainCapture(['advance', 'post', dir], acceptAt + 3000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'post', acceptAt + 3000);
   testClock.set(new Date(acceptAt + 3000));
   for (const id of ['camera', 'timing', 'composition']) {
     stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
@@ -2733,7 +2733,7 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
       acceptAt + 4000,
     ).exit,
   ).toBe(0);
-  expect(runMainCapture(['advance', 'direction-review', dir], acceptAt + 5000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'direction-review', acceptAt + 5000);
 
   const atDirectionReview = nextProject(dir, acceptAt + 5000);
   expect(atDirectionReview.refusals).toEqual([]);
@@ -2779,10 +2779,10 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
     source: 'synthetic example',
   });
   seedStoredVersionSignoff(dir, 'rig-review', 5, { by: 'user', at: acceptV5At, verbatim: approvalWords });
-  expect(runMainCapture(['advance', 'post-interview', dir], acceptV5At + 1000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'post-interview', acceptV5At + 1000);
   testClock.set(new Date(acceptV5At + 2000));
   signoffCommand(['post-interview', dir, '--by', 'user', '--verbatim-file', join(dir, 'evidence/approval.txt')]);
-  expect(runMainCapture(['advance', 'post', dir], acceptV5At + 3000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'post', acceptV5At + 3000);
   testClock.set(new Date(acceptV5At + 3000));
   for (const id of ['camera', 'timing', 'composition']) {
     stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
@@ -2807,7 +2807,7 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
       acceptV5At + 4000,
     ).exit,
   ).toBe(0);
-  expect(runMainCapture(['advance', 'direction-review', dir], acceptV5At + 5000)).toMatchObject({ code: 0, stderr: '' });
+  historicalAdvance(dir, 'direction-review', acceptV5At + 5000);
 
   const afterSignedPostReopen = nextProject(dir, acceptV5At + 5000);
   expect(afterSignedPostReopen.refusals).toEqual([]);
@@ -2971,8 +2971,8 @@ test('#587 after a parts-review reopen, next reports the retired verdict gate on
     const snapshot = readFileSync(file);
     const report = nextProject(dir, reopenAt + 4000);
     expect(readFileSync(file)).toEqual(snapshot);
-    expect(report.stage).toBe('parts-review');
-    expect(report.effective_stage).toBe('parts-review');
+    expect(report.stage).toBe('parts');
+    expect(report.effective_stage).toBe('parts');
     expect(report.refusals).toEqual([]);
     expect(report.awaits).toEqual([`review_acts[kind=parts-verdict,draft_id=${draftId}]`]);
     expect(report.moves.some(m => m.command?.includes('rig-version'))).toBe(false);
@@ -2991,8 +2991,8 @@ test('#656 after a reopen to rigging-interview with a lapsed post-interview sign
   plantLegacyReopen(dir, 'rigging-interview', { by: 'owner', wordsFile: words });
 
   const report = nextProject(dir, reopenAt);
-  expect(report.stage).toBe('rigging-interview');
-  expect(report.effective_stage).toBe('rigging-interview');
+  expect(report.stage).toBe('rigging');
+  expect(report.effective_stage).toBe('rigging');
   expect(report.refusals).toEqual([]);
 
   const postMoves = report.moves.filter(m => m.awaits === 'signoffs[stage=post-interview]');
@@ -3026,7 +3026,7 @@ test.each([
   const report = nextProject(dir, CHAIN_NOW);
   expect(report.effective_stage).toBe('rigging');
   expect(report.moves.some(move => (move.command ?? '').includes('job open') && (move.command ?? '').includes('--rig'))).toBe(false);
-  expect(report.moves.some(move => move.command === `rig-create advance rig-review ${dir}`)).toBe(advance);
+  expect(report.moves.some(move => move.command === `rig-create advance motion ${dir}`)).toBe(advance);
   // #681: motion has no checkpoint, so it goes from in-progress straight to done.
   if (!advance) expect(report.moves.map(move => move.command)).toContain(`rig-create step-status motion done ${dir} --by agent`);
 });

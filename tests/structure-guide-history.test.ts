@@ -4,14 +4,14 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { optionContext } from '../src/choices.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
-import { STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
+import { HISTORICAL_STAGE_VALUES, STAGE_ORDER_SPEC } from '../src/stages.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { advanceCommand, checkProject, diffClassesCommand, interviewAnswerCommand,
+import { checkProject, diffClassesCommand, interviewAnswerCommand,
   inputCommand, interviewCommand, interviewOptionsCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
-import { plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 import { partsPackage, writeReviewedInput } from './parts-package.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
@@ -20,6 +20,18 @@ import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
 afterEach(() => testClock.reset());
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 const save = (dir: string, project: JsonObject): void => writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
+function historicalAdvance(dir: string, stage: string): JsonObject {
+  if (stage === 'parts-review') withPartsCheck(dir);
+  const project = read(dir);
+  // The live signoff writer normalizes the cursor. The older advance still left its exact prior stage.
+  const previous = arr(project.advances).at(-1);
+  if (stage === 'rigging' && project.stage === 'rigging' && previous && obj(previous).stage === 'rigging-interview') {
+    project.stage = 'rigging-interview';
+  }
+  const entry = plantHistoricalAdvance(dir, project, stage, testClock.now());
+  save(dir, project);
+  return entry;
+}
 const sha = (bytes: string): string => createHash('sha256').update(bytes).digest('hex');
 function put(dir: string, path: string, bytes: string | Buffer): void {
   mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), bytes);
@@ -69,7 +81,7 @@ function version(dir: string, n: number, at: string): JsonObject {
 function retainedDelta(): string {
   testClock.set('2026-11-20T00:00:00Z');
   const dir = fixture(p => {
-    p.stage = 'parts-review'; p.stage_values = [...STAGE_VALUES]; p.versions = [];
+    p.stage = 'parts-review'; p.stage_values = [...HISTORICAL_STAGE_VALUES]; p.versions = [];
     obj(p.interview).order = { spec: STAGE_ORDER_SPEC, adopted_at: '2026-11-19T00:00:00Z' };
     p.signoffs = arr(p.signoffs).filter(s => ['interview', 'plan-approved', 'parts'].includes(String(obj(s).stage)));
     for (const id of ['bones', 'meshes', 'constraints', 'motion']) supersede(waypoint(p, id), 'guide', null);
@@ -90,9 +102,9 @@ function retainedDelta(): string {
   testClock.set('2026-11-19T00:00:01Z');
   plantLegacyReopen(dir, 'plan-approved', { by: 'owner', wordsFile: join(dir, 'words.txt') });
   testClock.set('2026-11-19T00:00:02Z'); signoffCommand(['plan-approved', dir, ...words(dir)]);
-  advanceCommand(['parts', dir]);
+  historicalAdvance(dir, 'parts');
   testClock.set('2026-11-19T00:00:03Z'); completeParts(dir);
-  advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+  historicalAdvance(dir, 'parts-review');
   diffClassesCommand([dir, '--diff-report', EXAMPLE_DIFF_REPORT, '--component', 'p10-n3=in-painting:synthetic', '--component', 'p1000-n3=in-painting:synthetic', '--by', 'agent']);
   testClock.set('2026-11-20T00:00:00Z'); approveParts(dir, 'a');
   const p = read(dir); obj(p.plan).rigging_drafted_at = '2026-11-21T00:00:00Z';
@@ -102,8 +114,8 @@ function retainedDelta(): string {
     guide.at = '2026-11-21T00:00:00Z'; guide.verbatim = 'Synthetic approved mesh delta.';
     supersede(waypoint(p, id), 'guide', guide);
   }
-  save(dir, p); testClock.set('2026-11-22T00:00:00Z'); advanceCommand(['rigging-interview', dir]);
-  signoffCommand(['rigging-interview', dir, ...words(dir)]); advanceCommand(['rigging', dir]);
+  save(dir, p); testClock.set('2026-11-22T00:00:00Z'); historicalAdvance(dir, 'rigging-interview');
+  signoffCommand(['rigging-interview', dir, ...words(dir)]); historicalAdvance(dir, 'rigging');
   const built = read(dir); arr(built.versions).push(version(dir, 1, '2026-11-23T00:00:00Z')); save(dir, built);
   expect(checkProject(dir).refusals).toEqual([]);
   return dir;
@@ -122,10 +134,10 @@ function prepareRenewal(dir: string): ReturnType<typeof showQuestion> {
   testClock.set('2026-11-24T00:00:00Z');
   plantLegacyReopen(dir, 'parts', { by: 'owner', wordsFile: join(dir, 'words.txt') });
   testClock.set('2026-11-24T01:00:00Z'); completeParts(dir);
-  advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+  historicalAdvance(dir, 'parts-review');
   testClock.set('2026-11-25T00:00:00Z'); approveParts(dir, 'b');
   testClock.set('2026-11-26T00:00:00Z'); interviewOptionsCommand(['--adopt', dir]);
-  advanceCommand(['rigging-interview', dir]);
+  historicalAdvance(dir, 'rigging-interview');
   return showQuestion(dir, 'meshes');
 }
 
@@ -158,7 +170,7 @@ test('meshes choice renewal preserves approved v1 structure delta and interview 
   }
   testClock.set('2026-11-27T00:00:00Z');
   expect(signoffCommand(['rigging-interview', dir, ...words(dir)]).exit).toBe(0);
-  advanceCommand(['rigging', dir]);
+  historicalAdvance(dir, 'rigging');
   expect(checkProject(dir).refusals).toEqual([]);
   expect(interviewCommand(['--check', dir, '--json']).exit).toBe(0);
   expect(JSON.stringify(arr(read(dir).versions)[0])).toBe(frozenV1);

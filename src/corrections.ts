@@ -938,11 +938,13 @@ export function checkCorrections(ctx: { dir: string; project: JsonObject; refusa
   }
   // Accepted verdicts and downstream stages also cannot use an unresolved current correction.
   const amendments = collectAmendments(project, []);
+  const cursor = project.stage === 'motion' ? 'post-interview'
+    : project.stage === 'direction' ? 'direction-review' : String(project.stage);
   for (const stage of CORRECTION_STAGES) {
     const accepted = bindings(project.versions).some(v => bindings(v.verdicts).some(d => d.review === stage && d.verdict === 'accepted' && date(d.at) > date(isObject(contract) ? contract.adopted_at : undefined) && liveSignoff(reopens, stage, date(d.at))));
     const awaitsReapproval = amendments.some(a => stageIndex(a.stage) <= stageIndex(stage))
       && !collectSignoffs(project, []).some(s => s.stage === stage && s.checkpoint === null && liveSignoff(reopens, stage, s.at));
-    if (accepted || (stageIndex(String(project.stage)) > stageIndex(stage) && !awaitsReapproval)) {
+    if (accepted || (stageIndex(cursor) > stageIndex(stage) && !awaitsReapproval)) {
       for (const f of correctionApprovalFindings(project, stage)) if (!refusals.some(x => x.code === f.code && x.path === f.path)) refusals.push(f);
     }
   }

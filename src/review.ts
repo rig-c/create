@@ -285,9 +285,10 @@ function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport,
 function currentHandoff(dir: string, project: JsonObject, rig: number | null, now: number, includeInputCoverageWarnings: boolean): CurrentHandoff {
   if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
   const node = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(node)) refuse('RIG_VERSION_UNACCEPTED', 'current.rig: record the rig with rig-create record rig and advance past rig-review before handoff');
-  if (stageIndex(String(project.stage)) <= stageIndex(RIG_REVIEW)) {
-    refuse('RIG_VERSION_UNACCEPTED', 'current.rig: advance past rig-review before handoff');
+  if (!isObject(node)) refuse('RIG_VERSION_UNACCEPTED', 'current.rig: record the rig with rig-create record rig and advance to motion before handoff');
+  const stage = String(project.stage);
+  if (stage !== 'motion' && stage !== 'direction' && stageIndex(stage) <= stageIndex(RIG_REVIEW)) {
+    refuse('RIG_VERSION_UNACCEPTED', 'current.rig: advance to motion before handoff');
   }
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);

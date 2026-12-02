@@ -191,7 +191,7 @@ test.each([['default', []], ['explicit', ['--structure-file', structure]]] as co
     changes: [{ path: manifest, sha256: jobHash(readFileSync(join(root, manifest))) }], by: 'synthetic-owner' })]);
   const report = checkProject(root, amended, { now: amendedAt });
   expect(report.refusals).toEqual([]);
-  expect(report.effective_stage).toBe('parts-review');
+  expect(report.effective_stage).toBe('parts');
   expect(report.amendments?.[0]?.lapsed.map(row => row.stage)).toEqual(['parts-review', 'rigging-interview']);
   expect(report.amendments?.[0]?.keep_by_binding).toEqual([]);
   expect((amended.plan as { steps: JsonObject[] }).steps.map(step => step.status)).toEqual(['done', 'done', 'pending', 'pending', 'pending', 'pending']);
@@ -218,7 +218,7 @@ test.each([['default', []], ['explicit', ['--structure-file', structure]]] as co
   expect(readFileSync(join(root, evidence.path), 'utf8')).toBe(actBytes);
   const checked = checkProject(root, signed, { now: signedAt });
   expect(checked.refusals).toEqual([]);
-  expect(checked.effective_stage).toBe('rigging-interview');
+  expect(checked.effective_stage).toBe('rigging');
   expect(liveSignoff(collectReopens(signed, []), 'rigging-interview', Date.parse(String(previous.at(-1)?.at)))).toBe(false);
   expect(latestPartsApproval(signed)).toEqual(signature);
   const approval = rigPartsApproval(signed, { registration: { at: iso(signedAt + 1000) }, accepted_parts: partsApprovalIdentity(signature)! });

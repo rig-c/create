@@ -7,7 +7,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { DirectionError } from './direction.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
-import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
+import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublicationStage, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
 import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isRecordResult, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
@@ -513,7 +513,7 @@ export function assertRequestedDraft(root: string, requested?: string, now = Dat
   if (requested !== undefined && !ids.includes(requested)) {
     refuse('JOB_DRAFT_UNKNOWN', `project.json.drafts: no recorded draft has id ${requested}; drafts[] is read-only — name a recorded draft id, or record current outputs with rig-create record parts --from <dir> --config <file> and inspect with rig-create job open --current parts`);
   }
-  const stage = checkProject(root, project, { now, readOnly: true }).effective_stage;
+  const stage = draftPublicationStage(root, project, now);
   if (requested !== undefined && stage === 'rigging') {
     const draft = publishedDraft(project, requested);
     const change = riggingDraftPartsChange(root, project, draft, stage);
@@ -640,7 +640,7 @@ function requestedRecordPublication(root: string, question: QuestionSelection | 
     const items = collectItems(project, { collection: loadCollection(root, project) });
     let questions: readonly string[];
     if (question === true) {
-      const effectiveStage = checkProject(root, project, { now, readOnly: true, recordPublication: true }).effective_stage;
+      const effectiveStage = checkProject(root, project, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage;
       const stage = optionPublicationStage(project, effectiveStage, now);
       questions = items.filter(item => item.record.pending_options !== undefined
         && interviewStageOfGuide(item.id, item.kind === 'post', hasStageOrder(project)) === stage).map(item => item.id);
@@ -663,7 +663,7 @@ function requestedRecordPublication(root: string, question: QuestionSelection | 
       const path = `project.json.${pendingInterviewOptionsPath(item)}`;
       const binding = item.record.pending_options;
       if (binding === undefined) {
-        const stage = checkProject(root, project, { now, readOnly: true, recordPublication: true }).effective_stage;
+        const stage = checkProject(root, project, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage;
         refuse('JOB_RECORD_SUBJECT_INVALID', `${path}: no pending option set at effective stage ${stage ?? 'unknown'}; ${optionPublicationRemedy(root, project, item, stage, now)}`);
       }
       if (!isObject(binding) || typeof binding.path !== 'string') {

@@ -10,7 +10,9 @@ import { join } from 'node:path';
 import { closeCreateJob } from '../src/job-host.ts';
 import { jobHostStateRoot, jobPrivateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
+import { partsCheckRecord } from '../src/parts-check.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { plantHistoricalAdvance } from './fixtures.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
@@ -154,7 +156,12 @@ async function preparedParts(): Promise<string> {
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   expect(await cli(root, ['structure-snapshot', root, '--draft', 'chain', '--out', 'evidence/structure-chain.json'])).toMatchObject({ exit: 0 });
   expect(await cli(root, ['diff-classes', root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'])).toMatchObject({ exit: 0 });
-  expect(await cli(root, ['advance', 'parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'])).toMatchObject({ exit: 0 });
+  const project = read(root);
+  const arrival = plantHistoricalAdvance(root, project, 'parts-review', Date.now());
+  const receipt = partsCheckRecord(root, 'evidence/parts-check.json', 'derived/drafts/chain/input', 'advances[].parts_check');
+  if ('refusal' in receipt) throw new Error(receipt.refusal.message);
+  arrival.parts_check = receipt.record;
+  write(root, project);
   return root;
 }
 
@@ -249,8 +256,15 @@ test('#690 prepareDraftIntent defers an unready draft with no owner ask and prep
   cpSync(join(root, 'evidence/diff-components.json'), join(root, 'evidence/parts-chain-2/diff-components.json'));
   expect(await cli(root, ['diff-classes', root, '--diff-report', 'evidence/parts-chain-2/diff-components.json', '--by', 'agent'])).toMatchObject({ exit: 0 });
   const afterNext = await cli(root, ['next', root, '--json']);
-  expect((JSON.parse(afterNext.stdout).moves as { awaits: string; act: string }[])
-    .some(move => move.awaits === 'review_acts[kind=parts-verdict,draft_id=chain-2]' && move.act.includes('NUMBERED_ACT_RETIRED'))).toBe(true);
+  expect(afterNext.exit, afterNext.stderr || afterNext.stdout).toBe(0);
+  expect(JSON.parse(afterNext.stdout), afterNext.stdout).toMatchObject({
+    stage: 'parts', effective_stage: 'parts', refusals: [],
+    moves: expect.arrayContaining([expect.objectContaining({
+      awaits: 'review_acts[kind=parts-verdict,draft_id=chain-2]',
+      command: null,
+      act: expect.stringContaining('NUMBERED_ACT_RETIRED'),
+    })]),
+  });
   const shown = await cli(root, ['job', 'open', root, '--draft', 'chain-2', '--reviewer', 'synthetic-owner', '--role', 'owner']);
   expect(shown).toMatchObject({ exit: 0, stderr: '' });
   const after = publicationId(root);
@@ -288,11 +302,11 @@ test('#690 advance keeps the open numbered rig page unchanged', async () => {
   const opening = await open(root, ['--rig', '1']);
   const before = publicationId(root);
   expect(opening.lines).toEqual([`job: rig v1 published (publication ${before})`]);
-  const advanced = await cli(root, ['advance', 'rig-review', root]);
+  const advanced = await cli(root, ['advance', 'motion', root]);
   const after = publicationId(root);
   expect({ exit: advanced.exit, stderr: advanced.stderr }).toEqual({ exit: 0, stderr: '' });
   expect(after).toBe(before);
-  expect(advanced.stdout.trim()).toBe('advance: rigging -> rig-review');
+  expect(advanced.stdout.trim()).toBe('advance: rigging -> motion');
   expect(pendingPublications(root)).toEqual([]);
   const binding = readWriterBinding(root)!;
   expect(readAcknowledgedPublication(root, binding.jobId, after)?.subjects).toEqual([]);

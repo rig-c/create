@@ -177,8 +177,8 @@ test('#1077 next offers owner-language set before job open when owner language i
       const atParts = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
       atParts.owner = { language: 'en' };
       atParts.stage = 'parts';
-      atParts.signoffs = asArray(atParts.signoffs).slice(0, 2);
-      atParts.advances = asArray(atParts.advances).slice(0, 2);
+      atParts.signoffs = asArray(atParts.signoffs).filter(signoff => isObject(signoff) && signoff.stage === 'parts-review');
+      atParts.advances = [];
       delete (atParts.current as JsonObject).rig;
       delete (atParts.current as JsonObject).motion;
       delete (atParts.current as JsonObject).direction;

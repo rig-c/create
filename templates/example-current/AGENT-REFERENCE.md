@@ -5,7 +5,7 @@
 - Use the owner's declared `owner.language` for authored text shown in Review.
   Get the preference from the owner and follow the field list in the agent guide.
 - **Projection.** Ask and record it per [CHECKS.md § Projection and ground](https://github.com/rig-c/create/blob/main/docs/CHECKS.md#projection-and-ground).
-- **Head turn is a rig decision.** Ask `turn` at rigging-interview: fixed view
+- **Head turn is a rig decision.** Ask `turn` during rigging. The choices are fixed view
   or head turn with depth. Record the chosen route and reason in the `turn`
   plan step text. Default to per-part depth: parts 2.72.0's `docs/DEPTH.md`
   describes it as better by eye. Run `depth-prepare`, the supplied model,
@@ -74,9 +74,11 @@
 
 ## Resuming current work with `next`
 
-- **Current motion and Parts scene at `post`.** `next`'s motion render move
-  needs `--fps`, plus `--loop-seam-bar` and `--loop-seam-cap` when
-  `specs/motion/loop-seam.json` declares a seam budget. Point the Parts scene's
+- **Motion and Direction.** In `motion`, render from the recorded rig with
+  `--fps` and the seam flags that `next` prints when
+  `specs/motion/loop-seam.json` declares a budget. Record the motion before
+  `advance direction`. In `direction`, propose the plan, register the background
+  and ask for one `post_composition` choice. Point the Parts scene's
   `characters[0].build` at a separate in-project folder holding the recorded
   `outputs/parts/rig/` tree without run records (`parts.json`, any declared
   `painting_in_rig.png` and `parts/*`), `rig/rig.json`, `rig/motion.json`,
@@ -94,7 +96,7 @@
   in dependency order. Use `step-status` to complete reset steps, including
   steps from earlier stages. The recorded stage stays in place during this
   work. Each redo row points to the amendment that reset the step.
-  A hash-clean rig can be handed off after rig review once any rig steps
+  A hash-clean rig can be handed off from `motion` onward once any rig steps
   reset by an interview-answer amendment are done.
 
 ## What to read, and why

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { asArray, isObject, type CheckReport, type Finding } from './check.ts';
 import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
-import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256 } from './current.ts';
+import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -23,10 +23,23 @@ export function acquireAdvanceJobWrite(dir: string, _stage?: string): () => void
 export function currentAdvanceOutputFinding(
   dir: string,
   project: JsonObject,
-  stage: 'rig-review' | 'direction-review',
+  stage: 'rig-review' | 'direction-review' | 'direction' | 'accepted',
   checked?: Pick<CheckReport, 'refusals' | 'warnings'>,
 ): Finding | undefined {
-  const kind = stage === 'rig-review' ? 'rig' : 'direction';
+  const kinds: CurrentKind[] = stage === 'direction' ? ['rig', 'motion'] : stage === 'rig-review' ? ['rig'] : ['direction'];
+  for (const kind of kinds) {
+    const finding = boundAdvanceOutputFinding(dir, project, kind, stage, checked);
+    if (finding) return finding;
+  }
+}
+
+function boundAdvanceOutputFinding(
+  dir: string,
+  project: JsonObject,
+  kind: CurrentKind,
+  stage: string,
+  checked?: Pick<CheckReport, 'refusals' | 'warnings'>,
+): Finding | undefined {
   const path = `current.${kind}`;
   const node = isObject(project.current) ? project.current[kind] : undefined;
   if (!isObject(node)) {
@@ -73,31 +86,18 @@ export function commitAdvance(
   const last = asArray(project.advances).filter(isObject).at(-1);
   const from = last?.stage === stage && typeof last.from_stage === 'string' && last.from_stage ? last.from_stage : undefined;
   const subject = toolSubject('advance', from ? `${from} -> ${stage}` : stage);
-  const serialized = `${JSON.stringify(project, null, 2)}\n`;
-  if (!isPublishAdvanceStage(stage) || !readWriterBinding(dir)) {
-    assertCleanProjectStep(dir, ['project.json']);
-    assertCleanProjectStep(dir, assets, true);
-    const preWrite = original ?? readFileSync(file);
-    const temp = join(dir, `.project.json.advance-${process.pid}-${crypto.randomUUID()}`);
-    try {
-      defaultWriteRecord(temp, file, Buffer.from(serialized));
-    } finally {
-      rmSync(temp, { force: true });
-    }
-    commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite, subject);
-    return;
-  }
-  // Current stage approval happens in owner chat. The advance can leave the existing Review page open.
-  if (isCurrentProject(project)) {
+  // Canonical moves reach this commit only after the writer has checked the full candidate.
+  if (isPublishAdvanceStage(stage) && readWriterBinding(dir) && isCurrentProject(project)) {
     const finding = currentAdvanceOutputFinding(dir, project, stage);
     if (finding) refuse(finding.code, finding.message);
   }
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, assets, true);
   const preWrite = original ?? readFileSync(file);
-  const temp = join(dir, `.project.json.advance-${process.pid}-${Date.now()}`);
+  const temp = join(dir, `.project.json.advance-${process.pid}-${crypto.randomUUID()}`);
+  const bytes = Buffer.from(`${JSON.stringify(project, null, 2)}\n`);
   try {
-    writeRecord(temp, file, Buffer.from(serialized));
+    writeRecord(temp, file, bytes);
   } finally {
     rmSync(temp, { force: true });
   }

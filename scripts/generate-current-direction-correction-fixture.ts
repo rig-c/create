@@ -12,6 +12,7 @@ import { ownerLanguageCommand } from '../src/owner-language-writer.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { signoffCommand } from '../src/signoff.ts';
+import { HISTORICAL_STAGE_VALUES } from '../src/stages.ts';
 import { sorted } from '../src/step-hash.ts';
 import { readTemplate, type JsonObject } from '../src/templates.ts';
 
@@ -153,7 +154,7 @@ export function generateCurrentDirectionCorrectionFixture(dir: string): Record<s
     schema: template.schema as string,
     name: 'synthetic-current-direction-correction',
     stage: 'direction-review',
-    stage_values: template.stage_values as string[],
+    stage_values: [...HISTORICAL_STAGE_VALUES],
     inputs: [],
     interview: {
       held: true,

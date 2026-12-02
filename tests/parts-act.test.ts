@@ -18,7 +18,8 @@ import { interviewOptionsCommand, interviewAnswerCommand } from '../src/choice-w
 import { interviewStageOfGuide } from '../src/stages.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
+import { plantHistoricalAdvance } from './fixtures.ts';
 import { amendCommand } from '../src/amend.ts';
 import { latestPartsApproval } from '../src/structure.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
@@ -172,11 +173,20 @@ function prepTime(project: JsonObject): number {
     .filter(Number.isFinite);
   return Math.max(EXAMPLE_ANCHOR, ...times) + 1_000;
 }
+function retainPartsReviewArrival(root: string, at: number): void {
+  const sealed = read(join(import.meta.dir, '../templates/example-chain'));
+  const arrival = (sealed.advances as JsonObject[]).find(move => move.stage === 'parts-review')!;
+  const project = read(root);
+  project.stage = 'parts-review';
+  project.advances = [...(project.advances as JsonObject[]), { ...arrival, at: new Date(at).toISOString() }];
+  write(root, project);
+}
+
 async function readyForVerdict(root: string, host: JobOwnerHost): Promise<void> {
   const prepNow = prepTime(read(root));
   structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']);
   diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], prepNow);
-  advanceCommand(['parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], prepNow);
+  retainPartsReviewArrival(root, prepNow);
   await publishHistoricalDraft(root, host, 'chain');
 }
 async function submit(
@@ -254,8 +264,7 @@ async function submit(
 
 function prepareSignoff(root: string, _evidence: string): void {
   structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']);
-  advanceCommand(['parts-review', root,
-    '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], Date.now());
+  retainPartsReviewArrival(root, Date.now());
   diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], Date.now());
 }
 function sign(root: string, _evidence: string): void {
@@ -547,7 +556,9 @@ test('competing human value flags refuse without record mutation', async () => {
 }, SINGLE_ACT_TIMEOUT_MS);
 
 function answerRiggingInterview(root: string): void {
-  advanceCommand(['rigging-interview', root], Date.now());
+  const project = read(root);
+  plantHistoricalAdvance(root, project, 'rigging-interview', Date.now());
+  write(root, project);
   const items = collectItems(read(root), { collection: null })
     .filter(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'rigging-interview');
   for (const item of items) {

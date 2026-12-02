@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { checkProject as checkCandidate, collectItems, interpretProjectStage } from '../src/check.ts';
 import { optionContext } from '../src/choices.ts';
 import { sha256, treeFiles } from '../src/current.ts';
 import type { OpenDirectionComment } from '../src/feedback.ts';
@@ -8,19 +9,20 @@ import { closeCreateJob, openCreateJob } from '../src/job-host.ts';
 import { readWriterBinding } from '../src/job-outbox.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
+import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { advanceCommand, amendCommand, checkProject, correctionCommand, directionCommand, interviewAnswerCommand, interviewOptionsCommand,
+import { amendCommand, checkProject, correctionCommand, directionCommand, interviewAnswerCommand, interviewOptionsCommand,
   planCommand, sceneCommand, signoffCommand, stepStatusCommand, TEST_NOW, testClock } from './clock.ts';
 import { seedRetainedDirectionPost, seedRetainedRigVersion } from './numbered-seed.ts';
 import { composeRunFixture } from './direction-compose-fixture.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, obj, plantHistoricalAdvance } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 import { seedStoredVerdict, seedStoredVersionSignoff } from './historical-review-fixture.ts';
 
 const feedbackPath = 'versions[v3].verdicts[0]';
 
 function expectDirectionOnly(report: NextReport): void {
-  expect(report).toMatchObject({ stage: 'direction-review', effective_stage: 'direction-review', accepted: false, refusals: [] });
+  expect(report).toMatchObject({ stage: 'direction', effective_stage: 'direction', accepted: false, refusals: [] });
   expect(report.moves.some(move => move.field === 'current.rig' || move.field === 'current.motion'
     || /rig-create (?:record (?:rig|motion)|advance accepted)\b/.test(move.command ?? ''))).toBe(false);
 }
@@ -74,7 +76,7 @@ test('#1106 next routes a live numbered direction bounce through current outputs
     seedStoredVerdict(dir, 3, { review: 'direction-review', verdict: 'bounced', by: 'user',
       at: testClock.now(), verbatim: readFileSync(bounce, 'utf8'), source: 'synthetic review' });
     const checked = checkProject(dir);
-    expect(checked).toMatchObject({ stage: 'accepted', effective_stage: 'direction-review', refusals: [] });
+    expect(checked).toMatchObject({ stage: 'accepted', effective_stage: 'direction', refusals: [] });
     expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'FEEDBACK_OPEN', path: feedbackPath }));
 
     const numbered = readNext();
@@ -131,8 +133,11 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
   const recordPath = join(dir, 'project.json');
   const project = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
   const current = obj(project.current);
-  project.stage = 'post';
-  project.advances = arr(project.advances).slice(0, -2);
+  const advances = arr(project.advances).map(obj);
+  const motionArrival = advances.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === 'motion');
+  if (motionArrival < 0) throw new Error('worked example has no canonical motion arrival');
+  project.stage = 'motion';
+  project.advances = advances.slice(0, motionArrival + 1);
   const retainSignoff = (row: JsonObject) => !['rig-review', 'post-interview', 'direction-review'].includes(String(row.stage));
   project.signoffs = arr(project.signoffs).map(obj).filter(retainSignoff);
   for (const advance of arr(project.advances).map(obj)) {
@@ -160,9 +165,10 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
   const save = () => writeFileSync(recordPath, `${JSON.stringify(project, null, 2)}\n`);
   const motionMoves = () => {
     const report = JSON.parse(nextCommand([dir, '--json'], TEST_NOW).stdout) as NextReport;
-    expect(report).toMatchObject({ stage: 'post', effective_stage: 'post', refusals: [] });
+    expect(report).toMatchObject({ stage: 'motion', effective_stage: 'motion', refusals: [] });
     expect(report.open_direction_comments).toBeUndefined();
-    expect(report.moves.some(move => move.field === 'current.rig')).toBe(false);
+    expect(report.moves.filter(move => move.field === 'current.rig'
+      && !move.command?.startsWith(`rig-create job open ${dir} --current rig `))).toEqual([]);
     return report.moves.filter(move => move.field === 'current.motion');
   };
   const render = (build: string) => `(cd ${dir} && rigc render --candidate ${build} --out outputs/motion.next --animation idle --fps '<frames-per-second>')`;
@@ -204,6 +210,15 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
   };
   let now = TEST_NOW;
   const tick = (): void => { testClock.set(++now); };
+  const retainNumberedAdvance = (stage: 'post' | 'direction-review'): void => {
+    const project = read();
+    const from = interpretProjectStage(project, collectItems(project, { collection: null }));
+    if (!from) throw new Error('numbered fixture has no historical cursor');
+    project.stage = from;
+    plantHistoricalAdvance(dir, project, stage, testClock.now());
+    expect(checkCandidate(dir, project, { now: testClock.now(), readOnly: true, forwardWrite: true }).refusals).toEqual([]);
+    put('project.json', project);
+  };
   try {
     // Remesh v2 uses the same painting, assembled parts and rig config as chain v1.
     const source = join(donor, 'outputs/v2');
@@ -236,7 +251,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
       at: testClock.now(), verbatim: readFileSync(words, 'utf8'), source: 'synthetic review' });
     tick();
     seedStoredVersionSignoff(dir, 'rig-review', 3, { by: 'user', at: testClock.now(), verbatim: readFileSync(words, 'utf8') });
-    expect(checkProject(dir)).toMatchObject({ effective_stage: 'post-interview', refusals: [] });
+    expect(checkProject(dir)).toMatchObject({ effective_stage: 'motion', refusals: [] });
 
     const composition: JsonObject = {
       canvas: { width: 128, height: 128 }, plates: [{ name: 'background', image: 'inputs/background.png', at: [0, 0], opaque_backdrop: true }],
@@ -271,7 +286,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     tick();
     expect(signoffCommand(['post-interview', dir, ...say('Use the three revised direction choices.')]).exit).toBe(0);
     tick();
-    expect(advanceCommand(['post', dir]).exit).toBe(0);
+    retainNumberedAdvance('post');
 
     // Partial numbered adoption at post must preserve offers for whichever input is still missing.
     const recordPath = join(dir, 'project.json');
@@ -279,7 +294,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     const beforePostAdoption = readFileSync(recordPath);
     expect(recordCommand(['rig', dir, '--adopt'], testClock.now()).exit).toBe(0);
     const missingMotion = next();
-    expect(missingMotion).toMatchObject({ effective_stage: 'post', refusals: [] });
+    expect(missingMotion).toMatchObject({ effective_stage: 'motion', refusals: [] });
     expect(missingMotion.open_direction_comments).toBeUndefined();
     expect(missingMotion.moves.filter(move => move.field === 'current.motion').map(move => move.command)).toEqual([
       `rig-create record motion --adopt ${dir}`,
@@ -288,12 +303,12 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     expect(missingMotion.moves.some(move => move.field === 'current.rig')).toBe(false);
     expect(recordCommand(['motion', dir, '--adopt'], testClock.now()).exit).toBe(0);
     const bothRecorded = next();
-    expect(bothRecorded).toMatchObject({ effective_stage: 'post', refusals: [] });
+    expect(bothRecorded).toMatchObject({ effective_stage: 'motion', refusals: [] });
     expect(bothRecorded.moves.some(move => move.field === 'current.rig' || move.field === 'current.motion')).toBe(false);
     writeFileSync(recordPath, beforePostAdoption);
     expect(recordCommand(['motion', dir, '--adopt'], testClock.now()).exit).toBe(0);
     const missingRig = next();
-    expect(missingRig).toMatchObject({ effective_stage: 'post', refusals: [] });
+    expect(missingRig).toMatchObject({ effective_stage: 'motion', refusals: [] });
     expect(missingRig.moves).toContainEqual(expect.objectContaining({ field: 'current.rig', command: `rig-create record rig --adopt ${dir}` }));
     expect(missingRig.moves.some(move => move.field === 'current.motion')).toBe(false);
     writeFileSync(recordPath, beforePostAdoption);
@@ -333,7 +348,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     seedStoredVerdict(dir, 4, { review: 'direction-review', verdict: 'bounced', by: 'user',
       at: bouncedAt, verbatim: bounceWords, source: 'synthetic review' });
     tick();
-    expect(advanceCommand(['direction-review', dir]).exit).toBe(0);
+    retainNumberedAdvance('direction-review');
 
     const host = await openCreateJob(dir, { id: 'user', role: 'owner' }, testClock.now());
     try {
@@ -357,7 +372,7 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     const openComment: OpenDirectionComment = { field: 'current.direction', verdict: path, by: 'user', at: bouncedAt,
       source: 'synthetic review', verbatim: bounceWords, on_items: [] };
     const checked = checkProject(dir);
-    expect(checked).toMatchObject({ stage: 'direction-review', effective_stage: 'direction-review', refusals: [] });
+    expect(checked).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
     expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'FEEDBACK_OPEN', path }));
     expect(checked.feedback.flatMap(feedback => feedback.open_direction_comment ?? [])).toEqual([openComment]);
     // Proof remains optional in old rows. Derive it again from the accepted registration and its retained bytes.

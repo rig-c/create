@@ -10,16 +10,22 @@ import { acquireJobLock, enqueuePublication, JOB_BINDING_FILE, jobPrivateRoot, r
 import { currentJobIdentity } from '../src/job-publication.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_DIFF_REPORT, generateDiffFixture } from './diff-fixture.ts';
-import { plantLegacyReopen, arr, fixture, historicalFixture, obj, rehashSignoffs, retimeFixture } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, historicalFixture, obj, rehashSignoffs, retimeFixture } from './fixtures.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
 import { EXAMPLE_PARTS_DIR as SOURCE_PARTS_DIR } from './parts-package.ts';
 const EXAMPLE_PARTS_DIR = 'derived/drafts/receipt-fixture/input/rig';
 const ASSEMBLE_STACK = 'derived/drafts/receipt-fixture/input/render/recomposite_rig.png';
 const RECEIPT_FLAGS = ['--draft', 'receipt-fixture', '--structure-file', 'evidence/structure-receipt-fixture.json'];
-import { checkProject, advanceCommand, inputCommand, signoffCommand, testClock } from './clock.ts';
+import { checkProject, inputCommand, signoffCommand, testClock } from './clock.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
 
 const sha = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
+function historicalRiggingArrival(dir: string): void {
+  const file = join(dir, 'project.json');
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  plantHistoricalAdvance(dir, project, 'rigging', testClock.now());
+  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+}
 const reports: Record<string, string> = {};
 const reportInputs: string[] = [];
 let emptyStack: Buffer;
@@ -134,7 +140,7 @@ describe('B0 normal writer and both producer layouts', () => {
     });
     expect(signed.diff_map).toBeUndefined();
     declareDiffPainting(dir);
-    advanceCommand(['rigging', dir]);
+    historicalRiggingArrival(dir);
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
     expect(report.warnings.map(f => f.code)).toEqual(['QUESTION_SET_STALE', 'DRAFT_PRODUCER_ASSUMED', 'DRAFT_ASSEMBLY_CONFIG_UNRECORDED', 'FIX_LEDGER_MISSING', 'STAGE_ORDER_LEGACY', 'INPUT_WRITER_MISSING', 'CHOICE_ANSWERS_LEGACY', 'CORRECTION_PATH_LEGACY']);
@@ -256,7 +262,7 @@ test('legacy B4 without a map adds DIFF_MAP_PREDATES without refusing', () => {
   const dir = project((s, p) => { s.at = '2026-11-05T00:00:00Z'; delete s.diff_map; delete p.diff_map; p.stage = 'parts-review'; p.advances = []; });
   writeFileSync(join(dir, 'words.txt'), 'Advance the historical synthetic approval.');
   declareDiffPainting(dir);
-  advanceCommand(['rigging', dir]);
+  historicalRiggingArrival(dir);
   const report = checkProject(dir);
   expect(report.refusals).toEqual([]);
   expect(report.warnings.map((f) => f.code)).toEqual(['QUESTION_SET_STALE', 'DRAFT_PRODUCER_ASSUMED', 'DRAFT_ASSEMBLY_CONFIG_UNRECORDED', 'FIX_LEDGER_MISSING', 'DIFF_MAP_PREDATES', 'STAGE_MOVE_UNLINKED', 'STAGE_ORDER_LEGACY', 'INPUT_WRITER_MISSING', 'CHOICE_ANSWERS_LEGACY', 'CORRECTION_PATH_LEGACY']);

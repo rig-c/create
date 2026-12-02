@@ -13,6 +13,7 @@ import { JOB_BINDING_FILE, jobHash, readWriterBinding, writePrivateJson } from '
 import { currentJobIdentity } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { runningCreateVersion } from '../src/pins.ts';
+import { HISTORICAL_STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
@@ -157,9 +158,9 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
     '--by', 'owner', '--owner-chat', pickWords, '--said-at', nextIso(), '--relayed-by', 'agent',
   );
 
-  // Revise the existing composition row after the new answer, then advance accepted -> post.
+  // Revise the existing composition row after the new answer, then return to motion.
   runCli(walkRepo, 'plan', 'revise', 'composition', walkDir, '--by', 'agent', '--reason', `${SENTINEL} re-date composition.`);
-  runCli(walkRepo, 'advance', 'post', walkDir);
+  runCli(walkRepo, 'advance', 'motion', walkDir);
   runCli(walkRepo, 'correction', '--adopt', walkDir);
   runCli(walkRepo, 'correction', 'record', walkDir, '--id', 'c-seam', '--path', 'described', '--stage', 'direction-review', '--by', 'owner', '--verbatim-file', quoteRel);
   runCli(walkRepo, 'ledger', 'add', 'L-seam', walkDir, '--by', 'agent', '--check', 'seam', '--bar', `${SENTINEL} delta <= 8`, '--note', 'corrections[c-seam]', '--verbatim-file', quoteRel);
@@ -189,7 +190,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   // 5. step-status, pause, resume, scene write, direction write, record direction, advance
   runCli(walkRepo, 'step-status', 'orbit', 'in-progress', walkDir, '--by', 'agent', '--note-file', reasonRel);
   runCli(walkRepo, 'pause', walkDir, '--by', 'owner', '--verbatim-file', quoteRel);
-  runCli(walkRepo, 'resume', 'post', walkDir, '--by', 'owner', '--verbatim-file', quoteRel);
+  runCli(walkRepo, 'resume', 'motion', walkDir, '--by', 'owner', '--verbatim-file', quoteRel);
 
   runCli(walkRepo, 'scene', 'write', walkDir, '--compose-scene', 'specs/direction/compose-scene.json');
   const cite = (guide: string): JsonObject => {
@@ -205,7 +206,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   cpSync(join(walkDir, 'outputs/direction'), join(walkDir, 'outputs/direction.next'), { recursive: true });
   runCli(walkRepo, 'record', 'direction', walkDir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json');
   runCli(walkRepo, 'step-status', 'orbit', 'done', walkDir, '--by', 'agent');
-  runCli(walkRepo, 'advance', 'direction-review', walkDir);
+  runCli(walkRepo, 'advance', 'direction', walkDir);
 
   // 6. job open --current direction (binding commit + current manifest publish commit)
   const child = Bun.spawn(
@@ -354,7 +355,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(subjects).toContain('interview-options: post_composition (orbit-post-composition)');
   expect(subjects).toContain('interview-answer: post_composition = orbit_zoom (relayed)');
   expect(subjects).toContain('plan revise: row composition');
-  expect(subjects).toContain('advance: accepted -> post');
+  expect(subjects).toContain('advance: accepted -> motion');
   expect(subjects).toContain('plan add: row orbit');
   expect(subjects).toContain('plan replace: row orbit');
   expect(subjects).toContain('plan bar-amend: row orbit');
@@ -363,13 +364,13 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(subjects).toContain('plan add: row scratch-row');
   expect(subjects).toContain('plan remove: row scratch-row');
   expect(subjects).toContain('step-status: orbit pending -> in-progress');
-  expect(subjects).toContain('pause: post -> paused');
-  expect(subjects).toContain('resume: paused -> post');
+  expect(subjects).toContain('pause: motion -> paused');
+  expect(subjects).toContain('resume: paused -> motion');
   expect(subjects).toContain('scene: write specs/direction/scene.json');
   expect(subjects).toContain('direction: write specs/direction/direction.json');
   expect(subjects.some(s => s.startsWith('direction: rebuild'))).toBe(true);
   expect(subjects).toContain('step-status: orbit in-progress -> done');
-  expect(subjects).toContain('advance: post -> direction-review');
+  expect(subjects).toContain('advance: motion -> direction');
   expect(subjects).toContain(`job open: bind job ${shortBoundJob}`);
   expect(subjects).toContain(`publish: current direction ${jobHash(publishedProjectBytes).slice(0, 12)}`);
   expect(subjects).toContain('comment ingest: comments[0] (8a1b2c3d)');
@@ -380,7 +381,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   expect(subjects).toContain('correction: resolve c-seam (direction-review)');
   expect(subjects).toContain('ledger retire: L-seam');
   expect(subjects).toContain('signoff: direction-review (relayed)');
-  expect(subjects).toContain('advance: direction-review -> accepted');
+  expect(subjects).toContain('advance: direction -> accepted');
   expect(subjects).toContain('job withdraw-act: act 7f3a19c0');
   expect(subjects).toContain(`job close: job ${shortBoundJob} discard 9d4e21a8`);
 }, 90_000);
@@ -528,7 +529,11 @@ test('#1177 remaining converted writers (input painting, interview-decision, int
     put(adoptDir, path, body);
     return { path, sha256: sha256(Buffer.from(body)), bytes: Buffer.byteLength(body) };
   };
-  const adoptRecord = freshProjectRecord('subjects-adopt', TEST_NOW);
+  const adoptRecord: JsonObject = {
+    ...freshProjectRecord('subjects-adopt', TEST_NOW),
+    stage: 'parts',
+    stage_values: [...HISTORICAL_STAGE_VALUES],
+  };
   adoptRecord.versions = [
     {
       n: 4,
@@ -568,8 +573,7 @@ test('#1177 remaining converted writers (input painting, interview-decision, int
   git(adoptRepo, 'add', '--', '.');
   git(adoptRepo, 'commit', '-qm', 'Seed legacy adopt project');
   for (const kind of ['parts', 'rig', 'motion', 'direction'] as const) {
-    const r = run([process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'record', kind, adoptDir, '--adopt'], adoptDir, env);
-    expect(r.code).toBe(0);
+    runCli(adoptRepo, 'record', kind, adoptDir, '--adopt');
   }
   expect(historySubjects(adoptRepo)).toEqual([
     'record direction adopt: v7',

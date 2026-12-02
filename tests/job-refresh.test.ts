@@ -15,6 +15,7 @@ import type { Json, JsonObject } from '../src/templates.ts';
 import { testClock, interviewOptionsCommand, interviewAnswerCommand } from './clock.ts';
 import { optionContext } from '../src/choices.ts';
 import { clockedCli } from './helpers.ts';
+import { plantHistoricalAdvance } from './fixtures.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { locateParts } from '../src/parts-sections.ts';
@@ -154,11 +155,7 @@ async function openLegacyNumberedVerdict(root: string, version: number, stage: '
 }
 
 async function retainedRigVerdict(verdict: 'approved' | 'changes-requested' | 'pending' = 'approved') {
-  const root = copy('3-rig-review', project => {
-    project.stage = 'rigging';
-    project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== 'rig-review');
-  });
-  expectExit0(await cli(root, ['advance', 'rig-review', root, '--json']));
+  const root = copy('3-rig-review');
   const opening = await openLegacyNumberedVerdict(root, 1, 'rig-review');
   const view = await page(root, opening.url, 1);
   expect(view.asks.map(ask => ask.subject)).toEqual([{ kind: 'review-verdict', stage: 'rig-review' }]);
@@ -292,7 +289,12 @@ async function preparedParts(): Promise<string> {
   expectExit0(await cli(root, ['structure-snapshot', root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']));
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   expectExit0(await cli(root, ['diff-classes', root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent']));
-  expectExit0(await cli(root, ['advance', 'parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input']));
+  const sealed = read(join(import.meta.dir, '../templates/example-chain'));
+  const move = (sealed.advances as JsonObject[]).find(entry => entry.stage === 'parts-review')!;
+  const project = read(root);
+  project.stage = 'parts-review';
+  project.advances = [...(project.advances as JsonObject[]), move];
+  write(root, project);
   return root;
 }
 
@@ -346,7 +348,7 @@ test.each(['approved', 'changes-requested'] as const)('#557 one parts %s act ing
     expect((await page(root, opening.url, 0)).asks).toEqual([]);
   } else {
     expect(signatures).toEqual([]);
-    expect(nextProject(root, testClock.now()).moves.some(move => move.command?.startsWith('rig-create advance rigging-interview'))).toBe(false);
+    expect(nextProject(root, testClock.now()).moves.some(move => move.command?.startsWith('rig-create advance rigging '))).toBe(false);
   }
 }, REFRESH_FLOW_TIMEOUT_MS);
 
@@ -482,7 +484,7 @@ test('#712A rigging approval preserves draft evidence and the numbered rig view 
     const part = String(file.path).slice(`${draftPath}/input/`.length);
     expect<Json>(jobHash(readFileSync(join(root, 'outputs/v1/out', part)))).toBe(file.sha256);
   }
-  expectExit0(await cli(root, ['advance', 'rig-review', root, '--json']));
+  expectExit0(await cli(root, ['advance', 'motion', root, '--json']));
   expect((await page(root, opening.url, 0)).head.source).toMatchObject({ selector: { kind: 'draft', id: MESH_DRAFT } });
   expectExit0(await cli(root, ['job', 'open', root, '--rig', '1', '--reviewer', 'synthetic-owner', '--role', 'owner']));
   const view = await page(root, opening.url, 0);
@@ -505,7 +507,7 @@ test('#712A cloned rigging approval cannot sign or authorize a parts-review adva
   mkdirSync(join(clone, dirname(String(evidence.path))), { recursive: true });
   cpSync(join(root, String(evidence.path)), join(clone, String(evidence.path)));
 
-  const advance = ['advance', 'parts-review', clone, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'];
+  const advance = ['advance', 'rigging', clone, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'];
   const recordPath = join(clone, 'project.json');
   async function refuses(args: string[], code: string): Promise<void> {
     const before = readFileSync(recordPath);
@@ -514,7 +516,7 @@ test('#712A cloned rigging approval cannot sign or authorize a parts-review adva
     expect(result.stderr).toStartWith(`rig-create: ${code}:`);
     expect(readFileSync(recordPath)).toEqual(before);
   }
-  // A copied rigging receipt cannot replace the parts-stage report needed to enter parts-review.
+  // A copied rigging receipt cannot replace the parts-stage report needed to enter rigging.
   await refuses(advance.slice(0, 3), 'PARTS_CHECK_MISSING');
   const beforeAdvance = readFileSync(recordPath);
   expectExit0(await cli(clone, advance));
@@ -709,14 +711,13 @@ test('#557 retained parts feedback leads to a real edited draft with independent
 test('#467 source-linked direction verdict then record sign-off ingests and advances accepted', async () => {
   const historyWords = `Synthetic direction history. ${'retained review words. '.repeat(400)}`;
   const root = copy('example-chain', project => {
-    project.stage = 'post';
-    project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== 'direction-review' && entry.stage !== 'accepted');
+    project.stage = 'direction-review';
+    project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== 'accepted');
     project.signoffs = (project.signoffs as JsonObject[]).filter(entry => entry.stage !== 'direction-review');
     const postVersion = (project.versions as JsonObject[]).find(v => v.n === 2)!;
     postVersion.verdicts = Array.from({ length: 64 }, (_, index) => ({ by: 'user', at: postVersion.at!,
       review: 'direction-review', verdict: 'provisional', verbatim: `${index}: ${historyWords}`, source: 'synthetic history', on_items: [] }));
   });
-  expectExit0(await cli(root, ['advance', 'direction-review', root, '--json']));
   const opening = await openLegacyNumberedVerdict(root, 2, 'direction-review');
 
   const firstView = await page(root, opening.url, 1);
@@ -886,7 +887,9 @@ test('#574 retained rig approval binds one signature, preserves words, replays b
   const bytes = readFileSync(join(root, 'project.json'));
   seedStoredReviewVerdictAct(root, 1, JSON.stringify(act), { now: testClock.now(), foldSignoff: true, checkProjectHash: true });
   expect(readFileSync(join(root, 'project.json'))).toEqual(bytes);
-  expectExit0(await cli(root, ['advance', 'post-interview', root, '--json']));
+  const historicalInterview = read(root);
+  plantHistoricalAdvance(root, historicalInterview, 'post-interview', testClock.now());
+  write(root, historicalInterview);
   expect(read(root).stage).toBe('post-interview');
   // Complete the newly entered interview through its writers, rather than hiding its three real holes.
   writeFileSync(join(root, 'owner-post.txt'), 'Keep each displayed synthetic post choice.\r\n');

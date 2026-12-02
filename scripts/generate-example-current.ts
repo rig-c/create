@@ -5,6 +5,7 @@ import { checkProject, collectItems, isObject } from '../src/check.ts';
 import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
+import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { EXAMPLE_BREATH_AMP } from './generate-example-draft.ts';
 import { generateExampleParts } from './generate-example-parts.ts';
@@ -48,7 +49,9 @@ interface ExampleReplay {
   beforeCompositionPick: (dir: string, setId: string, at: number) => void;
 }
 
-export function generateExampleCurrent(destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay): string {
+export function generateExampleCurrent(
+  destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay, withSignoffs = true,
+): string {
   const scratch = resolve(destination);
   if (existsSync(scratch)) throw new Error('current example needs a fresh directory');
   const dir = join(scratch, 'example-current');
@@ -71,7 +74,11 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
       const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
       const prefix = `rig-create ${offer.join(' ')} `;
       const offered = report.moves.some(move => move.command?.startsWith(prefix));
-      if (!offered && !expectedGap) throw new Error(`next did not offer ${offer.join(' ')} at ${report.stage}`);
+      if (!offered && !expectedGap) {
+        const summary = { refusals: report.refusals.map(({ code, field }) => [code, field]),
+          moves: report.moves.map(({ field, command }) => [field, command]) };
+        throw new Error(`next did not offer ${offer.join(' ')} at ${report.stage}: ${JSON.stringify(summary)}`);
+      }
       if (!offered) {
         console.log(`next gap at ${report.stage}: ${offer.join(' ')}; moves ${JSON.stringify(report.moves.map(move => move.field))}`);
       }
@@ -86,11 +93,17 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
       process.stdout.write = stdout;
     }
   };
-  const advance = (stage: string, flags: string[] = [], gap = false) =>
-    write(['advance', stage, dir, ...flags], ['advance', stage], gap);
-  const sign = (stage: string, gap = false) => {
+  const advance = (stage: ProjectStage, flags: string[] = []) => {
+    const checked = checkProject(dir, undefined, { now, readOnly: true });
+    if (!checked.ok) throw new Error(`check before ${stage}: ${JSON.stringify({ refusals: checked.refusals, holes: checked.holes })}`);
+    write(['advance', stage, dir, ...flags], ['advance', stage]);
+    if (project().stage !== stage) throw new Error(`advance did not record ${stage}`);
+  };
+  // Include optional relay evidence for readers that use the signed example.
+  const sign = (stage: 'parts-review' | 'rig-review' | 'direction-review') => {
+    if (!withSignoffs) return;
     const words = put('scratch/owner-words.txt', `I approve the synthetic ${stage} work as presented.\n`);
-    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()], ['signoff', stage], gap);
+    write(['signoff', stage, dir, ...relay, '--owner-chat', words, '--said-at', new Date(now).toISOString()], ['signoff', stage]);
   };
   const propose = (step: string, text: string) =>
     write(['plan', 'propose', step, dir, '--file', put(`plans/${step}.md`, text), '--by', 'agent'], ['plan', 'propose', step]);
@@ -119,6 +132,9 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
   generateExampleParts(producer);
   write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
     '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  if (project().stage !== 'parts' || JSON.stringify(project().stage_values) !== JSON.stringify(STAGE_VALUES)) {
+    throw new Error('init did not record the canonical parts cursor and stage_values');
+  }
   // Init's fallback is for its first commit only. Give the disposable repository
   // an identity for the stage and output writers' own commits as well.
   for (const [key, value] of [['user.name', 'Synthetic example'], ['user.email', 'example@localhost']] as const) {
@@ -129,30 +145,23 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
   decide('rig_type', 'character.idle', 'Build a standing idle character.');
   decide('assemble', { project: 'core' }, 'Use core projection and keep the synthetic painted outlines.');
   partsSteps.forEach((step, i) => plan(step, step, 'rig', i + 1));
-  sign('interview');
-  advance('plan-approved');
-  sign('plan-approved');
-  advance('parts');
   status(partsSteps, 'in-progress');
   copy(join(producer, 'config.json'), assembleConfig);
   copy(join(producer, 'layers'), layers);
   parts('assemble', '--source', painting, '--full', layers, '--config', assembleConfig, '--out', 'outputs/parts.next');
   parts('check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
   status(partsSteps, 'done');
-  // A fresh init has no current nodes; the current-parts stage moves are also missing (#1054).
-  record('parts', ['--config', assembleConfig], true);
+  record('parts', ['--config', assembleConfig]);
   parts('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
-  advance('parts-review', ['--parts-check', partsCheck, '--parts', partsRoot], true);
-  write(['structure-snapshot', dir], ['structure-snapshot'], true);
-  sign('parts-review', true);
-  advance('rigging-interview');
+  write(['structure-snapshot', dir], ['structure-snapshot']);
+  sign('parts-review');
+  advance('rigging', ['--parts-check', partsCheck, '--parts', partsRoot]);
   propose('rigging', 'Keep the painted view. Keep the torso rigid.\n');
   propose('motion', 'Give the body a four-second breathing loop.\n');
   decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
   decide('meshes', {}, 'Keep the torso rigid.');
   rigSteps.forEach((step, i) => plan(step, step, 'rig', i + 3));
-  sign('rigging-interview');
-  advance('rigging');
+  advance('motion');
   status(rigSteps, 'in-progress');
   const manifest = JSON.parse(readFileSync(join(dir, partsRoot, 'parts.json'), 'utf8')) as { parts: { name: string }[] };
   const assembly = JSON.parse(readFileSync(join(dir, assembleConfig), 'utf8')) as JsonObject;
@@ -167,10 +176,12 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
   record('rig', ['--config', rigConfig]);
   replay?.recordedRig(dir);
   status(rigSteps, 'done');
-  advance('rig-review');
   sign('rig-review');
-  advance('post-interview');
-
+  put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
+  produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
+  record('motion', []);
+  advance('direction');
   propose('direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.\n');
   const plate = 'inputs/background.png';
   copy(join(dir, partsRoot, 'parts/background.png'), plate);
@@ -180,10 +191,6 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
   const actor = { offset: [0, 0] };
   const order = ['backdrop', 'actor'];
   const composition = { canvas, plates, order, character: actor, idle_tracks: [] };
-  put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
-  produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
-    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
-  record('motion', []);
   {
     const id = compositionQuestion;
     const setId = 'current-post-composition';
@@ -209,8 +216,6 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
       '--owner-chat', put('scratch/owner-words.txt', words), '--said-at', new Date(now).toISOString()], ['interview-answer', id]);
   }
   plan('composition', compositionQuestion, 'post', 7);
-  sign('post-interview');
-  advance('post');
   const postIds = ['composition'];
   status(postIds, 'in-progress');
   const characterBuild = 'derived/compose-character';
@@ -234,7 +239,6 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: t
   parts('compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags);
   record('direction', ['--direction', 'specs/direction/direction.json']);
   status(postIds, 'done');
-  advance('direction-review');
   sign('direction-review');
   advance('accepted');
   const atAcceptance = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;

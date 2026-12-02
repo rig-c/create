@@ -29,7 +29,7 @@ import { materializeHistoricalReviewStillCheckpoint } from '../scripts/historica
 import { HISTORICAL_REVIEW_BUST_AT, materializeHistoricalReviewBustCheckpoint } from '../scripts/historical-review-bust-fixtures.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { composeFixture, composeRunFixture } from './direction-compose-fixture.ts';
-import { plantLegacyReopen, fixture } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, fixture } from './fixtures.ts';
 import { clockedCli, staleRecordPlant, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
@@ -54,6 +54,15 @@ function temporary(prefix: string): string {
 function projectAt(root: string): JsonObject { return JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')); }
 function putProject(root: string, value: JsonObject): void { writeFileSync(join(root, 'project.json'), `${JSON.stringify(value, null, 2)}\n`); }
 
+function historicalAdvance(root: string, stage: string): void {
+  const project = projectAt(root);
+  // Step-status can translate the stored cursor while the numbered post still owns the old boundary.
+  const latest = (project.advances as JsonObject[]).at(-1);
+  if (stage === 'direction-review' && project.stage === 'motion' && latest?.stage === 'post') project.stage = 'post';
+  plantHistoricalAdvance(root, project, stage, testClock.now());
+  putProject(root, project);
+}
+
 function reviewVerdictReceipts(project: JsonObject): JsonObject[] {
   return (project.review_acts as JsonObject[]).filter(entry => entry.schema === 'rig-create/review-act@1'
     && typeof entry.bytes === 'string' && JSON.parse(entry.bytes).kind === 'review-verdict');
@@ -75,7 +84,7 @@ async function published(checkpoint = '3-rig-review', n = 1, role: 'owner' | 'de
     inputCommand(['add', 'inputs/background.png', root, '--origin', 'synthetic plate']);
     seedRetainedScene(['write', '--rig', '1', '--background', 'inputs/background.png', '--citations-file', 'evidence/scene-citations.json', root], testClock.now());
     seedRetainedDirectionPost(['write', '2', root, '--file', 'evidence/direction-input.json', '--rig', '1'], testClock.now());
-    advanceCommand(['direction-review', root]);
+    historicalAdvance(root, 'direction-review');
   }
   if (generation === 2) {
     retainRigPublicationGeneration(root, projectAt(root), testClock.now());
@@ -321,7 +330,7 @@ test('#888 signoff rig-review and handoff require acceptance of the latest live 
 
   produce(root, 1);
   register(root, 1);
-  success(root, ['advance', 'rig-review', root]);
+  historicalAdvance(root, 'rig-review');
   expect(cli(root, signCliArgs(root)).exit).toBe(USAGE_EXIT);
   expectTargetRefused(root, 'SIGNOFF_TARGET_STALE');
   await accept(root, 1);
@@ -346,7 +355,7 @@ test('#888 signoff rig-review and handoff require acceptance of the latest live 
   checkBlocked(cli(root, ['handoff', root]));
 
   // #981: advance no longer waits for an acceptance; handoff still binds the accepted latest rig (#984/#985).
-  success(signed, ['advance', 'post-interview', signed]);
+  success(signed, ['advance', 'direction', signed]);
   checkBlocked(cli(signed, ['handoff', signed]));
 
   await accept(root, 2);
@@ -356,7 +365,7 @@ test('#888 signoff rig-review and handoff require acceptance of the latest live 
     verbatim: readFileSync(join(root, 'evidence/approval.txt'), 'utf8'),
   });
   expect((projectAt(root).signoffs as JsonObject[]).find(s => s.stage === 'rig-review')).toMatchObject({ target: { version: 2 } });
-  success(root, ['advance', 'post-interview', root]);
+  success(root, ['advance', 'direction', root]);
   const handoff = success(root, ['handoff', '--json', root]);
   expect(JSON.parse(handoff.stdout).rig_version).toBe(2);
   expect(handoff.after.equals(handoff.before)).toBe(true);
@@ -464,7 +473,7 @@ for (const separate of [false, true]) test(`#578 reopened v2 ${separate ? 'separ
   expect(reviewActFindings(saved)).toEqual([]);
   expect(checkProject(root).refusals.map(f => f.code)).toEqual([]);
   const next = nextProject(root, testClock.now());
-  expect(next.moves.some(move => move.command?.startsWith('rig-create advance post-interview'))).toBe(true);
+  expect(next.moves.some(move => move.command?.startsWith('rig-create advance motion '))).toBe(true);
   expect(next.moves.some(move => move.review_act?.stage === 'rig-review' && move.review_act.kind === 'signoff')).toBe(false);
   const bytes = readFileSync(join(root, 'project.json'));
   expect(await command(root, act.actId, 2)).toMatchObject({ exit: 0, stderr: '' });
@@ -1054,7 +1063,7 @@ test('#776 next prints only the current rig chest edit and skips superseded work
   rmSync(join(root, workingConfig));
 
   const beforeEdit = nextProject(root, testClock.now());
-  expect(beforeEdit.effective_stage).toBe('rig-review');
+  expect(beforeEdit.effective_stage).toBe('rigging');
   expect(beforeEdit.bust_landmark_commands).toBeUndefined();
   expect(beforeEdit.refusals.filter(finding => finding.field.startsWith('review_acts['))).toEqual([]);
   const legacy = projectAt(root);
@@ -1089,7 +1098,7 @@ test('#776 next prints only the current rig chest edit and skips superseded work
   });
   rmSync(join(root, nextConfig));
   const afterVerdict = nextProject(root, testClock.now());
-  expect(afterVerdict.effective_stage).toBe('rig-review');
+  expect(afterVerdict.effective_stage).toBe('rigging');
   expect(afterVerdict.bust_landmark_commands).toBeUndefined();
   expect(afterVerdict.refusals.filter(finding => finding.field.startsWith('review_acts['))).toEqual([]);
 }, 30_000);
@@ -1481,7 +1490,7 @@ test('g2 publication verdict and signoff ingest through the writers and check', 
   expect(exit).toBe(USAGE_EXIT);
   expect(stderr).toContain('SIGNOFF_FROM_REVIEW_REMOVED:');
   seedStoredSignoffAct(root, 'rig-review', host.session.readActExport(signed.actId, false).toString('utf8'), { now: testClock.now() });
-  expect(advanceCommand(['post-interview', root]).exit).toBe(0);
+  expect(advanceCommand(['direction', root]).exit).toBe(0);
   const checked = checkProject(root, projectAt(root));
   expect(checked.refusals.map(f => ({ code: f.code, path: f.path }))).toEqual([
     { code: 'INTERVIEW_INCOMPLETE', path: 'interview.post.items[camera_depth].guide' },
@@ -1534,7 +1543,7 @@ test('a historical rig with config_lost and a retained g2 still checks and inges
     const findings = (rows: Finding[]) => rows.map(({ code, path }) => ({ code, path }));
     return { stage: checked.effective_stage, refusals: findings(checked.refusals), warnings: findings(checked.warnings) };
   };
-  const expected = { stage: 'rig-review', refusals: [], warnings: [] };
+  const expected = { stage: 'rigging', refusals: [], warnings: [] };
   expect(diagnostics()).toEqual(expected);
   const generation = retainRigPublicationGeneration(root, project, testClock.now());
   expect(diagnostics()).toEqual(expected);
@@ -1622,7 +1631,7 @@ async function publishedComposed(extraValue?: Parameters<typeof published>[8]) {
   expect((projectAt(root).plan as JsonObject).replaced).toEqual(replacements);
   testClock.set(Date.parse(EXAMPLE_REOPEN_AT) + 60_000);
   signoffCommand(['post-interview', root, '--by', 'user', '--verbatim-file', join(root, 'words.txt')]);
-  advanceCommand(['post', root]);
+  historicalAdvance(root, 'post');
   for (const step of ['camera', 'timing', 'composition']) {
     for (const status of ['in-progress', 'at-checkpoint', 'done']) {
       stepStatusCommand([step, status, root, '--by', 'agent']);
@@ -1639,7 +1648,7 @@ async function publishedComposed(extraValue?: Parameters<typeof published>[8]) {
   }
   writeFileSync(join(root, 'evidence/composed-direction.json'), JSON.stringify(doc));
   seedRetainedDirectionPost(['write', '5', root, '--file', 'evidence/composed-direction.json', '--rig', '2', '--compose-out', 'compose-out', '--compose-scene', 'compose.scene.json'], testClock.now());
-  advanceCommand(['direction-review', root]);
+  historicalAdvance(root, 'direction-review');
   return published('4-direction-post', 5, 'owner', '  Synthetic composed approval.\r\n', 'approved', 1, false, { root, rigVersion: 2 }, extraValue);
 }
 

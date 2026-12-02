@@ -7,9 +7,10 @@ The historical refusal and warning sections still apply to retained numbered
 records and any signoff or Review act references they carry. For the current
 work order, use `rig-create next`.
 
-Current `camera_depth`, `post_timing` and `post_composition` are relayed owner
-chat choices. References to delegated values for these questions describe
-retained records. See [the interview](INTERVIEW.md#step-plans).
+In `motion`, record the rig and fresh motion before advancing to `direction`.
+In `direction`, propose the plan, register the background and relay the owner's
+one `post_composition` chat choice. Retained `camera_depth` and `post_timing`
+answers keep their bindings and validation. See [the interview](INTERVIEW.md#step-plans).
 
 ## Owner language
 
@@ -81,9 +82,10 @@ Declared files must match their recorded hashes.
 | `JOB_WRITE_BUSY` | A bound writer, `job reconcile`, a feedback route, or a `job open` host publishing into the job holds the shared publication freeze (the `.rig-create-job-write.lock` job write lock). Wait for that operation before retrying. `job close` waits up to 120 s for the lock, as after a host restart, printing the holder's pid on stderr, and then closes; when the wait runs out it refuses with the holding pid and leaves `project.json` and the job state byte-identical. |
 | `JOB_RECORD_INCOMPLETE` | Review 2.8.0 carries answered scene-context choices and historical diagnostics in `publication.interview` (`rig-review/job-interview@1`), and refuses invalid or stale editable `pending_options` sets before publication. Restore a current editable option set before reconciling. |
 
-A bound current `rig-review` or `direction-review` advance also refuses with
-`JOB_PUBLICATION_INVALID` if its recorded output is missing, stale or differs
-from the output tree. Rebuild and record the current output before advancing.
+On the current path, `advance direction` checks both the recorded rig and
+motion, including projects without a Review binding. `JOB_PUBLICATION_INVALID`
+means an output is missing, stale or differs from the recorded tree. Rebuild
+and record the affected output before advancing.
 
 ### Current direction scene report
 
@@ -202,10 +204,9 @@ a plan step), written to `project.json`.
   question before it is a line in the table. The list is parts' own export,
   `CONFIG_SECTIONS` in its `src/config.ts` (from 2.3.0; the loader's accept
   list), loaded from the install the check found, not from this repository's.
-- **The stage order** is `src/stages.ts`, the one place it is written: which
-  stages end on a sign-off (`interview`, `plan-approved`, `rig-review`,
-  `post-interview`, `direction-review`) and which end when the last step of
-  their phase meets its bar (`rigging`, `post`).
+- **The project cursor** uses `parts`, `rigging`, `motion`, `direction`,
+  `accepted` and `paused` from `src/stages.ts`. The check also reads the old
+  stage IDs and signoff identities from retained records.
 - **The parts verdict** a `parts-review` sign-off rests on is a retained
   [parts-review receipt](#recorded-parts-verdicts-create267). The check binds
   `signoffs[].draft_id` and `evidence` to the receipt in `review_acts[]` and
@@ -253,7 +254,7 @@ appearance verdict, and a clear lint does not authorize an appearance bar.
 
 | Written in the record | Read as | Passes |
 | --- | --- | --- |
-| `null` | silence | no — `INTERVIEW_INCOMPLETE` while the stage is still `interview` (post items: `post-interview`), `*_SILENT` once it has moved on |
+| `null` | silence | `INTERVIEW_INCOMPLETE` while a required answer's interview phase is open, then `*_SILENT` if the project moved on without it |
 | `{ "delegated": false, "verbatim", "value", … }` | user answer; `"value": "none"` is an answer | yes |
 | `{ "delegated": true, … }` | delegation | yes; `agent_decision` must be present once the plan that uses it is signed (`DELEGATION_UNDECIDED`) |
 | `{ "not_applicable": true, "because": "…" }` | not applicable | yes; without `because` it is `ANSWER_MALFORMED` |
@@ -272,17 +273,14 @@ free text, so that case needs an explicit interview coverage contract.
   refusal: it approves the steps named in its `steps[]` (all steps when absent)
   as of its `at`. No sign-off is required for a step to run, and a sign-off may
   name any stage (#981).
-- **An empty project at stage `interview`** (the template as `init` writes it)
-  has moved nothing, so every `null` framing answer and waypoint guide is
-  reported as `INTERVIEW_INCOMPLETE`, one per item, and the command exits `1`:
-  the project is not clear to rig, and the list is the interview's to-do. It
-  is a different code from `WAYPOINT_SILENT` because nothing was skipped —
-  the interview has not been held yet.
-- **`paused`** is checked as the first stage whose sign-off is missing,
-  and needs its own `{ "stage": "paused" }` sign-off. `resume` returns it to
-  the stage it was paused from ([Pausing and resuming](#pausing-and-resuming)).
-- **When every post item is not applicable**, `post` and `direction-review` are
-  not required ([PROJECT.md § When post is not passed](PROJECT.md#stages)).
+- **A fresh project starts at `parts`**. The check reports open initial
+  interview questions as `INTERVIEW_INCOMPLETE`. `WAYPOINT_SILENT` reports
+  an unanswered guide after its interview phase has passed.
+- **`paused`** uses the recorded pause origin. `resume` uses its canonical
+  cursor. Retained signoff-based pauses keep their historical checks
+  ([Pausing and resuming](#pausing-and-resuming)).
+- **When every post item is not applicable**, the current project can advance
+  from `motion` to `accepted` ([PROJECT.md § When post is not passed](PROJECT.md#stages)).
 - **A project that predates `parts-review`** is read from the date of its
   first `plan-approved` sign-off, not from `stage_values` or a schema mark:
   `stage_values` is copied at `init`, so a project made before the change and
@@ -525,17 +523,17 @@ Exit `1`. Each names its object in `path`.
 | `PROJECT_JSON_MISSING` | no `project.json` in the folder | run in a project folder, or name one |
 | `PROJECT_JSON_INVALID` | the file is not a JSON object | fix the JSON |
 | `SCHEMA_UNKNOWN` | `schema` is not `rig-create/project@0` (a later shape, or a `project.json` holding a collection record) | point the check at a project record; a collection folder is checked as a collection |
-| `STAGE_UNKNOWN` | `stage` is not one of the stages | set a stage from `stage_values`; nothing else is checked until it is |
+| `STAGE_UNKNOWN` | the recorded cursor is neither a current stage nor a known historical stage, or `advance` was given an unknown or retired target | restore the original recorded stage, or run `advance` with a current stage from [Project stages](PROJECT.md#stages) |
 | `PARTS_NOT_INSTALLED` | `@rig-c/parts` is in neither the project's nor this repository's `node_modules/` | `bun install` in the project |
 | `PARTS_SECTIONS_UNREADABLE` | the installed parts' `src/config.ts` does not load, or has no `CONFIG_SECTIONS` export of section names (parts older than 2.3.0, or a release that moved it) | install the pinned parts in the project; if a parts release moved the export, update `src/parts-sections.ts` |
 | `SECTION_UNPLACED` | parts has a top-level section the placement table does not place | decide what it is — a waypoint, a post item, or not a direction call — in `src/waypoints.ts` and the INTERVIEW.md table, then ask it in the project |
 | `WAYPOINT_MISSING` | a waypoint derived from parts is not in `interview.waypoints[]` | add the waypoint (with its `config[]` and prompts) and ask it |
-| `POST_ITEM_MISSING` | a post item derived from parts (or `post_timing` / `post_composition`) is not in `interview.post.items[]` | add it |
+| `POST_ITEM_MISSING` | an expected post item is absent from `interview.post.items[]`. New projects use `post_composition`; retained records can also require `camera_depth` and `post_timing` | restore the item required by the record’s contract |
 | `FRAMING_MISSING` | `rig_type` or `reference` is not in `interview.framing[]` | add it |
-| `INTERVIEW_INCOMPLETE` | a collection question deferral reaches `until_stage` (resolve with `collection answer --value-file`); a framing answer or waypoint guide is `null` while the stage is `interview`; a post item guide is `null` while the stage is `post-interview` | register options with `rig-create interview-options <question> --file evidence/interview/<set>.json` and record the owner's choice with `rig-create interview-answer <question> --owner-chat` (or record a step-plan decision with `rig-create plan propose` and `rig-create interview-decision`; on a collection, use `rig-create collection answer --value-file`) |
-| `FRAMING_SILENT` | a framing answer is `null` and the stage is past `interview` | the same; the stage moved on an incomplete interview |
-| `WAYPOINT_SILENT` | a waypoint guide is `null` (or inherits a `null` or `per-member` collection answer) and the stage is past `interview` | the same |
-| `POST_ITEM_SILENT` | a post item guide is `null` and the stage is past `post-interview` | the same |
+| `INTERVIEW_INCOMPLETE` | a required answer is still silent in its open interview phase, or a collection deferral reaches `until_stage` | follow `next` for the parts or rigging plan and any needed decisions. In `direction`, register the `post_composition` set with `rig-create interview-options` and relay the owner’s pick with `rig-create interview-answer --owner-chat`. For a collection deferral, run `collection answer --value-file` |
+| `FRAMING_SILENT` | a required framing answer is missing after its interview phase | record the missing answer through the interview writers |
+| `WAYPOINT_SILENT` | a required waypoint guide is missing after its interview phase, including an inherited `null` or `per-member` answer | record the missing guide through the interview writers |
+| `POST_ITEM_SILENT` | a required Direction answer is missing after its interview phase | relay the missing owner choice through the interview writers |
 | `ANSWER_MALFORMED` | an answer is none of the four states (no `delegated` flag, a user answer without `verbatim`/`value`, not applicable without `because`, an `inherited` without `from`), a member-local deferral, or a collection deferral outside collection-scope questions or without nonblank `by`/`reason`, valid `at` and an ordered lifecycle `until_stage` other than `paused` | write it in the answer shape of INTERVIEW.md |
 | `INHERITED_UNRESOLVED` | an `inherited` answer names a collection or question that cannot be found from this folder | put the member under `<collection>/members/<name>/`, or fix `from` |
 | `OVERRIDE_COLLECTION_INVALID` | an overridden answer's `overrides.collection` does not name its parent collection, or the collection cannot be read | restore the parent collection and reference its name |
@@ -653,7 +651,7 @@ Exit `0` prints `current.rig`, its recording time and the verified file paths an
 | `HANDOFF_TOO_MANY_ARGUMENTS` | more than one project folder is supplied. Name one folder or use the current folder. |
 | `OUTPUT_STALE` | on the current path, `check` reports `OUTPUT_STALE` for `current.rig`, including when a bound Parts output is stale. Rebuild the affected outputs upstream-first and record the rig with `rig-create record rig` |
 | `HANDOFF_RIG_STEP_PENDING` | on the current path, a step at or before rigging that an interview-answer amendment reset is still unfinished. Complete the named step through `rig-create step-status` |
-| `RIG_VERSION_UNACCEPTED` | on the current path, `current.rig` is missing, a recorded file is missing or changed, or the project has yet to advance past rig-review. Record the current rig, restore its recorded files if needed and advance past rig-review. On the numbered path, no live rig version has an accepted human rig-review verdict, or the latest live rig is newer than the accepted rig. If a reopen or amendment made the last acceptance historical, the message names its verdict and the cutoff entry |
+| `RIG_VERSION_UNACCEPTED` | on the current path, `current.rig` is missing, a recorded file is missing or changed, or the project has yet to reach motion. Record the current rig, restore its recorded files if needed and advance to motion. On the numbered path, no live rig version has an accepted human rig-review verdict, or the latest live rig is newer than the accepted rig. If a reopen or amendment made the last acceptance historical, the message names its verdict and the cutoff entry |
 | `PRE_INTERVIEW_CONFIG_LOST` | handoff would select an accepted pre-interview rig with a declared lost config. Build and accept a new rig with its retained config before post work |
 | `PRE_INTERVIEW_OUTPUTS_LOST` | handoff would select an accepted pre-interview rig with lost outputs. Build and accept a new rig with surviving frozen outputs before post work |
 | `POST_ON_UNACCEPTED_RIG` | `--rig <n>` names no rig version or names a rig version without an accepted human rig-review verdict |
@@ -692,7 +690,7 @@ Exit `0`. Bookkeeping that names no missing decision.
 | Code | Fires when | Clear it by |
 | --- | --- | --- |
 | `PRE_INTERVIEW_UNMIGRATED` | `x-pre_create.versions` still holds history awaiting migration | follow [PROJECT.md's migration steps](PROJECT.md#migrating-work-done-before-the-interview), preserving originals and outputs before moving the entries. The warning preserves the existing check exit code while migration is pending |
-| `STAGE_VALUES_STALE` | the record's `stage_values` differs from `src/stages.ts` | the next `advance` or `step-status` write regenerates it; the warning blocks nothing until then. In a collection, no writer rewrites it yet, and it blocks nothing |
+| `STAGE_VALUES_STALE` | the record's `stage_values` matches neither the current list nor an exact historical list | the next project `advance` or `step-status` write stores the current list. A collection keeps its existing list. The warning blocks nothing |
 | `CREATE_PIN_MISSING` | a standalone project has no `package.json`, `package.json` is unreadable, or `package.json` does not declare `@rig-c/create` in `dependencies` (collection members share their collection's manifest) | restore `package.json` (as written by `rig-create init`) when missing or unreadable, then run `rig-create packages upgrade --by <operator>` to pin `@rig-c/create` at the running release and record the move |
 | `CREATE_PIN_MISMATCH` | `package.json.dependencies[@rig-c/create]` differs from the running `@rig-c/create` version | on a numbered-walk project pinned at or below `LAST_NUMBERED_CREATE_RELEASE` (`1.27.0`) while running Create 2.x, use Create 1.27.x (`@rig-c/create@1.27.0`) to keep writing on the numbered path or adopt onto the current path ([Adopting existing numbered outputs](PROJECT.md#adopting-existing-numbered-outputs)); otherwise run `rig-create packages upgrade --by <operator>` to move an older pin to the running release, or run the project's declared `@rig-c/create` |
 | `QUESTION_SET_STALE` | `interview.question_set` does not name the installed `@rig-c/parts` version | `rig-create packages upgrade --by <operator>`; it moves the string to the pinned parts in the same validated write and records the move ([PROJECT.md § Updating a project's release pins](PROJECT.md#updating-a-projects-release-pins)) |
@@ -1180,8 +1178,8 @@ answers remain unchanged. See INTERVIEW.md for the frozen shapes and writers.
 | `INTERVIEW_CHOICE_REQUIRED` | newly answered adopted question lacks a choice, or Other is still pending at approval | explicitly pick each ask; resolve Other through a new tailored option and pick |
 | `INTERVIEW_REASK_PENDING` | WARN: `project.json` holds a pending option set over the named question's decided answer | ask the owner in chat (optionally showing images with `rig-create job open --question <id>`) and relay the pick with `rig-create interview-answer <id> --owner-chat`; the owner may keep the previous choice |
 | `INTERVIEW_CHOICE_INVALID` | malformed picks payload, shown/value/coverage/verbatim drift, clock/identity/decision mismatch, a Review pick from an owner host opened for the agent (reviewer id `agent`), or an attempt to add a first answer under live approval | retain the shown snapshot and record exact human picks. For a correction, register a fresh set and re-sign the approvals named by next |
-| `POST_OWNER_CHOICE_REQUIRED` | a writer attempts an agent decision or a new auto pick for `camera_depth`, `post_timing` or `post_composition` | register a set with `interview-options <id>`, ask the owner in chat for a concrete choice, and relay it with `interview-answer <id> --owner-chat` |
-| `POST_TIMING_TILED_MISMATCH` | on the current path, a proposed `post_timing` value or the recorded timing choice has `seconds` different from the bound rig motion's `animations.idle.duration` or `loop` other than `true` when paired with a tiled composition (`character.idle_repeats` or a `character.with_idle` count greater than 1). Registration checks every concrete option against the other question's recorded choice. Answering checks the selected value | after a rig replacement under a tiled choice, cite that composition in `direction write` to derive timing. Before recording a tiled choice, set timing options to the source idle period with `loop: true`, register a fresh set with `rig-create interview-options post_timing --file <option-set.json>`, ask the owner in chat, then relay the new pick with `rig-create interview-answer post_timing --owner-chat` |
+| `POST_OWNER_CHOICE_REQUIRED` | a writer attempts an agent decision or an auto pick for `post_composition` or for a retained `camera_depth` or `post_timing` question | for current Direction, register a concrete `post_composition` option set and relay the owner’s pick with `interview-answer post_composition --owner-chat` |
+| `POST_TIMING_TILED_MISMATCH` | on a retained three-answer record with a tiled composition, `post_timing.seconds` differs from the bound rig's `animations.idle.duration` or `loop` is other than `true`. Registration checks every concrete option and answering checks the selected value | restore matching retained evidence. For a replacement under a tiled choice, cite the composition in `direction write` to derive timing from the bound rig |
 | `POST_TIMING_FIXED_BY_COMPOSITION` | a fresh timing set is offered after the rig shown in the prior set was replaced and the recorded composition fixes the source idle period and loop | cite the recorded tiled composition in `rig-create direction write`; Create takes the looping source period from the bound rig motion |
 | `INTERVIEW_CHOICE_CONSTRAINT` | disallowed tuple or constrained Other/auto fragment has zero or multiple value-option matches | choose an allowed combination or redraft the set to offer that option |
 | `CHOICE_ANSWERS_LEGACY` | WARN: no explicit choice adoption, or grandfathered current sentence/inherited answer | preserve source words/date; adopt explicitly and show a tailored option when asked again |
@@ -1393,24 +1391,25 @@ needed, then prepare its structure snapshot and relay the owner's approval.
 
 ## Forward stage and step progress
 
-Outside the current-path `accepted` boundary, `advance` moves to any stage of
-the project's order (#981). Moves need no sign-off and record any live
+Use `advance` with `parts`, `rigging`, `motion`, `direction` or `accepted`.
+Each transition checks its applicable output and receipt requirements.
+Moves need no sign-off and record any live
 stage-level signature as `signoff`, or `null` when there is none. A step may
 change status in any stage, and a checkpointed step may be done without a
 checkpoint signature. Dependency, not stage, decides what is rebuilt.
 
 | Code | Fires when | Remedy |
 | --- | --- | --- |
-| `ADVANCE_ACCEPTED_INCOMPLETE` | current-path acceptance starts below direction-review, a post step remains open, or `current.direction` is absent or stale. If all post answers are not applicable, acceptance can start at post-interview. Check reads the recorded move and direction cutoff, WARNs for an incomplete acceptance before `ADVANCE_ACCEPTED_SINCE` or without an advance entry, and refuses incomplete recorded acceptances from that date. The writer also verifies the live direction's bytes and input bindings | finish post steps with `step-status`, rebuild and `record direction`, and `advance direction-review` before `advance accepted`. For the no-post path, advance from post-interview |
+| `ADVANCE_ACCEPTED_INCOMPLETE` | current-path acceptance starts before direction, a post step remains open, or `current.direction` is absent or stale. If all post answers are not applicable, acceptance can start at motion. Check reads the historical move and its original direction cutoff, WARNs for an incomplete acceptance before `ADVANCE_ACCEPTED_SINCE` or without an advance entry, and refuses incomplete recorded acceptances from that date. The writer also verifies the live direction's bytes and input bindings | finish post steps with `step-status` and rebuild and `record direction` before `advance accepted`. For the no-post path, advance from motion |
 | `ADVANCE_WORDS_REMOVED` | advance receives `--by` or `--verbatim-file` (exit 2). advance takes no mover or words of its own | run advance without those flags |
 | `ADVANCE_MALFORMED` | advances history is not a list, or an entry lacks `stage`, `from_stage` and `at`, a boolean event-time `post_not_passed`, a recorded `order` naming both stages, `signoff` as `null` or a `{stage,checkpoint,at}` identity naming one recorded signoff, `signoffs_before` identities, or `steps_before` with step ids, phases and statuses; an older entry carrying `by` or `verbatim` carries both as strings | retain the original move through advance |
 | `RIGGING_INTERVIEW_PAINTING_REQUIRED` | a move into rigging lacks `painting`. Refused from `RIGGING_INTERVIEW_PAINTING_SINCE = 2026-11-22T00:00:00Z`, dated by the recorded exit | declare the source with `rig-create input painting <registered input path>` before advancing |
 | `RIGGING_INTERVIEW_PAINTING_LEGACY` | a retained move before the cutoff lacks `painting`. For records without a move, the earliest retained downstream signature dates the check | preserve the retained move and declare the source with `rig-create input painting <registered input path>` |
-| `DIRECTION_REVIEW_POST_MISSING` | a `post` → `direction-review` advance lacks `direction_contract`, a current scene (or composed `direction@3` post) or a live `kind: "post"` version in `versions[]`: refused on the move being written and from `DIRECTION_REVIEW_ADVANCE_SINCE = 2026-11-18T00:00:00Z`, dated by `advances[].at`, a WARN before it | adopt direction with `rig-create direction --adopt`, write the current scene with `rig-create scene write` (or compose `direction@3`) and record the post version with `rig-create direction write` before advancing to `direction-review`; preserve the earlier move and amend `post` if work there needs correction |
-| `PROGRESS_OPTION_INVALID` | advance, step-status, pause or resume arguments are missing, repeated or malformed, a step-status note is unreadable, empty, invalid UTF-8, over 1,000 bytes, contains controls other than newline, or has an incomplete or mismatched note/hash pair, or advance's `--parts-check` and `--parts` are not given together or are given on a move other than `parts` → `parts-review` | supply the target (advance) or step/status and --by once (step-status), a valid --note-file with its matching retained note_sha256 when used, and both parts-check flags only on that move |
+| `DIRECTION_REVIEW_POST_MISSING` | a retained `post` → `direction-review` advance lacks its original direction evidence. Moves dated from `DIRECTION_REVIEW_ADVANCE_SINCE = 2026-11-18T00:00:00Z` refuse. Earlier moves warn | restore the original evidence. For current work, build and record a direction before `advance accepted` |
+| `PROGRESS_OPTION_INVALID` | advance, step-status, pause or resume arguments are missing, repeated or malformed, a step-status note is unreadable, empty, invalid UTF-8, over 1,000 bytes, contains controls other than newline, or has an incomplete or mismatched note/hash pair, or advance's `--parts-check` and `--parts` are not given together or are given on a move other than `parts` → `rigging` | supply the target (advance) or step/status and --by once (step-status), a valid --note-file with its matching retained note_sha256 when used, and both parts-check flags only on that move |
 | `STEP_STATUS_TRANSITION` | step-status skips or reverses the status sequence, names no unique executable step, or history lacks its boolean event-time checkpoint_required snapshot or is malformed | use pending, in-progress, at-checkpoint, done in order (a step without a checkpoint may go from in-progress straight to done, and a done step may return to in-progress to run again); the step-status refusal names the next status to record |
 | `STEP_STATUS_SIGNOFF` | a retained status history entry names a checkpoint signature that does not resolve to a human signature of that step dated at or before it | retain the matching checkpoint signoff, or the original history |
-| `STAGE_MOVE_UNLINKED` | an advance or reopen's `from_stage` is not the stage the previous recorded move (by time) left, starting from `interview` (`paused` links to either side), or an `advances[]` entry is dated before an earlier one | preserve the history; record later moves through advance, pause or resume |
+| `STAGE_MOVE_UNLINKED` | an advance or reopen’s `from_stage` disagrees with the preceding move or an advance is out of timestamp order. Current history starts at `parts`, and historical linkage uses the original IDs starting at `interview` | preserve the history and record later moves through advance, pause or resume |
 | `STEP_STATUS_UNLINKED` | a `status_history[]` entry's `from_status` is not the previous entry's `status` (`pending` for the first, or after a reopen or amendment that reset the step), an entry is dated before the one before it, or the step's `status` is not the last recorded status | preserve the history; record transitions through step-status (a reopen copies a hand-set status into `steps_before`, where `REOPEN_STEP_UNLINKED` reports it) |
 | `REOPEN_STEP_UNLINKED` | a `reopens[]` entry's `steps_before[]` status (`pending` when omitted) is not the status the step's `status_history[]` chain held at the reopen's `at`; steps with no history entry dated before the reopen, a malformed entry or reordered entries are not judged, and an entry tied with the reopen may fall on either side | restore the status the historical reopen recorded and use step-status for later transitions |
 
@@ -1426,10 +1425,10 @@ and breaks with no preceding dated event, WARN with the same code. A later
 writer entry therefore does not turn an older hand move into a refusal. A
 reset tied in time with an entry may fall on either side of it.
 
-Both progress writers reconcile stage_values, validate with checkProject and
-preserve bytes on refusal. Arrival at rigging-interview or post-interview
-admits only INTERVIEW_INCOMPLETE for that target's silent items by code/path
-counts. The check still reports them.
+Both progress writers reconcile `stage_values`, validate with `checkProject`
+and preserve bytes on refusal. Arrival in rigging or direction admits
+`INTERVIEW_INCOMPLETE` for the applicable silent items by code and path.
+The check still reports them.
 
 History reads `status_history[].checkpoint_required` and
 `advances[].post_not_passed` from their event snapshots. Current checkpoint
@@ -1437,11 +1436,13 @@ changes and post applicability changes after reopen preserve the original
 authorization. Missing or non-boolean snapshots are malformed. Current `done` writes preserve a live checkpoint signature when present.
 Current stage checks use current post applicability.
 
-### Parts-stage check at the parts → parts-review move
+<a id="parts-stage-check-at-the-parts--parts-review-move"></a>
 
-The move from `parts` to `parts-review` binds the report of `rig-parts
+### Parts-stage check at the parts → rigging move
+
+The move from `parts` to `rigging` binds the report of `rig-parts
 check-parts`, spec `rig-parts-parts-check/1` (`@rig-c/parts`
-docs/STABILITY.md § Parts-stage integrity report). `advance parts-review
+docs/STABILITY.md § Parts-stage integrity report). `advance rigging
 --parts-check <report> --parts <assembled dir>` takes both paths
 project-relative; retain the report under the project and point to the assembled root it was run on. The entry gains a closed
 `parts_check { path, sha256, spec, parts, exit_code, holes, reported }`:
@@ -1457,13 +1458,14 @@ own named line in the `advance` output and stored on the entry; a HOLE neither
 passes nor blocks. `reported` rows are printed and stored, never refused.
 `PARTS_CHECK_SINCE = 2026-11-08T00:00:00Z` dates a missing report by the
 advance's `at`: from the date it refuses, earlier it WARNs. The move being
-written always needs the report.
+written always needs the report. Retained `parts` → `parts-review` moves
+keep their original receipt requirements.
 
 | Code | Fires when | Remedy |
 | --- | --- | --- |
-| `PARTS_CHECK_MISSING` | a `parts` → `parts-review` advance has no `advances[].parts_check`: refused on the move being written and from `PARTS_CHECK_SINCE`, a WARN before it | run `rig-parts check-parts --parts <assembled dir> --out <dir>`, retain `parts-check.json` under the project and advance with `--parts-check` and `--parts`; preserve an earlier move |
+| `PARTS_CHECK_MISSING` | a `parts` → `rigging` advance or historical `parts` → `parts-review` advance has no `advances[].parts_check`. New moves refuse. Historical moves refuse from `PARTS_CHECK_SINCE` and warn before it | run `rig-parts check-parts --parts <assembled dir> --out <dir>`, retain `parts-check.json` under the project and advance with `--parts-check` and `--parts`; preserve an earlier move |
 | `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
-| `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows are not `rig-parts-parts-check/1`, the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `parts-review` | record the report through advance |
+| `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows are not `rig-parts-parts-check/1`, the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `rigging` or the historical `parts` → `parts-review` move | record the report through advance |
 | `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` | restore the retained report bytes; a new check is recorded by a new move |
 | `PARTS_CHECK_FAILED` | the bound report records a non-zero `exit_code` or any `refusals` row | fix the refused parts, rerun `rig-parts check-parts` and advance with the passing report |
 | `PARTS_CHECK_STALE` | at the move, the report's `inputs` do not match the files under `advances[].parts_check.parts` | rerun `rig-parts check-parts` on the parts as they are now and advance with that report |
@@ -1473,15 +1475,15 @@ written always needs the report.
 `pause` and `resume` append `pauses[]` and set `stage` ([PROJECT.md §
 Pausing and resuming](PROJECT.md#pausing-and-resuming)). The history is not
 read as an advance or reopen, so `STAGE_MOVE_UNLINKED` reads the same records
-as before it existed. `pauses[]` is new,
-so its shape check refuses no earlier record and has no contract date.
+as before it existed. New receipts use `order: "steps"` with canonical
+endpoints. Retained receipts keep their original shape and IDs.
 
 | Code | Fires when | Remedy |
 | --- | --- | --- |
 | `PAUSE_ALREADY_PAUSED` | pause runs on a project whose stage is already `paused` | resume it |
 | `PAUSE_STAGE_INVALID` | pause runs on `accepted` or on a stage outside the order | pause only work in progress |
 | `RESUME_NOT_PAUSED` | resume runs on a project whose stage is not `paused` | resume applies to paused projects. Use advance for a forward move or amend for an artifact change |
-| `RESUME_STAGE_MISMATCH` | resume names a stage other than the one the project was paused from (its latest pause's `from_stage`, or for a hand pause the stage its latest recorded move reached) | resume that stage, then use advance or amend as appropriate |
+| `RESUME_STAGE_MISMATCH` | resume names a stage other than the canonical equivalent of the pause origin, read from the latest pause's `from_stage` or the latest recorded move | resume the canonical stage named in the finding |
 | `PAUSE_MALFORMED` | `pauses` is not a list, or an entry lacks string `stage`, `from_stage`, `verbatim`, a human `by`, a readable `at` or a text `source`, is dated before the entry before it, neither enters `paused` from a stage before `accepted` nor leaves it for a stage in the project's or collection's order, or a pause carries an invalid sign-off identity. From `CURRENT_PAUSE_SINCE`, current-path project and collection pauses may store `signoff: null`. A stored identity must still resolve to a human paused sign-off dated at or before the pause | preserve the history; record project pauses through pause and resume |
 
 `SIGNOFF_NOT_HUMAN` refuses either writer run `--by agent`.
@@ -2001,7 +2003,7 @@ New interviews put `turn` and `depth` on rigging waypoint `turn`.
 
 | Code | Meaning and remedy |
 | --- | --- |
-| `RIG_DEPTH_PLAN_MISSING` | At `rigging-interview`, before signoff, `plan.steps[turn]` is absent or ordered after the rig steps for a depth turn. Use `plan revise turn --order <before the first rigging step>`, or `plan add turn --phase rig --rests-on turn --order <before the first rigging step>` if absent, then approve it at rigging-interview. Publication and ingest both refuse an invalid depth plan. Answers before `HEAD_TURN_SINCE` WARN. |
+| `RIG_DEPTH_PLAN_MISSING` | for a depth turn, `plan.steps[turn]` is absent or ordered after the other rig steps. In `rigging`, use `plan revise turn --order <before the first rigging step>`, or `plan add turn --phase rig --rests-on turn --order <before the first rigging step>` if absent. Retained `rigging-interview` signatures keep their historical checks. Answers before `HEAD_TURN_SINCE` WARN. |
 | `RIG_DEPTH_BINDING_MISSING` | A depth-driven rig lacks its retained producer manifests. On stored numbered versions (read-only), restore `depth_sheets.json` and any `registration.depth` manifest and `depth-report.json` bindings; on the current path, keep those files in tracked project paths and run `rig-create record rig --from <dir> --config <file>`. Before `HEAD_TURN_SINCE` this is a WARN. |
 | `RIG_DEPTH_MAP_BINDING_MISSING` | A per-part registered depth map has no retained Parts receipt, the same absence that Parts names `DEPTH_MAP_BINDING_ABSENT`. Refuses from `DEPTH_MAP_BINDING_SINCE = 2026-11-19T00:00:00Z`, dated by `registration.at` (falling back to version `at` for an older record); earlier registrations WARN. On stored numbered versions (read-only), restore the retained `registration.depth.map_bindings[]` receipts; for current builds, re-infer changed inputs, call `rig-parts depth-bind` immediately after inference, keep each `<map.binding.json>` in tracked project paths, and run `rig-create record rig --from <dir> --config <file>`. Reuse an existing map and receipt only when prepared `inputSha256` is unchanged; never bind an old map to new input. |
 | `RIG_DEPTH_BINDING_INVALID` | `versions[].registration.depth` has changed bytes, the wrong producer spec, or disagrees with its retained inventory/report manifest hash. Pre-depth accepted source parts bind the prepare manifest's parts hash; already depth-applied accepted parts bind the identical registered parts and the producer report-to-manifest chain. Restore the exact retained producer files on the stored numbered version (or record current builds with `rig-create record rig --from <dir> --config <file>`). |
@@ -2138,8 +2140,8 @@ Later edits cause `OUTPUT_STALE` for parts and its dependents. An explicit
 empty inventory records that the wrapper consumed no PNGs. PSD-only runs omit
 the field. A malformed, stale-against-`rig/` or red
 `parts-check.json` refuses with the parts-check reader's own code
-(`PARTS_CHECK_INVALID`, `PARTS_CHECK_STALE`, `PARTS_CHECK_FAILED`; § Parts-stage
-check at the parts → parts-review move).
+(`PARTS_CHECK_INVALID`, `PARTS_CHECK_STALE`, `PARTS_CHECK_FAILED`).
+See [Parts-stage check at the parts → rigging move](#parts-stage-check-at-the-parts--rigging-move).
 
 Only producer-backed parts take `--ledger-report`. If a bound ledger report
 changes during recording, restore the retained report bytes before retrying.

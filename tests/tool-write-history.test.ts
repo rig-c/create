@@ -192,11 +192,16 @@ function step(repo: Repo, parent: string, subject: RegExp, paths: string[], unre
 function postInterview(): Repo {
   const repo = currentFixture();
   const project = json(repo, PROJECT);
-  project.stage = 'post-interview';
-  project.advances = arr(project.advances).slice(0, 7);
-  project.signoffs = arr(project.signoffs).slice(0, 5);
+  const advances = arr(project.advances).map(obj);
+  const directionIndex = advances.findIndex(advance => advance.stage === 'direction');
+  const direction = advances[directionIndex];
+  if (!direction) throw new Error('the current example must enter direction');
+  // Direction entry binds the recorded motion and retains the Parts and rig signoffs.
+  const enteredAt = Date.parse(String(direction.at));
+  project.stage = 'direction';
+  project.advances = advances.slice(0, directionIndex + 1);
+  project.signoffs = arr(project.signoffs).map(obj).filter(signed => Date.parse(String(signed.at)) <= enteredAt);
   for (const item of arr(obj(obj(project.interview).post).items).map(obj)) item.guide = null;
-  delete obj(project.current).motion;
   delete obj(project.current).direction;
   obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
   putJson(repo, PROJECT, project);
@@ -893,7 +898,7 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   const curRec = json(curRepo, PROJECT);
   curRec.stage = 'parts';
   curRec.signoffs = arr(curRec.signoffs).filter(s => ['interview', 'plan-approved'].includes(String(obj(s).stage)));
-  curRec.advances = arr(curRec.advances).slice(0, 2);
+  curRec.advances = [];
   delete obj(curRec.current).rig;
   delete obj(curRec.current).motion;
   delete obj(curRec.current).direction;
@@ -916,14 +921,14 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   git(curRepo, 'init', '-q');
   git(curRepo, 'add', '--', '.');
   git(curRepo, 'rm', '-f', '--cached', '--', 'evidence/parts-check.json', structureRel);
-  git(curRepo, 'commit', '-qm', 'Seed current before parts-review advance');
+  git(curRepo, 'commit', '-qm', 'Seed current before rigging advance');
   put(curRepo, 'evidence/parts-check.json', partsCheckBytes);
   put(curRepo, structureRel, structureBytes);
   const curUnrelated = plantUnrelatedChanges(curRepo);
   let curParent = head(curRepo);
 
   const advBefore = bytes(curRepo, PROJECT);
-  const advArgs = ['advance', 'parts-review', curRepo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig'];
+  const advArgs = ['advance', 'rigging', curRepo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig'];
   const advFailed = cli(commitFault(curRepo, 'advance'), ...advArgs);
   expect(advFailed.code).toBe(1);
   expect(advFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);

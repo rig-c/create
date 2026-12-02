@@ -13,7 +13,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, outputRoot, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentHash, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, outputRoot, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
@@ -31,6 +31,7 @@ import {
   checkProject,
   collectItems,
   collectSignoffs,
+  interpretProjectStage,
   isCurrentPathProject,
   isObject,
   loadCollection,
@@ -80,16 +81,21 @@ import {
 } from './stage-progress.ts';
 import {
   coveredByStepPlan,
+  advanceArrivalInterviewStage,
+  canonicalProjectStage,
   currentStepPlan,
   hasStageOrder,
+  HISTORICAL_STAGE_VALUES,
   interviewStageOfGuide,
   PLAN_STEPS,
   planStepOfGuide,
-  isOpenInterviewArrivalStage,
   isOpenInterviewStage,
+  isProjectStage,
   LEGACY_STAGE_VALUES,
+  matchesStageValues,
   PARTS_REVIEW_SINCE,
   PAUSED_STAGE,
+  PROJECT_STAGE_ORDER,
   silentInterviewItems,
   SKIPPED_WHEN_NO_POST,
   STAGE_VALUES,
@@ -686,6 +692,10 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
       unanswered_by_record: item.path,
     }));
   const steps = new Set(uncovered.filter(item => item.state.state === 'silent').map(item => planStepOfGuide(item.id, item.kind === 'post')));
+  if (currentPath && project.stage === 'direction' && stageItems.some(item => item.kind === 'post')
+    && !postNotPassed({ items: stageItems }) && !currentStepPlan(project, 'direction')) {
+    steps.add('direction');
+  }
   const moves = PLAN_STEPS.filter(step => steps.has(step)).map((step): NextMove => ({
     role: 'agent', field: 'interview.step_plans', awaits: `interview.step_plans[step=${step}]`,
     command: `rig-create plan propose ${step} ${shellWord(dir)} --file '<plans/${step}.md>' --by agent`,
@@ -769,7 +779,7 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
     // A rebuilt take still needs recording even when the old project is accepted.
     if (stageIndex(next.effective_stage) < stageIndex('post')) return next;
     const moves = next.moves.filter(move => move.field !== 'stage'
-      || !/^rig-create advance (?:direction-review|accepted) /.test(move.command ?? ''));
+      || !/^rig-create advance (?:direction|accepted) /.test(move.command ?? ''));
     return { ...next, accepted: false, moves,
       awaits: next.awaits.filter(target => target !== 'project.stage' || moves.some(move => move.awaits === target)) };
   }
@@ -857,25 +867,22 @@ function candidateAdvance(
   now: number,
   partsCheck?: { report: string; root: string },
 ): string | null {
+  const target = targetStage === 'parts-review' && partsCheck ? 'rigging' : canonicalProjectStage(targetStage);
+  const from = canonicalProjectStage(project.stage);
+  if (target === undefined || target === PAUSED_STAGE || from === undefined || from === PAUSED_STAGE) return null;
   const clone = structuredClone(project);
   const history: Finding[] = [];
   const reopens = collectReopens(clone, history);
   const latest = furthestStageSignoff(
     collectSignoffs(clone, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)),
   );
-  const preParts =
-    !hasStageOrder(clone) &&
-    stageIndex(String(clone.stage)) > stageIndex('parts-review') &&
-    collectSignoffs(clone, []).some(
-      s => s.stage === 'plan-approved' && s.checkpoint === null && s.at < Date.parse(PARTS_REVIEW_SINCE),
-    );
   const steps = asArray(isObject(clone.plan) ? clone.plan.steps : undefined).filter(isObject);
   const entry: JsonObject = {
-    stage: targetStage,
-    from_stage: clone.stage ?? null,
+    stage: target,
+    from_stage: from,
     at: new Date(now).toISOString(),
     post_not_passed: postNotPassed({ items: collectItems(clone, { collection: loadCollection(dir) }) }),
-    order: preParts ? 'pre-parts' : hasStageOrder(clone) ? 'split' : 'legacy',
+    order: PROJECT_STAGE_ORDER,
     signoffs_before: asArray(clone.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity),
     signoff: latest === undefined ? null : signoffIdentity(latest.record),
     steps_before: steps.map(s => ({
@@ -895,23 +902,23 @@ function candidateAdvance(
     return null;
   }
   clone.advances = [...asArray(clone.advances), entry];
-  clone.stage = targetStage;
-  clone.stage_values = [...(hasStageOrder(clone) ? STAGE_VALUES : LEGACY_STAGE_VALUES)];
+  clone.stage = target;
+  clone.stage_values = [...STAGE_VALUES];
   const allowed = new Map<string, number>();
-  if (isOpenInterviewArrivalStage(targetStage)) {
+  const arrival = advanceArrivalInterviewStage(target);
+  if (arrival) {
     const items = collectItems(clone, { collection: loadCollection(dir) });
-    for (const item of silentInterviewItems(clone, items, targetStage)) {
+    for (const item of silentInterviewItems(clone, items, arrival)) {
       const key = findingKey({ code: 'INTERVIEW_INCOMPLETE', path: item.path });
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
   const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
-  if (isCurrentProject(clone) && isPublishAdvanceStage(targetStage)
-    && currentAdvanceOutputFinding(dir, clone, targetStage, checked)) return null;
+  if (target === 'accepted' && openDirectionFeedback(checked).length > 0) return null;
   return partsCheck
-    ? `rig-create advance ${targetStage} ${shellWord(dir)} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`
-    : `rig-create advance ${targetStage} ${shellWord(dir)}`;
+    ? `rig-create advance ${target} ${shellWord(dir)} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`
+    : `rig-create advance ${target} ${shellWord(dir)}`;
 }
 
 function candidateStepStatus(
@@ -955,7 +962,8 @@ function candidateStepStatus(
   if (step.status_history !== undefined && !Array.isArray(step.status_history)) return null;
   step.status_history = [...asArray(step.status_history), entry];
   step.status = nextStatus;
-  clone.stage_values = [...(hasStageOrder(clone) ? STAGE_VALUES : LEGACY_STAGE_VALUES)];
+  clone.stage = canonicalProjectStage(clone.stage) ?? clone.stage;
+  clone.stage_values = [...STAGE_VALUES];
   const allowed = carriedRefusals(dir, before, { now, forwardWrite: false });
   const checked = checkProject(dir, clone, { now, forwardWrite: false, readOnly: true });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
@@ -963,7 +971,7 @@ function candidateStepStatus(
 }
 
 function nextStageInOrder(project: JsonObject, currentStage: string, noPost = false): string | null {
-  const order = hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES;
+  const order = hasStageOrder(project) ? HISTORICAL_STAGE_VALUES : LEGACY_STAGE_VALUES;
   const idx = order.indexOf(currentStage);
   if (idx < 0) return null;
   for (let i = idx + 1; i < order.length; i++) {
@@ -979,7 +987,7 @@ function nextStageInOrder(project: JsonObject, currentStage: string, noPost = fa
 function stageSignedThrough(project: JsonObject, stage: string): boolean {
   const reopens = collectReopens(project, []);
   const latest = furthestStageSignoff(collectSignoffs(project, []).filter(s => liveSignoff(reopens, s.stage, s.at)));
-  const order: readonly string[] = hasStageOrder(project) ? STAGE_VALUES : LEGACY_STAGE_VALUES;
+  const order = hasStageOrder(project) ? HISTORICAL_STAGE_VALUES : LEGACY_STAGE_VALUES;
   return latest !== undefined && order.includes(stage) && order.indexOf(stage) <= order.indexOf(latest.stage);
 }
 
@@ -991,6 +999,8 @@ function resolveLaggingAdvance(
 ): { targetStage: string; command: string } | null {
   const nextStage = nextStageInOrder(project, stage);
   if (nextStage === null) return null;
+  // The rigging branch checks the remaining bars before offering motion.
+  if (stage === 'rigging' && nextStage === 'rig-review') return null;
   if (stage === 'parts' && nextStage === 'parts-review') {
     const drafts = asArray(project.drafts).filter(isObject);
     const latestDraft = drafts[drafts.length - 1];
@@ -1191,18 +1201,26 @@ function hasCurrentPartsCheck(dir: string, report: string, partsRoot: string): b
   } catch { return false; }
 }
 
-function currentPartsAdvanceMove(dir: string): NextMove {
-  const partsRoot = `${outputRoot('parts')}/rig`;
-  // Each advance retains its own report, including after a reopen replaces the current parts.
-  const command = [
-    `cd ${shellWord(dir)}`,
-    'test ! -L evidence',
-    'check_dir=$(mktemp -d evidence/parts-review.XXXXXXXX)',
-    `rig-parts check-parts --parts ${partsRoot} --out "$check_dir"`,
-    `rig-create advance parts-review . --parts-check "$check_dir/${PARTS_CHECK_FILE}" --parts ${partsRoot}`,
-  ].join(' && ');
-  return { role: 'agent', field: 'stage', awaits: 'project.stage', command: `(${command})`,
-    act: 'Retain a parts-stage check of the recorded current parts in evidence and advance to parts-review.' };
+function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
+  const root = `${outputRoot('parts')}/rig`;
+  const field = 'advances[].parts_check';
+  const retained = new Set(asArray(project.advances).filter(isObject).flatMap(entry =>
+    isObject(entry.parts_check) && typeof entry.parts_check.path === 'string' ? [entry.parts_check.path] : []));
+  // A replaced parts tree needs a new report path. Keep earlier bound bytes intact.
+  const reportPaths = [`evidence/${PARTS_CHECK_FILE}`];
+  for (let suffix = 1; retained.has(reportPaths.at(-1)!) || retouchPathExists(dir, reportPaths.at(-1)!); suffix++) {
+    reportPaths.push(`evidence/parts-check-${suffix}/${PARTS_CHECK_FILE}`);
+  }
+  for (const report of new Set([...retained, ...reportPaths])) {
+    if (!hasCurrentPartsCheck(dir, report, root)) continue;
+    const command = candidateAdvance(dir, project, 'rigging', now, { report, root });
+    return command ? { role: 'agent', field: 'stage', awaits: 'project.stage', command,
+      act: 'Advance to rigging with the retained check of the recorded parts.' } : undefined;
+  }
+  const out = posix.dirname(reportPaths.at(-1)!);
+  return { role: 'producer', field, awaits: field,
+    command: `(cd ${shellWord(dir)} && test ! -L evidence && test ! -L ${out} && rig-parts check-parts --parts ${root} --out ${out})`,
+    act: 'Retain a passing check of the recorded parts in evidence, then run next for the advance to rigging.' };
 }
 
 function currentPartsSnapshotMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
@@ -1236,8 +1254,8 @@ const PLAN_STAGES: Readonly<Record<string, readonly PlanStep[]>> = {
 };
 const OPTIONAL_SIGNOFF_PREFIX = 'optional: if the owner said something about ';
 
-function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string, steps: JsonObject[]): NextMove | undefined {
-  const planSteps = PLAN_STAGES[effectiveStage];
+function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string, steps: JsonObject[], step?: PlanStep): NextMove | undefined {
+  const planSteps = step ? [step] : PLAN_STAGES[effectiveStage];
   if (!planSteps) return;
   const proposed = planSteps.flatMap(step => {
     const entry = currentStepPlan(project, step);
@@ -1260,8 +1278,8 @@ function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string,
       act: `Tell the owner the plan in chat before advancing (no reply required; from ${source}): ${quoted}`,
     };
   }
-  const covered = steps.filter(step => stepCoveredByApproval(project, step, effectiveStage)
-    && typeof step.id === 'string' && typeof step.does === 'string' && step.does.trim() !== '');
+  const covered = steps.filter(row => stepCoveredByApproval(project, row, effectiveStage)
+    && typeof row.id === 'string' && typeof row.does === 'string' && row.does.trim() !== '');
   if (covered.length === 0) return;
   const ids = covered.map(step => String(step.id)).join(', ');
   const summary = covered.map(step => `${String(step.id)}: ${String(step.does).trim()}`).join(' ');
@@ -1919,7 +1937,7 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 
 export function nextProject(projectDirArg: string, now: number = Date.now()): NextReport {
   const dir = resolve(projectDirArg);
-  const report: CheckReport = checkProject(dir, undefined, { now, readOnly: true, includeRoutedAnswerWarnings: true });
+  const report: CheckReport = checkProject(dir, undefined, { now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true });
   const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
   if (fatal !== undefined) refuse(fatal.code, fatal.message);
 
@@ -1932,11 +1950,20 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   });
   const collection = loadCollection(dir);
   const items = collectItems(project, { collection });
+  const projectStage = canonicalProjectStage(project.stage)!;
+  const pause = asArray(project.pauses).at(-1);
+  const pauseOrigin = projectStage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
+    && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
+  const reportStages = {
+    stage: projectStage,
+    effective_stage: pauseOrigin ?? (report.effective_stage === interpretProjectStage(project, items) ? projectStage
+      : canonicalProjectStage(report.effective_stage) ?? projectStage),
+  };
   const currentPath = isCurrentPathProject(project, items);
   const needsPost = !postNotPassed({ items });
   const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   const motionAmendment = currentPath && report.stage !== PAUSED_STAGE
-    && stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview') && needsPost
+    && (project.stage === 'motion' || stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview')) && needsPost
     ? latestPostMotionAmendment(project, now) : undefined;
   const rebuiltMotion = motionAmendment && !stale('parts') && !stale('rig') && !stale('motion')
     && !report.refusals.some(finding => finding.code.startsWith('MOTION_LOOP_SEAM_'))
@@ -2006,7 +2033,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const awaitingAmendedMotion = motionAmendment !== undefined && rebuiltMotion === undefined
-        && (atOrPastPost || derived.effective_stage === 'post-interview');
+        && (project.stage === 'motion' || atOrPastPost || derived.effective_stage === 'post-interview');
       const canRenderAmendedMotion = awaitingAmendedMotion && !stale('parts') && !stale('rig')
         && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
       if (awaitingAmendedMotion) tiledIntent = undefined;
@@ -2022,6 +2049,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         && (replaceLapsedDirection || (adoptedInputs && needsDirection) || reviseTiledDirection
           || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
+      const motionAtBoundary = needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
+        || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item)));
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
         if (awaitingAmendedMotion && kind === 'direction') return [];
@@ -2040,7 +2069,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
         let producer: NextMove | undefined;
-        if (reviseDirection && kind === 'motion') {
+        if (kind === 'motion' && (reviseDirection || motionAtBoundary)) {
           producer = currentPostOutputMove(dir, project, kind);
         } else if (kind === 'parts' || kind === 'rig') {
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')) {
@@ -2056,7 +2085,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         if (producer === undefined && hasAdoptionSources && node === undefined) {
           producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
         }
-        return producer ? [[kind, { adoption: adoptionMove(dir, project, kind), producer }]] as const : [];
+        if (!producer) return [];
+        const usesAdoptedInputs = kind === 'motion' && project.stage === 'motion' && motionAtBoundary && adoptedRig
+          && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
+        return [[kind, { adoption: adoptionMove(dir, project, kind), producer, usesAdoptedInputs }]] as const;
       }));
       const deferDirectionReplay = prepareDirection || awaitingAmendedMotion;
       const outputWarnings = deferDirectionReplay
@@ -2220,9 +2252,15 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     }
   }
   if (rebuild) {
-    rebuild.green &&= result.moves.some(move => move.command?.startsWith('rig-create record direction '));
-    result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
+    if (project.stage === 'motion') {
+      const warning = postRebuildWarning(rebuild);
+      if (warning) result = { ...result, warnings: [...(result.warnings ?? []), warning] };
+    } else {
+      rebuild.green &&= result.moves.some(move => move.command?.startsWith('rig-create record direction '));
+      result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
+    }
   }
+  result = { ...result, ...reportStages };
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
@@ -2264,7 +2302,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   steps: JsonObject[], staleSteps: { finding: Finding; step: JsonObject }[], currentPath: boolean,
   collection: ReturnType<typeof loadCollection>, allItems: Item[], compositionReady: boolean): NextReport & { blocksOutputMoves?: true } {
   const stage = String(project.stage ?? '');
-  const effectiveStage = String(report.effective_stage ?? stage);
+  const rawEffectiveStage = String(report.effective_stage ?? stage);
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
@@ -2273,6 +2311,19 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);
+  const partsItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === 'interview');
+  const riggingItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === 'rigging-interview');
+  const interviewWorkRemains = (items: Item[], phase: 'interview' | 'rigging-interview'): boolean =>
+    stepPlanQuestions(dir, project, items, currentPath, compositionReady).moves.length > 0
+    || items.some(item => pendingInterviewOptions(item) !== undefined || hasPendingOther(item) || isUndecidedDelegation(item))
+    || interviewPlanMoves(dir, project, items, phase, steps, currentPath).missingPlanIds.length > 0;
+  const needsPartsInterview = currentPath && stage === 'parts' && rawEffectiveStage === 'parts'
+    && matchesStageValues(project.stage_values, STAGE_VALUES)
+    && interviewWorkRemains(partsItems, 'interview');
+  const needsRiggingInterview = currentPath && stage === 'rigging' && rawEffectiveStage === 'rigging'
+    && matchesStageValues(project.stage_values, STAGE_VALUES) && splitOrder
+    && interviewWorkRemains(riggingItems, 'rigging-interview');
+  const effectiveStage = needsPartsInterview ? 'interview' : needsRiggingInterview ? 'rigging-interview' : rawEffectiveStage;
   const liveQuestion = (item: Item) => !currentPath || item.kind !== 'post' || !isRetiredPostQuestion(item.id);
   const stageItems = allItems.filter(item => liveQuestion(item)
     && interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
@@ -2404,10 +2455,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     checkpoint === null ? stepCoveredByApproval(project, step, stage) : step.id === checkpoint);
   const scopedStale = new Set(staleSteps.filter(({ step }) => !phaseApproval || stepCoveredByApproval(project, step, effectiveStage))
     .map(({ finding }) => finding));
+  const openPartsFields = needsPartsInterview ? new Set(partsItems.map(item => item.path)) : undefined;
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
-    : !isOpenInterviewTodo(r, effectiveStage));
-  const registrations = plateInputMoves(dir, project, allItems, now);
-  const allowPostOptions = currentPath && effectiveStage === 'post-interview';
+    : !isOpenInterviewTodo(r, effectiveStage)
+      && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
+  const beforeDirection = currentPath && (stage === 'motion'
+    || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
+  const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);
+  const allowPostOptions = !beforeDirection && currentPath && effectiveStage === 'post-interview';
   if (allowPostOptions && registrations.length === 0 && needsPostPlateRegistration(dir, project) && stageItems.some(item =>
     item.id === 'post_composition' && item.state.state === 'silent' && !pendingInterviewOptions(item))) {
     registrations.push({ role: 'agent', field: 'inputs', awaits: 'inputs',
@@ -2462,7 +2517,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     // Keep the interview and plan drafting available while a stale step blocks approval.
     const postComp = allItems.find(item => item.id === 'post_composition');
-    const sceneChoiceMoves = (!currentPath || compositionReady) && report.refusals.some(r => r.code === 'SCENE_CHOICE_MISSING')
+    const sceneChoiceMoves = !beforeDirection && (!currentPath || compositionReady) && report.refusals.some(r => r.code === 'SCENE_CHOICE_MISSING')
       ? postCompositionSceneRepairMoves(dir, project, postComp, effectiveStage, now)
       : [];
     const interviewCanContinue = holes.length === 0 && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER')
@@ -2609,14 +2664,26 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     return signoffs.some(s => s.stage === targetStage && s.checkpoint === null && liveSignoff(reopens, s.stage, s.at));
   };
+  const addOptionalCurrentSignoff = (targetStage: string): void => {
+    const hasPriorSignoff = signoffs.some(signature => signature.stage === targetStage && signature.checkpoint === null);
+    const optionalSignoff = optionalCurrentSignoffMove(dir, project, targetStage, hasPriorSignoff, now);
+    if (optionalSignoff) moves.push(optionalSignoff);
+  };
   const pushCurrentStageProgression = (targetStage: string): void => {
     const reviewReady = !isPublishAdvanceStage(effectiveStage)
       || currentAdvanceOutputFinding(dir, project, effectiveStage, report) === undefined;
     if (!reviewReady) return;
-    const nextStage = nextStageInOrder(project, effectiveStage, postNotPassed({ items: allItems }));
+    const noPost = postNotPassed({ items: allItems });
+    const nextStage = stage === 'motion' ? (noPost ? 'accepted' : 'direction')
+      : stage === 'direction' ? 'accepted'
+        : effectiveStage === 'rigging-interview' || effectiveStage === 'rigging' ? 'motion'
+          : effectiveStage === 'post-interview' ? (noPost ? 'accepted' : 'direction')
+            : nextStageInOrder(project, effectiveStage, noPost);
     const advCmd = nextStage !== null ? candidateAdvance(dir, project, nextStage, now) : null;
     if (advCmd !== null && nextStage !== null) {
-      const planMove = stagePlanMove(dir, project, effectiveStage, steps);
+      const planStep = stage === 'motion' || stage === 'direction' || stage === 'rigging'
+        ? stage : undefined;
+      const planMove = stagePlanMove(dir, project, effectiveStage, steps, planStep);
       if (planMove) moves.push(planMove);
       addAwait('project.stage');
       moves.push({
@@ -2624,12 +2691,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         field: 'stage',
         awaits: 'project.stage',
         command: advCmd,
-        act: `advance stage from ${effectiveStage} to ${nextStage}`,
+        act: `advance stage from ${canonicalProjectStage(stage)} to ${canonicalProjectStage(nextStage)}`,
       });
     }
-    const hasPriorSignoff = signoffs.some(signature => signature.stage === targetStage && signature.checkpoint === null);
-    const optionalSignoff = optionalCurrentSignoffMove(dir, project, targetStage, hasPriorSignoff, now);
-    if (optionalSignoff) moves.push(optionalSignoff);
+    addOptionalCurrentSignoff(targetStage);
   };
   const addCurrentReviewSignoff = (targetStage: string, field = 'signoffs', lapse?: NextLapse): void => {
     if (stage === PAUSED_STAGE || stageIndex(effectiveStage) < stageIndex(targetStage)) return;
@@ -2925,7 +2990,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
   // 3. Stage-specific derivation from project.json.
   if (stage === PAUSED_STAGE) {
-    const resumeTarget = pausedFrom(project);
+    const resumeTarget = canonicalProjectStage(pausedFrom(project))!;
     addAwait('project.stage');
     moves.push({
       role: 'human',
@@ -2957,8 +3022,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
     if (currentPath) {
       if (questionMoves.length === 0 && !needsPlanSteps && !stageHasPendingOptions
-        && pendingOtherFields.length === 0 && undecidedFields.length === 0
-        && (!allowPostOptions || compositionReady || postNotPassed({ items: allItems }))) {
+        && pendingOtherFields.length === 0 && undecidedFields.length === 0 && stage !== 'parts'
+        && (postNotPassed({ items: allItems }) || (stage !== 'direction' && (!allowPostOptions || compositionReady)))) {
         pushCurrentStageProgression(effectiveStage);
       }
     } else {
@@ -3112,38 +3177,25 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         moves.push(numberedVerdictUnavailable('signoffs', signoffAwait, `Draft ${draftId ?? '<draft>'} needs a numbered parts-review signoff.`));
       }
 
-      if (effectiveStage === 'parts') {
-        addAwait('project.stage');
-        if (currentPath && refusals.length === 0
-          && isObject(project.current) && isObject(project.current.parts)
-          && existsSync(join(dir, outputRoot('parts'), 'rig', 'parts.json'))) {
-          let advanced = false;
-          if (stage === 'parts') {
-            const command = candidateAdvance(dir, project, 'parts-review', now,
-              { report: `evidence/${PARTS_CHECK_FILE}`, root: `${outputRoot('parts')}/rig` });
-            moves.push(command ? { role: 'agent', field: 'stage', awaits: 'project.stage', command,
-              act: 'Advance to parts-review with the retained check of the recorded parts.' } : currentPartsAdvanceMove(dir));
-            advanced = true;
-          } else if (!report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.parts')) {
-            const command = candidateAdvance(dir, project, 'parts-review', now);
-            if (command !== null) {
-              moves.push({ role: 'agent', field: 'stage', awaits: 'project.stage', command,
-                act: 'advance stage from parts to parts-review' });
-              advanced = true;
+      if (currentPath) {
+        const currentParts = isObject(project.current) ? project.current.parts : undefined;
+        if (isObject(currentParts) && !report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.parts')
+          && currentHash(dir, outputRoot('parts')) === currentParts.files_sha256) {
+          const advance = currentPartsAdvanceMove(dir, project, now);
+          if (advance) {
+            if (advance.field === 'stage') {
+              const planMove = stagePlanMove(dir, project, 'plan-approved', steps, 'parts');
+              if (planMove) moves.push(planMove);
             }
+            moves.push(advance);
+            addAwait(advance.awaits);
           }
-          if (advanced) {
-            const lookMove = optionalCurrentOpenMove(dir, project, report, 'parts');
-            if (lookMove) moves.push(lookMove);
-          }
-        }
-      } else if (currentPath) {
-        const snapshotMove = currentPartsSnapshotMove(dir, project, now);
-        if (snapshotMove) {
-          addAwait(snapshotMove.awaits);
-          moves.push(snapshotMove);
-        } else {
-          pushCurrentStageProgression('parts-review');
+          const snapshot = currentPartsSnapshotMove(dir, project, now);
+          if (snapshot) moves.push(snapshot);
+          const optionalSignoff = optionalCurrentSignoffMove(dir, project, 'parts-review', hasLiveStageSignoff('parts-review'), now);
+          if (optionalSignoff) moves.push(optionalSignoff);
+          const lookMove = optionalCurrentOpenMove(dir, project, report, 'parts');
+          if (lookMove) moves.push(lookMove);
         }
       } else if (hasLiveStageSignoff('parts-review')) {
         const nextStage = nextStageInOrder(project, stage);
@@ -3207,8 +3259,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       moves.push(numberedVerdictUnavailable(field, field, `Rigging draft ${compiledDraftId} has no accepted numbered draft verdict.`));
     }
     if (!hasOpenRigSteps && (!needsDraftVerdict || hasHistoryRig)) {
-      if (effectiveStage === 'rigging' && (!numberedReadOnly || rigN !== null)) {
-        const advCmd = candidateAdvance(dir, project, 'rig-review', now);
+      if (currentPath && effectiveStage === 'rigging' && stage !== 'motion') {
+        pushCurrentStageProgression('rig-review');
+        const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+        if (lookMove) moves.push(lookMove);
+      } else if (numberedReadOnly && effectiveStage === 'rigging' && stage !== 'motion' && rigN !== null) {
+        const advCmd = candidateAdvance(dir, project, 'motion', now);
         if (advCmd !== null) {
           addAwait('project.stage');
           moves.push({
@@ -3216,17 +3272,18 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
             field: 'stage',
             awaits: 'project.stage',
             command: advCmd,
-            act: 'advance stage from rigging to rig-review',
+            act: 'advance stage from rigging to motion',
           });
-          if (currentPath) {
-            const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
-            if (lookMove) moves.push(lookMove);
-          }
         }
       }
 
       if (currentPath) {
-        if (effectiveStage === 'rig-review') pushCurrentStageProgression('rig-review');
+        if (effectiveStage === 'rig-review') {
+          const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+          if (lookMove && stage === 'motion') moves.push(lookMove);
+          pushCurrentStageProgression('rig-review');
+          if (lookMove && stage !== 'motion') moves.push(lookMove);
+        }
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'rig-review') addCurrentReviewSignoff('rig-review');
       } else if (rigN === null && (compiledVerdict?.value.verdict === 'approved' || hasHistoryRig)) {
@@ -3299,7 +3356,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         }
       }
     } else {
-      if (effectiveStage === 'post' && !numberedReadOnly) {
+      if (effectiveStage === 'post' && !numberedReadOnly && stage !== 'direction') {
         const advCmd = candidateAdvance(dir, project, 'direction-review', now);
         if (advCmd !== null) {
           moves.push({
@@ -3307,7 +3364,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
             field: 'stage',
             awaits: 'project.stage',
             command: advCmd,
-            act: 'advance stage from post to direction-review',
+            act: 'advance stage from motion to direction',
           });
           if (currentPath) {
             const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
@@ -3317,7 +3374,11 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       }
 
       if (currentPath) {
-        if (effectiveStage === 'direction-review') pushCurrentStageProgression('direction-review');
+        if (effectiveStage === 'direction-review' || stage === 'direction' && postNotPassed({ items: allItems })) {
+          pushCurrentStageProgression('direction-review');
+          const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
+          if (lookMove) moves.push(lookMove);
+        }
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'direction-review') addCurrentReviewSignoff('direction-review');
       }
@@ -3341,6 +3402,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         }
       }
     }
+  }
+
+  // A migrated take can be ready to sign while canonical direction still has planning or work rows to record.
+  if (currentPath && stage === 'direction' && effectiveStage !== 'direction-review'
+    && !postNotPassed({ items: allItems }) && postOutputRecorded()) {
+    addOptionalCurrentSignoff('direction-review');
   }
 
   const partsAdvancePrepared = laggingAdvance?.targetStage !== 'parts-review' || (() => {

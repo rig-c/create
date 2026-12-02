@@ -11,14 +11,13 @@ import { interviewCommand } from '../src/interview.ts';
 import { PARTS_CHECK_SPEC } from '../src/parts-check.ts';
 import { PARTS_CLI_RECEIPT } from '../src/parts-verdict-record.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { sorted } from '../src/step-hash.ts';
 import { currentPartsReviewContext } from '../src/structure.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, obj, plantHistoricalAdvance } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
@@ -54,8 +53,9 @@ function check(dir: string, at: number) {
 function partsReviewProject(): string {
   const dir = tempDir('current-parts-signoff-');
   cpSync(join(chain, 'checkpoints/1-parts-verdict'), dir, { recursive: true });
-  expect(advanceCommand([stage, dir, '--parts-check', 'evidence/parts-check.json',
-    '--parts', 'derived/drafts/chain/input'], EXAMPLE_NOW).exit).toBe(0);
+  const historical = project(dir);
+  plantHistoricalAdvance(dir, historical, stage, EXAMPLE_NOW);
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(historical, null, 2)}\n`);
   expect(project(dir).stage).toBe(stage);
   expect(check(dir, EXAMPLE_NOW)).toEqual({ exit: 0, refusals: [] });
   return dir;

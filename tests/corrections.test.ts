@@ -5,10 +5,11 @@ import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CorrectionError, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, validateCorrectionPatch } from '../src/corrections.ts';
-import { plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
 import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
-import { withPartsCheck } from './parts-check-fixture.ts';
+import { PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
+import { partsCheckRecord } from '../src/parts-check.ts';
 import { Refusal } from '../src/refusal.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { hasStageOrder, LEGACY_STAGE_VALUES } from '../src/stages.ts';
@@ -16,7 +17,7 @@ import { stepHash } from '../src/step-hash.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { correctionFixture, correctionCommentsFixture, commentsReviewRunner, COMMENTS_APPLY_ID } from './correction-fixture.ts';
-import { advanceCommand, checkCorrections, checkProject, assertCorrectionApproval, correctionCommand, derivedCommand, diffClassesCommand, signoffCommand, testClock } from './clock.ts';
+import { checkCorrections, checkProject, assertCorrectionApproval, correctionCommand, derivedCommand, diffClassesCommand, signoffCommand, testClock } from './clock.ts';
 import { clockedCli } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
@@ -217,15 +218,21 @@ function partImageFixture(opts: { modelless?: boolean; legacyOrder?: boolean; ed
   }
   const partsRoot = 'derived/drafts/chain/input';
   // The parts-check fixture copies its input tree over the scratch checkpoint before any writer runs.
-  const partsCheckArgs = withPartsCheck(dir, partsRoot);
+  withPartsCheck(dir, partsRoot);
+  withPartsCheck(dir);
   const stackPath = `${partsRoot}/recomposite_rig.png`;
   const stackHash = correctionHash(readFileSync(join(dir, stackPath)));
   const chain = (pristine.drafts as JsonObject[]).find(draft => draft.id === 'chain')!;
   const stackBinding = (chain.files as JsonObject[]).find(file => file.path === stackPath)!;
   stackBinding.sha256 = stackHash;
-  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(pristine, null, 2)}\n`);
   testClock.set(new Date('2026-11-06T01:02:05Z'));
-  advanceCommand(['parts-review', dir, ...partsCheckArgs]);
+  const move = plantHistoricalAdvance(dir, pristine, 'parts-review', testClock.now());
+  // The helper uses the numbered layout. Bind the report to this fixture's actual chain root.
+  rmSync(join(dir, PARTS_CHECK_ROOT), { recursive: true });
+  const binding = partsCheckRecord(dir, 'evidence/parts-check.json', partsRoot, 'advances[].parts_check');
+  if ('refusal' in binding) throw new Refusal(binding.refusal.code, binding.refusal.message);
+  move.parts_check = binding.record;
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(pristine, null, 2)}\n`);
   const diffReport = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), 'utf8')) as JsonObject;
   (diffReport.stack as JsonObject).sha256 = stackHash;
   writeFileSync(join(dir, 'evidence/diff-components.json'), `${JSON.stringify(diffReport, null, 2)}\n`);

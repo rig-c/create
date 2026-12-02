@@ -31,7 +31,7 @@ test('an amended pre-parts project runs a parts step in rigging through the oldO
   });
   expect(checkProject(dir).refusals).toEqual([]);
   amend(dir, 'plan-approved');
-  expect([checkProject(dir).stage, checkProject(dir).effective_stage]).toEqual(['rigging', 'plan-approved']);
+  expect([checkProject(dir).stage, checkProject(dir).effective_stage]).toEqual(['rigging', 'parts']);
   expect(stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent']).exit).toBe(0);
   expect(step(read(dir), 'seethrough').status).toBe('in-progress');
 });

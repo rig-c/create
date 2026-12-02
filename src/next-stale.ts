@@ -516,7 +516,7 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
 
 const STAGE_OUTPUT: Readonly<Partial<Record<string, CurrentKind>>> = {
   parts: 'parts', 'parts-review': 'parts', 'rigging-interview': 'parts', rigging: 'rig', 'rig-review': 'rig',
-  'post-interview': 'rig', post: 'direction', 'direction-review': 'direction',
+  'post-interview': 'rig', post: 'direction', 'direction-review': 'direction', motion: 'motion', direction: 'direction',
 };
 
 const POST_GUIDE = /^interview\.post\.items\[[^\]]+\]\.guide$/;
@@ -537,7 +537,12 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
       || target === outputRoot(kind) || target.startsWith(`${outputRoot(kind)}/`));
     if (kind !== undefined) return kind;
   }
-  if (move.field === 'stage') return STAGE_OUTPUT[next.stage];
+  if (move.field === 'stage') {
+    const target = /^rig-create advance (\S+) /.exec(move.command ?? '')?.[1];
+    if (target === 'rigging') return 'parts';
+    if (target === 'direction') return 'motion';
+    return STAGE_OUTPUT[next.effective_stage];
+  }
   if (move.field === 'scenes' || move.awaits.startsWith('scenes[') || move.command?.startsWith('rig-create scene write ')) return 'motion';
   if (move.awaits.startsWith('review_acts[kind=parts-verdict,')) return 'parts';
   const review = /\[review=(rig-review|direction-review)\]/.exec(move.awaits)?.[1];
@@ -593,9 +598,9 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
   };
   // An adopted output lives under outputs/vN. Keep its replacement in the upstream
   // sequence when a canonical writer needs it, without inventing an OUTPUT_STALE warning.
-  const usesAdoptedInputs = missing.get('direction')?.usesAdoptedInputs === true;
-  const needsCanonical = (kind: CurrentKind) => usesAdoptedInputs && (kind === 'motion' || kind === 'direction')
-    ? [] : CANONICAL_INPUTS[kind].filter(adopted);
+  const directionUsesAdoptedInputs = missing.get('direction')?.usesAdoptedInputs === true;
+  const needsCanonical = (kind: CurrentKind) => missing.get(kind)?.usesAdoptedInputs === true
+    || (kind === 'motion' && directionUsesAdoptedInputs) ? [] : CANONICAL_INPUTS[kind].filter(adopted);
   const replacements = new Set([...stale.keys(), ...offered.keys()].flatMap(needsCanonical));
   const migrated = CURRENT_KINDS.some(adopted);
   const outputs = CURRENT_KINDS.flatMap(kind => {

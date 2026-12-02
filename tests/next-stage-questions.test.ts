@@ -24,7 +24,7 @@ function riggingQuestions(grouped: boolean) {
   writeFileSync(file, bytes);
   const report = nextProject(dir, EXAMPLE_NOW);
   expect(readFileSync(file, 'utf8')).toBe(bytes);
-  expect(report.effective_stage).toBe('rigging-interview');
+  expect(report.effective_stage).toBe('rigging');
   expect(report.refusals.length).toBeGreaterThan(0);
   expect(report.refusals.every(finding => finding.code === 'INTERVIEW_INCOMPLETE')).toBe(true);
   return { dir, moves: report.moves };

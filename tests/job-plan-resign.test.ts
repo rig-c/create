@@ -73,7 +73,7 @@ async function routeReviewComment() {
   };
   const additions = () => arr(obj(waypoint(load(), 'motion').guide).additions ?? []);
   const beforeReview = await inspect(0);
-  expect(beforeReview.effective_stage).toBe('rig-review');
+  expect(beforeReview.effective_stage).toBe('rigging');
   expect(additions()).toEqual([]);
 
   const historicalSubject = { kind: 'review-verdict' as const, stage: 'rig-review' as const };
@@ -139,7 +139,7 @@ async function routeReviewComment() {
     source: 'polish feedback, v1', review_act: verdictSource }]);
   const checked = await inspect(1);
   console.info(`#820 step 3: interview --check exit 1; effective stage ${String(checked.effective_stage)}; motion addition value ${JSON.stringify(obj(additions()[0]).value)}; all refusals ${JSON.stringify(checked.refusals)}`);
-  expect(checked.effective_stage).toBe('rig-review');
+  expect(checked.effective_stage).toBe('rigging');
   expect(arr(checked.refusals).map(row => ({ code: obj(row).code, path: obj(row).path }))).toEqual(expectedRefusals);
   expect(checked.holes ?? []).toEqual([]);
   return { root, file, load, bytes, planArgs, spawn, cli, success, inspect, additions, afterAct, now: () => now };

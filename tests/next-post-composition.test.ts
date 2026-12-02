@@ -11,11 +11,12 @@ import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
+import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
-function riggingProject() {
+function motionProject() {
   const dir = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const recordPath = join(dir, 'project.json');
@@ -23,10 +24,12 @@ function riggingProject() {
   const project = read();
   const advances = arr(project.advances).map(obj);
   const now = Date.parse(String(advances.at(-1)!.at)) + 120_000;
-  project.stage = 'rigging';
-  project.advances = advances.slice(0, advances.findIndex(move => move.stage === 'rigging') + 1);
-  const reviewAt = Date.parse(String(advances.find(move => move.stage === 'rig-review')?.at));
-  project.signoffs = arr(project.signoffs).filter(signature => Date.parse(String(obj(signature).at)) < reviewAt);
+  const motionArrival = advances.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === 'motion');
+  expect(motionArrival).toBeGreaterThanOrEqual(0);
+  project.stage = 'motion';
+  project.advances = advances.slice(0, motionArrival + 1);
+  project.signoffs = arr(project.signoffs).filter(signature =>
+    !['rig-review', 'post-interview', 'direction-review'].includes(String(obj(signature).stage)));
   delete obj(project.current).motion;
   delete obj(project.current).direction;
   const interview = obj(project.interview);
@@ -56,42 +59,60 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
   });
 });
 
-test('#1305 the rig publication move tells the agent to share the link once at the transition', () => {
-  const { dir, now } = riggingProject();
-  const report = nextProject(dir, now);
-  const open = report.moves.find(move => move.command?.includes('--current rig'));
-  expect(open?.act).toContain('Check the owner chat for this rig’s link and send it once');
-  expect(report.awaits).toEqual(['project.stage']);
-  expect(report.moves.some(move => move.command?.startsWith('rig-create advance rig-review '))).toBe(true);
-
-  expect(advanceCommand(['rig-review', dir], now).exit).toBe(0);
-  const after = nextProject(dir, now + 1);
-  expect(after.moves.some(move => move.command?.includes('--current rig'))).toBe(false);
-  expect(after.awaits).not.toContain('current.rig');
-  expect(after.moves.some(move => move.command?.startsWith('rig-create advance post-interview '))).toBe(true);
-  expect(advanceCommand(['post-interview', dir], now + 1).exit).toBe(0);
-});
-
-test('#1305 post-interview records motion before composition options and preserves the chat pick binding', () => {
-  const { dir, now, read } = riggingProject();
-  expect(advanceCommand(['rig-review', dir], now).exit).toBe(0);
-  expect(advanceCommand(['post-interview', dir], now + 1).exit).toBe(0);
-  const plan = 'plans/direction.md';
-  writeFileSync(join(dir, plan), 'Keep the painted framing and use the idle loop.\n');
-  const before = nextProject(dir, now + 2);
-  expect(before.moves.some(move => move.command?.startsWith('rig-create plan propose direction '))).toBe(true);
-  expect(before.moves.find(move => move.field === 'current.motion')?.command).toContain('rigc render');
-  expect(before.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
-  expect(planCommand(['propose', 'direction', dir, '--file', plan, '--by', 'agent'], now + 2).exit).toBe(0);
+test('#1305 the rig publication move tells the agent to share the link once before advancing to direction', () => {
+  const { dir, now } = motionProject();
+  const before = nextProject(dir, now);
+  expect(before.stage).toBe('motion');
+  expect(before.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
 
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
-  expect(nextProject(dir, now + 3).moves.find(move => move.field === 'current.motion')?.command).toStartWith('rig-create record motion ');
-  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 3).exit).toBe(0);
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+  const report = nextProject(dir, now + 2);
+  const opens = report.moves.filter(move => move.command?.includes('--current rig'));
+  expect(opens).toHaveLength(1);
+  expect(opens[0]?.act).toContain('Check the owner chat for this rig’s link and send it once');
+  expect(report.awaits).toEqual(['project.stage']);
+  const advance = report.moves.findIndex(move => move.command?.startsWith('rig-create advance direction '));
+  expect(advance).toBeGreaterThan(report.moves.indexOf(opens[0]!));
+
+  expect(advanceCommand(['direction', dir], now + 2).exit).toBe(0);
+  const after = nextProject(dir, now + 3);
+  expect(after.stage).toBe('direction');
+  expect(after.moves.some(move => move.command?.includes('--current rig'))).toBe(false);
+  expect(after.awaits).not.toContain('current.rig');
+});
+
+test('#1305 records motion before entering direction, then offers one composition choice and preserves the chat pick binding', () => {
+  const { dir, now, read } = motionProject();
+  const before = nextProject(dir, now);
+  expect(before.moves.find(move => move.field === 'current.motion')?.command).toContain('rigc render');
+  expect(before.moves.some(move => move.command?.startsWith('rig-create plan propose direction '))).toBe(false);
+  expect(before.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+  expect(before.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
+  const recordPath = join(dir, 'project.json');
+  const beforeAdvance = readFileSync(recordPath);
+  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({ code: 'JOB_PUBLICATION_INVALID' }));
+  expect(readFileSync(recordPath)).toEqual(beforeAdvance);
+
+  renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
+  expect(nextProject(dir, now + 1).moves.find(move => move.field === 'current.motion')?.command).toStartWith('rig-create record motion ');
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+
+  const motionRecorded = nextProject(dir, now + 2);
+  expect(motionRecorded.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(true);
+  expect(motionRecorded.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+  expect(advanceCommand(['direction', dir], now + 2).exit).toBe(0);
+  const entered = nextProject(dir, now + 3);
+  expect(entered.stage).toBe('direction');
+  expect(entered.moves.some(move => move.command?.startsWith('rig-create plan propose direction '))).toBe(true);
+  const plan = 'plans/direction.md';
+  writeFileSync(join(dir, plan), 'Keep the painted framing and use the idle loop.\n');
+  expect(planCommand(['propose', 'direction', dir, '--file', plan, '--by', 'agent'], now + 3).exit).toBe(0);
 
   const ready = nextProject(dir, now + 4);
   const registrations = ready.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
-  expect(ready.moves.some(move => move.command?.startsWith('rig-create advance post '))).toBe(false);
+  expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
   const path = 'evidence/interview/post_composition.json';
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -127,9 +148,11 @@ test('#1305 post-interview records motion before composition options and preserv
   expect(work?.command).toStartWith('rig-create plan add composition ');
   expect(work?.command).toContain('--rests-on post_composition');
 
-  expect(advanceCommand(['post', dir], now + 6).exit).toBe(0);
+  const beforeScene = nextProject(dir, now + 7);
+  expect(beforeScene.stage).toBe('direction');
+  expect(beforeScene.moves.some(move => move.field === 'stage')).toBe(false);
   expect(workRows(now + 7)).toEqual([expect.objectContaining({ command: work?.command })]);
-  expect(nextProject(dir, now + 7).moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
+  expect(beforeScene.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
 
   expect(sceneCommand(['write', dir, '--compose-scene', 'specs/direction/compose-scene.json'], now + 7).exit).toBe(0);
   const intent = 'specs/direction/intent.json';

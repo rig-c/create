@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
 import { CorrectionError, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, validateCorrectionPatch } from '../src/corrections.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
+import { arr, plantHistoricalAdvance, plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
 import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
 import { PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
@@ -48,8 +48,8 @@ test('#1319 a described rig correction records in motion and blocks the move to 
   expect(advanceCommand(['motion', dir]).exit).toBe(0);
   const inMotion = load(dir);
   expect(inMotion.stage).toBe('motion');
-  const advances = inMotion.advances as JsonObject[];
-  expect(advances.slice(0, -1)).toEqual(historical.advances!);
+  const advances = arr(inMotion.advances);
+  expect(advances.slice(0, -1)).toEqual(arr(historical.advances));
   expect(advances.at(-1)).toMatchObject({ stage: 'motion', from_stage: 'rigging', order: PROJECT_STAGE_ORDER });
 
   testClock.set(testClock.now() + 1000);

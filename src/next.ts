@@ -1198,7 +1198,6 @@ const PLAN_STAGES: Readonly<Record<string, readonly PlanStep[]>> = {
   'rigging-interview': ['rigging', 'motion'],
   'post-interview': ['direction'],
 };
-const OPTIONAL_SIGNOFF_PREFIX = 'optional: if the owner said something about ';
 
 function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string, steps: JsonObject[]): NextMove | undefined {
   const planSteps = PLAN_STAGES[effectiveStage];
@@ -1235,39 +1234,6 @@ function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string,
     awaits: 'project.stage',
     command: null,
     act: `Tell the owner the plan in chat before advancing (no reply required; from plan.steps ${ids}): ${JSON.stringify(summary)}`,
-  };
-}
-
-function optionalCurrentSignoffMove(
-  dir: string,
-  project: JsonObject,
-  targetStage: string,
-  hasPriorSignoff: boolean,
-  now: number,
-): NextMove | undefined {
-  if (hasPriorSignoff) return;
-  let command: string | undefined;
-  if (targetStage === 'parts-review') {
-    let target: JsonObject | undefined;
-    try {
-      target = selectSignoffTarget(dir, project, 'parts-review');
-      if (!target) return;
-      currentPartsStructureBinding(dir, project, target, undefined, now);
-    } catch (error) {
-      if (!(error instanceof Refusal)) throw error;
-      return;
-    }
-    command = `rig-create signoff parts-review ${shellWord(dir)} ${OWNER_CHAT_COMMAND_FLAGS}`;
-  } else {
-    command = ownerChatSignoffCommand(dir, project, { kind: 'signoff', stage: targetStage }, `signoff ${targetStage}`);
-  }
-  if (!command) return;
-  return {
-    role: 'human',
-    field: 'signoffs',
-    awaits: `signoffs[stage=${targetStage}]`,
-    command,
-    act: `${OPTIONAL_SIGNOFF_PREFIX}${targetStage}, record it by relay with exact words, owner date and relay identity`,
   };
 }
 
@@ -2554,7 +2520,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     return signoffs.some(s => s.stage === targetStage && s.checkpoint === null && liveSignoff(reopens, s.stage, s.at));
   };
-  const pushCurrentStageProgression = (targetStage: string): void => {
+  const pushCurrentStageProgression = (): void => {
     const reviewReady = !isPublishAdvanceStage(effectiveStage)
       || currentAdvanceOutputFinding(dir, project, effectiveStage, report) === undefined;
     if (!reviewReady) return;
@@ -2572,9 +2538,6 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         act: `advance stage from ${effectiveStage} to ${nextStage}`,
       });
     }
-    const hasPriorSignoff = signoffs.some(signature => signature.stage === targetStage && signature.checkpoint === null);
-    const optionalSignoff = optionalCurrentSignoffMove(dir, project, targetStage, hasPriorSignoff, now);
-    if (optionalSignoff) moves.push(optionalSignoff);
   };
   const addCurrentReviewSignoff = (targetStage: string, field = 'signoffs', lapse?: NextLapse): void => {
     if (stage === PAUSED_STAGE || stageIndex(effectiveStage) < stageIndex(targetStage)) return;
@@ -2893,7 +2856,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (currentPath) {
       if (questionMoves.length === 0 && !needsPlanSteps && !stageHasPendingOptions
         && pendingOtherFields.length === 0 && undecidedFields.length === 0) {
-        pushCurrentStageProgression(effectiveStage);
+        pushCurrentStageProgression();
       }
     } else {
       const signoffAwait = `signoffs[stage=${effectiveStage}]`;
@@ -2947,7 +2910,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
   } else if (effectiveStage === 'plan-approved') {
     if (currentPath) {
-      pushCurrentStageProgression('plan-approved');
+      pushCurrentStageProgression();
     } else {
       const signoffAwait = 'signoffs[stage=plan-approved]';
       if (!hasLiveStageSignoff('plan-approved') && !recordedLapseTargets.has(signoffAwait)) {
@@ -3067,7 +3030,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           addAwait(snapshotMove.awaits);
           moves.push(snapshotMove);
         } else {
-          pushCurrentStageProgression('parts-review');
+          pushCurrentStageProgression();
         }
       } else if (hasLiveStageSignoff('parts-review')) {
         const nextStage = nextStageInOrder(project, stage);
@@ -3150,7 +3113,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       }
 
       if (currentPath) {
-        if (effectiveStage === 'rig-review') pushCurrentStageProgression('rig-review');
+        if (effectiveStage === 'rig-review') pushCurrentStageProgression();
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'rig-review') addCurrentReviewSignoff('rig-review');
       } else if (rigN === null && (compiledVerdict?.value.verdict === 'approved' || hasHistoryRig)) {
@@ -3241,7 +3204,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       }
 
       if (currentPath) {
-        if (effectiveStage === 'direction-review') pushCurrentStageProgression('direction-review');
+        if (effectiveStage === 'direction-review') pushCurrentStageProgression();
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'direction-review') addCurrentReviewSignoff('direction-review');
       }
@@ -3370,8 +3333,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
-      || move.field === 'git.baseline'
-      || move.act.startsWith(OPTIONAL_SIGNOFF_PREFIX))) {
+      || move.field === 'git.baseline')) {
       lines.push(`    ${move.act}`);
     }
     if (move.unanswered_by_record) {

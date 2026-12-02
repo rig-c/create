@@ -112,10 +112,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         const advanceIdx = report.moves.findIndex(move => move.role === 'agent' && move.command?.startsWith('rig-create advance '));
         const signoffIdx = report.moves.findIndex(move => move.command?.startsWith(`rig-create signoff ${stage} `));
         if (advanceIdx < 0) throw new Error(`next at ${report.stage} did not offer advance without signoff`);
-        if (signoffIdx <= advanceIdx) throw new Error(`optional signoff at ${report.stage} sat in front of advance`);
-        if (!report.moves[signoffIdx]?.act.startsWith(`optional: if the owner said something about ${stage}`)) {
-          throw new Error(`optional signoff at ${report.stage} did not describe optional relay`);
-        }
+        if (signoffIdx !== -1) throw new Error(`next at ${report.stage} still offered optional signoff`);
         if (report.awaits.some(target => target.startsWith('signoffs['))) {
           throw new Error(`next at ${report.stage} still awaited ${report.awaits.join(', ')}`);
         }
@@ -276,7 +273,7 @@ if (process.argv[2] === '--replay-current-example') {
         new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     }
 
-    // 1. Mid-walk at rig-review with 0 prior signoffs: optional relay signoff validates, binds current.rig, and clears from next.
+    // 1. Mid-walk at rig-review with 0 prior signoffs: an unprompted relay signoff validates and binds current.rig.
     const atRigReview = stripSignoffs(full);
     atRigReview.stage = 'rig-review';
     atRigReview.advances = asArray(atRigReview.advances).slice(0, 6);
@@ -291,7 +288,6 @@ if (process.argv[2] === '--replay-current-example') {
     expect(beforeSign.awaits).toEqual(['project.stage']);
     expect(beforeSign.moves.map(move => [move.role, move.field])).toEqual([
       ['agent', 'stage'],
-      ['human', 'signoffs'],
     ]);
 
     const emptyWords = join(dir, 'scratch/empty.txt');

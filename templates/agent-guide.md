@@ -67,8 +67,9 @@ signoffs, checkpoints and picks). Reused opens exit. The page updates in place.
 
 `rig-create job acts --json` lists finalized acts; wait with
 `rig-create job acts --wait`, then record comment acts with
-`rig-create comment --from-review <actId>`. For an
-optional signoff in chat, use its relay move from next.
+`rig-create comment --from-review <actId>`. If the
+owner volunteers a signoff in chat, relay it with `rig-create signoff <stage>
+--by <owner> --owner-chat <words-file> --said-at <ISO> --relayed-by <operator>`.
 
 If the host stops, repeat the same open with its reviewer and role, then
 run `rig-create job reconcile`. See the [live Review loop](https://github.com/rig-c/create/blob/main/docs/LIVE-REVIEW.md).

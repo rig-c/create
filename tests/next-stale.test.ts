@@ -646,14 +646,10 @@ function expectCurrentReview(dir: string, stage: 'rig-review' | 'direction-revie
   expect(report.awaits).not.toContain(awaits);
   expect(report.awaits.some(field => field.startsWith('versions['))).toBe(false);
   expect(report.moves.some(move => move.review_act?.kind === 'review-verdict')).toBe(false);
-  const approvals = report.moves.filter(move => move.awaits === awaits);
-  expect(approvals[0]?.act).toStartWith('optional: if the owner said something about');
-  expect(approvals.map(move => [move.role, move.command, move.review_act?.kind ?? null])).toEqual([
-    ['human', `rig-create signoff ${stage} ${dir} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'`, null],
-  ]);
+  expect(report.moves.filter(move => move.awaits === awaits)).toEqual([]);
 }
 
-test('next guides current rigging through owner chat approval and onward to post-interview without an accepted rig verdict', () => {
+test('next advances current rigging without a verdict or a signoff prompt and the writer accepts relayed words', () => {
   const unstartedPost = (readTemplate('project.json').interview as JsonObject).post!;
   const dir = staleFixture(project => {
     project.stage = 'rigging';

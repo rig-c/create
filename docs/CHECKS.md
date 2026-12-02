@@ -2151,7 +2151,14 @@ deleted after the record is written. It reads `run.json` (`rig-run/1`) or
 `build-run.json` (`rig-run/2` or `rig-run/3`), `check/build/run.json` (`rigc-run/1`),
 `check/check.json` (`rig-parts-check/1`), and, when present,
 `check/check-run.json` (`rig-run/2`) and `render-run.json` (`rigc-run/2`) from
-the producer folder and never re-runs them. For every supported run spec,
+the producer folder and never re-runs them. In a `rig-run/3` build receipt,
+the optional `wrapper_pngs` follows `inputs` and precedes `outputs`. Each
+`{role, path, sha256}` row names a decoded PNG relative to the matching
+wrapper manifest's directory. Rows follow the order of the corresponding
+`full`, `head`, `alt[i].full` and `alt[i].head` roles in `inputs`, then
+sort by path in UTF-16 code-unit order within each role. The reader
+validates this inventory. Wrapper bindings in `built_from` still come
+from the manifest hashes in `inputs`. For every supported run spec,
 it records config-named files in `current.rig.built_from` with their hashes
 at recording time. A config-named directory binds its producer's
 `receipt.json`. The writer also binds the rig check's requirements file

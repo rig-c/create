@@ -498,6 +498,63 @@ describe('Parts build run records (rig-run/3)', () => {
   const validate = (run: object) => validateRunRecord(Buffer.from(JSON.stringify(run)), 'build-run.json');
   const row = (role: string, path: string) => ({ role, path, sha256: '5'.repeat(64) });
 
+  function stampedBuild() {
+    const { outputs, argv, ...run } = partsBuildRunV3();
+    run.inputs.push(row('alt[0].source', '../../inputs/side.png'),
+      row('alt[0].full', '../../layers/side/layers.json'),
+      row('alt[0].head', '../../layers/side-head/layers.json'));
+    argv.push('--alt', 'side=../../inputs/side.png:../../layers/side:../../layers/side-head');
+    return {
+      ...run,
+      wrapper_pngs: [
+        row('full', 'parts/\u{1f600}.png'),
+        row('full', 'parts/\ue000.png'),
+        row('alt[0].full', 'parts/fallback.png'),
+        row('alt[0].head', 'hidden.png'),
+      ],
+      outputs,
+      argv,
+    };
+  }
+
+  test('accepts wrapper PNGs ordered by input role and UTF-16 path, and preserves legacy absence', () => {
+    const stamped = stampedBuild();
+    expect(validate(stamped)).toEqual({ spec: 'rig-run/3', record: stamped });
+    const { wrapper_pngs: _pngs, ...legacy } = stamped;
+    expect(validate(legacy)).toEqual({ spec: 'rig-run/3', record: legacy });
+  });
+
+  test('still refuses an unknown build key and wrapper_pngs outside its published position', () => {
+    const { wrapper_pngs, outputs, argv, ...run } = stampedBuild();
+    for (const invalid of [
+      { ...run, wrapper_pngs, wrapper_extra: [], outputs, argv },
+      { ...run, outputs, wrapper_pngs, argv },
+    ]) {
+      expect(() => validate(invalid)).toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED' }));
+    }
+  });
+
+  test('refuses malformed and out-of-order wrapper PNG rows', () => {
+    const stamped = stampedBuild();
+    const [full, depth, alternate, head] = stamped.wrapper_pngs;
+    for (const wrapper_pngs of [
+      [alternate, full, depth, head],
+      [depth, full, alternate, head],
+      [full, full, alternate, head],
+      [row('alt[1].full', 'missing.png')],
+      [row('alt[0].source', 'painting.png')],
+      [row('full', 'parts/../painting.png')],
+      [{ ...full, sha256: 'F'.repeat(64) }],
+    ]) {
+      expect(() => validate({ ...stamped, wrapper_pngs }))
+        .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED' }));
+    }
+    const psdHead = stamped.inputs.map(input => input.role === 'alt[0].head'
+      ? { ...input, path: '../../layers/side-head.psd' } : input);
+    expect(() => validate({ ...stamped, inputs: psdHead }))
+      .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path: 'build-run.json.wrapper_pngs[3]' }));
+  });
+
   test('accepts --out-relative inputs including a literal See-through manifest and optional head', () => {
     const run = partsBuildRunV3();
     expect(validate(run)).toEqual({ spec: 'rig-run/3', record: run });

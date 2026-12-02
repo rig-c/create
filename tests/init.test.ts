@@ -73,6 +73,7 @@ describe('init --no-install into an empty folder', () => {
     const written = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
     const template = readTemplate('project.json');
     expect(written.name).toBe('demo-project');
+    expect(written).not.toHaveProperty('versions');
     const order = (written.interview as Record<string, unknown>).order as Record<string, unknown>;
     expect(order.spec).toBe('rig-create/stage-order@2');
     expect(Number.isFinite(Date.parse(order.choices_adopted_at as string))).toBe(true);

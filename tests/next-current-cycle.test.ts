@@ -371,7 +371,7 @@ if (process.argv[2] === '--render-picked-candidate') {
         new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     }
 
-    // Mid-walk in motion, an optional relay signoff binds current.rig.
+    // Mid-walk in motion, a volunteered relay signoff binds current.rig.
     const atRigReview = stripSignoffs(full);
     const hasMotionArrival = rewindCurrentExample(atRigReview, 'motion');
     const current = atRigReview.current as JsonObject;
@@ -387,7 +387,6 @@ if (process.argv[2] === '--render-picked-candidate') {
     const progressMoves = (report: NextReport) => report.moves.filter(move => move.field === 'stage' || move.field === 'signoffs');
     expect(progressMoves(beforeSign).map(move => [move.role, move.field])).toEqual([
       ['agent', 'stage'],
-      ['human', 'signoffs'],
     ]);
 
     const emptyWords = join(dir, 'scratch/empty.txt');

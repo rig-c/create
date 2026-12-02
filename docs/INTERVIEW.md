@@ -721,7 +721,8 @@ without a new signature (#981).
 
 To update a waypoint or post answer on the current path, register a fresh option
 set with `interview-options`, relay the owner's pick with `interview-answer --owner-chat`,
-then follow `rig-create next` for the affected outputs. Relay any signoff the owner actually gives in chat.
+then follow `rig-create next` for the affected outputs. If the owner gives a
+signoff in chat, relay it directly with `rig-create signoff`.
 
 An item id in a stored verdict that is no framing, waypoint or post item is refused
 (`FEEDBACK_ITEM_UNKNOWN`). A verdict never moved `stage` and wrote no sign-off:

@@ -230,7 +230,7 @@ function collectFeedbackWithdrawals(
     const targetVersion = matchingVersions.length === 1 ? matchingVersions[0] : undefined;
     const targetVerdict = targetVersion ? asArray(targetVersion.record.verdicts)[targetVerdictIdx] : undefined;
     if (!targetVersion || !isObject(targetVerdict)) {
-      push('FEEDBACK_NOT_OPEN', path, `${path}: ${targetLabel} does not exist; name an open direction-review bounce with <N>:<K>`);
+      push('FEEDBACK_NOT_OPEN', path, `${path}: ${targetLabel} does not exist; withdrawal is only for retained open numbered direction-review verdicts. Name one with <N>:<K>`);
       continue;
     }
     if (targetVersion.record.kind !== 'post' || targetVerdict.review !== 'direction-review') {

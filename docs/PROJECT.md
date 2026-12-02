@@ -264,10 +264,10 @@ rig-create amend parts --kind part --target panel --change inputs/replacement.sv
 ```
 
 `amendments[]` retains `{ target, by, at, verbatim, source?, changes }`.
-`target` contains `{ stage, kind, id }`, where `kind` is `part`, `config-field`,
-`motion-track`, `interview-answer` or `draft`. `id` names the artifact, config
-pointer, track, answer (question id or answer path) or registered draft. A draft target belongs to
-parts-review.
+`target` contains `{ stage, kind, id }`, where new amendments use `part`,
+`config-field`, `motion-track` or `interview-answer`. `id` names the artifact,
+config pointer, track or answer (question id or answer path). Stored
+`parts-review` amendments with `kind: "draft"` still validate.
 `changes` contains `{ path, sha256 }` for every repeated `--change` file.
 The writer reads and hashes those files under the project. These are declared
 new inputs retained as historical byte identities. Checking history validates
@@ -275,23 +275,12 @@ their shape and does not require the mutable working files to retain those
 bytes forever. `at` comes from the clock, and UTF-8 words are retained unchanged.
 An agent signer is refused. Optional `--source` records the origin separately.
 
-At parts-review the owner can correct a verdict on the same draft. Retain the
-owner's correction in the project and record it first.
-
-```sh
-rig-create amend parts-review --kind draft --target d1 --change evidence/correction.txt \
-  --by owner --owner-chat evidence/correction.txt --said-at 2026-11-20T00:00:00Z --relayed-by operator
-rig-create job open --draft d1 --reviewer owner --role owner
-```
-
-The amendment lists the previous approval in `amendments[].lapsed`. `job open
---draft d1` opens the retained draft view-only for inspection and comments;
-Review 5.x refuses new `parts-verdict` submissions, and numbered draft
-sign-offs are retired. To continue on the current path, record current parts
-with `rig-create record parts --from <producer out> --config <rig config>` (or
-adopt with `rig-create record parts --adopt`), prepare `structure-snapshot`,
-and relay any owner chat sign-off with `rig-create signoff parts-review
---owner-chat`.
+Historical amendments can retain a correction to the verdict on a numbered
+draft. To do new work, record the corrected output with
+`rig-create record parts --from <producer out> --config <rig config>`. Use
+`rig-create record parts --adopt` to carry forward an eligible retained
+output. Record a `structure-snapshot` before relaying any owner chat signoff
+with `rig-create signoff parts-review --owner-chat`.
 For historical changed-parts signatures recorded at `rigging`, see the
 [recorded approval exception](#signing-amended-parts-at-rigging).
 

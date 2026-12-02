@@ -46,7 +46,7 @@ export function partsCarryAmendment(project: JsonObject, draftId: string, act: P
   }
   const amendment = currentPartsAmendment(project, signedAt);
   if (!amendment || amendment.target.kind !== 'draft' || amendment.target.id !== draftId || amendment.at >= signedAt) {
-    refuse('AMENDMENT_TARGET_INVALID', `${path}.draft_id: signoff must follow the current owner amendment for draft ${draftId}; record amend parts-review --kind draft --target ${draftId} with the new parts manifest first`);
+    refuse('AMENDMENT_TARGET_INVALID', `${path}.draft_id: signoff must follow the owner amendment for draft ${draftId}; restore the retained draft amendment and its parts manifest`);
   }
   const draft = publishedDraft(project, draftId);
   const sourceId = act.source.selector.id;

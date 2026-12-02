@@ -85,7 +85,7 @@ export function eligibleRigDraftModel(draft: JsonObject): { path: string; sha256
 
 /** Compare the two recorded inventories in their own parts roots. */
 export function riggingDraftPartsChange(root: string, project: JsonObject, draft: JsonObject, stage: string | null): (Finding & { command: string }) | undefined {
-  // Draft amendments at rigging require that stage in the writer's record.
+  // The legacy changed-draft route keyed off the recorded stage, even after a redo or pause.
   if (stage !== 'rigging' || project.stage !== 'rigging') return undefined;
   if (typeof draft.id !== 'string' || riggingDraftOutput(draft)?.kind !== 'mesh') return undefined;
   const approvedId = latestPartsApproval(project)?.draft_id;
@@ -103,7 +103,7 @@ export function riggingDraftPartsChange(root: string, project: JsonObject, draft
     throw error;
   }
   const manifest = `${draft.parts.path}/parts.json`;
-  const command = `rig-create amend parts-review ${shellWord(root)} --kind draft --target ${shellWord(draft.id)} --change ${shellWord(manifest)} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`;
+  const command = `npx -y @rig-c/create@2.8.0 amend parts-review ${shellWord(root)} --kind draft --target ${shellWord(draft.id)} --change ${shellWord(manifest)} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`;
   return { code: 'RIGGING_DRAFT_PARTS_CHANGED', path, command,
     message: `${path}: recorded parts differ from parts-review approval for drafts[${approvedId}]; run ${command}` };
 }

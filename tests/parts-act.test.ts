@@ -20,7 +20,7 @@ import { stepHash } from '../src/step-hash.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { plantHistoricalAdvance } from './fixtures.ts';
-import { amendCommand } from '../src/amend.ts';
+import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { latestPartsApproval } from '../src/structure.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
 import { derivedCommand } from '../src/prepared-inputs.ts';
@@ -646,11 +646,16 @@ test('#686 owner amendment lapses parts approval and view-only openDraftPublicat
   const amendmentAt = Date.now();
   const words = 'Please enter the three synthetic corrections again.\n';
   writeFileSync(join(root, 'evidence/correction.txt'), words);
-  const args = ['parts-review', root, '--kind', 'draft', '--target', 'chain', '--change', 'evidence/correction.txt', '--by', 'synthetic-owner'];
-  const relay = ['--owner-chat', join(root, 'evidence/correction.txt'), '--said-at', new Date(amendmentAt).toISOString(), '--relayed-by', 'operator'];
-  expectAtomicRefusal(root, 'OWNER_CHAT_REQUIRED', () => amendCommand(args, amendmentAt));
-  expectAtomicRefusal(root, 'AMENDMENT_TARGET_INVALID', () => amendCommand([...args.slice(0, 5), 'missing', ...args.slice(6), ...relay], amendmentAt));
-  expect(amendCommand([...args, ...relay], amendmentAt).exit).toBe(0);
+  // Keep exercising an amendment made before the draft writer retired.
+  const amendmentTime = new Date(amendmentAt).toISOString();
+  const amendedRecord = read(root);
+  amendedRecord.amendments = [{
+    target: { stage: 'parts-review', kind: 'draft', id: 'chain' },
+    by: 'synthetic-owner', at: amendmentTime, verbatim: words,
+    changes: [{ path: 'evidence/correction.txt', sha256: jobHash(words) }],
+    said_at: amendmentTime, relayed_by: 'operator', source: OWNER_CHAT_SOURCE,
+  }];
+  write(root, amendedRecord);
 
   const amended = read(root);
   expect(amended.amendments).toEqual([expect.objectContaining({ target: { stage: 'parts-review', kind: 'draft', id: 'chain' },

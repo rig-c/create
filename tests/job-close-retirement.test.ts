@@ -29,6 +29,7 @@ import {
 import { currentJobIdentity, partsEnumerator, prepareLiveManifest } from '../src/job-publication.ts';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { retainedPlanRequest } from './retained-plan-runtime.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
 const now = Date.parse('2026-11-08T00:00:00Z');
@@ -579,9 +580,9 @@ test('#1076 current-path project (project.current, record-and-package binding) r
   const beforeBytes = readFileSync(join(root, 'project.json'));
   host.stop();
 
-  const openRefused = Bun.spawnSync([
-    process.execPath, CLI, 'job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--plan',
-  ], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const openRefused = Bun.spawnSync({
+    ...retainedPlanRequest(root, 'synthetic-owner', Date.now()), cwd: root, stdout: 'pipe', stderr: 'pipe',
+  });
   expect(openRefused.exitCode).toBe(1);
   expect(openRefused.stderr.toString()).toContain('JOB_HOST_REUSE_MISMATCH');
 

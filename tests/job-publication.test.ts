@@ -473,6 +473,31 @@ function stageQuestions(extra: readonly string[] = []) {
   return { root, paths, file: join(root, 'project.json') };
 }
 
+test('public job open rejects --plan before reading the project', () => {
+  const root = mkdtempSync(join(tmpdir(), 'create-job-retired-plan-'));
+  roots.push(root);
+  const cli = join(import.meta.dir, '../src/cli.ts');
+  const result = Bun.spawnSync([process.execPath, ...jobRuntimeExecArgv(), cli,
+    'job', 'open', root, '--reviewer', 'reviewer', '--role', 'owner', '--plan'], { stdout: 'pipe', stderr: 'pipe' });
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout.toString()).toBe('');
+  expect(result.stderr.toString()).toContain('JOB_BINDING_INVALID:');
+  expect(result.stderr.toString()).toContain('job open --plan was removed');
+  expect(readdirSync(root)).toEqual([]);
+});
+
+test('retained plan publication still resolves its sealed step bindings', () => {
+  const root = join(import.meta.dir, '../templates/example-current');
+  const bytes = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(bytes.toString('utf8')) as { plan: { steps: JsonObject[] } };
+  const request = { root, record: { path: 'project.json' as const, sha256: jobHash(bytes) }, result: { kind: 'plan' as const } };
+  const inventory = readRecordPublished({ ...request, phase: 'inventory' }, EXAMPLE_NOW);
+  const retained = readRecordPublished({ ...request, phase: 'retained', parts: inventory.parts }, EXAMPLE_NOW);
+  expect(retained).toEqual(inventory);
+  expect(retained.plan.steps).toEqual(project.plan.steps.map(step => ({ id: String(step.id), hash: stepHash(step) })));
+  expect(retained.subjects).toEqual([]);
+});
+
 test('#558 a single pending set keeps the singular result and reader bytes', () => {
   const { root, file, paths } = stageQuestions();
   const bytes = readFileSync(file);

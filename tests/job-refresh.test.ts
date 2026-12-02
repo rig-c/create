@@ -24,6 +24,7 @@ import { reviewActFindings, decodeReviewAct } from '../src/review-act.ts';
 import { USAGE_EXIT } from '../src/refusal.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredPartsSignoff, seedStoredPartsVerdictAct, seedStoredReviewVerdictAct, seedStoredSignoffAct } from './historical-review-fixture.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
+import { runRetainedPlan } from './retained-plan-runtime.ts';
 
 const WORDS = '  Synthetic owner review words.\r\n';
 // Measured 2.59s–3.67s per multi-spawn CLI + live host flow locally; 15_000ms tier avoids 5s default timeout flakes under load.
@@ -744,7 +745,7 @@ test('#467 source-linked direction verdict then record sign-off ingests and adva
   expect(reused.stdout.trimEnd().split('\n')).toContain(`job: post v2 already published (publication ${refreshedView.head.publicationId})`);
   expect((await page(root, opening.url, 0)).head.publicationId).toBe(refreshedView.head.publicationId);
 
-  const record = await cli(root, ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--plan']);
+  const record = await runRetainedPlan(root, 'synthetic-owner', testClock.now());
   expectExit0(record);
   const recordView = await page(root, opening.url, 0);
   expect(record.stdout.trim().split('\n')).toEqual([opening.url.href, `job: plan published (publication ${recordView.head.publicationId})`]);

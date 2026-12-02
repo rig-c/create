@@ -48,7 +48,7 @@ const INPUT_CLI = `  rig-create input add <path> [<dir>] --origin <words>
 
 export const BOUND_WRITE_HELP = 'Keep the job host up across bound writes; if it stopped, run job open again, then job reconcile.';
 
-const JOB_USAGE = `  rig-create job open [<dir>] --reviewer <id> --role owner|delegate [--draft <id> | --rig <n> | --current parts|rig|direction | --questions | --question <question>... | --plan]
+const JOB_USAGE = `  rig-create job open [<dir>] --reviewer <id> --role owner|delegate [--draft <id> | --rig <n> | --current parts|rig|direction | --questions | --question <question>...]
   rig-create job acts [<dir>] [--json] [--wait [--timeout-ms N]]
                                               list finalized acts and their ingest commands
                                               wait 1–600000 ms (default 600000), timeout exit 3
@@ -384,7 +384,9 @@ export function main(argv: string[], now: number): number {
           const value = args[++index];
           if (!value || value.startsWith('-') || options[arg]) refuse('JOB_BINDING_INVALID', 'project.json: job open requires one value for each reviewer option', USAGE_EXIT);
           options[arg] = value;
-        } else if (action === 'open' && ['--plan', '--questions'].includes(arg) && !options[arg]) options[arg] = 'true';
+        } else if (action === 'open' && (arg === '--plan' || arg.startsWith('--plan='))) {
+          refuse('JOB_BINDING_INVALID', 'project.json.plan: job open --plan was removed; read the plan in project.json and share it in chat', USAGE_EXIT);
+        } else if (action === 'open' && arg === '--questions' && !options[arg]) options[arg] = 'true';
         else if (action === 'close' && arg === '--retire-refused' && !options[arg]) options[arg] = 'true';
         else if ((action === 'close' || action === 'withdraw-act') && ['--by', ...OWNER_CHAT_FLAGS].includes(arg) && options[arg] === undefined) {
           const value = args[++index];
@@ -441,15 +443,15 @@ export function main(argv: string[], now: number): number {
       if ((action !== 'withdraw-act' && positional.length > 1) || action === 'open' && (!options['--reviewer'] || !['owner', 'delegate'].includes(options['--role'] ?? ''))) {
         refuse('JOB_BINDING_INVALID', 'project.json: job open needs --reviewer <id> --role owner|delegate and one optional directory', USAGE_EXIT);
       }
-      if (['--draft', '--rig', '--current', '--question', '--questions', '--plan'].filter(flag => options[flag] !== undefined).length > 1) {
-        refuse('JOB_BINDING_INVALID', 'project.json: job open takes one of --draft, --rig, --current, --question, --questions or --plan; choose one recorded result', USAGE_EXIT);
+      if (['--draft', '--rig', '--current', '--question', '--questions'].filter(flag => options[flag] !== undefined).length > 1) {
+        refuse('JOB_BINDING_INVALID', 'project.json: job open takes one of --draft, --rig, --current, --question or --questions; choose one recorded result', USAGE_EXIT);
       }
       if (options['--current'] !== undefined && !['parts', 'rig', 'direction'].includes(options['--current'])) {
         refuse('JOB_BINDING_INVALID', 'project.json: job open --current expects parts, rig or direction', USAGE_EXIT);
       }
       const rootArg = action === 'withdraw-act' ? (positional[1] ?? process.cwd()) : (positional[0] ?? process.cwd());
       const question = options['--questions'] ? true : questions.length > 1 ? questions : questions[0];
-      const stdin = Buffer.from(JSON.stringify({ root: rootArg, actId: action === 'withdraw-act' ? positional[0] : undefined, reviewer: options['--reviewer'], role: options['--role'], draft: options['--draft'], rig: options['--rig'], current: options['--current'], question, plan: options['--plan'] === 'true', json: options['--json'] === 'true', timeoutMs, retireRefused: options['--retire-refused'] === 'true', discardActs: action === 'withdraw-act' || options['--discard-acts'] !== undefined ? options : undefined, now }));
+      const stdin = Buffer.from(JSON.stringify({ root: rootArg, actId: action === 'withdraw-act' ? positional[0] : undefined, reviewer: options['--reviewer'], role: options['--role'], draft: options['--draft'], rig: options['--rig'], current: options['--current'], question, json: options['--json'] === 'true', timeoutMs, retireRefused: options['--retire-refused'] === 'true', discardActs: action === 'withdraw-act' || options['--discard-acts'] !== undefined ? options : undefined, now }));
       const runtime = join(import.meta.dir, 'job-runtime.ts');
       if (action === 'open' || timeoutMs !== undefined) {
         const child = Bun.spawn(jobRuntimeCommand(action, runtime), {

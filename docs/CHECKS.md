@@ -68,7 +68,7 @@ Declared files must match their recorded hashes.
 | `JOB_PUBLICATION_PLATE_MISSING` | An @2 post scene lacks a plate identity or a plate file is missing or unreadable; restore every declared plate before publishing. |
 | `JOB_PUBLICATION_PLATE_CHANGED` | An @2 post plate differs from its scene-recorded sha256; restore the retained plate bytes before publishing. |
 | `JOB_PUBLICATION_FRAMES_CHANGED` | A rig version's `versions[v<N>].registration.idle` binding is malformed or its `frames.json` file is missing, unreadable or differs from its recorded sha256; restore the recorded `registration.idle` binding and retained `frames.json` bytes before publishing. |
-| `JOB_BINDING_INVALID` | The private sibling/outbox is tracked or not effectively ignored, the binding is malformed, unavailable or mismatched, or a job command has invalid arguments. Restore effective private ignores. Restore the matching writer-owned binding through `job open`, then retry publication into the existing job. |
+| `JOB_BINDING_INVALID` | The private sibling/outbox is tracked or not effectively ignored, the binding is malformed, unavailable or mismatched, or a job command has invalid arguments. For retired `job open --plan` (exit 2), read `project.json.plan` and share the plan in chat. Restore effective private ignores. Restore the matching writer-owned binding through `job open`, then retry publication into the existing job. |
 | `JOB_PRIVATE_STORAGE_INVALID` | Private publication storage has unsafe permissions, type or symlinks. Restore owner-only real directories and regular files. |
 | `JOB_OUTBOX_INVALID` | A private publication receipt is absent, malformed or unreadable. Restore its writer-owned bytes before reconciling. The check reports this as a HOLE. |
 | `JOB_ASK_PENDING` | A bound writer or publication would advance past an unresolved finalized act. The message names the job and the acts to inspect with `job acts`. Unanswered asks are historical and do not hold the job. Comment ingestion with `comment --from-review` can proceed. For one stale act on an active bound job, use the reported `job withdraw-act <actId>` command with the owner-chat flags to keep the page and URL. For multiple stale acts, follow the reported `job close --discard-acts` remedy. A verdict or signoff on a rig or post version superseded by amendment does not hold the job. `job acts` still lists the retained act. Refusal preserves `project.json` and the job state byte-identically. |
@@ -1698,9 +1698,9 @@ file identities, a check refusal or an outstanding publication HOLE. Restore
 reconcile pending publications before publishing again. Every refusal leaves
 the record unchanged.
 
-In both the inventory and retained phases, `job open --plan` can publish a
-re-sign even at `rig-review`. The only record-check refusals allowed through
-are `SIGNOFF_ANSWERS_STALE` findings that the one displayed re-sign will clear.
+For retained plan publications, both reader phases can resolve a historical
+re-sign at `rig-review`. The permitted record-check findings are
+`SIGNOFF_ANSWERS_STALE` entries the displayed re-sign would clear.
 
 | Code | Finding and remedy |
 | --- | --- |

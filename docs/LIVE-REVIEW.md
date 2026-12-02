@@ -74,8 +74,9 @@ HOLE visible.
 
 For already recorded work, `job open --draft <id>` shows a retained draft;
 `job open --rig <n>` selects a retained numbered rig or post (`1` or `v1`).
-`job open --questions`, `--question <id>` and `--plan` show retained
-question sets or plan material. These selectors are view-only. Choose one
+`job open --questions` and `--question <id>` show pending question sets.
+Share step plans in chat. Stored plan publications remain readable and the
+old `job open --plan` selector is retired. The live selectors are view-only. Choose one
 selector per open. The readers validate the retained identities and files.
 A legacy package-only host must be closed before opening a job that needs
 record publications. Review comments can also be displayed or kept with
@@ -451,7 +452,7 @@ existing routes, and version `FEEDBACK_OPEN` counts continue to track bounced
 verdicts.
 
 At rigging-interview and post-interview, record the answer first, then revise
-each earlier step that rests on it before running `job open --plan`. Compare
+each earlier step that rests on it before sharing the revised plan in chat. Compare
 the step with the effective guide's recorded `at` even when owner chat carries
 an earlier `said_at`. For previously completed work, `next` asks for an owner
 amendment when needed, then prints the `plan replace` command that retains
@@ -462,7 +463,7 @@ signature with `signoff interview --owner-chat`. Grouped and single-set
 option publications remain available for viewing and comments in
 [Review 5.2.0](https://github.com/rig-c/review/tree/v5.2.0), including the
 multi-set route from [Review #1004](https://github.com/rig-c/review/issues/1004).
-After advancing, `next` offers the separate `plan-approved` signature.
+The current path progresses with the usual stage checks.
 
 Stored interview sign-off acts using the plan carrier from
 [Review #803](https://github.com/rig-c/review/pull/803) remain ingestible.
@@ -477,7 +478,7 @@ and current interview stage. Refusals leave `project.json` byte-identical.
 Immutable replay returns the recorded signature before current-stage checks.
 The CLI `--by` route and earlier package-mode acts retain their behavior.
 
-In `post` and `direction-review`, `job open --plan` names the picture the owner
+A retained plan publication at `post` or `direction-review` names the picture the owner
 judges the plan against as `planPicture: {path, sha256}`
 ([Review #983](https://github.com/rig-c/review/issues/983), issue #665). It is the
 first `.png`, `.jpg`, `.jpeg` or `.webp` row of the newest live `kind: "post"`

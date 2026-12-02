@@ -431,6 +431,7 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   expect(Date.parse(String(plan.at))).toBeLessThan(Date.parse(String(accepted!.at)));
 
   interview.step_plans = [...priorPlans, plan];
+  expect(JSON.stringify(after.interview)).toBe(JSON.stringify(interview));
   assertPreservedHistory(expected, after);
 }, 90_000);
 

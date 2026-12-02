@@ -8,7 +8,9 @@ import { tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retimeFixture, step } from './fixtures.ts';
-import { checkProject, advanceCommand, inputCommand, stepStatusCommand, signoffCommand, testClock } from './clock.ts';
+import { checkProject, advanceCommand, inputCommand, signoffCommand, testClock } from './clock.ts';
+
+import { seedStoredCheckpointProgress } from './historical-checkpoint-fixture.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
 const codes = (dir: string): string[] => checkProject(dir).refusals.map(f => f.code);
@@ -20,9 +22,6 @@ function advance(dir: string, stage: string): void {
 }
 function sign(dir: string, stage: string): void {
   signoffCommand([stage, dir, '--by', 'owner', '--verbatim-file', words(dir)]);
-}
-function status(dir: string, id: string, value: string): void {
-  stepStatusCommand([id, value, dir, '--by', 'agent']);
 }
 function unchangedRefusal(dir: string, code: string, action: () => void): void {
   const before = readFileSync(join(dir, 'project.json'));
@@ -95,7 +94,11 @@ test.each(['plan-approved', 'interview'])('review pre-parts checkpoint history s
     for (const raw of arr(obj(p.plan).steps)) if (obj(raw).phase === 'post') obj(raw).status = 'pending';
     step(p, 'assemble').status = 'pending'; rehashSignoffs(p); bindFixtureAnswers(p);
   });
-  status(dir, 'assemble', 'in-progress'); status(dir, 'assemble', 'at-checkpoint'); status(dir, 'assemble', 'done');
+  const retained = read(dir);
+  const signature = arr(retained.signoffs).map(obj).find(s => s.stage === 'rigging' && s.checkpoint === 'assemble');
+  expect(signature).toBeDefined();
+  seedStoredCheckpointProgress(retained, 'assemble', testClock.now(), signature!);
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(retained));
   const history = structuredClone(step(read(dir), 'assemble').status_history);
   testClock.set(new Date('2026-11-21T00:00:00Z'));
   plantLegacyReopen(dir, stage, { by: 'owner', wordsFile: words(dir) });

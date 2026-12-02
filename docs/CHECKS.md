@@ -1433,11 +1433,10 @@ preserve bytes on refusal. Arrival at rigging-interview or post-interview
 admits only INTERVIEW_INCOMPLETE for that target's silent items by code/path
 counts. The check still reports them.
 
-History reads `status_history[].checkpoint_required` and
-`advances[].post_not_passed` from their event snapshots. Current checkpoint
-changes and post applicability changes after reopen preserve the original
-authorization. Missing or non-boolean snapshots are malformed. Current `done` writes preserve a live checkpoint signature when present.
-Current stage checks use current post applicability.
+History reads the checkpoint snapshot and signature on old progress events,
+and `advances[].post_not_passed` on advances that recorded that field.
+New `rig-create/step-status@2` events carry progress without a checkpoint
+snapshot. Current stage checks use current post applicability.
 
 ### Parts-stage check at the parts → parts-review move
 
@@ -1837,20 +1836,19 @@ restarted record carries exactly the refusals a fresh `init` record carries
 (its open interview) and no warning; `restart` refuses any other refusal.
 
 
-## Operator checkpoint withdrawal
+## Operator bar amendments and retained checkpoint withdrawals
 
 | Code | Refuses when | Remedy |
 | --- | --- | --- |
 | `BAR_AMENDMENT_INVALID` | plan.bar_amendments contains malformed, duplicate, future, hash-mismatched, out-of-order or generation-unbound entries; the entire journal grants no effective bar | Restore the original journal and use plan bar-amend. |
 | `BAR_AMENDMENT_SCOPE` | the selected step is finished or lacks an original bar | Select one unfinished step with a bar. |
 | `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words or amended bar for the same step hash and generation | Preserve the original entry and replay its original input files. |
-| `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and use plan checkpoint-withdraw. |
+| `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and its exact recorded inputs. |
 | `CHECKPOINT_WITHDRAWAL_SCOPE` | Retired writer refusal. Older Create releases required an enabled unfinished checkpoint to withdraw. |
 | `CHECKPOINT_WITHDRAWAL_CONFLICT` | Retired writer refusal. Preserve the original withdrawal entry and exact words. |
 
-A valid withdrawal removes only the current matching checkpoint requirement,
-which step-status records as `checkpoint_required`. No checkpoint signature is
-needed for done (#981).
+A valid retained withdrawal explains the original matching event snapshot.
+Use `step-status` to finish any legacy unfinished step.
 
 ## Publication generations
 

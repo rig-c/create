@@ -93,8 +93,8 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
   expect(after.stage).toBe('parts-review');
   expect(ran.every(r => r.exit === 0)).toBe(true);
   const stepped = ran.map(r => words(r.command)).filter(w => w[1] === 'step-status').map(w => `${w[2]} ${w[3]}`);
-  expect(stepped).toEqual(expect.arrayContaining(['seethrough in-progress', 'seethrough done', 'assemble in-progress', 'assemble at-checkpoint', 'assemble done']));
-  expect(stepped).not.toContain('seethrough at-checkpoint');
+  expect(stepped).toEqual(expect.arrayContaining(['seethrough in-progress', 'seethrough done', 'assemble in-progress', 'assemble done']));
+  expect(stepped.some(step => step.endsWith(' at-checkpoint'))).toBe(false);
   expect(ran.some(r => r.command.startsWith('rig-parts check-parts'))).toBe(true);
   expect(existsSync(join(dir, 'evidence/parts-check.json'))).toBe(true);
   expect(obj(arr(after.advances).at(-1)).parts_check).toMatchObject({ path: 'evidence/parts-check.json' });

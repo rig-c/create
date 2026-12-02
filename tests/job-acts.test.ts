@@ -1791,14 +1791,15 @@ test('#633 post composition Other leads to a cited scene through two Review pick
   testClock.set(testClock.now() + 1_000);
   expectExit0(await cli(root, ['plan', 'add', 'composition', root, '--by', 'agent', '--phase', String(previous.phase),
     '--order', String(previous.order), '--does', does, '--produces', String(previous.produces),
-    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar),]));
+    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar)]));
   const replaced = read(root);
   expect(obj(replaced.plan).replaced).toEqual([
     ...arr(obj(beforeReplacement.plan).replaced),
     { step: { ...completed, status: 'pending' }, sha256: stepHash(previous), action: 'removed', at: removedAt, by: 'agent' },
   ]);
   const replacement = step(replaced, 'composition');
-  expect(replacement).toMatchObject({ does, status: 'pending', checkpoint: null, drafted_at: testClock.iso() });
+  expect(replacement).toMatchObject({ does, status: 'pending', drafted_at: testClock.iso() });
+  expect(replacement).not.toHaveProperty('checkpoint');
   expect(replacement.status_history).toBeUndefined();
   writeCitations(ingested.verbatim);
   expect(seedRetainedScene(sceneArgs, testClock.now()).exit).toBe(0);

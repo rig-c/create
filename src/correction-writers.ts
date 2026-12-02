@@ -33,7 +33,8 @@ correction resolve <id> [<dir>]
   --by agent --reasoning-file <file> [--applied-feedback <review package> --feedback-id <id>]
   described direction-review: omit --parts-file to bind current.direction.
   --json prints the recorded object. No command executes a patch or producer.
-  Config patches come only from the selected applied item through Review feedback.`;
+  Config patches come only from the selected applied item through Review feedback.
+  For repaint, rebuild with assemble.edited_parts and use rig-create record parts --from <dir> --config <file>.`;
 const common = ['--parts-file', '--by'];
 function usage(why: string): never { refuse('CORRECTION_USAGE', `corrections: ${why}; ${CORRECTION_HELP}`, USAGE_EXIT); }
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }

@@ -23,7 +23,7 @@ const partsCheck = 'evidence/parts-check.json';
 const scenePath = 'specs/direction/compose-scene.json';
 const seamBudget = { channel_delta: 8, pixels_above: 0, warmup_cap: 12 };
 const seamFlags = ['--loop-seam-bar', `${seamBudget.channel_delta},${seamBudget.pixels_above}`, '--loop-seam-cap', String(seamBudget.warmup_cap)];
-const postSteps = [['camera', 'camera_depth'], ['timing', 'post_timing'], ['composition', 'post_composition']] as const;
+const compositionQuestion = 'post_composition';
 const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
 const partsSteps = ['seethrough', 'assemble'];
 const relay = ['--by', 'owner', '--relayed-by', 'example-agent'];
@@ -43,7 +43,12 @@ function files(dir: string, root = dir): Map<string, Buffer> {
   return result;
 }
 
-export function generateExampleCurrent(destination: string, stopAfterOptions?: 'camera_depth'): string {
+interface ExampleReplay {
+  recordedRig: (dir: string) => void;
+  beforeCompositionPick: (dir: string, setId: string, at: number) => void;
+}
+
+export function generateExampleCurrent(destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay): string {
   const scratch = resolve(destination);
   if (existsSync(scratch)) throw new Error('current example needs a fresh directory');
   const dir = join(scratch, 'example-current');
@@ -160,11 +165,13 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
   parts('check', '--rig', 'outputs/rig.next', '--parts', partsRoot, '--source', painting, '--requirements', requirements,
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
+  replay?.recordedRig(dir);
   status(rigSteps, 'done');
   advance('rig-review');
   sign('rig-review');
   advance('post-interview');
 
+  propose('direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.\n');
   const plate = 'inputs/background.png';
   copy(join(dir, partsRoot, 'parts/background.png'), plate);
   write(['input', 'add', plate, dir, '--origin', 'Synthetic backdrop from Parts assemble.'], ['input', 'add'], true);
@@ -173,15 +180,18 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
   const actor = { offset: [0, 0] };
   const order = ['backdrop', 'actor'];
   const composition = { canvas, plates, order, character: actor, idle_tracks: [] };
-  const choices: Record<string, [JsonObject, JsonObject]> = {
-    camera_depth: [{ camera: 'fixed', depth: false }, { camera: 'fixed', depth: true }],
-    post_timing: [{ seconds: 4, loop: true }, { seconds: 8, loop: true }],
-    post_composition: [{ compose: composition }, { compose: { ...composition, character: { offset: [4, 0] } } }],
-  };
-  for (const [id, [fragment, alternative]] of Object.entries(choices)) {
-    const words = `Choose the proposed ${id} for the synthetic scene.`;
+  put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
+  produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
+  record('motion', []);
+  {
+    const id = compositionQuestion;
+    const setId = 'current-post-composition';
+    const fragment = { compose: composition };
+    const alternative = { compose: { ...composition, character: { offset: [4, 0] } } };
+    const words = 'Choose the centered synthetic take.';
     const path = `evidence/interview/${id}.json`;
-    const set = jsonBytes({ schema: OPTIONS_SPEC, id: `current-${id.replaceAll('_', '-')}`, question: id, stage: 'post-interview',
+    const set = jsonBytes({ schema: OPTIONS_SPEC, id: setId, question: id, stage: 'post-interview',
       drafted_by: 'agent', drafted_at: new Date(now).toISOString(), context: optionContext(project(), 'post-interview', now, dir),
       assembly: { rule: 'single' }, asks: [{ id, prompt: `Choose the synthetic ${id}.`, options: [
         { id: 'keep', kind: 'value', label: `Keep the proposed ${id}`, effect: 'Use the proposed value.', fragment,
@@ -192,21 +202,17 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
         { id: 'auto', kind: 'auto', label: 'Delegate', effect: 'Ask the agent to decide.', recommended: false },
       ] }] });
     put(path, set);
-    // The first per-question set starts the relay route; next initially proposes a direction plan instead.
-    write(['interview-options', id, dir, '--file', path], ['interview-options', id], id === 'camera_depth');
+    write(['interview-options', id, dir, '--file', path], ['interview-options', id]);
     if (id === stopAfterOptions) return dir;
-    write(['interview-answer', id, dir, '--set', path, '--sha256', sha256(Buffer.from(set)), '--pick', `${id}=keep`, ...relay,
+    replay?.beforeCompositionPick(dir, setId, now);
+    write(['interview-answer', id, dir, '--set', path, '--sha256', sha256(readFileSync(join(dir, path))), '--pick', `${id}=keep`, ...relay,
       '--owner-chat', put('scratch/owner-words.txt', words), '--said-at', new Date(now).toISOString()], ['interview-answer', id]);
   }
-  postSteps.forEach(([step, guide], i) => plan(step, guide, 'post', i + 7));
+  plan('composition', compositionQuestion, 'post', 7);
   sign('post-interview');
   advance('post');
-  const postIds = postSteps.map(([step]) => step);
+  const postIds = ['composition'];
   status(postIds, 'in-progress');
-  put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
-  produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
-    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
-  record('motion', []);
   const characterBuild = 'derived/compose-character';
   copy(join(dir, partsRoot), characterBuild);
   for (const path of ['rig.json', 'motion.json', 'images']) copy(join(dir, 'outputs/rig', path), `${characterBuild}/rig/${path}`);
@@ -222,7 +228,7 @@ export function generateExampleCurrent(destination: string, stopAfterOptions?: '
   };
   const intent = 'specs/direction/intent.json';
   put(intent, jsonBytes({ take: { duration: 4, loop: true }, citations: {
-    camera: cite('camera_depth'), timing: cite('post_timing'), composition: cite('post_composition'),
+    composition: cite(compositionQuestion),
   } }));
   write(['direction', 'write', dir, '--file', intent], ['direction', 'write'], true);
   parts('compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags);

@@ -12,15 +12,15 @@ const EXAMPLE = join(import.meta.dir, '../templates/example-current');
 const TIMEOUT = 15_000;
 const PUBLISHED = /^job: .+ published \(publication ([^\s)]+)\)$/m;
 let fixtureScratch: string | undefined;
-let cameraFixture: string | undefined;
+let compositionFixture: string | undefined;
 
-function fixture(scratch: string, pendingCamera: boolean) {
-  if (pendingCamera && !cameraFixture) {
-    fixtureScratch = realpathSync(mkdtempSync(join(tmpdir(), 'create-publication-camera-fixture-')));
-    cameraFixture = generateExampleCurrent(join(fixtureScratch, 'generated'), 'camera_depth');
+function fixture(scratch: string, pendingComposition: boolean) {
+  if (pendingComposition && !compositionFixture) {
+    fixtureScratch = realpathSync(mkdtempSync(join(tmpdir(), 'create-publication-composition-fixture-')));
+    compositionFixture = generateExampleCurrent(join(fixtureScratch, 'generated'), 'post_composition');
   }
-  const root = join(scratch, pendingCamera ? 'example-current' : 'accepted');
-  cpSync(pendingCamera ? cameraFixture! : EXAMPLE, root, { recursive: true });
+  const root = join(scratch, pendingComposition ? 'example-current' : 'accepted');
+  cpSync(pendingComposition ? compositionFixture! : EXAMPLE, root, { recursive: true });
   return root;
 }
 
@@ -38,7 +38,7 @@ function openArgs(root: string, ...selector: string[]): string[] {
   return ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...selector];
 }
 
-async function withProject(pendingCamera: boolean, exercise: (project: {
+async function withProject(pendingComposition: boolean, exercise: (project: {
   root: string;
   record: () => Buffer;
   run: (...args: string[]) => Promise<{ exit: number; stdout: string; stderr: string }>;
@@ -49,7 +49,7 @@ async function withProject(pendingCamera: boolean, exercise: (project: {
   const streams: Promise<void[]>[] = [];
   let root: string | undefined;
   try {
-    const project = root = fixture(scratch, pendingCamera);
+    const project = root = fixture(scratch, pendingComposition);
     const spawn = (args: string[]) => {
       const proc = startCli(project, args);
       children.push(proc);
@@ -148,9 +148,9 @@ async function expectPublishedEvents(owner: URL, publications: readonly { id: st
   }
 }
 
-test('#1119 next offers retirement of a refused current publication and camera_depth can recover', async () => {
+test('#1119 next offers retirement of a refused current publication and post_composition can recover', async () => {
   await withProject(true, async ({ root, record, open, run }) => {
-    const setPath = join(root, 'evidence/interview/camera_depth.json');
+    const setPath = join(root, 'evidence/interview/post_composition.json');
     const savedSet = readFileSync(setPath);
     writeFileSync(setPath, Buffer.concat([savedSet, Buffer.from('\n')]));
     const beforeOpen = record();
@@ -163,7 +163,7 @@ test('#1119 next offers retirement of a refused current publication and camera_d
     const initial = record();
     expectJobLocatorOnly(beforeOpen, initial, refused.url);
 
-    for (const selector of [['--question', 'camera_depth'], ['--questions']]) {
+    for (const selector of [['--question', 'post_composition'], ['--questions']]) {
       const result = await run(...openArgs(root, ...selector));
       expect(result).toMatchObject({ exit: 1, stderr: expect.stringMatching(/^JOB_RECORD_INCOMPLETE: .*JOB_PUBLISH_PENDING at project\.json/m) });
       expect(record()).toEqual(initial);
@@ -180,7 +180,7 @@ test('#1119 next offers retirement of a refused current publication and camera_d
         message: expect.stringContaining('JOB_RECORD_INCOMPLETE') })]),
       commands: expect.arrayContaining([expect.stringMatching(/^rig-create job close\b.*--retire-refused\b/)]),
     });
-    expect(blocked.moves.some(move => move.command?.startsWith('rig-create interview-answer camera_depth '))).toBe(false);
+    expect(blocked.moves.some(move => move.command?.startsWith('rig-create interview-answer post_composition '))).toBe(false);
 
     expect(await run('job', 'close', root, '--retire-refused')).toMatchObject({ exit: 0 });
     expect(pendingPublications(root)).toEqual([]);
@@ -189,11 +189,11 @@ test('#1119 next offers retirement of a refused current publication and camera_d
     const recovered = await run('next', root, '--json');
     expect(recovered.exit).toBe(0);
     expect((JSON.parse(recovered.stdout) as NextReport).moves).toContainEqual(expect.objectContaining({
-      command: expect.stringMatching(/^rig-create interview-answer camera_depth /),
+      command: expect.stringMatching(/^rig-create interview-answer post_composition /),
     }));
-    const opened = await open('--question', 'camera_depth');
+    const opened = await open('--question', 'post_composition');
     published(opened);
-    expect(opened.stdout).toContain('job: option-set camera_depth/current-camera-depth published ');
+    expect(opened.stdout).toContain('job: option-set post_composition/current-post-composition published ');
     expectJobLocatorOnly(initial, record(), opened.url);
     expect(await run('job', 'close', root)).toMatchObject({ exit: 0 });
   });
@@ -201,7 +201,7 @@ test('#1119 next offers retirement of a refused current publication and camera_d
 
 test('#1119 mixed retirement keeps the unfailed parts publication in the same live job', async () => {
   await withProject(true, async ({ root, record, open, run }) => {
-    const setPath = join(root, 'evidence/interview/camera_depth.json');
+    const setPath = join(root, 'evidence/interview/post_composition.json');
     writeFileSync(setPath, Buffer.concat([readFileSync(setPath), Buffer.from('\n')]));
     const beforeOpen = record();
     const refused = await open('--current', 'rig');

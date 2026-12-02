@@ -36,6 +36,7 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
     code: missingProject,
   },
   { args: ['interview-options', 'camera_depth', '.', '--file', 'options.json'], code: missingProject },
+  { args: ['interview-options', 'post_composition', '--file', 'set.json'], code: missingProject },
   {
     args: ['interview-answer', 'camera_depth', '.', '--set', 'options.json', '--sha256', 'a'.repeat(64), '--pick', 'camera_depth=keep', ...ownerChat],
     code: 'VERBATIM_UNREADABLE',

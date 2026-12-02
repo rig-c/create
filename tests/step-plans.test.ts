@@ -7,7 +7,8 @@ import { freshProjectRecord } from '../src/init.ts';
 import { nextProject, type NextReport } from '../src/next.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
-import { interviewDecisionCommand } from '../src/choice-writers.ts';
+import { interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
+import { optionContext } from '../src/choices.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { main } from '../src/cli.ts';
@@ -47,10 +48,12 @@ function refusalOf(run: () => unknown): Refusal {
   throw new Error('expected a refusal');
 }
 
-test('next on a fresh project proposes the parts plan instead of option sets', () => {
+test('next on a fresh project offers the parts plan and the uncovered chat questions', () => {
   const dir = freshProject();
   const report = nextProject(dir, testClock.now());
-  expect(report.moves.some(move => move.command?.includes('interview-options'))).toBe(false);
+  const optionMoves = report.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
+  expect(optionMoves.map(move => move.command!.split(' ')[2])).toEqual(['rig_type', 'reference', 'seethrough', 'assemble']);
+  expect(optionMoves.every(move => move.act.includes("owner's pick in chat"))).toBe(true);
   expect(report.moves.some(move => move.command?.includes('interview-answer'))).toBe(false);
   const move = report.moves.find(move => move.field === 'interview.step_plans');
   expect(move).toMatchObject({ role: 'agent', awaits: 'interview.step_plans[step=parts]' });
@@ -162,7 +165,6 @@ test('an old project with answered option sets checks as before and next asks no
 /** Value-reading sites that are not readers of an answer's value: why each is exempt. */
 const NOT_VALUE_READERS: Record<string, string> = {
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
-  'next.ts camera_depth': 'maps the post plan step id to its guide id for a move label',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
@@ -202,10 +204,35 @@ const PARTS_PLAN = `${PLAN_TEXT}This is a standing character with an idle loop.
 The parts are projected from their core masks on a plain ground.
 `;
 
+test('a current plan stops offering a covered question with a retained pending set', () => {
+  const dir = freshProject();
+  const projectPath = join(dir, 'project.json');
+  const project = obj(JSON.parse(readFileSync(projectPath, 'utf8')));
+  const path = 'evidence/interview/reference.json';
+  const set = obj(JSON.parse(readFileSync(join(CHAIN_DIR, path), 'utf8')));
+  set.drafted_at = testClock.iso();
+  set.context = optionContext(project, 'interview', testClock.now(), dir);
+  mkdirSync(join(dir, 'evidence/interview'));
+  writeFileSync(join(dir, path), JSON.stringify(set));
+  interviewOptionsCommand(['reference', dir, '--file', path], testClock.now());
+  const before = nextProject(dir, testClock.now());
+  expect(before.moves.some(move => move.command?.startsWith('rig-create interview-answer reference '))).toBe(true);
+
+  proposeParts(dir, PARTS_PLAN);
+  const after = nextProject(dir, testClock.now());
+  expect(after.moves.some(move => move.field.includes('[reference]') || move.awaits.includes('[reference]'))).toBe(false);
+  expect(after.moves.filter(move => move.command?.includes('--plan-quote-file'))).toHaveLength(2);
+  const saved = obj(JSON.parse(readFileSync(projectPath, 'utf8')));
+  const reference = arr(obj(saved.interview).framing).map(obj).find(item => item.id === 'reference');
+  expect(reference?.pending_options).toMatchObject({ path });
+});
+
 test('#983 under a step plan next offers each value question and interview-decision records it as a delegation', () => {
   const dir = freshProject();
   proposeParts(dir, PARTS_PLAN);
-  const moves = nextProject(dir, testClock.now()).moves.filter(move => move.command?.includes('--plan-quote-file'));
+  const offered = nextProject(dir, testClock.now()).moves;
+  expect(offered.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
+  const moves = offered.filter(move => move.command?.includes('--plan-quote-file'));
   expect(moves.map(move => move.awaits).sort()).toEqual(['interview.framing[rig_type].answer', 'interview.waypoints[assemble].guide'].sort());
   expect(moves.every(move => move.role === 'agent')).toBe(true);
   testClock.set(testClock.now() + 1000);

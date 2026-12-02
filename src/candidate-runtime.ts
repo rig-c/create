@@ -11,6 +11,7 @@ import { candidateSubmitMessage, CANDIDATE_SUBMIT_REFUSED, hasFinalizedCandidate
 import { writeCandidatePackage } from './candidate-package.ts';
 import { CANDIDATE_PROOF_FILE, invalidCandidate, readCandidateProof, type CandidateProof, type CandidateSelector } from './candidate-proof.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from './candidate.ts';
+import { compositionOptionLabel } from './choices.ts';
 import { ingestReviewComment } from './comment-act.ts';
 import { candidateCommentSubject, type CommentOnlyAct } from './comment-record.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
@@ -295,7 +296,9 @@ async function openBatch(root: string, storage: string, request: Request, owned:
       const snapshots = new Map<string, Buffer>();
       const scene = prepareCandidateScene(root, project, option, asRelative(root, join(row, 'camera-free.scene.json')), snapshots);
       const { input, output } = await composeCandidate(root, project, asRelative(root, join(row, 'compose')), scene, snapshots);
-      writeCandidatePackage(root, row, batch, option, input, output, project);
+      const label = question === 'post_composition'
+        ? compositionOptionLabel(project, option.label, input.keyed, output.duration) : option.label;
+      writeCandidatePackage(root, row, batch, { ...option, label }, input, output, project);
       rmSync(join(row, 'compose'), { recursive: true });
       rmSync(join(row, 'character'), { recursive: true, force: true });
       const snapshot = candidateStorageBytes(join(row, 'package')) + CANDIDATE_JOB_STATE_RESERVATION_BYTES;

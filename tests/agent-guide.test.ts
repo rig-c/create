@@ -105,8 +105,8 @@ test('#467 the direction guide names current motion, scene, direction and the ch
   expect(guide).toContain('`rig-create direction write --file <json>`');
   expect(guide).toContain('`rig-create record direction --from <dir> --direction specs/direction/direction.json [--answers-feedback <ref> | --leaves-feedback <value>]`');
   expect(guide).toContain('`rig-create advance accepted`');
-  expect(guide).toContain('Ask camera/depth, timing and');
-  expect(guide).toContain('composition in chat');
+  expect(guide).toContain('`post_composition`');
+  expect(guide).toContain('once in chat');
   expect(guide).not.toContain('review <post> --from-review');
 });
 

@@ -147,7 +147,8 @@ describe('forward human amendments', () => {
     amendMotion(dir);
 
     const after = read(dir);
-    const reset = ['motion', 'camera', 'timing', 'composition'];
+    const reset = template === 'example-current/project.json'
+      ? ['motion', 'composition'] : ['motion', 'camera', 'timing', 'composition'];
     for (const id of reset) {
       expect(step(before, id).status).toBe('done');
       expect(arr(step(before, id).status_history).length).toBeGreaterThan(0);

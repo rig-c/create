@@ -139,39 +139,33 @@
       "stage": "post-interview",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-30T05:00:52.000Z",
+      "at": "2026-11-30T05:00:48.000Z",
       "verbatim": "I approve the synthetic post-interview work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-30T05:00:51.000Z",
+      "said_at": "2026-11-30T05:00:47.000Z",
       "relayed_by": "example-agent",
       "steps": [
-        "camera",
-        "timing",
         "composition"
       ],
       "step_hashes": {
-        "camera": "a61d58f6643e37d42bb51648c33e7724d80e8753201e2cf56975df9e274c6ef7",
-        "timing": "afaff7276855ca7b43e5bfd9cc73cfddad0d1488cdfb9c97231fb4cf1a85d4de",
-        "composition": "21c4e7ba645b8ac8c87ff2d53f1e77b45c1dd465c20476744aedea2f37139654"
+        "composition": "e0e4f6a7cdf071fd5d8811a43b7b3e67d96dc1ae703f9706e89689e0c27f4d7a"
       },
       "answer_hashes": {
-        "camera_depth": "87d3109fca63f7a91fbce2b5773709fba44b630c07d7a724260952e00b9c45d9",
-        "post_timing": "a69d46e2489fcfc7750d461d1a8118593ee34d24d9dfc35483cce611727a8b2d",
-        "post_composition": "fea3b895c20314d8569ddfe9ca9c28526aa6f8b7f83f3f5a8612dd95bf64ec91"
+        "post_composition": "3b7b07548bb0692cb15964ba5f515abf4b2ae25ed7b1c8f190a029f49a24ac21"
       }
     },
     {
       "stage": "direction-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-11-30T05:01:05.000Z",
+      "at": "2026-11-30T05:00:56.000Z",
       "verbatim": "I approve the synthetic direction-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-11-30T05:01:04.000Z",
+      "said_at": "2026-11-30T05:00:55.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "a9967220b571be74c2554032493d4cf3b82ca8fd93e8f2e2481634e3da0b54a5",
+        "record_sha256": "03f7948b610a678f24ef750aad67faf0e2b9c2b9dd34c658f60032651209c9a6",
         "files_sha256": "576700bdef30cd59bb11d0aec469ab3610bfe76149123c320bb13e072ae3bd8b"
       }
     }
@@ -482,109 +476,21 @@
       "date": null,
       "items": [
         {
-          "id": "camera_depth",
+          "id": "post_composition",
           "config": [],
-          "text": "Is the view fixed, or does it move along a camera-box path such as a push-in?",
-          "source": "rig-create",
-          "guide": {
-            "delegated": false,
-            "by": "owner",
-            "at": "2026-11-30T05:00:44.000Z",
-            "verbatim": "Keep the proposed camera_depth\nUse the proposed value.",
-            "source": "owner chat, relayed",
-            "choice": {
-              "spec": "rig-create/interview-choice@1",
-              "set": {
-                "path": "evidence/interview/camera_depth.json",
-                "sha256": "aa63109f5b94e1f0259eab935e18255b6c696e49fdbecdaffbd6e7c527fa3711"
-              },
-              "picks": [
-                {
-                  "ask": "camera_depth",
-                  "option_id": "keep",
-                  "shown": {
-                    "label": "Keep the proposed camera_depth",
-                    "effect": "Use the proposed value."
-                  }
-                }
-              ]
-            },
-            "asks": [
-              {
-                "id": "camera_depth",
-                "state": "user"
-              }
-            ],
-            "owner_words": "Choose the proposed camera_depth for the synthetic scene.",
-            "said_at": "2026-11-30T05:00:43.000Z",
-            "relayed_by": "example-agent",
-            "value": {
-              "camera": "fixed",
-              "depth": false
-            }
-          },
-          "history": []
-        },
-        {
-          "id": "post_timing",
-          "config": [],
-          "text": "How long, does it loop, and where are the beats?",
+          "text": "Which composed take do you want, including its framing, camera motion and length?",
           "source": "rig-create",
           "guide": {
             "delegated": false,
             "by": "owner",
             "at": "2026-11-30T05:00:46.000Z",
-            "verbatim": "Keep the proposed post_timing\nUse the proposed value.",
-            "source": "owner chat, relayed",
-            "choice": {
-              "spec": "rig-create/interview-choice@1",
-              "set": {
-                "path": "evidence/interview/post_timing.json",
-                "sha256": "c0525ced8980262f814bd9f1af3fd810a320bd82577214a0e083557830643aa8"
-              },
-              "picks": [
-                {
-                  "ask": "post_timing",
-                  "option_id": "keep",
-                  "shown": {
-                    "label": "Keep the proposed post_timing",
-                    "effect": "Use the proposed value."
-                  }
-                }
-              ]
-            },
-            "asks": [
-              {
-                "id": "post_timing",
-                "state": "user"
-              }
-            ],
-            "owner_words": "Choose the proposed post_timing for the synthetic scene.",
-            "said_at": "2026-11-30T05:00:45.000Z",
-            "relayed_by": "example-agent",
-            "value": {
-              "seconds": 4,
-              "loop": true
-            }
-          },
-          "history": []
-        },
-        {
-          "id": "post_composition",
-          "config": [],
-          "text": "What is around the figure: background, framing, other figures, light?",
-          "source": "rig-create",
-          "guide": {
-            "delegated": false,
-            "by": "owner",
-            "at": "2026-11-30T05:00:48.000Z",
             "verbatim": "Keep the proposed post_composition\nUse the proposed value.",
             "source": "owner chat, relayed",
             "choice": {
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "70229819ccf51384d70cba29865722369f09fd2fa46a8cf8e0aeff7a0936fa13"
+                "sha256": "f2412123930fa8e806071b750a843671745fa10eb2fea875b162e5e0bca0089b"
               },
               "picks": [
                 {
@@ -603,8 +509,8 @@
                 "state": "user"
               }
             ],
-            "owner_words": "Choose the proposed post_composition for the synthetic scene.",
-            "said_at": "2026-11-30T05:00:47.000Z",
+            "owner_words": "Choose the centered synthetic take.",
+            "said_at": "2026-11-30T05:00:45.000Z",
             "relayed_by": "example-agent",
             "value": {
               "compose": {
@@ -693,6 +599,22 @@
         ],
         "by": "agent",
         "at": "2026-11-30T05:00:21.000Z",
+        "feedback": []
+      },
+      {
+        "schema": "rig-create/step-plan@1",
+        "step": "direction",
+        "path": "plans/direction.md",
+        "sha256": "e8c7942ac9bbd250d5d308d9a8d7341ec8e9b8c53bfbcd96e55a69b9d5fd2d8c",
+        "bytes": 74,
+        "inputs": [
+          {
+            "path": "inputs/painting.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          }
+        ],
+        "by": "agent",
+        "at": "2026-11-30T05:00:42.000Z",
         "feedback": []
       }
     ],
@@ -950,87 +872,9 @@
         ]
       },
       {
-        "id": "camera",
-        "phase": "post",
-        "order": 7,
-        "does": "Prepare synthetic camera.",
-        "produces": "Synthetic camera evidence.",
-        "rests_on": [
-          "camera_depth"
-        ],
-        "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": {
-          "delegated": false,
-          "by": "owner",
-          "at": "2026-11-30T05:00:52.000Z",
-          "verbatim": "I approve the synthetic post-interview work as presented.\n",
-          "value": false
-        },
-        "status": "done",
-        "drafted_at": "2026-11-30T05:00:49.000Z",
-        "status_history": [
-          {
-            "from_status": "pending",
-            "status": "in-progress",
-            "by": "agent",
-            "at": "2026-11-30T05:00:54.000Z",
-            "checkpoint_required": false,
-            "signoff": null
-          },
-          {
-            "from_status": "in-progress",
-            "status": "done",
-            "by": "agent",
-            "at": "2026-11-30T05:01:01.000Z",
-            "checkpoint_required": false,
-            "signoff": null
-          }
-        ]
-      },
-      {
-        "id": "timing",
-        "phase": "post",
-        "order": 8,
-        "does": "Prepare synthetic timing.",
-        "produces": "Synthetic timing evidence.",
-        "rests_on": [
-          "post_timing"
-        ],
-        "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": {
-          "delegated": false,
-          "by": "owner",
-          "at": "2026-11-30T05:00:52.000Z",
-          "verbatim": "I approve the synthetic post-interview work as presented.\n",
-          "value": false
-        },
-        "status": "done",
-        "drafted_at": "2026-11-30T05:00:50.000Z",
-        "status_history": [
-          {
-            "from_status": "pending",
-            "status": "in-progress",
-            "by": "agent",
-            "at": "2026-11-30T05:00:55.000Z",
-            "checkpoint_required": false,
-            "signoff": null
-          },
-          {
-            "from_status": "in-progress",
-            "status": "done",
-            "by": "agent",
-            "at": "2026-11-30T05:01:02.000Z",
-            "checkpoint_required": false,
-            "signoff": null
-          }
-        ]
-      },
-      {
         "id": "composition",
         "phase": "post",
-        "order": 9,
+        "order": 7,
         "does": "Prepare synthetic composition.",
         "produces": "Synthetic composition evidence.",
         "rests_on": [
@@ -1041,18 +885,18 @@
         "checkpoint": {
           "delegated": false,
           "by": "owner",
-          "at": "2026-11-30T05:00:52.000Z",
+          "at": "2026-11-30T05:00:48.000Z",
           "verbatim": "I approve the synthetic post-interview work as presented.\n",
           "value": false
         },
         "status": "done",
-        "drafted_at": "2026-11-30T05:00:51.000Z",
+        "drafted_at": "2026-11-30T05:00:47.000Z",
         "status_history": [
           {
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:56.000Z",
+            "at": "2026-11-30T05:00:50.000Z",
             "checkpoint_required": false,
             "signoff": null
           },
@@ -1060,7 +904,7 @@
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:01:03.000Z",
+            "at": "2026-11-30T05:00:54.000Z",
             "checkpoint_required": false,
             "signoff": null
           }
@@ -1095,7 +939,7 @@
       "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
       "bytes": 300,
       "origin": "Synthetic backdrop from Parts assemble.",
-      "at": "2026-11-30T05:00:42.000Z"
+      "at": "2026-11-30T05:00:43.000Z"
     }
   ],
   "fix_ledger": [],
@@ -1510,7 +1354,7 @@
     {
       "stage": "post",
       "from_stage": "post-interview",
-      "at": "2026-11-30T05:00:53.000Z",
+      "at": "2026-11-30T05:00:49.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
@@ -1542,13 +1386,13 @@
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-30T05:00:52.000Z"
+          "at": "2026-11-30T05:00:48.000Z"
         }
       ],
       "signoff": {
         "stage": "post-interview",
         "checkpoint": null,
-        "at": "2026-11-30T05:00:52.000Z"
+        "at": "2026-11-30T05:00:48.000Z"
       },
       "steps_before": [
         {
@@ -1580,16 +1424,6 @@
           "id": "motion",
           "phase": "rig",
           "status": "done"
-        },
-        {
-          "id": "camera",
-          "phase": "post",
-          "status": "pending"
-        },
-        {
-          "id": "timing",
-          "phase": "post",
-          "status": "pending"
         },
         {
           "id": "composition",
@@ -1601,7 +1435,7 @@
     {
       "stage": "direction-review",
       "from_stage": "post",
-      "at": "2026-11-30T05:01:04.000Z",
+      "at": "2026-11-30T05:00:55.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
@@ -1633,13 +1467,13 @@
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-30T05:00:52.000Z"
+          "at": "2026-11-30T05:00:48.000Z"
         }
       ],
       "signoff": {
         "stage": "post-interview",
         "checkpoint": null,
-        "at": "2026-11-30T05:00:52.000Z"
+        "at": "2026-11-30T05:00:48.000Z"
       },
       "steps_before": [
         {
@@ -1670,16 +1504,6 @@
         {
           "id": "motion",
           "phase": "rig",
-          "status": "done"
-        },
-        {
-          "id": "camera",
-          "phase": "post",
-          "status": "done"
-        },
-        {
-          "id": "timing",
-          "phase": "post",
           "status": "done"
         },
         {
@@ -1692,7 +1516,7 @@
     {
       "stage": "accepted",
       "from_stage": "direction-review",
-      "at": "2026-11-30T05:01:06.000Z",
+      "at": "2026-11-30T05:00:57.000Z",
       "post_not_passed": false,
       "order": "split",
       "signoffs_before": [
@@ -1724,18 +1548,18 @@
         {
           "stage": "post-interview",
           "checkpoint": null,
-          "at": "2026-11-30T05:00:52.000Z"
+          "at": "2026-11-30T05:00:48.000Z"
         },
         {
           "stage": "direction-review",
           "checkpoint": null,
-          "at": "2026-11-30T05:01:05.000Z"
+          "at": "2026-11-30T05:00:56.000Z"
         }
       ],
       "signoff": {
         "stage": "direction-review",
         "checkpoint": null,
-        "at": "2026-11-30T05:01:05.000Z"
+        "at": "2026-11-30T05:00:56.000Z"
       },
       "steps_before": [
         {
@@ -1766,16 +1590,6 @@
         {
           "id": "motion",
           "phase": "rig",
-          "status": "done"
-        },
-        {
-          "id": "camera",
-          "phase": "post",
-          "status": "done"
-        },
-        {
-          "id": "timing",
-          "phase": "post",
           "status": "done"
         },
         {
@@ -2345,7 +2159,7 @@
       }
     },
     "motion": {
-      "at": "2026-11-30T05:00:57.000Z",
+      "at": "2026-11-30T05:00:44.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/core": "3.12.0"
@@ -2451,7 +2265,7 @@
       }
     },
     "direction": {
-      "at": "2026-11-30T05:01:00.000Z",
+      "at": "2026-11-30T05:00:53.000Z",
       "built_by": "agent",
       "built_with": {},
       "files": [
@@ -2906,7 +2720,7 @@
         },
         {
           "path": "specs/direction/direction.json",
-          "sha256": "65e16a46112e15be5f230346d3f7e43aa177a9cb0b7807004d96cade082cfeac"
+          "sha256": "6088cdd291e8bdfe9a82ba722fb2c4b59f7f206df75f771c475c28c729e147dd"
         },
         {
           "path": "specs/direction/scene.json",

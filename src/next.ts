@@ -1,4 +1,4 @@
-import { latestPostMotionAmendment, recordedMotionAfterAmendment, replacedTiledTiming, sourceIdlePeriod } from './post-timing.ts';
+import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { composableOptions } from './compose-value.ts';
@@ -7,7 +7,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
+import { ChoiceError, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
 import { checkpointProblem, reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -101,7 +101,7 @@ import {
   type PlanStep,
 } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
+import { CURRENT_POST_QUESTION, isRetiredPostQuestion, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { currentCameraChoice } from './camera-choice.ts';
 import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
 import { depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
@@ -481,21 +481,27 @@ interface PendingQuestionMove {
 
 const pendingQuestionMoves = new WeakMap<NextMove, PendingQuestionMove>();
 
-function ownerChatPickMove(dir: string, project: JsonObject, move: NextMove, question: string): NextMove[] {
+function ownerChatPickMoves(dir: string, project: JsonObject, move: NextMove, question: string): NextMove[] {
   const item = collectItems(project, { collection: loadCollection(dir) }).find(item => item.id === question);
   const binding = item?.record.pending_options;
-  if (!isObject(binding) || typeof binding.path !== 'string' || typeof binding.sha256 !== 'string') return [];
+  if (!isObject(binding) || typeof binding.path !== 'string' || typeof binding.sha256 !== 'string') return [move];
   try {
     const { set } = optionFile(dir, binding);
-    const picks = asArray(set.asks).filter(isObject).map(ask => ` --pick ${shellWord(`${String(ask.id)}=<option-id>`)}`).join('');
-    return [{
+    const asks = asArray(set.asks).filter(isObject);
+    const picks = asks.map(ask => ` --pick ${shellWord(`${String(ask.id)}=<option-id>`)}`).join('');
+    const options = question === CURRENT_POST_QUESTION ? asks.flatMap(ask => asArray(ask.options).filter(isObject).map(option => {
+      const { label, effect, reason } = compositionOptionText(dir, project, option);
+      return [`  ${String(option.id)} — ${label}`, effect, reason].filter(Boolean).join(' ');
+    })) : [];
+    const ask = options.length ? { ...move, act: [move.act, ...options].join('\n') } : move;
+    return [ask, {
       ...move,
       command: `rig-create interview-answer ${shellWord(question)} ${shellWord(dir)} --set ${shellWord(binding.path)} --sha256 ${shellWord(binding.sha256)} ${OWNER_CHAT_COMMAND_FLAGS}${picks}`,
       act: `relay the owner chat answer for ${question} and explicit option ids from the displayed set`,
       review_act: undefined,
     }];
   } catch { /* The check's named option-file refusal supplies the repair route. */ }
-  return [];
+  return [move];
 }
 
 const OPEN_REVIEW_HOST = 'run the first open in the background and share its URL once; later opens publish into the running host and exit';
@@ -519,12 +525,17 @@ function candidatePreviewMove(dir: string, project: JsonObject, move: NextMove, 
   }];
 }
 
+function chatQuestionMoves(dir: string, project: JsonObject, move: NextMove, meta: PendingQuestionMove): NextMove[] {
+  return [
+    ...candidatePreviewMove(dir, project, move, meta),
+    ...ownerChatPickMoves(dir, project, move, meta.questionId),
+  ];
+}
+
 function questionCommands(dir: string, project: JsonObject, move: NextMove, meta: PendingQuestionMove): NextMove[] {
   const root = shellWord(dir);
   return [
-    move,
-    ...ownerChatPickMove(dir, project, move, meta.questionId),
-    ...candidatePreviewMove(dir, project, move, meta),
+    ...chatQuestionMoves(dir, project, move, meta),
     {
       role: 'agent',
       field: move.field,
@@ -556,11 +567,7 @@ function stageQuestionCommands(dir: string, project: JsonObject, questions: { mo
   const names = questions.map(({ meta }) => meta.questionId).join(', ');
   const awaits = questions.map(({ move }) => move.awaits).join(', ');
   return [
-    ...questions.flatMap(({ move, meta }) => [
-      move,
-      ...ownerChatPickMove(dir, project, move, meta.questionId),
-      ...candidatePreviewMove(dir, project, move, meta),
-    ]),
+    ...questions.flatMap(({ move, meta }) => chatQuestionMoves(dir, project, move, meta)),
     {
       role: 'agent',
       field: 'interview',
@@ -615,7 +622,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
           field: answerField,
           awaits: answerField,
           command: optionCommand(item.id, dir),
-          act: `draft an option-set file for ${item.id}, then register it for an owner pick`,
+          act: `draft an option-set file for ${item.id}, then register it for the owner's pick in chat`,
           unanswered_by_record: pendingInterviewOptionsPath(item),
         });
       }
@@ -655,15 +662,20 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
 
 /**
  * New work gets one plan per step (INTERVIEW.md § Step plans).
- * Reserved post choices keep their owner route when a direction plan exists.
- * A stage with a registered set or a recorded answer keeps its question moves.
+ * Composition keeps its owner route when a direction plan exists.
+ * A numbered interview retains its earlier proposal and question sequence.
  */
-function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[], allowOptions = false): { questionItems: Item[]; moves: NextMove[] } {
-  const started = stageItems.some(item => pendingInterviewOptions(item) !== undefined
+function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[], currentPath: boolean, compositionReady: boolean): { questionItems: Item[]; moves: NextMove[] } {
+  const started = !currentPath && stageItems.some(item => pendingInterviewOptions(item) !== undefined
     || ((item.state.state === 'user' || item.state.state === 'delegated') && !stepPlanValue(project, item, item.state.answer)));
   const uncovered = stageItems.filter(item => !coveredByStepPlan(project, item));
-  const ownerChoices = stageItems.filter(item => SECTIONLESS_POST_ITEMS.includes(item.id) && coveredByStepPlan(project, item));
-  if (started) return { questionItems: [...uncovered, ...ownerChoices], moves: [] };
+  const ownerChoice = (item: Item) => item.kind === 'post'
+    && (currentPath ? item.id === CURRENT_POST_QUESTION : SECTIONLESS_POST_ITEMS.includes(item.id));
+  const questionItems = currentPath
+    ? stageItems.filter(item => ownerChoice(item) ? compositionReady : !coveredByStepPlan(project, item))
+    : [...uncovered.filter(item => started || item.state.state !== 'silent'),
+      ...stageItems.filter(item => ownerChoice(item) && coveredByStepPlan(project, item))];
+  if (started) return { questionItems, moves: [] };
   // Code reads these values, so a covered question still gets one, stated in the plan's prose.
   const values = stageItems.filter(item => item.state.state === 'silent' && coveredByStepPlan(project, item)
     && VALUE_QUESTIONS.includes(item.id) && !SECTIONLESS_POST_ITEMS.includes(item.id))
@@ -680,22 +692,26 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
     act: `write one ${step} plan for the whole figure: what you will do and why, in the owner's language. Propose it at once and talk the direction through in chat or Review comments; record what the person says with plan feedback. Feedback is discussion, not a gate`,
     unanswered_by_record: `interview.step_plans[step=${step}]`,
   }));
-  return { questionItems: [...(allowOptions ? uncovered : uncovered.filter(item => item.state.state !== 'silent')), ...ownerChoices], moves: [...moves, ...values] };
+  return { questionItems, moves: [...moves, ...values] };
 }
 
-function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[], stage: string, steps: JsonObject[], postRecovery = false) {
+function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[], stage: string, steps: JsonObject[],
+  currentPath: boolean, postRecovery = false) {
   const phase = postRecovery || stage === 'post-interview' ? 'post' : 'rig';
-  const planIds = phase === 'post' ? POST_PLAN_ROWS.map(row => row.id) : requiredInterviewSteps(stage);
-  const guideForStep = (id: string) => POST_PLAN_ROWS.find(row => row.id === id)?.guide ?? id;
-  const missingPlanIds = postRecovery ? missingPostPlanRows(steps).map(row => row.id)
+  const exactPostRows = phase === 'post' && (currentPath || postRecovery);
+  const postRows = currentPath ? missingPostPlanRows([], true) : POST_PLAN_ROWS;
+  const planIds = phase === 'post' ? postRows.map(row => row.id) : requiredInterviewSteps(stage);
+  const guideForStep = (id: string) => postRows.find(row => row.id === id)?.guide ?? id;
+  const missingPlanIds = exactPostRows ? missingPostPlanRows(steps, currentPath).map(row => row.id)
     : planIds.filter(id => !steps.some(step => step.phase === phase && (step.id === id
-    || phase === 'post' && asArray(step.rests_on).includes(guideForStep(id)))));
+      || phase === 'post' && asArray(step.rests_on).includes(guideForStep(id)))));
   const lastOrder = Math.max(0, ...steps.map(step => Number(step.order) || 0));
   const moves: NextMove[] = [];
   for (const [index, id] of missingPlanIds.entries()) {
     const guideId = guideForStep(id);
     const item = stageItems.find(item => item.id === guideId);
     if (!item || (item.state.state === 'silent' && !coveredByStepPlan(project, item)) || hasPendingOther(item) || isUndecidedDelegation(item)) continue;
+    if (currentPath && phase === 'post' && (!answered(item.state) || pendingInterviewOptions(item))) continue;
     const order = lastOrder + index + 1;
     moves.push({ role: 'agent', field: 'plan.steps', awaits: 'plan.steps',
       command: `rig-create plan add ${id} ${shellWord(dir)} --by agent --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>' --checkpoint-proposed false`,
@@ -729,25 +745,25 @@ function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: str
 }
 
 function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number,
-  rebuild: PostRebuild, derivedTiming: boolean): NextReport {
+  rebuild: PostRebuild, compositionReady: boolean): NextReport {
   const warning = postRebuildWarning(rebuild);
   if (warning) next = { ...next, warnings: [...(next.warnings ?? []), warning] };
-  if (derivedTiming) {
-    const { duration } = sourceIdlePeriod(dir, project);
-    next = { ...next, post_timing_guidance: `The tiled composition fixes post_timing at ${duration} s with loop:true.` };
-  }
   const repairs = items.flatMap((item): NextMove[] => {
+    if (item.kind !== 'post' || item.id !== CURRENT_POST_QUESTION) return [];
     const choice = rebuild.choices.get(item.id);
-    if (!choice?.reask) return [];
+    if (!compositionReady || !choice?.reask) return [];
     if (choice.reask.code === 'INTERVIEW_REASK_PENDING') {
       const questions = interviewQuestionMoves(dir, [item], next.effective_stage);
       if (optionPublicationStage(project, next.effective_stage, now) === 'post-interview') {
         return runnableNextMoves(dir, project, next.effective_stage, questions);
       }
-      return questions.flatMap(move => [move, ...ownerChatPickMove(dir, project, move, item.id)]);
+      return questions.flatMap(move => {
+        const meta = pendingQuestionMoves.get(move);
+        return meta ? chatQuestionMoves(dir, project, move, meta) : [move];
+      });
     }
     return [{ role: 'agent', field: item.path, awaits: item.path, command: optionCommand(item.id, dir),
-      act: `${POST_RIG_REASK_PREFIX} ${choice.setPath}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat. ${choice.reask.code}: ${choice.reask.message}` }];
+      act: `${POST_RIG_REASK_PREFIX} ${choice.setPath}. Draft post_composition options using post_option_context and register the new set. Use candidate open to render the previews, then relay the owner's pick in chat. Cite only the new composition in direction write. ${choice.reask.code}: ${choice.reask.message}` }];
   });
   if (repairs.length === 0) {
     // A rebuilt take still needs recording even when the old project is accepted.
@@ -823,8 +839,7 @@ function postCompositionSceneRepairMoves(
       command: null,
       act: `ask the owner in chat for ${questionPath} (option set ${optSetId}), then relay the answer with interview-answer --owner-chat`,
     };
-    return [humanMove, ...ownerChatPickMove(dir, project, humanMove, item.id),
-      ...candidatePreviewMove(dir, project, humanMove, { stage: effectiveStage, questionId: item.id, optionSetId: optSetId })];
+    return chatQuestionMoves(dir, project, humanMove, { stage: effectiveStage, questionId: item.id, optionSetId: optSetId });
   }
   return [{
     role: 'agent',
@@ -1304,12 +1319,15 @@ function optionalCurrentOpenMove(
   if (kind === 'direction' && !asArray(node.built_from).filter(isObject).some(entry => entry.path === CURRENT_DIRECTION_PATH)) return;
   if (report.refusals.some(r => r.path === path || r.path.startsWith(`${path}.`))) return;
   if (report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === path)) return;
+  const guidance = kind === 'rig'
+    ? 'run the first open in the background; later opens publish into the running host and exit. Check the owner chat for this rig’s link and send it once if it has not already been shared. Continue without waiting for a reply.'
+    : OPEN_REVIEW_HOST;
   return {
     role: 'agent',
     field: path,
     awaits: path,
     command: `rig-create job open ${shellWord(dir)} --current ${kind} --reviewer '<reviewer>' --role owner`,
-    act: `optional: publish the recorded ${kind} output to Review to look together and comment; ${OPEN_REVIEW_HOST}`,
+    act: `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
   };
 }
 
@@ -1434,6 +1452,7 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
 const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
 const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
+const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
 
 type TiledDirectionIntent = { duration: number; repair?: string };
 
@@ -1587,6 +1606,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const snapshots = new Map<string, Buffer>();
   try {
     const document = directionJson(sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots), CURRENT_DIRECTION_PATH);
+    if (rebuild?.compositionOnly && isObject(document.citations)
+      && ('camera' in document.citations || 'timing' in document.citations)) {
+      throw new DirectionError('DIRECTION_CITATION', 'direction.citations', COMPOSITION_ONLY_DIRECTION);
+    }
     input = currentDirectionSource(dir, project, document, snapshots, now);
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
@@ -1596,9 +1619,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
         act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
     }
+    const citationGuidance = rebuild && !rebuild.compositionOnly
+      ? 'Reuse the validated camera, timing and composition citations for the looping take, then seal the direction spec.'
+      : COMPOSITION_ONLY_DIRECTION;
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
       command: directionIntentCommand(dir),
-      act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
+      act: tiledIntent?.repair ? `${tiledIntent.repair} ${citationGuidance}` : citationGuidance };
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
@@ -1915,9 +1941,10 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const rebuiltMotion = motionAmendment && !stale('parts') && !stale('rig') && !stale('motion')
     && !report.refusals.some(finding => finding.code.startsWith('MOTION_LOOP_SEAM_'))
     ? recordedMotionAfterAmendment(dir, project, motionAmendment, now) : undefined;
+  const compositionReady = isObject(project.current) && isObject(project.current.motion) && !stale('motion')
+    && (motionAmendment === undefined || rebuiltMotion !== undefined);
   const rebuild = activePostRebuild(dir, project, items, now, report,
     motionAmendment && { amendment: motionAmendment, motion: rebuiltMotion });
-  const derivedTiming = rebuild?.choices.get('post_timing')?.basis !== undefined && replacedTiledTiming(dir, project, items, now);
   const canComposeRebuild = rebuild && ![...rebuild.choices.values()].some(choice => choice.reask) ? rebuild : undefined;
   // A stale pending set stays in the project as evidence while next uses the carried answer.
   const allItems = rebuild ? items.map(item => {
@@ -1931,7 +1958,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
   const openDirectionVerdicts = openDirectionFeedback(report);
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
-  const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems);
+  const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems, compositionReady);
   const inPost = currentPath && derived.stage !== PAUSED_STAGE
     && (derived.effective_stage === 'post-interview' || derived.effective_stage === 'post');
   const composition = allItems.find(item => item.id === 'post_composition' && !pendingInterviewOptions(item));
@@ -1941,7 +1968,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     const current = project.current === undefined && currentPath ? {} : project.current;
     if (isObject(current)) {
       const postQuestionsPending = optionPublicationStage(project, derived.effective_stage, now) === 'post-interview'
-        && allItems.some(item => item.kind === 'post' && pendingInterviewOptions(item));
+        && allItems.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id)) && pendingInterviewOptions(item));
       const atOrPastPost = stageIndex(derived.effective_stage) >= stageIndex('post');
       const canReviseDirection = atOrPastPost && !postQuestionsPending;
       const directionVerdicts = canReviseDirection ? openDirectionVerdicts.filter(feedback =>
@@ -1979,7 +2006,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const adoptedRig = isObject(rig?.adopted);
       const adoptedInputs = adoptedRig || isObject(motion?.adopted);
       const awaitingAmendedMotion = motionAmendment !== undefined && rebuiltMotion === undefined
-        && (atOrPastPost || (derived.effective_stage === 'post-interview' && postQuestionsPending));
+        && (atOrPastPost || derived.effective_stage === 'post-interview');
       const canRenderAmendedMotion = awaitingAmendedMotion && !stale('parts') && !stale('rig')
         && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined;
       if (awaitingAmendedMotion) tiledIntent = undefined;
@@ -2019,6 +2046,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')) {
             producer = currentBuildMove(dir, project, kind, now);
           }
+        } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
+          producer = currentPostOutputMove(dir, project, kind);
         } else if (derived.effective_stage === 'post') {
           producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent, canComposeRebuild, now);
         }
@@ -2071,7 +2100,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   if (currentPath && next.stage !== PAUSED_STAGE && !next.accepted
     && stageIndex(next.effective_stage) >= stageIndex('post') && needsPost) {
     const postItems = allItems.filter(item => item.kind === 'post' && answered(item.state));
-    const plan = interviewPlanMoves(dir, project, postItems, next.effective_stage, steps, true);
+    const plan = interviewPlanMoves(dir, project, postItems, next.effective_stage, steps, currentPath, true);
     if (plan.moves.length > 0) {
       const moves = next.moves.filter(move => !move.command?.startsWith('rig-create direction write '));
       const awaits = next.awaits.filter(target => target !== CURRENT_DIRECTION_PATH || moves.some(move => move.awaits === target));
@@ -2192,7 +2221,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   }
   if (rebuild) {
     rebuild.green &&= result.moves.some(move => move.command?.startsWith('rig-create record direction '));
-    result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, derivedTiming);
+    result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
   }
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
@@ -2233,7 +2262,7 @@ function directionCommentFields(direction: Json | undefined, openComments: NextC
 
 function deriveNextProject(dir: string, project: JsonObject, report: CheckReport, now: number,
   steps: JsonObject[], staleSteps: { finding: Finding; step: JsonObject }[], currentPath: boolean,
-  collection: ReturnType<typeof loadCollection>, allItems: Item[]): NextReport & { blocksOutputMoves?: true } {
+  collection: ReturnType<typeof loadCollection>, allItems: Item[], compositionReady: boolean): NextReport & { blocksOutputMoves?: true } {
   const stage = String(project.stage ?? '');
   const effectiveStage = String(report.effective_stage ?? stage);
   // Numbered records still supply review history and adoption inputs.
@@ -2244,7 +2273,11 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);
-  const stageItems = allItems.filter(item => interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
+  const liveQuestion = (item: Item) => !currentPath || item.kind !== 'post' || !isRetiredPostQuestion(item.id);
+  const stageItems = allItems.filter(item => liveQuestion(item)
+    && interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage);
+  const needsQuestion = (item: Item) => !currentPath || !coveredByStepPlan(project, item)
+    || (item.kind === 'post' && item.id === CURRENT_POST_QUESTION);
   const answers = allItems.flatMap(item => {
     const answer = item.state.state === 'user' || item.state.state === 'delegated' || item.state.state === 'not_applicable'
       ? item.state.answer : isObject(item.raw) ? item.raw : null;
@@ -2253,7 +2286,9 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       picks: asArray(isObject(answer.choice) ? answer.choice.picks : undefined).filter(isObject).map(pick => ({
         ask: pick.ask ?? null, option_id: pick.option_id ?? null, label: isObject(pick.shown) ? pick.shown.label ?? null : null,
       })),
-      ...(interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage
+      ...(liveQuestion(item) && needsQuestion(item)
+        && (!currentPath || item.id !== CURRENT_POST_QUESTION || compositionReady)
+        && interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === effectiveStage
         ? { command: optionCommand(item.id, dir) } : {}) }];
   });
   const versions = asArray(project.versions).filter(isObject);
@@ -2309,10 +2344,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const warningFields = { ...(warnings.length ? { warnings } : {}), answers,
     ...(bustCommands ? { bust_landmark_commands: bustCommands } : {}),
     ...(postOptionContext ? { post_option_context: postOptionContext } : {}),
-    ...(physicsClips?.length ? { post_composition_physics_clips: physicsClips, post_composition_physics_guidance: COMPOSE_WIND_GUIDANCE } : {}),
-    ...(currentPath && (effectiveStage === 'post-interview' || effectiveStage === 'post')
-      ? { post_timing_guidance: 'post_timing.value.seconds cites the source character idle period (characters[0].idle_duration in the Parts scene report). For a tiled take, the whole take length comes from the cited post_composition.value.compose.idle.duration and is written as take.duration.' }
-      : {}) };
+    ...(physicsClips?.length ? { post_composition_physics_clips: physicsClips, post_composition_physics_guidance: COMPOSE_WIND_GUIDANCE } : {}) };
   const jobId = readOptionalJobId(dir);
   const holes = report.holes ?? [];
   const partsEditHoles = holes.filter(hole => hole.code === 'PART_EDIT_UNCOVERED');
@@ -2430,14 +2462,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     // Keep the interview and plan drafting available while a stale step blocks approval.
     const postComp = allItems.find(item => item.id === 'post_composition');
-    const sceneChoiceMoves = report.refusals.some(r => r.code === 'SCENE_CHOICE_MISSING')
+    const sceneChoiceMoves = (!currentPath || compositionReady) && report.refusals.some(r => r.code === 'SCENE_CHOICE_MISSING')
       ? postCompositionSceneRepairMoves(dir, project, postComp, effectiveStage, now)
       : [];
     const interviewCanContinue = holes.length === 0 && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
-    const stepPlans = stepPlanQuestions(dir, project, stageItems, allowPostOptions);
+    const stepPlans = stepPlanQuestions(dir, project, stageItems, currentPath, compositionReady);
     const questions = [...sceneChoiceMoves, ...(interviewCanContinue ? [...stepPlans.moves, ...interviewQuestionMoves(dir, stepPlans.questionItems, effectiveStage)] : [])];
-    const plan = interviewCanContinue ? interviewPlanMoves(dir, project, stageItems, effectiveStage, steps) : undefined;
+    const plan = interviewCanContinue ? interviewPlanMoves(dir, project, stageItems, effectiveStage, steps, currentPath) : undefined;
     const awaits = [...moves, ...questions].map(move => move.awaits);
     if (plan?.missingPlanIds.length) awaits.push('plan.steps');
     return {
@@ -2540,8 +2572,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && versions.find(version => version.n === summary.version)?.kind === 'post'));
   if (openPostFeedback) {
     const previousMoves = moves.length;
-    if (effectiveStage === 'direction-review' && optionPublicationStage(project, effectiveStage, now) === 'post-interview') {
-      const pendingPostItems = allItems.filter(item => item.kind === 'post' && pendingInterviewOptions(item));
+    if (compositionReady && effectiveStage === 'direction-review' && optionPublicationStage(project, effectiveStage, now) === 'post-interview') {
+      const pendingPostItems = allItems.filter(item => item.kind === 'post' && liveQuestion(item) && pendingInterviewOptions(item));
       const questions = interviewQuestionMoves(dir, pendingPostItems, effectiveStage);
       for (const question of questions) addAwait(question.awaits);
       moves.push(...questions);
@@ -2560,7 +2592,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (moves.length > previousMoves) return { schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage, accepted: false, refusals, ...warningFields, awaits: awaitsList, moves: runnableNextMoves(dir, project, effectiveStage, moves) };
   }
   const recordedLapseTargets = new Set<string>();
-  const stageHasPendingOptions = stageItems.some(pendingInterviewOptions);
+  const stageHasPendingOptions = stageItems.some(item => needsQuestion(item) && pendingInterviewOptions(item));
   const withdrawnCheckpoint = (id: string): boolean => steps.some(step => step.id === id
     && checkpointEnabled(step) && !checkpointRequired(project, step, now));
 
@@ -2903,14 +2935,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       act: `resume paused project to ${resumeTarget}`,
     });
   } else if (isOpenInterviewStage(effectiveStage)) {
-    const stepPlans = stepPlanQuestions(dir, project, stageItems, allowPostOptions);
+    const stepPlans = stepPlanQuestions(dir, project, stageItems, currentPath, compositionReady);
     const questionMoves = [...stepPlans.moves, ...interviewQuestionMoves(dir, stepPlans.questionItems, effectiveStage)];
     for (const move of questionMoves) {
       addAwait(move.awaits);
       moves.push(move);
     }
 
-    const { planIds, missingPlanIds, moves: planMoves } = interviewPlanMoves(dir, project, stageItems, effectiveStage, steps);
+    const { planIds, missingPlanIds, moves: planMoves } = interviewPlanMoves(dir, project, stageItems, effectiveStage, steps, currentPath);
     const needsPlanSteps = missingPlanIds.length > 0;
     if (needsPlanSteps) {
       addAwait('plan.steps');
@@ -2920,12 +2952,13 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const missingStepNames = missingPlanIds.length === planIds.length ? '' : `${missingPlanIds.join(', ')} `;
     const missingStepKind = effectiveStage === 'post-interview' ? 'post' : 'rig';
     const missingPlanReason = `plan.steps has no ${missingStepNames}${missingStepKind} step${missingPlanIds.length === 1 ? '' : 's'}`;
-    const pendingOtherFields = stageItems.filter(hasPendingOther).map(item => item.path);
-    const undecidedFields = stageItems.filter(isUndecidedDelegation).map(item => `${item.path}.agent_decision`);
+    const pendingOtherFields = stageItems.filter(item => needsQuestion(item) && hasPendingOther(item)).map(item => item.path);
+    const undecidedFields = stageItems.filter(item => needsQuestion(item) && isUndecidedDelegation(item)).map(item => `${item.path}.agent_decision`);
 
     if (currentPath) {
       if (questionMoves.length === 0 && !needsPlanSteps && !stageHasPendingOptions
-        && pendingOtherFields.length === 0 && undecidedFields.length === 0) {
+        && pendingOtherFields.length === 0 && undecidedFields.length === 0
+        && (!allowPostOptions || compositionReady || postNotPassed({ items: allItems }))) {
         pushCurrentStageProgression(effectiveStage);
       }
     } else {

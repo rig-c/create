@@ -95,7 +95,7 @@ import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals,
   completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
-import { deriveWaypoints, FRAMING_IDS, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
+import { CURRENT_POST_QUESTION, deriveWaypoints, FRAMING_IDS, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
 
 export const PROJECT_SCHEMA = 'rig-create/project@0';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
@@ -463,11 +463,20 @@ function firstUnsignedStage(signoffs: Signoff[], steps: Step[], predatesPartsRev
   return STAGES[STAGES.length - 1]?.id ?? 'accepted';
 }
 
+function compositionOnlyPostQuestions(project: JsonObject, items: readonly Item[]): boolean {
+  const post = items.filter(item => item.kind === 'post');
+  return hasStageOrder(project) && post.some(item => item.id === CURRENT_POST_QUESTION)
+    && !post.some(item => isRetiredPostQuestion(item.id));
+}
+
 export function isCurrentPathProject(project: JsonObject, items: readonly Item[]): boolean {
   // Adoption starts the current walk while retaining numbered evidence.
   if (isCurrentProject(project)) return true;
   if (hasNumberedOutputs(project)) return false;
   if (project.stage === 'parts') return true;
+  // A composition-only interview also identifies the current path before
+  // the first output, including when an uncovered question has a chat pick.
+  if (compositionOnlyPostQuestions(project, items)) return true;
   const usesLegacyRigInterview = items.some(item => item.kind !== 'post'
     && (pendingInterviewOptions(item) !== undefined
       || ((item.state.state === 'user' || item.state.state === 'delegated') && !stepPlanValue(project, item, item.state.answer))));
@@ -497,11 +506,13 @@ function checkpointStages(ctx: Ctx, step: Step): string[] {
 }
 
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
-export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections): DerivedSet {
+export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections,
+  items = collectItems(project, { collection: null })): DerivedSet {
   const interview = isObject(project.interview) ? project.interview : {};
   const turnInterview = asArray(interview.waypoints).some(w => isObject(w) && w.id === 'turn')
     || interview.turn_question === TURN_QUESTION_SPEC;
-  return deriveWaypoints(parts.sections, turnInterview);
+  const legacyPost = !compositionOnlyPostQuestions(project, items);
+  return deriveWaypoints(parts.sections, turnInterview, legacyPost);
 }
 
 // -------------------------------------------------------------------- checks
@@ -557,7 +568,7 @@ function checkDerived(ctx: Ctx, parts: PartsSections, derived: DerivedSet): void
   }
 }
 
-function checkAnswers(ctx: Ctx): void {
+function checkAnswers(ctx: Ctx, currentPath: boolean): void {
   const cur = effectiveIndex(ctx);
   const interviewIdx = stageIndex('interview');
   const postInterviewIdx = stageIndex('post-interview');
@@ -574,6 +585,7 @@ function checkAnswers(ctx: Ctx): void {
       continue;
     }
     if (state.state === 'silent') {
+      if (currentPath && item.kind === 'post' && isRetiredPostQuestion(item.id)) continue;
       if (hasStageOrder(ctx.project) && cur < ownInterview) continue;
       // A proposed step plan answers its step's questions as a whole (INTERVIEW.md § Step plans).
       if (coveredByStepPlan(ctx.project, item)) continue;
@@ -988,7 +1000,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   let derived: DerivedSet | null = null;
   try {
     parts = readPartsSections(dir);
-    derived = deriveProjectWaypoints(project, parts);
+    derived = deriveProjectWaypoints(project, parts, items);
     checkDerived(ctx, parts, derived);
   } catch (e) {
     if (!(e instanceof PartsUnreadable)) throw e;
@@ -1000,7 +1012,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkRiggingContext(dir, project, effectiveStage, refusals, warnings);
   if (!options.recordPublication) checkPartsVerdictDrafts(ctx, historySignoffs);
   checkAdvances(ctx);
-  checkAnswers(ctx);
+  checkAnswers(ctx, currentPath);
   checkOverrides(project, collection, refusals, warnings);
   checkAskCoverage(ctx);
   if (!options.recordPublication) checkPreparedInputs(ctx);

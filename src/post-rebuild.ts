@@ -1,43 +1,60 @@
 import type { Amendment } from './amend.ts';
 import { hasKeyedCamera, validateCameraSceneBinding } from './camera-choice.ts';
-import { isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
-import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, sameChoiceValue, selection, validateContext } from './choices.ts';
+import { asArray, isCurrentPathProject, isObject, type CheckReport, type Finding, type Item } from './check.ts';
+import { ChoiceError, currentRigOptionContext, optionFile, pendingInterviewOptions, postOptionRigWasReplaced, validateContext } from './choices.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { composeTilesIdle, composeWindDeclaration, readComposeWindResult } from './compose-wind.ts';
 import { outputRoot, sha256 } from './current.ts';
-import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, readComposedTake, type currentDirectionSource } from './current-direction.ts';
+import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, readComposedTake, type currentDirectionSource } from './current-direction.ts';
 import { COMPOSE_CAMERA_REPORT_SPEC } from './direction-compose.ts';
 import { COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
-import { directionFail } from './direction.ts';
-import { OWNER_CHAT_SOURCE } from './owner-chat.ts';
+import { DirectionError, directionFail, directionJson } from './direction.ts';
 import { postChoicePredatesAmendment, rebuiltTimingBasis, recordedPostChoice } from './post-timing.ts';
-import { sceneBytes } from './scene.ts';
+import { sceneBytes, SceneError } from './scene.ts';
 import { PAUSED_STAGE, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
-import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
+import { CURRENT_POST_QUESTION } from './waypoints.ts';
 import type { JsonObject } from './templates.ts';
 
 type Reask = { code: string; message: string };
 type RebuildChoice = { setPath: string; reask?: Reask; basis?: string };
 
-export const POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE = 'If Parts refuses, read the failure code in the terminal, register fresh option sets for camera_depth and post_composition with interview-options, and re-answer both with the owner.';
+export const POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE = 'If Parts refuses, read the failure code in the terminal. If the chosen composition needs to change, register a fresh post_composition option set with interview-options and relay the owner’s pick in chat.';
 
 export interface PostRebuild {
   from: string;
   choices: Map<string, RebuildChoice>;
+  compositionOnly: boolean;
   green: boolean;
 }
 
-function isExplicitFixedCamera(item: Item, set: JsonObject, choice: JsonObject): boolean {
-  if (item.state.state !== 'user' || item.state.answer.source !== OWNER_CHAT_SOURCE
-    || set.question !== item.id || !isObject(set.assembly)) return false;
-  const value = recordedPostChoice(item)?.value;
-  if (!sameChoiceValue(value, { camera: 'fixed', depth: false })) return false;
-  try { return sameChoiceValue(value, selection(set, choice).value); }
-  catch (error) {
-    if (!(error instanceof ChoiceError)) throw error;
-    return false; // check reports the invalid selection.
+function recordedCompositionOnly(dir: string, project: JsonObject): boolean {
+  const direction = isObject(project.current) ? project.current.direction : undefined;
+  if (!isObject(direction)) return false;
+  const binding = asArray(direction.built_from).filter(isObject).find(file => file.path === CURRENT_DIRECTION_PATH);
+  if (!binding) return false;
+  try {
+    const bytes = sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED');
+    if (sha256(bytes) !== binding.sha256) return false;
+    const { citations } = directionJson(bytes, CURRENT_DIRECTION_PATH);
+    return isObject(citations) && Object.keys(citations).length === 1 && isObject(citations.composition);
+  } catch (error) {
+    if (!(error instanceof SceneError) && !(error instanceof DirectionError)) throw error;
+    return false;
   }
+}
+
+function retainedCameraBasis(dir: string, item: Item, compose: ComposeValueSpec | undefined): string {
+  const recorded = recordedPostChoice(item);
+  const value = recorded?.value;
+  const preview = isObject(value) && isObject(value.compose) ? value.compose : undefined;
+  if (!preview && isObject(value) && value.camera === 'fixed' && value.depth === false) {
+    return 'the retained camera value still selects a fixed view without depth';
+  }
+  const binding = preview?.camera_scene ?? compose?.camera_scene;
+  if (binding === undefined) return 'the composition has no selected keyed camera scene binding';
+  const { path } = validateCameraSceneBinding(dir, `${recorded?.path ?? item.path}.compose`, binding);
+  return `the selected camera scene ${path} matches its retained SHA-256`;
 }
 
 export function activePostRebuild(dir: string, project: JsonObject, items: readonly Item[], now: number, report: CheckReport,
@@ -66,90 +83,87 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
     throw error;
   }
   if (!isObject(live.target) || typeof live.target.record_sha256 !== 'string') return;
-  const choices = new Map<string, RebuildChoice>();
-  let explicitFixedCamera = false;
-  for (const item of items) {
-    if (item.kind !== 'post' || !SECTIONLESS_POST_ITEMS.includes(item.id) || !('answer' in item.state)) continue;
+  function priorSet(item: Item | undefined): RebuildChoice | undefined {
+    if (!item || !('answer' in item.state)) return;
     const choice = item.state.answer.choice;
-    if (!isObject(choice) || !isObject(choice.set) || typeof choice.set.path !== 'string') continue;
+    if (!isObject(choice) || !isObject(choice.set) || typeof choice.set.path !== 'string') return;
     try {
       const { set } = optionFile(dir, choice.set);
-      if (!postOptionRigWasReplaced(dir, project, set, live)
-        && !(amendment && postChoicePredatesAmendment(item, set, amendment))) continue;
-      if (item.id === 'camera_depth' && !amendment && live.kind === 'current-rig'
-        && isObject(set.context) && set.context.kind === 'current-rig') {
-        explicitFixedCamera = isExplicitFixedCamera(item, set, choice);
-      }
+      if (postOptionRigWasReplaced(dir, project, set, live)
+        || (amendment && postChoicePredatesAmendment(item, set, amendment))) return { setPath: choice.set.path };
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
-      continue; // check reports the broken option-set binding.
+      // check reports the broken option-set binding.
     }
-    const row: RebuildChoice = { setPath: choice.set.path };
-    choices.set(item.id, row);
-    const pending = pendingInterviewOptions(item);
-    if (!pending) continue;
+  }
+
+  const choices = new Map<string, RebuildChoice>();
+  const composition = items.find(item => item.kind === 'post' && item.id === 'post_composition');
+  const compositionChoice = priorSet(composition);
+  if (compositionChoice) choices.set(CURRENT_POST_QUESTION, compositionChoice);
+  const pending = compositionChoice && composition && pendingInterviewOptions(composition);
+  if (pending) {
     try {
       validateContext(dir, project, optionFile(dir, pending).set, now, true);
-      row.reask = { code: 'INTERVIEW_REASK_PENDING', message: 'a fresh option set is already registered for the owner' };
+      compositionChoice.reask = { code: 'INTERVIEW_REASK_PENDING', message: 'a fresh option set is already registered for the owner' };
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
     }
   }
-  if (!choices.size && !motion) return;
 
-  const composition = items.find(item => item.id === 'post_composition');
-  const timing = items.find(item => item.id === 'post_timing');
   const recorded = composition && recordedPostChoice(composition);
   const value = recorded?.value;
   const composeValue = isObject(value) ? value.compose : undefined;
   const path = recorded?.path ?? composition?.path ?? 'interview.post.items[post_composition].guide';
+  const legacyRows = recordedCompositionOnly(dir, project) ? [] : ['camera_depth', 'post_timing'].flatMap(id => {
+    const item = items.find(candidate => candidate.kind === 'post' && candidate.id === id);
+    const row = priorSet(item);
+    return item && row && recordedPostChoice(item) ? [{ item, row }] : [];
+  });
+  if (!compositionChoice && !motion && (!recorded || !legacyRows.length)) return;
+
   let compose: ComposeValueSpec | undefined;
-  const compositionChoice = choices.get('post_composition');
-  try {
-    compose = readComposeValue(composeValue, `${path}.compose`);
-    if (compositionChoice && !compositionChoice.reask) {
+  if (compositionChoice || legacyRows.length) {
+    try {
+      compose = readComposeValue(composeValue, `${path}.compose`);
+    } catch (error) {
+      if (!(error instanceof ComposeValueError)) throw error;
+      if (compositionChoice) compositionChoice.reask ??= error;
+    }
+  }
+  if (compositionChoice && compose && !compositionChoice.reask) {
+    try {
       const wind = readComposeWindResult(dir, project);
       if (!wind.clips) {
         compositionChoice.reask = { code: 'INTERVIEW_OPTIONS_STALE',
           message: `${path}: ${wind.invalidMotion?.diagnostic ?? 'Parts could not read the bound rig motion for its physics-only clip names'}` };
       } else {
         compositionChoice.reask = composeWindDeclaration(value, wind.clips, path);
-        compositionChoice.basis = 'the declaration shape and current Parts physics-only clip names match';
-      }
-    }
-  } catch (error) {
-    if (!(error instanceof ComposeValueError)) throw error;
-    if (compositionChoice) compositionChoice.reask ??= error;
-  }
-
-  const camera = choices.get('camera_depth');
-  if (camera && explicitFixedCamera && !camera.reask) {
-    camera.basis = 'the retained camera value still selects a fixed view without depth';
-  }
-  if (camera || compositionChoice) {
-    try {
-      if (isObject(composeValue) && Object.hasOwn(composeValue, 'camera_scene')) {
-        validateCameraSceneBinding(dir, `${path}.compose`, composeValue.camera_scene);
-      }
-      if (camera && !camera.reask && !explicitFixedCamera) {
-        camera.basis = compose?.camera_scene
-          ? `the selected camera scene ${String(compose.camera_scene.path)} matches its retained sha256`
-          : 'the composition has no selected keyed camera scene binding';
+        if (!compositionChoice.reask) {
+          if (compose.camera_scene) validateCameraSceneBinding(dir, `${path}.compose`, compose.camera_scene);
+          compositionChoice.basis = 'the declaration and current Parts physics-only clip names match'
+            + (compose.camera_scene ? ', and the selected camera scene matches its retained SHA-256' : '');
+        }
       }
     } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
-      if (camera && !explicitFixedCamera) camera.reask ??= error;
-      // The binding belongs to the composition pick. A new camera answer alone cannot replace it.
-      if (compositionChoice) compositionChoice.reask ??= error;
+      compositionChoice.reask = error;
     }
   }
 
-  const timingChoice = choices.get('post_timing');
-  if (timing && timingChoice && !timingChoice.reask) {
-    try { timingChoice.basis = rebuiltTimingBasis(dir, project, timing, composeTilesIdle(compose)); }
-    catch (error) {
+  // A new composition pick after the replacement is the authority for this
+  // take. Legacy rows still underpin a carried three-answer direction.
+  const compositionOnly = !legacyRows.length || !compositionChoice;
+  let invalidLegacyAuthority = false;
+  if (compositionChoice) for (const { item, row } of legacyRows) {
+    try {
+      row.basis = item.id === 'camera_depth' ? retainedCameraBasis(dir, item, compose)
+        : rebuiltTimingBasis(dir, project, item, composeTilesIdle(compose));
+      choices.set(item.id, row);
+    } catch (error) {
       if (!(error instanceof ChoiceError)) throw error;
-      timingChoice.reask = error;
+      invalidLegacyAuthority = true;
+      compositionChoice.reask ??= error;
     }
   }
   // Parts binds what it consumes. A separate staging path keeps output from
@@ -157,7 +171,7 @@ function postRebuildChoices(dir: string, project: JsonObject, items: readonly It
   const identity = motion && amendment
     ? sha256(JSON.stringify(sorted({ rig: live.target, motion, amendment: { at: amendment.at, index: amendment.index } })))
     : live.target.record_sha256;
-  return { from: `${outputRoot('direction')}.next-${identity}`, choices, green: false };
+  return { from: `${outputRoot('direction')}.next-${identity}`, choices, compositionOnly: compositionOnly || invalidLegacyAuthority, green: false };
 }
 
 /** Reuse the direction recorder's input-bound Parts verification before offering its record command. */

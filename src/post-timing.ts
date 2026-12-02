@@ -122,7 +122,7 @@ export function rebuiltTimingBasis(dir: string, project: JsonObject, item: Item,
     return `its derived citation matches ${source.path} (${source.duration} s)`;
   }
   throw new ChoiceError('POST_TIMING_TILED_MISMATCH',
-    `${recorded?.path ?? item.path}: the retained timing or derived citation must match ${source.path} (${source.duration} s) with loop:true; redraft timing against the recorded source idle`);
+    `${recorded?.path ?? item.path}: the retained timing or derived citation must match ${source.path} (${source.duration} s) with loop:true`);
 }
 
 /** After rebuilding, a tiled composition can derive only a still-valid source clock. */

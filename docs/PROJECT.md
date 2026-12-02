@@ -699,23 +699,19 @@ If `outputs/rig` already has the combined Parts compose layout, point the
 character there and the writer verifies it in place. Register plate bytes
 as inputs or through the prepared-input chain.
 
-Put exactly `{take:{duration,loop:true},citations:{camera,timing,composition}}`
+Put exactly `{take:{duration,loop:true},citations:{composition}}`
 in `specs/direction/intent.json`. Duration must be positive and finite and
-match the Parts scene's idle and the compiled idle. Use the looping
-`post_timing.seconds` as the take length unless the cited composition supplies
-`value.compose.idle.duration`. The cited timing still matches the source
-period. When tracks are present, match their common end unless the take
-declares `repeats.idle` as described below. Cite the owner’s
-`post_composition` chat choice and copy its canvas, plates, order, character
-placement and idle tracks into the Parts scene. Citations use `camera_depth`,
-`post_timing` and `post_composition` respectively as both `guide` and the sole
-entry in `asks`, with the exact recorded `quote`. Follow `next` for the required
-work rows before advancing from `post-interview`. Stored citations may retain
-their original `delegated:true` evidence. After a rig replacement under a tiled
-composition, the writer fills `citations.timing` with
-`{derived_from: "composition", seconds: <source idle period>, loop: true}`.
-The composition citation binds the owner's choice and the rig motion supplies
-the source period. The take duration still comes from the cited composition.
+match the picked candidate, the Parts scene's idle and the compiled idle.
+For a fixed camera the candidate uses the composition's explicit idle duration,
+the common track end, or the recorded rig idle duration in that order.
+A keyed candidate uses the idle duration of its bound camera scene.
+When tracks are present, match their common end unless the take declares
+`repeats.idle` as described below. Cite the owner’s `post_composition` chat
+choice and copy its canvas, plates, order, character placement and idle tracks
+into the Parts scene. Use `post_composition` as the `guide` and the sole entry
+in `asks`, with the exact recorded `quote`. Follow `next` for the required work
+rows before advancing from `post-interview`. Existing three-citation documents
+keep their original evidence and validation.
 
 ```text
 rig-create scene write . --compose-scene specs/direction/compose-scene.json
@@ -764,7 +760,7 @@ map in the option and passes only the Parts fields to the scene.
 For a `wind` clip, Parts advice that gives `idle_repeats: 9`,
 `with_idle.wind: 5` and a 30-second take maps to
 `character.idle_repeats: 9`, `character.with_idle.wind: 5` and
-`idle.duration: 30`. Keep the source period in `post_timing`.
+`idle.duration: 30`. The Parts report retains the character's source idle period.
 
 Run `candidate open` as shown by `next` to preview each option with its own
 wind declarations. The preview keeps those declarations when retrying
@@ -773,10 +769,10 @@ owner the off option with the retained refusal, or propose a rig-stage retime.
 A retime rebuilds the rig and goes through the owner's rig step again. Bring
 the choice to the owner before proceeding.
 
-The cited `post_timing.seconds` equals `characters[0].idle_duration` in the
-Parts report. The take duration equals the cited `value.compose.idle.duration`
-when present and the timing seconds otherwise. It also equals the compiled
-model's idle duration and the report's top-level `idle_duration`. The report's
+The Parts report records the source period as `characters[0].idle_duration`.
+The take duration equals the one shown for the picked composition. It also
+equals the compiled model's idle duration and the report's top-level
+`idle_duration`. The report's
 character `with_idle` and `idle_repeats`, and its top-level `repeats`, must
 match the composition. A bound `camera_scene` must carry the same fields.
 When `repeats.idle` is present, Parts checks the camera track end through

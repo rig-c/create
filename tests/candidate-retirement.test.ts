@@ -726,7 +726,8 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
       const result = await run(['next', root, '--json']);
       expect(result).toMatchObject({ exit: 0, stderr: '' });
       const report = JSON.parse(result.stdout) as NextReport;
-      expect(report.refusals.map(finding => finding.code)).toEqual(Array(3).fill('INTERVIEW_INCOMPLETE'));
+      expect(report.refusals).toEqual([expect.objectContaining({ code: 'INTERVIEW_INCOMPLETE',
+        field: 'interview.post.items[post_composition].guide' })]);
       return report;
     };
 

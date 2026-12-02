@@ -2,15 +2,15 @@ import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { join, resolve, posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
-import { ChoiceError } from './choices.ts';
+import { ChoiceError, compositionModelIdleDuration, declaredCompositionDuration } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { lstatSync } from './check-reads.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
-import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, isTiledTimingCitation, readComposeRun, refuseComposeChoiceMismatch, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
+import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, isTiledTimingCitation, readComposeRun, refuseComposeChoiceMismatch, requireCompositionCitation, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
-import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateDirectionCitations } from './direction.ts';
+import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateCurrentCompositionPlan, validateDirectionCitations } from './direction.ts';
 import { replacedTiledTiming, sourceIdlePeriod, TILED_TIMING_SOURCE } from './post-timing.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
@@ -152,15 +152,32 @@ function validateDerivedTimingCitation(dir: string, project: JsonObject, chosen:
   }
 }
 
+function readLegacyCurrentTiming(dir: string, project: JsonObject, doc: JsonObject, chosen: ComposeValueSpec,
+  snapshots: Map<string, Buffer>, now: number): JsonObject[] {
+  const timingCitation = (doc.citations as JsonObject).timing;
+  if (isTiledTimingCitation(timingCitation)) {
+    validateDerivedTimingCitation(dir, project, chosen, collectItems(project, { collection: loadCollection(dir, project) }), now);
+    const { duration } = sourceIdlePeriod(dir, project, snapshots);
+    if (timingCitation.seconds !== duration) {
+      directionFail('DIRECTION_CURRENT_SPEC_INVALID', CURRENT_DIRECTION_PATH,
+        `derived timing differs from the bound source idle period ${duration} s; run direction write again`);
+    }
+    return [timingCitation];
+  }
+  const timing = citedValues(dir, project, doc, 'post_timing', true, snapshots);
+  if (!timing.some(value => value.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'cite the current looping post_timing value');
+  return timing;
+}
+
 /** Validate the spec and producer input against current bindings and the existing owner answers. */
 export function currentDirectionSource(dir: string, project: JsonObject, doc: JsonObject, snapshots: Map<string, Buffer>, now = Date.now()) {
   const bad = (why: string): never => directionFail('DIRECTION_CURRENT_SPEC_INVALID', CURRENT_DIRECTION_PATH, why);
-  if (!closed(doc, ['schema', 'rig', 'scene', 'take', 'citations']) || doc.schema !== CURRENT_DIRECTION_SPEC
+  if (!closed(doc, ['schema', 'rig', 'scene', 'take'], ['citations']) || doc.schema !== CURRENT_DIRECTION_SPEC
     || !closed(doc.rig, ['model']) || !sceneBinding(doc.rig.model) || !sceneBinding(doc.scene) || doc.scene.path !== CURRENT_SCENE_PATH
     || !closed(doc.take, ['duration', 'loop']) || typeof doc.take.duration !== 'number' || !Number.isFinite(doc.take.duration)
     || doc.take.duration <= 0 || doc.take.loop !== true) return bad('write a direction spec with the current rig, scene and a positive looping take');
   const takeDuration = doc.take.duration;
-  validateComposeCitations(doc, bad, true);
+  const citationForm = validateComposeCitations(doc, bad, true);
   const sceneBytesRaw = sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
   const actualSceneSha = sha256(sceneBytesRaw);
   if (actualSceneSha !== doc.scene.sha256) {
@@ -180,12 +197,14 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   }
   snapshots.set(source.path, sourceBytes);
   const scene = directionJson(sourceBytes, source.path);
-  if (now >= Date.parse(CAMERA_SCENE_BINDING_SINCE)) {
-    const finding = currentCameraBindingFinding(dir, project, source, hasKeyedCamera(scene), snapshots);
+  const keyed = hasKeyedCamera(scene);
+  if (citationForm === 'legacy' && now >= Date.parse(CAMERA_SCENE_BINDING_SINCE)) {
+    const finding = currentCameraBindingFinding(dir, project, source, keyed, snapshots);
     if (finding) throw finding;
   }
   const { character, build, registered, idle } = readComposeSceneInputs(dir, project, source, scene, snapshots);
-  validateDirectionCitations(dir, project, doc, true);
+  if (citationForm === 'legacy') validateDirectionCitations(dir, project, doc, true);
+  else validateCurrentCompositionPlan(project);
   const composition = citedAnswerValues(dir, project, doc, 'post_composition', true, snapshots).filter(({ value }) => value.compose !== undefined)
     .map(({ value, answer }) => ({ answer, compose: readComposeValue(value.compose, 'direction.citations.composition.value.compose') }));
   const matching = composition.filter(({ compose }) => matchesComposeValue(compose, scene, character, idle, registered));
@@ -199,34 +218,43 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
     return directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', source.path, `copy the current cited compose choice${formatCompositionChoiceRef(picked)} into the scene`);
   }
   const pickedChoice = compositionChoiceRef(selected?.answer);
-  const timingCitation = (doc.citations as JsonObject).timing;
-  let timing: JsonObject[];
-  if (isTiledTimingCitation(timingCitation)) {
-    validateDerivedTimingCitation(dir, project, chosen, collectItems(project, { collection: loadCollection(dir, project) }), now);
-    const source = (() => {
-      try { return sourceIdlePeriod(dir, project, snapshots); }
-      catch (error) { return transitionError(error); }
-    })();
-    if (timingCitation.seconds !== source.duration) {
-      return bad(`derived timing differs from the bound source idle period ${source.duration} s; run direction write again`);
+  let timing: JsonObject[] | undefined;
+  let sourceIdle: number | undefined;
+  if (citationForm === 'composition') {
+    const finding = cameraBindingFinding(source, keyed, cameraChoiceId(selected?.answer), chosen.camera_scene);
+    if (finding) throw finding;
+    const modelPath = String(doc.rig.model.path);
+    const duration = keyed ? idle.duration : declaredCompositionDuration(chosen)
+      ?? compositionModelIdleDuration(directionJson(sceneBytes(dir, modelPath, 'DIRECTION_COMPOSE_DURATION', snapshots), modelPath));
+    if (duration === undefined) {
+      directionFail('DIRECTION_COMPOSE_DURATION', modelPath, 'restore a current model with a positive idle duration');
     }
-    timing = [timingCitation];
+    if (takeDuration !== duration) {
+      directionFail('DIRECTION_COMPOSE_DURATION', 'direction.take.duration',
+        `take duration ${takeDuration} must match the cited composition duration ${JSON.stringify(duration)}; reseal the Parts scene and run direction write`);
+    }
+    try { sourceIdle = sourceIdlePeriod(dir, project, snapshots).duration; }
+    catch (error) {
+      if (!(error instanceof ChoiceError)) throw error;
+      directionFail('DIRECTION_COMPOSE_DURATION', 'current.rig.files', error.message);
+    }
   } else {
-    timing = citedValues(dir, project, doc, 'post_timing', true, snapshots);
-    if (!timing.some(value => value.loop === true)) directionFail('DIRECTION_COMPOSE_LOOP', 'direction.take.loop', 'cite the current looping post_timing value');
+    try { timing = readLegacyCurrentTiming(dir, project, doc, chosen, snapshots, now); }
+    catch (error) { return transitionError(error); }
   }
   validateComposeDuration('direction.take.duration', { value: chosen, take: takeDuration, sceneIdle: idle.duration, timing });
-  return { authoredScene, source, scene, character, build, registered, idle, chosen, ...(pickedChoice ? { pickedChoice } : {}), takeDuration, timing };
+  return { authoredScene, source, scene, character, build, registered, idle, chosen, ...(pickedChoice ? { pickedChoice } : {}), takeDuration, timing, sourceIdle };
 }
 
 export function prepareCurrentDirection(dir: string, project: JsonObject, intent: JsonObject, snapshots: Map<string, Buffer>, now: number): JsonObject {
   try {
-    if (!closed(intent, ['take', 'citations'])) directionFail('DIRECTION_CURRENT_SPEC_INVALID', 'direction --file', 'supply a JSON object containing the take and citations');
+    if (!closed(intent, ['take'], ['citations'])) directionFail('DIRECTION_CURRENT_SPEC_INVALID', 'direction --file', 'supply a JSON object containing the take and citations');
+    requireCompositionCitation(intent.citations);
     const raw = sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
     const binding = currentRigFileBinding(project, COMPOSE_MODEL_PATH);
     if (!binding) directionFail('SCENE_CURRENT_RIG_REQUIRED', 'current.rig.files', 'record the rig before direction write');
     let citations = intent.citations!;
-    if (isObject(citations) && replacedTiledTiming(dir, project, collectItems(project, { collection: loadCollection(dir) }), now)) {
+    if (isObject(citations) && 'camera' in citations && replacedTiledTiming(dir, project, collectItems(project, { collection: loadCollection(dir) }), now)) {
       const { duration } = sourceIdlePeriod(dir, project, snapshots);
       citations = { ...citations, timing: { derived_from: TILED_TIMING_SOURCE, seconds: duration, loop: true } };
     }
@@ -245,6 +273,7 @@ type ComposedTakeInput = ReturnType<typeof readComposeSceneInputs> & {
   chosen: ComposeValueSpec;
   pickedChoice?: CompositionChoiceRef;
   timing?: JsonObject[];
+  sourceIdle?: number;
 };
 
 /** Verify producer evidence against the bound scene, rig and resolved composition. */
@@ -346,7 +375,7 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
   const composed = directionJson(model.bytes, model.binding.path);
   validateComposeDuration(model.binding.path, {
     value: input.chosen, take: input.takeDuration, sceneIdle: input.idle.duration,
-    ...(input.timing === undefined ? {} : { timing: input.timing }),
+    timing: input.timing, sourceIdle: input.sourceIdle,
     produced: { modelIdles: objects(composed.animations).filter(value => value.name === 'idle'), report: sceneReport, character: placed },
   });
   const { width, height } = input.canvas;

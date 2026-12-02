@@ -21,11 +21,11 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
-import { recordedPostChoice, replacedTiledTiming, sourceIdlePeriod, type PostChoiceValue } from './post-timing.ts';
+import { latestPostMotionAmendment, postChoicePredatesAmendment, recordedMotionAfterAmendment, recordedPostChoice, replacedTiledTiming, sourceIdlePeriod, type PostChoiceValue } from './post-timing.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
@@ -45,6 +45,7 @@ interview-decision <question> [<dir>] --by agent --reasoning-file <file>
   --value-file <JSON file> --plan-quote-file <file>   (a value code reads, under a step plan)
 Retain the shown set first. Each ask is picked explicitly; no recommended option is preselected.
 Write ask prompts, option labels and effects, and recommendation reasons in the owner's declared language.
+For current direction, register post_composition with each option's camera and take length determined by its compose input.
 To ask an answered question again, retain and register a new set id/path with
 interview-options <question> --file <path>, then relay the owner's answer with
 interview-answer <question> --set <id> --sha256 <hash> --pick <option> --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>; history is kept.
@@ -136,17 +137,18 @@ function checkNewAnswer(dir: string, project: JsonObject, item: Item, correction
   }
 }
 
-/** Check the proposed values against the other question's recorded choice. */
+/** Retained three-answer projects still bind a tiled take to their separate timing choice. */
 function validateTiledTiming(dir: string, project: JsonObject, question: string, proposed: readonly PostChoiceValue[], now: number, registering = false): void {
   if (!isCurrentProject(project) || !proposed.length || (question !== 'post_timing' && question !== 'post_composition')) return;
   const writingTiming = question === 'post_timing';
   const items = collectItems(project, { collection: loadCollection(dir) });
   const other = items.find(item => item.id === (writingTiming ? 'post_composition' : 'post_timing'));
   const recorded = other && recordedPostChoice(other);
-  if (!recorded) return;
+  if (!other || !recorded) return;
   const tiled = (writingTiming ? [recorded] : proposed).find(({ value }) =>
     isObject(value) && isObject(value.compose) && composeTilesIdle(value.compose));
   if (!tiled) return;
+  if (!writingTiming && !timingContextStillLive(dir, project, other, now)) return;
   const derived = replacedTiledTiming(dir, project, items, now);
   if (!writingTiming && derived) return;
   const source = sourceIdlePeriod(dir, project);
@@ -163,6 +165,16 @@ function validateTiledTiming(dir: string, project: JsonObject, question: string,
   if (writingTiming && registering && derived) {
     refuse('POST_TIMING_FIXED_BY_COMPOSITION', `${tiled.path}: the tiled composition fixes post_timing at ${source.duration} s with loop:true; use direction write with the recorded composition citation`);
   }
+}
+
+function timingContextStillLive(dir: string, project: JsonObject, item: Item, now: number): boolean {
+  const choice = 'answer' in item.state ? item.state.answer.choice : undefined;
+  if (!isObject(choice) || !isObject(choice.set)) return true;
+  const { set } = optionFile(dir, choice.set);
+  if (postOptionRigWasReplaced(dir, project, set, currentRigOptionContext(project, now, dir))) return false;
+  const amendment = latestPostMotionAmendment(project, now);
+  return !(amendment && postChoicePredatesAmendment(item, set, amendment)
+    && recordedMotionAfterAmendment(dir, project, amendment, now));
 }
 
 function offeredPostValues(set: JsonObject, path: string): PostChoiceValue[] {

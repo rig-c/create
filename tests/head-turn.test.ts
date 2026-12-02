@@ -35,7 +35,7 @@ test('#514 route metadata in an old answer does not select next moves', () => {
 test('#514 turn and depth move to rigging while camera stays post', () => {
   const derived = deriveWaypoints(['turn', 'depth']);
   expect(derived.waypoints).toEqual([{ id: 'turn', config: ['turn', 'depth'] }]);
-  expect(derived.post_items.find(i => i.id === 'camera_depth')?.config).toEqual([]);
+  expect(derived.post_items).toEqual([{ id: 'post_composition', config: [] }]);
   expect(deriveWaypoints(['turn', 'depth'], false).post_items[0]).toEqual({ id: 'camera_depth', config: ['turn', 'depth'] });
   expect(interviewStageOfGuide('turn', false, true)).toBe('rigging-interview');
 });

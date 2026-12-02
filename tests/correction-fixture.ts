@@ -67,6 +67,11 @@ export function correctionFixture(dir:string,kind:'post'|'rig'|'parts'='post'): 
   const bytes=(path:string):Buffer=>Buffer.from(files[path] as string,path.endsWith('.png')?'base64':'utf8');
   const binding=(path:string):JsonObject=>({path,sha256:correctionHash(bytes(path))});
   const template=readTemplate('project.json');
+  const legacy = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/legacy-current-example/project.json'), 'utf8')) as JsonObject;
+  const legacyPost = (legacy.interview as JsonObject).post as JsonObject;
+  const templatePost = (template.interview as JsonObject).post as JsonObject;
+  templatePost.items = (legacyPost.items as JsonObject[]).map(({ id, config, text, source }) =>
+    ({ id: id!, config: config!, text: text!, source: source!, guide: null, history: [] }));
   const p:JsonObject={schema:template.schema as string, name:'synthetic-correction', stage_values:template.stage_values as string[],interview:template.interview as JsonObject,plan:{steps:[]},inputs:{},signoffs:[],versions:[]};p.name='synthetic-correction';p.stage=kind==='parts'?'parts-review':`${kind==='rig'?'rig':'direction'}-review`;p.signoffs=[];p.reopens=[];
   p.versions=kind==='parts'?[]:[1,2].map(n=>{
     const arm=n===1?'source':'outcome';const config=binding(`evidence/${arm}-config.json`);const model=binding(`evidence/${arm}.model.json`);

@@ -1,8 +1,10 @@
 import { expect, mock, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
+import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { sha256 } from '../src/current.ts';
@@ -22,6 +24,9 @@ import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
 import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 
+const requireCore = createRequire(import.meta.url);
+const { decodePng } = requireCore('@rig-c/core/plate') as { decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array } };
+
 const DIRECTION_STEPS = [
   'rigc render',
   'rig-create record motion',
@@ -34,6 +39,65 @@ const BUILD_STEPS = [
   'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
   'rig-parts rig', 'rig-parts check', 'rig-create record rig',
 ];
+const CANDIDATE_ROOT = 'scratch/composition-evidence';
+
+function readJson(path: string): JsonObject {
+  return JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+}
+
+async function renderPickedCandidate(dir: string, setId: string, at: number) {
+  const project = readJson(join(dir, 'project.json'));
+  const { options } = resolveCandidateSet(dir, project, 'post_composition', setId, at);
+  const option = options.find(row => row.optionId === 'keep')!;
+  mkdirSync(join(dir, CANDIDATE_ROOT), { recursive: true });
+  const snapshots = new Map<string, Buffer>();
+  const candidate = prepareCandidateScene(dir, project, option, `${CANDIDATE_ROOT}/scene.json`, snapshots);
+  await composeCandidate(dir, project, `${CANDIDATE_ROOT}/take`, candidate, snapshots);
+}
+
+function comparePickedTake(dir: string) {
+  const candidateSource = join(dir, CANDIDATE_ROOT, 'scene.json');
+  const finalSource = join(dir, 'specs/direction/compose-scene.json');
+  const fields = (path: string) => {
+    const scene = readJson(path);
+    const character = obj(arr(scene.characters)[0]);
+    const idle = obj(obj(scene.animations).idle);
+    return {
+      canvas: scene.canvas, order: scene.order, offset: character.offset, scale: character.scale ?? 1,
+      with_idle: character.with_idle, idle_repeats: character.idle_repeats, repeats: scene.repeats,
+      tracks: idle.tracks, duration: idle.duration, loop: idle.loop !== false, camera: scene.camera,
+      plates: arr(scene.plates).map(entry => {
+        const { image, provenance: _provenance, ...plate } = obj(entry);
+        return { ...plate, image: resolve(dirname(path), String(image)) };
+      }),
+    };
+  };
+  const finalFields = fields(finalSource);
+  expect(fields(candidateSource)).toEqual(finalFields);
+  console.log(`candidate/final fields matched: ${Object.keys(finalFields).join(', ')}`);
+  const finalFrames = join(dir, 'outputs/direction/check/idle_frames');
+  const candidateFrames = join(dir, CANDIDATE_ROOT, 'take/check/idle_frames');
+  const finalManifest = readJson(join(finalFrames, 'frames.json'));
+  const candidateManifest = readJson(join(candidateFrames, 'frames.json'));
+  expect(finalManifest).toEqual(candidateManifest);
+  const { dir: frameDir, fps, stride, written } = obj(arr(finalManifest.sets)[0]);
+  const samples = [0, 1, 2, 3, 4].map(i => Math.floor(i * (Number(written) - 1) / 4));
+  expect(new Set(samples).size).toBe(5);
+  for (const slot of samples) {
+    const frame = `f${String(slot).padStart(4, '0')}.png`;
+    const left = decodePng(readFileSync(join(candidateFrames, String(frameDir), frame)));
+    const right = decodePng(readFileSync(join(finalFrames, String(frameDir), frame)));
+    expect([left.width, left.height]).toEqual([right.width, right.height]);
+    let differingPixels = 0;
+    for (let pixel = 0; pixel < left.width * left.height; pixel++) {
+      const offset = pixel * 4;
+      if (left.data[offset] !== right.data[offset] || left.data[offset + 1] !== right.data[offset + 1]
+        || left.data[offset + 2] !== right.data[offset + 2] || left.data[offset + 3] !== right.data[offset + 3]) differingPixels++;
+    }
+    console.log(`${frame} at ${slot * Number(stride) / Number(fps)} s: ${differingPixels} differing pixels of ${left.width * left.height}`);
+    expect(differingPixels).toBe(0);
+  }
+}
 
 function commands(report: NextReport, prefix: string) {
   return report.moves.flatMap(move =>
@@ -97,6 +161,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       }
       directionStep++;
     }
+    if (skipSignoffs && buildStep >= BUILD_STEPS.length) console.log(`next ${report.stage}: ${offered[0]!.replaceAll(dir, '<project>')}`);
     return { report, offered };
   };
   mock.module('../src/cli.ts', () => ({
@@ -180,14 +245,26 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     },
   });
   const { generateExampleCurrent } = await import('../scripts/generate-example-current.ts');
-  generateExampleCurrent(destination);
+  generateExampleCurrent(destination, undefined, skipSignoffs ? {
+    recordedRig(source) {
+      const recorded = join(destination, 'recorded-rig');
+      renameSync(source, recorded);
+      cpSync(recorded, source, { recursive: true });
+      expect(readFileSync(join(source, 'project.json'))).toEqual(readFileSync(join(recorded, 'project.json')));
+    },
+    beforeCompositionPick(projectDir, setId, at) {
+      assertOffered('rig-create candidate open', at);
+      const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
+      if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
+    },
+  } : undefined);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
   if (skipSignoffs) {
     const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
     if (asArray(project.signoffs).length !== 0) throw new Error(`expected 0 signoffs, found ${asArray(project.signoffs).length}`);
     if (skippedSignoffs !== 7) throw new Error(`expected 7 skipped signoff stops, saw ${skippedSignoffs}`);
-    if (humanWriters !== 3) throw new Error(`expected 3 human pick writers, saw ${humanWriters}`);
+    if (humanWriters !== 1) throw new Error(`expected 1 human pick writer, saw ${humanWriters}`);
     const stages = [...toldByStage.keys()];
     if (JSON.stringify(stages) !== JSON.stringify(['plan-approved', 'rigging-interview', 'post-interview'])) {
       throw new Error(`unexpected plan-told stages: ${stages.join(', ')}`);
@@ -202,8 +279,8 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       || !toldByStage.get('rigging-interview')![0]!.includes('Give the body a four-second breathing loop.')) {
       throw new Error('rigging-interview move omitted rigging/motion plan text');
     }
-    if (!toldByStage.get('post-interview')![0]!.includes('camera: Prepare synthetic camera. timing: Prepare synthetic timing. composition: Prepare synthetic composition.')) {
-      throw new Error('post-interview move omitted post plan.steps summary');
+    if (!toldByStage.get('post-interview')![0]!.includes('Keep the camera fixed on the synthetic backdrop for one four-second loop.')) {
+      throw new Error('post-interview move omitted plans/direction.md text');
     }
     const finalJson = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
     if (!finalJson.accepted || commands(finalJson, 'rig-create handoff').length !== 1 || finalJson.moves.length !== 1
@@ -214,11 +291,14 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     if (!finalText.startsWith('next: example-current — stage: accepted\n') || !finalText.includes('rig-create handoff ')) {
       throw new Error(`unexpected next text at accepted:\n${finalText}`);
     }
+    comparePickedTake(dir);
   }
   console.log(`offered_writers=${writers} human_writers=${humanWriters} skipped_signoffs=${skippedSignoffs} build_steps=${buildStep} direction_steps=${directionStep}`);
 }
 
-if (process.argv[2] === '--replay-current-example') {
+if (process.argv[2] === '--render-picked-candidate') {
+  await renderPickedCandidate(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
+} else if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
 } else {
   test('#1057 the current example replays only writers offered by next', () => {
@@ -227,17 +307,18 @@ if (process.argv[2] === '--replay-current-example') {
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=10 skipped_signoffs=0 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=8 skipped_signoffs=0 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 
-  test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with three picks and no signoffs', () => {
+  test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs', () => {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay-nosign'), '--skip-signoffs'], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=58 human_writers=3 skipped_signoffs=7 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 skipped_signoffs=7 build_steps=6 direction_steps=6/);
+    console.log(result.stdout.trimEnd());
   }, 120_000);
 
   test('#1062 a mid-walk relay signoff is still accepted, validated and bound, direction step plans are quoted, and accepted ignores lapsed optional signoffs', () => {
@@ -261,8 +342,6 @@ if (process.argv[2] === '--replay-current-example') {
       return copy;
     };
     for (const [id, name] of [
-      ['camera_depth', 'camera_depth.json'],
-      ['post_timing', 'post_timing.json'],
       ['post_composition', 'post_composition.json'],
     ] as const) {
       const optionPath = join(dir, 'evidence/interview', name);
@@ -332,8 +411,9 @@ if (process.argv[2] === '--replay-current-example') {
     const atPostInterview = stripSignoffs(full);
     atPostInterview.stage = 'post-interview';
     atPostInterview.advances = asArray(atPostInterview.advances).slice(0, 7);
-    delete (atPostInterview.current as JsonObject).motion;
     delete (atPostInterview.current as JsonObject).direction;
+    const interview = obj(atPostInterview.interview);
+    interview.step_plans = arr(interview.step_plans).filter(plan => obj(plan).step !== 'direction');
     for (const step of asArray((atPostInterview.plan as JsonObject).steps).filter(isObject)) {
       if (step.phase === 'post') {
         step.status = 'pending';
@@ -342,7 +422,9 @@ if (process.argv[2] === '--replay-current-example') {
     }
     writeFileSync(recordPath, `${JSON.stringify(atPostInterview, null, 2)}\n`);
     mkdirSync(join(dir, 'plans'), { recursive: true });
-    writeFileSync(join(dir, 'plans/direction.md'), 'Hold a fixed camera on the painted backdrop for one four-second loop.\n');
+    const directionPlan = join(dir, 'plans/direction.md');
+    const originalDirectionPlan = readFileSync(directionPlan);
+    writeFileSync(directionPlan, 'Hold a fixed camera on the painted backdrop for one four-second loop.\n');
     expect(stepPlanCommand(['propose', 'direction', dir, '--file', 'plans/direction.md', '--by', 'agent'], now + 3000).exit).toBe(0);
     const answeredPost = readFileSync(recordPath);
     const pendingPost = JSON.parse(answeredPost.toString()) as JsonObject;
@@ -351,7 +433,7 @@ if (process.argv[2] === '--replay-current-example') {
     writeFileSync(recordPath, `${JSON.stringify(pendingPost, null, 2)}\n`);
     const pendingBytes = readFileSync(recordPath);
     const pendingReport = nextProject(dir, now + 4000);
-    const choiceIds = ['camera_depth', 'post_timing', 'post_composition'];
+    const choiceIds = ['post_composition'];
     for (const id of choiceIds) {
       const decision = [id, dir, '--by', 'agent', '--reasoning-file', words];
       for (const flags of [
@@ -379,6 +461,7 @@ if (process.argv[2] === '--replay-current-example') {
 
     // 3. At accepted with 0 signoffs or with a reopened historical optional signoff, next offers no missing-signoff move.
     const acceptedZero = stripSignoffs(full);
+    writeFileSync(directionPlan, originalDirectionPlan);
     writeFileSync(recordPath, `${JSON.stringify(acceptedZero, null, 2)}\n`);
     expect(checkProject(dir, undefined, { now: now + 10_000, readOnly: true })).toMatchObject({ refusals: [], warnings: [] });
     expect(nextProject(dir, now + 10_000)).toMatchObject({
@@ -464,18 +547,16 @@ if (process.argv[2] === '--replay-current-example') {
       const direction = 'specs/direction/direction.json';
       const compose = `(cd ${dir} && rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`;
       expect(next().moves.some(move => move.command === compose)).toBe(true);
-      for (const id of ['camera', 'timing', 'composition']) {
-        expect(next().moves.some(move => move.command === `rig-create step-status ${id} in-progress ${dir} --by agent`)).toBe(true);
-        expect(stepStatusCommand([id, 'in-progress', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
-        expect(next().moves.some(move => move.command === `rig-create step-status ${id} done ${dir} --by agent`)).toBe(false);
-      }
+      const startComposition = `rig-create step-status composition in-progress ${dir} --by agent`;
+      const finishComposition = `rig-create step-status composition done ${dir} --by agent`;
+      expect(next().moves.some(move => move.command === startComposition)).toBe(true);
+      expect(stepStatusCommand(['composition', 'in-progress', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
+      expect(next().moves.some(move => move.command === finishComposition)).toBe(false);
       cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
       expect(next().moves.some(move => move.command === `rig-create record direction ${dir} --from outputs/direction.next --direction ${direction}`)).toBe(true);
       expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', direction], t += 1000).exit).toBe(0);
-      for (const id of ['camera', 'timing', 'composition']) {
-        expect(next().moves.some(move => move.command === `rig-create step-status ${id} done ${dir} --by agent`)).toBe(true);
-        expect(stepStatusCommand([id, 'done', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
-      }
+      expect(next().moves.some(move => move.command === finishComposition)).toBe(true);
+      expect(stepStatusCommand(['composition', 'done', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
       expect(next()).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, awaits: [],
         moves: [{ command: `rig-create handoff ${dir} --json` }], refusals: [] });
       expect(handoff(dir, null, t)).toMatchObject({ ok: true, record: 'current.rig' });

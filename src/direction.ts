@@ -185,8 +185,17 @@ export const POST_PLAN_ROWS = [
   { id: 'composition', guide: 'post_composition' },
 ] as const;
 
-export function missingPostPlanRows(steps: readonly JsonObject[]) {
-  return POST_PLAN_ROWS.filter(({ id }) => !steps.some(step => step.id === id && step.phase === 'post'));
+export function missingPostPlanRows(steps: readonly JsonObject[], compositionOnly = false) {
+  return POST_PLAN_ROWS.filter(({ id }) => (!compositionOnly || id === 'composition')
+    && !steps.some(step => step.id === id && step.phase === 'post'));
+}
+
+export function validateCurrentCompositionPlan(project: JsonObject): void {
+  const steps = objects(isObject(project.plan) ? project.plan.steps : undefined);
+  const [missing] = missingPostPlanRows(steps, true);
+  if (missing) throw new DirectionError('DIRECTION_CITATION', `plan.steps[${missing.id}]`,
+    `missing post plan step ${missing.id}`,
+    'run rig-create next in the project, follow the post plan move it shows, then retry direction write');
 }
 
 function invalidCurrentDirectionStep(project: JsonObject): { id: string; why: string; remedy?: string } | undefined {

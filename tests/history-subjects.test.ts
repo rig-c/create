@@ -84,6 +84,8 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   // Seed a clean clone at `accepted` whose manifest lacks @rig-c/review so `packages upgrade` records a real pin move.
   const walkDir = realpathSync(fixture(p => {
     delete p.corrections_contract;
+    const interview = p.interview as JsonObject;
+    interview.step_plans = (interview.step_plans as JsonObject[]).filter(plan => plan.step !== 'direction');
     p.signoffs = (p.signoffs as JsonObject[]).filter(s => String(s.stage) !== 'direction-review');
     const advances = p.advances as JsonObject[];
     const prev = advances[advances.length - 2]!;
@@ -197,7 +199,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   };
   put(walkDir, 'specs/direction/intent.json', `${JSON.stringify({
     take: { duration: 4, loop: true },
-    citations: { camera: cite('camera_depth'), timing: cite('post_timing'), composition: cite('post_composition') },
+    citations: { composition: cite('post_composition') },
   }, null, 2)}\n`);
   runCli(walkRepo, 'direction', 'write', walkDir, '--file', 'specs/direction/intent.json');
   cpSync(join(walkDir, 'outputs/direction'), join(walkDir, 'outputs/direction.next'), { recursive: true });

@@ -1,5 +1,40 @@
 [
   {
+    "file": "tests/next-current-cycle.test.ts",
+    "name": "#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs",
+    "reason": "Walks the public direction example through next and compares the picked candidate with the final take on five frames"
+  },
+  {
+    "file": "tests/job-publication-refusal.test.ts",
+    "name": "#1119 next offers retirement of a refused current publication and post_composition can recover",
+    "reason": "Exercises recovery from a refused rig publication with the single reserved direction question"
+  },
+  {
+    "file": "tests/next-post-composition.test.ts",
+    "name": "#1305 post-interview records motion before composition options and preserves the chat pick binding",
+    "reason": "Checks the single reserved direction pick, the motion prerequisite, and the exact SHA-256 shown in chat"
+  },
+  {
+    "file": "tests/next-post-plan.test.ts",
+    "name": "#1229 next repairs a tiled take with recorded direction and #1233 derives length from composition",
+    "reason": "Checks repair of a recorded tiled take using the picked composition duration"
+  },
+  {
+    "file": "tests/adopted-animations-walk.test.ts",
+    "name": "#1257 #1266 #1305 carries valid tiled legacy choices at the same source period and reaches current handoff",
+    "reason": "Checks carried legacy answers and an accepted replacement take against retained producer evidence"
+  },
+  {
+    "file": "tests/adopted-animations-walk.test.ts",
+    "name": "#1257 #1266 #1305 renders and relays a fresh composition pick when a retime invalidates legacy timing and reaches current handoff",
+    "reason": "Runs the composition-only repair after retiming an adopted rig"
+  },
+  {
+    "file": "tests/next.test.ts",
+    "name": "#983 fresh init offers the parts plan and routes uncovered questions through chat",
+    "reason": "Executes the offered plan and verifies that it suppresses the covered question moves"
+  },
+  {
     "file": "tests/amendment-replay.test.ts",
     "name": "#1288 next walks a changed bound layer to the Parts rebuild advisory",
     "reason": "Replays a producer-bound layer edit through the offered commands and checks transitive staleness and the operator rebuild boundary"
@@ -78,6 +113,11 @@
     "file": "tests/post-rebuild.test.ts",
     "name": "#1270 a rigging config-field amendment retains the full reset",
     "reason": "Protects the existing reset for other amendment kinds"
+  },
+  {
+    "file": "tests/post-rebuild.test.ts",
+    "name": "a changed idle period accepts a fresh tiled composition while preserving the retired picks",
+    "reason": "Checks a fresh tiled pick after invalidated legacy timing without changing the historical camera and timing answers"
   },
   {
     "file": "tests/post-rebuild.test.ts",

@@ -28,7 +28,7 @@ export const question = (root: string, id: string) => collectItems(record(root),
   .find(item => item.id === id)!.record;
 
 export function retirementProject(addTimingCandidate = false) {
-  const f = candidateFixture();
+  const f = candidateFixture({ legacyTiming: true });
   const root = f.root;
   for (const item of collectItems(f.project, { collection: null }).filter(item => item.kind === 'post')) item.record.guide = null;
   f.write('project.json', f.project);

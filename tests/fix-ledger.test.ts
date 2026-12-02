@@ -316,7 +316,8 @@ test('restart keeps inputs and every ledger row, appends restarts[], and checks 
   expect(result.stdout).toContain('interview.waypoints[motion].guide.additions[0] (source: "polish feedback, v3")');
   expect(result.stdout).not.toContain(motionWords.trim());
   const restarted = load(dir);
-  expect(restarted).toMatchObject({ stage: 'parts', versions: [], signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
+  expect(restarted).toMatchObject({ stage: 'parts', signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
+  expect(restarted).not.toHaveProperty('versions');
   for (const key of ['drafts', 'review_acts', 'advances', 'scenes']) expect(restarted[key]).toBeUndefined();
   expect(obj(restarted.plan).steps).toEqual([]);
   // The example also contains two copies of the same addition in distinct historical answers.

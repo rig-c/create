@@ -11,6 +11,7 @@ import { readPartsSections } from '../src/parts-sections.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
+import { STEP_PLAN_SCHEMA } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
@@ -28,6 +29,8 @@ const PARTS = 'outputs/parts';
 const PARTS_STAGE = 'outputs/parts.next';
 const LAYERS = 'derived/layers';
 const COMPOSE_BUILD = 'derived/compose-character';
+const DIRECTION_PLAN_PATH = 'plans/direction.md';
+const DIRECTION_PLAN_TEXT = 'Rebuild the retained synthetic composition with its recorded choices.\n';
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 const coreCli = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
 const readProject = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
@@ -128,14 +131,14 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
     executed.add(command);
     if (command.startsWith('rig-create plan propose direction ')) {
       expect(report.stage, printed).toBe('direction');
-      writeFileSync(join(dir, 'plans/direction.md'), 'Rebuild the retained synthetic composition with its recorded choices.\n');
+      writeFileSync(join(dir, DIRECTION_PLAN_PATH), DIRECTION_PLAN_TEXT);
     }
     if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
       // stage-compose requires a new destination. Keep the retained build for comparison.
       renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
     }
     const filled = command.replace("'<frames-per-second>'", '1')
-      .replace("'<plans/direction.md>'", 'plans/direction.md')
+      .replace("'<plans/direction.md>'", DIRECTION_PLAN_PATH)
       .replace("'<intent.json>'", 'specs/direction/intent.json');
     const receipt = run(filled, now);
     expect(receipt.exitCode,
@@ -410,7 +413,25 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
     expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: `plan.steps[camera].status_history[${history.length - 1}]` }),
   );
   expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
-  assertPreservedHistory(project, readProject(dir));
+  const after = readProject(dir);
+  const expected = structuredClone(project);
+  const interview = obj(expected.interview);
+  const priorPlans = arr(interview.step_plans);
+  const addedPlans = arr(obj(after.interview).step_plans).slice(priorPlans.length);
+  expect(addedPlans).toHaveLength(1);
+  const plan = obj(addedPlans[0]);
+  const bytes = readFileSync(join(dir, DIRECTION_PLAN_PATH));
+  expect(bytes).toEqual(Buffer.from(DIRECTION_PLAN_TEXT));
+  expect(plan).toMatchObject({
+    schema: STEP_PLAN_SCHEMA, step: 'direction', path: DIRECTION_PLAN_PATH, by: 'agent',
+    bytes: bytes.length, sha256: sha256(bytes), feedback: [],
+  });
+  const [enteredDirection, accepted] = arr(after.advances).slice(arr(project.advances).length).map(obj);
+  expect(Date.parse(String(plan.at))).toBeGreaterThan(Date.parse(String(enteredDirection!.at)));
+  expect(Date.parse(String(plan.at))).toBeLessThan(Date.parse(String(accepted!.at)));
+
+  interview.step_plans = [...priorPlans, plan];
+  assertPreservedHistory(expected, after);
 }, 90_000);
 
 test('#1279 an amendment with stale rig inputs refuses handoff and an old rig record without writing', () => {

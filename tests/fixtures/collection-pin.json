@@ -533,25 +533,9 @@
         "date": null,
         "items": [
           {
-            "id": "camera_depth",
-            "config": [],
-            "text": "Is the view fixed, or does it move along a camera-box path such as a push-in?",
-            "source": "rig-create",
-            "guide": null,
-            "history": []
-          },
-          {
-            "id": "post_timing",
-            "config": [],
-            "text": "How long, does it loop, and where are the beats?",
-            "source": "rig-create",
-            "guide": null,
-            "history": []
-          },
-          {
             "id": "post_composition",
             "config": [],
-            "text": "What is around the figures: background, framing, light?",
+            "text": "Which composed take do you want, including its framing, camera motion and length?",
             "source": "rig-create",
             "guide": null,
             "history": []

@@ -678,7 +678,7 @@ test('next offers optional job open --current moves beside advance after record 
     act: expect.stringMatching(/^optional: publish the recorded parts output to Review to look together and comment;/),
   });
 
-  // Direction entry follows both recorded rig and recorded motion.
+  // Offer the optional rig link handoff before direction entry with recorded motion.
   const atMotion = structuredClone(full);
   atMotion.stage = 'motion';
   atMotion.signoffs = signatures('interview', 'plan-approved', 'parts-review', 'rigging-interview', 'rig-review');
@@ -688,25 +688,29 @@ test('next offers optional job open --current moves beside advance after record 
     step => isObject(step) && step.phase === 'rig',
   );
   for (const item of asArray(((atMotion.interview as JsonObject).post as JsonObject).items).filter(isObject)) item.guide = null;
-  writeFileSync(recordPath, `${JSON.stringify(atMotion, null, 2)}\n`);
+  const motionRecord = `${JSON.stringify(atMotion, null, 2)}\n`;
+  writeFileSync(recordPath, motionRecord);
 
   const motionReport = nextProject(root, NOW);
   expect(motionReport.refusals).toEqual([]);
   expect(motionReport.awaits).toEqual(['project.stage']);
   const motionMoves = stageAndOpen('rig', motionReport);
   expect(motionMoves).toHaveLength(2);
-  expect(motionMoves[0]).toMatchObject({
-    role: 'agent',
-    field: 'stage',
-    command: `rig-create advance direction ${root}`,
-  });
-  expect(motionMoves[1]).toEqual({
+  expect(motionMoves[0]).toEqual({
     role: 'agent',
     field: 'current.rig',
     awaits: 'current.rig',
     command: `rig-create job open ${root} --current rig --reviewer '<reviewer>' --role owner`,
     act: expect.stringMatching(/^optional: publish the recorded rig output to Review to look together and comment;/),
   });
+  expect(motionMoves[0]?.act).toContain('send it once if it has not already been shared. Continue without waiting for a reply.');
+  expect(motionMoves[1]).toMatchObject({
+    role: 'agent',
+    field: 'stage',
+    awaits: 'project.stage',
+    command: `rig-create advance direction ${root}`,
+  });
+  expect(readFileSync(recordPath, 'utf8')).toBe(motionRecord);
 
   // A completed direction offers acceptance and an optional look at the take.
   const atDirection = structuredClone(full);

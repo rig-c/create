@@ -7,6 +7,7 @@ import { amendCommand } from '../src/amend.ts';
 import { checkProject } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
+import { readPartsSections } from '../src/parts-sections.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
@@ -365,13 +366,24 @@ function historicalReplay(completed: boolean) {
   return dir;
 }
 
+function historicalReplayWarnings(dir: string, project: JsonObject) {
+  const questionSet = obj(project.interview).question_set;
+  expect(questionSet).toBe('rig-create/interview@2 (waypoints read from @rig-c/parts 2.71.0)');
+  const installed = readPartsSections(dir).version;
+  if (installed === '2.71.0') return [];
+  return [{
+    code: 'QUESTION_SET_STALE',
+    path: 'interview.question_set',
+  }];
+}
+
 test('#1279 a completed old replay still checks and detects a broken historical stage link', () => {
   const dir = historicalReplay(true);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
   expect(arr(project.advances).slice(-4)).toEqual(oldReplay.advances);
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [],
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: historicalReplayWarnings(dir, project),
   });
   expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
   expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });
@@ -389,7 +401,7 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   expect(project.stage).toBe('post');
   expect(arr(project.advances).slice(-2)).toEqual(oldReplay.advances.slice(0, 2));
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'motion', effective_stage: 'motion', refusals: [], warnings: [],
+    ok: true, stage: 'motion', effective_stage: 'motion', refusals: [], warnings: historicalReplayWarnings(dir, project),
   });
   const broken = structuredClone(project);
   const history = arr(step(broken, 'camera').status_history);

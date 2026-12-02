@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend.ts';
 import { checkProject } from '../src/check.ts';
-import { currentHash, sha256 } from '../src/current.ts';
+import { currentHash, currentRigFileBinding, sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -309,7 +309,7 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   const amended = readProject(dir);
   expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
     .toEqual(replayCases[kind].resets);
-  const requireFreshMotion = kind !== 'interview-answer';
+  const requireFreshMotion = kind === 'motion-track';
   const result = walk(dir, START, { requireFreshMotion });
   console.log(`#1279 ${kind} replay ${JSON.stringify({ advances: result.advances, counts: result.counts })}`);
   expect(result.advances).toEqual([]);
@@ -327,6 +327,10 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
     const rig = current(after, 'rig');
     expect(Date.parse(String(rig.at))).toBeGreaterThan(START);
     expect(rig.built_from).toContainEqual({ path: CONFIG, sha256: sha256(readFileSync(join(dir, CONFIG))) });
+    // The whitespace edit changes the config binding while the rebuilt model is identical.
+    const model = 'check/build/skeleton.model.json';
+    expect(currentRigFileBinding(after, model)).toEqual(currentRigFileBinding(before, model));
+    expect(current(after, 'motion')).toEqual(current(before, 'motion'));
   }
   if (kind === 'motion-track') {
     expect(current(after, 'rig')).toEqual(current(before, 'rig'));

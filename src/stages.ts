@@ -202,6 +202,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'meshes', file: 'structure.ts', empty: 'a build with a structure delta is refused (no meshes answer date)' },
   { question: 'camera_depth', file: 'direction.ts', empty: 'a retained direction cannot verify its camera guide citation' },
   { question: 'camera_depth', file: 'direction-compose.ts', empty: 'a retained composed direction cannot verify its camera citation' },
+  { question: 'camera_depth', file: 'post-rebuild.ts', empty: 'next has no retained camera authority to check after replacing a rig' },
   { question: 'post_timing', file: 'direction.ts', empty: 'a retained direction cannot verify its timing guide citation' },
   { question: 'post_timing', file: 'direction-compose.ts', empty: 'a retained composed direction cannot verify its timing values' },
   { question: 'post_timing', file: 'current-direction.ts', empty: 'a retained three-answer direction cannot verify its timing citation' },

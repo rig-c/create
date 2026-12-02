@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -17,7 +17,7 @@ import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
-import { fixture } from './fixtures.ts';
+import { copyLegacyCurrentExample, fixture } from './fixtures.ts';
 import { cli, gitEnv, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 
 const PRODUCER = join(TEMPLATES_DIR, 'example-draft');
@@ -810,7 +810,7 @@ function runProducer(dir: string, bin: string, ...cmdArgs: string[]): void {
 
 test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted derived-timing project', () => {
   const dir = join(tempDir('record-rig-1293-'), 'project');
-  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  copyLegacyCurrentExample(dir);
   let now = Date.parse('2026-12-01T00:00:00.000Z');
   const stepNow = () => (now += 1_000);
   const readJson = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;

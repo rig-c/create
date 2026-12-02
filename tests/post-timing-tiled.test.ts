@@ -11,7 +11,7 @@ import { arr, obj } from './fixtures.ts';
 type Question = 'post_composition' | 'post_timing';
 
 function scenario() {
-  const f = candidateFixture();
+  const f = candidateFixture({ legacyTiming: true });
   const post = obj(obj(f.project.interview).post);
   delete arr(post.items).map(obj).find(item => item.id === 'post_timing')!.guide;
   f.write('project.json', f.project);

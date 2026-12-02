@@ -57,8 +57,10 @@ function stageCurrentCandidateBuild(root: string, project: JsonObject, path: str
     && currentFileBinding(project, 'rig', `${rigRoot}/rig/rig.json`)
     && currentFileBinding(project, 'rig', `${rigRoot}/rig/motion.json`)) return rigRoot;
   const rigFiles = objects(rig.files);
-  const partsRoot = `${outputRoot('parts')}/rig/`;
-  if (!isObject(parts) || !currentFileBinding(project, 'parts', `${partsRoot}parts.json`)) return fail('current.parts');
+  if (!isObject(parts)) return fail('current.parts');
+  const partsRoot = isObject(parts.adopted)
+    ? `outputs/v${String(parts.adopted.version)}/out/` : `${outputRoot('parts')}/rig/`;
+  if (!currentFileBinding(project, 'parts', `${partsRoot}parts.json`)) return fail('current.parts');
   const rigPrefix = currentFileBinding(project, 'rig', `${rigRoot}/rig/rig.json`) ? `${rigRoot}/rig/` : `${rigRoot}/`;
   const rigRelative = (value: JsonObject) => String(value.path).slice(rigPrefix.length);
   const inputs = [

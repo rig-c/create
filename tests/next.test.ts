@@ -1439,7 +1439,7 @@ test('#478 answered rigging guides request plan steps before the publishable sig
 });
 
 
-test('#983 fresh init record prints a runnable step plan proposal instead of option registration', () => {
+test('#983 fresh init offers the parts plan and routes uncovered questions through chat', () => {
   const dir = join(tempDir(), "synthetic project's folder");
   mkdirSync(join(dir, 'evidence'), { recursive: true });
   writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('synthetic-fresh', CHAIN_NOW)));
@@ -1448,9 +1448,11 @@ test('#983 fresh init record prints a runnable step plan proposal instead of opt
   expect(runMainCapture(['input', 'add', 'inputs/painting.png', dir, '--origin', 'synthetic source'], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
   const bytes = readFileSync(join(dir, 'project.json'));
   const report = nextProject(dir, CHAIN_NOW);
-  expect(report.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
   const move = report.moves.find(move => move.command?.startsWith('rig-create plan propose parts '))!;
   expect(move.role).toBe('agent');
+  const firstQuestion = report.moves.findIndex(move => move.command?.startsWith('rig-create interview-options '));
+  expect(firstQuestion).toBeGreaterThan(report.moves.indexOf(move));
+  expect(report.moves[firstQuestion]?.act).toContain('pick in chat');
   mkdirSync(join(dir, 'plans'));
   writeFileSync(join(dir, 'plans/parts.md'), 'One synthetic plan for the whole figure.\n');
   const argv = printedArgs(move.command!).slice(1).map(arg => arg === '<plans/parts.md>' ? 'plans/parts.md' : arg);
@@ -1458,6 +1460,7 @@ test('#983 fresh init record prints a runnable step plan proposal instead of opt
   expect(readFileSync(join(dir, 'project.json'))).not.toEqual(bytes);
   const after = nextProject(dir, CHAIN_NOW);
   expect(after.moves.some(move => move.field === 'interview.step_plans' || move.review_act?.question_id === 'rig_type')).toBe(false);
+  expect(after.moves.some(move => move.command?.startsWith('rig-create interview-options '))).toBe(false);
 });
 
 test('#490 answers expose current picks, ids, labels, author and time; refresh registers a new set', () => {

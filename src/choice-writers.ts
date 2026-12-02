@@ -21,11 +21,11 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
-import { recordedPostChoice, replacedTiledTiming, sourceIdlePeriod, type PostChoiceValue } from './post-timing.ts';
+import { latestPostMotionAmendment, postChoicePredatesAmendment, recordedMotionAfterAmendment, recordedPostChoice, replacedTiledTiming, sourceIdlePeriod, type PostChoiceValue } from './post-timing.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
@@ -144,10 +144,11 @@ function validateTiledTiming(dir: string, project: JsonObject, question: string,
   const items = collectItems(project, { collection: loadCollection(dir) });
   const other = items.find(item => item.id === (writingTiming ? 'post_composition' : 'post_timing'));
   const recorded = other && recordedPostChoice(other);
-  if (!recorded) return;
+  if (!other || !recorded) return;
   const tiled = (writingTiming ? [recorded] : proposed).find(({ value }) =>
     isObject(value) && isObject(value.compose) && composeTilesIdle(value.compose));
   if (!tiled) return;
+  if (!writingTiming && !timingContextStillLive(dir, project, other, now)) return;
   const derived = replacedTiledTiming(dir, project, items, now);
   if (!writingTiming && derived) return;
   const source = sourceIdlePeriod(dir, project);
@@ -164,6 +165,16 @@ function validateTiledTiming(dir: string, project: JsonObject, question: string,
   if (writingTiming && registering && derived) {
     refuse('POST_TIMING_FIXED_BY_COMPOSITION', `${tiled.path}: the tiled composition fixes post_timing at ${source.duration} s with loop:true; use direction write with the recorded composition citation`);
   }
+}
+
+function timingContextStillLive(dir: string, project: JsonObject, item: Item, now: number): boolean {
+  const choice = 'answer' in item.state ? item.state.answer.choice : undefined;
+  if (!isObject(choice) || !isObject(choice.set)) return true;
+  const { set } = optionFile(dir, choice.set);
+  if (postOptionRigWasReplaced(dir, project, set, currentRigOptionContext(project, now, dir))) return false;
+  const amendment = latestPostMotionAmendment(project, now);
+  return !(amendment && postChoicePredatesAmendment(item, set, amendment)
+    && recordedMotionAfterAmendment(dir, project, amendment, now));
 }
 
 function offeredPostValues(set: JsonObject, path: string): PostChoiceValue[] {

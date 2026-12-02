@@ -272,14 +272,10 @@ test('#1235 post-interview background registration move clears once plates are r
   expect(oneRegistered.awaits).toContain('inputs');
   expect(oneRegistered.moves.some(move => move.command === placeholderCommand)).toBe(true);
 
-  // Registering the second plate clears the move and awaits entry before any of the three post answers.
+  // Registering the second plate clears the move and awaits entry before the composition pick.
   expect(inputCommand(['add', 'inputs/foreground.png', dir, '--origin', 'Synthetic foreground plate'], EXAMPLE_NOW + 5000).exit).toBe(0);
   const bothRegistered = nextProject(dir, EXAMPLE_NOW + 6000);
-  expect(bothRegistered.refusals.map(r => r.code)).toEqual([
-    'INTERVIEW_INCOMPLETE',
-    'INTERVIEW_INCOMPLETE',
-    'INTERVIEW_INCOMPLETE',
-  ]);
+  expect(bothRegistered.refusals.map(r => r.code)).toEqual(['INTERVIEW_INCOMPLETE']);
   expect(bothRegistered.awaits).not.toContain('inputs');
   expect(bothRegistered.moves.filter(move => move.field === 'inputs')).toEqual([]);
 

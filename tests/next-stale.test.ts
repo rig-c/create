@@ -509,13 +509,14 @@ test.each([
 test('post-interview hides stale option authoring, Review groups and answer refresh while preserving independent plan work', () => {
   const dir = staleFixture(project => {
     project.stage = 'post-interview';
+    delete project.scenes;
     project.versions = asArray(project.versions).filter(v => isObject(v) && v.kind === 'rig');
     (project.direction_contract as JsonObject).grandfathered_posts = [];
     retainSignoffs(project, row => stageIndex(String(row.stage)) < stageIndex('post-interview'));
     project.advances = asArray(project.advances).filter(row => isObject(row) && stageIndex(String(row.stage)) <= stageIndex('post-interview'));
     const post = (project.interview as JsonObject).post as JsonObject;
     for (const item of asArray(post.items).filter(isObject)) {
-      if (item.id !== 'camera_depth' && item.id !== 'post_timing') continue;
+      if (item.id !== 'post_composition') continue;
       item.pending_options = ((item.guide as JsonObject).choice as JsonObject).set!;
       item.guide = null;
     }
@@ -528,33 +529,32 @@ test('post-interview hides stale option authoring, Review groups and answer refr
   put(dir, 'project.json', project);
   const fresh = next(dir);
   expect(fresh.effective_stage).toBe('post-interview');
-  expect(fresh.refusals.map(finding => finding.code)).toEqual(['INTERVIEW_INCOMPLETE', 'INTERVIEW_INCOMPLETE']);
-  expect(fresh.moves.filter(move => move.field === 'interview').map(move => move.command?.split(' ').slice(1, 3).join(' ')))
-    .toEqual(['job open']);
-  const plan = fresh.moves.find(move => move.command?.startsWith('rig-create plan add composition '));
+  expect(fresh.refusals.map(finding => finding.code)).toEqual(['INTERVIEW_INCOMPLETE']);
+  expect(fresh.moves.some(move => move.command?.startsWith('rig-create interview-answer post_composition '))).toBe(true);
+  expect(fresh.moves.some(move => move.command?.startsWith('rig-create job open ') && move.command.includes('--question post_composition'))).toBe(true);
+  const plan = fresh.moves.find(move => move.command?.startsWith('rig-create plan propose direction '));
   expect(plan).toBeDefined();
-  const answer = fresh.answers?.find(answer => answer.question_id === 'post_composition');
-  expect(answer?.command).toStartWith('rig-create interview-options ');
+  const offersChoice = (report: ReturnType<typeof next>) => report.moves.some(move =>
+    move.command?.startsWith('rig-create interview-options ') || move.command?.startsWith('rig-create interview-answer ')
+      || move.command?.startsWith('rig-create candidate open ') || move.command?.includes('--question post_composition'));
 
   put(dir, 'project.json', staleRecord);
   const stale = next(dir);
   expect(stale.moves.filter(move => !move.field.startsWith('current.'))).toEqual([plan!]);
-  expect(stale.awaits).not.toContain('interview.post.items[camera_depth].guide');
-  expect(stale.awaits).not.toContain('interview.post.items[post_timing].guide');
-  const { command: _command, ...recorded } = answer!;
-  expect(stale.answers?.find(answer => answer.question_id === 'post_composition')).toEqual(recorded);
+  expect(stale.awaits).not.toContain('interview.post.items[post_composition].guide');
+  expect(offersChoice(stale)).toBe(false);
 
-  // Drop one pending set. Its drafting move and the other set's single Review chain are both dependent.
+  // Without a registered set, drafting the composition also depends on live motion.
   for (const record of [project, staleRecord]) {
     const post = (record.interview as JsonObject).post as JsonObject;
-    delete asArray(post.items).filter(isObject).find(item => item.id === 'post_timing')!.pending_options;
+    delete asArray(post.items).filter(isObject).find(item => item.id === 'post_composition')!.pending_options;
   }
   put(dir, 'project.json', project);
   const single = next(dir);
-  expect(single.moves.some(move => move.command?.startsWith('rig-create interview-options post_timing '))).toBe(true);
-  expect(single.moves.some(move => move.command?.startsWith('rig-create job open ') && move.command.includes('--question camera_depth'))).toBe(true);
+  expect(single.moves.some(move => move.command?.startsWith('rig-create interview-options post_composition '))).toBe(true);
   put(dir, 'project.json', staleRecord);
   expect(next(dir).moves.filter(move => !move.field.startsWith('current.'))).toEqual([plan!]);
+  expect(offersChoice(next(dir))).toBe(false);
 });
 
 function postFixture(stepStatus: 'pending' | 'done'): string {

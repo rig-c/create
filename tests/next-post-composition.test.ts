@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { cpSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
@@ -11,7 +12,7 @@ import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
 function riggingProject() {
@@ -38,6 +39,19 @@ function riggingProject() {
   writeFileSync(recordPath, JSON.stringify(project));
   return { dir, now, read };
 }
+
+test('#1305 a retained three-answer current project checks and stays accepted', () => {
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 1000;
+  expect(collectItems(project, { collection: null }).filter(item => item.kind === 'post' && item.state.state === 'user')
+    .map(item => item.id)).toEqual(['camera_depth', 'post_timing', 'post_composition']);
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({ ok: true, stage: 'accepted', refusals: [], warnings: [] });
+  expect(nextProject(dir, now)).toMatchObject({
+    accepted: true, awaits: [], moves: [{ field: 'current.rig' }], refusals: [],
+  });
+});
 
 test('#1305 the rig publication move tells the agent to share the link once at the transition', () => {
   const { dir, now } = riggingProject();

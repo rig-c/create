@@ -12,8 +12,8 @@ import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
 import type { JsonObject } from '../src/templates.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
-import { arr, fixture, obj, step, type Mutate } from './fixtures.ts';
-import { treeDigest } from './helpers.ts';
+import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
+import { tempDir, treeDigest } from './helpers.ts';
 
 const { decodePng, encodePng } = createRequire(import.meta.url)('@rig-c/core/plate') as {
   decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array };
@@ -30,10 +30,10 @@ const COMPOSE_BUILD = 'derived/compose-character';
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 const coreCli = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
 const readProject = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
-const publicExample = (mutate?: Mutate) => fixture(mutate, 'example-current/project.json');
+const publicExample = () => fixture(undefined, 'example-current/project.json');
 const current = (project: JsonObject, kind: string) => obj(obj(project.current)[kind]);
 const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
-const postSteps = ['camera', 'timing', 'composition'];
+const postSteps = ['composition'];
 const replayCases = {
   part: { stage: 'parts', target: 'lantern', change: 'derived/layers/lantern.png',
     resets: ['seethrough', 'assemble', ...rigSteps, ...postSteps] },
@@ -73,7 +73,7 @@ function cliOnPath(dir: string) {
 
 // Only execute commands returned by next. The retained scene and intent supply the
 // creative inputs. The shell adapters route commands to the installed producers.
-function walk(dir: string, since: number, stopAtPartsAdvisory = false) {
+function walk(dir: string, since: number, { stopAtPartsAdvisory = false, requireFreshMotion = false } = {}) {
   const run = cliOnPath(dir);
   const executed = new Set<string>();
   const advances: string[] = [];
@@ -84,6 +84,13 @@ function walk(dir: string, since: number, stopAtPartsAdvisory = false) {
     const report = nextProject(dir, now += 1000);
     const printed = formatNext(report);
     expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
+    if (requireFreshMotion) {
+      const motion = obj(obj(readProject(dir).current).motion ?? {});
+      if (!(Date.parse(String(motion.at)) > since)) {
+        expect(report.moves.filter(move => move.awaits === 'interview.post.items[post_composition].guide'), printed).toEqual([]);
+        expect(report.moves.some(move => move.command?.includes('rig-create candidate open ')), printed).toBe(false);
+      }
+    }
     const command = report.moves.find(move =>
       move.role !== 'human' && move.command && runnable.test(move.command))?.command;
     if (stopAtPartsAdvisory && (i === 0 || !command)) {
@@ -116,6 +123,7 @@ function walk(dir: string, since: number, stopAtPartsAdvisory = false) {
     if (!command || executed.has(command)) {
       throw new Error(`Replay stalled after ${JSON.stringify({ advances, counts })}\n${printed}`);
     }
+    if (stopAtPartsAdvisory) expect(command, printed).toStartWith('rig-create step-status ');
     executed.add(command);
     if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
       // stage-compose requires a new destination. Keep the retained build for comparison.
@@ -216,7 +224,7 @@ test('#1288 next walks a changed bound layer to the Parts rebuild advisory', () 
   expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
     .toEqual(replayCases.part.resets);
 
-  const { advances, counts } = walk(dir, START, true);
+  const { advances, counts } = walk(dir, START, { stopAtPartsAdvisory: true });
   expect(advances).toEqual([]);
   expect(counts.status).toBeGreaterThan(0);
   expect(counts).toEqual({ moves: counts.status, status: counts.status, advance: 0, record: 0, producer: 0, prepare: 0 });
@@ -279,7 +287,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   const { advances, counts, now } = walk(dir, START + 1000);
   console.log(`#1288 legacy stamp replay ${JSON.stringify({ advances, counts })}`);
   expect(advances).toEqual([]);
-  expect(counts).toEqual({ moves: 20, status: 18, advance: 0, record: 1, producer: 1, prepare: 0 });
+  expect(counts).toEqual({ moves: 16, status: 14, advance: 0, record: 1, producer: 1, prepare: 0 });
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
     ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
     warnings: [expect.objectContaining({
@@ -301,7 +309,8 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   const amended = readProject(dir);
   expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
     .toEqual(replayCases[kind].resets);
-  const result = walk(dir, START);
+  const requireFreshMotion = kind !== 'interview-answer';
+  const result = walk(dir, START, { requireFreshMotion });
   console.log(`#1279 ${kind} replay ${JSON.stringify({ advances: result.advances, counts: result.counts })}`);
   expect(result.advances).toEqual([]);
   const after = readProject(dir);
@@ -309,6 +318,11 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   expect(after.amendments).toEqual(amended.amendments!);
   expect(arr(obj(after.plan).steps).map(obj).every(row => row.status === 'done')).toBe(true);
   expect(after.advances).toEqual(before.advances!);
+  if (requireFreshMotion) {
+    const motionAt = Date.parse(String(current(after, 'motion').at));
+    expect(motionAt).toBeGreaterThan(START);
+    expect(Date.parse(String(current(after, 'direction').at))).toBeGreaterThan(motionAt);
+  }
   if (kind === 'config-field') {
     const rig = current(after, 'rig');
     expect(Date.parse(String(rig.at))).toBeGreaterThan(START);
@@ -316,7 +330,6 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   }
   if (kind === 'motion-track') {
     expect(current(after, 'rig')).toEqual(current(before, 'rig'));
-    expect(Date.parse(String(current(after, 'motion').at))).toBeGreaterThan(START);
   }
 }
 
@@ -326,18 +339,21 @@ test('#1279 next alone walks an interview-answer amendment to accepted', () => a
 
 function historicalReplay(completed: boolean) {
   // This delta was emitted by the pre-#1279 writers against the retained
-  // public example. The first advance describes the old accepted -> post-interview jump.
-  return publicExample(project => {
-    project.amendments = structuredClone(oldReplay.amendments);
-    project.advances = [...arr(project.advances), ...structuredClone(oldReplay.advances.slice(0, completed ? 4 : 2))];
-    project.stage = completed ? 'accepted' : 'post';
-    for (const [id, history] of Object.entries(oldReplay.postStatusHistory)) {
-      const row = step(project, id);
-      row.status = completed ? 'done' : 'in-progress';
-      row.status_history = [...arr(row.status_history), ...structuredClone(history.slice(0, completed ? 2 : 1))];
-    }
-    if (completed) current(project, 'direction').at = oldReplay.directionAt;
-  });
+  // three-answer example. The first advance describes the old accepted -> post-interview jump.
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  const project = readProject(dir);
+  project.amendments = structuredClone(oldReplay.amendments);
+  project.advances = [...arr(project.advances), ...structuredClone(oldReplay.advances.slice(0, completed ? 4 : 2))];
+  project.stage = completed ? 'accepted' : 'post';
+  for (const [id, history] of Object.entries(oldReplay.postStatusHistory)) {
+    const row = step(project, id);
+    row.status = completed ? 'done' : 'in-progress';
+    row.status_history = [...arr(row.status_history), ...structuredClone(history.slice(0, completed ? 2 : 1))];
+  }
+  if (completed) current(project, 'direction').at = oldReplay.directionAt;
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  return dir;
 }
 
 test('#1279 a completed old replay still checks and detects a broken historical stage link', () => {

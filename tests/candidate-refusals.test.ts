@@ -11,7 +11,7 @@ import { obj } from './fixtures.ts';
 import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 
 function fixture() {
-  const f = candidateFixture();
+  const f = candidateFixture({ legacyTiming: true });
   const { root, project } = f;
   const harness = tempDir();
   const record = join(root, 'project.json');

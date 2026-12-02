@@ -433,6 +433,11 @@ the owner selects **Other**, use their words to draft concrete options,
 register a fresh set and relay the resulting pick. Keep reading `next`
 through the direction work.
 
+A rebuilt rig carries a still-valid retained choice. If the rebuild
+invalidates its camera or timing authority, follow `next` to render a new
+composition set and relay one pick. Write the replacement direction with the
+composition citation. Keep the original answers in the record as evidence.
+
 Ask `turn` at rigging-interview, against the recorded parts: “Should this rig
 keep the painted view, or turn its head with depth?” Offer **Fixed view**,
 **Head turn**, **Other** and **Let the agent decide**. Fixed view adds no depth
@@ -1046,12 +1051,10 @@ under that clip's key in the off option's
 Without a matching binding for the current rig, `interview-options` refuses
 `COMPOSE_WIND_DEFAULTED`. A tiling option's `reason` must state the take
 length from `value.compose.idle.duration`, for example “한 바퀴가 30초예요.”
-The new composition pick supplies the take length for a tiled take. On a
-retained three-answer project, keep the owner's timing answer as evidence.
-If the rig shown in that timing set is replaced, follow `next` for the bound
-source idle period and looping requirement. If the source period changes,
-use Parts to check whether the composition's whole take still fits before
-reusing it.
+The composition pick supplies the take length for a tiled take. If a
+replacement rig changes the source period, use Parts to check which
+compositions fit it, then preview their whole take lengths before asking for
+the new pick.
 Use the [Parts copy rules](PROJECT.md#physics-clips-in-current-direction)
 to build each composition and its preview.
 

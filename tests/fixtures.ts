@@ -12,7 +12,7 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
  * template) written to a fresh folder under the OS temp dir, mutated in place
  * first. Nothing is copied into the repository.
  */
-import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { isLiveMemberRoot } from '../src/collection-binding-reader.ts';
@@ -29,6 +29,13 @@ import { alignLegacyBuilds, materializeLegacyPartPackages, reviewExampleFiles } 
 import { advanceCommand, signoffCommand, checkProject, testClock } from './clock.ts';
 
 export type Mutate = (project: JsonObject) => void;
+
+/** Copy the current example producer tree and restore its original three-answer authoring bytes from 9f8af03d. */
+export function copyLegacyCurrentExample(dir: string): void {
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });
+  unlinkSync(join(dir, 'plans/direction.md'));
+}
 
 /** Plant the persisted state of a historical reopen for an existing fixture. */
 export function plantLegacyReopen(dir: string, stage: string,

@@ -749,6 +749,7 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
   const warning = postRebuildWarning(rebuild);
   if (warning) next = { ...next, warnings: [...(next.warnings ?? []), warning] };
   const repairs = items.flatMap((item): NextMove[] => {
+    if (item.kind !== 'post' || item.id !== CURRENT_POST_QUESTION) return [];
     const choice = rebuild.choices.get(item.id);
     if (!compositionReady || !choice?.reask) return [];
     if (choice.reask.code === 'INTERVIEW_REASK_PENDING') {
@@ -762,7 +763,7 @@ function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Ite
       });
     }
     return [{ role: 'agent', field: item.path, awaits: item.path, command: optionCommand(item.id, dir),
-      act: `${POST_RIG_REASK_PREFIX} ${choice.setPath}. Draft ${item.id} options using post_option_context, register the new set, and relay the owner's pick in chat. ${choice.reask.code}: ${choice.reask.message}` }];
+      act: `${POST_RIG_REASK_PREFIX} ${choice.setPath}. Draft post_composition options using post_option_context and register the new set. Use candidate open to render the previews, then relay the owner's pick in chat. Cite only the new composition in direction write. ${choice.reask.code}: ${choice.reask.message}` }];
   });
   if (repairs.length === 0) {
     // A rebuilt take still needs recording even when the old project is accepted.
@@ -1451,6 +1452,7 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
 const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
 const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
+const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
 
 type TiledDirectionIntent = { duration: number; repair?: string };
 
@@ -1604,6 +1606,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const snapshots = new Map<string, Buffer>();
   try {
     const document = directionJson(sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots), CURRENT_DIRECTION_PATH);
+    if (rebuild?.compositionOnly && isObject(document.citations)
+      && ('camera' in document.citations || 'timing' in document.citations)) {
+      throw new DirectionError('DIRECTION_CITATION', 'direction.citations', COMPOSITION_ONLY_DIRECTION);
+    }
     input = currentDirectionSource(dir, project, document, snapshots, now);
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
@@ -1613,9 +1619,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
         act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
     }
+    const citationGuidance = rebuild && !rebuild.compositionOnly
+      ? 'Reuse the validated camera, timing and composition citations for the looping take, then seal the direction spec.'
+      : COMPOSITION_ONLY_DIRECTION;
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
       command: directionIntentCommand(dir),
-      act: tiledIntent?.repair ?? 'Author a looping take and citations for the current camera, timing and composition choices, then seal the direction spec.' };
+      act: tiledIntent?.repair ? `${tiledIntent.repair} ${citationGuidance}` : citationGuidance };
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;

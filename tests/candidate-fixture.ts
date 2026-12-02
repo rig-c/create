@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { stageIndex } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
 export const CANDIDATE_QUESTION = 'post_composition';
@@ -16,9 +16,10 @@ export function literalDigest(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-export function candidateFixture() {
+export function candidateFixture({ legacyTiming = false } = {}) {
   const root = join(realpathSync(tempDir()), 'synthetic-project');
-  cpSync(join(import.meta.dir, '../templates/example-current'), root, { recursive: true });
+  if (legacyTiming) copyLegacyCurrentExample(root);
+  else cpSync(join(import.meta.dir, '../templates/example-current'), root, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(root, path), 'utf8')) as JsonObject;
   const project = read('project.json');
   const set = read(CANDIDATE_SET_PATH);

@@ -463,6 +463,12 @@ function firstUnsignedStage(signoffs: Signoff[], steps: Step[], predatesPartsRev
   return STAGES[STAGES.length - 1]?.id ?? 'accepted';
 }
 
+function compositionOnlyPostQuestions(project: JsonObject, items: readonly Item[]): boolean {
+  const post = items.filter(item => item.kind === 'post');
+  return hasStageOrder(project) && post.some(item => item.id === CURRENT_POST_QUESTION)
+    && !post.some(item => isRetiredPostQuestion(item.id));
+}
+
 export function isCurrentPathProject(project: JsonObject, items: readonly Item[]): boolean {
   // Adoption starts the current walk while retaining numbered evidence.
   if (isCurrentProject(project)) return true;
@@ -470,9 +476,7 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
   if (project.stage === 'parts') return true;
   // A composition-only interview also identifies the current path before
   // the first output, including when an uncovered question has a chat pick.
-  const post = items.filter(item => item.kind === 'post');
-  if (hasStageOrder(project) && post.some(item => item.id === CURRENT_POST_QUESTION)
-    && !post.some(item => isRetiredPostQuestion(item.id))) return true;
+  if (compositionOnlyPostQuestions(project, items)) return true;
   const usesLegacyRigInterview = items.some(item => item.kind !== 'post'
     && (pendingInterviewOptions(item) !== undefined
       || ((item.state.state === 'user' || item.state.state === 'delegated') && !stepPlanValue(project, item, item.state.answer))));
@@ -503,11 +507,12 @@ function checkpointStages(ctx: Ctx, step: Step): string[] {
 
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
 export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections,
-  currentPath = isCurrentPathProject(project, collectItems(project, { collection: null }))): DerivedSet {
+  items = collectItems(project, { collection: null })): DerivedSet {
   const interview = isObject(project.interview) ? project.interview : {};
   const turnInterview = asArray(interview.waypoints).some(w => isObject(w) && w.id === 'turn')
     || interview.turn_question === TURN_QUESTION_SPEC;
-  return deriveWaypoints(parts.sections, turnInterview, !currentPath);
+  const legacyPost = !compositionOnlyPostQuestions(project, items);
+  return deriveWaypoints(parts.sections, turnInterview, legacyPost);
 }
 
 // -------------------------------------------------------------------- checks
@@ -995,7 +1000,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   let derived: DerivedSet | null = null;
   try {
     parts = readPartsSections(dir);
-    derived = deriveProjectWaypoints(project, parts, currentPath);
+    derived = deriveProjectWaypoints(project, parts, items);
     checkDerived(ctx, parts, derived);
   } catch (e) {
     if (!(e instanceof PartsUnreadable)) throw e;

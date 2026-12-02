@@ -1,0 +1,125 @@
+{
+  "schema": "rig-create/interview-options@1",
+  "id": "current-post-composition",
+  "question": "post_composition",
+  "stage": "post-interview",
+  "drafted_by": "agent",
+  "drafted_at": "2026-11-30T05:00:46.000Z",
+  "context": {
+    "kind": "current-rig",
+    "target": {
+      "subject": "current.rig",
+      "record_sha256": "1c7cf41b80c295477d572193ff459e5370a974d74bbccaa50ed59f66b86bab13",
+      "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
+    },
+    "signoff_at": "2026-11-30T05:00:40.000Z",
+    "run": {
+      "path": "outputs/rig/run.json",
+      "sha256": "68558e396afbc78efba3cf43e87cb2e0ec132f4f37a6507709d1f2e359de5fe8"
+    },
+    "config": {
+      "path": "specs/rig/config.json",
+      "sha256": "03bcce31341844dc3cffff836caa947720748dc8741be404be90af07b0090290"
+    }
+  },
+  "assembly": {
+    "rule": "single"
+  },
+  "asks": [
+    {
+      "id": "post_composition",
+      "prompt": "Choose the synthetic post_composition.",
+      "options": [
+        {
+          "id": "keep",
+          "kind": "value",
+          "label": "Keep the proposed post_composition",
+          "effect": "Use the proposed value.",
+          "fragment": {
+            "compose": {
+              "canvas": {
+                "width": 128,
+                "height": 128
+              },
+              "plates": [
+                {
+                  "name": "backdrop",
+                  "image": "inputs/background.png",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "opaque_backdrop": true
+                }
+              ],
+              "order": [
+                "backdrop",
+                "actor"
+              ],
+              "character": {
+                "offset": [
+                  0,
+                  0
+                ]
+              },
+              "idle_tracks": []
+            }
+          },
+          "recommended": true,
+          "reason": "Matches the synthetic rig."
+        },
+        {
+          "id": "alternative",
+          "kind": "value",
+          "label": "Change the proposed post_composition",
+          "effect": "Use a different value.",
+          "fragment": {
+            "compose": {
+              "canvas": {
+                "width": 128,
+                "height": 128
+              },
+              "plates": [
+                {
+                  "name": "backdrop",
+                  "image": "inputs/background.png",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "opaque_backdrop": true
+                }
+              ],
+              "order": [
+                "backdrop",
+                "actor"
+              ],
+              "character": {
+                "offset": [
+                  4,
+                  0
+                ]
+              },
+              "idle_tracks": []
+            }
+          },
+          "recommended": false
+        },
+        {
+          "id": "other",
+          "kind": "other",
+          "label": "Other",
+          "effect": "Supply different words.",
+          "recommended": false
+        },
+        {
+          "id": "auto",
+          "kind": "auto",
+          "label": "Delegate",
+          "effect": "Ask the agent to decide.",
+          "recommended": false
+        }
+      ]
+    }
+  ]
+}

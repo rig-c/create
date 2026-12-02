@@ -32,6 +32,7 @@ const TOP_KEYS: Record<Exclude<RunSpec, 'rig-run/2'>, readonly string[]> = {
 const ASSEMBLE_RUN_KEYS = ['spec', 'package', 'command', 'started_at', 'finished_at', 'config', 'inputs', 'outputs'];
 const ASSEMBLE_INPUT_ROLES = ['source', 'full', 'head'];
 const ASSEMBLE_WRAPPER_KEYS = [...ASSEMBLE_RUN_KEYS.slice(0, -1), 'wrapper_pngs', 'outputs'];
+const isBuildWrapperRole = (role: string): boolean => /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(role);
 
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 const absolute = (path: string): boolean => isAbsolute(path) || win32.isAbsolute(path);
@@ -98,7 +99,7 @@ function validatePartsBuildInputs(inputs: Json | undefined, path: string): strin
       || !relativeRunPath(input.path) || input.path.includes('\0') || !hex64(input.sha256)) {
       fail('RUN_RECORD_MALFORMED', at, 'input entry must have keys role, path, sha256 in that order with a relative path and 64-hex sha256');
     }
-    if (typeof input.role === 'string' && /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(input.role)
+    if (typeof input.role === 'string' && isBuildWrapperRole(input.role)
       && posix.basename(input.path) === 'layers.json') {
       wrapperRoles.push(input.role);
     }
@@ -297,10 +298,13 @@ export function assembleWrapperPngBindings(
 ): { path: string; sha256: string }[] {
   const rows = run.wrapper_pngs;
   if (!Array.isArray(rows)) return [];
+  const build = run.spec === 'rig-run/3';
   const manifests = new Map([...inputs].filter(([role, path]) =>
-    (role === 'full' || role === 'head') && posix.basename(path) === 'layers.json'));
+    (build ? isBuildWrapperRole(role) : role === 'full' || role === 'head') && posix.basename(path) === 'layers.json'));
   if (manifests.size === 0) {
-    fail('RECORD_BUILT_FROM_INVALID', at, 'wrapper_pngs is present but neither full nor head binds a wrapper manifest');
+    fail('RECORD_BUILT_FROM_INVALID', at, build
+      ? 'wrapper_pngs is present but no build input binds a wrapper manifest'
+      : 'wrapper_pngs is present but neither full nor head binds a wrapper manifest');
   }
   const bindings = new Map<string, string>();
   for (const [index, row] of (rows as JsonObject[]).entries()) {

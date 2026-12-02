@@ -2156,9 +2156,11 @@ the optional `wrapper_pngs` follows `inputs` and precedes `outputs`. Each
 `{role, path, sha256}` row names a decoded PNG relative to the matching
 wrapper manifest's directory. Rows follow the order of the corresponding
 `full`, `head`, `alt[i].full` and `alt[i].head` roles in `inputs`, then
-sort by path in UTF-16 code-unit order within each role. The reader
-validates this inventory. Wrapper bindings in `built_from` still come
-from the manifest hashes in `inputs`. For every supported run spec,
+sort by path in UTF-16 code-unit order within each role. The writer checks
+the reported PNG hashes against the retained files and adds them to
+`current.rig.built_from` alongside the manifest hashes from `inputs`.
+An older receipt without the field retains its original input inventory.
+For every supported run spec,
 it records config-named files in `current.rig.built_from` with their hashes
 at recording time. A config-named directory binds its producer's
 `receipt.json`. The writer also binds the rig check's requirements file
@@ -2293,7 +2295,7 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 | `MOTION_RENDER_INPUTS_UNATTESTED` | WARN: producer-backed `current.motion` has no bound render run that attests its inputs | render from the recorded rig with Core configured to emit a `rigc-run/2` render receipt, then run `rig-create record motion` again |
 | `ADOPTED_OUTPUT_INPUTS_UNBOUND` | WARN: an adopted `current.parts`, `current.rig`, `current.motion` or `current.direction` preserves the numbered output inventory with limited input provenance. For Parts this also applies when the root of the retained `replacement.previous` chain is adopted | keep the limitation visible when handing off adopted outputs. To establish producer input evidence, produce and record the affected kind with `rig-create record <kind> --from …`. For an adopted Parts root, record a fresh assemble and reapply any needed replacements in order |
 | `CURRENT_RIG_CONFIG_AMBIGUOUS` | WARN: multiple rows in `current.rig.built_from` match the bound rig run's config SHA-256, so the recorded working config path is ambiguous. Review publishes the rig view without its optional chest landmark seeds | to publish those seeds, rebuild and run `rig-create record rig` with a uniquely identifiable config binding |
-| `RECORD_INPUT_CHANGED` | a producer run input (`rig-run/1` `assemble` `inputs[]` or `wrapper_pngs[]`, `rig-run/3` `build` `inputs[]`, or `rigc-run/1` or `rigc-run/2` `inputs[]`) is missing, resolves outside the project, or now differs from the sha256 the producer read (inside the folder, a mixed tree across runs). `record rig` also refuses when a config-named input cannot be bound to a literal project file or producer receipt, or stamped rig/check Parts inputs disagree with each other or the recorded set | restore the recorded inputs, rerun the producer from current project files and record again |
+| `RECORD_INPUT_CHANGED` | a producer run input (`inputs[]` or `wrapper_pngs[]` for `rig-run/1` `assemble` and `rig-run/3` `build`, or `inputs[]` for `rigc-run/1` or `rigc-run/2`) is missing, resolves outside the project, or now differs from the sha256 the producer read (inside the folder, a mixed tree across runs). `record rig` also refuses when a config-named input cannot be bound to a literal project file or producer receipt, or stamped rig/check Parts inputs disagree with each other or the recorded set | restore the recorded inputs, rerun the producer from current project files and record again |
 | `RECORD_BUILT_FROM_INVALID` | a producer input is a run record (`run.json` or any `*-run.json`), the compose check report, or lies inside `outputs/<kind>/`. The actual staging tree and reserved `outputs/parts.next/` or `outputs/rig.next/` are also forbidden for wrapper PNGs or rig build and config inputs, respectively. Rig config inputs under `scratch/` refuse too. A wrapper PNG needs a bound manifest for its role. Conflicting digests for the same input path refuse | retain the inputs outside output, staging and scratch trees and record the build again |
 | `RECORD_REPORT_INVALID` | `check/parts-check.json` (`parts`) or `check/check.json` (`rig`) is missing, unreadable, has the wrong spec, or (for `rig`) its `build.model_sha256` differs from `check/build/skeleton.model.json` | run `rig-parts check-parts --parts <folder>/rig --out <folder>/check` or `rig-parts check --out <folder>/check` and record again |
 | `RECORD_DESTINATION_INVALID` | `outputs/<kind>` exists and is not a folder | move that file away and record again |

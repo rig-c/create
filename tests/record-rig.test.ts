@@ -575,6 +575,72 @@ function buildLayoutV3Out(dir: string, at = NEXT) {
   return { run, path, buildArgv, bindings };
 }
 
+function stampBuildWrapperPngs(dir: string) {
+  const { run, path } = buildLayoutV3Out(dir);
+  const { outputs, argv, ...header } = run;
+  const entries = [
+    { role: 'full', manifest: FULL_LAYERS, path: 'parts/torso.png' },
+    { role: 'alt[0].full', manifest: ALT_FULL, path: 'fallback.png' },
+    { role: 'alt[0].head', manifest: ALT_HEAD, path: 'depth/face.png' },
+  ];
+  const pngs = entries.map((entry, i) => {
+    const file = `${dirname(entry.manifest)}/${entry.path}`;
+    const bytes = `synthetic PNG ${i}`;
+    write(dir, file, bytes);
+    return { path: file, sha256: sha(bytes) };
+  });
+  const wrapper_pngs = entries.map(({ role, path }, i) => ({ role, path, sha256: pngs[i]!.sha256 }));
+  const stamped = { ...header, wrapper_pngs, outputs, argv };
+  write(dir, path, JSON.stringify(stamped));
+  return { path, stamped, pngs };
+}
+
+test('record rig binds reported PNGs relative to each manifest and detects an alternate leaf edit', () => {
+  const dir = project();
+  const { pngs } = stampBuildWrapperPngs(dir);
+  expect(record(dir).exit).toBe(0);
+  expect(rig(dir).built_from).toEqual(expect.arrayContaining(pngs));
+  expect(codes(checkProject(dir).warnings, 'OUTPUT_STALE')).toBe(0);
+  const leaf = pngs[2]!.path;
+  const manifest = readFileSync(join(dir, ALT_HEAD));
+  write(dir, leaf, 'changed after recording');
+  expect(checkProject(dir).warnings.filter(f => f.code === 'OUTPUT_STALE')).toEqual([
+    expect.objectContaining({ path: 'current.rig', message: expect.stringContaining(leaf) }),
+  ]);
+  expect(readFileSync(join(dir, ALT_HEAD))).toEqual(manifest);
+});
+
+test.each([
+  ['changed PNG', 'RECORD_INPUT_CHANGED'],
+  ['misordered roles', 'RECORD_RUN_INVALID'],
+  ['PNG in the rig staging tree', 'RECORD_BUILT_FROM_INVALID'],
+] as const)('record rig refuses %s before writing', (plant, code) => {
+  const dir = project();
+  const { path, stamped, pngs } = stampBuildWrapperPngs(dir);
+  if (plant === 'changed PNG') {
+    write(dir, pngs[0]!.path, 'changed since the build');
+  } else if (plant === 'misordered roles') {
+    stamped.wrapper_pngs.reverse();
+  } else {
+    const manifest = 'outputs/layers.json';
+    const manifestBytes = '{}';
+    write(dir, manifest, manifestBytes);
+    const full = stamped.inputs.find(row => row.role === 'full')!;
+    full.path = '../layers.json';
+    full.sha256 = sha(manifestBytes);
+    const staged = 'parts/face.png';
+    stamped.wrapper_pngs[0]!.path = `rig.next/${staged}`;
+    stamped.wrapper_pngs[0]!.sha256 = sha(readFileSync(join(dir, NEXT, staged)));
+  }
+  write(dir, path, JSON.stringify(stamped));
+  const before = readFileSync(join(dir, 'project.json'));
+  const staged = treeDigest(join(dir, NEXT));
+  refused(() => record(dir), code);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  expect(treeDigest(join(dir, NEXT))).toEqual(staged);
+  expect(existsSync(join(dir, 'outputs/rig'))).toBe(false);
+});
+
 test('record rig binds /3 build inputs and argv, and main, auxiliary, and alternate edits make dependents stale', () => {
   const dir = project();
   const { bindings, buildArgv } = buildLayoutV3Out(dir);

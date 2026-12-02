@@ -36,7 +36,7 @@ function checkWarnings(dir: string, project: JsonObject): Finding[] {
 const wrapperRoles = ['full', 'head', 'alt[0].full', 'alt[0].head'] as const;
 
 function rigFixture(spec: 'rig-run/1' | 'rig-run/2' | 'rig-run/3', options: {
-  retainCheck?: boolean; stamped?: boolean; recordBuild?: boolean; wrapper?: (typeof wrapperRoles)[number];
+  retainCheck?: boolean; stamped?: boolean; recordBuild?: boolean; wrapper?: (typeof wrapperRoles)[number]; stampWrapperPng?: boolean;
 } = {}) {
   const dir = tempDir();
   const config = write(dir, 'specs/rig/config.json', '{}');
@@ -48,6 +48,9 @@ function rigFixture(spec: 'rig-run/1' | 'rig-run/2' | 'rig-run/3', options: {
     const path = role === options.wrapper ? `art/${name}/layers.json` : `art/${name}.${role.endsWith('source') ? 'png' : 'psd'}`;
     return { role, ...write(dir, path, `synthetic ${role}`) };
   }) : [];
+  const wrapper = options.stampWrapperPng ? inputs.find(input => input.role === options.wrapper) : undefined;
+  const leafPath = 'parts/layer.png';
+  const leaf = wrapper ? write(dir, `${dirname(wrapper.path)}/${leafPath}`, 'synthetic layer PNG bytes') : undefined;
   const check = options.retainCheck ? write(dir, checkRunPath, JSON.stringify({
     spec: 'rig-run/2', package: partsPackage, command: 'check', started_at: at, finished_at: at,
     parts_input: { path: retainedParts, sha256: sha256('check Parts') },
@@ -59,13 +62,16 @@ function rigFixture(spec: 'rig-run/1' | 'rig-run/2' | 'rig-run/3', options: {
     config: { path: '../../art/original-config.json', sha256: config.sha256 },
     ...(options.stamped ? { parts_input: { path: '../v4/out', sha256: sha256('adopted Parts') } } : {}),
     ...(spec === 'rig-run/3' ? { inputs: inputs.map(input => ({ ...input, path: `../../${input.path}` })) } : {}),
+    ...(wrapper && leaf ? { wrapper_pngs: [{ role: wrapper.role, path: leafPath, sha256: leaf.sha256 }] } : {}),
     outputs: [{ path: 'check/check.json', sha256: report.sha256 }],
     ...(split ? {} : { argv: buildArgv }),
   }));
   const rebuild = check ? { recorded: true, runs: [{ ...check, spec: 'rig-run/2',
     argv: ['check', '--rig', '..', '--parts', retainedParts, '--out', '.'] }] }
     : options.recordBuild ? { recorded: true, runs: [{ ...run, spec, argv: buildArgv }] } : unrecorded;
-  const rig = { ...nodeFor(treeFiles(dir, 'outputs/rig'), [config, ...inputs.map(({ path, sha256 }) => ({ path, sha256 }))]),
+  const builtFrom = [config, ...inputs.map(({ path, sha256 }) => ({ path, sha256 }))];
+  if (leaf) builtFrom.push(leaf);
+  const rig = { ...nodeFor(treeFiles(dir, 'outputs/rig'), builtFrom),
     run, report, rebuild };
   const current: Record<string, JsonObject> = { rig };
   const project: JsonObject = { current };
@@ -131,10 +137,15 @@ test.each(wrapperRoles)('modern build warns for a wrapper manifest in the %s rol
   expect(f.warnings()).toEqual([expect.objectContaining({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND',
     message: expect.stringContaining(`${role} ../../art/${role.replace('alt[0].', 'alt-')}/layers.json`) })]);
   const [warning] = f.warnings();
-  expect(warning?.message).toContain('No command clears this warning');
-  expect(warning?.message).toContain('rig-c/parts#1669');
+  expect(warning?.message).toContain('Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig.');
   write(f.dir, f.run.path, '{}');
   expect(f.warnings()).toEqual([]);
+});
+
+test.each(wrapperRoles)('modern build with a bound wrapper PNG in the %s role has no wrapper coverage warning', role => {
+  const f = rigFixture('rig-run/3', { recordBuild: true, wrapper: role, stampWrapperPng: true });
+  expect(currentRigConfigBinding(f.dir, f.project)).toEqual(f.config);
+  expect(f.warnings().map(finding => finding.code)).not.toContain('RIG_BUILD_WRAPPER_PNGS_UNBOUND');
 });
 
 test('a modern build with PSD layers has no coverage warnings and keeps its unique config', () => {

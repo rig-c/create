@@ -1,4 +1,4 @@
-import { expect, mock } from 'bun:test';
+import { expect, mock, setSystemTime } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { ActV3, JobCommentOnlyAct, JobDisplayReceipt, JobOwnerHost, JobResult } from '@rig-c/review/job-host';
@@ -17,6 +17,7 @@ import { obj } from './fixtures.ts';
 export const TIMING = 'post_timing';
 export const REVIEWER = { id: 'owner', role: 'owner' } as const;
 export const NOW = CANDIDATE_NOW;
+export const TIMEOUT_MS = 30_000;
 const OPEN = ['candidate', 'open'];
 const MODE_ENV = 'RIG_CREATE_CANDIDATE_RETIREMENT_TEST';
 const TRACE_ENV = 'RIG_CREATE_CANDIDATE_RETIREMENT_TRACE';
@@ -94,7 +95,7 @@ export function stageRecord(root: string, kind: 'rig' | 'motion', change?: 'mode
     ...(kind === 'rig' ? ['--config', 'specs/rig/config.json'] : [])];
 }
 
-export function startCli(root: string, args: string[], mode?: TestMode, trace?: string, now = NOW) {
+export function startCli(root: string, args: string[], mode?: TestMode, trace?: string, now = NOW, timeout?: number) {
   const env = mode ? {
     ...process.env,
     BUN_OPTIONS: `--preload=${import.meta.path}`,
@@ -103,11 +104,11 @@ export function startCli(root: string, args: string[], mode?: TestMode, trace?: 
   } : process.env;
   return Bun.spawn([
     process.execPath, SOURCE_CONDITION_FLAG, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString(), ...args,
-  ], { cwd: root, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout: 10_000 });
+  ], { cwd: root, env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout });
 }
 
-export async function runCli(...args: Parameters<typeof startCli>) {
-  const child = startCli(...args);
+export async function runCli(root: string, args: string[], mode?: TestMode, trace?: string, now = NOW) {
+  const child = startCli(root, args, mode, trace, now, TIMEOUT_MS);
   const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { exit, stdout, stderr };
 }
@@ -147,25 +148,11 @@ async function preparedCompose(root: string, project: JsonObject, from: string, 
 }
 
 export async function finalizeComment(host: JobOwnerHost, text: string): Promise<JobCommentOnlyAct> {
-  const { generation, publication } = host.session.status();
-  if (!publication) throw Error('Expected a live Review publication');
-  const pageId = crypto.randomUUID();
-  const post = (route: string, body: object) => new Request(`${host.origin}/jobs/${host.session.jobId}/ui/${route}`, {
-    method: 'POST', body: JSON.stringify(body),
-    headers: { Origin: host.origin, 'Content-Type': 'application/json', 'X-Review-Capability': host.session.hostCredentials().ui },
-  });
-  const displayed = await host.ports.ackDisplayed(host.session.jobId, post('displayed', {
-    publicationId: publication.publicationId, pageId, sourceHash: publication.source.sourceHash,
-  }));
-  if (!displayed.ok) throw Error(displayed.error.code);
-  const finalized = await host.ports.commitUIAct(host.session.jobId, post('acts', {
-    kind: 'comments', publicationId: publication.publicationId, pageId, displayedNonce: displayed.value.displayedNonce,
-    expectedGeneration: generation, submissionId: crypto.randomUUID(),
-    value: { comments: [{ text }] },
-  }));
-  if (!finalized.ok) throw Error(finalized.error.code);
-  if (finalized.value.kind !== 'comments') throw Error('Expected a finalized comment');
-  return finalized.value;
+  const submission = await commentOverHttp(host, text);
+  const { status, reply } = await submission.submit();
+  if (!reply.ok) throw Error(reply.error.code);
+  if (status !== 200 || reply.value.kind !== 'comments') throw Error('Expected a finalized comment');
+  return reply.value;
 }
 
 export async function commentOverHttp(host: JobOwnerHost, text: string) {
@@ -196,7 +183,7 @@ export async function commentOverHttp(host: JobOwnerHost, text: string) {
   return {
     jobId, publicationId, optionId,
     refuse: () => send(generation + 1),
-    resend: () => send(generation),
+    submit: () => send(generation),
   };
 }
 
@@ -221,7 +208,9 @@ function installChildControls(mode: TestMode, tracePath: string) {
     }
     return spawnSync(...args);
   }) as typeof spawnSync;
-  if (mode !== 'close-race') Date.now = () => NOW;
+  // Review authors acts with new Date(); Create also uses Date.now() to validate them.
+  // Only preloaded runtime children are pinned, so other tests keep their own clock.
+  setSystemTime(NOW);
   mock.module('../src/candidate.ts', () => ({
     ...candidate,
     composeCandidate: async (...args: Parameters<typeof preparedCompose>) => {

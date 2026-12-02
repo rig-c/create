@@ -9,6 +9,7 @@ import { main } from '../src/cli.ts';
 import { acknowledgePublication, JOB_BINDING_FILE, jobHash, pendingPublications, publicationVersionHash, writePrivateJson, type WriterBinding } from '../src/job-outbox.ts';
 import { currentJobIdentity, draftPackageIdentity, prepareDraftManifest, readPublished } from '../src/job-publication.ts';
 import { prepareDraftIntent } from '../src/job-writer.ts';
+import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { partsActDraftHash } from '../src/parts-act.ts';
 import { latestPartsReceipt, recordedPartsActReceipt, recordedPartsVerdict } from '../src/parts-verdict-record.ts';
 import { refuse } from '../src/refusal.ts';
@@ -128,11 +129,19 @@ async function retainVerdict(root: string, binding: WriterBinding, verdict: 'app
   return { act, actBytes, ingest };
 }
 
-function amendmentArgs(root: string, changePath = manifest, target = draft): string[] {
-  const words = join(root, 'owner-amendment.txt');
-  writeFileSync(words, 'Please amend the parts to the reviewed draft.\n');
-  return ['parts-review', root, '--kind', 'draft', '--target', target, '--change', changePath, '--by', 'synthetic-owner',
-    '--owner-chat', words, '--said-at', iso(amendedAt), '--relayed-by', 'synthetic-operator'];
+/** Seed the journal and reset statuses written by the former draft amendment command. */
+function retainDraftAmendment(root: string, changePath = manifest, target = draft): void {
+  const project = read(root);
+  project.amendments = [{
+    target: { stage: 'parts-review', kind: 'draft', id: target },
+    by: 'synthetic-owner', at: iso(amendedAt), verbatim: 'Please amend the parts to the reviewed draft.\n',
+    changes: [{ path: changePath, sha256: jobHash(readFileSync(join(root, changePath))) }],
+    said_at: iso(amendedAt), relayed_by: 'synthetic-operator', source: OWNER_CHAT_SOURCE,
+  }];
+  for (const step of (project.plan as { steps: JsonObject[] }).steps) {
+    if (['bones', 'meshes', 'constraints', 'motion'].includes(String(step.id))) step.status = 'pending';
+  }
+  write(root, project);
 }
 
 function sign(root: string, actId: string, extra: string[] = [], target = draft): { stdout: string; exit: number } {
@@ -182,7 +191,7 @@ test.each([['default', []], ['explicit', ['--structure-file', structure]]] as co
   const { act, actBytes, ingest } = await retainVerdict(root, binding);
   const before = read(root);
   refuses(root, 'AMENDMENT_TARGET_INVALID', () => sign(root, act.actId));
-  expect(amendCommand(amendmentArgs(root), amendedAt).exit).toBe(0);
+  retainDraftAmendment(root);
   expect(ingest().exit).toBe(0);
   const amended = read(root);
   expect(amended.signoffs).toEqual(before.signoffs);
@@ -266,24 +275,23 @@ test('parts-review and signoff --from-review / --draft CLI writers are retired w
   expect(readFileSync(file(root))).toEqual(before);
 });
 
-test('rigging draft amendment requires owner chat and bound changed inputs', () => {
+test('draft amendments refuse with exit 2 before reading owner words or writing a record', () => {
   const { root } = fixture();
-  refuses(root, 'OWNER_CHAT_REQUIRED', () => amendCommand(amendmentArgs(root).slice(0, -6), amendedAt));
-  refuses(root, 'AMENDMENT_CHANGES_INVALID', () => amendCommand(amendmentArgs(root, 'derived/drafts/chain/input/parts.json'), amendedAt));
-  appendFileSync(join(root, manifest), '\n');
-  refuses(root, 'AMENDMENT_CHANGES_INVALID', () => amendCommand(amendmentArgs(root), amendedAt));
-  const drifted = fixture().root;
-  appendFileSync(join(drifted, draftRoot, 'input/parts/face.png'), '\n');
-  refuses(drifted, 'AMENDMENT_CHANGES_INVALID', () => amendCommand(amendmentArgs(drifted), amendedAt));
-  const identical = fixture(false).root;
-  refuses(identical, 'AMENDMENT_CHANGES_INVALID', () => amendCommand(amendmentArgs(identical), amendedAt));
+  const before = readFileSync(file(root));
+  const args = ['parts-review', root, '--kind', 'draft', '--target', draft, '--change', manifest, '--by', 'synthetic-owner'];
+  const relay = ['--owner-chat', join(root, 'absent.txt'), '--said-at', iso(amendedAt), '--relayed-by', 'synthetic-operator'];
+  for (const flags of [args, [...args, ...relay]]) {
+    expect(() => amendCommand(flags, amendedAt)).toThrow(expect.objectContaining({ code: 'NUMBERED_WRITER_REMOVED', exitCode: 2 }));
+  }
+  expect(readFileSync(file(root))).toEqual(before);
+  expect(pendingPublications(root, true)).toEqual([]);
 });
 
 test.each([false, true])('carries the retained verdict in check after retirement with replacement job = %s', async replacement => {
   const { root, binding } = fixture();
   const { act, actBytes } = await retainVerdict(root, binding);
   rmSync(join(root, JOB_BINDING_FILE));
-  expect(amendCommand(amendmentArgs(root), amendedAt).exit).toBe(0);
+  retainDraftAmendment(root);
   if (replacement) writePrivateJson(join(root, JOB_BINDING_FILE), { ...binding, jobId: 'replacement-job' });
   refuses(root, 'PARTS_VERDICT_RECEIPT_REQUIRED', () => sign(root, 'never-ingested'));
   const project = read(root);
@@ -307,14 +315,14 @@ test.each([
 ] as const)('refuses %s at %d with %s', async (verdict, at, code) => {
   const { root, binding } = fixture();
   const { act } = await retainVerdict(root, binding, verdict, at);
-  expect(amendCommand(amendmentArgs(root), amendedAt).exit).toBe(0);
+  retainDraftAmendment(root);
   refuses(root, code, () => sign(root, act.actId, ['--structure-file', structure]));
 });
 
 test('refuses a different draft or a mismatched byte in the amendment or in the live parts inventory', async () => {
   const { root, binding } = fixture();
   const { act } = await retainVerdict(root, binding);
-  expect(amendCommand(amendmentArgs(root), amendedAt).exit).toBe(0);
+  retainDraftAmendment(root);
   refuses(root, 'AMENDMENT_TARGET_INVALID', () => sign(root, act.actId, [], 'chain'));
 
   // Keep the original act and draft valid so the amendment hash check is the only guard against this plant.
@@ -348,7 +356,7 @@ async function crossDraft(differentImage = false) {
   expect(seedRetainedDraft([targetId, root, '--config', `${targetRoot}/config.json`, '--from', `${targetRoot}/out`,
     '--parts', targetParts], reviewedAt + 100).exit).toBe(0);
   structureSnapshotCommand([root, '--draft', targetId]);
-  expect(amendCommand(amendmentArgs(root, targetManifest, targetId), amendedAt).exit).toBe(0);
+  retainDraftAmendment(root, targetManifest, targetId);
   expect(checkProject(root, undefined, { now: amendedAt }).refusals).toEqual([]);
   return { root, act };
 }

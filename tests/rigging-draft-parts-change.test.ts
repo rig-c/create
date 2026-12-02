@@ -68,20 +68,11 @@ function recordOlderRiggingAmendment(root: string, now: number): void {
     '--change', `${preview}/config.json`, '--by', 'owner', '--verbatim-file', words], now).exit).toBe(0);
 }
 
-// #981: the current stage no longer refuses a draft amendment; dependency decides what is rebuilt.
-function expectAmendAccepted(root: string, now: number): void {
-  const words = join(root, 'draft-amendment-words.txt');
-  writeFileSync(words, 'Amend the synthetic parts.\n');
-  expect(amendCommand(['parts-review', root, '--kind', 'draft', '--target', id, '--change',
-    `${preview}/input/parts.json`, '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now).toISOString(),
-    '--relayed-by', 'operator'], now).exit).toBe(0);
-}
-
-test('changed model-less draft refuses job open before a write and next names the owner-chat amendment', () => {
+test('changed model-less draft refuses job open before a write and next names the historical writer', () => {
   const root = fixture(true);
   const path = join(root, 'project.json');
   const before = readFileSync(path);
-  const command = `rig-create amend parts-review ${root} --kind draft --target ${id} --change ${preview}/input/parts.json --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`;
+  const command = `npx -y @rig-c/create@2.8.0 amend parts-review ${root} --kind draft --target ${id} --change ${preview}/input/parts.json --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`;
   expect(assertRequestedDraft(root, undefined, EXAMPLE_NOW).stage).toBe('rigging');
   expect(() => assertRequestedDraft(root, id, EXAMPLE_NOW)).toThrow(expect.objectContaining({
     code: refusal, message: expect.stringContaining(command),
@@ -128,7 +119,7 @@ test('a model-backed draft is outside the new amendment route', () => {
   expect(nextProject(root, EXAMPLE_NOW).refusals.map(row => row.code)).not.toContain(refusal);
 });
 
-test('a paused project keeps its resume move when its effective stage is rigging, and a draft amendment records', () => {
+test('a paused project keeps its resume move when its effective stage is rigging', () => {
   const root = fixture(true);
   recordOlderRiggingAmendment(root, EXAMPLE_NOW + 1000);
   const words = join(root, 'pause-words.txt');
@@ -143,10 +134,9 @@ test('a paused project keeps its resume move when its effective stage is rigging
   expect(next.moves.some(move => move.command?.startsWith('rig-create amend '))).toBe(false);
   expect(assertRequestedDraft(root, id, now)).toMatchObject({ stage: 'rigging', draftId: id });
   expect(inspectDraftPublication(root, readProject(root), id, [], 'rigging').rigging).toBe(true);
-  expectAmendAccepted(root, now);
 });
 
-test('previous amendment redo at effective rigging does not advertise a physical-stage draft amendment, and one still records', () => {
+test('previous amendment redo at effective rigging does not advertise a physical-stage draft amendment', () => {
   const root = fixture(true, false, 'rig-review');
   const now = EXAMPLE_NOW + 1000;
   recordOlderRiggingAmendment(root, now);
@@ -154,10 +144,9 @@ test('previous amendment redo at effective rigging does not advertise a physical
   const next = nextProject(root, now);
   expect(next).toMatchObject({ stage: 'rig-review', effective_stage: 'rigging' });
   expect(next.refusals.map(row => row.code)).not.toContain(refusal);
-  expect(next.moves.some(move => move.command?.startsWith('rig-create amend parts-review '))).toBe(false);
+  expect(next.moves.some(move => move.command?.includes(' amend parts-review '))).toBe(false);
   expect(assertRequestedDraft(root, id, now)).toMatchObject({ stage: 'rigging', draftId: id });
   expect(inspectDraftPublication(root, readProject(root), id, [], 'rigging').rigging).toBe(true);
-  expectAmendAccepted(root, now);
 });
 
 test('a historical acknowledgment on changed parts still ingests as mesh feedback and replays', async () => {

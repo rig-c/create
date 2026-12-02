@@ -2203,6 +2203,7 @@ test('#596 numbered post with an open step stays read-only until there is a curr
 
 test('#1030 next keeps stale current repairs and defers missing builds until their stages', () => {
   const dir = fixture(project => {
+    obj(project.interview).order = obj(freshProjectRecord('synthetic-stale-outputs', CHAIN_NOW).interview).order;
     const frames = { path: 'outputs/motion/frames.json', sha256: sha256('{}'), bytes: 2 };
     const report = { path: 'outputs/direction/check/check.json', sha256: sha256('{}'), bytes: 2 };
     const run = { path: 'outputs/direction/compose-run.json', sha256: sha256('{}'), bytes: 2 };

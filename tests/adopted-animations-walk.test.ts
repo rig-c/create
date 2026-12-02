@@ -326,7 +326,7 @@ test.each([
       ...(tiled ? { repeats: { idle: 3 } } : {}),
       animations: { idle: { duration: takeDuration, loop: true, tracks: [] } },
       ...(zoom === undefined ? {} : { camera: { backdrop: 'backdrop', tracks: { idle: [
-        { t: 0, pan: [0, 0], zoom: 1 }, { t: takeDuration / 2, pan: [0, 0], zoom }, { t: takeDuration, pan: [0, 0], zoom: 1 },
+        { t: 0, pan: [0, 0], zoom: 1.01 }, { t: takeDuration / 2, pan: [0, 0], zoom }, { t: takeDuration, pan: [0, 0], zoom: 1.01 },
       ] } } }),
     }));
     const rebuilt = next();

@@ -141,7 +141,15 @@ describe('init --collection', () => {
     expect(guide).toContain('rig collection');
     expect(guide).toContain('rig-create collection --check');
     expect(guide).toContain('docs/INTERVIEW.md#derived-answers');
+    expect(guide).toContain('No stage waits on a recorded approval gate');
+    expect(guide).not.toContain('interviews are signed');
+    expect(guide).not.toContain("Only a person's `signoffs[]`");
     expect(guide).not.toContain('{{');
+    const order = arr(obj(readTemplate('collection.json').plan).order).map(obj);
+    expect(order.map(phase => phase.ends_with)).toEqual([
+      "the reference member's current.rig is recorded and checked as the shared baseline",
+      "every member's current.rig is recorded and checked and every cross bar is met",
+    ]);
   });
 });
 

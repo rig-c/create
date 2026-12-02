@@ -570,7 +570,7 @@
           "rests_on": [
             "reference_member"
           ],
-          "ends_with": "the reference member's rig is accepted at its rig-review and the user signs { \"stage\": \"reference\" }"
+          "ends_with": "the reference member's current.rig is recorded and checked as the shared baseline"
         },
         {
           "phase": 2,
@@ -579,7 +579,7 @@
           "rests_on": [
             "members"
           ],
-          "ends_with": "every member's rig accepted at rig-review and every cross bar met"
+          "ends_with": "every member's current.rig is recorded and checked and every cross bar is met"
         }
       ],
       "cross_bars": [],

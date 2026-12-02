@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateCollectionPinFixture } from '../scripts/generate-collection-pin-fixture.ts';
+import { LAST_NUMBERED_CREATE_RELEASE, NUMBERED_WRITER_REMOVED } from '../src/numbered-retirement.ts';
 import { checkCollection, sha256File } from '../src/pins-check.ts';
 import { Refusal } from '../src/refusal.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -42,36 +43,54 @@ test('selected fixture reproduces through the writer, hashes every variant, and 
   expect(report.ok).toBe(true); expect(report.refusals).toEqual([]); expect(report.warnings).toEqual([]);
 });
 
-test('repeatable --member pins distinct older builds; unmarked default pins remain latest', () => {
-  const dir = fixture();
-  mkdirSync(join(dir, 'outputs/v2'), { recursive: true }); writeFileSync(join(dir, 'outputs/v2/lineup.png'), 'second output');
-  const r = cli(['collection', 'pin', dir, '--member', 'first=1', '--member', 'second=1'], dir, gitEnv());
-  expect(r.code).toBe(0);
-  const pins = arr(obj(arr(read(dir).versions)[1]).pins).map(obj);
-  expect(pins.map(p => [p.version, p.selection])).toEqual([[1, 'explicit'], [1, 'explicit']]);
-  expect(checkCollection(dir).refusals).toEqual([]);
-});
+test('collection pin --member refuses with NUMBERED_WRITER_REMOVED before reading or writing, and unmarked default pins remain latest', () => {
+  const empty = tempDir();
+  const emptyCli = cli(['collection', 'pin', empty, '--member', 'first=1'], empty, gitEnv());
+  expect(emptyCli.code).toBe(2);
+  expect(emptyCli.stdout).toBe('');
+  expect(emptyCli.stderr).toContain(`${NUMBERED_WRITER_REMOVED}:`);
+  expect(emptyCli.stderr).toContain('collection pin --member was removed');
+  expect(emptyCli.stderr).toContain('rig-create record rig');
+  expect(emptyCli.stderr).toContain('rig-create collection pin [<dir>]');
+  expect(emptyCli.stderr).toContain(`Create ${LAST_NUMBERED_CREATE_RELEASE}`);
+  expect(readdirSync(empty)).toEqual([]);
 
-test('PIN_SELECTION_INVALID selectors refuse byte-identically', () => {
-  const dir = fixture(); const before = readFileSync(join(dir, 'collection.json'));
+  const dir = fixture();
+  const before = readFileSync(join(dir, 'collection.json'));
   for (const flags of [
-    ['--member'], ['--member', '--changed', 'text'], ['--member', 'first'], ['--member', '=1'],
-    ['--member', 'first=0'], ['--member', 'first=-1'], ['--member', 'first=1.5'], ['--member', 'first=9007199254740992'],
-    ['--member', 'absent=1'], ['--member', 'first=1', '--member', 'first=2'], ['--member', 'first=999'],
+    ['--member'],
+    ['--member', '--changed', 'text'],
+    ['--member', 'first'],
+    ['--member', 'first=1'],
+    ['--member=first=1'],
+    ['--member', 'first=1', '--member', 'second=1'],
   ]) {
-    expect(pinCode(dir, flags)).toBe('PIN_SELECTION_INVALID');
+    expect(() => collectionCommand(['pin', dir, ...flags])).toThrow(
+      expect.objectContaining({
+        code: NUMBERED_WRITER_REMOVED,
+        exitCode: 2,
+        message: expect.stringContaining('rig-create collection pin [<dir>]'),
+      }),
+    );
     expect(readFileSync(join(dir, 'collection.json'))).toEqual(before);
   }
-  const project = read(dir, 'members/first/project.json'); obj(arr(project.versions)[0]).kind = 'post'; save(dir, project, 'members/first/project.json');
-  expect(pinCode(dir, ['--member', 'first=1'])).toBe('PIN_SELECTION_INVALID');
-  expect(readFileSync(join(dir, 'collection.json'))).toEqual(before);
+
+  mkdirSync(join(dir, 'outputs/v2'), { recursive: true });
+  writeFileSync(join(dir, 'outputs/v2/lineup.png'), 'second output');
+  const r = cli(['collection', 'pin', dir], dir, gitEnv());
+  expect(r.code).toBe(0);
+  const pins = arr(obj(arr(read(dir).versions)[1]).pins).map(obj);
+  expect(pins.map(p => [p.version, p.selection ?? null])).toEqual([[2, null], [2, null]]);
+  expect(checkCollection(dir).refusals).toEqual([]);
 });
 
 test('PIN_SELECTION_INVALID rejects malformed persisted selection metadata', () => {
   for (const [selection, version] of [['other', 1], ['explicit', null], ['explicit', 1.5], ['explicit', 0]] as const) {
     const dir = fixture(); const c = read(dir); const pin = obj(arr(obj(arr(c.versions)[0]).pins)[0]);
     pin.selection = selection; pin.version = version; save(dir, c);
-    expect(checkCollection(dir).refusals.map(f => f.code)).toContain('PIN_SELECTION_INVALID');
+    const refusals = checkCollection(dir).refusals;
+    expect(refusals.map(f => f.code)).toContain('PIN_SELECTION_INVALID');
+    expect(refusals.find(f => f.code === 'PIN_SELECTION_INVALID')?.message).not.toContain('--member');
   }
 });
 
@@ -91,11 +110,14 @@ test('explicit lock survives newer builds but refuses missing version and record
   }
 });
 
-test('explicit source drift refuses before appending; default still emits no selection marker', () => {
+test('source drift refuses before appending; default emits no selection marker', () => {
   const dir = fixture(); const before = readFileSync(join(dir, 'collection.json'));
-  writeFileSync(join(dir, 'members/first/outputs/v1/default/model.json'), 'drift');
-  expect(pinCode(dir, ['--member', 'first=1'])).toBe('PIN_SOURCE_DRIFT');
+  const modelPath = join(dir, 'members/first/outputs/v2/default/model.json');
+  const cleanModel = readFileSync(modelPath);
+  writeFileSync(modelPath, 'drift');
+  expect(pinCode(dir, [])).toBe('PIN_SOURCE_DRIFT');
   expect(readFileSync(join(dir, 'collection.json'))).toEqual(before);
+  writeFileSync(modelPath, cleanModel);
   expect(pinCode(dir, [])).toBe('NO_REFUSAL');
   expect(arr(obj(arr(read(dir).versions)[1]).pins).map(p => obj(p).selection ?? null)).toEqual([null, null]);
 });

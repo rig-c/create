@@ -113,7 +113,7 @@ ${INIT_PAINTING_USAGE}
   rig-create ledger add|retire <id> [<dir>] --by <who> …
                                                     record or retire an owner fix every version inherits
 ${INIT_COLLECTION_USAGE}
-  rig-create collection answer|pin|--check [<dir>]         pin member builds (--member name=version); refuse stale pins
+  rig-create collection answer|pin|--check [<dir>]         pin member builds; refuse stale pins
   rig-create collection-binding [<member dir>] [--out <path>]
                                                     write and bind the member's collection interview snapshot
   rig-create scene write --background <path> --citations-file <file> [<dir>]

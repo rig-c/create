@@ -716,7 +716,7 @@ Exit `0`. Bookkeeping that names no missing decision.
 
 ```
 rig-create collection --check [<collection dir>] [--json]
-rig-create collection pin [<collection dir>] [--changed <sentence>] [--member <name>=<version>]...
+rig-create collection pin [<collection dir>] [--changed <sentence>]
 ```
 
 What is checked, and why, is [COLLECTIONS.md § The pin check](COLLECTIONS.md#the-pin-check).
@@ -758,7 +758,7 @@ separate receipt.
 
 | Code | Fires when | Clear it by |
 | --- | --- | --- |
-| `PIN_SELECTION_INVALID` | `--member` is malformed, duplicated, names an unregistered or current-data member, or selects an absent/non-rig version | omit `--member` for a current-data member. Use each numbered member at most once as `--member name=version`, selecting an existing rig version |
+| `NUMBERED_WRITER_REMOVED` | `--member` is passed to `collection pin` (exit 2, before reading or writing) | commit each member's current rig with `rig-create record rig` and run `rig-create collection pin [<dir>]`, adopt onto the current path, or stay on Create 1.27.0 |
 | `PIN_MALFORMED` | a member being pinned as `current-rig` has more than one registration in `members[]` | keep one registration for that member and rerun `collection pin` |
 | `PIN_NO_MEMBERS` | `members[]` is empty | add members |
 | `PIN_NO_BUILD` | a current-data member lacks a valid `current.rig`, a numbered member has no rig version, its version lists no model or atlas, or a rig file has no sha256 and is not on disk | build and record the member's rig before pinning |

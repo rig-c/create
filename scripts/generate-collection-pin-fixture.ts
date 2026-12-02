@@ -1,5 +1,5 @@
 import { generatorArgs } from './generator-args.ts';
-/** Reproduce synthetic version selections through the collection pin writer. */
+/** Reproduce synthetic collection pins through the writer with a seeded historical explicit lock. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { pinCollection, sha256File } from '../src/pins-check.ts';
@@ -37,13 +37,19 @@ export function generateCollectionPinFixture(dir: string): string {
       versions.push({ n, kind: 'rig', outputs, provenance: { config: { path, sha256: sha256File(join(dir, 'members', name, path)) } } });
     }
     members[name] = { versions };
-    write(`members/${name}/project.json`, JSON.stringify(members[name], null, 2) + '\n');
+    const initialVersions = name === 'first' ? versions.slice(0, 1) : versions;
+    write(`members/${name}/project.json`, JSON.stringify({ versions: initialVersions }, null, 2) + '\n');
   }
   write('collection.json', JSON.stringify(collection, null, 2) + '\n');
   write('outputs/v1/lineup.png', 'synthetic collection output\n');
-  const result = pinCollection(dir, 'One earlier build and one latest build.', new Date('2026-11-07T01:00:00Z'), ['first=1']);
+  const result = pinCollection(dir, 'One earlier build and one latest build.', new Date('2026-11-07T01:00:00Z'));
   if (result.result === null) throw Error(JSON.stringify(result.refusals));
-  return JSON.stringify({ schema: 'rig-create/collection-pin-fixture@1', members, collection: JSON.parse(readFileSync(join(dir, 'collection.json'), 'utf8')) }, null, 2) + '\n';
+  const writtenCollection = JSON.parse(readFileSync(join(dir, 'collection.json'), 'utf8')) as JsonObject;
+  const firstPin = ((writtenCollection.versions as JsonObject[])[0]!.pins as JsonObject[])[0]!;
+  firstPin.selection = 'explicit';
+  write('collection.json', JSON.stringify(writtenCollection, null, 2) + '\n');
+  write('members/first/project.json', JSON.stringify(members.first, null, 2) + '\n');
+  return JSON.stringify({ schema: 'rig-create/collection-pin-fixture@1', members, collection: writtenCollection }, null, 2) + '\n';
 }
 
 if (import.meta.main) {

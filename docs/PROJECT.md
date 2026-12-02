@@ -790,7 +790,7 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.71.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 

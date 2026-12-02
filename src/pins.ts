@@ -27,7 +27,7 @@ export function runningCreateVersion(): string {
  */
 export const PINNED_PACKAGES = {
   '@rig-c/core': '3.12.0',
-  '@rig-c/parts': '2.71.0',
+  '@rig-c/parts': '2.72.0',
 } as const satisfies Record<string, string>;
 
 /** Exact dependencies `init` writes into a new project or collection manifest. */

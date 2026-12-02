@@ -13,6 +13,8 @@ import { Refusal } from '../src/refusal.ts';
 import { readTemplate, type JsonObject } from '../src/templates.ts';
 import { cli, tempDir } from './helpers.ts';
 
+import { retainedPlanRequest } from './retained-plan-runtime.ts';
+
 const roots: string[] = [];
 const path = 'project.json.owner.language';
 const now = Date.parse('2026-11-20T06:00:00Z');
@@ -72,8 +74,10 @@ test('plan, question and draft publication refuse an undeclared language before 
   const root = fixture({ ...freshProjectRecord('synthetic', now), drafts: [{ id: 'synthetic' }] });
   const file = join(root, 'project.json');
   const original = readFileSync(file);
-  for (const target of [['--plan'], ['--question', 'rig_type'], ['--draft', 'synthetic']]) {
-    const result = cli(['job', 'open', root, '--reviewer', 'owner', '--role', 'owner', ...target], root, env);
+  const historical = Bun.spawnSync({ ...retainedPlanRequest(root, 'owner', now), cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
+  const current = [['--question', 'rig_type'], ['--draft', 'synthetic']].map(target =>
+    cli(['job', 'open', root, '--reviewer', 'owner', '--role', 'owner', ...target], root, env));
+  for (const result of [{ code: historical.exitCode, stdout: historical.stdout.toString(), stderr: historical.stderr.toString() }, ...current]) {
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('OWNER_LANGUAGE_MISSING');
     expect(result.stderr).toContain(path);

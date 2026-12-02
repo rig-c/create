@@ -15,6 +15,7 @@ import { closeCreateJob, openCreateJob, openDraftPublication, openRecordPublicat
 import { acknowledgePublication, enqueuePublication, failPublication, isRecordResult, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { draftPublicationContext, prepareLiveManifest, readPublished } from '../src/job-publication.ts';
 import { draftPublicationResult, jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
+import { runRetainedPlan } from './retained-plan-runtime.ts';
 import { hostPortRefuses } from '../src/job-host-state.ts';
 import { plantHistoricalAdvance } from './fixtures.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -262,7 +263,7 @@ test.each(['record', 'draft'] as const)('#827 reconcile drains a pending plan an
       };
     `);
     const openArgs = ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner'];
-    const planOpen = await cli(root, [...openArgs, '--plan']);
+    const planOpen = await runRetainedPlan(root, 'synthetic-owner', Date.now());
     rmSync(config);
     expect(planOpen).toMatchObject({ exit: 1, stderr: expect.stringMatching(/^JOB_PUBLISH_PENDING:.*JOB_HOST_ATTACH_REFUSED/) });
     expect(readFileSync(file)).toEqual(before);

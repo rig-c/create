@@ -15,6 +15,7 @@ import { checkProject, testClock, TEST_NOW } from './clock.ts';
 import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, step, waypoint } from './fixtures.ts';
 import { cli, clockedCli, ownerChatArgs, run as runProcess, tempDir, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
+import { retainedPlanRequest } from './retained-plan-runtime.ts';
 
 const CHECKPOINTS = join(import.meta.dir, '../templates/example-chain/checkpoints');
 const STALE = 'PLAN_STEP_PREDATES_ANSWER';
@@ -101,10 +102,17 @@ function draftAndAnswer(fixture: ReturnType<typeof prepare>, phase: 'rig' | 'pos
   expect(obj(option(read(root), basis).guide).at).toBe(testClock.iso());
 }
 
-const jobOpen = ['job', 'open', '--plan', '--reviewer', 'user', '--role', 'owner'];
+function retainedPlanPreflight(root: string, env: Record<string, string>) {
+  const proc = Bun.spawnSync({
+    ...retainedPlanRequest(root, 'user', testClock.now()), cwd: root, env, stdout: 'pipe', stderr: 'pipe',
+  });
+  return { code: proc.exitCode ?? -1, stdout: proc.stdout.toString(), stderr: proc.stderr.toString() };
+}
 
 async function assertSignoffAsk({ root, env, run }: Pick<ReturnType<typeof prepare>, 'root' | 'env' | 'run' | 'stage'>): Promise<void> {
-  const proc = Bun.spawn([process.execPath, ...clockedCli(), ...jobOpen], { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
+  const proc = Bun.spawn({
+    ...retainedPlanRequest(root, 'user', testClock.now()), cwd: root, env, stdout: 'pipe', stderr: 'pipe',
+  });
   const errors = new Response(proc.stderr).text();
   const reader = proc.stdout.getReader();
   const decoder = new TextDecoder();
@@ -152,7 +160,7 @@ test.each(['rig', 'post'] as const)('#561 %s answer is recordable, then check an
 
   const before = treeDigest(root);
   const sign = () => run('signoff', stage, '--by', 'user', ...ownerChatArgs(words));
-  for (const attempt of [() => run(...jobOpen), sign]) {
+  for (const attempt of [() => retainedPlanPreflight(root, fixture.env), sign]) {
     const refused = attempt();
     expect(refused).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining(`${STALE}: ${stepPath}`) });
     expect(treeDigest(root)).toEqual(before);
@@ -451,7 +459,7 @@ test('#561 approving an uncovered rig step leaves a stale step repairable', () =
 
 test('#561 job open refuses a stale step covered by a post-interview re-sign at post', async () => {
   const fixture = prepare('post');
-  const { root, id, basis, stage, words, run } = fixture;
+  const { root, id, basis, stage, words } = fixture;
   draftAndAnswer(fixture, 'post');
   testClock.set(T0 + 3_000);
   expect(planCommand(['revise', id, root, '--by', 'agent', '--reason', 'Reviewed the initial camera guide.'], testClock.now()).exit).toBe(0);
@@ -496,7 +504,7 @@ test('#561 job open refuses a stale step covered by a post-interview re-sign at 
   testClock.set(T0 + 7_000);
   const correctComposition = register('post_composition');
   const before = treeDigest(root);
-  expect(run(...jobOpen)).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining(`${STALE}: ${stepPath}`) });
+  expect(retainedPlanPreflight(root, fixture.env)).toMatchObject({ code: 1, stdout: '', stderr: expect.stringContaining(`${STALE}: ${stepPath}`) });
   expect(treeDigest(root)).toEqual(before);
 
   testClock.set(T0 + 8_000);

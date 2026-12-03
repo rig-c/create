@@ -39,6 +39,7 @@ export interface CommentClosure {
   readonly by: 'agent';
   readonly at: string;
   readonly after: CommentFileBinding[];
+  readonly no_change?: true;
   readonly reason?: string;
 }
 
@@ -150,6 +151,18 @@ function invalid(path: string, detail: string): never {
   refuse(invalidCode, `project.json.${path}: ${detail}; use rig-create comment --close <index> --act-sha256 <sha256> --after <path>=<sha256> with the comment receipt hash and the changed file hashes`);
 }
 
+function invalidNoChange(path: string, detail: string): never {
+  refuse(invalidCode, `project.json.${path}: ${detail}; use --no-change with a nonblank --reason or --reason-file and omit --after, or use --after for changed files and omit --no-change`);
+}
+
+function closureBindings(row: JsonObject, path: string): CommentFileBinding[] {
+  if (row.no_change === undefined) return parseAfterArray(row.after, path);
+  if (row.no_change !== true || !Array.isArray(row.after) || row.after.length !== 0 || !nonblank(row.reason)) {
+    invalidNoChange(path, 'a no-change closure requires no_change: true, after: [] and a nonblank reason');
+  }
+  return [];
+}
+
 function parseAfterArray(value: unknown, path: string): CommentFileBinding[] {
   if (!Array.isArray(value) || value.length === 0) {
     invalid(path, 'after must be a non-empty array of { path, sha256 } bindings for the files changed in response');
@@ -211,11 +224,11 @@ export function checkCommentClosures(
     const path = `${fieldName}[${index}]`;
     collect(path, () => {
       if (!isObject(row)) invalid(path, 'expected a closure object');
-      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason']);
+      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change']);
       if (Object.keys(row).some(key => !allowed.has(key))
         || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment) || row.comment < 0
         || !hex64(row.act_sha256) || row.by !== 'agent' || !(clock(row.at) <= now)
-        || (row.reason !== undefined && !nonblank(row.reason))) {
+        || (row.no_change === undefined && row.reason !== undefined && !nonblank(row.reason))) {
         invalid(path, 'invalid closure identity, actor, reason or clock');
       }
       const entry = comments[row.comment];
@@ -229,7 +242,7 @@ export function checkCommentClosures(
       if (counts.get(row.comment) !== 1) {
         invalid(path, `multiple closures claim comments[${row.comment}]`);
       }
-      const after = parseAfterArray(row.after, path);
+      const after = closureBindings(row, path);
       const sawByPath = new Map(asArray(entry.saw).filter(isObject)
         .filter(item => typeof item.path === 'string' && typeof item.sha256 === 'string')
         .map(item => [String(item.path), String(item.sha256)]));
@@ -276,6 +289,7 @@ export function prepareCommentClosure(
     actSha256: string;
     by: string;
     afterSpecs: readonly string[];
+    noChange?: boolean;
     reason?: string;
   },
 ): { row: CommentClosure; index: number; replay: boolean } {
@@ -283,10 +297,13 @@ export function prepareCommentClosure(
   if (!Number.isSafeInteger(input.comment) || input.comment < 0 || !hex64(input.actSha256)) {
     invalid(fieldName, 'supply a non-negative comment index and a 64-hex --act-sha256');
   }
-  if (input.reason !== undefined && !nonblank(input.reason)) {
+  if (input.noChange && input.afterSpecs.length !== 0) {
+    invalidNoChange(fieldName, '--no-change cannot be combined with --after');
+  }
+  if (!input.noChange && input.reason !== undefined && !nonblank(input.reason)) {
     invalid(fieldName, 'closure reason must not be blank');
   }
-  if (input.afterSpecs.length === 0) {
+  if (!input.noChange && input.afterSpecs.length === 0) {
     invalid(fieldName, 'supply at least one --after <path>=<sha256> binding for the files changed in response');
   }
 
@@ -305,6 +322,7 @@ export function prepareCommentClosure(
     act_sha256: input.actSha256,
     by: 'agent' as const,
     after: parsed,
+    ...(input.noChange ? { no_change: true as const } : {}),
     ...(input.reason === undefined ? {} : { reason: input.reason }),
   };
 
@@ -389,12 +407,16 @@ export function withCurrentComments<Report extends {
   const actMoves: CommentActMove[] = next.stage === PAUSED_STAGE ? [] : comments.flatMap((view): CommentActMove[] => {
     if (view.status !== 'current' || view.closed || view.act_sha256 === null) return [];
     const field = `comments[${view.comment}]`;
+    const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
+    const move = { role: 'agent' as const, field, awaits: field };
     return [{
-      role: 'agent',
-      field,
-      awaits: field,
-      command: `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256} --after '<path>=<sha256>'`,
+      ...move,
+      command: `${command} --after '<path>=<sha256>'`,
       act: `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+    }, {
+      ...move,
+      command: `${command} --no-change --reason '<reason>'`,
+      act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
     }];
   });
 

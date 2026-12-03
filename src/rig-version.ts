@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, posix, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectItems, isObject, itemFor, type Ctx, type Finding } from './check.ts';
 import { answerValueCandidates, INTERVIEW_DECISION_VALUE_SINCE, pushDatedValueFindings } from './answer-value-candidates.ts';
+import { successfulBuildReportGates } from './build-report.ts';
 export { INTERVIEW_DECISION_VALUE_SINCE };
 import { literalFile } from './choices.ts';
 import { configInputReferences } from './config-inputs.ts';
@@ -778,9 +779,7 @@ export function rigRegistrationFindings(dir: string, project: JsonObject, warnin
           && dirname(f.path) === `${idleRoot}/${set.dir}` && /^f\d+\.png$/.test(f.path.split('/').at(-1)!));
         if (frames.length !== set.written) throw Error('idle frame inventory differs from the producer written count');
       }
-      const compile = JSON.parse(bytesAt(dir, record.compile).toString()) as Json;
-      if (!isObject(compile) || compile.spec !== 'build-report/1' || compile.command !== 'build' || !Array.isArray(compile.gates)
-        || compile.gates.length === 0 || compile.gates.some(g => !isObject(g) || !Array.isArray(g.failures) || g.failures.length > 0)) throw Error('retain the successful producer build-report/1');
+      successfulBuildReportGates(bytesAt(dir, record.compile));
     } catch (error) { add('RIG_REGISTRATION_FILE_INVALID', 'registration.files', String(error)); }
   }
   return findings;

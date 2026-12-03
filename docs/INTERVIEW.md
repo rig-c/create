@@ -45,6 +45,8 @@ No check reads the sections.
 | `motion` | `motion` |
 | `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
+Set `physics_required: true` on the executable `constraints` row with `plan add`, `plan revise` or `plan replace` and `--physics-required` when the plan calls for physics. Clear it with `plan revise constraints --no-physics-required`.
+
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...
 rig-create plan feedback <step> [<project dir>] --words-file <file> --by <who said it>

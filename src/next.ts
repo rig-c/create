@@ -35,6 +35,7 @@ import {
   isCurrentPathProject,
   isObject,
   loadCollection,
+  PLANNED_RIG_PHYSICS_MISSING,
   postNotPassed,
   type CheckReport,
   type Finding,
@@ -2233,6 +2234,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || w.code === 'INTERVIEW_VALUE_UNANSWERED'
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
+    || w.code === PLANNED_RIG_PHYSICS_MISSING
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);

@@ -69,7 +69,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, isCurrentProject } from './current.ts';
+import { currentFindings, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentProject } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
@@ -109,6 +109,7 @@ import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawal
 import { CURRENT_POST_QUESTION, deriveWaypoints, FRAMING_IDS, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
 
 export const PROJECT_SCHEMA = 'rig-create/project@0';
+export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
@@ -1102,7 +1103,15 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkReviewPackages(ctx);
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
   const currentInfo: { motionProvenance?: JsonObject } = {};
-  if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+  if (!options.recordPublication) {
+    refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    if (steps.some(step => step.id === 'constraints' && step.phase === 'rig' && step.record.physics_required === true)
+      && currentRigPhysicsConstraintCount(dir, project) === 0) {
+      const path = 'plan.steps[constraints].physics_required';
+      warnings.push({ code: PLANNED_RIG_PHYSICS_MISSING, path,
+        message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Revise the constraints plan or build and record the rig with physics constraints.` });
+    }
+  }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
     const move = asArray(project.advances).at(-1);
     if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {

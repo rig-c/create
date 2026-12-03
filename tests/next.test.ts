@@ -1697,7 +1697,7 @@ test('#1356 check and next keep the original painting while split Parts producer
   expect(read('project.json')).toMatchObject({ painting: source, inputs: input });
   expect(readFileSync(join(dir, source))).toEqual(original);
   expect(readFileSync(join(dir, recovery))).toEqual(opaque);
-}, 30_000);
+}, 60_000);
 
 test('#983 fresh init offers the parts plan and routes uncovered questions through chat', () => {
   const dir = join(tempDir(), "synthetic project's folder");

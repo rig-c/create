@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -7,7 +7,8 @@ import { FALLBACK_IDENTITY, GITIGNORE, IGNORED_DIRS, TRACKED_EMPTY_DIRS, package
 import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies, runningCreateVersion } from '../src/pins.ts';
 import { checkProject } from '../src/check.ts';
 import { readTemplate } from '../src/templates.ts';
-import { cli, gitEnv, run, stagedCreateRegistry, tempDir } from './helpers.ts';
+import { cli, gitEnv, run, stagedCreateRegistry, tempDir, type Run } from './helpers.ts';
+import { lazySuiteTempDir, suiteGitEnv } from './lazy-suite-temp.ts';
 
 test('#1029 the step commit helper can be imported before init in a fresh process', () => {
   const helper = pathToFileURL(join(import.meta.dir, '../src/project-step-commit.ts')).href;
@@ -34,10 +35,17 @@ function listTree(dir: string, prefix = ''): string[] {
 }
 
 describe('init --no-install into an empty folder', () => {
-  const root = tempDir('rig-create-test-', { scope: 'suite' });
-  const env = gitEnv(undefined, { scope: 'suite' });
-  const dir = join(root, 'demo-project');
-  const result = cli(['init', dir, '--no-install'], root, env);
+  const newSuiteDir = lazySuiteTempDir();
+  let env: Record<string, string>;
+  let dir: string;
+  let result: Run;
+
+  beforeAll(() => {
+    const root = newSuiteDir();
+    env = suiteGitEnv(root);
+    dir = join(root, 'demo-project');
+    result = cli(['init', dir, '--no-install'], root, env);
+  });
 
   test('exits 0 and prints the path and the next step', () => {
     expect(result.stderr).toBe('');

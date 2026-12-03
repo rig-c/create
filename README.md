@@ -68,3 +68,11 @@ work changes, the agent rebuilds the results that depend on it.
 See the [worked project](templates/example-current/project.json) or
 [adopt retained outputs from a numbered project](docs/PROJECT.md#adopting-existing-numbered-outputs).
 [MIT licence](LICENSE)
+
+## Test suite tempfile check
+
+From the checkout, run `bun scripts/tmp-leak-check.ts` to run the full suite
+with the same tempfile check as CI. The checker gives the child a private temp
+directory and reports new top-level `rig-create-*` entries after it exits.
+Set `RIG_CREATE_KEEP_TMP=1` to retain that directory for inspection. Leaks
+still fail the check.

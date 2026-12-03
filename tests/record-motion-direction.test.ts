@@ -1,6 +1,5 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
@@ -21,7 +20,8 @@ import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, testClock } from './clock.ts';
 import { composeFixture } from './direction-compose-fixture.ts';
 import { fixture } from './fixtures.ts';
-import { clockedCli, gitEnv, keepTempDirs, ownerChatArgs, run } from './helpers.ts';
+import { clockedCli, gitEnv, ownerChatArgs, run } from './helpers.ts';
+import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 import { sceneFixture } from './scene-fixture.ts';
 
 afterEach(() => testClock.reset());
@@ -674,17 +674,11 @@ describe('#992 real compose from next in two folders', () => {
   const templateDir = join(repo, 'templates/example-current');
   const cliAt = join(import.meta.dir, 'cli-at.ts');
   const now = EXAMPLE_ANCHOR + 60_000;
-  let suiteRoot = '';
+  const newSuiteDir = lazySuiteTempDir('rig-create-992-');
   let dirA = '';
   let dirB = '';
   let composeCmdA = '';
   let composeCmdB = '';
-
-  const cleanupSuite = () => {
-    if (suiteRoot && !keepTempDirs()) rmSync(suiteRoot, { recursive: true, force: true });
-  };
-  afterAll(cleanupSuite);
-  process.on('exit', cleanupSuite);
 
   function buildDirectionFromNext(targetDir: string, env: Record<string, string>): string {
     cpSync(templateDir, targetDir, { recursive: true });
@@ -730,7 +724,7 @@ describe('#992 real compose from next in two folders', () => {
   }
 
   beforeAll(() => {
-    suiteRoot = mkdtempSync(join(tmpdir(), 'rig-create-992-'));
+    const suiteRoot = newSuiteDir();
     const binDir = join(suiteRoot, 'bin');
     mkdirSync(binDir, { recursive: true });
     const createBin = join(binDir, 'rig-create');

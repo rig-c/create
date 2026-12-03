@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -20,6 +20,7 @@ import { TEST_NOW } from './clock.ts';
 import { syntheticLedgerReport } from './fix-ledger-report-fixture.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { gitEnv, run, tempDir, treeDigest, type Run, copyDraftRigOut } from './helpers.ts';
+import { assertInterruptedGitCommit, RECORD_INTERRUPTED_GIT_TRACE } from './interrupted-git-commit.ts';
 
 const load = createRequire(import.meta.url);
 const { newRaster } = load('@rig-c/parts/src/raster/types.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/types.ts');
@@ -99,6 +100,7 @@ done
 if "$commit" && "$only" && "$writer"; then
   if [ -n "$RIG_TEST_KILL_MARKER" ]; then
     test "$PPID" = "$RIG_TEST_WRITER_PID" || exit 71
+    ${RECORD_INTERRUPTED_GIT_TRACE}
     printf '%s\\n' "$PPID" > "$RIG_TEST_KILL_MARKER" || exit 72
     kill -KILL "$PPID" || exit 73
     exit 74
@@ -121,14 +123,8 @@ exec "$RIG_TEST_REAL_GIT" "$@"
 }
 
 function interruptedCommit(repo: Repo, writer: string, atMs: number, ...args: string[]): void {
-  const marker = join(tempDir(), 'killed-writer');
-  const faulty = commitFault(repo, writer, marker);
-  const interrupted = Bun.spawnSync(['/bin/sh', '-c', 'export RIG_TEST_WRITER_PID=$$; exec "$@"', 'writer', ...cliArgv(atMs, ...args)], {
-    cwd: repo.dir, env: faulty.env, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
-  });
-  expect(interrupted.exitedDueToTimeout).not.toBe(true);
-  expect(['SIGKILL', 9]).toContain(interrupted.signalCode ?? '<none>');
-  expect(readFileSync(marker, 'utf8')).toBe(`${interrupted.pid}\n`);
+  const marker = join(realpathSync(tempDir()), 'killed-writer');
+  assertInterruptedGitCommit(commitFault(repo, writer, marker), cliArgv(atMs, ...args), marker);
 }
 
 function keyedSceneDoc(zoom = 1.25): JsonObject {

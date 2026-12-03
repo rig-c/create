@@ -1,6 +1,5 @@
-import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { expect, test } from 'bun:test';
+import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   JOB_ACT_SCHEMA,
@@ -18,14 +17,14 @@ import {
   parseMeshEditsAct,
   parseRecordAct,
   prepareJobRecordSource,
-  type JobOwnerHost,
 } from '@rig-c/review/job-host';
 import reviewPackage from '@rig-c/review/package.json';
 import { closeCreateJob, openCreateJob } from '../src/job-host.ts';
-import { jobHostStateRoot, jobPrivateRoot, readWriterBinding } from '../src/job-outbox.ts';
+import { readWriterBinding } from '../src/job-outbox.ts';
 import { currentJobIdentity, JOB_BINDING_ID, JOB_ENUMERATOR_ID, JOB_READER_ID } from '../src/job-publication.ts';
 import { Refusal } from '../src/refusal.ts';
 import { decodeReviewAct, decodeReviewResponse, isRecordPicksAct, picksActComments } from '../src/review-act.ts';
+import { tempDir } from './helpers.ts';
 import { isSourceLinkedRun } from './source-only.ts';
 
 function expectRefusalCode(fn: () => unknown, code: string): void {
@@ -38,21 +37,8 @@ function expectRefusalCode(fn: () => unknown, code: string): void {
   }
 }
 
-const dirs: string[] = [];
-const hosts: JobOwnerHost[] = [];
-
-afterEach(() => {
-  for (const host of hosts.splice(0)) host.stop();
-  for (const root of dirs.splice(0)) {
-    rmSync(jobPrivateRoot(root), { recursive: true, force: true });
-    rmSync(jobHostStateRoot(root), { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 function makeProject(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'rig-create-review-280-')));
-  dirs.push(root);
+  const root = realpathSync(tempDir('rig-create-review-280-'));
   writeFileSync(
     join(root, 'project.json'),
     `${JSON.stringify({
@@ -133,27 +119,30 @@ test('installed Review exports the act and previous-draft contracts and retains 
 test('openCreateJob enables record publication while retaining the package attachment schemas', async () => {
   const root = makeProject();
   const host = await openCreateJob(root, { id: 'synthetic-owner', role: 'owner' }, Date.now());
-  hosts.push(host);
+  try {
+    expect(host.session.publicationMode).toBe('record-and-package');
+    expect(host.session.apiSchema).toBe(JOB_API_V3_SCHEMA);
 
-  expect(host.session.publicationMode).toBe('record-and-package');
-  expect(host.session.apiSchema).toBe(JOB_API_V3_SCHEMA);
+    const binding = readWriterBinding(root);
+    expect(binding).not.toBeNull();
+    expect(binding?.identity).toMatchObject({
+      publicationMode: 'record-and-package',
+      apiSchema: JOB_API_SCHEMA,
+      actSchema: JOB_ACT_SCHEMA,
+    });
+    const hostDescriptor = JSON.parse(
+      readFileSync(join(binding!.identity.stateDir, 'job-ui', `${host.session.jobId}.json`), 'utf8'),
+    ) as Record<string, unknown>;
+    expect(hostDescriptor.apiSchema).toBe('rig-review/job-api@2');
+    expect(hostDescriptor.actSchema).toBe('rig-review/act@2');
+    expect(hostDescriptor.publicationMode).toBe('record-and-package');
+    expect(hostDescriptor.recordReaderId).toBe(JOB_READER_ID);
 
-  const binding = readWriterBinding(root);
-  expect(binding).not.toBeNull();
-  expect(binding?.identity).toMatchObject({
-    publicationMode: 'record-and-package',
-    apiSchema: JOB_API_SCHEMA,
-    actSchema: JOB_ACT_SCHEMA,
-  });
-  const hostDescriptor = JSON.parse(
-    readFileSync(join(binding!.identity.stateDir, 'job-ui', `${host.session.jobId}.json`), 'utf8'),
-  ) as Record<string, unknown>;
-  expect(hostDescriptor.apiSchema).toBe('rig-review/job-api@2');
-  expect(hostDescriptor.actSchema).toBe('rig-review/act@2');
-  expect(hostDescriptor.publicationMode).toBe('record-and-package');
-  expect(hostDescriptor.recordReaderId).toBe(JOB_READER_ID);
-
-  await closeCreateJob(root);
+    await closeCreateJob(root);
+  } finally {
+    // Stop the host before tempDir's test cleanup removes its state.
+    host.stop();
+  }
 });
 
 test('record-act reader validates admitted act@4 kinds and preserves unsupported kinds and API@3 envelopes', () => {

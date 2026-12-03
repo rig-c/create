@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -24,7 +24,8 @@ import { renderCollectionGuide } from '../src/collection.ts';
 import { RETIRED_NUMBERED_COMMANDS } from '../src/cli.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { STAGE_VALUES } from '../src/stages.ts';
-import { cli, gitEnv, run, stagedCreateRegistry, tempDir } from './helpers.ts';
+import { cli, gitEnv, run, stagedCreateRegistry, tempDir, type Run } from './helpers.ts';
+import { lazySuiteTempDir, suiteGitEnv } from './lazy-suite-temp.ts';
 
 const REPO = join(import.meta.dir, '..');
 const reference = readFileSync(join(REPO, 'docs', AGENT_REFERENCE), 'utf8');
@@ -131,11 +132,19 @@ function anchorsOf(markdown: string): Set<string> {
 }
 
 describe('init --no-install writes the agent guide', () => {
-  const root = tempDir('rig-create-test-', { scope: 'suite' });
-  const env = gitEnv(undefined, { scope: 'suite' });
-  const dir = join(root, 'guide-project');
-  const result = cli(['init', dir, '--no-install'], root, env);
-  const agents = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+  const newSuiteDir = lazySuiteTempDir();
+  let env: Record<string, string>;
+  let dir: string;
+  let result: Run;
+  let agents: string;
+
+  beforeAll(() => {
+    const root = newSuiteDir();
+    env = suiteGitEnv(root);
+    dir = join(root, 'guide-project');
+    result = cli(['init', dir, '--no-install'], root, env);
+    agents = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+  });
 
   test('init succeeds', () => {
     expect(result.stderr).toBe('');

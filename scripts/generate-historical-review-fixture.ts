@@ -2,6 +2,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, syml
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
+import { runChildSyncBytes } from '../tests/child-deadline.ts';
 import { arr, materializeFixture, obj, retainSignoffs, version, withdrawSignature } from '../tests/fixtures.ts';
 import { generatorArgs } from './generator-args.ts';
 import { generateHistoricalReviewActFixtures } from './historical-review-act-fixtures.ts';
@@ -46,9 +47,9 @@ async function generate(out: string, scratch: string, check: boolean): Promise<n
     const root = join(scratch, dir);
     mkdirSync(root);
     writeFileSync(join(root, 'package.json'), '{"private":true}\n');
-    const install = Bun.spawnSync(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', writer],
-      { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
-    if (install.exitCode !== 0) throw Error(`${writer} install exited ${install.exitCode}\n${install.stderr}`);
+    const install = runChildSyncBytes(['npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', writer],
+      { cwd: root, env, timeoutMs: 90_000 });
+    if (install.code !== 0) throw Error(`${writer} install exited ${install.code}\n${install.stderr}`);
     return root;
   }
   const firstInstall = installRelease(firstRelease, 'first-release');
@@ -56,10 +57,10 @@ async function generate(out: string, scratch: string, check: boolean): Promise<n
   const firstModules = join(firstInstall, 'node_modules');
   function invoke(writer: string, root: string, cwd: string, at: string, args: string[]): Buffer {
     const cli = join(root, 'node_modules/@rig-c/create/src/cli.ts');
-    const result = Bun.spawnSync([process.execPath, '--preload', clock, cli, ...args], {
-      cwd, env: { ...env, FIXTURE_NOW: at }, stdout: 'pipe', stderr: 'pipe',
+    const result = runChildSyncBytes([process.execPath, '--preload', clock, cli, ...args], {
+      cwd, env: { ...env, FIXTURE_NOW: at }, timeoutMs: 25_000,
     });
-    if (result.exitCode !== 0) throw Error(`${writer} ${args.slice(0, 2).join(' ')} exited ${result.exitCode}\n${result.stderr}`);
+    if (result.code !== 0) throw Error(`${writer} ${args.slice(0, 2).join(' ')} exited ${result.code}\n${result.stderr}`);
     return result.stdout;
   }
   const run = (at: string, ...args: string[]) => invoke(release, lastInstall, scratch, at, args);

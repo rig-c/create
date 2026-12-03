@@ -2,12 +2,17 @@ import { deepStrictEqual, equal, ok } from 'node:assert/strict';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
+import { runChild } from '../tests/child-deadline.ts';
 
 const fixtures = join(import.meta.dir, '../tests/fixtures/historical-review');
 const inputs = join(fixtures, 'package-events/inputs');
 const preload = join(fixtures, 'acts/fold-signoff-actor/preload.js');
 const archivedChain = join(import.meta.dir, '../templates/example-chain');
 const at = '2026-11-29T12:00:00.000Z';
+const hostDeadlineMs = 20_000;
+const shutdownGraceMs = 2_000;
+const reapGraceMs = 1_000;
+const tailBytes = 4096;
 const sha = (bytes: Buffer | string): string => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
 const json = <T>(bytes: string | Buffer): T => JSON.parse(bytes.toString()) as T;
 
@@ -87,14 +92,67 @@ async function* lines(stream: ReadableStream<Uint8Array>): AsyncGenerator<Buffer
   }
 }
 
-async function ownerUrl(stream: ReadableStream<Uint8Array>): Promise<URL> {
+function drainHostPipe(stream: ReadableStream<Uint8Array>, onChunk?: (chunk: Uint8Array) => void) {
+  const reader = stream.getReader();
+  let tail = Buffer.alloc(0);
+  let finished = false;
+  const done = (async () => {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        tail = Buffer.concat([tail, value.subarray(-tailBytes)]).subarray(-tailBytes);
+        onChunk?.(value);
+      }
+    } finally {
+      finished = true;
+      reader.releaseLock();
+    }
+  })();
+  return {
+    done,
+    tail: () => tail.toString('utf8'),
+    finished: () => finished,
+    cancel() {
+      if (!finished) void reader.cancel().catch(() => {});
+    },
+  };
+}
+
+function watchHostStdout(stream: ReadableStream<Uint8Array>) {
+  const owner = Promise.withResolvers<URL>();
+  const decoder = new TextDecoder();
   let url: URL | undefined;
-  for await (const bytes of lines(stream)) {
-    const line = bytes.toString();
-    if (line.startsWith('http://127.0.0.1:') && line.includes('#cap=')) url = new URL(line.trim());
-    if (url && line.startsWith('job: asked ')) return url;
+  let pending = '';
+  let ready = false;
+  const output = drainHostPipe(stream, chunk => {
+    if (ready) return;
+    pending += decoder.decode(chunk, { stream: true });
+    for (let end; (end = pending.indexOf('\n')) !== -1;) {
+      const line = pending.slice(0, end);
+      pending = pending.slice(end + 1);
+      if (line.startsWith('http://127.0.0.1:') && line.includes('#cap=')) url = new URL(line.trim());
+      if (url && line.startsWith('job: asked ')) {
+        ready = true;
+        pending = '';
+        owner.resolve(url);
+        return;
+      }
+    }
+  });
+  return { ...output, owner: Promise.race([owner.promise, output.done.then(() => {
+    throw Error('Historical Review exited before publishing a package ask');
+  })]) };
+}
+
+async function finishesWithin(completion: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+  const deadline = Promise.withResolvers<boolean>();
+  const timer = setTimeout(() => deadline.resolve(false), timeoutMs);
+  try {
+    return await Promise.race([completion.then(() => true, () => false), deadline.promise]);
+  } finally {
+    clearTimeout(timer);
   }
-  throw Error('Historical Review exited before publishing a package ask');
 }
 
 async function generateCase(out: string, work: string, firstInstall: string, fixture: PackageCase): Promise<void> {
@@ -108,25 +166,43 @@ async function generateCase(out: string, work: string, firstInstall: string, fix
   cpSync(join(firstInstall, 'package-lock.json'), join(root, 'package-lock.json'));
   cpSync(preload, join(root, 'fixture-preload.js'));
   writeFileSync(join(root, 'bunfig.toml'), 'preload = ["./fixture-preload.js"]\n');
-  const launch = (step: string, args: string[]) => Bun.spawn([process.execPath, join(modules, '@rig-c/create/src/cli.ts'), ...args], {
-    cwd: root, stdout: 'pipe', stderr: 'pipe', timeout: 25_000,
-    env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, RIG_REVIEW_STATE_DIR: join(work, 'review-state'),
-      HISTORICAL_ACT_NOW: at, HISTORICAL_ACT_PORT_FILE: portFile, HISTORICAL_ACT_UUID_PREFIX: sha(`${fixture.name}:${step}`).slice(0, 8) },
+  const cli = [process.execPath, join(modules, '@rig-c/create/src/cli.ts')];
+  const env = (step: string) => ({
+    ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, RIG_REVIEW_STATE_DIR: join(work, 'review-state'),
+    HISTORICAL_ACT_NOW: at, HISTORICAL_ACT_PORT_FILE: portFile, HISTORICAL_ACT_UUID_PREFIX: sha(`${fixture.name}:${step}`).slice(0, 8),
   });
   const direction = fixture.input === 'direction';
   if (direction) {
     const words = join(work, 'reopen-words.txt');
     writeFileSync(words, 'Synthetic owner reopens direction review.\n');
-    const reopen = launch('reopen', ['reopen', 'direction-review', root, '--by', 'user', '--verbatim-file', words]);
-    const [exit, , stderr] = await Promise.all([reopen.exited, new Response(reopen.stdout).text(), new Response(reopen.stderr).text()]);
-    equal(exit, 0, `Historical direction reopen: ${stderr}`);
+    const reopen = await runChild([...cli, 'reopen', 'direction-review', root, '--by', 'user', '--verbatim-file', words],
+      { cwd: root, env: env('reopen'), timeoutMs: 25_000 });
+    equal(reopen.code, 0, `Historical direction reopen: ${reopen.stderr}`);
   }
-  const host = launch('host', ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner',
-    ...(direction ? ['--rig', '2'] : ['--draft', 'chain'])]);
-  const hostErrors = new Response(host.stderr).text();
-  const deadline = setTimeout(() => host.kill('SIGTERM'), 20_000);
+  const argv = [...cli, 'job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner',
+    ...(direction ? ['--rig', '2'] : ['--draft', 'chain'])];
+  const started = performance.now();
+  const host = Bun.spawn(argv, { cwd: root, env: env('host'), stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+  const stdout = watchHostStdout(host.stdout);
+  const stderr = drainHostPipe(host.stderr);
+  const exited = host.exited;
+  const completed = Promise.allSettled([exited, stdout.done, stderr.done]);
+  let stopping = false;
+  const isRunning = () => host.exitCode === null && host.signalCode === null;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    if (isRunning()) host.kill('SIGTERM');
+  };
+  const startupDeadline = Promise.withResolvers<undefined>();
+  const deadline = setTimeout(() => {
+    startupDeadline.resolve(undefined);
+    stop();
+  }, hostDeadlineMs);
+  let failure: { cause: unknown } | undefined;
   try {
-    const owner = await ownerUrl(host.stdout);
+    const owner = await Promise.race([stdout.owner, startupDeadline.promise]);
+    if (!owner) throw Error(`Historical Review did not publish a package ask within ${hostDeadlineMs} ms`);
     const address = new URL(owner.pathname, owner.origin);
     address.port = readFileSync(portFile, 'utf8');
     const ui = { Origin: owner.origin, 'X-Review-Capability': owner.hash.slice('#cap='.length), 'Content-Type': 'application/json' };
@@ -265,15 +341,35 @@ async function generateCase(out: string, work: string, firstInstall: string, fix
     }
     console.log(`${fixture.name}: UI and raw export HTTP 200, no still (HTTP 409 JOB_STILL_UNAVAILABLE)`);
   } catch (error) {
-    host.kill('SIGTERM');
-    const detail = await hostErrors;
-    throw Error(`${fixture.name}: ${String(error)}${detail ? `\n${detail}` : ''}`, { cause: error });
+    failure = { cause: error };
   } finally {
     clearTimeout(deadline);
-    if (host.exitCode === null) host.kill('SIGTERM');
-    await host.exited;
-    await hostErrors;
+    stop();
   }
+
+  const diagnostic = () => [
+    `argv=${JSON.stringify(argv)}`,
+    `cwd=${JSON.stringify(root)}`,
+    `pid=${host.pid} elapsed=${Math.round(performance.now() - started)} ms exit=${host.exitCode} signal=${host.signalCode}`,
+    'stdin=ignore (open=false)',
+    `stdout tail (up to ${tailBytes} bytes):\n${stdout.tail().replace(/#cap=[^\s]+/g, '#cap=<redacted>')}`,
+    `stderr tail (up to ${tailBytes} bytes):\n${stderr.tail()}`,
+  ].join('\n');
+  if (!await finishesWithin(completed, shutdownGraceMs)) {
+    const pending = [isRunning() && 'child exit', !stdout.finished() && 'stdout', !stderr.finished() && 'stderr']
+      .filter(Boolean).join(', ');
+    if (isRunning()) host.kill('SIGKILL');
+    // A descendant may hold a writer after the direct child exits.
+    stdout.cancel();
+    stderr.cancel();
+    const reaped = await finishesWithin(exited, reapGraceMs);
+    if (!reaped) host.unref();
+    const reap = reaped ? 'direct child reaped' : `direct child reap unconfirmed after ${reapGraceMs} ms`;
+    throw Error(`${fixture.name}: historical host shutdown exceeded ${shutdownGraceMs} ms (pending: ${pending}; ${reap})\n${diagnostic()}`, failure);
+  }
+  const rejected = (await completed).find(result => result.status === 'rejected');
+  if (!failure && rejected) failure = { cause: rejected.reason };
+  if (failure) throw Error(`${fixture.name}: ${String(failure.cause)}\n${diagnostic()}`, failure);
 }
 
 /** Capture the first published no-still direction and parts verdicts through their owner routes. */

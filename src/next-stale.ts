@@ -722,7 +722,7 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
   if (move.field === 'versions') return STAGE_OUTPUT[next.effective_stage];
 }
 
-function rigInputAssemblyChanges(dir: string, parts: unknown, config: string): string[] {
+function rigInputAssemblyChanges(dir: string, parts: Json | undefined, config: string): string[] {
   if (!isObject(parts)) return [];
   const manifest = partsAssemblyManifest(dir, parts);
   if (manifest === undefined) return [];

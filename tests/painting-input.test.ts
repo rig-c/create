@@ -138,26 +138,73 @@ test('#1356 input add --painting keeps the legacy plain success line', () => {
     stderr: expect.stringMatching(namedWarn) });
 });
 
-test('#1389 input painting and readers still warn for a source registered at the cutoff', () => {
-  testClock.set(cutoff);
-  const root = tempDir();
-  const dir = join(root, 'project');
-  const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
-  expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
-  const bytes = paintingPng(13);
-  writeFileSync(join(dir, painting), bytes);
-  expect(cli(['input', 'add', painting, '--origin', origin, '--json'], dir, env))
-    .toMatchObject({ code: 0, stderr: '' });
-  const project = join(dir, 'project.json');
-  const before = JSON.parse(readFileSync(project, 'utf8'));
-  expect(before.painting).toBeUndefined();
-  const entry = inputEntry(bytes);
-  testClock.set(cutoff + 1);
-  const result = cli(['input', 'painting', painting, '--json'], dir, env);
-  expect(result.code).toBe(0);
-  expect(result.stderr).toMatch(namedWarn);
-  expect(JSON.parse(result.stdout)).toEqual(entry);
-  expect(JSON.parse(readFileSync(project, 'utf8'))).toEqual({ ...before, painting });
-  expect(readFileSync(join(dir, painting))).toEqual(bytes);
-  expectBorderWarningOnRead(dir);
-});
+for (const { label, at } of [
+  { label: 'registration at the cutoff', at: new Date(cutoff).toISOString() },
+  { label: 'missing registration date', at: undefined },
+  { label: 'unreadable registration date', at: 'not a date' },
+]) {
+  test(`#1389 input painting refuses at the cutoff with ${label} while readers still warn on a stored declaration`, () => {
+    testClock.set(cutoff);
+    const root = tempDir();
+    const dir = join(root, 'project');
+    const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
+    expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+    const bytes = paintingPng(13);
+    const source = join(dir, painting);
+    writeFileSync(source, bytes);
+    const added = cli(['input', 'add', painting, '--origin', origin, '--json'], dir, env);
+    expect(added).toMatchObject({ code: 0, stderr: '' });
+    const entry = inputEntry(bytes);
+    expect(JSON.parse(added.stdout)).toEqual(entry);
+    const project = join(dir, 'project.json');
+    const record = JSON.parse(readFileSync(project, 'utf8'));
+    expect(record.painting).toBeUndefined();
+    expect(record.inputs).toEqual([entry]);
+    if (at !== entry.at) writeFileSync(project, JSON.stringify({ ...record, inputs: [{ ...entry, at }] }));
+    const before = readFileSync(project);
+
+    const result = cli(['input', 'painting', painting, '--json'], dir, env);
+    expect(result).toMatchObject({ code: 1, stdout: '' });
+    expect(result.stderr).toContain(`${refusal}: painting:`);
+    expect(result.stderr).toMatch(/flatten a copy onto a plain light background.*then register/i);
+    expect(result.stderr).not.toContain('input painting');
+    expect(readFileSync(project)).toEqual(before);
+    expect(readFileSync(source)).toEqual(bytes);
+    expect(existsSync(join(dir, '.input.lock'))).toBe(false);
+    expect(existsSync(join(dir, '.rig-create-job-write.lock'))).toBe(false);
+
+    // Seed a stored declaration from before the writer rule changed.
+    writeFileSync(project, JSON.stringify({ ...record, inputs: [{ ...entry, at }], painting }));
+    expectBorderWarningOnRead(dir);
+  });
+}
+
+for (const { label, declaredAt } of [
+  { label: 'before the cutoff', declaredAt: beforeCutoff },
+  { label: 'after the cutoff', declaredAt: cutoff + 1 },
+]) {
+  test(`#1389 input painting keeps the warning for a pre-cutoff registration declared ${label}`, () => {
+    testClock.set(beforeCutoff);
+    const root = tempDir();
+    const dir = join(root, 'project');
+    const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
+    expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+    const bytes = paintingPng(13);
+    writeFileSync(join(dir, painting), bytes);
+    expect(cli(['input', 'add', painting, '--origin', origin, '--json'], dir, env))
+      .toMatchObject({ code: 0, stderr: '' });
+    const project = join(dir, 'project.json');
+    const before = JSON.parse(readFileSync(project, 'utf8'));
+    expect(before.painting).toBeUndefined();
+    const entry = inputEntry(bytes);
+
+    testClock.set(declaredAt);
+    const result = cli(['input', 'painting', painting, '--json'], dir, env);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toMatch(namedWarn);
+    expect(JSON.parse(result.stdout)).toEqual(entry);
+    expect(JSON.parse(readFileSync(project, 'utf8'))).toEqual({ ...before, painting });
+    expect(readFileSync(join(dir, painting))).toEqual(bytes);
+    expectBorderWarningOnRead(dir);
+  });
+}

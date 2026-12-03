@@ -55,16 +55,14 @@ export function paintingBorderWarning(dir: string, painting: string): Finding {
     message: `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Keep the original unchanged. Flatten a copy onto a plain light background without changing the canvas size. Save it at a path the project can commit, such as ${copy}; if that name is occupied, choose an unused path and update --file. Then record the fully opaque PNG with: ${command}` };
 }
 
-export function paintingBorderNotice(dir: string, painting: string): string {
+/** Apply the write cutoff, honoring a prior registration when declaring a retained input. */
+export function paintingRegistrationNotice(dir: string, painting: string, bytes: Uint8Array, now: number, registeredAt?: string): string | undefined {
+  if (!transparentPaintingBorder(bytes)) return;
+  const cutoff = Date.parse(INPUT_PAINTING_BORDER_SINCE);
+  const registeredBeforeCutoff = registeredAt !== undefined && Date.parse(registeredAt) < cutoff;
+  if (now >= cutoff && !registeredBeforeCutoff) {
+    refuse('INPUT_PAINTING_BORDER_NOT_OPAQUE', `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Flatten a copy onto a plain light background without changing the canvas size, then register the flattened file under a new source name with init --painting or input add --painting.`);
+  }
   const { code, message } = paintingBorderWarning(dir, painting);
   return `WARN ${code}: ${message}`;
-}
-
-/** The two writers that register and declare a painting in a single command. */
-export function paintingRegistrationNotice(dir: string, painting: string, bytes: Uint8Array, now: number): string | undefined {
-  if (!transparentPaintingBorder(bytes)) return;
-  if (now >= Date.parse(INPUT_PAINTING_BORDER_SINCE)) {
-    refuse('INPUT_PAINTING_BORDER_NOT_OPAQUE', `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Flatten a copy onto a plain light background without changing the canvas size, then register the flattened file with init --painting or input add --painting.`);
-  }
-  return paintingBorderNotice(dir, painting);
 }

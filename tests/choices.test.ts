@@ -519,6 +519,28 @@ test('a later reopen preserves the historical choice but refuses selecting its s
   plantLegacyReopen(w.dir, 'parts', { by: 'user', wordsFile: join(w.dir,'words.txt') });expect(checkProject(w.dir).refusals).toEqual([]);
   const before=readFileSync(join(w.dir,'project.json'));expect(code(()=>interviewOptionsCommand(['motion',w.dir,'--file',w.path]))).toBe('INTERVIEW_OPTIONS_STALE');expect(readFileSync(join(w.dir,'project.json'))).toEqual(before);
 });
+test('option registration distinguishes a future draft from a stale source binding', () => {
+  const w = working('reference');
+  const record = join(w.dir, 'project.json');
+  const before = readFileSync(record);
+  const path = 'evidence/interview/replacement-reference.json';
+  const now = testClock.now();
+  const at = new Date(now).toISOString();
+  const future = new Date(now + 1).toISOString();
+  const set: JsonObject = { ...w.set, id: 'replacement-reference', drafted_at: future };
+  writeFileSync(join(w.dir, path), JSON.stringify(set));
+  const register = () => interviewOptionsCommand(['reference', w.dir, '--file', path]);
+  expect(register).toThrow(expect.objectContaining({
+    code: 'INTERVIEW_OPTIONS_FUTURE_DRAFT',
+    message: expect.stringContaining(`\`drafted_at\` ${future} is after the write time \`at\` ${at}; the timestamp is in the future`),
+  }));
+  expect(readFileSync(record)).toEqual(before);
+  set.drafted_at = at;
+  obj(arr(obj(set.context).files)[0]).sha256 = '0'.repeat(64);
+  writeFileSync(join(w.dir, path), JSON.stringify(set));
+  expect(register).toThrow(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_STALE' }));
+  expect(readFileSync(record)).toEqual(before);
+});
 
 test('later append-only source declarations keep historical selections readable and stale a new writer',()=>{
   const w=working('reference');answer(w);const p=load(w.dir);const bytes='later immutable input';writeFileSync(join(w.dir,'inputs/later.txt'),bytes);arr(p.inputs).push({path:'inputs/later.txt',sha256:sha256(Buffer.from(bytes)),origin:'synthetic later source'});save(w.dir,p);

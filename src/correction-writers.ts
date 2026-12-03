@@ -22,6 +22,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { applyMeshEdits, isMeshEditAct, type MeshEditAct, type MeshEditEntry, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
+import { afterWriteTime } from './write-time.ts';
 
 export const CORRECTION_HELP = `correction --adopt [<dir>]
 correction record [<dir>] --id <id> --path described|made --stage <review-stage>
@@ -148,9 +149,11 @@ function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, n
   // A comment's mesh carrier needs no verdict (#982); it still binds a retained rig or draft.
   const selectorKind = (act.source.selector as { kind?: unknown } | null | undefined)?.kind;
   if (!isMeshEditAct(act) || !['rig', 'draft'].includes(String(selectorKind))
-    || !Number.isFinite(Date.parse(act.at)) || Date.parse(act.at) > now) {
+    || !Number.isFinite(Date.parse(act.at))) {
     return meshDeltaRefusal('expected a finalized act@8 mesh edit or act@10 mesh carrier for a retained rig or draft; publish the rig or draft and send the edit there');
   }
+  const future = afterWriteTime('act.at', act.at, now);
+  if (future) return meshDeltaRefusal(`${future}; the timestamp is in the future; correct the clocks before retrying`);
   const selector = act.source.selector;
   const on = selector.kind === 'draft'
     ? meshDraftIdentity(dir, project, selector.id)

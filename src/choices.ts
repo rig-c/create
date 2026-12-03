@@ -24,6 +24,7 @@ import { assertCurrentPartsStructure, currentPartsApproval, currentPartsReviewCo
 import { CHOICE_ORDER_SPEC, approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, stageIndex, stepPlanValue } from './stages.ts';
 import { WAYPOINT_ASKS } from './waypoints.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { afterWriteTime } from './write-time.ts';
 
 export const OPTIONS_SPEC = 'rig-create/interview-options@1';
 export const CHOICE_SPEC = 'rig-create/interview-choice@1';
@@ -451,7 +452,9 @@ function validateContextReopens(reopens: Reopen[], set: JsonObject, drafted: num
 /** `warn` receives the reason when a set drafted before SCENE_CONTEXT_SINCE holds only under that day's rule. */
 export function validateContext(dir: string, project: JsonObject, set: JsonObject, at: number, fresh = false, warn?: (why: string) => void): void {
   const drafted = date(set.drafted_at);
-  if (!Number.isFinite(at) || drafted > at) fail('INTERVIEW_OPTIONS_STALE','selection must follow drafting; redraft against current accepted inputs');
+  const future = typeof set.drafted_at === 'string' && afterWriteTime('drafted_at', set.drafted_at, at);
+  if (fresh && future) fail('INTERVIEW_OPTIONS_FUTURE_DRAFT', `${future}; the timestamp is in the future; use the actual draft time and correct the clocks before retrying`);
+  if (!Number.isFinite(at) || future) fail('INTERVIEW_OPTIONS_STALE','selection must follow drafting; redraft against current accepted inputs');
   const kind = isObject(set.context) ? set.context.kind : undefined;
   // A retained numbered ask binds the approval it originally showed, including on a mixed record.
   const retainedNumberedParts = kind === 'parts' && set.stage === 'rigging-interview' && !fresh;

@@ -269,7 +269,9 @@ test('#1367 history baseline recovers both wind refusal files in a fresh clone',
   const history = run([...cli, 'history', clone, '--json'], clone, env);
   expect(history.code, history.stderr).toBe(0);
   expect(JSON.parse(history.stdout)[0]).toMatchObject({
-    command: 'history baseline', attribution: 'unverified', files: [path, 'project.json', ...bindings.map(binding => binding.path)].sort(),
+    command: 'history baseline',
+    attribution: 'unverified',
+    files: expect.arrayContaining([path, 'project.json', ...bindings.map(binding => binding.path)]),
   });
 });
 

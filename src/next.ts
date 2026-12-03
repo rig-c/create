@@ -2683,7 +2683,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           field: reopenField,
           awaits: awaitTarget,
           command: null,
-          act: `historical checkpoint ${checkpoint} lapsed (${warning.path}, ${reopenField}, ${warning.code}); use Create 2.8.0 to continue its legacy signoff workflow`,
+          act: `${warning.code}: ${warning.message}`,
           lapse,
         });
       } else if (numberedReadOnly && (lapsedStage === 'parts-review' || lapsedStage in SIGNOFF_TARGET_KINDS)) {

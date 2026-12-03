@@ -470,7 +470,10 @@ test('#789 job acts preserves checkpoint and signoff words and interview comment
     const text = await cli(root, ['job', 'acts', root]);
     expectExit0(text);
     expect(parsed.acts[0]!.command).toBeNull();
-    expect(parsed.acts[0]!.unavailable?.code).toBe('SIGNOFF_FROM_REVIEW_REMOVED');
+    expect(parsed.acts[0]!.unavailable).toMatchObject({
+      code: 'SIGNOFF_FROM_REVIEW_REMOVED',
+      message: expect.stringContaining(`; use signoff parts ${shellWord(root)} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`),
+    });
     expect(text.stdout).toContain([
       `${String(checkpoint.actId)} checkpoint checkpoint assemble / parts at ${String(checkpoint.at)}`,
       `  words: ${words}`,

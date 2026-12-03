@@ -504,7 +504,10 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     expect(checkpointLapse?.awaits).toBe('signoffs[checkpoint=assemble]');
     expect(checkpointLapse?.review_act).toBeUndefined();
     expect(checkpointLapse?.command).toBeNull();
-    expect(checkpointLapse?.act).toContain('Create 2.8.0');
+    expect(checkpointLapse).toMatchObject({
+      lapse: { code: 'REOPEN_SIGNOFF_LAPSED' },
+      act: expect.stringContaining('retain the lapsed signature and use step-status to continue progress'),
+    });
     for (const move of stageLapses) expect(move.command).toBeNull();
     expectRetiredVerdict(report, 'signoffs[stage=parts-review]');
 

@@ -47,7 +47,7 @@ import {
 } from '../src/job-publication.ts';
 import { gitSpawnError, SPAWN_MAX_BUFFER, spawnGitSync } from '../src/git-spawn.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
@@ -678,8 +678,9 @@ test('next offers optional job open --current moves beside advance after record 
     field: 'current.parts',
     awaits: 'current.parts',
     command: `rig-create job open ${root} --current parts --reviewer '<reviewer>' --role owner`,
-    act: expect.stringMatching(/^optional: publish the recorded parts output to Review to look together and comment;/),
+    act: expect.stringMatching(/^optional: publish the recorded parts output to Review to look together and comment; run the first open in the background/),
   });
+  expect(nextCommand([root], NOW).stdout).toContain(`${partsMoves[1]!.command}\n    ${partsMoves[1]!.act}`);
 
   // Offer the optional rig link handoff before direction entry with recorded motion.
   const atMotion = structuredClone(full);
@@ -704,8 +705,9 @@ test('next offers optional job open --current moves beside advance after record 
     field: 'current.rig',
     awaits: 'current.rig',
     command: `rig-create job open ${root} --current rig --reviewer '<reviewer>' --role owner`,
-    act: expect.stringMatching(/^optional: publish the recorded rig output to Review to look together and comment;/),
+    act: expect.stringMatching(/^optional: publish the recorded rig output to Review to look together and comment; run the first open in the background/),
   });
+  expect(nextCommand([root], NOW).stdout).toContain(`${motionMoves[0]!.command}\n    ${motionMoves[0]!.act}`);
   expect(motionMoves[0]?.act).toContain('send it once if it has not already been shared. Continue without waiting for a reply.');
   expect(motionMoves[1]).toMatchObject({
     role: 'agent',

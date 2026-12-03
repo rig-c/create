@@ -3549,6 +3549,7 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
+      || move.command.startsWith('rig-create job open ')
       || move.command.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
       // A command at the end of the note can span physical lines inside a quoted path.

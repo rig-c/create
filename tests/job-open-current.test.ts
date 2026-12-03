@@ -40,10 +40,12 @@ import {
   JOB_ENUMERATOR_ID,
   JOB_READER_ID,
   currentJobIdentity,
+  inspectCurrentPublication,
   partsEnumerator,
   prepareCurrentManifest,
   prepareLiveManifest,
   readPublished,
+  writeCurrentManifest,
 } from '../src/job-publication.ts';
 import { gitSpawnError, SPAWN_MAX_BUFFER, spawnGitSync } from '../src/git-spawn.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
@@ -395,6 +397,46 @@ test('job open --current refuses missing, malformed, or drifted current outputs 
   expect(existsSync(jobHostStateRoot(badDirectionRoot))).toBe(false);
 });
 
+test('#1392 current parts preserves the manifest for projects without a registered painting', () => {
+  const root = cloneExampleCurrent();
+  const record = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(record.toString('utf8')) as JsonObject;
+  const recordHash = jobHash(record);
+  const withoutPainting = inspectCurrentPublication(root, { ...project, inputs: [] }, 'parts', recordHash);
+  const withPainting = inspectCurrentPublication(root, project, 'parts', recordHash);
+  expect(JSON.parse(withoutPainting.manifestBytes.toString('utf8'))).not.toHaveProperty('producer');
+  expect(withoutPainting.manifestBytes.equals(withPainting.legacyManifest!.bytes)).toBe(true);
+});
+
+test('#1392 a painting without its recorded assembly config keeps the legacy parts view', () => {
+  const root = cloneExampleCurrent();
+  const record = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(record.toString('utf8')) as JsonObject;
+  const recordHash = jobHash(record);
+  const { legacyManifest } = inspectCurrentPublication(root, project, 'parts', recordHash);
+  rmSync(join(root, 'specs/rig/assemble.json'));
+  const { manifestBytes } = inspectCurrentPublication(root, project, 'parts', recordHash);
+  expect(manifestBytes.equals(legacyManifest!.bytes)).toBe(true);
+});
+
+test('#1392 the publication reader seals the actual retained pre-source manifest', async () => {
+  const root = cloneExampleCurrent();
+  const record = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(record.toString('utf8')) as JsonObject;
+  const recordHash = jobHash(record);
+  const inspection = inspectCurrentPublication(root, project, 'parts', recordHash);
+  const { bytes, closureFiles } = inspection.legacyManifest!;
+  writeCurrentManifest(root, { ...inspection, closureFiles, manifestBytes: bytes });
+
+  const context = await readPublished({
+    root,
+    record: { path: 'project.json', sha256: recordHash },
+    result: { path: CURRENT_LIVE_MANIFEST, selector: { kind: 'current', output: 'parts', record: recordHash } as never },
+  });
+  expect(context.files).toContainEqual({ path: CURRENT_LIVE_MANIFEST, sha256: jobHash(bytes) });
+  expect(context.files?.some(file => file.path === 'specs/rig/assemble.json')).toBe(false);
+});
+
 test('prepareCurrentManifest, readPublished, commitCurrentPublication, and publicationVersionHash obey the current contract', async () => {
   const gitRoot = cloneExampleCurrent({ git: true });
   const recordBytes = readFileSync(join(gitRoot, 'project.json'));
@@ -414,6 +456,7 @@ test('prepareCurrentManifest, readPublished, commitCurrentPublication, and publi
     id: 'create',
     revision: recordHash.slice(0, 12),
     title: 'current parts',
+    producer: { config: 'specs/rig/assemble.json', parts: 'outputs/parts/rig', source: 'inputs/painting.png' },
     animations: [],
     checkpoints: [],
     authoring: [],
@@ -441,6 +484,7 @@ test('prepareCurrentManifest, readPublished, commitCurrentPublication, and publi
     commit: partsCommit.commit,
   });
   expect(partsContext.parts).not.toBeNull();
+  expect(partsContext.files?.some(file => file.path === 'specs/rig/assemble.json')).toBe(true);
   expect(partsContext.partIds.length).toBeGreaterThan(0);
   for (const forbidden of ['previousDraft', 'previousBuild', 'answeredDirectionFeedback', 'chestLandmarks', 'checkpointEvidence']) {
     expect(Object.hasOwn(partsContext, forbidden)).toBe(false);

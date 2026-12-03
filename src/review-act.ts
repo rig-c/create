@@ -378,6 +378,27 @@ function decodeCommentOnlyAct(raw: JsonObject, kind: ReviewActKind): CommentOnly
   return act;
 }
 
+/** Latest retained owner act whose displayed source explicitly names the Parts manifest. */
+export function reviewedPartsAct(project: JsonObject, path: string): CommentOnlyAct | undefined {
+  let latest: CommentOnlyAct | undefined;
+  for (const entry of asArray(project.review_acts).filter(object)) {
+    if (entry.schema !== 'rig-create/review-act@1' || entry.kind !== 'comments'
+      || typeof entry.bytes !== 'string' || jobHash(entry.bytes) !== entry.sha256
+      || !Number.isSafeInteger(entry.comment) || Number(entry.comment) < 0) continue;
+    const comment = asArray(project.comments)[Number(entry.comment)];
+    if (!object(comment)) continue;
+    try {
+      const act = decodeReviewAct(entry.bytes, 'comments');
+      const selector = act.source.selector;
+      if (act.jobId !== entry.jobId || act.actId !== entry.actId || act.authority.actor !== 'human' || reviewActBy(act) !== 'user'
+        || selector?.kind !== 'current' || selector.output !== 'parts'
+        || act.source.parts?.manifest.path !== path || commentEntryFinding(comment, act, reviewActBy(act))) continue;
+      if (latest === undefined || Date.parse(act.at) >= Date.parse(latest.at)) latest = act;
+    } catch { /* A malformed act is reported by the ledger check. */ }
+  }
+  return latest;
+}
+
 /** Also used by check on the retained, explicitly encoded act bytes. */
 export function decodeReviewAct(bytes: string): ReviewVerdictAct;
 export function decodeReviewAct(bytes: string, kind: 'interview-picks'): InterviewPicksAct;
@@ -387,6 +408,7 @@ export function decodeReviewAct(bytes: string, kind: 'signoff'): SignoffAct;
 export function decodeReviewAct(bytes: string, kind: 'reopen'): ReopenAct;
 export function decodeReviewAct(bytes: string, kind: 'comments'): CommentOnlyAct;
 export function decodeReviewAct(bytes: string, kind: ReviewActKind): DecodedReviewAct;
+
 export function decodeReviewAct(bytes: string, kind: ReviewActKind = 'review-verdict'): DecodedReviewAct {
   let act: JsonObject;
   try { const parsed: unknown = JSON.parse(bytes); if (!object(parsed)) throw Error(); act = parsed; }

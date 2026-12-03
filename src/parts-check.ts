@@ -268,6 +268,21 @@ export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
   }
 }
 
+/** Read the producer's input seals for a retained Parts boundary, keyed by its exact manifest. */
+export function retainedPartsInputs(dir: string, project: JsonObject, manifestSha: string): Map<string, string> | undefined {
+  for (const move of asArray(project.advances).filter(isObject).reverse()) {
+    if (!isPartsCheckMove(move) || !isObject(move.parts_check) || move.parts_check.parts !== 'outputs/parts/rig') continue;
+    const receipt = move.parts_check;
+    const bytes = readPartsCheckBytes(dir, receipt.path, 'advances.parts_check.path');
+    if (!Buffer.isBuffer(bytes) || partsCheckFindings(dir, receipt, 'advances.parts_check', false, () => bytes).length) continue;
+    const report = parseReport(bytes);
+    if (!report) continue;
+    const inputs = new Map(asArray(report.inputs).flatMap(input => isObject(input) && input.status === 'read'
+      && typeof input.path === 'string' && typeof input.sha256 === 'string' ? [[input.path, input.sha256] as const] : []));
+    if (inputs.get('parts.json') === manifestSha) return inputs;
+  }
+}
+
 /** The producer's own fields of one reported row, as written; nothing is derived from them. */
 function reportedSummary(row: JsonObject): string {
   const set = row.set === null || row.set === undefined ? '' : `set ${String(row.set)}, `;

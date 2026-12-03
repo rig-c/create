@@ -512,3 +512,28 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
   }
   return value;
 }
+
+/** A later, acknowledged Parts display can supersede the manifest on an older act. */
+export function laterAcknowledgedPartsDisplay(
+  root: string, jobId: string, previousId: string, project: Record<string, unknown>,
+): boolean {
+  try {
+    const previous = readAcknowledgedPublication(root, jobId, previousId);
+    if (previous?.result.selector?.kind !== 'current' || previous.result.selector.output !== 'parts') return false;
+    const directory = join(jobPrivateRoot(root), 'acknowledged-publications');
+    const version = publicationVersionHash(Buffer.from(JSON.stringify(project)), previous.result);
+    if (version === null) return false;
+    return readdirSync(directory).some(name => {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return false;
+      try {
+        const stub = privateJson(join(directory, name)) as AcknowledgedPublication;
+        if (stub?.jobId !== jobId || typeof stub.publicationId !== 'string'
+          || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(stub.publicationId)
+          || basename(acknowledgedPath(root, jobId, stub.publicationId)) !== name) return false;
+        const receipt = readAcknowledgedPublication(root, jobId, stub.publicationId);
+        return !!receipt && receipt.generation > previous.generation && receipt.versionHash === version
+          && receipt.result.selector?.kind === 'current' && receipt.result.selector.output === 'parts';
+      } catch { return false; }
+    });
+  } catch { return false; }
+}

@@ -844,12 +844,29 @@ describe('collection pause checks (#1202)', () => {
     for (const item of arr(obj(obj(nc.interview).post).items)) obj(item).guide = ANSWER('post direction');
     nc.stage = 'paused';
     nc.stage_values = [...LEGACY_COLLECTION_STAGE_VALUES];
+    const publicStage: Record<string, string> = {
+      interview: 'parts',
+      'plan-approved': 'parts',
+      reference: 'reference',
+      'post-interview': 'motion',
+      'direction-review': 'direction',
+      accepted: 'accepted',
+    };
+    const firstQuestion = obj(arr(obj(nc.interview).questions)[0]);
+    const answer = firstQuestion.answer!;
     for (const [signoffs, expected] of cases) {
       nc.signoffs = [...signoffs, mkSignoff('paused')];
       writeJson(join(numbered, 'collection.json'), nc);
       const report = checkCollection(numbered);
       expect(report.ok, `numbered ${expected}`).toBe(true);
-      expect(report.effective_stage, `numbered ${expected}`).toBe(expected);
+      expect(report.effective_stage, `numbered ${expected}`).toBe(publicStage[expected]);
+      // The read reports a canonical stage while the historical prefix still controls its gate.
+      firstQuestion.answer = null;
+      writeJson(join(numbered, 'collection.json'), nc);
+      expect(checkCollection(numbered).refusals.map(f => f.code)).toContain(
+        expected === 'interview' ? 'INTERVIEW_INCOMPLETE' : 'COLLECTION_ITEM_SILENT',
+      );
+      firstQuestion.answer = answer;
     }
   });
 });

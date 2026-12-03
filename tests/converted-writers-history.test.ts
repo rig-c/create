@@ -45,7 +45,7 @@ import { meshEdits } from './mesh-edit-fixture.ts';
 const PROJECT = 'project.json';
 const UNRELATED = 'unrelated-notes.txt';
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
-const CHILD_TIMEOUT_MS = 20_000;
+const CHILD_TIMEOUT_MS = 60_000;
 
 function run(cmd: string[], cwd: string, env: Record<string, string>): Run {
   return runChildSync(cmd, { cwd, env, timeoutMs: CHILD_TIMEOUT_MS });

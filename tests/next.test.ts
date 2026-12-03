@@ -2256,6 +2256,55 @@ test('#1030 next keeps stale current repairs and defers missing builds until the
   expect(treeDigest(dir)).toEqual(before);
 });
 
+test('#1340 next explains missing assembly inputs in text and JSON', () => {
+  const dir = join(tempDir(), 'parts-preparation');
+  cpSync(join(REPO, 'templates/example-current'), dir, { recursive: true });
+  const path = join(dir, 'project.json');
+  const project = JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+  project.stage = 'parts';
+  project.current = {};
+  project.advances = [];
+  project.signoffs = [];
+  for (const item of arr(obj(obj(project.interview).post).items)) delete obj(item).guide;
+  writeFileSync(path, JSON.stringify(project));
+
+  const config = join(dir, 'specs/rig/assemble.json');
+  const complete = readFileSync(config, 'utf8');
+  const run = () => {
+    const text = runMainCapture(['next', dir], CHAIN_NOW);
+    const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW);
+    const report = JSON.parse(json.stdout) as NextReport;
+    expect([text.code, json.code, runMainCapture(['interview', '--check', dir], CHAIN_NOW).code]).toEqual([0, 0, 0]);
+    expect(report.refusals).toEqual([]);
+    const move = report.moves.find(move => move.field === 'current.parts' && move.role === 'producer')!;
+    expect(move.command).toContain('rig-parts assemble');
+    for (const line of move.act.split('\n')) expect(text.stdout).toContain(`    ${line}\n`);
+    return move;
+  };
+
+  writeFileSync(config, '{"assemble":{}}');
+  const before = treeDigest(dir);
+  const missing = run();
+  for (const input of ['seethrough.resolution', 'assemble.rig_scale', 'assemble.plan']) expect(missing.act).toContain(input);
+  expect(missing.act).toContain('rig-parts assemble --propose-plan');
+  expect(treeDigest(dir)).toEqual(before);
+
+  const twoPass = JSON.parse(complete) as JsonObject;
+  obj(twoPass.assemble).plan = [['face', 'head', 'face']];
+  writeFileSync(config, JSON.stringify(twoPass));
+  const head = run();
+  expect(head.command).toContain("--head '<head-layers>'");
+  expect(head.act).toContain('rig-parts propose --head-box');
+  expect(head.act).toContain('run See-through on that crop');
+  expect(head.act).not.toContain('assemble.plan');
+  obj(twoPass.seethrough).head_box = [0, 0, 24, 24];
+  writeFileSync(config, JSON.stringify(twoPass));
+  expect(run().act).not.toContain('rig-parts propose --head-box');
+
+  writeFileSync(config, complete);
+  expect(run().act).toBe('Assemble the prepared layers before checking and recording the parts.');
+});
+
 const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
 
 function adoptionFixture({ current = false, config }: { current?: boolean; config?: string } = {}) {
@@ -3089,6 +3138,7 @@ test('#773 a reopened rigging reports retired draft review and registration with
   expect(withCurrent.awaits).not.toContain(`drafts[${draftId}]`);
   expect(withCurrent.moves).toContainEqual(expect.objectContaining({
     field: 'current.rig', role: 'producer', command: expect.stringContaining('rig-parts rig --config'),
+    act: expect.stringContaining('Draft bones, meshes, regions, motion with rig-parts propose'),
   }));
   expect(withCurrent.moves.some(move => move.command?.startsWith('rig-create rig-version '))).toBe(false);
 });

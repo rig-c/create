@@ -4,12 +4,12 @@ import { checkFigureMask } from './figure-mask.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
-import { currentHash, currentOutputSupersedesSignoff, currentShapeFindings, hasNumberedOutputs, outputRoot, sha256 } from './current.ts';
+import { currentDirectionRun, currentHash, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, outputRoot } from './current.ts';
 import { directionBinding } from './direction.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { checkReviewPackages } from './review-package.ts';
-import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding } from './owner-chat.ts';
+import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding, ownerChatFinding } from './owner-chat.ts';
 import { withProjectRestore } from './project-carry.ts';
 import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
@@ -19,6 +19,7 @@ import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } fr
 import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
+export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T00:00:00Z';
 
 export function outputsHash(outputs: Json[]): string {
   return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');
@@ -59,7 +60,26 @@ export function currentTargetFor(dir: string, project: JsonObject, kind: Current
   if (signedAt !== undefined && !(Date.parse(String(node.at)) <= signedAt)) throw Error(`${subject} was recorded after the signing time or the signing time is invalid`);
   const root = outputRoot(kind);
   if (currentHash(dir, root) !== node.files_sha256) throw Error(`${root} is missing or differs from ${subject}.files_sha256`);
-  return { subject, record_sha256: sha256(JSON.stringify(sorted(node))), files_sha256: node.files_sha256 };
+  return { subject, record_sha256: currentRecordHash(node), files_sha256: node.files_sha256 };
+}
+
+/** Check a resolved target against its own receipt, including retained signatures that still bind this node. */
+export function currentSignoffTimingFinding(dir: string, project: JsonObject, signoff: JsonObject, path: string): Finding | undefined {
+  const target = signoff.target;
+  if (!isObject(target) || !isObject(project.current) || signoff.source !== OWNER_CHAT_SOURCE
+    || ownerChatFinding(signoff, path)) return;
+  const kind = (['parts', 'rig', 'direction'] as const).find(kind => target.subject === `current.${kind}`);
+  if (!kind) return;
+  const node = project.current[kind];
+  // An output replacement can reuse the same receipt path. The signed node must match first.
+  if (!isObject(node) || target.record_sha256 !== currentRecordHash(node) || target.files_sha256 !== node.files_sha256) return;
+  const receipt = kind === 'parts' ? currentPartsRun(dir, node)
+    : kind === 'rig' ? currentRigRun(dir, project) : currentDirectionRun(dir, node);
+  const finish = receipt?.record.finished_at;
+  if (!receipt || typeof finish !== 'string' || !(Date.parse(String(signoff.said_at)) < Date.parse(finish))) return;
+  const field = `${path}.said_at`;
+  return { code: 'SIGNOFF_PREDATES_OUTPUT', path: field,
+    message: `${field}: ${String(signoff.said_at)} is before the signed current.${kind} output's finish ${finish} in ${receipt.path}. Relay approval the owner gave after seeing this output, with the actual --said-at.` };
 }
 
 function currentRemedy(kind: CurrentTargetKind, stage: string): string {
@@ -153,6 +173,10 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
     } catch (error) { reason = error instanceof Error ? error.message : String(error); }
   }
   if (!reason) {
+    if (current && signedAt >= Date.parse(SIGNOFF_OUTPUT_TIME_SINCE)) {
+      const timing = currentSignoffTimingFinding(dir, project, signoff, path);
+      if (timing) refusals.push(timing);
+    }
     if (currentParts) {
       const authority = ownerChatAuthorityFinding(signoff, path, signoff.verbatim);
       // The generic owner-chat scan already reports malformed relay fields.

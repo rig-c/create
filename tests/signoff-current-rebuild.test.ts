@@ -30,6 +30,8 @@ function stageProducerOutput(dir: string, revision: number): void {
   const runFile = join(dir, staged, 'run.json');
   const run = JSON.parse(readFileSync(runFile, 'utf8')) as JsonObject;
   obj(arr(run.outputs).find(output => obj(output).path === 'mesh_report.json')).sha256 = sha256(report);
+  run.started_at = new Date(testClock.now() - 1000).toISOString();
+  run.finished_at = testClock.iso();
   writeFileSync(runFile, JSON.stringify(run));
   const modelSha = sha256(readFileSync(join(dir, staged, 'check/build/skeleton.model.json')));
   writeFileSync(join(dir, staged, 'check/check.json'), JSON.stringify({
@@ -64,8 +66,8 @@ function signedRig(): { dir: string; path: string } {
   testClock.set('2026-11-26T00:00:02Z');
   expect(relay(dir, 'Approve rig revision one.').exit).toBe(0);
   expect(checkProject(dir).refusals).toEqual([]);
-  stageProducerOutput(dir, 2);
   testClock.set('2026-11-26T00:00:04Z');
+  stageProducerOutput(dir, 2);
   return { dir, path: `signoffs[${index}].target` };
 }
 
@@ -75,7 +77,9 @@ test('record rig replaces a signed tree and keeps the old approval as history', 
   expect(record(dir).exit).toBe(0);
   expect(readFileSync(join(dir, root, 'mesh_report.json'), 'utf8')).toBe('{"revision":2}');
   expect(load(dir).signoffs).toEqual(original.signoffs!);
-  expect(checkProject(dir).refusals).toEqual([]);
+  const rebuilt = checkProject(dir);
+  expect(rebuilt.refusals).toEqual([]);
+  expect(rebuilt.warnings.some(finding => finding.code === 'SIGNOFF_PREDATES_OUTPUT')).toBe(false);
   const context = optionContext(load(dir), 'post-interview', testClock.now(), dir);
   expect(context).toMatchObject({ kind: 'current-rig', target: selectSignoffTarget(dir, load(dir), stage)! });
   expect(context).not.toHaveProperty('signoff_at');
@@ -90,6 +94,19 @@ test('record rig replaces a signed tree and keeps the old approval as history', 
   expect(arr(fresh.signoffs).slice(0, -1)).toEqual(arr(original.signoffs));
   expect(obj(arr(fresh.signoffs).at(-1)).target).toEqual(selectSignoffTarget(dir, fresh, stage)!);
   expect(checkProject(dir).refusals).toEqual([]);
+});
+
+test('the writer refuses early owner words even before the stored signoff contract date', () => {
+  const dir = fixture(project => {
+    project.stage = stage;
+    project.signoffs = arr(project.signoffs).filter(entry => stageIndex(String(obj(entry).stage)) < stageIndex(stage));
+    project.versions = [];
+  });
+  recordFirstRig(dir);
+  const before = readFileSync(join(dir, 'project.json'));
+  expect(() => relay(dir, 'Approve before the rig finishes.'))
+    .toThrow(expect.objectContaining({ code: 'SIGNOFF_PREDATES_OUTPUT' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
 
 test('a changed signature digest or deleted target without a replacement still refuses', () => {

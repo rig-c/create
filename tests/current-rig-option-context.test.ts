@@ -9,7 +9,7 @@ import { readRecordPublished } from '../src/job-publication.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { recordCommand } from '../src/record.ts';
-import { selectSignoffTarget } from '../src/signoff-target.ts';
+import { checkSignoffTarget, selectSignoffTarget } from '../src/signoff-target.ts';
 import { stageIndex } from '../src/stages.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { interviewAnswerCommand, interviewCommand, interviewOptionsCommand, planCommand, signoffCommand, TEST_NOW, testClock } from './clock.ts';
@@ -88,6 +88,28 @@ test.each(['rig-run/1', 'rig-run/2', 'rig-run/3'])('post context binds the confi
   const set = { stage, drafted_at: draftedAt, context };
   const { reads } = recordCheckReads(dir, () => validateContext(dir, rig.project, set, selectionTime, true));
   expect(reads).toEqual(expect.arrayContaining([rig.run, rig.config, rig.model]));
+});
+
+test.each(['rig-run/2', 'rig-run/3'])('rig signoff reads the finish from a bound %s build receipt', spec => {
+  const dir = tempDir();
+  const rig = installRig(dir, {}, spec);
+  rig.approve();
+  const signature = obj(arr(rig.project.signoffs)[0]);
+  const check = () => {
+    const refusals: ReturnType<typeof checkProject>['refusals'] = [];
+    checkSignoffTarget(dir, rig.project, signature, 'signoffs[0]', refusals, []);
+    return refusals;
+  };
+  // The receipt finishes one second before the node was recorded.
+  signature.said_at = fixtureTime(-1001);
+  expect(check()).toEqual([expect.objectContaining({
+    code: 'SIGNOFF_PREDATES_OUTPUT', path: 'signoffs[0].said_at', message: expect.stringContaining(rig.run.path),
+  })]);
+  signature.said_at = fixtureTime(-1000);
+  expect(check()).toEqual([]);
+
+  write(dir, rig.run.path, readFileSync(join(dir, rig.run.path), 'utf8').replace(fixtureTime(-1000), builtAt));
+  expect(check()).toEqual([]);
 });
 
 test.each(['run', 'config', 'model'] as const)('fresh current-rig options refuse changed %s bytes', file => {

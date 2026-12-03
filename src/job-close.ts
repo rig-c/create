@@ -1,4 +1,5 @@
-import { OWNER_CHAT_USAGE, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
+import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';

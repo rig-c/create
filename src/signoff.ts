@@ -1,5 +1,6 @@
 import { missingPickSignoffSteps, pickSignoffEvidence } from './pick-signoff.ts';
-import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
+import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { literalFile, pendingInterviewOptions, pendingInterviewOptionsPath } from './choices.ts';
 import { assertSignoffCandidate } from './parts-signoff.ts';
 import { selectAnswerHashes, staleSignoffAnswer } from './signoff-answers.ts';

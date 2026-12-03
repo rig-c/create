@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
-import { ownerChatFinding, prepareOwnerChatCommit, readOwnerChat } from '../src/owner-chat.ts';
+import { ownerChatFinding, readOwnerChat } from '../src/owner-chat.ts';
+import { prepareOwnerChatCommit } from '../src/owner-chat-commit.ts';
 import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture } from './fixtures.ts';

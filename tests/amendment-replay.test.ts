@@ -3,7 +3,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync
 import { createRequire } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';

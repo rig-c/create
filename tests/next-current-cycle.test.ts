@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync 
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';

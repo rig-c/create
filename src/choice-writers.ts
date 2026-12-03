@@ -1,6 +1,7 @@
 import { acquireCandidateRecordWrite, candidatePickPreflight, retireSupersededCandidates, type CandidatePick } from './candidate-command.ts';
 import { candidateSubmitMessage, CANDIDATE_SUBMIT_REFUSED, DISCARD_CANDIDATE_SUBMIT } from './candidate-submit.ts';
-import { OWNER_CHAT_FLAGS, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
+import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { overrideFindings } from './overrides.ts';
 import { intakeItem, intakeWarnings, INTAKE_QUESTION } from './intake.ts';

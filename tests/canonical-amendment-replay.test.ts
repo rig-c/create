@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';

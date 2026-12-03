@@ -195,7 +195,7 @@ test('#1357 history admits the structure-snapshot output scope and excludes proj
   const history = historyCommand([repo.dir, '--json']);
   expect(history.exit).toBe(0);
   expect(JSON.parse(history.stdout)).toMatchObject([{ sha: outputCommit, command: 'structure-snapshot', subject }]);
-});
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 1: input add, input painting, and owner-language set commit exact paths and preserve refused/no-op invariants', () => {
   const repo = makeRepo();

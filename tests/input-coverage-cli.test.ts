@@ -49,8 +49,13 @@ test('an accepted clone recovers its signed record by restoring the original bou
   expect(report.accepted).toBe(false);
   expect(report.refusals.map(finding => finding.code).sort()).toEqual([
     'DIRECTION_LOOP_SEAM_INVALID', 'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
+    'PLANNED_MOTION_RENDER_MISSING',
     'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE',
   ]);
+  expect(report.refusals).toContainEqual(expect.objectContaining({
+    code: 'PLANNED_MOTION_RENDER_MISSING', field: 'plan.steps[motion]',
+    fix: expect.stringContaining('rig-create record motion --from <render-out>'),
+  }));
   expect(report.warnings?.map(finding => finding.code)).toEqual(Array<string>(4).fill('OUTPUT_STALE'));
   for (const finding of report.refusals) {
     expect(finding.fix).toContain('Copy the original outputs/ and any missing bound inputs');

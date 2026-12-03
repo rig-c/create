@@ -8,7 +8,7 @@ import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
 import { pauseCommand, resumeCommand } from '../src/pause.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
+import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PARTS_STEPS, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 
 const now = EXAMPLE_NOW;
@@ -34,7 +34,7 @@ function copyExample(example: string): string {
 }
 
 /** Use the current example's real producer bytes before or after it is regenerated for the step cursor. */
-function worked(stage: 'parts' | 'rigging' | 'motion', omit: readonly string[] = []) {
+function worked(stage: 'parts' | 'rigging' | 'motion', omit: readonly string[] = [], { publicationOnly = false } = {}) {
   const dir = copyExample('example-current');
   const project = read(dir);
   const allMoves = records(project.advances);
@@ -53,11 +53,32 @@ function worked(stage: 'parts' | 'rigging' | 'motion', omit: readonly string[] =
     ...(beforePost ? ['post-interview'] : []),
   ]);
   project.signoffs = records(project.signoffs).filter(signoff => !omittedSignoffs.has(String(signoff.stage)));
+  if (!isObject(project.plan)) throw new Error('fixture has no plan');
+  let steps = records(project.plan.steps);
   if (beforePost) {
-    if (!isObject(project.interview) || !isObject(project.interview.post) || !isObject(project.plan)) throw new Error('fixture has no post work');
+    if (!isObject(project.interview) || !isObject(project.interview.post)) throw new Error('fixture has no post work');
     for (const item of records(project.interview.post.items)) { item.guide = null; item.history = []; }
-    project.plan.steps = records(project.plan.steps).filter(step => step.phase !== 'post');
+    steps = steps.filter(step => step.phase !== 'post');
   }
+  if (stage === 'parts') steps = steps.filter(step => PARTS_STEPS.includes(String(step.id)));
+  if (stage === 'rigging' && canonical) {
+    // The departure snapshot records the work as it stood before the rig was built.
+    const departure = allMoves.find(move => move.from_stage === 'rigging' && move.stage === 'motion');
+    if (!departure) throw new Error('fixture has no canonical motion departure');
+    const at = Date.parse(String(departure.at));
+    const statuses = new Map(records(departure.steps_before).map(step => [step.id, step.status]));
+    steps = steps.flatMap(step => {
+      const status = statuses.get(step.id);
+      if (status === undefined) return [];
+      const status_history = records(step.status_history).filter(event => Date.parse(String(event.at)) <= at);
+      return [{ ...step, status, status_history }];
+    });
+  }
+  if (publicationOnly) {
+    // Isolate the general publication gate from planned output prerequisites.
+    steps = steps.filter(step => step.id !== 'motion' && (step.id !== 'constraints' || !omit.includes('rig')));
+  }
+  project.plan.steps = steps;
   write(dir, project);
   const partsCheck = allMoves.map(move => move.parts_check).find(isObject);
   if (!partsCheck) throw new Error('current example has no bound parts-check report');
@@ -183,24 +204,30 @@ test('a canonical writer links to the sealed historical chain and preserves prio
 });
 
 test('motion starts before a rig exists and direction checks both the rig and the motion', () => {
-  const { dir } = worked('rigging', ['rig', 'motion', 'direction']);
+  const publicationOnly = { publicationOnly: true };
+  const { dir } = worked('rigging', ['rig', 'motion', 'direction'], publicationOnly);
   expect(advanceCommand(['motion', dir], now).exit).toBe(0);
   expect(check(dir, true)).toMatchObject({ stage: 'motion', effective_stage: 'rigging' });
   refuseWithoutWrite(dir, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', dir], now + 1000), 'current.rig');
 
-  const { dir: rigOnly } = worked('motion', ['motion', 'direction']);
+  const { dir: rigOnly } = worked('motion', ['motion', 'direction'], publicationOnly);
   expect(advanceCommand(['motion', rigOnly], now).exit).toBe(0);
   expect(check(rigOnly, true)).toMatchObject({ stage: 'motion', effective_stage: 'rig-review' });
   refuseWithoutWrite(rigOnly, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', rigOnly], now + 1000), 'current.motion');
 
-  const { dir: withMotion } = worked('motion');
-  const projectFile = join(withMotion, 'outputs/motion/idle@1fps/contact.png');
-  const motion = readFileSync(projectFile);
-  writeFileSync(projectFile, Buffer.concat([motion, Buffer.from('\n')]));
-  refuseWithoutWrite(withMotion, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', withMotion], now), 'current.motion');
-  writeFileSync(projectFile, motion);
-  expect(advanceCommand(['direction', withMotion], now).exit).toBe(0);
-  expect(check(withMotion)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
+  for (const { options, code, path } of [
+    { options: publicationOnly, code: 'JOB_PUBLICATION_INVALID', path: 'current.motion' },
+    { options: {}, code: 'PLANNED_MOTION_RENDER_MISSING', path: 'plan.steps[motion]' },
+  ]) {
+    const { dir: withMotion } = worked('motion', [], options);
+    const projectFile = join(withMotion, 'outputs/motion/idle@1fps/contact.png');
+    const motion = readFileSync(projectFile);
+    writeFileSync(projectFile, Buffer.concat([motion, Buffer.from('\n')]));
+    refuseWithoutWrite(withMotion, code, () => advanceCommand(['direction', withMotion], now), path);
+    writeFileSync(projectFile, motion);
+    expect(advanceCommand(['direction', withMotion], now).exit).toBe(0);
+    expect(check(withMotion)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
+  }
 });
 
 test('step-status normalizes only the cursor and retains an overlapping historical phase', () => {

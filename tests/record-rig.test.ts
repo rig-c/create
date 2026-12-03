@@ -970,7 +970,12 @@ test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted deriv
 
   const accepted = checkProjectAt(dir, undefined, { now });
   expect(accepted).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
-  expect(accepted.warnings.map(f => f.code)).toEqual(['AGENT_GUIDE_STALE', 'QUESTION_SET_STALE']);
+  expect(accepted.warnings.map(({ code, path }) => ({ code, path }))).toEqual([
+    { code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' },
+    { code: 'QUESTION_SET_STALE', path: 'interview.question_set' },
+    { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
+    { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+  ]);
 
   // Rebuild the rig with a mesh change that does not touch motion, then record rig directly.
   const rebuiltConfig = 'specs/rig/rebuilt-mesh.json';

@@ -10,6 +10,7 @@ import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsComma
 import { sha256 } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import * as cli from '../src/cli.ts';
+import { shellWord } from '../src/job-acts.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -40,6 +41,8 @@ const BUILD_STEPS = [
   'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
   'rig-parts rig', 'rig-parts check', 'rig-create record rig',
 ];
+const LAYERS_EVIDENCE = 'inputs/layers';
+const WORKING_LAYERS = 'derived/layers';
 const CANDIDATE_ROOT = 'scratch/composition-evidence';
 
 function readJson(path: string): JsonObject {
@@ -128,6 +131,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   let now = 0;
   let directionStep = 0;
   let buildStep = 0;
+  const layerSteps: string[] = [];
   const toldByStage = new Map<string, string>();
   const main = cli.main;
   const observePlanMoves = (report: NextReport) => {
@@ -198,6 +202,15 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         }
         const words = writer === 'structure-snapshot' ? 1 : writer === 'plan' || writer === 'step-status' ? 3 : 2;
         const { report, offered } = assertOffered(`rig-create ${args.slice(0, words).join(' ')}`, now);
+        if (writer === 'derived' && args[1] === 'add') {
+          expect(layerSteps).toEqual(['export offered', 'seed inspected']);
+          expect(offered).toEqual([`rig-create derived add ${shellWord(dir)} --source inputs/painting.png --file ${LAYERS_EVIDENCE}`]);
+          expect(args).toEqual(['derived', 'add', dir, '--source', 'inputs/painting.png', '--file', LAYERS_EVIDENCE]);
+          expect(report.moves.find(move => move.command === offered[0])).toMatchObject({ role: 'agent', field: 'plan.steps[seethrough]' });
+          expect(commands(report, 'rig-parts assemble')).toEqual([]);
+          expect(commands(report, 'rig-create step-status seethrough done')).toEqual([]);
+          expect(commands(report, 'rig-create advance rigging')).toEqual([]);
+        }
         if (writer === 'advance') {
           expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
           expect(commands(report, 'rig-create signoff')).toEqual([]);
@@ -230,7 +243,24 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         writers++;
       }
       now = at;
-      return main(args, at);
+      const exit = main(args, at);
+      if (exit === 0 && writer === 'step-status' && args[1] === 'seethrough' && args[2] === 'in-progress') {
+        const { report, offered } = assertOffered('rig-parts layers --export', now);
+        expect(offered).toEqual([`(cd ${shellWord(dir)} && rig-parts layers --export ${LAYERS_EVIDENCE} '<layered-input>')`]);
+        expect(report.moves.find(move => move.command === offered[0])).toMatchObject({ role: 'producer', field: 'plan.steps[seethrough]' });
+        expect(commands(report, 'rig-create derived add')).toEqual([]);
+        expect(commands(report, 'rig-parts assemble')).toEqual([]);
+        layerSteps.push('export offered');
+      }
+      if (exit === 0 && writer === 'derived' && args[1] === 'add') {
+        const project = readJson(join(dir, 'project.json'));
+        expect(asArray(project.derived)).toEqual([expect.objectContaining({ kind: 'run', path: LAYERS_EVIDENCE,
+          source: { path: 'inputs/painting.png', sha256: sha256(readFileSync(join(dir, 'inputs/painting.png'))) },
+          members: expect.arrayContaining([{ path: 'layers.json', sha256: sha256(readFileSync(join(dir, LAYERS_EVIDENCE, 'layers.json'))) }]),
+        })]);
+        layerSteps.push('evidence recorded');
+      }
+      return exit;
     },
   }));
   Bun.spawnSync = new Proxy(Bun.spawnSync, {
@@ -256,13 +286,35 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
           } finally { writeFileSync(spec, original); }
         }
         if (command[1].endsWith('/rig-parts.cjs') && typeof command[2] === 'string') {
+          if (command[2] === 'layers' && command.length === 4 && command[3] === LAYERS_EVIDENCE) {
+            // The generator inspects the copied seed. The actionable move is the following derived add.
+            expect(layerSteps).toEqual(['export offered']);
+            const before = readFileSync(join(dir, 'project.json'));
+            const evidence = treeDigest(join(dir, LAYERS_EVIDENCE));
+            const inspected = Reflect.apply(target, receiver, args);
+            expect(inspected.exitCode, inspected.stderr.toString()).toBe(0);
+            expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+            expect(treeDigest(join(dir, LAYERS_EVIDENCE))).toEqual(evidence);
+            layerSteps.push('seed inspected');
+            return inspected;
+          }
           const prefix = `rig-parts ${command[2]}`;
           // The retained boundary report is distinct from the staged output check.
           if (command[2] === 'check-parts' && command.includes('outputs/parts/rig')) {
             const report = nextProject(dir, now);
             expect(commands(report, prefix)).toHaveLength(1);
             expect(commands(report, 'rig-create advance rigging')).toEqual([]);
-          } else assertOffered(prefix, now);
+          } else {
+            const { offered } = assertOffered(prefix, now);
+            if (command[2] === 'assemble') {
+              expect(layerSteps).toEqual(['export offered', 'seed inspected', 'evidence recorded']);
+              expect(offered).toHaveLength(1);
+              expect(offered[0]).toContain(` --full ${LAYERS_EVIDENCE} `);
+              expect(command[command.indexOf('--full') + 1]).toBe(WORKING_LAYERS);
+              expect(treeDigest(join(dir, WORKING_LAYERS))).toEqual(treeDigest(join(dir, LAYERS_EVIDENCE)));
+              layerSteps.push('assembly offered');
+            }
+          }
         }
       }
       return Reflect.apply(target, receiver, args);
@@ -284,6 +336,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   } : undefined, !skipSignoffs);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
+  expect(layerSteps).toEqual(['export offered', 'seed inspected', 'evidence recorded', 'assembly offered']);
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
   expect(asArray(project.signoffs)).toHaveLength(skipSignoffs ? 0 : 3);
   if (skipSignoffs) {

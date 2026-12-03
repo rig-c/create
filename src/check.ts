@@ -74,6 +74,7 @@ import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
+import { withProjectRestore } from './project-carry.ts';
 import {
   HISTORICAL_STAGE_VALUES,
   PARTS_REVIEW,
@@ -1163,11 +1164,15 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const staleMotionAtAdvance = motionDone && crosses('motion')
       && warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.motion');
     if ((motionDone || recordedMotionNeedsCheck) && (staleMotionAtAdvance || !hasRecordedMotionRender(dir, project))) {
+      const code = PLANNED_MOTION_RENDER_MISSING;
       const path = 'plan.steps[motion]';
-      outputFindings(motionDone).push({ code: PLANNED_MOTION_RENDER_MISSING, path,
-        message: staleMotionAtAdvance
+      const reason = 'the step needs the verified frame inventory bound by current.motion before done';
+      const finding = !staleMotionAtAdvance && isObject(current.motion)
+        ? withProjectRestore(code, path, reason, 'If rebuilding, render the rig and run rig-create record motion --from <render-out>.')
+        : { code, path, message: staleMotionAtAdvance
           ? `${path}: current.motion is stale. Render the current rig and run rig-create record motion --from <render-out> before advancing.`
-          : `${path}: the step needs the verified frame inventory bound by current.motion before done. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` });
+          : `${path}: ${reason}. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` };
+      outputFindings(motionDone).push(finding);
     }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     if (constraints) {

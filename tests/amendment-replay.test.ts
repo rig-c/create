@@ -8,6 +8,7 @@ import { checkProject } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { readPartsSections } from '../src/parts-sections.ts';
+import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
@@ -374,15 +375,13 @@ function historicalReplay(completed: boolean) {
 function historicalReplayWarnings(dir: string, project: JsonObject) {
   const questionSet = obj(project.interview).question_set;
   expect(questionSet).toBe('rig-create/interview@2 (waypoints read from @rig-c/parts 2.71.0)');
-  const staleGuide = [{ code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' }];
+  const warnings = [{ code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' }];
   const installed = readPartsSections(dir).version;
-  if (installed === '2.71.0') return staleGuide;
+  if (installed !== '2.71.0') warnings.push({ code: 'QUESTION_SET_STALE', path: 'interview.question_set' });
   return [
-    ...staleGuide,
-    {
-      code: 'QUESTION_SET_STALE',
-      path: 'interview.question_set',
-    },
+    ...warnings,
+    { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
+    { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
   ];
 }
 
@@ -418,6 +417,8 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   expect(checkProject(dir, broken, { now, readOnly: true }).refusals).toContainEqual(
     expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: `plan.steps[camera].status_history[${history.length - 1}]` }),
   );
+  // The retained rig's packed report counts zero physics constraints.
+  expect(planCommand(['revise', 'constraints', dir, '--by', 'agent', '--no-physics-required'], now).exit).toBe(0);
   expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
   const after = readProject(dir);
   const expected = structuredClone(project);

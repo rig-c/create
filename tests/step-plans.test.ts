@@ -170,7 +170,10 @@ test('an old project with answered option sets checks as before and next asks no
 /** Value-reading sites that are not readers of an answer's value: why each is exempt. */
 const NOT_VALUE_READERS: Record<string, string> = {
   'check.ts assemble': 'checks for an assemble plan step when deciding whether Parts work is complete; reads only step id and status',
+  'check.ts motion': 'checks for a rig-phase motion plan row before requiring the recorded render; reads only step id and phase',
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
+  'next.ts motion': 'checks for a rig-phase motion plan row when offering motion work; reads only step id and phase',
+  'next.ts seethrough': 'checks step id, phase and status when deciding whether to offer a Layers binding move',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
@@ -367,8 +370,10 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(run(['git', 'config', '--local', 'user.name', 'Synthetic author'], dir, env).code).toBe(0);
   expect(run(['git', 'config', '--local', 'user.email', 'synthetic@example.test'], dir, env).code).toBe(0);
   cpSync(join(REPO, 'templates/example-composed-direction/inputs/source'), source, { recursive: true });
-  expect(cli(['input', 'add', 'inputs/source/painting.png', dir, '--origin', 'synthetic source'])).toEqual({ code: 0, stderr: '' });
+  expect(cli(['input', 'add', 'inputs/source/painting.png', dir, '--origin', 'synthetic source', '--painting'])).toEqual({ code: 0, stderr: '' });
   preparePartsPlan(dir);
+  expect(cli(['derived', 'add', dir, '--source', 'inputs/source/painting.png', '--file', 'inputs/source/layers']))
+    .toEqual({ code: 0, stderr: '' });
   for (const id of ['seethrough', 'assemble']) {
     for (const status of ['in-progress', 'done']) {
       testClock.set(testClock.now() + 1000);
@@ -509,6 +514,11 @@ test('#1323 check and advance refuse unanswered code-read values by code until i
   ]);
   expect(report.refusals[0]?.message).toContain('rig-create interview-decision rig_type');
   expect(report.refusals[1]?.message).toContain('rig-create interview-decision assemble');
+
+  // The composed example uses the same synthetic painting as freshProject.
+  cpSync(join(REPO, 'templates/example-composed-direction/inputs/source/layers'), join(dir, 'inputs/layers'), { recursive: true });
+  expect(cli(['derived', 'add', dir, '--source', 'inputs/painting.png', '--file', 'inputs/layers']))
+    .toEqual({ code: 0, stderr: '' });
 
   for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
     expect(cli(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order, '--does', 'work', '--produces', 'result',

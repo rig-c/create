@@ -764,7 +764,7 @@
         "path": "inputs/painting.png",
         "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
       },
-      "path": "derived/layers",
+      "path": "inputs/layers",
       "members": [
         {
           "path": "background.png",

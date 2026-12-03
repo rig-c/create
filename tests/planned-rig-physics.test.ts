@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { main } from '../src/cli.ts';
 import { checkProject, PLANNED_STEP_OUTPUTS_SINCE, type CheckReport } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { freshProjectRecord } from '../src/init.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -14,6 +15,7 @@ import { stepHash } from '../src/step-hash.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { arr, byId, fixture, obj, retimeFixture, step } from './fixtures.ts';
+import { tempDir } from './helpers.ts';
 
 const code = 'PLANNED_RIG_PHYSICS_MISSING';
 const undeclared = 'PLANNED_RIG_PHYSICS_UNDECLARED';
@@ -430,11 +432,40 @@ test('direct acceptance needs a fresh render for completed motion', () => {
 });
 
 test('next binds an authored Layers export through the real derived writer without an operation label', () => {
-  const dir = partsProject();
+  const dir = tempDir();
+  const source = join(import.meta.dir, '../templates/example-composed-direction/inputs/source');
+  const create = (...args: string[]) => expect(main(args, TEST_NOW)).toBe(0);
+  mkdirSync(join(dir, 'inputs'));
+  mkdirSync(join(dir, 'plans'));
+  write(dir, 'project.json', freshProjectRecord('synthetic-authored-layers', TEST_NOW));
+  cpSync(join(source, 'painting.png'), join(dir, 'inputs/painting.png'));
+  create('input', 'add', 'inputs/painting.png', dir, '--origin', 'synthetic source', '--painting');
+  const decisions = [
+    { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
+    { id: 'assemble', value: { project: 'core' }, quote: 'Use core projection.' },
+  ];
+  writeFileSync(join(dir, 'plans/parts.md'), `${decisions.map(({ quote }) => quote).join('\n')}\n`);
+  create('plan', 'propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent');
+  const scratch = tempDir();
+  const reason = join(scratch, 'reason.txt');
+  const valueFile = join(scratch, 'value.json');
+  const quoteFile = join(scratch, 'quote.txt');
+  writeFileSync(reason, 'Follow the synthetic Parts plan.\n');
+  for (const { id, value, quote } of decisions) {
+    writeFileSync(valueFile, JSON.stringify(value));
+    writeFileSync(quoteFile, quote);
+    create('interview-decision', id, dir, '--by', 'agent', '--reasoning-file', reason,
+      '--value-file', valueFile, '--plan-quote-file', quoteFile);
+  }
+  for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
+    create('plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order,
+      '--does', 'Prepare synthetic layers.', '--produces', 'Synthetic Parts inputs.', '--rests-on', id, '--bar', 'Keep the painting intact.');
+  }
   expect(status(dir, 'seethrough', 'in-progress').exit).toBe(0);
   // The retained synthetic wrapper is a valid Parts layers input, as is a PSD.
-  cpSync(join(dir, 'derived/layers'), join(dir, 'inputs/authored-wrapper'), { recursive: true });
-  rmSync(join(dir, 'derived/layers'), { recursive: true });
+  cpSync(join(source, 'layers'), join(dir, 'inputs/authored-wrapper'), { recursive: true });
+  expect(existsSync(join(dir, 'inputs/layers'))).toBe(false);
+  expect(check(dir).bound_layers).toBeUndefined();
   runShownProducer(dir, 'rig-parts layers --export', TEST_NOW + 1,
     command => command.replace("'<layered-input>'", 'inputs/authored-wrapper'));
   runShownWriter(dir, 'rig-create derived add', TEST_NOW + 2);

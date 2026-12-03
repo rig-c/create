@@ -10,7 +10,7 @@ import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN
 import { outputSetHash } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
-import { canonicalProjectStage, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
+import { canonicalProjectStage, PARTS_STEPS, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { acknowledgePublication, enqueuePublication, jobHostStateRoot, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { baselineOf, newFindings } from '../src/refusal-baseline.ts';
@@ -25,7 +25,7 @@ import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, step, waypoint } from './fixtures.ts';
 import { ownerChatArgs, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
@@ -2337,8 +2337,19 @@ test('#1340 next explains missing assembly inputs in text and JSON', () => {
   project.current = {};
   project.advances = [];
   project.signoffs = [];
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).map(obj).filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
+  // Keep the writer-bound layer run and rewind assembly to its recorded start.
+  const assemble = step(project, 'assemble');
+  const start = obj(arr(assemble.status_history)[0]);
+  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+  assemble.status = start.status!;
+  assemble.status_history = [start];
   for (const item of arr(obj(obj(project.interview).post).items)) delete obj(item).guide;
   writeFileSync(path, JSON.stringify(project));
+  expect(checkProject(dir, undefined, { now: CHAIN_NOW, readOnly: true })).toMatchObject({
+    refusals: [], bound_layers: 'inputs/layers',
+  });
 
   const config = join(dir, 'specs/rig/assemble.json');
   const complete = readFileSync(config, 'utf8');

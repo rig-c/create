@@ -15,7 +15,7 @@ import { amendCommand, checkProject, correctionCommand, directionCommand, interv
   planCommand, sceneCommand, signoffCommand, stepStatusCommand, TEST_NOW, testClock } from './clock.ts';
 import { seedRetainedDirectionPost, seedRetainedRigVersion } from './numbered-seed.ts';
 import { composeRunFixture } from './direction-compose-fixture.ts';
-import { arr, obj, plantHistoricalAdvance } from './fixtures.ts';
+import { arr, obj, plantHistoricalAdvance, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 import { seedStoredVerdict, seedStoredVersionSignoff } from './historical-review-fixture.ts';
 
@@ -167,6 +167,12 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
     step.status = 'in-progress';
     step.status_history = arr(step.status_history).slice(0, 1);
   }
+  // This scenario needs its first render. Retain the writer's start event.
+  const motion = step(project, 'motion');
+  const start = obj(arr(motion.status_history)[0]);
+  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+  motion.status = start.status!;
+  motion.status_history = [start];
   delete current.motion;
   delete current.direction;
   rmSync(join(dir, 'specs/motion/loop-seam.json'), { force: true });

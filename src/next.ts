@@ -964,6 +964,26 @@ function layersOutputMove(dir: string, project: JsonObject): NextMove {
     act: `Prepare the See-through output or export an authored PSD. Restore any missing previously bound files first. Then bind the run with ${register(target)}.` };
 }
 
+function restoreRecordedLayersMove(dir: string, project: JsonObject, refusals: readonly Finding[]): NextMove | undefined {
+  const painting = project.painting;
+  if (typeof painting !== 'string') return;
+  const entries = asArray(project.derived);
+  const problems = refusals.filter(finding => {
+    if (finding.code !== 'DERIVED_FILE_CHANGED' && finding.code !== 'DERIVED_FILE_UNREADABLE') return false;
+    const match = /^derived\[(\d+)\]\./.exec(finding.path);
+    const entry = match ? entries[Number(match[1])] : undefined;
+    if (!isObject(entry) || entry.kind !== 'run') return false;
+    const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+    return sources.some(source => isObject(source) && typeof source.path === 'string'
+      && resolve(dir, source.path) === resolve(dir, painting));
+  });
+  if (problems.length === 0) return;
+  const field = 'plan.steps[seethrough]';
+  return { role: 'agent', field, awaits: field, command: null,
+    act: [...problems.map(finding => finding.message),
+      'Restore the recorded bytes or regenerate the run to the recorded hashes, then rerun next. Keep any edits in a separate folder.'].join('\n') };
+}
+
 function nextStageInOrder(project: JsonObject, currentStage: string, noPost = false): string | null {
   const order = hasStageOrder(project) ? HISTORICAL_STAGE_VALUES : LEGACY_STAGE_VALUES;
   const idx = order.indexOf(currentStage);
@@ -2593,7 +2613,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   }
   const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
     && ['in-progress', 'at-checkpoint'].includes(String(step.status)));
-  const layersMoves = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
+  const restoreLayers = currentPath && stage !== PAUSED_STAGE ? restoreRecordedLayersMove(dir, project, report.refusals) : undefined;
+  const layersMoves = restoreLayers ? [restoreLayers] : stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
     || (stage === 'parts' && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
     || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project)] : [];
   const beforeDirection = currentPath && (stage === 'motion'

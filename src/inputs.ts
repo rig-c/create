@@ -34,6 +34,9 @@ function sourceBytes(dir: string, name: string, path: string): Buffer {
     if (escapes(relative(realpathSync(dir), target)) || (source.dev === record.dev && source.ino === record.ino) || target === resolve(realpathSync(dir), '.input.lock')) {
       refuse('INPUT_PATH_INVALID', `${path}: '${name}' resolves outside the project, to project.json or to the writer lock; retain a contained source file`);
     }
+    if (source.isDirectory()) {
+      refuse('INPUT_FILE_UNREADABLE', `${path}: '${name}' is a directory; register a regular source file or use derived add for prepared layers (node_modules/@rig-c/create/docs/PROJECT.md § Registering immutable inputs)`);
+    }
     if (!source.isFile()) throw new Error('not a regular file');
     return readFileSync(file);
   } catch (error) {

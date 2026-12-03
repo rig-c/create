@@ -24,12 +24,14 @@ function findings(dir: string, entries: Json): Pick<Ctx, 'dir' | 'project' | 're
   const ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project: { inputs: entries }, refusals: [], warnings: [] };
   checkInputs(ctx); return ctx;
 }
-function refused(dir: string, args: string[], code: string, exit = 1): void {
+function refused(dir: string, args: string[], code: string, exit = 1): string {
   const before = readFileSync(join(dir, 'project.json'));
-  try { inputCommand(args); throw new Error('expected refusal'); } catch (error) {
+  try { inputCommand(args); } catch (error) {
     expect(error).toBeInstanceOf(Refusal); expect((error as Refusal).code).toBe(code); expect((error as Refusal).exitCode).toBe(exit);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+    return (error as Refusal).message;
   }
-  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  throw new Error('expected refusal');
 }
 function register(dir: string): JsonObject {
   testClock.set(new Date(INPUT_WRITER_SINCE));
@@ -74,11 +76,19 @@ for (const name of ['../outside.bin', '/outside.bin', 'project.json', '.', '.inp
     const dir = project(); refused(dir, ['add', name, dir, '--origin', 'synthetic'], 'INPUT_PATH_INVALID');
   });
 }
-for (const name of ['missing.bin', 'inputs']) {
-  test(`refuses absent or non-file source ${name} before writing`, () => {
-    const dir = project(); refused(dir, ['add', name, dir, '--origin', 'synthetic'], 'INPUT_FILE_UNREADABLE');
-  });
-}
+test('refuses a directory before writing and names derived add for prepared layers', () => {
+  const dir = project();
+  const message = refused(dir, ['add', 'inputs', dir, '--origin', 'synthetic'], 'INPUT_FILE_UNREADABLE');
+  expect(message).toContain("'inputs' is a directory");
+  expect(message).toContain('use derived add for prepared layers');
+});
+
+test('refuses a missing source before writing and asks to restore the retained file', () => {
+  const dir = project();
+  const message = refused(dir, ['add', 'missing.bin', dir, '--origin', 'synthetic'], 'INPUT_FILE_UNREADABLE');
+  expect(message).toContain('restore the retained file');
+  expect(message).not.toContain('derived add');
+});
 
 test('escaping symlink and project.json aliases refuse through writer and checker', () => {
   const dir = project(); const outside = tempDir(); dirs.push(outside); writeFileSync(join(outside, 'source.bin'), 'outside');

@@ -1446,6 +1446,78 @@ test('#478 answered rigging guides request plan steps before the publishable sig
 });
 
 
+test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
+  const dir = join(tempDir(), 'synthetic-project');
+  const source = 'inputs/source.svg';
+  mkdirSync(join(dir, 'inputs'), { recursive: true });
+  writeFileSync(join(dir, source), '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>\n');
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('synthetic-layers', CHAIN_NOW)));
+  expect(runMainCapture(['input', 'add', source, dir, '--origin', 'synthetic source', '--painting'], CHAIN_NOW))
+    .toMatchObject({ code: 0, stderr: '' });
+  mkdirSync(join(dir, 'plans'));
+  const decisions = [
+    { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
+    { id: 'assemble', value: { project: 'core' }, quote: 'Use core projection.' },
+  ];
+  writeFileSync(join(dir, 'plans/parts.md'), `${decisions.map(({ quote }) => quote).join('\n')}\n`);
+  expect(runMainCapture(['plan', 'propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent'], CHAIN_NOW))
+    .toMatchObject({ code: 0, stderr: '' });
+  const scratch = join(dir, 'scratch');
+  mkdirSync(scratch);
+  writeFileSync(join(scratch, 'why.md'), 'Use the value stated in the parts plan.\n');
+  for (const { id, value, quote } of decisions) {
+    writeFileSync(join(scratch, 'value.json'), JSON.stringify(value));
+    writeFileSync(join(scratch, 'quote.txt'), quote);
+    expect(runMainCapture(['interview-decision', id, dir, '--by', 'agent', '--reasoning-file', join(scratch, 'why.md'),
+      '--value-file', join(scratch, 'value.json'), '--plan-quote-file', join(scratch, 'quote.txt')], CHAIN_NOW))
+      .toMatchObject({ code: 0, stderr: '' });
+  }
+  for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
+    expect(runMainCapture(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order,
+      '--does', 'prepare layers', '--produces', 'parts inputs', '--rests-on', id, '--bar', 'parts check passes'], CHAIN_NOW))
+      .toMatchObject({ code: 0, stderr: '' });
+  }
+
+  function nextAssembly(fullArg: string) {
+    const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW);
+    const plain = runMainCapture(['next', dir], CHAIN_NOW);
+    expect(json).toMatchObject({ code: 0, stderr: '' });
+    expect(plain).toMatchObject({ code: 0, stderr: '' });
+    const report = JSON.parse(json.stdout) as NextReport;
+    expect(report.refusals).toEqual([]);
+    const move = report.moves.find(move => move.field === 'current.parts')!;
+    expect(move.command).toContain(`rig-parts assemble --source ${source} --full ${fullArg}`);
+    expect(plain.stdout).toContain(move.command!);
+    for (const line of move.act.split('\n')) expect(plain.stdout).toContain(`\n    ${line}`);
+    return move;
+  }
+
+  function bindLayers(path: string) {
+    expect(runMainCapture(['derived', 'add', dir, '--source', source, '--file', path], CHAIN_NOW))
+      .toMatchObject({ code: 0, stderr: '' });
+  }
+
+  const placeholder = nextAssembly("'<full-layers>'");
+  expect(placeholder.act).not.toContain('derived add');
+  mkdirSync(join(dir, 'derived/layers'), { recursive: true });
+  writeFileSync(join(dir, 'derived/layers/layers.json'), '{}\n');
+  const generated = nextAssembly('derived/layers');
+  expect(generated.act).toContain('cannot be regenerated');
+  expect(generated.act).toContain('store the contents of derived/layers in inputs/layers first');
+  expect(generated.act.split('\n').at(-1)).toStartWith('rig-create derived add ');
+  expect(generated.act).toContain(`--source ${source} --file inputs/layers`);
+  bindLayers('derived/layers');
+  expect(nextAssembly('derived/layers')).toEqual({ ...generated, act: generated.act.split('\nIf these layers')[0] });
+
+  cpSync(join(dir, 'derived/layers'), join(dir, 'inputs/layers'), { recursive: true });
+  const retained = nextAssembly('inputs/layers');
+  expect(retained.act).toContain('rig-create derived add ');
+  expect(retained.act).toContain(`--source ${source} --file inputs/layers`);
+  expect(retained.act).not.toContain('derived/layers');
+  bindLayers('./inputs//layers/');
+  expect(nextAssembly('inputs/layers')).toEqual({ ...retained, act: retained.act.split('\nIf these layers')[0] });
+});
+
 test('#983 fresh init offers the parts plan and routes uncovered questions through chat', () => {
   const dir = join(tempDir(), "synthetic project's folder");
   mkdirSync(join(dir, 'evidence'), { recursive: true });
@@ -2302,7 +2374,9 @@ test('#1340 next explains missing assembly inputs in text and JSON', () => {
   expect(run().act).not.toContain('rig-parts propose --head-box');
 
   writeFileSync(config, complete);
-  expect(run().act).toBe('Assemble the prepared layers before checking and recording the parts.');
+  // Only the unbound-layers advice (#1342) follows the complete-config line.
+  expect(run().act.split('\n')[0]).toBe('Assemble the prepared layers before checking and recording the parts.');
+  expect(run().act.split('\n').slice(1).join('\n')).not.toMatch(/^Set |^Draft |rig-parts propose/m);
 });
 
 const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';

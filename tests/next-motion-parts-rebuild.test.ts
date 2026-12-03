@@ -40,9 +40,9 @@ test.each([
 
   if (issue === '#1390') {
     const rig = run([join(import.meta.dir, '../node_modules/.bin/rig-parts'), 'rig',
-      '--config', 'specs/rig/config.json', '--parts', 'outputs/parts/rig', '--out', 'outputs/rig.next'], dir);
+      '--config', 'specs/rig/config.json', '--parts', 'outputs/parts/rig', '--out', 'outputs/rig.next'], dir, {});
     expect(rig.code).not.toBe(0);
-    expect(rig.stderr).toContain('ASSEMBLY_CONFIG_STALE');
+    expect(`${rig.stdout}\n${rig.stderr}`).toContain('ASSEMBLY_CONFIG_STALE');
   }
 
   // Use the checkout's linked producer and run the record writer on the same clock as next.

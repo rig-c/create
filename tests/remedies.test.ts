@@ -7,15 +7,18 @@ import { renderAgentGuide } from '../src/agent-guide.ts';
 import { checkProject, collectItems, type Finding } from '../src/check.ts';
 import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main, RETIRED_NUMBERED_COMMANDS } from '../src/cli.ts';
+import { describeCollectionInit } from '../src/collection.ts';
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeFail } from '../src/compose-value.ts';
 import { DirectionError, directionBytes } from '../src/direction.ts';
 import { sameArtworkFor } from '../src/init.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { acknowledgePublication, jobHash, jobPrivateRoot } from '../src/job-outbox.ts';
-import { currentJobIdentity } from '../src/job-publication.ts';
+import { currentJobIdentity, optionPublicationRemedy } from '../src/job-publication.ts';
 import { NUMBERED_WRITER_REMOVED } from '../src/numbered-retirement.ts';
 import { checkPartsActEvidence, partsCarryAmendment } from '../src/parts-act.ts';
+import { checkPartsChecks, partsCheckFindings } from '../src/parts-check.ts';
 import { decodePartsRead, PARTS_CLI_RECEIPT, recordedPartsFinding } from '../src/parts-verdict-record.ts';
+import { checkCollection } from '../src/pins-check.ts';
 import { requireRecordDirectionTarget } from '../src/record-direction-target.ts';
 import { readVerbatim } from '../src/record-input.ts';
 import { Refusal } from '../src/refusal.ts';
@@ -24,7 +27,8 @@ import { assertActSubjectDeclared, decodeReviewAct, reviewActTransport, type Int
 import { nextProject } from '../src/next.ts';
 import { plantLegacyReopen } from './fixtures.ts';
 import { storeReviewRead } from '../src/review-read.ts';
-import { handoff } from '../src/review.ts';
+import { HANDOFF_HELP, handoff } from '../src/review.ts';
+import { depthPlanFindings } from '../src/rig-version.ts';
 import { pngDimensions } from '../src/scene.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { assertInterviewRecordSignable } from '../src/signable.ts';
@@ -851,4 +855,128 @@ test('#1157 review-act failure() scopes comment vs pick/checkpoint/signoff suffi
   expectNoRetiredReview5Control(amendMove.act);
   expect(main(['record', 'rig', amendDir, '--adopt'], EXAMPLE_NOW + 12_000)).toBe(0);
   expect(nextProject(amendDir, EXAMPLE_NOW + 13_000).moves.some(m => m.lapse?.code === 'AMENDED_STEP' && m.awaits === 'signoffs[stage=accepted]')).toBe(false);
+});
+
+test('#1326 stage remedies, collection init and handoff help name the 3.0.0 stages and steps', () => {
+  const collectionOut = describeCollectionInit({
+    dir: '/synthetic/collection',
+    name: 'group',
+    installed: true,
+    installError: null,
+    committed: ['collection.json'],
+    commit: 'abc1234',
+    fallbackIdentity: false,
+  });
+  expect(collectionOut).toContain('put the group painting in inputs/, then start the collection parts stage:');
+  expect(collectionOut).not.toContain('hold the collection interview');
+
+  expect(HANDOFF_HELP).toContain('once the stage reaches motion');
+  expect(HANDOFF_HELP).not.toContain('after rig-review');
+
+  const curDir = realpathSync(root());
+  cpSync(join(import.meta.dir, '../templates/example-current'), curDir, { recursive: true });
+  const base = JSON.parse(readFileSync(join(curDir, 'project.json'), 'utf8')) as JsonObject;
+
+  // Rigging stage INTERVIEW_INCOMPLETE names stage rigging and each question's own step plan (rigging vs motion).
+  const rigCand = structuredClone(base);
+  rigCand.stage = 'rigging';
+  (rigCand.interview as JsonObject).step_plans = ((rigCand.interview as JsonObject).step_plans as JsonObject[])
+    .filter(plan => plan.step === 'parts');
+  for (const wp of ((rigCand.interview as JsonObject).waypoints as JsonObject[])) {
+    if (wp.id === 'bones' || wp.id === 'motion') wp.guide = null;
+  }
+  const rigReport = checkProject(curDir, rigCand, { now: EXAMPLE_NOW, readOnly: true });
+  const bonesInc = rigReport.refusals.find(f => f.path === 'interview.waypoints[bones].guide')!;
+  expect(bonesInc?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(bonesInc?.message).toContain('not answered yet in stage rigging; propose the rigging step plan with rig-create plan propose rigging');
+  const motionInc = rigReport.refusals.find(f => f.path === 'interview.waypoints[motion].guide')!;
+  expect(motionInc?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(motionInc?.message).toContain('not answered yet in stage rigging; propose the motion step plan with rig-create plan propose motion');
+  expect(motionInc?.message).not.toContain('the interview is incomplete');
+
+  // Direction stage INTERVIEW_INCOMPLETE and accepted POST_ITEM_SILENT name direction.
+  const dirCand = structuredClone(base);
+  dirCand.stage = 'direction';
+  (dirCand.interview as JsonObject).step_plans = ((dirCand.interview as JsonObject).step_plans as JsonObject[])
+    .filter(plan => plan.step !== 'direction');
+  for (const item of (((dirCand.interview as JsonObject).post as JsonObject).items as JsonObject[])) {
+    if (item.id === 'post_composition') item.guide = null;
+  }
+  const dirReport = checkProject(curDir, dirCand, { now: EXAMPLE_NOW, readOnly: true });
+  const postInc = dirReport.refusals.find(f => f.path === 'interview.post.items[post_composition].guide')!;
+  expect(postInc?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(postInc?.message).toContain("not answered yet in stage direction; register options with rig-create interview-options post_composition and relay the owner's choice with rig-create interview-answer post_composition --owner-chat");
+  expect(postInc?.message).not.toContain('the post interview is incomplete');
+
+  const silentCand = structuredClone(dirCand);
+  silentCand.stage = 'accepted';
+  for (const wp of ((silentCand.interview as JsonObject).waypoints as JsonObject[])) {
+    if (wp.id === 'bones') wp.guide = null;
+  }
+  ((silentCand.interview as JsonObject).step_plans as JsonObject[]).splice(0);
+  const silentReport = checkProject(curDir, silentCand, { now: EXAMPLE_NOW, readOnly: true });
+  const wpSilent = silentReport.refusals.find(f => f.path === 'interview.waypoints[bones].guide')!;
+  expect(wpSilent?.code).toBe('WAYPOINT_SILENT');
+  expect(wpSilent?.message).toContain('after the rigging interview phase');
+  expect(wpSilent?.message).not.toContain('yet the stage is past interview');
+  const postSilent = silentReport.refusals.find(f => f.path === 'interview.post.items[post_composition].guide')!;
+  expect(postSilent?.code).toBe('POST_ITEM_SILENT');
+  expect(postSilent?.message).toContain('after the direction interview phase');
+  expect(postSilent?.message).not.toContain('yet the stage is past post-interview');
+
+  // Collection INTERVIEW_INCOMPLETE names collection stage parts / motion and the remedy.
+  const colDir = realpathSync(root());
+  writeFileSync(join(colDir, 'collection.json'), `${JSON.stringify(JSON.parse(readFileSync(join(import.meta.dir, '../templates/collection.json'), 'utf8')), null, 2)}\n`);
+  const colParts = JSON.parse(readFileSync(join(colDir, 'collection.json'), 'utf8')) as JsonObject;
+  colParts.name = 'group';
+  writeFileSync(join(colDir, 'collection.json'), `${JSON.stringify(colParts, null, 2)}\n`);
+  const colReport = checkCollection(colDir);
+  const colQ = colReport.refusals.find(f => f.path === 'interview.questions[members].answer')!;
+  expect(colQ?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(colQ?.message).toContain('not answered yet in collection stage parts; record an answer with rig-create collection answer members --by <who> --value-file <file>');
+  const colShared = colReport.refusals.find(f => f.path === 'interview.framing[rig_type].answer')!;
+  expect(colShared?.code).toBe('INTERVIEW_INCOMPLETE');
+  expect(colShared?.message).toContain('not answered yet in collection stage parts; record the shared answer in collection.json');
+  expect(colShared?.message).not.toContain('the collection interview is incomplete');
+
+  // Parts-check remedies name parts -> rigging, and depth plan remedy names rigging without approval.
+  const changed = partsCheckFindings(curDir, {
+    path: 'evidence/parts-check.json',
+    sha256: '0'.repeat(64),
+    spec: 'rig-parts-parts-check/1',
+    parts: 'outputs/parts/rig',
+    exit_code: 0,
+    holes: [],
+    reported: [],
+  }, 'advances[0].parts_check', false, () => Buffer.from('{}'));
+  expect(changed[0]?.code).toBe('PARTS_CHECK_CHANGED');
+  expect(changed[0]?.message).toContain('a new parts → rigging move');
+  expect(changed[0]?.message).not.toContain('parts → parts-review');
+
+  const preCutoffCtx = {
+    dir: curDir,
+    project: { advances: [{ from_stage: 'parts', stage: 'parts-review', at: '2026-11-01T00:00:00.000Z' }] },
+    refusals: [] as Finding[],
+    warnings: [] as Finding[],
+  } as unknown as Parameters<typeof checkPartsChecks>[0];
+  checkPartsChecks(preCutoffCtx);
+  expect(preCutoffCtx.warnings[0]?.code).toBe('PARTS_CHECK_MISSING');
+  expect(preCutoffCtx.warnings[0]?.message).toContain('the next parts → rigging move binds a report');
+
+  const depthCand = structuredClone(base);
+  depthCand.stage = 'rigging';
+  (depthCand.plan as JsonObject).steps = [];
+  ((depthCand.interview as JsonObject).waypoints as JsonObject[]).find(w => w.id === 'turn')!.guide = {
+    delegated: false, by: 'owner', at: '2026-11-30T00:00:00.000Z', verbatim: 'Turn.', value: { mode: 'depth' },
+  };
+  const depthFindings = depthPlanFindings(depthCand, []);
+  expect(depthFindings[0]?.code).toBe('RIG_DEPTH_PLAN_MISSING');
+  expect(depthFindings[0]?.message).toContain('in rigging, use plan add turn --phase rig --rests-on turn --order <before the first rigging step> before running rig');
+  expect(depthFindings[0]?.message).not.toContain('approve it at rigging-interview');
+
+  const allItems = collectItems(base, { collection: null });
+  const bonesItem = allItems.find(item => item.id === 'bones')!;
+  const postItem = allItems.find(item => item.id === 'post_composition')!;
+  expect(optionPublicationRemedy(curDir, base, bonesItem, 'parts', EXAMPLE_NOW)).toContain('before asking this question in rigging');
+  expect(optionPublicationRemedy(curDir, base, postItem, 'parts', EXAMPLE_NOW)).toContain('before asking this question in direction');
 });

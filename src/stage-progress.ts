@@ -297,9 +297,7 @@ export function checkDirectionReviewAdvances(ctx: Ctx, forwardWrite = false): vo
   const state = directionReviewPostState(ctx.dir, ctx.project, Number.isFinite(movedAt) ? movedAt : Infinity, { historicalMove: !atMove });
   if (state.ready) return;
   const missing = state.missing.join(', ');
-  const remedy = atMove && isCurrentProject(ctx.project)
-    ? 'write and record the current direction before advancing to direction-review'
-    : 'record the current direction with rig-create record direction, or adopt direction with rig-create direction --adopt, write the current scene with rig-create scene write (or compose direction@3) and record the post version with rig-create direction write before advancing to direction-review';
+  const remedy = 'restore the original evidence; for current work, build and record a direction with rig-create record direction before rig-create advance accepted';
   if (atMove || !(movedAt < since)) {
     ctx.refusals.push({
       code: 'DIRECTION_REVIEW_POST_MISSING',
@@ -310,7 +308,7 @@ export function checkDirectionReviewAdvances(ctx: Ctx, forwardWrite = false): vo
     ctx.warnings.push({
       code: 'DIRECTION_REVIEW_POST_MISSING',
       path,
-      message: `${path}: the post → direction-review move predates ${DIRECTION_REVIEW_ADVANCE_SINCE} and lacks ${missing}; preserve the historical move or reopen post and ${remedy}`,
+      message: `${path}: the post → direction-review move predates ${DIRECTION_REVIEW_ADVANCE_SINCE} and lacks ${missing}; preserve the historical move or ${remedy}`,
     });
   }
 }

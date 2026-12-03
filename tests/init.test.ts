@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -43,7 +43,8 @@ describe('init --no-install into an empty folder', () => {
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
     expect(result.stdout).toContain(dir);
-    expect(result.stdout).toContain('put the painting in inputs/, then start the interview');
+    expect(result.stdout).toContain('put the painting in inputs/, then start the parts stage');
+    expect(result.stdout).not.toContain('start the interview');
     expect(result.stdout).toContain('https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md');
     expect(result.stdout).toContain('bun install');
   });
@@ -135,6 +136,23 @@ test('init uses the configured git identity when there is one', () => {
   expect(result.code).toBe(0);
   expect(result.stdout).not.toContain('no git identity is configured');
   expect(run(['git', 'log', '--format=%an <%ae>'], dir, env).stdout.trim()).toBe('Test User <test@example.com>');
+});
+
+test('#1326 init with --painting and README first-line output name the parts stage', () => {
+  const root = tempDir();
+  const env = gitEnv();
+  const painting = join(root, 'painting.png');
+  writeFileSync(painting, readFileSync(join(import.meta.dir, '../templates/example-draft/input/painting_in_rig.png')));
+  const initRes = cli(['init', 'p1', '--painting', './painting.png', '--origin', 'My original painting', '--owner-language', 'en', '--no-install'], root, env);
+  expect(initRes.code).toBe(0);
+  expect(initRes.stdout).toContain('inputs/painting.png is registered; start the parts stage:');
+  expect(initRes.stdout).not.toContain('start the interview');
+  const nextRes = cli(['next', 'p1'], root, env);
+  expect(nextRes.code).toBe(0);
+  const firstInitLine = initRes.stdout.split('\n')[0]!.replace(join(realpathSync(root), 'p1'), '/path/to/p1');
+  const firstNextLine = nextRes.stdout.split('\n')[0]!;
+  const readme = readFileSync(join(import.meta.dir, '../README.md'), 'utf8');
+  expect(readme).toContain(`\`\`\`text\n${firstInitLine}\n${firstNextLine}\n\`\`\``);
 });
 
 test('init into a non-empty folder is refused by name and writes nothing', () => {

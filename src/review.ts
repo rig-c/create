@@ -377,7 +377,7 @@ export const HANDOFF_HELP = `handoff:
   [<project dir>]  the project folder (default: the current directory)
   --rig <n>        on numbered projects, require rig version <n>
   --json           print the handoff as JSON
-  Current projects hand off the recorded current.rig files after rig-review.
+  Current projects hand off the recorded current.rig files once the stage reaches motion.
   Numbered projects hand off the accepted rig version. Exit 1 is a named refusal
   (RIG_VERSION_UNACCEPTED, POST_ON_UNACCEPTED_RIG, POST_ON_SUPERSEDED_RIG).`;
 

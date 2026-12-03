@@ -937,7 +937,7 @@ export function depthPlanFindings(project: JsonObject, warnings: Finding[], coll
   const remedy = steps.some(step => step.id === 'turn')
     ? `plan revise turn --order <before the first rigging step>${depth ? '' : ' --phase rig --rests-on turn'}`
     : 'plan add turn --phase rig --rests-on turn --order <before the first rigging step>';
-  const finding = { code: 'RIG_DEPTH_PLAN_MISSING', path, message: `${path}: a depth turn needs a rig-phase depth step resting on turn, ordered before the rig steps; use ${remedy} and approve it at rigging-interview before running rig` };
+  const finding = { code: 'RIG_DEPTH_PLAN_MISSING', path, message: `${path}: a depth turn needs a rig-phase depth step resting on turn, ordered before the rig steps; in rigging, use ${remedy} before running rig` };
   if (answerAt < Date.parse(HEAD_TURN_SINCE)) { warnings.push(finding); return []; }
   return [finding];
 }

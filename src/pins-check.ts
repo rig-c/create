@@ -790,8 +790,12 @@ export function checkCollectionRecord(
         const gateStage = isPost ? postStage : initialStage;
         const gate = gateOrder.indexOf(gateStage);
         if (gateCursor < gate) continue;
-        if (gateCursor === gate) refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet; the collection interview is incomplete (answer "per-member" to leave it to each member)` });
-        else refusals.push({ code: 'COLLECTION_ITEM_SILENT', path, message: `${path}: no answer, no delegation and not "per-member", yet the collection stage is past ${gateStage}` });
+        const stageName = canonicalCollectionStage(gateStage) ?? gateStage;
+        const remedy = name === 'questions' && item.scope === 'collection'
+          ? `record an answer with rig-create collection answer ${item.id} --by <who> --value-file <file>`
+          : 'record the shared answer in collection.json (or answer "per-member" to leave it to each member)';
+        if (gateCursor === gate) refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet in collection stage ${stageName}; ${remedy}` });
+        else refusals.push({ code: 'COLLECTION_ITEM_SILENT', path, message: `${path}: no answer, no delegation and not "per-member", yet the collection stage is past ${gateStage}; ${remedy}` });
       }
     }
   }

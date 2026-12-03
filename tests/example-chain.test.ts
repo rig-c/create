@@ -334,7 +334,13 @@ test.each([
   expect(report.stage).toBe(projectStage);
   expect(report.refusals).toHaveLength(count);
   expect(report.warnings).toEqual([...declaration.expected_findings.warnings, questionSetWarning]);
-  expect(declaration.expected_findings.refusals).toEqual(report.refusals);
+  expect(report.refusals.map(({ code, path }) => ({ code, path }))).toEqual(
+    declaration.expected_findings.refusals.map(({ code, path }) => ({ code, path })),
+  );
+  for (const finding of report.refusals) {
+    expect(finding.code).toBe('INTERVIEW_INCOMPLETE');
+    expect(finding.message).toContain(`not answered yet in stage ${projectStage}; propose the `);
+  }
   const live = checkProject(root);
   expect(live.refusals).toEqual(report.refusals);
   expect(live.warnings).toEqual([numberedPinWarning, ...declaration.expected_findings.warnings, questionSetWarning]);

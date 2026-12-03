@@ -648,18 +648,22 @@ function checkAnswers(ctx: Ctx, currentPath: boolean): void {
       const via = state.via === undefined ? '' : ` (${state.via})`;
       if (item.kind === 'post') {
         if (cur < postInterviewIdx) continue;
+        const postRemedy = `register options with rig-create interview-options ${item.id} and relay the owner's choice with rig-create interview-answer ${item.id} --owner-chat`;
         if (cur === postInterviewIdx) {
-          ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via}; the post interview is incomplete` });
+          ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via} in stage direction; ${postRemedy}` });
         } else {
-          ctx.refusals.push({ code: 'POST_ITEM_SILENT', path, message: `${path}: no guide and no delegation${via}, yet the stage is past post-interview` });
+          ctx.refusals.push({ code: 'POST_ITEM_SILENT', path, message: `${path}: no guide and no delegation${via} after the direction interview phase; ${postRemedy}` });
         }
         continue;
       }
+      const stageName = canonicalProjectStage(interviewStage) ?? 'parts';
+      const planStep = path === 'interview.waypoints[motion].guide' ? 'motion' : interviewStageOfGuide(item.id, false, true) === 'interview' ? 'parts' : 'rigging';
+      const guideRemedy = `propose the ${planStep} step plan with rig-create plan propose ${planStep} (and record any code-read value with rig-create interview-decision ${item.id}) or relay an owner choice with rig-create interview-answer ${item.id} --owner-chat`;
       if (cur <= (hasStageOrder(ctx.project) ? ownInterview : interviewIdx)) {
-        ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via}; the interview is incomplete` });
+        ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via} in stage ${stageName}; ${guideRemedy}` });
       } else {
         const code = item.kind === 'framing' ? 'FRAMING_SILENT' : 'WAYPOINT_SILENT';
-        ctx.refusals.push({ code, path, message: `${path}: no guide and no delegation${via}, yet the stage is past interview` });
+        ctx.refusals.push({ code, path, message: `${path}: no guide and no delegation${via} after the ${stageName} interview phase; ${guideRemedy}` });
       }
       continue;
     }

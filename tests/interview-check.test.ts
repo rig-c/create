@@ -133,7 +133,8 @@ describe('the empty template at stage interview', () => {
   test('is not clear to rig: exit 1', () => {
     const result = cli(['interview', '--check', fixture(atHistoricalInterview, 'project.json')], tempDir(), gitEnv());
     expect(result.code).toBe(1);
-    expect(result.stdout).toContain('the interview is incomplete');
+    expect(result.stdout).toContain('REFUSED INTERVIEW_INCOMPLETE:');
+    expect(result.stdout).toContain('not answered yet in stage parts; propose the parts step plan with rig-create plan propose parts');
     expect(result.stdout).toContain('not clear: 4 refusals');
   });
 

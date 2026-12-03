@@ -13,7 +13,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, outputRoot, PLANNED_RIG_PHYSICS_MISSING, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PLANNED_RIG_PHYSICS_MISSING, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
@@ -1268,9 +1268,13 @@ function optionalCurrentOpenMove(
     role: 'agent',
     field: path,
     awaits: path,
-    command: `rig-create job open ${shellWord(dir)} --current ${kind} --reviewer '<reviewer>' --role owner`,
+    command: currentOpenCommand(dir, kind),
     act: `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
   };
+}
+
+function currentOpenCommand(dir: string, kind: CurrentPublicationOutput): string {
+  return `rig-create job open ${shellWord(dir)} --current ${kind} --reviewer '<reviewer>' --role owner`;
 }
 
 function stagedBuild(dir: string, kind: 'parts' | 'rig', from: string): { config: string; packed: boolean } | undefined {
@@ -1283,6 +1287,7 @@ function stagedBuild(dir: string, kind: 'parts' | 'rig', from: string): { config
     const { spec, record } = validateRunRecord(readFileSync(literalFile(dir, path)), path, { allowAssembleInputs: kind === 'parts' });
     const command = kind === 'parts' ? 'assemble' : packed ? 'build' : 'rig';
     if (record.command !== command || (packed ? spec !== 'rig-run/2' && spec !== 'rig-run/3' : spec !== 'rig-run/1')
+      || (kind === 'parts' && !Array.isArray(record.inputs))
       || !isObject(record.config) || typeof record.config.path !== 'string') return;
     const marker = kind === 'parts' ? 'rig/parts.json' : packed ? 'rig/rig.json' : 'rig.json';
     const product = asArray(record.outputs).filter(isObject).find(file => file.path === marker);
@@ -1318,13 +1323,17 @@ function projectConfig(dir: string, path: string): JsonObject | undefined {
   } catch { /* Ask the operator for a readable spec. */ }
 }
 
-function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number): NextMove {
+function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number, splitOnly = false): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
     role: 'producer', field, awaits: field, command: `(cd ${shellWord(dir)} && ${command})`, act,
   });
   const staged = stagedBuild(dir, kind, from);
+  if (splitOnly && staged?.packed) return {
+    role: 'producer', field, awaits: field, command: null,
+    act: `Preserve the combined build in ${from} at an unused path before staging a split rig from outputs/parts/rig.`,
+  };
   if (staged && hasStagedBuildCheck(dir, kind, from, now)) return {
     ...currentOutputMove(dir, kind, shellWord, staged.config),
     act: `Record the checked ${kind} in ${from} using its bound config.`,
@@ -1348,11 +1357,16 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
-    const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
-    const candidate = amendedRigConfig(dir, project, rig) ?? 'specs/rig/config.json';
-    const config = projectConfig(dir, candidate) ? candidate : '<rig-config.json>';
+    const current = isObject(project.current) ? project.current : undefined;
+    const rig = isObject(current?.rig) ? current.rig : undefined;
+    const bound = splitOnly ? currentRigConfigBinding(dir, project)?.path : undefined;
+    const candidate = amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
+    const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
+    const config = compatible && projectConfig(dir, candidate) ? candidate : '<rig-config.json>';
     return producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
-      'Build the staged rig from the recorded parts and supply the authored rig spec if needed.');
+      splitOnly && config !== candidate
+        ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
+        : 'Build the staged rig from the recorded parts and supply the authored rig spec if needed.');
   }
   const spec = projectConfig(dir, staged.config);
   const requirements = spec?.requirements;
@@ -1361,6 +1375,27 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   const flag = requirements === undefined ? '' : ` --requirements ${shellWord(requirementsPath.startsWith('../') ? '<requirements-file>' : requirementsPath)}`;
   return producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
     'Check the staged rig against the recorded painting and the requirements named by its spec. Supply any requested check options that the spec leaves open.');
+}
+
+function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number): NextMove[] {
+  const partsField = 'current.parts';
+  const partsStaging = `${outputRoot('parts')}.next`;
+  const staged = retouchPathExists(dir, partsStaging) ? currentBuildMove(dir, project, 'parts', now) : undefined;
+  const publish = currentOpenCommand(dir, 'parts');
+  const prepare = staged?.act ?? `Assemble the intended set into ${partsStaging} and check it with rig-parts check-parts.`;
+  const record = staged?.command?.startsWith('rig-create record parts ') ? ''
+    : ' After a passing check, record it with rig-create record parts using the assemble config.';
+  const partsMove: NextMove = {
+    role: staged?.role ?? 'agent', field: partsField, awaits: partsField, command: staged?.command ?? null,
+    act: `Use this route if the new membership is intended. ${prepare}${record} After recording, show it with ${publish}, then build and check a split rig from outputs/parts/rig and record the green rig.`,
+  };
+  const rigField = 'current.rig';
+  const partsStale = report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === partsField);
+  const rigMove: NextMove = partsStale
+    ? { role: 'agent', field: rigField, awaits: rigField, command: null,
+        act: 'To keep the recorded Parts membership, resolve the stale Parts inputs first, then build and check a split rig from outputs/parts/rig and record the green rig.' }
+    : currentBuildMove(dir, project, 'rig', now, true);
+  return [rigMove, partsMove];
 }
 
 /** Snapshot only the seam evidence. The record writer inventories the full producer tree. */
@@ -2184,6 +2219,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
     }
   }
+  if (result.stage !== PAUSED_STAGE && report.warnings.some(w => w.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
+    const remedies = rigPartsMembershipMoves(dir, project, report, now);
+    const commands = new Set(remedies.flatMap(move => move.command ?? []));
+    result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
+  }
   result = { ...result, ...reportStages };
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
@@ -2234,6 +2274,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
     || w.code === PLANNED_RIG_PHYSICS_MISSING
+    || w.code === RIG_PARTS_MEMBERSHIP_CHANGED
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
   const splitOrder = hasStageOrder(project);

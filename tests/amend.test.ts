@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { AMENDMENT_APPROVAL_GAPS, collectAmendments, keepByBinding, liveRecordedSignoff } from '../src/amend.ts';
-import { collectSignoffs, formatReport } from '../src/check.ts';
+import { checkProject as rawCheckProject, collectSignoffs, formatReport } from '../src/check.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { latestAccepted, readVersions } from '../src/review.ts';
@@ -208,11 +208,11 @@ describe('forward human amendments', () => {
     expect(step(redone, 'motion').status).toBe('done');
     expect(step(redone, 'constraints')).toEqual(step(before, 'constraints'));
     if (template === 'example-current/project.json') {
-      expect(advanceCommand(['rig-review', dir]).exit).toBe(0);
+      expect(advanceCommand(['motion', dir]).exit).toBe(0);
     }
     const resumed = checkProject(dir);
     expect(resumed.refusals).toEqual([]);
-    expect(resumed.effective_stage).toBe('rig-review');
+    expect(resumed.effective_stage).toBe(current ? 'motion' : 'rigging');
   });
 
   test('an older rigging motion-track amendment with a full reset still checks', () => {
@@ -309,7 +309,7 @@ describe('forward human amendments', () => {
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
     const afterSignoff = stage === 'post-interview' ? 'post' : 'accepted';
-    expect(report.effective_stage).toBe(resign ? afterSignoff : stage);
+    expect(rawCheckProject(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage).toBe(resign ? afterSignoff : stage);
     expect(read(dir).stage).toBe(before.stage);
     expect(step(read(dir), upstream)).toEqual(step(before, upstream));
     expect(handoff(dir, null).rig_version).toBe(2);
@@ -321,13 +321,13 @@ describe('forward human amendments', () => {
     amend(dir, 'post-interview');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     signoffCommand(['post-interview', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
-    expect(checkProject(dir).effective_stage).toBe('post');
+    expect(checkProject(dir).effective_stage).toBe('motion');
     // The reset post steps are redone through step-status at the effective stage.
     for (const raw of arr(obj(read(dir).plan).steps)) {
       const id = String(obj(raw).id);
       if (obj(raw).phase === 'post') for (const status of ['in-progress', 'at-checkpoint', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
     }
-    expect(checkProject(dir).effective_stage).toBe('direction-review');
+    expect(checkProject(dir).effective_stage).toBe('direction');
     seedStoredVersionSignoff(dir, 'direction-review', 4, { by: 'owner', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8') });
     const p = read(dir);
     expect(p.stage).toBe(before.stage);
@@ -469,7 +469,7 @@ describe('forward human amendments', () => {
       }
       const report = checkProject(dir);
       expect(report.refusals).toEqual([]);
-      expect(report.effective_stage).toBe('rigging-interview');
+      expect(report.effective_stage).toBe('rigging');
       expect(stepAwaits(dir, EXAMPLE_NOW)).toEqual(['plan.steps[bones].status', 'plan.steps[constraints].status']);
       const moves = nextProject(dir, EXAMPLE_NOW).moves.filter(move => move.lapse?.target_field.startsWith('plan.steps['));
       expect(moves.map(move => [move.lapse?.code, move.lapse?.target_field])).toEqual([['AMENDED_STEP', 'plan.steps[bones]'], ['AMENDED_STEP', 'plan.steps[constraints]']]);
@@ -492,7 +492,7 @@ describe('forward human amendments', () => {
       }
       const done = checkProject(dir);
       expect(done.refusals).toEqual([]);
-      expect(done.effective_stage).toBe('rig-review');
+      expect(done.effective_stage).toBe('rigging');
       expect(stepAwaits(dir, testClock.now())).toEqual([]);
     });
 

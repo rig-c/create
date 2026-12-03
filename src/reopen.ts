@@ -2,7 +2,7 @@ import { asArray, asString, collectSignoffs, isObject, type Finding } from './ch
 import { collectAmendments } from './amend.ts';
 import { REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { reviewActFindings } from './review-act.ts';
-import { stageIndex, STAGE_VALUES } from './stages.ts';
+import { stageIndex, HISTORICAL_STAGE_VALUES } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 
 export interface Reopen {
@@ -43,7 +43,7 @@ export function collectReopens(project: JsonObject, refusals: Finding[], warning
       continue;
     }
     const fromStage = raw.from_stage as string;
-    if (!STAGE_VALUES.includes(fromStage)) {
+    if (!HISTORICAL_STAGE_VALUES.includes(fromStage)) {
       push('REOPEN_MALFORMED', `${path}.from_stage`, 'must be a known project stage');
       continue;
     }
@@ -72,7 +72,7 @@ export function collectReopens(project: JsonObject, refusals: Finding[], warning
 /** Use the original stage and witnesses dated by the historical act. */
 function reopenTargetEligible(project: JsonObject, stage: string, at: number, fromStage: string): boolean {
   const target = stageIndex(stage);
-  return target >= 0 && stage !== 'accepted' && Number.isFinite(at) && STAGE_VALUES.includes(fromStage)
+  return target >= 0 && stage !== 'accepted' && Number.isFinite(at) && HISTORICAL_STAGE_VALUES.includes(fromStage)
     && target <= reachedIndex(project, at, fromStage);
 }
 

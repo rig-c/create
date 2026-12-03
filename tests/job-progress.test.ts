@@ -173,7 +173,7 @@ test('#688 a writer that sends a milestone and then refuses leaves the project b
     const beforeRoot = snapshot(root);
 
     // advance sends its first milestone after the job gate, then refuses on a flag it checks late.
-    const refused = await cli(root, ['advance', 'plan-approved', root, '--parts-check', 'synthetic-check.json']);
+    const refused = await cli(root, ['advance', 'parts', root, '--parts-check', 'synthetic-check.json']);
     expect(refused.exit).not.toBe(0);
     expect(refused.stderr.toString()).toContain('PROGRESS_OPTION_INVALID:');
     expect(readFileSync(project)).toEqual(before);

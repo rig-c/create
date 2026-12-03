@@ -19,6 +19,7 @@ import { handoff } from '../src/review.ts';
 import { Refusal } from '../src/refusal.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { signoffCommand } from '../src/signoff.ts';
+import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import { stepPlanCommand } from '../src/step-plans.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
@@ -108,15 +109,26 @@ function planMoves(report: NextReport) {
   return report.moves.filter(move => move.act.startsWith('Tell the owner the plan in chat before advancing'));
 }
 
+/** Keep the original receipts when preparing a checkpoint in a pre-migration example. */
+function rewindCurrentExample(project: JsonObject, target: 'motion' | 'direction'): boolean {
+  const moves = asArray(project.advances).filter(isObject);
+  const canonical = moves.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === target);
+  const legacyTarget = target === 'motion' ? 'rig-review' : 'post';
+  const index = canonical >= 0 ? canonical : moves.findIndex(move => move.stage === legacyTarget);
+  if (index < 0) throw new Error(`example has no arrival for ${target}`);
+  project.advances = moves.slice(0, index + 1);
+  project.stage = moves[index]!.stage!;
+  return canonical >= 0;
+}
+
 async function replay(destination: string, skipSignoffs = false): Promise<void> {
   const dir = join(destination, 'example-current');
   let writers = 0;
   let humanWriters = 0;
-  let skippedSignoffs = 0;
   let now = 0;
   let directionStep = 0;
   let buildStep = 0;
-  const toldByStage = new Map<string, string[]>();
+  const toldByStage = new Map<string, string>();
   const main = cli.main;
   const observePlanMoves = (report: NextReport) => {
     const plans = planMoves(report);
@@ -131,9 +143,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       if (advanceIndex < 0 || planIndex > advanceIndex) {
         throw new Error(`plan move at ${report.stage} must appear before advance`);
       }
-      const seen = toldByStage.get(report.stage) ?? [];
-      seen.push(plan.act);
-      toldByStage.set(report.stage, seen);
+      toldByStage.set(report.stage, plan.act);
     }
   };
   const assertOffered = (prefix: string, at: number) => {
@@ -171,25 +181,8 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       if (writer === 'history' && args[1] === 'baseline') {
         throw new Error('current walk must not require history baseline once all tool writers commit');
       }
-      if (writer === 'signoff' && skipSignoffs) {
-        const stage = args[1]!;
-        const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
-        const advanceIdx = report.moves.findIndex(move => move.role === 'agent' && move.command?.startsWith('rig-create advance '));
-        const signoffIdx = report.moves.findIndex(move => move.command?.startsWith(`rig-create signoff ${stage} `));
-        if (advanceIdx < 0) throw new Error(`next at ${report.stage} did not offer advance without signoff`);
-        if (signoffIdx <= advanceIdx) throw new Error(`optional signoff at ${report.stage} sat in front of advance`);
-        if (!report.moves[signoffIdx]?.act.startsWith(`optional: if the owner said something about ${stage}`)) {
-          throw new Error(`optional signoff at ${report.stage} did not describe optional relay`);
-        }
-        if (report.awaits.some(target => target.startsWith('signoffs['))) {
-          throw new Error(`next at ${report.stage} still awaited ${report.awaits.join(', ')}`);
-        }
-        skippedSignoffs++;
-        now = at;
-        return 0;
-      }
       if (writer !== 'init') {
-        if (skipSignoffs && writer === 'advance' && args[1] === 'rig-review') {
+        if (skipSignoffs && writer === 'advance' && args[1] === 'motion') {
           const path = join(dir, 'project.json');
           const before = readFileSync(path);
           expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({ ok: true, stage: 'rigging' });
@@ -201,6 +194,26 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         }
         const words = writer === 'structure-snapshot' ? 1 : writer === 'plan' || writer === 'step-status' ? 3 : 2;
         const { report, offered } = assertOffered(`rig-create ${args.slice(0, words).join(' ')}`, now);
+        if (writer === 'advance') {
+          expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
+          const stages = report.moves.flatMap(move => /^rig-create advance (\S+) /.exec(move.command ?? '')?.[1] ?? []);
+          expect(stages.every(stage => STAGE_VALUES.includes(stage))).toBe(true);
+          if (args[1] === 'direction') {
+            expect(report.stage).toBe('motion');
+            expect(commands(report, 'rig-create plan propose direction')).toEqual([]);
+            const rigReview = report.moves.filter(move => move.command?.includes('--current rig'));
+            expect(rigReview).toHaveLength(1);
+            expect(rigReview[0]?.act).toContain('Check the owner chat for this rig’s link and send it once');
+            const directionAdvance = report.moves.findIndex(move => move.command?.startsWith('rig-create advance direction '));
+            expect(report.moves.indexOf(rigReview[0]!)).toBeLessThan(directionAdvance);
+            expect(report.awaits).not.toContain('current.rig');
+          }
+        }
+        if ((writer === 'plan' && args[1] === 'propose' && args[2] === 'direction')
+          || (writer === 'input' && args[1] === 'add' && args[2] === 'inputs/background.png')) {
+          expect(report.stage).toBe('direction');
+          expect(report.moves.some(move => move.command?.includes('--current rig'))).toBe(false);
+        }
         if (writer === 'record' && (args[1] === 'parts' || args[1] === 'rig')) {
           const config = args[args.indexOf('--config') + 1];
           if (!offered.some(command => command.endsWith(` --config ${config}`))) {
@@ -220,7 +233,9 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       const [command, options] = args;
       if (options?.cwd === dir && Array.isArray(command) && typeof command[1] === 'string') {
         if (command[1].endsWith('/rigc.cjs') && command[2] === 'render') {
-          const { offered } = assertOffered('rigc render', now);
+          const { report, offered } = assertOffered('rigc render', now);
+          expect(report.stage).toBe('motion');
+          expect(commands(report, 'rig-create advance direction')).toEqual([]);
           const declared = offered[0]!;
           expect(declared).toEndWith(' --loop-seam-bar 8,0 --loop-seam-cap 12)');
           const spec = join(dir, 'specs/motion/loop-seam.json');
@@ -237,8 +252,12 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         }
         if (command[1].endsWith('/rig-parts.cjs') && typeof command[2] === 'string') {
           const prefix = `rig-parts ${command[2]}`;
-          // The second check-parts call creates retained arrival evidence, outside staging.
-          if (command[2] !== 'check-parts' || command.includes('outputs/parts.next/rig')) assertOffered(prefix, now);
+          // The retained boundary report is distinct from the staged output check.
+          if (command[2] === 'check-parts' && command.includes('outputs/parts/rig')) {
+            const report = nextProject(dir, now);
+            expect(commands(report, prefix)).toHaveLength(1);
+            expect(commands(report, 'rig-create advance rigging')).toEqual([]);
+          } else assertOffered(prefix, now);
         }
       }
       return Reflect.apply(target, receiver, args);
@@ -257,31 +276,28 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
       if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
     },
-  } : undefined);
+  } : undefined, !skipSignoffs);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
   if (skipSignoffs) {
     const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
     if (asArray(project.signoffs).length !== 0) throw new Error(`expected 0 signoffs, found ${asArray(project.signoffs).length}`);
-    if (skippedSignoffs !== 7) throw new Error(`expected 7 skipped signoff stops, saw ${skippedSignoffs}`);
-    if (humanWriters !== 1) throw new Error(`expected 1 human pick writer, saw ${humanWriters}`);
-    const stages = [...toldByStage.keys()];
-    if (JSON.stringify(stages) !== JSON.stringify(['plan-approved', 'rigging-interview', 'post-interview'])) {
-      throw new Error(`unexpected plan-told stages: ${stages.join(', ')}`);
+    if (humanWriters !== 1) throw new Error(`expected 1 human pick writers, saw ${humanWriters}`);
+    const planText = new Map([
+      ['parts', 'Build a standing idle character. Use core projection and keep the synthetic painted outlines.'],
+      ['rigging', 'Keep the painted view. Keep the torso rigid.'],
+      ['motion', 'Give the body a four-second breathing loop.'],
+      ['direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.'],
+    ]);
+    expect([...toldByStage.keys()]).toEqual([...planText.keys()]);
+    for (const [stage, text] of planText) {
+      expect(toldByStage.get(stage)).toContain(text);
     }
-    for (const [stg, acts] of toldByStage) {
-      if (acts.length !== 1) throw new Error(`expected plan move once at ${stg}, saw ${acts.length}`);
-    }
-    if (!toldByStage.get('plan-approved')![0]!.includes('Build a standing idle character. Use core projection and keep the synthetic painted outlines.')) {
-      throw new Error('plan-approved move omitted plans/parts.md text');
-    }
-    if (!toldByStage.get('rigging-interview')![0]!.includes('Keep the painted view. Keep the torso rigid.')
-      || !toldByStage.get('rigging-interview')![0]!.includes('Give the body a four-second breathing loop.')) {
-      throw new Error('rigging-interview move omitted rigging/motion plan text');
-    }
-    if (!toldByStage.get('post-interview')![0]!.includes('Keep the camera fixed on the synthetic backdrop for one four-second loop.')) {
-      throw new Error('post-interview move omitted plans/direction.md text');
-    }
+    expect(project.stage_values).toEqual([...STAGE_VALUES]);
+    expect(asArray(project.advances).filter(isObject).map(entry => [entry.from_stage, entry.stage])).toEqual([
+      ['parts', 'rigging'], ['rigging', 'motion'], ['motion', 'direction'], ['direction', 'accepted'],
+    ]);
+    expect(obj(asArray(project.advances)[0]).parts_check).toMatchObject({ path: 'evidence/parts-check.json' });
     const finalJson = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
     if (!finalJson.accepted || commands(finalJson, 'rig-create handoff').length !== 1 || finalJson.moves.length !== 1
       || finalJson.awaits.length !== 0 || finalJson.refusals.length !== 0) {
@@ -293,7 +309,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     }
     comparePickedTake(dir);
   }
-  console.log(`offered_writers=${writers} human_writers=${humanWriters} skipped_signoffs=${skippedSignoffs} build_steps=${buildStep} direction_steps=${directionStep}`);
+  console.log(`offered_writers=${writers} human_writers=${humanWriters} build_steps=${buildStep} direction_steps=${directionStep}`);
 }
 
 if (process.argv[2] === '--render-picked-candidate') {
@@ -307,7 +323,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=8 skipped_signoffs=0 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=4 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 
@@ -317,7 +333,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
-    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 skipped_signoffs=7 build_steps=6 direction_steps=6/);
+    expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd());
   }, 120_000);
 
@@ -355,20 +371,21 @@ if (process.argv[2] === '--render-picked-candidate') {
         new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
     }
 
-    // 1. Mid-walk at rig-review with 0 prior signoffs: optional relay signoff validates, binds current.rig, and clears from next.
+    // Mid-walk in motion, an optional relay signoff binds current.rig.
     const atRigReview = stripSignoffs(full);
-    atRigReview.stage = 'rig-review';
-    atRigReview.advances = asArray(atRigReview.advances).slice(0, 6);
+    const hasMotionArrival = rewindCurrentExample(atRigReview, 'motion');
     const current = atRigReview.current as JsonObject;
-    delete current.motion;
     delete current.direction;
     (atRigReview.plan as JsonObject).steps = asArray((atRigReview.plan as JsonObject).steps).filter(s => isObject(s) && s.phase === 'rig');
     for (const item of asArray(((atRigReview.interview as JsonObject).post as JsonObject).items).filter(isObject)) item.guide = null;
     writeFileSync(recordPath, `${JSON.stringify(atRigReview, null, 2)}\n`);
+    if (!hasMotionArrival) expect(advanceCommand(['motion', dir], now - 1000).exit).toBe(0);
 
     const beforeSign = nextProject(dir, now);
+    expect(beforeSign.refusals).toEqual([]);
     expect(beforeSign.awaits).toEqual(['project.stage']);
-    expect(beforeSign.moves.map(move => [move.role, move.field])).toEqual([
+    const progressMoves = (report: NextReport) => report.moves.filter(move => move.field === 'stage' || move.field === 'signoffs');
+    expect(progressMoves(beforeSign).map(move => [move.role, move.field])).toEqual([
       ['agent', 'stage'],
       ['human', 'signoffs'],
     ]);
@@ -398,19 +415,18 @@ if (process.argv[2] === '--render-picked-candidate') {
     });
 
     const afterSign = nextProject(dir, now + 1000);
-    expect(afterSign.moves.map(move => [move.role, move.field])).toEqual([['agent', 'stage']]);
-    expect(advanceCommand(['post-interview', dir], now + 2000).exit).toBe(0);
+    expect(progressMoves(afterSign).map(move => [move.role, move.field])).toEqual([['agent', 'stage']]);
+    expect(advanceCommand(['direction', dir], now + 2000).exit).toBe(0);
     const advanced = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
     expect(asArray(advanced.advances).at(-1)).toMatchObject({
-      stage: 'post-interview',
+      stage: 'direction', from_stage: 'motion',
       signoff: { stage: 'rig-review', checkpoint: null, at: new Date(now).toISOString() },
     });
     expect(checkProject(dir, undefined, { now: now + 2000, readOnly: true }).refusals.filter(r => r.code !== 'INTERVIEW_INCOMPLETE')).toEqual([]);
 
-    // 2. When a proposed direction step plan exists at post-interview, the plan move quotes plans/direction.md once.
+    // The direction plan coexists with the single owner composition choice.
     const atPostInterview = stripSignoffs(full);
-    atPostInterview.stage = 'post-interview';
-    atPostInterview.advances = asArray(atPostInterview.advances).slice(0, 7);
+    const hasDirectionArrival = rewindCurrentExample(atPostInterview, 'direction');
     delete (atPostInterview.current as JsonObject).direction;
     const interview = obj(atPostInterview.interview);
     interview.step_plans = arr(interview.step_plans).filter(plan => obj(plan).step !== 'direction');
@@ -421,11 +437,11 @@ if (process.argv[2] === '--render-picked-candidate') {
       }
     }
     writeFileSync(recordPath, `${JSON.stringify(atPostInterview, null, 2)}\n`);
+    if (!hasDirectionArrival) expect(advanceCommand(['direction', dir], now + 2500).exit).toBe(0);
     mkdirSync(join(dir, 'plans'), { recursive: true });
-    const directionPlan = join(dir, 'plans/direction.md');
-    const originalDirectionPlan = readFileSync(directionPlan);
-    writeFileSync(directionPlan, 'Hold a fixed camera on the painted backdrop for one four-second loop.\n');
-    expect(stepPlanCommand(['propose', 'direction', dir, '--file', 'plans/direction.md', '--by', 'agent'], now + 3000).exit).toBe(0);
+    const revisedPlanPath = 'plans/revised-direction.md';
+    writeFileSync(join(dir, revisedPlanPath), 'Hold a fixed camera on the painted backdrop for one four-second loop.\n');
+    expect(stepPlanCommand(['propose', 'direction', dir, '--file', revisedPlanPath, '--by', 'agent'], now + 3000).exit).toBe(0);
     const answeredPost = readFileSync(recordPath);
     const pendingPost = JSON.parse(answeredPost.toString()) as JsonObject;
     const postChoices = asArray(((pendingPost.interview as JsonObject).post as JsonObject).items).filter(isObject);
@@ -437,7 +453,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     for (const id of choiceIds) {
       const decision = [id, dir, '--by', 'agent', '--reasoning-file', words];
       for (const flags of [
-        ['--value-file', words, '--plan-quote-file', join(dir, 'plans/direction.md')],
+        ['--value-file', words, '--plan-quote-file', join(dir, revisedPlanPath)],
         ['--fragment', `${id}=${words}`],
       ]) {
         expect(() => interviewDecisionCommand([...decision, ...flags], now + 4000))
@@ -447,21 +463,11 @@ if (process.argv[2] === '--render-picked-candidate') {
       expect(commands(pendingReport, `rig-create interview-options ${id}`)).toHaveLength(1);
     }
     expect(commands(pendingReport, 'rig-create interview-decision')).toEqual([]);
-    expect(commands(pendingReport, 'rig-create advance post')).toEqual([]);
+    expect(commands(pendingReport, 'rig-create advance accepted')).toEqual([]);
     writeFileSync(recordPath, answeredPost);
-    const postReport = nextProject(dir, now + 4000);
-    const postPlans = planMoves(postReport);
-    expect(postPlans).toHaveLength(1);
-    expect(postPlans[0]).toMatchObject({
-      role: 'agent',
-      field: 'interview.step_plans',
-      command: null,
-      act: expect.stringContaining('from plans/direction.md): "Hold a fixed camera on the painted backdrop for one four-second loop."'),
-    });
 
     // 3. At accepted with 0 signoffs or with a reopened historical optional signoff, next offers no missing-signoff move.
     const acceptedZero = stripSignoffs(full);
-    writeFileSync(directionPlan, originalDirectionPlan);
     writeFileSync(recordPath, `${JSON.stringify(acceptedZero, null, 2)}\n`);
     expect(checkProject(dir, undefined, { now: now + 10_000, readOnly: true })).toMatchObject({ refusals: [], warnings: [] });
     expect(nextProject(dir, now + 10_000)).toMatchObject({
@@ -474,16 +480,17 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(nextCommand([dir], now + 10_000).stdout).toContain('rig-create handoff ');
 
     const acceptedUnsigned = stripSignoffs(full);
-    const rigSignoff = structuredClone(asArray(full.signoffs).filter(isObject).find(s => s.stage === 'rig-review')!);
-    acceptedUnsigned.signoffs = [rigSignoff];
-    const reopenAt = new Date(EXAMPLE_ANCHOR + 40_500).toISOString();
+    const directionSignoff = asArray(full.signoffs).filter(isObject).find(s => s.stage === 'direction-review')!;
+    acceptedUnsigned.signoffs = [directionSignoff];
+    const acceptance = asArray(full.advances).filter(isObject).findLast(move => move.stage === 'accepted')!;
+    const reopenAt = new Date(Date.parse(String(acceptance.at)) - 1).toISOString();
     acceptedUnsigned.reopens = [{
-      id: 'reopen-rig',
-      stage: 'rig-review',
-      from_stage: 'rig-review',
+      id: 'reopen-direction-review',
+      stage: 'direction-review',
+      from_stage: 'direction-review',
       by: 'owner',
       at: reopenAt,
-      verbatim: 'Adjust the rig timing.\n',
+      verbatim: 'Revisit the direction review.\n',
       source: OWNER_CHAT_SOURCE,
       said_at: reopenAt,
       relayed_by: 'operator',
@@ -576,19 +583,27 @@ function assertCompositionRepick(withSignoff: boolean): void {
     return sha256(bytes);
   };
   const project = read('project.json');
-  project.stage = 'post';
-  project.advances = asArray(project.advances).slice(0, 8);
+  const hasDirectionArrival = rewindCurrentExample(project, 'direction');
   project.signoffs = asArray(project.signoffs).filter(raw => obj(raw).stage !== 'direction-review');
   delete obj(project.current).direction;
   if (!withSignoff) {
-    const keep = (raw: Json) => obj(raw).stage !== 'post-interview';
+    const optionalStage = hasDirectionArrival ? 'parts-review' : 'post-interview';
+    const keep = (raw: Json) => obj(raw).stage !== optionalStage;
     project.signoffs = arr(project.signoffs).filter(keep);
-    const post = obj(arr(project.advances).at(-1));
-    post.signoff = null;
-    post.signoffs_before = arr(post.signoffs_before).filter(keep);
+    for (const move of arr(project.advances).map(obj)) {
+      if (isObject(move.signoff) && !keep(move.signoff)) move.signoff = null;
+      move.signoffs_before = arr(move.signoffs_before).filter(keep);
+    }
     for (const row of arr(obj(project.plan).steps).map(obj).filter(row => row.phase === 'post')) row.checkpoint = null;
   }
   put('project.json', project);
+  if (!hasDirectionArrival) {
+    expect(advanceCommand(['direction', dir], EXAMPLE_ANCHOR + 118_000).exit).toBe(0);
+    const path = 'plans/direction.md';
+    writeFileSync(join(dir, path), 'Keep the camera fixed on the synthetic composition.\n');
+    expect(commands(nextProject(dir, EXAMPLE_ANCHOR + 118_000), 'rig-create plan propose direction')).toHaveLength(1);
+    expect(stepPlanCommand(['propose', 'direction', dir, '--file', path, '--by', 'agent'], EXAMPLE_ANCHOR + 119_000).exit).toBe(0);
+  }
   const sceneSpec = 'specs/direction/scene.json';
   const sceneSource = 'specs/direction/compose-scene.json';
   const intentPath = 'specs/direction/intent.json';
@@ -599,11 +614,13 @@ function assertCompositionRepick(withSignoff: boolean): void {
   const restsOn = ['--rests-on', question];
   expect(planCommand(['add', 'framing', dir, '--by', 'agent', '--phase', 'post', '--order', '10', '--does', 'Check framing',
     '--produces', 'A reviewed frame', ...restsOn, '--bar', 'Use the chosen canvas', '--checkpoint-proposed', 'false'], now += 1000).exit).toBe(0);
-  expect(commands(nextProject(dir, now), 'rig-create scene write')).toHaveLength(1);
+  const initial = nextProject(dir, now);
+  expect(commands(initial, 'rig-create scene write'), JSON.stringify(initial)).toHaveLength(1);
   const beforePick = read('project.json');
   const completed = step(beforePick, 'composition');
   const predatesFirstAnswer = structuredClone(beforePick);
-  step(predatesFirstAnswer, 'composition').drafted_at = new Date(EXAMPLE_ANCHOR + 43_000).toISOString();
+  const firstAnswer = obj(asArray(obj(obj(beforePick.interview).post).items).find(row => obj(row).id === 'post_composition'));
+  step(predatesFirstAnswer, 'composition').drafted_at = new Date(Date.parse(String(obj(firstAnswer.guide).at)) - 1).toISOString();
   expect(checkProject(dir, predatesFirstAnswer, { now, readOnly: true }).refusals.map(({ code, path }) => [code, path]))
     .toEqual([['PLAN_STEP_PREDATES_ANSWER', 'plan.steps[composition]']]);
 

@@ -113,7 +113,7 @@ export const CREATE_DOCS: readonly CreateDoc[] = [
   },
   {
     path: 'docs/INTERVIEW.md',
-    why: 'step plans and the three choices recorded from chat',
+    why: 'step plans and the composition choice recorded from chat',
   },
   {
     path: 'docs/CRAFT.md',
@@ -137,7 +137,7 @@ export const BUST_LINK = { path: 'docs/CHECKS.md', anchor: 'the-bust-at-meshes' 
 export const PROJECTION_LINK = { path: 'docs/CHECKS.md', anchor: 'projection-and-ground' } as const;
 export const RETOUCH_HANDOFF_LINK = { path: 'docs/SOURCE.md', anchor: 'handing-a-retouch-to-an-image-editor' } as const;
 /** The heading is "Parts-stage check at the parts → parts-review move": the arrow drops, leaving two hyphens. */
-export const PARTS_CHECK_LINK = { path: 'docs/CHECKS.md', anchor: 'parts-stage-check-at-the-parts--parts-review-move' } as const;
+export const PARTS_CHECK_LINK = { path: 'docs/CHECKS.md', anchor: 'parts-stage-check-at-the-parts--rigging-move' } as const;
 
 /** The refusals `advance parts-review --parts-check` can give, all in one CHECKS.md table. */
 export const PARTS_CHECK_CODES = ['MISSING', 'UNREAD', 'INVALID', 'CHANGED', 'FAILED', 'STALE'].map((c) => `PARTS_CHECK_${c}`);

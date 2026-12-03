@@ -7,9 +7,11 @@ import { amendCommand } from '../src/amend.ts';
 import { checkProject } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
+import { readPartsSections } from '../src/parts-sections.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
+import { STEP_PLAN_SCHEMA } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
@@ -27,6 +29,8 @@ const PARTS = 'outputs/parts';
 const PARTS_STAGE = 'outputs/parts.next';
 const LAYERS = 'derived/layers';
 const COMPOSE_BUILD = 'derived/compose-character';
+const DIRECTION_PLAN_PATH = 'plans/direction.md';
+const DIRECTION_PLAN_TEXT = 'Rebuild the retained synthetic composition with its recorded choices.\n';
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 const coreCli = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
 const readProject = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
@@ -78,7 +82,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
   const executed = new Set<string>();
   const advances: string[] = [];
   const counts = { moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 };
-  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan propose direction |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
   let now = since;
   for (let i = 0; i < 56; i++) {
     const report = nextProject(dir, now += 1000);
@@ -125,11 +129,16 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
     }
     if (stopAtPartsAdvisory) expect(command, printed).toStartWith('rig-create step-status ');
     executed.add(command);
+    if (command.startsWith('rig-create plan propose direction ')) {
+      expect(report.stage, printed).toBe('direction');
+      writeFileSync(join(dir, DIRECTION_PLAN_PATH), DIRECTION_PLAN_TEXT);
+    }
     if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
       // stage-compose requires a new destination. Keep the retained build for comparison.
       renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
     }
     const filled = command.replace("'<frames-per-second>'", '1')
+      .replace("'<plans/direction.md>'", DIRECTION_PLAN_PATH)
       .replace("'<intent.json>'", 'specs/direction/intent.json');
     const receipt = run(filled, now);
     expect(receipt.exitCode,
@@ -143,7 +152,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
       advances.push(advance);
     }
     if (command.startsWith('rig-create step-status ')) counts.status++;
-    if (/^rig-create (?:scene|direction|structure-snapshot)/.test(command)) counts.prepare++;
+    if (/^rig-create (?:scene|direction|structure-snapshot|plan propose)/.test(command)) counts.prepare++;
   }
   throw new Error(`Replay exceeded its move budget after ${JSON.stringify({ advances, counts })}`);
 }
@@ -360,12 +369,24 @@ function historicalReplay(completed: boolean) {
   return dir;
 }
 
+function historicalReplayWarnings(dir: string, project: JsonObject) {
+  const questionSet = obj(project.interview).question_set;
+  expect(questionSet).toBe('rig-create/interview@2 (waypoints read from @rig-c/parts 2.71.0)');
+  const installed = readPartsSections(dir).version;
+  if (installed === '2.71.0') return [];
+  return [{
+    code: 'QUESTION_SET_STALE',
+    path: 'interview.question_set',
+  }];
+}
+
 test('#1279 a completed old replay still checks and detects a broken historical stage link', () => {
   const dir = historicalReplay(true);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
+  expect(arr(project.advances).slice(-4)).toEqual(oldReplay.advances);
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: historicalReplayWarnings(dir, project),
   });
   expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
   expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });
@@ -380,8 +401,10 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   const dir = historicalReplay(false);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
+  expect(project.stage).toBe('post');
+  expect(arr(project.advances).slice(-2)).toEqual(oldReplay.advances.slice(0, 2));
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'post', effective_stage: 'post', refusals: [],
+    ok: true, stage: 'motion', effective_stage: 'motion', refusals: [], warnings: historicalReplayWarnings(dir, project),
   });
   const broken = structuredClone(project);
   const history = arr(step(broken, 'camera').status_history);
@@ -389,8 +412,27 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   expect(checkProject(dir, broken, { now, readOnly: true }).refusals).toContainEqual(
     expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: `plan.steps[camera].status_history[${history.length - 1}]` }),
   );
-  expect(walk(dir, now).advances).toEqual(['direction-review', 'accepted']);
-  assertPreservedHistory(project, readProject(dir));
+  expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
+  const after = readProject(dir);
+  const expected = structuredClone(project);
+  const interview = obj(expected.interview);
+  const priorPlans = arr(interview.step_plans);
+  const addedPlans = arr(obj(after.interview).step_plans).slice(priorPlans.length);
+  expect(addedPlans).toHaveLength(1);
+  const plan = obj(addedPlans[0]);
+  const bytes = readFileSync(join(dir, DIRECTION_PLAN_PATH));
+  expect(bytes).toEqual(Buffer.from(DIRECTION_PLAN_TEXT));
+  expect(plan).toMatchObject({
+    schema: STEP_PLAN_SCHEMA, step: 'direction', path: DIRECTION_PLAN_PATH, by: 'agent',
+    bytes: bytes.length, sha256: sha256(bytes), feedback: [],
+  });
+  const [enteredDirection, accepted] = arr(after.advances).slice(arr(project.advances).length).map(obj);
+  expect(Date.parse(String(plan.at))).toBeGreaterThan(Date.parse(String(enteredDirection!.at)));
+  expect(Date.parse(String(plan.at))).toBeLessThan(Date.parse(String(accepted!.at)));
+
+  interview.step_plans = [...priorPlans, plan];
+  expect(JSON.stringify(after.interview)).toBe(JSON.stringify(interview));
+  assertPreservedHistory(expected, after);
 }, 90_000);
 
 test('#1279 an amendment with stale rig inputs refuses handoff and an old rig record without writing', () => {

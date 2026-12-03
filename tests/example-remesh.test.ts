@@ -108,7 +108,7 @@ describe('five-version amended example with a producer mesh', () => {
     expect(beforeReport).toMatchObject({ refusals: [], warnings, effective_stage: 'accepted' });
 
     const afterReport = checkProject(projectDir, undefined, { now: EXAMPLE_NOW, readOnly: true });
-    expect(afterReport).toMatchObject({ refusals: [], warnings, effective_stage: 'parts-review' });
+    expect(afterReport).toMatchObject({ refusals: [], warnings, effective_stage: 'parts' });
     expect(afterReport.amendments?.[0]?.lapsed.map(approval => approval.path)).toEqual([
       'signoffs[3]', 'signoffs[4]', 'signoffs[5]', 'signoffs[6]', 'signoffs[7]',
       'versions[2].verdicts[0]', 'versions[4].verdicts[0]',

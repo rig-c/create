@@ -91,7 +91,7 @@ function run(action: () => string): string {
 /** Partial interviews may retain unrelated pre-existing refusals, but a writer cannot add a new one. */
 export function save(file: string, dir: string, original: JsonObject, candidate: JsonObject, now: number, baseline: JsonObject[] = [],
   recordedAnswers: readonly { id: string; correction: boolean }[] = [], originalBytes?: Buffer, beforeWrite?: () => void): void {
-  const asRead = checkProject(dir,original,{now});
+  const asRead = checkProject(dir,original,{now,rawStageReport:true});
   const counts = baselineOf(asRead);
   // A pending answer's stored baseline widens the record's own; it never stands in for a check that stopped early.
   if (!stoppedEarly(asRead)) for (const f of baseline) {
@@ -209,7 +209,9 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
     if (opts.adopt) {
       const interview = isObject(next.interview) ? next.interview : null;
       if (interview && interview.order === undefined && isObject(interview.post)) {
-        if (project.stage !== 'post-interview') refuse('INTERVIEW_CHOICE_INVALID', 'interview.post: for post-only choices, advance to post-interview before interview-options --adopt; for full adoption, first adopt the split stage order with a fresh parts/rigging interview (docs/INTERVIEW.md)');
+        const atPostInterview = project.stage === 'post-interview' || (project.stage === 'direction'
+          && checkProject(dir,project,{now,rawStageReport:true}).effective_stage === 'post-interview');
+        if (!atPostInterview) refuse('INTERVIEW_CHOICE_INVALID', 'interview.post: for post-only choices, advance to direction before interview-options --adopt; for full adoption, first adopt the split stage order with a fresh parts/rigging interview (docs/INTERVIEW.md)');
         if (interview.post.choices_adopted_at !== undefined) {
           if (!Number.isFinite(Date.parse(String(interview.post.choices_adopted_at)))) refuse('INTERVIEW_CHOICE_INVALID', 'interview.post: restore the original valid choices_adopted_at');
           return 'interview: post choices already adopted; original date preserved';

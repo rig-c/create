@@ -54,7 +54,7 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
   { args: ['direction', 'write', '.', '--file', 'intent.json'], code: 'DIRECTION_SOURCE_CHANGED' },
   { args: ['step-status', 'assemble', 'done', '.', '--by', 'agent'], code: missingProject },
   { args: ['pause', '.', '--by', 'owner'], code: missingProject },
-  { args: ['advance', 'parts-review', '.', '--parts-check', 'report.json', '--parts', 'outputs/parts/rig'], code: missingProject },
+  { args: ['advance', 'rigging', '.', '--parts-check', 'report.json', '--parts', 'outputs/parts/rig'], code: missingProject },
   { args: ['advance', 'accepted', '.'], code: missingProject },
   { args: ['signoff', 'parts-review', '.', ...ownerChat], code: missingProject },
   { args: ['input', 'add', 'painting.png', '.', '--painting', '--origin', 'owner'], code: 'PROJECT_JSON_INVALID' },

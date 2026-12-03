@@ -2,6 +2,7 @@ import { generatorArgs } from './generator-args.ts';
 /** Reproduce synthetic version selections through the collection pin writer. */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import { LEGACY_COLLECTION_STAGE_VALUES } from '../src/collection.ts';
 import { pinCollection, sha256File } from '../src/pins-check.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 
@@ -14,6 +15,9 @@ export function generateCollectionPinFixture(dir: string): string {
   };
   const collection = readTemplate('collection.json');
   collection.name = 'synthetic';
+  // The retained numbered-pin fixture uses the historical collection cursor.
+  collection.stage = 'interview';
+  collection.stage_values = [...LEGACY_COLLECTION_STAGE_VALUES];
   collection.members = ['first', 'second'].map(name => ({ name, project: `members/${name}/project.json` }));
   const interview = collection.interview as JsonObject;
   for (const [list, field] of [[interview.questions, 'answer'], [interview.framing, 'answer'], [interview.waypoints, 'guide']] as const) {

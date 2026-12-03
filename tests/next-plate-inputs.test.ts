@@ -4,7 +4,10 @@ import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:f
 import { join } from 'node:path';
 import { nextProject } from '../src/next.ts';
 import { inputCommand } from '../src/inputs.ts';
+import { planCommand } from '../src/plan-writers.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
+import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { arr, obj } from './fixtures.ts';
@@ -226,7 +229,7 @@ test('#504 leading-dash plate names remain positional arguments in the printed c
   expect(nextProject(f.dir, EXAMPLE_NOW).moves.some(move => move.command?.includes('./-alternate.png'))).toBe(false);
 });
 
-test('#1235 post-interview background registration move clears once plates are registered and reappears when unregistered', () => {
+test('#1235 direction background registration starts after motion, clears when plates are registered and reappears when unregistered', () => {
   const dir = join(tempDir(), 'current-post-plates');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const file = join(dir, 'project.json');
@@ -234,20 +237,32 @@ test('#1235 post-interview background registration move clears once plates are r
   const save = (project: JsonObject): void => writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
 
   const base = read();
-  base.stage = 'post-interview';
-  base.advances = arr(base.advances).slice(0, 7);
-  base.signoffs = arr(base.signoffs).slice(0, 5);
-  for (const item of arr(obj(obj(base.interview).post).items).map(obj)) item.guide = null;
+  const advances = arr(base.advances).map(obj);
+  const motionArrival = advances.findIndex(row => row.order === PROJECT_STAGE_ORDER && row.stage === 'motion');
+  expect(motionArrival).toBeGreaterThanOrEqual(0);
+  base.stage = 'motion';
+  base.advances = advances.slice(0, motionArrival + 1);
+  expect(obj(base.current).motion).toBeDefined();
+  base.signoffs = arr(base.signoffs).filter(row => obj(row).stage !== 'direction-review');
+  const interview = obj(base.interview);
+  interview.step_plans = arr(interview.step_plans).filter(row => obj(row).step !== 'direction');
+  for (const item of arr(obj(interview.post).items).map(obj)) item.guide = null;
   obj(base.plan).steps = arr(obj(base.plan).steps).filter(step => obj(step).phase === 'rig');
-  delete obj(base.current).motion;
   delete obj(base.current).direction;
   base.inputs = arr(base.inputs).filter(entry => obj(entry).path === base.painting);
   save(base);
   rmSync(join(dir, 'inputs/background.png'), { force: true });
-  rmSync(join(dir, 'outputs/motion'), { recursive: true, force: true });
   rmSync(join(dir, 'outputs/direction'), { recursive: true, force: true });
   rmSync(join(dir, 'specs/direction/scene.json'), { force: true });
   rmSync(join(dir, 'specs/direction/direction.json'), { force: true });
+
+  const beforeDirection = nextProject(dir, EXAMPLE_NOW);
+  expect(beforeDirection.stage).toBe('motion');
+  expect(beforeDirection.awaits).not.toContain('inputs');
+  expect(beforeDirection.moves.some(move => move.command?.startsWith('rig-create input add '))).toBe(false);
+  expect(beforeDirection.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(true);
+  expect(advanceCommand(['direction', dir], EXAMPLE_NOW + 100).exit).toBe(0);
+  expect(planCommand(['propose', 'direction', dir, '--file', 'plans/direction.md', '--by', 'agent'], EXAMPLE_NOW + 200).exit).toBe(0);
 
   // Reference inputs under inputs/references/ do not count as scene plates.
   const refPath = 'inputs/references/pose.png';
@@ -261,6 +276,7 @@ test('#1235 post-interview background registration move clears once plates are r
 
   const placeholderCommand = `rig-create input add '<background-image>' ${dir} --origin '<origin>'`;
   const initial = nextProject(dir, EXAMPLE_NOW + 2000);
+  expect(initial.stage).toBe('direction');
   expect(initial.awaits).toContain('inputs');
   expect(initial.moves.filter(move => move.field === 'inputs').map(move => move.command)).toEqual([placeholderCommand]);
 
@@ -272,14 +288,15 @@ test('#1235 post-interview background registration move clears once plates are r
   expect(oneRegistered.awaits).toContain('inputs');
   expect(oneRegistered.moves.some(move => move.command === placeholderCommand)).toBe(true);
 
-  // Registering the second plate clears input work while motion still precedes the pick.
+  // Registering the second plate clears the remaining input work before the composition pick.
   expect(inputCommand(['add', 'inputs/foreground.png', dir, '--origin', 'Synthetic foreground plate'], EXAMPLE_NOW + 5000).exit).toBe(0);
   const bothRegistered = nextProject(dir, EXAMPLE_NOW + 6000);
   expect(bothRegistered.refusals).toEqual([]);
   expect(bothRegistered.awaits).not.toContain('inputs');
   expect(bothRegistered.moves.filter(move => move.field === 'inputs')).toEqual([]);
-  expect(bothRegistered.moves).toContainEqual(expect.objectContaining({ field: 'current.motion' }));
-  expect(bothRegistered.moves.some(move => move.command?.startsWith('rig-create interview-options post_composition '))).toBe(false);
+  expect(bothRegistered.moves.some(move => move.field === 'current.motion')).toBe(false);
+  expect(bothRegistered.moves.filter(move => move.command?.startsWith('rig-create interview-options '))
+    .map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
 
   // Planted control: unregistering one plate makes the move and 'inputs' await reappear.
   const unregisteredOne = read();

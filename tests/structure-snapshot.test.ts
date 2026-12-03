@@ -5,22 +5,29 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Refusal } from '../src/refusal.ts';
-import { STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
+import { HISTORICAL_STAGE_VALUES, STAGE_ORDER_SPEC } from '../src/stages.ts';
 import { STRUCTURE_SCHEMA } from '../src/structure.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import { assertPartsReadDraft, decodePartsRead } from '../src/parts-verdict-record.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { advanceCommand, checkProject, diffClassesCommand, main, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { checkProject, diffClassesCommand, main, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
-import { plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
 import { EXAMPLE_VERDICT, writeReviewedInput } from './parts-package.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 
 const sha = (b: string | Buffer): string => createHash('sha256').update(b).digest('hex');
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 function write(dir: string, path: string, data: string): void { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), data); }
+function historicalAdvance(dir: string, stage: string): JsonObject {
+  if (stage === 'parts-review') withPartsCheck(dir);
+  const project = read(dir);
+  const entry = plantHistoricalAdvance(dir, project, stage, testClock.now());
+  write(dir, 'project.json', `${JSON.stringify(project, null, 2)}\n`);
+  return entry;
+}
 afterEach(() => testClock.reset());
 
 /** Part names exercise JSON Pointer escaping; values are copied, never derived. */
@@ -71,7 +78,7 @@ export function configFileReferences() { return [{ at: 'assemble.edited_parts.re
 function setup(retouch?: string): string {
   testClock.set(new Date('2026-11-20T00:00:00Z'));
   const dir = fixture(p => {
-    p.stage = 'parts-review'; p.stage_values = [...STAGE_VALUES]; p.versions = [];
+    p.stage = 'parts-review'; p.stage_values = [...HISTORICAL_STAGE_VALUES]; p.versions = [];
     obj(p.interview).order = { spec: STAGE_ORDER_SPEC, adopted_at: '2026-11-19T00:00:00Z' };
     p.signoffs = arr(p.signoffs).filter(s => ['interview', 'plan-approved', 'parts'].includes(String(obj(s).stage)));
     for (const id of ['bones', 'meshes', 'constraints', 'motion']) supersede(waypoint(p, id), 'guide', null);
@@ -86,14 +93,14 @@ function setup(retouch?: string): string {
   plantLegacyReopen(dir, 'plan-approved', { by: 'owner', wordsFile: words });
   testClock.set(new Date('2026-11-19T00:00:02Z'));
   signoffCommand(['plan-approved', dir, '--by', 'owner', '--verbatim-file', words]);
-  advanceCommand(['parts', dir]);
+  historicalAdvance(dir, 'parts');
   testClock.set(new Date('2026-11-19T00:00:03Z'));
   for (const id of ['seethrough', 'assemble']) {
     for (const status of ['in-progress', 'at-checkpoint']) stepStatusCommand([id, status, dir, '--by', 'agent']);
     if (id === 'assemble') signoffCommand(['parts', dir, '--checkpoint', id, '--by', 'owner', '--verbatim-file', words]);
     stepStatusCommand([id, 'done', dir, '--by', 'agent']);
   }
-  advanceCommand(['parts-review', dir, ...withPartsCheck(dir)]);
+  historicalAdvance(dir, 'parts-review');
   testClock.set(new Date('2026-11-20T00:00:00Z'));
   draft(dir, 'shape', { meshes: MESHES, bones: { root: {} } }, undefined, EXAMPLE_VERDICT, retouch);
   recordPartsReceipt(dir, 'shape', testClock.now());
@@ -120,7 +127,7 @@ test('#543 an exact edited set with the current accepted parts verdict signs and
   expect(arr(bound.config_inputs)).toHaveLength(1);
   expect(snapshot(dir).exit).toBe(0);
   expect(partsSign(dir).exit).toBe(0);
-  expect(advanceCommand(['rigging-interview', dir]).exit).toBe(0);
+  expect(historicalAdvance(dir, 'rigging-interview').stage).toBe('rigging-interview');
   expect(read(dir).stage).toBe('rigging-interview');
   expect(checkProject(dir).refusals.map(f => f.code)).not.toContain('DRAFT_EDITED_PART_UNBOUND');
 });

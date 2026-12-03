@@ -750,7 +750,7 @@ export function seedStoredPartsVerdictAct(
   }
   assertPartsActSource(dir, project, act);
   const shouldFold = act.value.verdict === 'approved' && !isRiggingDraftAct(act) && options.foldSignoff !== false;
-  const beforeReport = shouldFold ? checkProject(dir, project, { now }) : undefined;
+  const beforeReport = shouldFold ? checkProject(dir, project, { now, rawStageReport: true }) : undefined;
   const fullEvidencePath = join(dir, evidencePath);
   const hadEvidence = existsSync(fullEvidencePath);
   if (hadEvidence) {
@@ -940,7 +940,7 @@ export function seedStoredReviewVerdictAct(
     if (!matchesActProjectSource(act, rawBytes)) {
       refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: rig approval predates the current record');
     }
-    foldBaseline = checkProject(dir, project, { now });
+    foldBaseline = checkProject(dir, project, { now, rawStageReport: true });
     if (!rigVerdictIngestible(foldBaseline.effective_stage)) {
       refuse('REVIEW_ACT_TARGET_MISMATCH', 'project.json.stage: this rig approval requires effective rig-review');
     }

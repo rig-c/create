@@ -33,22 +33,31 @@ import {
 import { initDependencies } from './pins.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { CHOICE_ORDER_SPEC } from './choices.ts';
+import { canonicalProjectStage } from './stages.ts';
 import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from './templates.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
 
 /** The collection's stages, in order (COLLECTIONS.md § Collection stages); `closed_by` as in src/stages.ts. */
 export const COLLECTION_STAGES = [
-  { id: 'interview', closed_by: 'signoff' },
-  { id: 'plan-approved', closed_by: 'signoff' },
+  { id: 'parts', closed_by: 'signoff' },
   { id: 'reference', closed_by: 'signoff' },
   { id: 'members', closed_by: 'bar' },
-  { id: 'post-interview', closed_by: 'signoff' },
-  { id: 'post', closed_by: 'bar' },
-  { id: 'direction-review', closed_by: 'signoff' },
+  { id: 'motion', closed_by: 'signoff' },
+  { id: 'direction', closed_by: 'signoff' },
   { id: 'accepted', closed_by: 'none' },
 ] as const satisfies readonly { id: string; closed_by: 'signoff' | 'bar' | 'none' }[];
 
 export const COLLECTION_STAGE_VALUES: readonly string[] = [...COLLECTION_STAGES.map((s) => s.id), 'paused'];
+
+/** Frozen root order for historical gates, signoff identities and deferrals. */
+export const LEGACY_COLLECTION_STAGE_VALUES: readonly string[] = [
+  'interview', 'plan-approved', 'reference', 'members', 'post-interview', 'post', 'direction-review', 'accepted', 'paused',
+];
+
+export function canonicalCollectionStage(stage: string): string | null {
+  if (COLLECTION_STAGE_VALUES.includes(stage)) return stage;
+  return LEGACY_COLLECTION_STAGE_VALUES.includes(stage) ? canonicalProjectStage(stage) ?? null : null;
+}
 
 /** A collection folder holds members/ besides a project's tracked folders. */
 export const COLLECTION_TRACKED_EMPTY_DIRS = ['members', ...TRACKED_EMPTY_DIRS] as const;

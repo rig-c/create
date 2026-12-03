@@ -320,7 +320,7 @@ test('parts instructions keep the check report and make owner signoff optional',
   const guide = renderAgentGuide();
   expect(guide).toContain('`rig-create record parts --from <dir> --config <file>`');
   expect(guide).toContain('`rig-create structure-snapshot`');
-  expect(guide).toContain('`rig-create advance parts-review --parts-check <report> --parts <assembled-dir>`');
+  expect(guide).toContain('`rig-create advance rigging --parts-check <report> --parts <assembled-dir>`');
   expect(guide).toContain('optional signoff in chat');
   expect(guide).not.toContain('parts-review --from-review');
   expect(guide).not.toContain('structure-snapshot --draft <id>');
@@ -341,7 +341,7 @@ test('rendered guide names both painting declarations and the current Review rou
 test('#1122 neither the rendered guide nor AGENT-REFERENCE.md names any retired numbered command', () => {
   const guide = renderAgentGuide();
   expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
-  const stageArrowLine = '`interview` → `plan-approved` → `parts` → `parts-review` (parts, by eye) →';
+  const stageArrowLine = '`parts` → `rigging` → `motion` → `direction` → `accepted`.';
   expect(guide).toContain(stageArrowLine);
   // Stage tokens in the stage-order arrow line name STAGES entries, not CLI commands.
   const guideWithoutStageLine = guide.replace(stageArrowLine, '');

@@ -3,6 +3,7 @@ import { cpSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckReport } from '../src/check.ts';
 import type { NextReport } from '../src/next.ts';
+import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { testClock } from './clock.ts';
 import { cli, ownerChatArgs, tempDir } from './helpers.ts';
@@ -39,26 +40,29 @@ test.each([
     role: 'human',
     field: 'pauses',
     awaits: 'project.stage',
-    command: `rig-create resume plan-approved --by '<who>' --verbatim-file '<file>' ${realpathSync(dir)}`,
+    command: `rig-create resume parts --by '<who>' --verbatim-file '<file>' ${realpathSync(dir)}`,
   });
   expect(pausedMove?.review_act).toBeUndefined();
 
   const before = read();
-  run(['resume', 'plan-approved', '--by', 'owner', '--verbatim-file', words]);
+  run(['resume', 'parts', '--by', 'owner', '--verbatim-file', words]);
   expect(read()).toEqual({
     ...before,
-    stage: 'plan-approved',
+    stage: 'parts',
+    stage_values: [...STAGE_VALUES],
     pauses: [
       ...(before.pauses as JsonObject[]),
-      { from_stage: 'paused', stage: 'plan-approved', by: 'owner', at: testClock.iso(), verbatim: readFileSync(join(dir, words), 'utf8') },
+      { from_stage: 'paused', stage: 'parts', order: PROJECT_STAGE_ORDER, by: 'owner', at: testClock.iso(), verbatim: readFileSync(join(dir, words), 'utf8') },
     ],
   });
   const resumedNext: NextReport = JSON.parse(run(['next', '--json']));
   expect(resumedNext.refusals).toEqual([]);
   expect(resumedNext.moves).toContainEqual(expect.objectContaining({
-    role: 'agent', command: expect.stringContaining('rig-create advance parts '),
+    role: 'agent', command: expect.stringContaining('rig-create step-status assemble in-progress '),
   }));
+  expect(resumedNext.moves.some(move => move.command?.startsWith('rig-create advance plan-approved '))).toBe(false);
   run(['advance', 'parts']);
+  expect((read().advances as JsonObject[]).at(-1)).toMatchObject({ from_stage: 'parts', stage: 'parts', order: PROJECT_STAGE_ORDER });
   const advancedCheck: CheckReport = JSON.parse(run(['interview', '--check', '--json']));
   expect(advancedCheck).toMatchObject({ stage: 'parts', effective_stage: 'parts', refusals: [] });
 }, 30_000);

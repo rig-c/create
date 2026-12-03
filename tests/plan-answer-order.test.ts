@@ -8,12 +8,11 @@ import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-w
 import { openCreateJob, openRecordPublication } from '../src/job-host.ts';
 import type { NextReport } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { checkProject, testClock, TEST_NOW } from './clock.ts';
-import { arr, obj, plantLegacyReopen, step, waypoint } from './fixtures.ts';
+import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, step, waypoint } from './fixtures.ts';
 import { cli, clockedCli, ownerChatArgs, run as runProcess, tempDir, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
 
@@ -280,7 +279,7 @@ test('#561 a recorded reopen restores chronology for previously signed stale and
   // Persist a historical reopen because the current writer uses amendments.
   plantLegacyReopen(root, 'post-interview');
   const reopened = checkProject(root);
-  expect(reopened.effective_stage).toBe('post-interview');
+  expect(reopened.effective_stage).toBe('motion');
   expect(reopened.warnings).toContainEqual(expect.objectContaining({ code: 'REOPEN_SIGNOFF_LAPSED', path: `signoffs[${index}]` }));
   expect(reopened.refusals).toContainEqual(expect.objectContaining({ code: STALE, path: 'plan.steps[camera]' }));
   expect(reopened.warnings).toContainEqual(expect.objectContaining({ code: UNKNOWN, path: 'plan.steps[timing]' }));
@@ -463,8 +462,10 @@ test('#561 job open refuses a stale step covered by a post-interview re-sign at 
   write(root, project);
   expect(signoffCommand([stage, root, '--steps', 'timing,composition', '--by', 'user', ...ownerChatArgs(words)], testClock.now()).exit).toBe(0);
   testClock.set(T0 + 4_000);
-  expect(advanceCommand(['post', root], testClock.now()).exit).toBe(0);
-  expect(checkProject(root)).toMatchObject({ effective_stage: 'post', refusals: [] });
+  const atPost = read(root);
+  plantHistoricalAdvance(root, atPost, 'post', testClock.now());
+  write(root, atPost);
+  expect(checkProject(root)).toMatchObject({ effective_stage: 'motion', refusals: [] });
 
   testClock.set(T0 + 5_000);
   expect(amendCommand(['post', root, '--kind', 'interview-answer', '--target', basis,
@@ -485,7 +486,7 @@ test('#561 job open refuses a stale step covered by a post-interview re-sign at 
   testClock.set(T0 + 6_000);
   correctCamera('alternative');
   const stepPath = `plan.steps[${id}]`;
-  expect(checkProject(root)).toMatchObject({ effective_stage: 'post', refusals: [
+  expect(checkProject(root)).toMatchObject({ effective_stage: 'motion', refusals: [
     expect.objectContaining({ code: 'SIGNOFF_ANSWERS_STALE', path: `signoffs[6].answer_hashes[${basis}]` }),
     expect.objectContaining({ code: STALE, path: stepPath }),
   ] });

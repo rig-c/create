@@ -27,7 +27,7 @@ import {
   withCandidateProject,
 } from './collection-binding-reader.ts';
 import { choiceAdoption, optionContextFiles, optionFile, pendingInterviewOptionsPath, validateContext } from './choices.ts';
-import { hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
+import { hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
 import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { humanReviewVerdicts } from './review.ts';
@@ -434,7 +434,7 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
         const binding = item.record.pending_options;
         // A question whose pick is already recorded has no pending set to publish.
         if (binding === undefined) {
-          const stage = checkProject(root, project, { now, readOnly: true, recordPublication: true }).effective_stage;
+          const stage = checkProject(root, project, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage;
           refuse('JOB_RECORD_SUBJECT_INVALID', `project.json.${pendingInterviewOptionsPath(item)}: no pending option set at effective stage ${stage ?? 'unknown'}; ${optionPublicationRemedy(remedyRoot, project, item, stage, now)}`);
         }
         if (!isObject(binding)) {
@@ -468,7 +468,7 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
     // Seal the decision record and every file its record check reads, rather than
     // revalidating all producer artifacts from earlier versions and drafts.
     const pausedPlan = result.kind === 'plan' && project.stage === PAUSED_STAGE;
-    const report = checkProject(root, project, { now, readOnly: true, recordReads: true, recordPublication: true });
+    const report = checkProject(root, project, { now, readOnly: true, recordReads: true, recordPublication: true, rawStageReport: true });
     for (const { path, sha256 } of report.reads ?? []) seal({ path, sha256 });
     // Picks and read-only paused plans can show unfinished work. Only silent
     // questions of the current interview may remain open.
@@ -1502,7 +1502,7 @@ export function prepareDraftManifest(root: string, project: JsonObject, id: stri
   const context = draftPublishedContext(root, project, id);
   const draft = publishedDraft(project, id);
   const rigging = path === undefined
-    ? riggingDraftOutput(draft)?.kind === 'mesh' && effectiveStage(root, project) === 'rigging'
+    ? riggingDraftOutput(draft)?.kind === 'mesh' && draftPublicationStage(root, project) === 'rigging'
     : path === draftPackageIdentity(id, true).path;
   const { identity, legacyManifest, panels, bytes } = draftManifest(root, project, draft, context.parts!, rigging);
   if ((path !== undefined && path !== identity.path) || (rigging && riggingDraftOutput(draft)?.kind !== 'mesh')) {
@@ -1565,7 +1565,7 @@ export function draftPublicationContext(root: string, project: JsonObject, id: s
   return inspectDraftPublication(root, project, id, warnings).context;
 }
 
-export function inspectDraftPublication(root: string, project: JsonObject, id: string, warnings: Finding[] = [], stage = effectiveStage(root, project)) {
+export function inspectDraftPublication(root: string, project: JsonObject, id: string, warnings: Finding[] = [], stage = draftPublicationStage(root, project)) {
   const draft = publishedDraft(project, id);
   const change = riggingDraftPartsChange(root, project, draft, stage);
   if (change) refuse(change.code, change.message);
@@ -1601,7 +1601,7 @@ function readDraftPublished(root: string, project: JsonObject, id: string, path:
     refuse('JOB_PUBLICATION_INVALID', `drafts[${id}]: result path differs from its publication; restore the writer manifest`);
   }
   // Retain the reader for already-issued publications and their acknowledged acts.
-  const stage = effectiveStage(root, project);
+  const stage = draftPublicationStage(root, project);
   const eligible = rigging && stage === 'rigging' && riggingDraftOutput(publishedDraft(project, id))?.kind === 'mesh';
   const { context } = describeDraftPublication(root, project, id, [], stage, eligible);
   if (rigging && !eligible) {
@@ -1611,9 +1611,21 @@ function readDraftPublished(root: string, project: JsonObject, id: string, path:
   return { ...context, files: [...context.files, { path, sha256: jobHash(manifest) }] };
 }
 
-/** The stage the check reads the published record in: the stage its `signoff` and `checkpoint` subjects sign. */
-function effectiveStage(root: string, project: JsonObject): string | null {
-  return checkProject(root, project, { now: Date.now(), readOnly: true }).effective_stage;
+/** Preserve the mesh-package route when a steps-order pause follows a numbered rigging move. */
+export function draftPublicationStage(root: string, project: JsonObject, now = Date.now()): string | null {
+  const report = checkProject(root, project, { now, readOnly: true, rawStageReport: true });
+  const stage = report.effective_stage;
+  if (project.stage !== PAUSED_STAGE || stage !== 'rigging-interview') return stage;
+  if (report.refusals.some(({ code }) => code === 'ADVANCE_MALFORMED' || code === 'PAUSE_MALFORMED'
+    || code === 'STAGE_MOVE_UNLINKED' || code.startsWith('REOPEN_'))) return stage;
+  const pauses = asArray(project.pauses);
+  const pause = pauses.at(-1);
+  if (!isObject(pause) || pause.order !== PROJECT_STAGE_ORDER || pause.stage !== PAUSED_STAGE || pause.from_stage !== 'rigging') return stage;
+  const at = Date.parse(String(pause.at));
+  const prior = [...asArray(project.advances), ...asArray(project.reopens), ...pauses.slice(0, -1)]
+    .filter(isObject).map(move => ({ move, at: Date.parse(String(move.at)) }))
+    .filter(event => event.at <= at).sort((a, b) => a.at - b.at).at(-1)?.move;
+  return prior?.stage === 'rigging' && prior.order !== PROJECT_STAGE_ORDER ? 'rigging' : stage;
 }
 
 /** Optional, append-only legacy-to-painting upgrade. Absent history retains the old contract. */

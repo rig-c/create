@@ -2,7 +2,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { asArray, isObject, COLLECTION_SCHEMA, type Finding } from './check.ts';
-import { COLLECTION_STAGE_VALUES } from './collection.ts';
+import { canonicalCollectionStage, COLLECTION_STAGE_VALUES } from './collection.ts';
 import { checkCollectionRecord, readCollectionMemberProjects } from './pins-check.ts';
 import type { CommandResult } from './interview.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -74,7 +74,7 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
   }
   if (original.schema !== COLLECTION_SCHEMA) refuse('SCHEMA_UNKNOWN', `collection.json: expected ${COLLECTION_SCHEMA}; restore the collection record`);
   const stage = original.stage;
-  if (typeof stage !== 'string' || !COLLECTION_STAGE_VALUES.includes(stage)) refuse('STAGE_UNKNOWN', 'collection.json stage: restore a known collection stage before recording an answer');
+  if (typeof stage !== 'string' || canonicalCollectionStage(stage) === null) refuse('STAGE_UNKNOWN', 'collection.json stage: restore a known collection stage before recording an answer');
   const candidate = structuredClone(original);
   const interview = isObject(candidate.interview) ? candidate.interview : {};
   const questions = asArray(interview.questions);
@@ -83,11 +83,15 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
   if (!isObject(question) || !('answer' in question)) refuse('ANSWER_MALFORMED', `interview.questions[${positional[0]}].answer: choose an existing collection-scope question in collection.json`);
   const path = `interview.questions[${positional[0]}].answer`;
   const at = new Date(now).toISOString();
+  const untilStage = canonicalCollectionStage(flags['--defer-until'] ?? '');
+  if (flags['--defer-until'] && (untilStage === null || untilStage === 'paused')) {
+    refuse('ANSWER_MALFORMED', `${path}: choose an ordered collection lifecycle stage other than paused for --defer-until`);
+  }
   let answer: Json;
   try {
     answer = flags['--value-file']
       ? JSON.parse(readFileSync(resolve(dir, flags['--value-file']), 'utf8')) as Json
-      : { deferred: { by: flags['--by']!, at, reason: readFileSync(resolve(dir, flags['--reason-file']!), 'utf8'), until_stage: flags['--defer-until']! } };
+      : { deferred: { by: flags['--by']!, at, reason: readFileSync(resolve(dir, flags['--reason-file']!), 'utf8'), until_stage: untilStage } };
   } catch {
     refuse('ANSWER_MALFORMED', `${path}: cannot read the answer JSON or reason file; supply a readable file`);
   }
@@ -98,6 +102,9 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
   const members = readCollectionMemberProjects(dir, original);
   const before: Finding[] = [];
   const effective = checkCollectionRecord(original, stage, before, [], members);
+  if (untilStage !== null && COLLECTION_STAGE_VALUES.indexOf(untilStage) <= COLLECTION_STAGE_VALUES.indexOf(effective)) {
+    refuse('ANSWER_MALFORMED', `${path}: until_stage must be later than ${effective}; choose a later lifecycle stage`);
+  }
   question.answer = answer;
   if (Array.isArray(question.history)) {
     const priorInterview = original.interview as JsonObject;
@@ -106,10 +113,6 @@ export function collectionAnswerCommand(args: string[], now: number): CommandRes
   }
   const after: Finding[] = [];
   checkCollectionRecord(candidate, stage, after, [], members);
-  if (flags['--defer-until'] && COLLECTION_STAGE_VALUES.includes(flags['--defer-until'])
-    && COLLECTION_STAGE_VALUES.indexOf(flags['--defer-until']) <= COLLECTION_STAGE_VALUES.indexOf(effective)) {
-    refuse('ANSWER_MALFORMED', `${path}: until_stage must be later than ${effective}; choose a later lifecycle stage`);
-  }
   const counts = new Map<string, number>();
   for (const finding of before) {
     const key = `${finding.code}:${finding.path}`;

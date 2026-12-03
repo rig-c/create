@@ -42,6 +42,7 @@ function makeCurrentCommentProject(): {
 } {
   const dir = realpathSync(fixture(project => {
     project.stage = 'rigging';
+    project.painting = 'inputs/painting.png';
     project.signoffs = arr(project.signoffs).filter(entry => stageIndex(String(obj(entry).stage)) < stageIndex('rigging'));
     project.versions = [];
     delete project.drafts;
@@ -159,9 +160,10 @@ function expectRefusedByteIdentical(dir: string, fn: () => unknown, expectedCode
 
 test('#1064 commentStatus is current when all saw files match disk and turns earlier with no refusal when one bound file changes', () => {
   const { dir, modelPath, manifestPath, partPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
-  const baselineMoves = nextProject(dir, testClock.now()).moves;
+  const baseline = nextProject(dir, testClock.now());
+  const baselineMoves = baseline.moves;
   expect(baselineMoves.length).toBeGreaterThan(0);
-  expect(baselineMoves.some(m => m.field === 'stage')).toBe(true);
+  expect(baselineMoves.some(m => m.field === 'stage'), JSON.stringify(baseline)).toBe(true);
 
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
   const entry = (load(dir).comments as JsonObject[])[0]!;

@@ -12,6 +12,7 @@ import { checkProject, testClock } from './clock.ts';
 import { clockedCli, tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { sceneRig } from '../src/scene.ts';
+import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { seedRetainedReviewPackage } from './numbered-seed.ts';
 
 const chain = join(import.meta.dir, '../templates/example-chain');
@@ -51,17 +52,22 @@ afterEach(() => testClock.reset());
 // Each test spawns several CLI processes.
 
 test('#981 advance moves without a sign-off, skips a stage and goes back', () => {
-  const dir = copy('0b-plan-pending');
-  expect(read(dir).stage).toBe('plan-approved');
-  expect(arr(read(dir).signoffs).some(s => obj(s).stage === 'plan-approved')).toBe(false);
-  ok(dir, 'advance', 'parts-review');
-  expect(read(dir).stage).toBe('parts-review');
-  ok(dir, 'advance', 'interview');
-  expect(read(dir).stage).toBe('interview');
+  const dir = copy('3-rig-review');
+  const before = read(dir);
+  expect(before.stage).toBe('rig-review');
+  expect(arr(before.signoffs).some(s => obj(s).stage === 'rig-review')).toBe(false);
+  ok(dir, 'advance', 'direction');
+  expect(read(dir).stage).toBe('direction');
   ok(dir, 'advance', 'parts');
+  expect(read(dir).stage).toBe('parts');
+  ok(dir, 'advance', 'rigging', '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input');
   expect(codes(dir)).toEqual({ refusals: [], warnings: [] });
-  const moves = arr(read(dir).advances).map(obj).slice(-3);
-  expect(moves.map(m => [m.from_stage, m.stage])).toEqual([['plan-approved', 'parts-review'], ['parts-review', 'interview'], ['interview', 'parts']]);
+  expect(read(dir).signoffs).toEqual(before.signoffs!);
+  const advances = arr(read(dir).advances);
+  expect(advances.slice(0, -3)).toEqual(arr(before.advances));
+  expect(advances.slice(-3).map(obj).map(m => [m.from_stage, m.stage, m.order])).toEqual([
+    ['rigging', 'direction', PROJECT_STAGE_ORDER], ['direction', 'parts', PROJECT_STAGE_ORDER], ['parts', 'rigging', PROJECT_STAGE_ORDER],
+  ]);
 }, 120_000);
 
 test('#981 parts edited after the rig exists rebuild into a new rig version without a rollback', () => {

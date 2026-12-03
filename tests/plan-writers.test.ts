@@ -779,8 +779,9 @@ test('signoff step_hashes still match after the array moves', () => {
   writeFileSync(words, 'Approve the reordered post plan.\n');
   testClock.set(EXAMPLE_NOW + 2_000);
   const signed = JSON.parse(signoffCommand(['post-interview', dir, '--by', 'user', '--verbatim-file', words, '--json']).stdout) as JsonObject;
-  expect(advanceCommand(['post', dir], testClock.now()).exit).toBe(0);
+  expect(advanceCommand(['direction', dir], testClock.now()).exit).toBe(0);
   const afterSign = read(dir);
+  expect(afterSign.stage).toBe('direction');
   for (const id of ['composition', 'camera', 'timing']) {
     expect(obj(signed.step_hashes)[id]).toBe(stepHash(step(afterSign, id)));
   }

@@ -16,7 +16,7 @@ import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVer
 import { framedRigPin } from './comment-anchor-shapes.ts';
 import { openCreateJob, reconcileCreateJob } from '../src/job-host.ts';
 import { acknowledgePublication, enqueuePublication, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
-import { prepareLiveManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
+import { inspectCurrentPublication, prepareLiveManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
 import { seedRetainedDraft, seedRetainedReviewPackage, seedRetainedRigVersion } from './numbered-seed.ts';
 
 /** Retired accepted-parts contract date (#981): kept as a fixture time only. */
@@ -1306,7 +1306,7 @@ test('#454 no-bounce seeded rig and next preserve record bytes and retired verdi
   const field = 'versions[v1].verdicts';
   const projectId = String(f.load().name ?? '');
   expect(report).toMatchObject({
-    schema: 'rig-create/next@1', project_id: projectId, stage: 'rig-review', effective_stage: 'rig-review',
+    schema: 'rig-create/next@1', project_id: projectId, stage: 'rigging', effective_stage: 'rigging',
     accepted: false, refusals: [],
   });
   expect(report.awaits).toContain(awaits);
@@ -1315,7 +1315,7 @@ test('#454 no-bounce seeded rig and next preserve record bytes and retired verdi
     role: 'human', field, awaits, command: null,
     act: 'NUMBERED_ACT_RETIRED: Rig v1 needs an accepted live rig-review verdict. To continue on the current path, follow the adoption or rebuild instructions in docs/PROJECT.md#adopting-existing-numbered-outputs. To complete the numbered verdict gate, use Create 1.27.0.',
   }]);
-  expect(text.stdout.split('\n')[0]).toBe(`next: ${projectId || '(unnamed)'} — stage: rig-review`);
+  expect(text.stdout.split('\n')[0]).toBe(`next: ${projectId || '(unnamed)'} — stage: rigging`);
   expect(text.stdout).toContain(`  [human] (${field} -> ${awaits}) ${verdictMoves[0]!.act}`);
   expect(readFileSync(path)).toEqual(record);
 });
@@ -1330,14 +1330,23 @@ test('#1044 next uses the frozen registration config for the adopted rig replace
 
   const adopt = run([process.execPath, ...clockedCli(), 'record', 'rig', '--adopt', dir], dir, process.env as Record<string, string>);
   expect(adopt.code).toBe(0);
-  expect(obj(obj(load().current).rig).built_from).toEqual([{ path: source.path, sha256: source.sha256 }]);
+  const project = load();
+  const rig = obj(obj(project.current).rig);
+  expect(rig.built_from).toEqual([{ path: source.path, sha256: source.sha256 }]);
   const file = join(dir, 'project.json');
   const before = readFileSync(file);
   const report = nextProject(dir, testClock.now());
   expect(report.refusals).toEqual([]);
+  const publication = inspectCurrentPublication(dir, project, 'rig', jobHash(before));
+  const model = arr(rig.files).map(obj).find(file => String(file.path).endsWith('/check/build/skeleton.model.json'));
+  if (typeof model?.path !== 'string' || typeof model.sha256 !== 'string') {
+    throw new Error('The adopted rig did not retain the compiled model binding');
+  }
+  expect(publication.closureFiles).toContainEqual({ path: model.path, sha256: model.sha256 });
   expect(report.moves.filter(move => move.field === 'current.rig')
     .map(move => [move.role, move.command, move.review_act?.kind ?? null])).toEqual([
     ['agent', `rig-create record rig ${dir} --from outputs/rig.next --config ${source.path}`, null],
+    ['agent', `rig-create job open ${dir} --current rig --reviewer '<reviewer>' --role owner`, null],
   ]);
   expect(readFileSync(file)).toEqual(before);
 });

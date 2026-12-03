@@ -1,5 +1,5 @@
 /**
- * The parts-stage check report that a `parts` → `parts-review` move binds
+ * The parts-stage check report that leaving parts for rigging binds
  * (docs/PROJECT.md § Recording forward progress, docs/CHECKS.md § Parts-stage check at the parts → parts-review move).
  *
  * The report is `@rig-c/parts`' `rig-parts check-parts` output, spec `rig-parts-parts-check/1`.
@@ -14,6 +14,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, type Ctx, type Finding } from './check.ts';
 import { sha256 } from './choices.ts';
 import { IGNORED_DIRS } from './init.ts';
+import { PROJECT_STAGE_ORDER } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/1';
@@ -69,7 +70,7 @@ const RUN = 'run rig-parts check-parts --parts <assembled dir> --out <project>/e
 
 /** The move whose arrival needs a passing parts-stage check. */
 export function isPartsCheckMove(entry: JsonObject): boolean {
-  return entry.from_stage === 'parts' && entry.stage === 'parts-review';
+  return entry.from_stage === 'parts' && entry.stage === (entry.order === PROJECT_STAGE_ORDER ? 'rigging' : 'parts-review');
 }
 
 const literal = (value: Json | undefined): value is string => typeof value === 'string' && value !== ''
@@ -238,7 +239,7 @@ export function partsCheckRecord(dir: string, reportPath: string, partsRoot: str
 }
 
 /**
- * Each `parts` → `parts-review` advance binds a passing report. Missing on a move dated from
+ * Each parts exit to rigging, or historical `parts` → `parts-review` advance, binds a passing report. Missing on a move dated from
  * `PARTS_CHECK_SINCE`, or on the move being written, is refused; on an earlier move it WARNs.
  * A `parts_check` on any other move is refused. Staleness is judged only for the move being written.
  */
@@ -249,17 +250,18 @@ export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
     if (!isObject(entry)) continue;
     const path = `advances[${index}].parts_check`;
     const atMove = forwardWrite && index === advances.length - 1;
+    const boundary = entry.order === PROJECT_STAGE_ORDER ? 'parts → rigging' : 'parts → parts-review';
     if (entry.parts_check === undefined) {
       if (!isPartsCheckMove(entry)) continue;
-      if (atMove || !(Date.parse(String(entry.at)) < since)) {
-        ctx.refusals.push(finding('PARTS_CHECK_MISSING', path, 'a parts → parts-review move needs a passing parts-stage check report', RUN));
+      if (atMove || entry.order === PROJECT_STAGE_ORDER || !(Date.parse(String(entry.at)) < since)) {
+        ctx.refusals.push(finding('PARTS_CHECK_MISSING', path, `a ${boundary} move needs a passing parts-stage check report`, RUN));
       } else {
         ctx.warnings.push(finding('PARTS_CHECK_MISSING', path, `the move predates ${PARTS_CHECK_SINCE} and binds no parts-stage check report`, 'preserve the historical move; the next parts → parts-review move binds a report'));
       }
       continue;
     }
     if (!isPartsCheckMove(entry)) {
-      ctx.refusals.push(finding('PARTS_CHECK_INVALID', path, 'a parts-stage check report is recorded only on a parts → parts-review move', 'restore the move as advance wrote it'));
+      ctx.refusals.push(finding('PARTS_CHECK_INVALID', path, `a parts-stage check report is recorded only on a ${boundary} move`, 'restore the move as advance wrote it'));
       continue;
     }
     ctx.refusals.push(...partsCheckFindings(ctx.dir, entry.parts_check, path, atMove));

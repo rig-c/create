@@ -1,5 +1,5 @@
 /**
- * #681: one record walks seethrough and assemble to done and advances into parts-review by running
+ * #681: one record walks seethrough and assemble to done and advances into rigging by running
  * only the commands `next` prints, with no refused command in between.
  */
 import { afterEach, expect, test } from 'bun:test';
@@ -69,8 +69,8 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
   const ran: { command: string; exit: number }[] = [];
   for (let turn = 0; turn < 20; turn++) {
     const next = nextProject(dir, NOW);
+    if (next.stage === 'rigging') break;
     expect(next.refusals).toEqual([]);
-    if (next.stage === 'parts-review') break;
     const move = next.moves.find(m => m.command !== null && (m.role === 'agent' || m.role === 'producer'));
     expect({ turn, moves: next.moves, move }).toMatchObject({ move: expect.anything() });
     const argv = words(move!.command!);
@@ -90,7 +90,7 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
   }
 
   const after = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
-  expect(after.stage).toBe('parts-review');
+  expect(after.stage).toBe('rigging');
   expect(ran.every(r => r.exit === 0)).toBe(true);
   const stepped = ran.map(r => words(r.command)).filter(w => w[1] === 'step-status').map(w => `${w[2]} ${w[3]}`);
   expect(stepped).toEqual(expect.arrayContaining(['seethrough in-progress', 'seethrough done', 'assemble in-progress', 'assemble at-checkpoint', 'assemble done']));
@@ -98,5 +98,7 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
   expect(ran.some(r => r.command.startsWith('rig-parts check-parts'))).toBe(true);
   expect(existsSync(join(dir, 'evidence/parts-check.json'))).toBe(true);
   expect(obj(arr(after.advances).at(-1)).parts_check).toMatchObject({ path: 'evidence/parts-check.json' });
-  expect(checkProject(dir).refusals).toEqual([]);
+  expect(checkProject(dir).refusals.map(({ code, path }) => [code, path])).toEqual(
+    ['bones', 'meshes', 'constraints', 'turn', 'motion'].map(id => ['INTERVIEW_INCOMPLETE', `interview.waypoints[${id}].guide`]),
+  );
 });

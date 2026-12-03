@@ -9,7 +9,7 @@ import { tempDir } from './helpers.ts';
 const TEST_NOW = Date.parse('2026-11-11T15:00:00Z');
 
 describe('next on a collection root (#657)', () => {
-  test('a fresh collection exits 0 with kind: "collection", stage interview, and INTERVIEW_INCOMPLETE remedies', () => {
+  test('a fresh collection exits 0 with kind: "collection", stage parts, and INTERVIEW_INCOMPLETE remedies', () => {
     const dir = join(tempDir(), 'harbour');
     initCollection(dir, { install: false });
 
@@ -18,8 +18,8 @@ describe('next on a collection root (#657)', () => {
     const report = JSON.parse(jsonRes.stdout) as NextCollectionReport;
     expect(report.kind).toBe('collection');
     expect(report.collection_dir).toBe(dir);
-    expect(report.stage).toBe('interview');
-    expect(report.effective_stage).toBe('interview');
+    expect(report.stage).toBe('parts');
+    expect(report.effective_stage).toBe('parts');
     expect(report.members).toEqual([]);
     const incomplete = report.refusals.filter(r => r.code === 'INTERVIEW_INCOMPLETE');
     expect(incomplete.length).toBeGreaterThan(0);
@@ -32,7 +32,7 @@ describe('next on a collection root (#657)', () => {
 
     const textRes = nextCommand([dir], TEST_NOW);
     expect(textRes.exit).toBe(0);
-    expect(textRes.stdout).toContain(`next (collection): ${dir} — stage: interview`);
+    expect(textRes.stdout).toContain(`next (collection): ${dir} — stage: parts`);
     expect(textRes.stdout).toContain('[INTERVIEW_INCOMPLETE]');
     expect(textRes.stdout).toContain(`remedy: ${incomplete[0]!.remedy}`);
     expect(textRes.stdout).toContain('members (0): none');

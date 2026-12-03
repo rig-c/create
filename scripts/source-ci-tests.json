@@ -11,7 +11,7 @@
   },
   {
     "file": "tests/next-post-composition.test.ts",
-    "name": "#1305 post-interview records motion before composition options and preserves the chat pick binding",
+    "name": "#1305 records motion before entering direction, then offers one composition choice and preserves the chat pick binding",
     "reason": "Checks the single reserved direction pick, the motion prerequisite, and the exact SHA-256 shown in chat"
   },
   {

@@ -12,6 +12,7 @@ import { outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { signoffCommand } from '../src/signoff.ts';
 import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
@@ -95,9 +96,7 @@ test('#1237 completing the motion reset preserves the hash-clean rig handoff', (
     for (const status of ['in-progress', 'done']) {
       expect(stepStatusCommand(['motion', status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
     }
-    for (const stage of ['rig-review', 'post-interview']) {
-      expect(advanceCommand([stage, dir], now += 1000).exit).toBe(0);
-    }
+    expect(advanceCommand(['motion', dir], now += 1000).exit).toBe(0);
     expect(obj(obj(read().current).rig)).toEqual(rig);
     expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig', at: rig.at });
   } finally {
@@ -108,10 +107,10 @@ test('#1237 completing the motion reset preserves the hash-clean rig handoff', (
 test('#1238 check dates incomplete recorded current acceptance by the move', () => {
   const project = JSON.parse(readFileSync(join(retained, 'project.json'), 'utf8')) as JsonObject;
   const last = obj(arr(project.advances).at(-1));
-  last.from_stage = 'post';
+  last.from_stage = 'motion';
   const finding = expect.objectContaining({
     code: 'ADVANCE_ACCEPTED_INCOMPLETE', path: 'project.json.stage',
-    message: expect.stringContaining('effective stage is post'),
+    message: expect.stringContaining('effective stage is motion'),
   });
   expect(checkProject(retained, project, { now: EXAMPLE_ANCHOR, readOnly: true }).refusals).toContainEqual(finding);
   last.at = new Date(Date.parse(ADVANCE_ACCEPTED_SINCE) - 1).toISOString();
@@ -197,12 +196,20 @@ test('handoff uses the writer-built replacement of an adopted numbered rig', () 
   }
 });
 
+function signHistoricalInterview(dir: string, now: number): void {
+  const words = join(dir, 'historical-plan-words.txt');
+  writeFileSync(words, 'Approve the original synthetic parts plan.\n');
+  expect(signoffCommand(['interview', dir, '--by', 'owner', '--owner-chat', words,
+    '--said-at', new Date(now - 1_000).toISOString(), '--relayed-by', 'example-agent'], now).exit).toBe(0);
+}
+
 test('a revised parts plan keeps its old signatures verifiable and offers a new accepted boundary', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-revised-plan-'));
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
   const read = () => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
   try {
     cpSync(retained, dir, { recursive: true });
+    signHistoricalInterview(dir, now - 1000);
     const original = read();
     const plan = 'specs/revised-parts.md';
     writeFileSync(join(dir, plan), 'Synthetic revised parts plan.\n');
@@ -214,8 +221,9 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
     const tampered = read();
     const signedParts = obj(arr(obj(tampered.interview).step_plans)[0]);
     signedParts.sha256 = '0'.repeat(64);
+    const index = arr(tampered.signoffs).findIndex(entry => obj(entry).stage === 'interview');
     expect(checkProject(dir, tampered, { now: now + 1000 }).refusals).toContainEqual(expect.objectContaining({
-      code: 'SIGNOFF_ANSWERS_STALE', path: 'signoffs[0].answer_hashes[reference]',
+      code: 'SIGNOFF_ANSWERS_STALE', path: `signoffs[${index}].answer_hashes[reference]`,
     }));
     expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
     expect(read().signoffs).toEqual(original.signoffs!);
@@ -232,6 +240,7 @@ test('a later recorded answer preserves the signed answer revision', () => {
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
   try {
     cpSync(retained, dir, { recursive: true });
+    signHistoricalInterview(dir, now - 1000);
     const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
     const item = obj(arr(obj(project.interview).framing).find(entry => obj(entry).id === 'rig_type'));
     const prior = obj(item.answer);
@@ -241,8 +250,9 @@ test('a later recorded answer preserves the signed answer revision', () => {
     } };
     expect(checkProject(dir, project, { now: now + 1000 }).refusals).toEqual([]);
     obj(arr(item.history)[0]).plan_quote = 'Tampered quote.';
+    const index = arr(project.signoffs).findIndex(entry => obj(entry).stage === 'interview');
     expect(checkProject(dir, project, { now: now + 1000 }).refusals).toContainEqual(expect.objectContaining({
-      code: 'SIGNOFF_ANSWERS_STALE', path: 'signoffs[0].answer_hashes[rig_type]',
+      code: 'SIGNOFF_ANSWERS_STALE', path: `signoffs[${index}].answer_hashes[rig_type]`,
     }));
   } finally {
     rmSync(dir, { recursive: true, force: true });

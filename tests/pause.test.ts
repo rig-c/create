@@ -7,7 +7,8 @@ import { isCurrentProject } from '../src/current.ts';
 import { nextProject, type NextReport } from '../src/next.ts';
 import { Refusal } from '../src/refusal.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
-import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
+import { CURRENT_PAUSE_SINCE, signoffIdentity } from '../src/stage-progress.ts';
+import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, obj } from './fixtures.ts';
 import { cli, clockedCli, ownerChatArgs, run, tempDir } from './helpers.ts';
@@ -51,7 +52,7 @@ beforeEach(() => { minute = 0; tick(); });
 afterEach(() => testClock.reset());
 
 describe('pause and resume round trip through the writers', () => {
-  test.each([['1-parts-verdict', 'parts'], ['3-rig-review', 'rig-review'], ['4-direction-post', 'post']])('%s: %s -> paused -> back', (checkpoint, stage) => {
+  test.each([['1-parts-verdict', 'parts', 'parts'], ['3-rig-review', 'rig-review', 'rigging'], ['4-direction-post', 'post', 'motion']])('%s: %s -> paused -> back', (checkpoint, stage, cursor) => {
     const dir = chain(checkpoint);
     const before = read(dir);
     expect(before.stage).toBe(stage);
@@ -60,17 +61,18 @@ describe('pause and resume round trip through the writers', () => {
     pause(dir);
     const paused = read(dir);
     expect(paused.stage).toBe('paused');
-    expect(arr(paused.pauses).map(raw => [obj(raw).from_stage, obj(raw).stage, obj(raw).by])).toEqual([[stage, 'paused', 'owner']]);
+    expect(arr(paused.pauses).map(raw => [obj(raw).from_stage, obj(raw).stage, obj(raw).by, obj(raw).order])).toEqual([[cursor, 'paused', 'owner', PROJECT_STAGE_ORDER]]);
     expect(obj(obj(arr(paused.pauses)[0]).signoff).stage).toBe('paused');
     clean(dir);
-    resume(dir, stage);
+    resume(dir, cursor);
     const resumed = read(dir);
-    expect(resumed.stage).toBe(stage);
-    expect(arr(resumed.pauses).map(raw => [obj(raw).from_stage, obj(raw).stage])).toEqual([[stage, 'paused'], ['paused', stage]]);
+    expect(resumed.stage).toBe(cursor);
+    expect(resumed.stage_values).toEqual([...STAGE_VALUES]);
+    expect(arr(resumed.pauses).map(raw => [obj(raw).from_stage, obj(raw).stage, obj(raw).order])).toEqual([[cursor, 'paused', PROJECT_STAGE_ORDER], ['paused', cursor, PROJECT_STAGE_ORDER]]);
     // Only the sign-off and the pause history were added; the move history is untouched.
     expect(resumed.advances).toEqual(before.advances);
     const rest = (project: JsonObject): JsonObject => { const copy = structuredClone(project); delete copy.signoffs; delete copy.pauses; return copy; };
-    expect(rest(resumed)).toEqual(rest(before));
+    expect(rest(resumed)).toEqual(rest({ ...before, stage: cursor, stage_values: [...STAGE_VALUES] }));
     expect(arr(resumed.signoffs).slice(0, -1)).toEqual(arr(before.signoffs));
     clean(dir);
     expect([...checkProject(dir).refusals, ...checkProject(dir).warnings].map(f => f.code)).not.toContain('STAGE_MOVE_UNLINKED');
@@ -78,17 +80,17 @@ describe('pause and resume round trip through the writers', () => {
 
   test('a second pause needs a new paused sign-off after the resume', () => {
     const dir = chain('3-rig-review');
-    signPaused(dir); pause(dir); resume(dir, 'rig-review');
+    signPaused(dir); pause(dir); resume(dir, 'rigging');
     refused(dir, 'PAUSED_UNSIGNED', () => pause(dir));
     signPaused(dir); pause(dir); clean(dir);
-    resume(dir, 'rig-review'); clean(dir);
+    resume(dir, 'rigging'); clean(dir);
     expect(arr(read(dir).pauses)).toHaveLength(4);
   });
 
-  test.each([['1-parts-verdict', 'parts'], ['4-direction-post', 'post']])('%s: a signature at a bar stage while paused adds no lag', (checkpoint, stage) => {
+  test.each([['1-parts-verdict', 'parts', 'parts'], ['4-direction-post', 'post', 'motion']])('%s: a signature at a bar stage while paused adds no lag', (checkpoint, stage, cursor) => {
     const dir = chain(checkpoint);
     signPaused(dir); pause(dir); signStage(dir, stage); clean(dir);
-    resume(dir, stage); clean(dir);
+    resume(dir, cursor); clean(dir);
   });
 
   test('paused rig-review still requires a live accepted verdict for closing approval', () => {
@@ -100,7 +102,7 @@ describe('pause and resume round trip through the writers', () => {
     });
     refused(dir, 'SIGNOFF_TARGET_STALE', () => selectSignoffTarget(dir, read(dir), 'rig-review'));
     clean(dir);
-    resume(dir, 'rig-review'); clean(dir);
+    resume(dir, 'rigging'); clean(dir);
   });
 
   test('the CLI process records the round trip at the injected instant', () => {
@@ -125,8 +127,8 @@ describe('pause and resume refusals leave the bytes unchanged', () => {
   test('resuming to any stage other than the one paused from', () => {
     const dir = chain('3-rig-review');
     signPaused(dir); pause(dir);
-    for (const stage of ['rigging', 'post-interview', 'interview', 'accepted', 'paused', 'unknown']) refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, stage));
-    resume(dir, 'rig-review'); clean(dir);
+    for (const stage of ['rig-review', 'motion', 'post-interview', 'interview', 'accepted', 'paused', 'unknown']) refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, stage));
+    resume(dir, 'rigging'); clean(dir);
   });
 
   test('pausing a paused project, and resuming one that is not paused', () => {
@@ -162,11 +164,11 @@ describe('pause and resume refusals leave the bytes unchanged', () => {
     pause(dir); signStage(dir, 'plan-approved'); clean(dir);
     refused(dir, 'PAUSE_MALFORMED', () => {
       testClock.set(beforePause);
-      resumeCommand(['plan-approved', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
+      resumeCommand(['parts', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
     });
-    refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, 'parts'));
-    refused(dir, 'ADVANCE_MALFORMED', () => { tick(); advanceCommand(['parts', dir]); });
-    resume(dir, 'plan-approved');
+    refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, 'plan-approved'));
+    refused(dir, 'PROGRESS_OPTION_INVALID', () => { tick(); advanceCommand(['parts', dir]); });
+    resume(dir, 'parts');
     // #981: a resumed stage behind its signatures no longer lags.
     expect(checkProject(dir).refusals).toEqual([]);
   });
@@ -179,9 +181,9 @@ describe('leaving a pause another way', () => {
     signPaused(dir);
     const p = read(dir); p.stage = 'paused'; save(dir, p);
     clean(dir);
-    refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, 'rigging'));
-    resume(dir, 'rig-review'); clean(dir);
-    expect(arr(read(dir).pauses).map(raw => [obj(raw).from_stage, obj(raw).stage])).toEqual([['paused', 'rig-review']]);
+    refused(dir, 'RESUME_STAGE_MISMATCH', () => resume(dir, 'rig-review'));
+    resume(dir, 'rigging'); clean(dir);
+    expect(arr(read(dir).pauses).map(raw => [obj(raw).from_stage, obj(raw).stage])).toEqual([['paused', 'rigging']]);
   });
 
   test('a reopen out of a pause leaves the project unpaused, so resume refuses', () => {
@@ -190,15 +192,23 @@ describe('leaving a pause another way', () => {
     tick(); plantLegacyReopen(dir, 'rigging', { by: 'owner', wordsFile: words(dir) });
     expect(read(dir).stage).toBe('rigging');
     clean(dir);
-    refused(dir, 'RESUME_NOT_PAUSED', () => resume(dir, 'rig-review'));
+    refused(dir, 'RESUME_NOT_PAUSED', () => resume(dir, 'rigging'));
   });
 });
 
 describe('check reads pauses[]', () => {
   const planted = (mutate: (entries: JsonObject[]) => void): string[] => {
     const dir = chain('3-rig-review');
-    signPaused(dir); pause(dir); resume(dir, 'rig-review');
-    const p = read(dir); mutate(arr(p.pauses) as JsonObject[]); save(dir, p);
+    signPaused(dir);
+    const p = read(dir);
+    const signoff = signoffIdentity(obj(arr(p.signoffs).at(-1)));
+    const verbatim = readFileSync(words(dir), 'utf8');
+    tick();
+    const paused = { from_stage: 'rig-review', stage: 'paused', by: 'owner', at: testClock.iso(), verbatim, signoff };
+    tick();
+    const resumed = { from_stage: 'paused', stage: 'rig-review', by: 'owner', at: testClock.iso(), verbatim };
+    const entries = [paused, resumed];
+    mutate(entries); p.pauses = entries; save(dir, p);
     return checkProject(dir).refusals.filter(f => f.code === 'PAUSE_MALFORMED').map(f => f.path);
   };
   test('a well-formed history has no finding', () => expect(planted(() => {})).toEqual([]));
@@ -266,7 +276,7 @@ describe('next --json on a paused project', () => {
       '--relayed-by', 'synthetic-operator',
     ]).exit).toBe(0);
     testClock.set(now += 1000);
-    expect(advanceCommand(['post-interview', current]).exit).toBe(0);
+    expect(advanceCommand(['motion', current]).exit).toBe(0);
     const currentPauseWords = words(current);
     const signoffs = read(current).signoffs;
     const next = nextProject(current, now);
@@ -285,8 +295,8 @@ describe('next --json on a paused project', () => {
     expect(checkCandidate(current, paused, { now, readOnly: true }).refusals.map(f => f.code)).toContain('PAUSE_MALFORMED');
 
     for (const [kind, srcDir, resumeTarget] of [
-      ['numbered', numbered, 'rig-review'],
-      ['current', current, 'post-interview'],
+      ['numbered', numbered, 'rigging'],
+      ['current', current, 'motion'],
     ] as const) {
       const clone = join(tempDir(), `${kind} clone`);
       cpSync(srcDir, clone, { recursive: true });

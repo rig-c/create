@@ -491,7 +491,7 @@
           "INTERVIEW_INCOMPLETE"
         ],
         "warnings": [],
-        "stage": "interview"
+        "stage": "parts"
       }
     },
     {
@@ -501,7 +501,7 @@
         "exit": 0,
         "refusals": [],
         "warnings": [],
-        "stage": "plan-approved"
+        "stage": "parts"
       }
     },
     {
@@ -527,7 +527,7 @@
           "INTERVIEW_INCOMPLETE"
         ],
         "warnings": [],
-        "stage": "rigging-interview"
+        "stage": "rigging"
       }
     },
     {
@@ -537,7 +537,7 @@
         "exit": 0,
         "refusals": [],
         "warnings": [],
-        "stage": "rig-review"
+        "stage": "rigging"
       }
     },
     {
@@ -547,7 +547,7 @@
         "exit": 0,
         "refusals": [],
         "warnings": [],
-        "stage": "post"
+        "stage": "motion"
       }
     }
   ]

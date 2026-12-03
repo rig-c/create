@@ -12,7 +12,7 @@ import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from './
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
-import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
+import { asArray, collectItems, collectSignoffs, interpretProjectStage, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
 import { collectReopens, liveSignoff, reopenTime } from './reopen.ts';
 import { collectAmendments } from './amend.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
@@ -778,7 +778,11 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
   }
   return out;
 }
-export function checkCorrections(ctx: { dir: string; project: JsonObject; refusals: Finding[]; warnings: Finding[] }, now: number, partImages?: PartImageIdentity[]): void {
+export function checkCorrections(
+  ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> & Partial<Pick<Ctx, 'items'>>,
+  now: number,
+  partImages?: PartImageIdentity[],
+): void {
   const { dir, project, refusals, warnings } = ctx;
   const contract = project.corrections_contract;
   if (contract === undefined) warnings.push(correctionFinding('CORRECTION_PATH_LEGACY', 'corrections_contract', 'correction paths are not adopted; adopt explicitly without rewriting history'));
@@ -938,11 +942,14 @@ export function checkCorrections(ctx: { dir: string; project: JsonObject; refusa
   }
   // Accepted verdicts and downstream stages also cannot use an unresolved current correction.
   const amendments = collectAmendments(project, []);
+  const items = ctx.items ?? collectItems(project, { collection: loadCollection(dir, project) });
+  const phase = interpretProjectStage(project, items) ?? String(project.stage);
+  const phaseIndex = stageIndex(phase);
   for (const stage of CORRECTION_STAGES) {
     const accepted = bindings(project.versions).some(v => bindings(v.verdicts).some(d => d.review === stage && d.verdict === 'accepted' && date(d.at) > date(isObject(contract) ? contract.adopted_at : undefined) && liveSignoff(reopens, stage, date(d.at))));
     const awaitsReapproval = amendments.some(a => stageIndex(a.stage) <= stageIndex(stage))
       && !collectSignoffs(project, []).some(s => s.stage === stage && s.checkpoint === null && liveSignoff(reopens, stage, s.at));
-    if (accepted || (stageIndex(String(project.stage)) > stageIndex(stage) && !awaitsReapproval)) {
+    if (accepted || (phaseIndex > stageIndex(stage) && !awaitsReapproval)) {
       for (const f of correctionApprovalFindings(project, stage)) if (!refusals.some(x => x.code === f.code && x.path === f.path)) refusals.push(f);
     }
   }

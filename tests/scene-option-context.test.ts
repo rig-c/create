@@ -67,7 +67,7 @@ function acceptNewRig(dir: string, start = 0, configBytes = false): void {
   tick(2); expect(seedRetainedReviewPackage(['3', dir, '--config', 'evidence/v1/config.json', '--from', 'outputs/v1/out']).exit).toBe(0);
   tick(3); seedStoredVerdict(dir, 3, { review: 'rig-review', verdict: 'accepted', by: 'user', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8'), source: 'synthetic example' });
   tick(4); seedStoredVersionSignoff(dir, 'rig-review', 3, { by: 'user', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8') });
-  tick(5); advanceCommand(['post-interview', dir]);
+  tick(5); expect(advanceCommand(['direction', dir]).exit).toBe(0);
 }
 
 test('(a) a rig accepted after the scene anchors post sets on that rig, never on the previous rig\'s scene', () => {

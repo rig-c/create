@@ -17,7 +17,7 @@ import { basename, extname, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
 import { classify, collectSignoffs, COLLECTION_SCHEMA, PROJECT_SCHEMA, readJsonObject, type Finding } from './check.ts';
-import { COLLECTION_STAGES, COLLECTION_STAGE_VALUES } from './collection.ts';
+import { canonicalCollectionStage, COLLECTION_STAGE_VALUES, LEGACY_COLLECTION_STAGE_VALUES } from './collection.ts';
 import { currentShapeFindings, hasNumberedOutputs, isCurrentProject, sha256 } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { CommandResult } from './interview.ts';
@@ -721,15 +721,27 @@ export function checkCollectionRecord(
 ): string {
   checkScratchBindings(collection, refusals, warnings);
   const signoffs = collectSignoffs(collection, refusals);
-  const order: readonly string[] = COLLECTION_STAGES.map((s) => s.id);
-  const effective = stage === PAUSED_STAGE
-    ? (COLLECTION_STAGES.find((s) => s.closed_by === 'signoff' && !signoffs.some((x) => x.stage === s.id && x.checkpoint === null))?.id ?? 'accepted')
-    : stage;
-  const cur = order.indexOf(effective);
+  const hasCanonicalOrder = isDeepStrictEqual(collection.stage_values, COLLECTION_STAGE_VALUES);
+  let effective = stage;
+  if (stage === PAUSED_STAGE) {
+    if (hasCanonicalOrder) {
+      const pause = asArray(collection.pauses).at(-1);
+      const origin = isObject(pause) && pause.stage === PAUSED_STAGE ? asString(pause.from_stage) : null;
+      const step = origin === null ? null : canonicalCollectionStage(origin);
+      effective = step === null || step === PAUSED_STAGE || step === 'accepted' ? 'parts' : step;
+    } else {
+      const pauseSignoffStages = ['interview', 'plan-approved', 'reference', 'post-interview', 'direction-review'];
+      effective = pauseSignoffStages.find(s => !signoffs.some(x => x.stage === s && x.checkpoint === null)) ?? 'accepted';
+    }
+  }
+  const canonicalEffective = canonicalCollectionStage(effective)!;
+  const usesLegacyOrder = !COLLECTION_STAGE_VALUES.includes(effective) || !hasCanonicalOrder;
+  const legacyCur = usesLegacyOrder ? LEGACY_COLLECTION_STAGE_VALUES.indexOf(effective) : -1;
+  const cur = COLLECTION_STAGE_VALUES.indexOf(canonicalEffective);
   for (const s of signoffs) {
     const path = `signoffs[${s.index}]`;
-    if (!order.includes(s.stage) && s.stage !== PAUSED_STAGE) {
-      refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: stage '${s.stage}' is not a collection stage (${COLLECTION_STAGE_VALUES.join(', ')})` });
+    if (!LEGACY_COLLECTION_STAGE_VALUES.includes(s.stage)) {
+      refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: stage '${s.stage}' is not a collection signoff stage (${LEGACY_COLLECTION_STAGE_VALUES.join(', ')})` });
     } else if (s.stage === PAUSED_STAGE && s.checkpoint !== null) {
       refusals.push({ code: 'SIGNOFF_UNKNOWN_CHECKPOINT', path, message: `${path}: checkpoint '${s.checkpoint}' names no plan step of the '${s.stage}' phase` });
     }
@@ -739,7 +751,7 @@ export function checkCollectionRecord(
   const currentPath = isCurrentPathCollection(collection, memberProjects);
   const unsignedPause = (entry: JsonObject): boolean => isUnsignedCurrentPauseEntry(entry, currentPath);
   checkPausedStage(collection, stage, signoffs, refusals, unsignedPause);
-  checkRecordPauses(collection, refusals, s => order.includes(s), unsignedPause);
+  checkRecordPauses(collection, refusals, s => s !== PAUSED_STAGE && canonicalCollectionStage(s) !== null, unsignedPause);
 
   const interview = isObject(collection.interview) ? collection.interview : {};
   const post = isObject(interview.post) ? interview.post : {};
@@ -749,7 +761,10 @@ export function checkCollectionRecord(
     [interview.waypoints, 'waypoints', 'guide', false],
     [post.items, 'post.items', 'guide', true],
   ];
-  const postIdx = order.indexOf('post-interview');
+  const postStage = legacyCur < 0 ? 'motion' : 'post-interview';
+  const initialStage = legacyCur < 0 ? 'parts' : 'interview';
+  const gateOrder = legacyCur < 0 ? COLLECTION_STAGE_VALUES : LEGACY_COLLECTION_STAGE_VALUES;
+  const gateCursor = legacyCur < 0 ? cur : legacyCur;
   for (const [list, name, field, isPost] of groups) {
     for (const item of asArray(list)) {
       if (!isObject(item) || typeof item.id !== 'string') continue;
@@ -757,17 +772,25 @@ export function checkCollectionRecord(
       const raw = item[field];
       if (isObject(raw) && 'deferred' in raw) {
         const deferred = raw.deferred;
-        const deadline = isObject(deferred) ? order.indexOf(String(deferred.until_stage)) : -1;
+        const rawDeadline = isObject(deferred) ? asString(deferred.until_stage) : null;
+        const deadline = rawDeadline === null ? null : canonicalCollectionStage(rawDeadline);
         const valid = name === 'questions' && item.scope === 'collection'
           && Object.keys(raw).length === 1 && isObject(deferred)
           && ['by', 'at', 'reason'].every(key => typeof deferred[key] === 'string' && String(deferred[key]).trim() !== '')
-          && Number.isFinite(Date.parse(String(deferred.at))) && typeof deferred.until_stage === 'string' && deadline >= 0;
+          && Number.isFinite(Date.parse(String(deferred.at))) && rawDeadline !== null && deadline !== null && deadline !== PAUSED_STAGE;
         if (!valid) {
           refusals.push({ code: 'ANSWER_MALFORMED', path, message: `${path}: a collection question deferral needs by, valid at, reason and an ordered until_stage (not paused); record it with collection answer --defer-until` });
-        } else if (cur < deadline) {
-          warnings.push({ code: 'COLLECTION_ANSWER_DEFERRED', path, message: `${path}: deferred by ${String(deferred.by)} until ${String(deferred.until_stage)} (${String(deferred.reason)}); record an answer with collection answer --value-file before that stage` });
         } else {
-          refusals.push({ code: cur === deadline ? 'INTERVIEW_INCOMPLETE' : 'COLLECTION_ITEM_SILENT', path, message: `${path}: deferral reached ${String(deferred.until_stage)}; record an answer with collection answer --value-file` });
+          // Both old endpoints retain their original order. A mixed pair compares at the step boundary.
+          const legacyDeadline = LEGACY_COLLECTION_STAGE_VALUES.indexOf(rawDeadline);
+          const distance = legacyCur >= 0 && legacyDeadline >= 0
+            ? legacyCur - legacyDeadline
+            : cur - COLLECTION_STAGE_VALUES.indexOf(deadline);
+          if (distance < 0) {
+            warnings.push({ code: 'COLLECTION_ANSWER_DEFERRED', path, message: `${path}: deferred by ${String(deferred.by)} until ${rawDeadline} (${String(deferred.reason)}); record an answer with collection answer --value-file before that stage` });
+          } else {
+            refusals.push({ code: distance === 0 ? 'INTERVIEW_INCOMPLETE' : 'COLLECTION_ITEM_SILENT', path, message: `${path}: deferral reached ${rawDeadline}; record an answer with collection answer --value-file` });
+          }
         }
         continue;
       }
@@ -775,14 +798,15 @@ export function checkCollectionRecord(
       if (state.state === 'malformed') {
         refusals.push({ code: 'ANSWER_MALFORMED', path, message: `${path}: ${state.why}` });
       } else if (state.state === 'silent') {
-        const gate = isPost ? postIdx : 0;
-        if (cur < gate) continue;
-        if (cur === gate) refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet; the collection interview is incomplete (answer "per-member" to leave it to each member)` });
-        else refusals.push({ code: 'COLLECTION_ITEM_SILENT', path, message: `${path}: no answer, no delegation and not "per-member", yet the collection stage is past ${isPost ? 'post-interview' : 'interview'}` });
+        const gateStage = isPost ? postStage : initialStage;
+        const gate = gateOrder.indexOf(gateStage);
+        if (gateCursor < gate) continue;
+        if (gateCursor === gate) refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet; the collection interview is incomplete (answer "per-member" to leave it to each member)` });
+        else refusals.push({ code: 'COLLECTION_ITEM_SILENT', path, message: `${path}: no answer, no delegation and not "per-member", yet the collection stage is past ${gateStage}` });
       }
     }
   }
-  return effective;
+  return canonicalEffective;
 }
 
 export function checkCollection(dirArg: string): CollectionReport {
@@ -810,14 +834,15 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
     refusals.push({ code: 'SCHEMA_UNKNOWN', path: 'schema', message: `schema is ${JSON.stringify(collection.schema ?? null)}; this check reads ${COLLECTION_SCHEMA}` });
     return fail();
   }
-  const stage = asString(collection.stage);
-  if (stage === null || !COLLECTION_STAGE_VALUES.includes(stage)) {
+  const rawStage = asString(collection.stage);
+  const stage = rawStage === null ? null : canonicalCollectionStage(rawStage);
+  if (rawStage === null || stage === null) {
     refusals.push({ code: 'STAGE_UNKNOWN', path: 'stage', message: `stage is ${JSON.stringify(collection.stage ?? null)}; the collection stages are ${COLLECTION_STAGE_VALUES.join(', ')}` });
     return fail();
   }
-  const recordValues = asArray(collection.stage_values).filter((x): x is string => typeof x === 'string');
-  if (recordValues.join(',') !== COLLECTION_STAGE_VALUES.join(',')) {
-    warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is [${recordValues.join(', ')}]; the collection order is [${COLLECTION_STAGE_VALUES.join(', ')}]; no collection writer rewrites this list, and the warning blocks nothing` });
+  const recordValues = asArray(collection.stage_values);
+  if (!isDeepStrictEqual(recordValues, COLLECTION_STAGE_VALUES) && !isDeepStrictEqual(recordValues, LEGACY_COLLECTION_STAGE_VALUES)) {
+    warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is ${JSON.stringify(recordValues)}; the collection order is [${COLLECTION_STAGE_VALUES.join(', ')}]; no collection writer rewrites this list, and the warning blocks nothing` });
   }
   const shown = shownCollectionVersion(collection);
   const pinRefusals: Finding[] = [];
@@ -826,7 +851,7 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
     .flatMap(pin => pin.kind === 'current-rig' && typeof pin.member === 'string' ? [pin.member] : []));
   const pins = shown === undefined ? [] : readPins(shown.pins, shown.n as number, currentMembers, pinRefusals);
   const members = readMembers(dir, collection, memberRefusals, currentMembers);
-  const effective = checkCollectionRecord(collection, stage, refusals, warnings, members.map(m => m.project));
+  const effective = checkCollectionRecord(collection, rawStage, refusals, warnings, members.map(m => m.project));
   refusals.push(...memberRefusals);
   for (const m of members) {
     if (m.why !== null) refusals.push({ code: 'MEMBER_PROJECT_MISSING', path: m.path, message: `${m.path}: ${m.why}` });

@@ -16,7 +16,7 @@ import { acknowledgePublication, enqueuePublication, failPublication, isRecordRe
 import { draftPublicationContext, prepareLiveManifest, readPublished } from '../src/job-publication.ts';
 import { draftPublicationResult, jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
 import { hostPortRefuses } from '../src/job-host-state.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
+import { plantHistoricalAdvance } from './fixtures.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { OWN_NODE_MODULES, PARTS_PACKAGE } from '../src/parts-sections.ts';
 import { seedHistoricalPendingAsk } from './historical-review-fixture.ts';
@@ -193,7 +193,17 @@ async function cli(root: string, args: string[]): Promise<{ stdout: string; stde
   return { stdout, stderr, exit };
 }
 
-/** The example chain's parts stage, moved into parts-review by the shipped advance writer. Its draft `chain` is recorded. */
+/** Restore the sealed historical arrival for tests of old Review publication identities. */
+function restorePartsReviewArrival(root: string): void {
+  const sealed = read(join(import.meta.dir, '../templates/example-chain'));
+  const move = (sealed.advances as JsonObject[]).find(entry => entry.stage === 'parts-review')!;
+  const project = read(root);
+  project.stage = 'parts-review';
+  project.advances = [...(project.advances as JsonObject[]), move];
+  writeFileSync(join(root, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+}
+
+/** The sealed Parts review arrival with its recorded draft. */
 async function partsReview(prepareMap = true): Promise<string> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'create-job-open-ask-')));
   roots.push(root);
@@ -205,8 +215,7 @@ async function partsReview(prepareMap = true): Promise<string> {
     const triaged = await cli(root, ['diff-classes', root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent']);
     expect(triaged.exit).toBe(0);
   }
-  const advanced = await cli(root, ['advance', 'parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input']);
-  expect(advanced.exit).toBe(0);
+  restorePartsReviewArrival(root);
   return root;
 }
 
@@ -781,7 +790,7 @@ test('a parts-review job open --draft publishes view-only without requiring a st
   cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/1-parts-verdict'), root, { recursive: true });
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   expect((await cli(root, ['diff-classes', root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'])).exit).toBe(0);
-  expect((await cli(root, ['advance', 'parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'])).exit).toBe(0);
+  expect((await cli(root, ['advance', 'rigging', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'])).exit).toBe(0);
 
   const opening = await open(root, ['--draft', 'chain']);
   expect(opening.lines).toEqual([publishedLine('draft chain published', root)]);
@@ -808,7 +817,11 @@ function registeredPost(advance = true): string {
   inputCommand(['add', 'inputs/background.png', root, '--origin', 'synthetic plate'], EXAMPLE_NOW);
   seedRetainedScene(['write', '--rig', '1', '--background', 'inputs/background.png', '--citations-file', 'evidence/scene-citations.json', root], EXAMPLE_NOW);
   seedRetainedDirectionPost(['write', '2', root, '--file', 'evidence/direction-input.json', '--rig', '1'], EXAMPLE_NOW);
-  if (advance) advanceCommand(['direction-review', root], EXAMPLE_NOW);
+  if (advance) {
+    const project = read(root);
+    plantHistoricalAdvance(root, project, 'direction-review', EXAMPLE_NOW);
+    writeFileSync(join(root, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  }
   return root;
 }
 
@@ -1023,8 +1036,7 @@ test('unready parts-review draft context warns by name and leaves the public map
   roots.push(root);
   cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/1-parts-verdict'), root, { recursive: true });
   expect((await cli(root, ['structure-snapshot', root, '--draft', 'chain', '--out', 'evidence/structure-chain.json'])).exit).toBe(0);
-  const advanced = await cli(root, ['advance', 'parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input']);
-  expect(advanced.exit).toBe(0);
+  restorePartsReviewArrival(root);
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   const host = await openCreateJob(root, { id: 'synthetic-owner', role: 'owner' }, Date.now());
   const before = readFileSync(join(root, 'project.json'));

@@ -96,7 +96,11 @@ function openAdoptedWalk(tiled: boolean) {
     ]),
   }));
   const painting = String(initial.painting);
-  create('advance', 'post-interview', '.');
+  create('advance', 'motion', '.');
+  create('record', 'motion', '.', '--adopt');
+  create('advance', 'direction', '.');
+  create('plan', 'propose', 'direction', '.', '--by', 'agent',
+    '--file', put('plans/direction.md', 'Use the recorded rig and motion for the synthetic take.\n'));
   const adoptedFiles = handoff().files;
   const adoptedModel = adoptedFiles.find(file => file.path === `${partsRoot}/${model}`);
   const adoptedHash = sha256(read(`${partsRoot}/${model}`));
@@ -191,9 +195,7 @@ test.each([
   } = walk;
   try {
     addPostPlanSteps();
-    create('advance', 'post', '.');
     status(post.map(({ step }) => step), 'in-progress');
-    create('record', 'motion', '.', '--adopt');
 
     const takeDuration = tiled ? 12 : 4;
     const scene = put('specs/direction/compose-scene.json', jsonBytes({
@@ -291,8 +293,6 @@ test.each([
       animations: { idle: { duration: replacementPeriod, loop: true } },
     });
     status(rigSteps, 'done');
-    create('advance', 'rig-review', '.');
-    create('advance', 'post-interview', '.');
 
     const beforeNext = read('project.json');
     const beforeMotion = next();
@@ -395,13 +395,12 @@ test.each([
     }
     expect(legacyRecords()).toEqual(originalLegacy);
     addPostPlanSteps(true);
-    create('advance', 'post', '.');
     const postSteps = ['composition'];
     status(postSteps, 'in-progress');
     create('scene', 'write', '.', '--compose-scene', scene);
     const writeDirection = `rig-create direction write ${dir} --file specs/direction/intent.json`;
     const postNext = next();
-    expect(postNext.effective_stage).toBe('post');
+    expect(postNext).toMatchObject({ stage: 'direction', effective_stage: 'direction' });
     expect(reasks(postNext)).toEqual([]);
     expectNoLegacyPostReask(postNext);
     expect(postNext.direction_intent_follow_up).toBeUndefined();
@@ -438,7 +437,6 @@ test.each([
       idle_duration: takeDuration, characters: [expect.objectContaining({ idle_duration: replacementPeriod })],
     });
     status(postSteps, 'done');
-    create('advance', 'direction-review', '.');
     create('advance', 'accepted', '.');
 
     expect(JSON.parse(create('interview', '--check', '.', '--json').stdout)).toMatchObject({

@@ -1,4 +1,4 @@
-import { plantLegacyReopen, retainSignoffs, resignAfterChange, fixture, obj, arr, waypoint, framing } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, retainSignoffs, resignAfterChange, fixture, obj, arr, waypoint, framing } from './fixtures.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -592,7 +592,9 @@ test.each(['plain','busy'])('visible config accepts pending auto ground, blocks 
   writeFileSync(join(w.dir,'words.txt'),'Approve this direction.');testClock.set(sourceDraftAt+30_000);
   signoffCommand(['interview',w.dir,'--by','user','--verbatim-file',join(w.dir,'words.txt')]);
   expect(checkProject(w.dir).refusals).toEqual([]);
-  advanceCommand(['plan-approved',w.dir]);
+  const staged = load(w.dir);
+  plantHistoricalAdvance(w.dir, staged, 'plan-approved', testClock.now());
+  save(w.dir, staged);
   const beforeApproval=readFileSync(join(w.dir,'project.json'));
   expect(code(()=>signoffCommand(['plan-approved',w.dir,'--by','user','--verbatim-file',join(w.dir,'words.txt')]))).toBe('DELEGATION_UNDECIDED');
   expect(readFileSync(join(w.dir,'project.json'))).toEqual(beforeApproval);
@@ -771,7 +773,9 @@ test.each([true, false])('#701 source plan with all picks = %s', allPicked => {
       stage, by: 'synthetic-owner', at: new Date(testClock.now()).toISOString(),
       evidence: { from: 'picks', act_id: 'pick-test-assemble', said_at: lastPickAt, picks: expect.any(Array) },
     });
-    advanceCommand([stage === 'interview' ? 'plan-approved' : 'parts', dir]);
+    const staged = load(dir);
+    plantHistoricalAdvance(dir, staged, stage === 'interview' ? 'plan-approved' : 'parts', testClock.now());
+    save(dir, staged);
   }
   expect(checkProject(dir).refusals).toEqual([]);
   expect(checkProject(dir).warnings).toEqual([]);

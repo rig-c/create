@@ -3,6 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { checkProject as checkProjectAt } from '../src/check.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { seedStoredVersionSignoff } from './historical-review-fixture.ts';
@@ -20,6 +21,9 @@ function amend(dir: string, stage: string, kind = 'motion-track'): void {
 }
 const stepsOf = (dir: string, phase: string): string[] =>
   arr(obj(read(dir).plan).steps).map(obj).filter(s => s.phase === phase).map(s => String(s.id));
+const rawEffectiveStage = (dir: string): string | null =>
+  checkProjectAt(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage;
+
 function redo(dir: string, id: string): void {
   for (const status of ['in-progress', 'at-checkpoint', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
 }
@@ -34,14 +38,16 @@ describe('redoing the steps an amendment reset', () => {
     expect(checkProject(dir).refusals).toEqual([]);
     amend(dir, 'post');
     expect(read(dir).stage).toBe('accepted');
-    expect(checkProject(dir).effective_stage).toBe('post');
+    expect(checkProject(dir).effective_stage).toBe('motion');
+    expect(rawEffectiveStage(dir)).toBe('post');
     const post = stepsOf(dir, 'post');
     expect(post.length).toBeGreaterThan(0);
     for (const id of post) expect(obj(arr(obj(read(dir).plan).steps).map(obj).find(s => s.id === id)).status).toBe('pending');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     for (const id of post) redo(dir, id);
     expect(checkProject(dir).refusals).toEqual([]);
-    expect(checkProject(dir).effective_stage).toBe('direction-review');
+    expect(checkProject(dir).effective_stage).toBe('direction');
+    expect(rawEffectiveStage(dir)).toBe('direction-review');
     expect(() => signoffCommand(['direction-review', dir, '--by', 'owner', '--verbatim-file', words(dir)]))
       .toThrow(expect.objectContaining({ code: 'NUMBERED_WRITER_REMOVED' }));
     const postVersion = Math.max(...arr(read(dir).versions).map(obj).filter(v => v.kind === 'post').map(v => Number(v.n)));
@@ -59,10 +65,12 @@ describe('redoing the steps an amendment reset', () => {
   test('the resumed stage completes after its approval is signed again', () => {
     const dir = fixture(() => {}, 'example-numbered/example-project.json');
     amend(dir, 'post-interview');
-    expect(checkProject(dir).effective_stage).toBe('post-interview');
+    expect(checkProject(dir).effective_stage).toBe('motion');
+    expect(rawEffectiveStage(dir)).toBe('post-interview');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     signoffCommand(['post-interview', dir, '--by', 'owner', '--verbatim-file', words(dir)]);
-    expect(checkProject(dir).effective_stage).toBe('post');
+    expect(checkProject(dir).effective_stage).toBe('motion');
+    expect(rawEffectiveStage(dir)).toBe('post');
     for (const id of stepsOf(dir, 'post')) redo(dir, id);
     const postVersion = Math.max(...arr(read(dir).versions).map(obj).filter(v => v.kind === 'post').map(v => Number(v.n)));
     seedStoredVersionSignoff(dir, 'direction-review', postVersion, {
@@ -92,7 +100,8 @@ describe('redoing the steps an amendment reset', () => {
     }
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
-    expect([report.stage, report.effective_stage]).toEqual(['accepted', 'rig-review']);
+    expect([report.stage, report.effective_stage]).toEqual(['accepted', 'rigging']);
+    expect(rawEffectiveStage(dir)).toBe('rig-review');
   });
 
 });

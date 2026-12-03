@@ -14,7 +14,7 @@ import { optionContext } from '../src/choices.ts';
 import { enqueuePublication, failPublication, pendingPublications, jobHash, jobHostStateRoot, jobPrivateRoot, JOB_BINDING_FILE, readWriterBinding, writePrivateJson, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { assertActSubjectDeclared, decodeReviewAct } from '../src/review-act.ts';
-import { fixture, retainSignoffs, obj, arr } from './fixtures.ts';
+import { fixture, plantHistoricalAdvance, retainSignoffs, obj, arr } from './fixtures.ts';
 import { seedStoredInterviewPicks } from './historical-review-fixture.ts';
 import { stageIndex } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -277,7 +277,7 @@ test('draft, question, then draft publish through the same live owner URL', asyn
   const binding = readFileSync(bindingFile);
   const reopen = (flags: string[]) => cli(root, ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...flags]);
 
-  const advanced = await cli(root, ['advance', 'rigging-interview', root]);
+  const advanced = await cli(root, ['advance', 'rigging', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/example/input']);
   expect(advanced.exit, advanced.stderr).toBe(0);
   const set = await registerReask(root, 'motion', 'switch-motion');
   const bonesSet = await registerReask(root, 'bones', 'switch-bones');
@@ -778,9 +778,8 @@ test('legacy post-only adoption reaches all three owner picks and the post move'
     mkdirSync(dirname(join(root, path)), { recursive: true });
     cpSync(join(source, path), join(root, path), { recursive: true });
   }
+  plantHistoricalAdvance(root, seed, 'post-interview', Date.now());
   writeFileSync(join(root, 'project.json'), JSON.stringify(seed, null, 2) + '\n');
-  const advanced = await cli(root, ['advance', 'post-interview', root]);
-  expect(advanced.exit, advanced.stderr).toBe(0);
   const before = bytes(root).toString();
   const adopted = await cli(root, ['interview-options', '--adopt', root]);
   expect(adopted.exit, adopted.stderr).toBe(0);
@@ -858,7 +857,7 @@ test('legacy post-only adoption reaches all three owner picks and the post move'
   const next = await cli(root, ['next', root]);
   expect(next.exit, next.stderr).toBe(0);
   expect(next.stdout).toContain('advance');
-  const post = await cli(root, ['advance', 'post', root]);
+  const post = await cli(root, ['advance', 'direction', root]);
   expect(post.exit, post.stderr).toBe(0);
   const move = await cli(root, ['next', root]);
   expect(move.exit, move.stderr).toBe(0);

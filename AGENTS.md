@@ -9,14 +9,15 @@ package does is in [README.md](README.md), and the refusal catalogue is in
 Read this before choosing work. It ranks every issue in this repository.
 
 1. **The goal.** The user takes a project through four steps: parts and
-   meshes, the rigging interview, rig and animation, then direction (the
-   agent guide, "The user's four steps"). The goal is done when a project
+   meshes (`parts`), the rigging interview (`rigging`), rig and animation
+   (`motion`), then `direction` (the agent guide, "The user's four steps").
+   The goal is done when a project
    passes all four on the tools alone:
    - every record is written by create's writers, with no hand edit of
      `project.json`;
    - `check` exits 0 at every stage boundary;
-   - the project reaches `accepted`; a numbered project also needs the
-     user's acceptance at direction-review.
+   - the project reaches `accepted`. Historical numbered acceptance retains
+     its `direction-review` evidence.
 2. **create owns the cycle end to end.** create says what the cycle needs
    from parts, review and core. When a project hits a gap in another
    package, file the issue in that package's repository, name the step it
@@ -24,8 +25,8 @@ Read this before choosing work. It ranks every issue in this repository.
 3. **On the current path no stage waits for an approval; owner words go
    through the relayed chat.** The agent tells the owner each stage's plan
    once in chat and moves on (owner ruling 2026-11-27). Share the recorded
-   rig's Review link once in chat at the transition to direction. New
-   post-interviews ask only `post_composition`. The option carries the
+   rig's Review link once in chat at the rig handoff. In `direction`, new
+   projects ask only `post_composition`. The option carries the
    camera and take length. Relay the choice in chat without an approval gate.
    Existing `camera_depth` and `post_timing` records retain their validation.
    Interview answers, and a stage signoff when the owner actually said

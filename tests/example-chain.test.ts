@@ -310,12 +310,12 @@ function fileInventory(dir: string, prefix = ''): Record<string, string> {
 }
 
 test.each([
-  ['0a-interview-options', 0, 8, 'interview', 4],
-  ['0b-plan-pending', 0, 26, 'plan-approved', 0],
+  ['0a-interview-options', 0, 8, 'parts', 4],
+  ['0b-plan-pending', 0, 26, 'parts', 0],
   ['1-parts-verdict', 1, 39, 'parts', 0],
-  ['2-rigging-answers', 2, 49, 'rigging-interview', 5],
-  ['3-rig-review', 3, 78, 'rig-review', 0],
-  ['4-direction-post', 4, 102, 'post', 0],
+  ['2-rigging-answers', 2, 49, 'rigging', 5],
+  ['3-rig-review', 3, 78, 'rigging', 0],
+  ['4-direction-post', 4, 102, 'motion', 0],
 ] as const)('checkpoint %s preserves its complete prefix and pending state', (name, stage, index, projectStage, count) => {
   const root = join(shipped, 'checkpoints', name);
   const declaration = JSON.parse(readFileSync(`${root}.json`, 'utf8')) as CheckpointDeclaration;
@@ -566,7 +566,7 @@ test.each([
     const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
     const baseline = checkProject(dir);
     expect(baseline.refusals).toEqual([]);
-    expect(baseline.effective_stage).toBe(stage);
+    expect(baseline.effective_stage).toBe(stage === 'plan-approved' ? 'parts' : stage);
     const item = collectItems(project, { collection: null }).find(item => item.id === question)!;
     const binding = ((item.raw as JsonObject).choice as JsonObject).set as JsonObject;
     const set = JSON.parse(readFileSync(join(dir, String(binding.path)), 'utf8')) as JsonObject;

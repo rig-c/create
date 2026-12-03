@@ -49,16 +49,18 @@ test('#475 paused effective interview keeps its earlier publication subjects and
   const words = join(root, 'pause.txt'); writeFileSync(words, 'Pause the synthetic interview.');
   expect(signoffCommand(['paused', root, '--by', 'user', '--verbatim-file', words], TEST_NOW).exit).toBe(0);
   expect(pauseCommand([root, '--by', 'user', '--verbatim-file', words], TEST_NOW).exit).toBe(0);
-  expect(checkProject(root, undefined, { now: TEST_NOW }).effective_stage).toBe('interview');
+  expect(checkProject(root, undefined, { now: TEST_NOW })).toMatchObject({ stage: 'paused', effective_stage: 'parts' });
   const before = bytes(root);
-  expect(publication(root).subjects).toEqual([]);
+  const published = publication(root);
+  expect(published.subjects).toEqual([]);
+  expect(published.files).toContainEqual({ path: 'project.json', sha256: jobHash(before) });
   expect(bytes(root)).toEqual(before);
 });
 
 test('#475 record-only eligibility rejects a different stage and leaves the CLI --by route unchanged', () => {
   const root = cleanInterview();
   const project = read(root); project.stage = 'plan-approved'; save(root, project);
-  unchanged(root, 'REVIEW_ACT_TARGET_MISMATCH', () => assertInterviewRecordSignable(project, checkProject(root, project, { now: TEST_NOW })));
+  unchanged(root, 'REVIEW_ACT_TARGET_MISMATCH', () => assertInterviewRecordSignable(project, checkProject(root, project, { now: TEST_NOW, rawStageReport: true })));
   project.stage = 'interview'; (project.plan as JsonObject).steps = []; save(root, project);
   const words = join(root, 'approval.txt'); writeFileSync(words, 'Approve the synthetic interview.');
   expect(signoffCommand(['interview', root, '--by', 'user', '--verbatim-file', words], TEST_NOW).exit).toBe(0);
@@ -100,6 +102,6 @@ test('#475 record interview ingest rejects wrong stage stale source and unclean 
   const project = read(root);
   project.stage = 'interview'; project.versions = [{ n: 1, config_lost: { note: '', source: '' } }]; save(root, project);
   expect(interviewCommand(['--check', root], TEST_NOW).exit).toBe(1);
-  unchanged(root, 'INTERVIEW_SIGNOFF_NOT_CLEAN', () => assertInterviewRecordSignable(project, checkProject(root, project, { now: TEST_NOW })));
+  unchanged(root, 'INTERVIEW_SIGNOFF_NOT_CLEAN', () => assertInterviewRecordSignable(project, checkProject(root, project, { now: TEST_NOW, rawStageReport: true })));
   unchanged(root, 'SIGNOFF_FROM_REVIEW_REMOVED', () => ingest(root, act));
 });

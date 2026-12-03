@@ -6,6 +6,7 @@ import { outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts'
 import { commitAdvance } from '../src/job-advance.ts';
 import { jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
@@ -121,9 +122,9 @@ test('advances into other stages on a bound job and advances without a bound job
   expect(opening.lines).toEqual([`job: draft chain published (publication ${headBefore})`]);
   const generationBefore = Number(beforePage.events.at(-1)!.generation);
 
-  const toPartsReview = await cli(boundRoot, [
+  const toRigging = await cli(boundRoot, [
     'advance',
-    'parts-review',
+    'rigging',
     boundRoot,
     '--parts-check',
     'evidence/parts-check.json',
@@ -131,8 +132,8 @@ test('advances into other stages on a bound job and advances without a bound job
     'derived/drafts/chain/input',
     '--json',
   ]);
-  expect({ exit: toPartsReview.exit, stderr: toPartsReview.stderr }).toEqual({ exit: 0, stderr: '' });
-  expect(read(boundRoot).stage).toBe('parts-review');
+  expect({ exit: toRigging.exit, stderr: toRigging.stderr }).toEqual({ exit: 0, stderr: '' });
+  expect(read(boundRoot).stage).toBe('rigging');
   expect(pendingPublications(boundRoot)).toEqual([]);
   expect(readdirSync(ackDir).sort()).toEqual(receiptsBefore);
 
@@ -144,16 +145,16 @@ test('advances into other stages on a bound job and advances without a bound job
     project.stage = 'rigging';
     project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== 'rig-review');
   });
-  const unboundAdvance = await cli(unboundRoot, ['advance', 'rig-review', unboundRoot, '--json']);
+  const unboundAdvance = await cli(unboundRoot, ['advance', 'motion', unboundRoot, '--json']);
   expect({ exit: unboundAdvance.exit, stderr: unboundAdvance.stderr }).toEqual({ exit: 0, stderr: '' });
-  expect(read(unboundRoot).stage).toBe('rig-review');
+  expect(read(unboundRoot).stage).toBe('motion');
   expect(existsSync(jobPrivateRoot(unboundRoot))).toBe(false);
 }, 30_000);
 
 test.each([
-  { checkpoint: '3-rig-review', from: 'rigging', stage: 'rig-review', version: '1' },
-  { checkpoint: 'example-chain', from: 'post', stage: 'direction-review', version: '2' },
-])('bound numbered advance to $stage commits without replacing the page or queuing publication', async ({ checkpoint, from, stage, version }) => {
+  { checkpoint: '3-rig-review', from: 'rigging', stage: 'rig-review', target: 'motion', version: '1' },
+  { checkpoint: 'example-chain', from: 'post', stage: 'direction-review', target: 'direction', version: '2' },
+])('bound numbered advance to $stage commits without replacing the page or queuing publication', async ({ checkpoint, from, stage, target, version }) => {
   const root = copy(checkpoint, project => {
     project.stage = from;
     project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== stage && entry.stage !== 'accepted');
@@ -162,9 +163,9 @@ test.each([
   const before = await page(opening.url, 0);
   const ackDir = join(jobPrivateRoot(root), 'acknowledged-publications');
   const receipts = readdirSync(ackDir).sort();
-  const advanced = await cli(root, ['advance', stage, root, '--json']);
+  const advanced = await cli(root, ['advance', target, root, '--json']);
   expect({ exit: advanced.exit, stderr: advanced.stderr }).toEqual({ exit: 0, stderr: '' });
-  expect(read(root).stage).toBe(stage);
+  expect(read(root).stage).toBe(target);
   const after = await page(opening.url, 0);
   expect(after.head).toEqual(before.head);
   expect(after.asks).toEqual([]);
@@ -181,8 +182,12 @@ test('planted write failures on advance with an existing version keep the number
   const beforePage = await page(opening.url, 0);
   const file = join(root, 'project.json');
   const preAdvanceBytes = readFileSync(file);
-  const candidate = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review/project.json'), 'utf8')) as JsonObject;
-  candidate.review_job = read(root).review_job!;
+  const candidate = read(root);
+  const historical = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review/project.json'), 'utf8')) as JsonObject;
+  const closing = (historical.advances as JsonObject[]).at(-1)!;
+  candidate.stage = 'motion';
+  candidate.stage_values = [...STAGE_VALUES];
+  candidate.advances = [...candidate.advances as JsonObject[], { ...closing, stage: 'motion', order: PROJECT_STAGE_ORDER }];
 
   // 1. Pre-rename write failure: project.json is still at rigging, with an empty outbox.
   expect(() =>
@@ -202,20 +207,20 @@ test('planted write failures on advance with an existing version keep the number
       throw new Error('planted post-rename failure before publish');
     }),
   ).toThrow('planted post-rename failure before publish');
-  expect(read(root).stage).toBe('rig-review');
+  expect(read(root).stage).toBe('motion');
   expect(pendingPublications(root)).toEqual([]);
   expect((await page(opening.url, 0)).head).toEqual(beforePage.head);
 }, 30_000);
 
 /** A synthetic current record with its actual tree and one independently mutable input. */
-function recordedOutput(root: string, kind: 'rig' | 'direction'): { output: string; input: string } {
+function recordedOutput(root: string, kind: 'rig' | 'motion' | 'direction'): { output: string; input: string } {
   const tree = outputRoot(kind);
   const run = `${tree}/run.json`;
   const report = `${tree}/check/check.json`;
   const output = `${tree}/check/build/skeleton.model.json`;
   const input = 'evidence/current-build-input.txt';
   mkdirSync(join(root, tree, 'check/build'), { recursive: true });
-  writeFileSync(join(root, run), '{}');
+  if (kind !== 'motion') writeFileSync(join(root, run), '{}');
   writeFileSync(join(root, report), '{"PASS":true}');
   cpSync(join(root, 'derived/review/v1/out/check/build/skeleton.model.json'), join(root, output));
   const inputBytes = 'synthetic current build input';
@@ -223,23 +228,23 @@ function recordedOutput(root: string, kind: 'rig' | 'direction'): { output: stri
   const files = treeFiles(root, tree);
   const binding = (path: string) => ({ path, sha256: files.find(file => file.path === path)!.sha256 });
   const project = read(root);
-  project.current = { [kind]: {
+  project.current = { ...project.current as JsonObject | undefined, [kind]: {
     at: new Date(Date.now() - 1000).toISOString(), built_by: 'agent', built_with: {},
-    files, files_sha256: outputSetHash(files), run: binding(run), report: binding(report),
+    files, files_sha256: outputSetHash(files), ...(kind === 'motion' ? {} : { run: binding(run) }), report: binding(report),
     built_from: [{ path: input, sha256: sha256(inputBytes) }],
-    ...(kind === 'rig' ? { rebuild: { recorded: false, note: 'synthetic producer arguments' } } : {}),
+    ...(kind === 'direction' ? {} : { rebuild: { recorded: false, note: 'synthetic producer arguments' } }),
   } };
   write(root, project);
   return { output, input };
 }
 
 test.each([
-  ['rig', 'rig-review', 'rigging', '3-rig-review'],
-  ['direction', 'direction-review', 'post', '4-direction-post'],
-] as const)('bound current %s advance commits without a numbered result and keeps the existing Review page', async (kind, stage, from, checkpoint) => {
+  ['rig', 'direction', 'rigging', '3-rig-review', 'rig-review'],
+  ['direction', 'accepted', 'post', '4-direction-post', 'direction-review'],
+] as const)('bound current %s advance commits without a numbered result and keeps the existing Review page', async (kind, stage, from, checkpoint, historicalTarget) => {
   const root = copy(checkpoint, project => {
     project.stage = from;
-    project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== stage);
+    project.advances = (project.advances as JsonObject[]).filter(entry => entry.stage !== historicalTarget);
   });
   const opening = await open(root, ['--rig', '1']);
   const beforePage = await page(opening.url, 0);
@@ -247,9 +252,15 @@ test.each([
   const receiptsBefore = readdirSync(ackDir).sort();
   recordedOutput(root, kind);
   if (kind === 'rig') {
+    recordedOutput(root, 'motion');
     const record = read(root);
     record.versions = [];
     write(root, record);
+  } else {
+    recordedOutput(root, 'rig');
+    recordedOutput(root, 'motion');
+    const arrived = await cli(root, ['advance', 'direction', root, '--json']);
+    expect({ exit: arrived.exit, stderr: arrived.stderr }).toEqual({ exit: 0, stderr: '' });
   }
   const file = join(root, 'project.json');
   const bytesBefore = readFileSync(file);
@@ -264,7 +275,7 @@ test.each([
   const result = await cli(root, ['advance', stage, root, '--json']);
   expect({ exit: result.exit, stderr: result.stderr }).toEqual({ exit: 0, stderr: '' });
   expect(read(root)).toMatchObject({ stage, current: before.current, versions: before.versions, signoffs: before.signoffs });
-  expect((read(root).advances as JsonObject[]).at(-1)).toMatchObject({ stage, from_stage: from });
+  expect((read(root).advances as JsonObject[]).at(-1)).toMatchObject({ stage, from_stage: before.stage, order: PROJECT_STAGE_ORDER });
   expect(pendingPublications(root)).toEqual([]);
   expect(readdirSync(ackDir).sort()).toEqual(receiptsBefore);
   const afterPage = await page(opening.url, 0);
@@ -284,7 +295,7 @@ test('bound current rig advance refuses missing, changed, or stale output before
   write(root, record);
   const refused = async (detail: string): Promise<void> => {
     const bytes = readFileSync(file);
-    const result = await cli(root, ['advance', 'rig-review', root]);
+    const result = await cli(root, ['advance', 'direction', root]);
     expect(result.exit).toBe(1);
     expect(result.stderr).toContain('JOB_PUBLICATION_INVALID: current.rig:');
     expect(result.stderr).toContain(detail);

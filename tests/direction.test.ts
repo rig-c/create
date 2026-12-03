@@ -579,7 +579,7 @@ test('N/A fixed camera validates through checkProject; two keys refuse citation 
   expect(replaced.replaced).toEqual([...objects(plan.replaced), expect.objectContaining({ step, action: 'removed' })]);
   testClock.set(TEST_NOW + 24 * 60 * 60_000);
   signoffCommand(['post-interview', dir, '--by', 'user', '--verbatim-file', join(dir, 'words.txt')]);
-  advanceCommand(['post', dir]);
+  expect(advanceCommand(['direction', dir]).exit).toBe(0);
   testClock.set(TEST_NOW + 48 * 60 * 60_000);
   directionCommand(['--adopt', dir]);
   const p = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;

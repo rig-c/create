@@ -710,6 +710,10 @@ test('#1171 candidate open verifies a check retained only in adopted rig registr
 
 test('#1171 next shows a recorded candidate comment while its package is live', async () => {
   const { root } = retirementProject();
+  const project = record(root);
+  const interview = obj(project.interview);
+  interview.step_plans = objects(interview.step_plans).filter(plan => plan.step !== 'direction');
+  writeFileSync(join(root, 'project.json'), JSON.stringify(project));
   const batch = await startBatch(root, join(root, 'comment-status-trace'));
   const hosts: JobOwnerHost[] = [];
   try {

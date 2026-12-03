@@ -29,6 +29,7 @@ import {
   readRecordPublished,
 } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { HISTORICAL_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 import { TEST_NOW } from './clock.ts';
@@ -1017,7 +1018,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   const curRecord = JSON.parse(bytes(repo, PROJECT).toString('utf8')) as JsonObject;
   curRecord.stage = 'parts';
   curRecord.signoffs = (curRecord.signoffs as JsonObject[]).filter(s => ['interview', 'plan-approved'].includes(String(s.stage)));
-  curRecord.advances = (curRecord.advances as JsonObject[]).slice(0, 2);
+  curRecord.advances = [];
   delete (curRecord.current as JsonObject).rig;
   delete (curRecord.current as JsonObject).motion;
   delete (curRecord.current as JsonObject).direction;
@@ -1060,7 +1061,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   assertRefusedUnchanged(repo, ['pause', repo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/pause-words.txt'], 'PAUSE_ALREADY_PAUSED');
 
   put(repo, 'scratch/resume-words.txt', 'Resume parts stage.\n');
-  assertRefusedUnchanged(repo, ['resume', 'interview', repo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/resume-words.txt'], 'RESUME_STAGE_MISMATCH');
+  assertRefusedUnchanged(repo, ['resume', 'motion', repo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/resume-words.txt'], 'RESUME_STAGE_MISMATCH');
   success(cli(repo, 'resume', 'parts', repo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/resume-words.txt'));
   parent = assertCommittedStep(repo, parent, 'resume', [PROJECT], unrelated);
 
@@ -1074,13 +1075,20 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   }
 
   // advance: refused removed flag + valid advance with bound --parts-check commits project.json + evidence/parts-check.json
-  assertRefusedUnchanged(repo, ['advance', 'parts-review', repo.dir, '--by', 'agent'], 'ADVANCE_WORDS_REMOVED');
-  success(cli(repo, 'advance', 'parts-review', repo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig'));
+  assertRefusedUnchanged(repo, ['advance', 'rigging', repo.dir, '--by', 'agent'], 'ADVANCE_WORDS_REMOVED');
+  success(cli(repo, 'advance', 'rigging', repo.dir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig'));
   parent = assertCommittedStep(repo, parent, 'advance', [PROJECT, 'evidence/parts-check.json'], unrelated);
+  const rigging = JSON.parse(bytes(repo, PROJECT).toString('utf8')) as JsonObject;
+  expect(rigging).toMatchObject({ stage: 'rigging', stage_values: [...STAGE_VALUES] });
+  expect(asArray(rigging.advances).slice(0, -1)).toEqual(curRecord.advances!);
+  expect(asArray(rigging.advances).at(-1)).toMatchObject({ from_stage: 'parts', stage: 'rigging', order: PROJECT_STAGE_ORDER,
+    parts_check: { path: 'evidence/parts-check.json', parts: 'outputs/parts/rig' } });
 
-  // Plain advance (parts-review -> rigging-interview) commits only project.json
-  success(cli(repo, 'advance', 'rigging-interview', repo.dir));
+  // Plain advance back to parts commits only project.json.
+  success(cli(repo, 'advance', 'parts', repo.dir));
   parent = assertCommittedStep(repo, parent, 'advance', [PROJECT], unrelated);
+  const parts = JSON.parse(bytes(repo, PROJECT).toString('utf8')) as JsonObject;
+  expect(asArray(parts.advances).at(-1)).toMatchObject({ from_stage: 'rigging', stage: 'parts', order: PROJECT_STAGE_ORDER });
 
   // direction --adopt: domain refusal + dirty refusal + adopt commit + unchanged retry makes no commit
   assertRefusedUnchanged(repo, ['direction', '--adopt', repo.dir, '--unknown'], 'DIRECTION_USAGE');
@@ -1097,7 +1105,12 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   expect(fullState(repo)).toEqual(beforeDirAdoptRetry);
 
   // 2) record parts|rig|motion|direction --adopt
-  const adoptRepo = makeRepo(freshProjectRecord('synthetic-adopt', TEST_NOW));
+  // These numbered outputs predate the four-step cursor. Preserve the historical Parts phase.
+  const adoptRepo = makeRepo({
+    ...freshProjectRecord('synthetic-adopt', TEST_NOW),
+    stage: 'parts',
+    stage_values: [...HISTORICAL_STAGE_VALUES],
+  });
   git(adoptRepo, 'config', '--local', 'user.name', 'Synthetic Writer');
   git(adoptRepo, 'config', '--local', 'user.email', 'writer@example.test');
   const writeLegacy = (path: string, body: string) => {
@@ -1144,11 +1157,12 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   let adoptParent = head(adoptRepo);
 
   for (const kind of ['parts', 'rig', 'motion', 'direction'] as const) {
-    const res = cli(adoptRepo, 'record', kind, adoptRepo.dir, '--adopt');
-    expect(res.code).toBe(0);
+    const args = ['record', kind, adoptRepo.dir, '--adopt'];
+    const res = cli(adoptRepo, ...args);
+    expect(res.code, `rig-create ${args.map(arg => JSON.stringify(arg)).join(' ')}\n${res.stderr}`).toBe(0);
     adoptParent = assertCommittedStep(adoptRepo, adoptParent, `record ${kind} adopt`, [PROJECT], adoptUnrelated);
     // Once current.<kind> exists, --adopt refuses and leaves HEAD/index/tree unchanged.
-    assertRefusedUnchanged(adoptRepo, ['record', kind, adoptRepo.dir, '--adopt'], 'RECORD_ADOPT_CURRENT_EXISTS');
+    assertRefusedUnchanged(adoptRepo, args, 'RECORD_ADOPT_CURRENT_EXISTS');
   }
 
   // 3) job withdraw-act and job close (with and without disposition)

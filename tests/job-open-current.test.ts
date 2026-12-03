@@ -639,11 +639,18 @@ test('next offers optional job open --current moves beside advance after record 
   const recordPath = join(root, 'project.json');
   const full = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
 
-  // 1. At `parts` after `record parts`: advance comes first, optional `--current parts` sits beside it, and `awaits` stays `['project.stage']`.
+  const history = asArray(full.advances).filter(isObject);
+  const stepped = history.some(move => move.order === 'steps');
+  const through = (target: string) => history.slice(0, history.findIndex(move => move.stage === target) + 1);
+  const signatures = (...stages: string[]) => asArray(full.signoffs).filter(isObject).filter(signoff => stages.includes(String(signoff.stage)));
+  const stageAndOpen = (kind: string, report: ReturnType<typeof nextProject>) =>
+    report.moves.filter(move => move.field === 'stage' || move.command?.includes(`--current ${kind} `));
+
+  // Parts to rigging offers an optional look at the checked parts.
   const atParts = structuredClone(full);
   atParts.stage = 'parts';
-  atParts.signoffs = asArray(atParts.signoffs).slice(0, 2);
-  atParts.advances = asArray(atParts.advances).slice(0, 2);
+  atParts.signoffs = signatures('interview', 'plan-approved', 'parts-review');
+  atParts.advances = stepped ? [] : through('parts');
   delete (atParts.current as JsonObject).rig;
   delete (atParts.current as JsonObject).motion;
   delete (atParts.current as JsonObject).direction;
@@ -657,9 +664,13 @@ test('next offers optional job open --current moves beside advance after record 
   const partsReport = nextProject(root, NOW);
   expect(partsReport.refusals).toEqual([]);
   expect(partsReport.awaits).toEqual(['project.stage']);
-  expect(partsReport.moves).toHaveLength(2);
-  expect(partsReport.moves[0]).toMatchObject({ role: 'agent', field: 'stage', awaits: 'project.stage' });
-  expect(partsReport.moves[1]).toEqual({
+  const partsMoves = stageAndOpen('parts', partsReport);
+  expect(partsMoves).toHaveLength(2);
+  expect(partsMoves[0]).toMatchObject({
+    role: 'agent', field: 'stage', awaits: 'project.stage',
+    command: expect.stringContaining(`rig-create advance rigging ${root} --parts-check `),
+  });
+  expect(partsMoves[1]).toEqual({
     role: 'agent',
     field: 'current.parts',
     awaits: 'current.parts',
@@ -667,53 +678,57 @@ test('next offers optional job open --current moves beside advance after record 
     act: expect.stringMatching(/^optional: publish the recorded parts output to Review to look together and comment;/),
   });
 
-  // 2. At `rigging` after `record rig`: advance comes first, optional `--current rig` sits beside it, and stale rig suppresses it.
-  const atRigging = structuredClone(full);
-  atRigging.stage = 'rigging';
-  atRigging.signoffs = asArray(atRigging.signoffs).slice(0, 4);
-  atRigging.advances = asArray(atRigging.advances).slice(0, 5);
-  delete (atRigging.current as JsonObject).motion;
-  delete (atRigging.current as JsonObject).direction;
-  (atRigging.plan as JsonObject).steps = asArray((atRigging.plan as JsonObject).steps).filter(
+  // Offer the optional rig link handoff before direction entry with recorded motion.
+  const atMotion = structuredClone(full);
+  atMotion.stage = 'motion';
+  atMotion.signoffs = signatures('interview', 'plan-approved', 'parts-review', 'rigging-interview', 'rig-review');
+  atMotion.advances = through(stepped ? 'motion' : 'post-interview');
+  delete (atMotion.current as JsonObject).direction;
+  (atMotion.plan as JsonObject).steps = asArray((atMotion.plan as JsonObject).steps).filter(
     step => isObject(step) && step.phase === 'rig',
   );
-  for (const item of asArray(((atRigging.interview as JsonObject).post as JsonObject).items).filter(isObject)) item.guide = null;
-  writeFileSync(recordPath, `${JSON.stringify(atRigging, null, 2)}\n`);
+  for (const item of asArray(((atMotion.interview as JsonObject).post as JsonObject).items).filter(isObject)) item.guide = null;
+  const motionRecord = `${JSON.stringify(atMotion, null, 2)}\n`;
+  writeFileSync(recordPath, motionRecord);
 
-  const riggingReport = nextProject(root, NOW);
-  expect(riggingReport.refusals).toEqual([]);
-  expect(riggingReport.awaits).toEqual(['project.stage']);
-  expect(riggingReport.moves).toHaveLength(2);
-  expect(riggingReport.moves[0]).toMatchObject({
-    role: 'agent',
-    field: 'stage',
-    command: `rig-create advance rig-review ${root}`,
-  });
-  expect(riggingReport.moves[1]).toEqual({
+  const motionReport = nextProject(root, NOW);
+  expect(motionReport.refusals).toEqual([]);
+  expect(motionReport.awaits).toEqual(['project.stage']);
+  const motionMoves = stageAndOpen('rig', motionReport);
+  expect(motionMoves).toHaveLength(2);
+  expect(motionMoves[0]).toEqual({
     role: 'agent',
     field: 'current.rig',
     awaits: 'current.rig',
     command: `rig-create job open ${root} --current rig --reviewer '<reviewer>' --role owner`,
     act: expect.stringMatching(/^optional: publish the recorded rig output to Review to look together and comment;/),
   });
-
-  // 3. At `post` after `record direction`: advance comes first, optional `--current direction` sits beside it, and `awaits` stays `['project.stage']`.
-  const atPost = structuredClone(full);
-  atPost.stage = 'post';
-  atPost.signoffs = asArray(atPost.signoffs).slice(0, 6);
-  atPost.advances = asArray(atPost.advances).slice(0, 8);
-  writeFileSync(recordPath, `${JSON.stringify(atPost, null, 2)}\n`);
-
-  const postReport = nextProject(root, NOW);
-  expect(postReport.refusals).toEqual([]);
-  expect(postReport.awaits).toEqual(['project.stage']);
-  expect(postReport.moves).toHaveLength(2);
-  expect(postReport.moves[0]).toMatchObject({
+  expect(motionMoves[0]?.act).toContain('send it once if it has not already been shared. Continue without waiting for a reply.');
+  expect(motionMoves[1]).toMatchObject({
     role: 'agent',
     field: 'stage',
-    command: `rig-create advance direction-review ${root}`,
+    awaits: 'project.stage',
+    command: `rig-create advance direction ${root}`,
   });
-  expect(postReport.moves[1]).toEqual({
+  expect(readFileSync(recordPath, 'utf8')).toBe(motionRecord);
+
+  // A completed direction offers acceptance and an optional look at the take.
+  const atDirection = structuredClone(full);
+  atDirection.stage = stepped ? 'direction' : 'direction-review';
+  atDirection.advances = through(String(atDirection.stage));
+  writeFileSync(recordPath, `${JSON.stringify(atDirection, null, 2)}\n`);
+
+  const directionReport = nextProject(root, NOW);
+  expect(directionReport.refusals).toEqual([]);
+  expect(directionReport.awaits).toEqual(['project.stage']);
+  const directionMoves = stageAndOpen('direction', directionReport);
+  expect(directionMoves).toHaveLength(2);
+  expect(directionMoves[0]).toMatchObject({
+    role: 'agent',
+    field: 'stage',
+    command: `rig-create advance accepted ${root}`,
+  });
+  expect(directionMoves[1]).toEqual({
     role: 'agent',
     field: 'current.direction',
     awaits: 'current.direction',

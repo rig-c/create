@@ -928,7 +928,7 @@ export function depthPlanFindings(project: JsonObject, warnings: Finding[], coll
   if (mode !== 'depth') return [];
   const answerAt = typeof answer.at === 'string' ? Date.parse(answer.at) : NaN;
   const approved = asArray(project.signoffs).filter(isObject).some(s => s.stage === 'rigging-interview' && (s.checkpoint ?? null) === null && Date.parse(String(s.at)) >= answerAt);
-  if (!approved && !['rigging-interview', 'rigging', 'rig-review', 'post-interview', 'post', 'direction-review', 'accepted'].includes(String(project.stage))) return [];
+  if (!approved && !['rigging-interview', 'rigging', 'rig-review', 'motion', 'direction', 'post-interview', 'post', 'direction-review', 'accepted'].includes(String(project.stage))) return [];
   const plan = isObject(project.plan) ? project.plan : {};
   const steps = asArray(plan.steps).filter(isObject);
   const depth = steps.find(s => s.id === 'turn' && s.phase === 'rig' && asArray(s.rests_on).includes('turn'));

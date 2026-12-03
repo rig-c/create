@@ -12,7 +12,6 @@ import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
 import { readHostActsAndAsks } from '../src/job-acts.ts';
 import { openCreateJob, openDraftPublication, publishPending, reconcileCreateJob } from '../src/job-host.ts';
 import { prepareLiveManifest } from '../src/job-publication.ts';
@@ -101,7 +100,12 @@ function preparedParts(): string {
   cpSync(join(import.meta.dir, '../templates/example-chain/evidence/diff-components.json'), join(root, 'evidence/diff-components.json'));
   structureSnapshotCommand([root, '--draft', 'chain', '--out', 'evidence/structure-chain.json']);
   diffClassesCommand([root, '--diff-report', 'evidence/diff-components.json', '--by', 'agent'], prepNow);
-  advanceCommand(['parts-review', root, '--parts-check', 'evidence/parts-check.json', '--parts', 'derived/drafts/chain/input'], prepNow);
+  const sealed = read(join(import.meta.dir, '../templates/example-chain'));
+  const arrival = (sealed.advances as JsonObject[]).find(move => move.stage === 'parts-review')!;
+  const project = read(root);
+  project.stage = 'parts-review';
+  project.advances = [...(project.advances as JsonObject[]), arrival];
+  write(root, project);
   return root;
 }
 const draftArgs = (root: string, id = 'chain') => [id, root, '--config', `derived/drafts/${id}/config.json`, '--from', `derived/drafts/${id}/out`, '--parts', `derived/drafts/${id}/input`, '--json'];

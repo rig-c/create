@@ -383,7 +383,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   const curDir = realpathSync(fixture(p => {
     p.stage = 'parts';
     p.signoffs = (p.signoffs as JsonObject[]).filter(s => ['interview', 'plan-approved'].includes(String(s.stage)));
-    p.advances = (p.advances as JsonObject[]).slice(0, 2);
+    p.advances = [];
     delete (p.current as JsonObject).rig;
     delete (p.current as JsonObject).motion;
     delete (p.current as JsonObject).direction;
@@ -425,7 +425,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     }
   })();
   await exercise('advance', curRepo, () => {
-    runCli(curRepo, 'advance', 'parts-review', curDir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig');
+    runCli(curRepo, 'advance', 'rigging', curDir, '--parts-check', 'evidence/parts-check.json', '--parts', 'outputs/parts/rig');
   })();
   await exercise('direction', curRepo, () => {
     runCli(curRepo, 'direction', '--adopt', curDir);

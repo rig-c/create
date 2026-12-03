@@ -1,9 +1,11 @@
 import { DIRECTION_SCENE_SINCE } from '../src/direction.ts';
 import { DIFF_MAP_AGENT_SINCE } from '../src/diff-map.ts';
-import { isSignoffIdentity, matchesSignoff } from '../src/stage-progress.ts';
-import { approvalStageOfStep, hasStageOrder, LEGACY_STAGES, STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
+import { furthestStageSignoff, isSignoffIdentity, matchesSignoff, signoffIdentity } from '../src/stage-progress.ts';
+import { approvalStageOfStep, hasStageOrder, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, LEGACY_STAGES, PARTS_REVIEW_SINCE, STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
-import { asArray, collectItems, isObject, loadCollection, postNotPassed, type CheckReport } from '../src/check.ts';
+import { asArray, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type CheckReport } from '../src/check.ts';
+import { partsCheckRecord } from '../src/parts-check.ts';
+import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { acceptedReviewVerdict } from '../src/review.ts';
 import { outputsHash, reviewPackageHash } from '../src/signoff-target.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
@@ -23,10 +25,10 @@ import { currentQuestionSet } from '../scripts/check-example-numbered.ts';
 import { tempDir, type TempDirScope } from './helpers.ts';
 import { EXAMPLE_VERDICT, partsPackage } from './parts-package.ts';
 import { EXAMPLE_PARTS_CHECK, newOrderExampleFiles } from './draft-fixture.ts';
-import { partsCheckBytes, withPartsCheck } from './parts-check-fixture.ts';
+import { PARTS_CHECK_ROOT, partsCheckBytes, withPartsCheck } from './parts-check-fixture.ts';
 import { preparedExampleFiles } from './prepared-fixture.ts';
 import { alignLegacyBuilds, materializeLegacyPartPackages, reviewExampleFiles } from './review-fixture.ts';
-import { advanceCommand, signoffCommand, checkProject, testClock } from './clock.ts';
+import { signoffCommand, checkProject, testClock } from './clock.ts';
 
 export type Mutate = (project: JsonObject) => void;
 
@@ -137,21 +139,48 @@ export function materializeFixture(dir: string, mutate: Mutate = () => {}, templ
   return dir;
 }
 
-// Migrate the retained legacy test setup through the same forward writer as consumers.
-// Cache every original stage-level approval so later fixture pruning retains its own move.
+/** Plant a synthetic move in the historical writer's receipt shape and stage order. */
+export function plantHistoricalAdvance(dir: string, project: JsonObject, stage: string, now: number): JsonObject {
+  const from = String(project.stage);
+  const signoffs = collectSignoffs(project, []);
+  const reopens = collectReopens(project, []);
+  const latest = furthestStageSignoff(signoffs.filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)));
+  const split = hasStageOrder(project);
+  const preParts = !split && stageIndex(from) > stageIndex('parts-review')
+    && signoffs.some(s => s.stage === 'plan-approved' && s.checkpoint === null && s.at < Date.parse(PARTS_REVIEW_SINCE));
+  const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  const entry: JsonObject = {
+    stage, from_stage: from, at: new Date(now).toISOString(),
+    post_not_passed: postNotPassed({ items: collectItems(project, { collection: loadCollection(dir) }) }),
+    order: preParts ? 'pre-parts' : split ? 'split' : 'legacy',
+    signoffs_before: asArray(project.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity),
+    signoff: latest === undefined ? null : signoffIdentity(latest.record),
+    steps_before: steps.map(s => ({ id: s.id ?? null, phase: s.phase ?? null, ...(s.status === undefined ? {} : { status: s.status }) })),
+  };
+  const advances = asArray(project.advances);
+  if (from === 'parts' && stage === 'parts-review') {
+    const report = partsCheckRecord(dir, EXAMPLE_PARTS_CHECK, PARTS_CHECK_ROOT, `advances[${advances.length}].parts_check`);
+    if ('refusal' in report) throw new Error(`Historical fixture Parts receipt: ${report.refusal.code} ${report.refusal.message}`);
+    entry.parts_check = report.record;
+  }
+  project.advances = [...advances, entry];
+  project.stage = stage;
+  project.stage_values = [...(split ? HISTORICAL_STAGE_VALUES : LEGACY_STAGE_VALUES)];
+  return entry;
+}
+
+// Cache each original stage-level approval variant so fixture pruning can retain its matching move.
 let buildingLegacyAdvances = false;
 let legacyAdvances: Json[] | undefined;
 function legacySetupAdvances(): Json[] {
   if (legacyAdvances !== undefined) return legacyAdvances;
   buildingLegacyAdvances = true;
-  const now = testClock.now();
   try {
     const dir = fixture();
     try {
       const file = join(dir, 'project.json');
       const original = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
-      const words = join(dir, 'setup-approval.txt');
-      writeFileSync(words, 'Migrate the synthetic legacy stage setup through advance.');
+      withPartsCheck(dir);
       const result: Json[] = [];
       // One move per transition forms the chain each later move links to.
       const chain: Json[] = [];
@@ -168,11 +197,7 @@ function legacySetupAdvances(): Json[] {
             if ((raw.phase === 'rig' || raw.phase === 'post') && stageIndex(stageOfStep(raw.phase, String(raw.id))) >= stageIndex(target.id)) raw.status = 'pending';
           }
           const at = Math.max(...asArray(project.signoffs).filter(isObject).map(s => Date.parse(String(s.at)))) + LEGACY_STAGES.indexOf(target) + 1;
-          testClock.set(new Date(at));
-          writeFileSync(file, JSON.stringify(project));
-          advanceCommand([target.id, dir, ...(target.id === 'parts-review' ? withPartsCheck(dir) : [])]);
-          const advanced = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
-          result.push(asArray(advanced.advances).at(-1)!);
+          result.push(plantHistoricalAdvance(dir, project, target.id, at));
         }
         const first = result.find(raw => isObject(raw) && raw.stage === target.id);
         if (first !== undefined) chain.push(first);
@@ -182,7 +207,7 @@ function legacySetupAdvances(): Json[] {
     } finally {
       rmSync(dirname(dir), { recursive: true, force: true });
     }
-  } finally { buildingLegacyAdvances = false; testClock.set(new Date(now)); }
+  } finally { buildingLegacyAdvances = false; }
 }
 
 /** Retain synthetic event ordering and stable identities inside a specific creation cohort. */
@@ -404,7 +429,8 @@ export function resignAfterChange(dir: string, eventAt = '2030-01-01T00:00:00Z')
         const order = hasStageOrder(signed) ? STAGES : LEGACY_STAGES;
         const noPost = stage === 'post-interview' && postNotPassed({ items: collectItems(signed, { collection: loadCollection(dir) }) });
         const target = noPost ? 'accepted' : order[order.findIndex(s => s.id === stage) + 1]!.id;
-        advanceCommand([target, dir]);
+        plantHistoricalAdvance(dir, signed, target, testClock.now());
+        writeFileSync(file, `${JSON.stringify(signed, null, 2)}\n`);
       }
     }
   } finally { testClock.set(new Date(clock)); }

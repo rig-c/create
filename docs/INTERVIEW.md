@@ -5,7 +5,7 @@ owner early. Make each plan about the whole figure, write it in the
 [owner's language](PROJECT.md#owner-language), and tell the owner the plan
 once in chat. Use Review to look at current results and discuss them.
 
-The plan guides agent decisions. In post-interview the owner chooses one
+The plan guides agent decisions. In `direction` the owner chooses one
 composition in chat, with its camera and exact take length. Keep the shown
 set and the owner's exact words. Feedback and any signoff are optional
 records of what a person said. Earlier per-ask answers and numbered verdicts
@@ -13,7 +13,7 @@ remain readable.
 
 ## The user's four steps
 
-| User step | Plan ID | What to discuss |
+| User step | Project stage and plan ID | What to discuss |
 | --- | --- | --- |
 | Parts and meshes | `parts` | Source, layers, split and projection. |
 | Rigging interview | `rigging` | Bones, deformation, constraints and depth turn, against the current parts. |
@@ -35,7 +35,7 @@ time. An example rigging plan is `docs/examples/step-plan-rigging.md` in the rep
 
 A plan is one page of plain sentences in the owner's declared language, and its
 sections are fixed, in this order: a short summary; what will be done and why,
-area by area; what is left out; then two or three questions about direction.
+area by area; what is left out; then the proposed direction where applicable.
 No check reads the sections.
 
 | Step | Questions the plan answers |
@@ -80,8 +80,9 @@ are refused: feedback is what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
 plan values and executable work rows separately. Read `next` again after
-each write and before advancing. At `post-interview`, follow `next` to
-propose the direction plan and register the `post_composition` set. Relay
+each write and before advancing. Record fresh motion before advancing to
+`direction`. Then follow `next` to propose the direction plan, register the
+background and register the `post_composition` set. Relay
 the owner's pick from chat with `interview-answer --owner-chat`.
 `interview-decision` refuses delegation of that choice with
 `POST_OWNER_CHOICE_REQUIRED`. Earlier registered sets and recorded answers,
@@ -128,7 +129,7 @@ exactly one of four states:
 
 | State | Meaning | Who writes it |
 | --- | --- | --- |
-| `null` | Not asked yet. The interview cannot be signed while a framing answer or the guide of a waypoint the plan passes is `null`. Post items are asked when `post-interview` opens, not before. | — |
+| `null` | No answer has been recorded. The current composition question opens in `direction`. Historical interview signoffs require the answers covered by that signoff. | — |
 | user answer | The user's own words, verbatim, plus a normalised `value`. "None" is a user answer (`"value": "none"`), not a delegation: *there is no reference* is a decision. | the interviewer, from the user |
 | delegated | The user said "auto" (or "you decide", or pressed a control that means it). The agent decides that item and writes its decision and reasoning into `agent_decision` beside the delegation. | the interviewer records the delegation; the agent fills `agent_decision` |
 | not applicable | A prompt's `required_for` does not include the answered `rig_type`, or the pipeline for this project has no such section (a pre-layered input skips `seethrough`). Derived, not judged, so the interviewer may write it. | the interviewer |
@@ -425,20 +426,21 @@ it means they look again.
 
 Record the current rig and inspect it at a fixed view before discussing
 direction. Share the recorded rig's Review link once in chat at the
-transition to direction. At `post-interview`, offer `post_composition`
+rig handoff. After recording fresh motion and advancing to `direction`, offer `post_composition`
 options in chat. Each option describes the framing, background and what
 plays, including the camera and exact take length. Retain the option file
 and record its raw hash, the selected option ID and the owner's words. If
 the owner selects **Other**, use their words to draft concrete options,
 register a fresh set and relay the resulting pick. Keep reading `next`
-through the direction work.
+through the direction work. Option sets keep the `post-interview` stage
+identity in their evidence.
 
 A rebuilt rig carries a still-valid retained choice. If the rebuild
 invalidates its camera or timing authority, follow `next` to render a new
 composition set and relay one pick. Write the replacement direction with the
 composition citation. Keep the original answers in the record as evidence.
 
-Ask `turn` at rigging-interview, against the recorded parts: “Should this rig
+Ask `turn` in `rigging`, against the recorded parts: “Should this rig
 keep the painted view, or turn its head with depth?” Offer **Fixed view**,
 **Head turn**, **Other** and **Let the agent decide**. Fixed view adds no depth
 step. Head turn records only `{ "mode": "depth" }`; the agent records the chosen
@@ -547,7 +549,7 @@ Run the reading on the candidate and its named animation before marking the work
 An appearance item that needs the whole piece before it can be judged is not
 an intermediate step bar: perceived jiggle size, perceived motion and "looks
 right in the loop" belong in the plan as items for a later **person's review**.
-Route a rig step's item to `rig-review`, and a post step's to `direction-review`.
+Show the recorded rig or take in Review at the corresponding handoff.
 Attach the step's measured readings as context; keep the step bar about those
 readings, rather than stopping mid-step for an appearance verdict.
 
@@ -823,7 +825,7 @@ Core does not require a ground answer.
 ## Rigging questions use the recorded parts
 
 Use the registered parts and structure snapshot to plan bones, deformation,
-constraints and motion in `rigging-interview`. Later rigging guides can be
+constraints in `rigging`. Later rigging guides can be
 silent during source planning. Existing sentence answers and older signed
 parts contexts remain historical evidence.
 

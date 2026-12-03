@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startJobHost } from '@rig-c/review/job-host';
-import { fixture, arr, obj } from './fixtures.ts';
+import { fixture, plantHistoricalAdvance, arr, obj } from './fixtures.ts';
 import { EXAMPLE_DRAFT } from './draft-fixture.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
@@ -77,7 +77,9 @@ test('stored parts approval, new producer build and verdict without a retained s
     seedRetainedRigVersion(['1', dir, '--parts', `${EXAMPLE_DRAFT}/input`, '--rig', `${EXAMPLE_DRAFT}/out`, '--build', 'new-build', '--idle', 'new-idle',
       '--config', `${EXAMPLE_DRAFT}/config.json`, '--path-adapter', 'adapter.json', '--compile-report', 'new-compile.json', '--toolchain-lock', 'toolchain.json',
       '--citations', 'citations.json', '--run-record', 'new-build/run.json', '--at-source', 'new-build/run.json', '--at-pointer', '/finished_at', '--by', 'synthetic registrant'], now + 1000);
-    command(['advance', 'rig-review', dir], now + 2000);
+    const historical = load();
+    plantHistoricalAdvance(dir, historical, 'rig-review', now + 2000);
+    put('project.json', `${JSON.stringify(historical, null, 2)}\n`);
     const identity = currentJobIdentity({ root: dir, stateDir: join(scratch, 'host'), fingerprint: 'rig-create/still-cycle/1', reviewer: { id: 'synthetic-reviewer', role: 'owner' } }, dir);
     const historicalSubject = { kind: 'review-verdict' as const, stage: 'rig-review' as const };
     host = await startJobHost({
@@ -139,12 +141,12 @@ test('stored parts approval, new producer build and verdict without a retained s
       verbatim: readFileSync(join(dir, 'approval.txt'), 'utf8'),
     });
     expect(checkAt(reviewAt + 1000, 0).refusals).toEqual([]);
-    command(['advance', 'post-interview', dir], reviewAt + 2000);
+    command(['advance', 'direction', dir], reviewAt + 2000);
     expect(checkAt(reviewAt + 2000, 1).refusals.map(({ code, path }) => ({ code, path }))).toEqual([
       { code: 'INTERVIEW_INCOMPLETE', path: 'interview.post.items[camera_depth].guide' },
       { code: 'INTERVIEW_INCOMPLETE', path: 'interview.post.items[post_timing].guide' },
       { code: 'INTERVIEW_INCOMPLETE', path: 'interview.post.items[post_composition].guide' },
     ]);
-    expect(load().stage).toBe('post-interview');
+    expect(load().stage).toBe('direction');
   } finally { host?.stop(); output.mockRestore(); errors.mockRestore(); rmSync(scratch, { recursive: true, force: true }); rmSync(dirname(dir), { recursive: true, force: true }); }
 }, 180_000);

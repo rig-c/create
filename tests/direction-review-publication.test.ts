@@ -9,9 +9,9 @@ import { closeCreateJob, openCreateJob } from '../src/job-host.ts';
 import { acknowledgePublication, enqueuePublication, jobHash, jobHostStateRoot, pendingPublications, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { prepareLiveManifest, readPublished } from '../src/job-publication.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { advanceCommand, inputCommand, testClock } from './clock.ts';
+import { checkProject, inputCommand, testClock } from './clock.ts';
 import { seedRetainedDirectionPost, seedRetainedScene } from './numbered-seed.ts';
-import { obj } from './fixtures.ts';
+import { obj, plantHistoricalAdvance } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct } from './historical-review-fixture.ts';
 import { isSourceLinkedRun } from './source-only.ts';
@@ -74,7 +74,10 @@ function publicationContent({ publicationId: _, generation: __, previousPublicat
 
 test('#955 a direction post projects an ingested same-job bounce only when Review supports it', async () => {
   const root = authoredPost('fixed');
-  expect(advanceCommand(['direction-review', root]).exit).toBe(0);
+  const { project, file } = readProject(root);
+  plantHistoricalAdvance(root, project, 'direction-review', testClock.now());
+  expect(checkProject(root, project, { forwardWrite: true }).refusals).toEqual([]);
+  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
   const reviewer = { id: 'synthetic-owner', role: 'owner' } as const;
   const subjects = [{ kind: 'review-verdict', stage: 'direction-review' }] as const;
   const host = await openCreateJob(root, reviewer, testClock.now(), options => startJobHost({

@@ -1,5 +1,5 @@
 import { preparePartsApproval } from './parts-receipt-fixture.ts';
-import { materializeFixture, arr, obj, retimeFixture } from './fixtures.ts';
+import { materializeFixture, plantHistoricalAdvance, arr, obj, retimeFixture } from './fixtures.ts';
 import { PARTS_REVIEW_SINCE } from '../src/stages.ts';
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { clockedCli, tempDir } from './helpers.ts';
 import { seedStoredPartsSignoff, seedStoredVerdict, seedStoredVersionSignoff } from './historical-review-fixture.ts';
 import { partsPackage } from './parts-package.ts';
-import { advanceCommand, checkProject, diffClassesCommand, handoffCommand, testClock } from './clock.ts';
+import { checkProject, diffClassesCommand, handoffCommand, testClock } from './clock.ts';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -81,11 +81,11 @@ function setup(at = PART_FILE_IDENTITY_SINCE, approval = true, differentBuild = 
   for (const name of ['rig', 'motion', 'mesh_report']) put(dir, `build/rig/${name}.json`, '{}\n');
   put(dir, 'build/check/build/skeleton.model.json', '{}\n');
   if (approval) {
-    if (!preParts) {
-      approveParts(dir);
-      advanceCommand(['rigging', dir]);
-    }
-    advanceCommand(['rig-review', dir]);
+    if (!preParts) approveParts(dir);
+    const historical = load(dir);
+    if (!preParts) plantHistoricalAdvance(dir, historical, 'rigging', testClock.now());
+    plantHistoricalAdvance(dir, historical, 'rig-review', testClock.now());
+    put(dir, 'project.json', JSON.stringify(historical));
   }
   const registered = load(dir);
   registered.versions = [{ n: 1, kind: 'rig', at, rig_version: null, built_by: 'agent',

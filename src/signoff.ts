@@ -17,7 +17,7 @@ import { jobHash } from './job-outbox.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
 
-import { asArray, checkProject, classify, collectItems, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
+import { asArray, checkProject, classify, collectItems, interpretProjectStage, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
 import { readProject } from './feedback.ts';
 import { toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -25,7 +25,7 @@ import { assertCurrentPartsStructure, riggingContext } from './structure.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { findingKey } from './refusal-baseline.ts';
-import { approvalStageOfStep, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PARTS_REVIEW, STAGE_ORDER_SPEC, STAGE_VALUES } from './stages.ts';
+import { approvalStageOfStep, canonicalProjectStage, hasStageOrder, HISTORICAL_STAGE_VALUES, interviewStageOfGuide, isOpenInterviewStage, PARTS_REVIEW, STAGE_ORDER_SPEC, STAGE_VALUES } from './stages.ts';
 import { stepHash } from './step-hash.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
@@ -124,7 +124,7 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
   }
   const stageArg = positional[0];
   if (hasFromReviewFlag) {
-    const stageLabel = stageArg && STAGE_VALUES.includes(stageArg) ? stageArg : '<stage>';
+    const stageLabel = stageArg && HISTORICAL_STAGE_VALUES.includes(stageArg) ? stageArg : '<stage>';
     const checkpoint = opts['--checkpoint'];
     const removed = checkpoint !== undefined
       ? `signoff --checkpoint ${checkpoint} --from-review`
@@ -142,7 +142,7 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
     refuseNumberedWriter('signoff --draft', `record current.parts and relay any owner chat signoff with rig-create signoff parts-review ${OWNER_CHAT_USAGE} [--structure-file <path>]`);
   }
   const stage = stageArg;
-  if (positional.length > 2 || stage === undefined || !STAGE_VALUES.includes(stage)) refuse('SIGNOFF_OPTION_INVALID', 'signoff takes a known stage and one optional project folder', USAGE_EXIT);
+  if (positional.length > 2 || stage === undefined || !HISTORICAL_STAGE_VALUES.includes(stage)) refuse('SIGNOFF_OPTION_INVALID', 'signoff takes a known stage and one optional project folder', USAGE_EXIT);
   if (hasDiffFlag) {
     if (stage !== PARTS_REVIEW) refuse('SIGNOFF_OPTION_INVALID', '--diff-report, --triage-file and --component are not accepted on signoff', USAGE_EXIT);
     refuse(
@@ -203,10 +203,11 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
       if (pending) refuse('SIGNOFF_REASK_PENDING', `project.json.${pendingInterviewOptionsPath(pending)}: ${stage} has a pending option set for ${pending.id}; ask the owner in chat (optionally showing images with rig-create job open --question ${pending.id}) and relay the owner's pick with rig-create interview-answer ${pending.id} --owner-chat before signing`);
     }
     // The record as read: its refusals are the baseline the candidate is judged against below.
-    const asRead = preview?.resign?.baseline ?? checkProject(dir, project, { now, readOnly: preview !== undefined });
+    const asRead = preview?.resign?.baseline ?? checkProject(dir, project, { now, readOnly: preview !== undefined, rawStageReport: true });
     const picks = opts['--from-picks'] ? pickSignoffEvidence(dir, project, stage, now) : null;
     if (opts['--from-picks']) {
-      if (!picks || project.stage !== stage || asRead.effective_stage !== stage) {
+      const items = collectItems(project, { collection: loadCollection(dir) });
+      if (!picks || interpretProjectStage(project, items) !== stage || asRead.effective_stage !== stage) {
         refuse('SIGNOFF_PICKS_REQUIRED', `project.json.review_acts: ${stage} needs a current ingested owner pick for every interview answer; record the picks before signing`);
       }
       by = picks.by;
@@ -273,6 +274,8 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
         if (!isObject(project.interview)) refuse('RIGGING_INTERVIEW_CONTEXT', 'interview: restore the interview record before adoption');
         project.interview.rigging_context = context;
         if (!hasStageOrder(project)) project.interview.order = { spec: STAGE_ORDER_SPEC, adopted_at: at };
+        const cursor = canonicalProjectStage(project.stage);
+        if (cursor !== undefined) project.stage = cursor;
         project.stage_values = [...STAGE_VALUES];
       }
       assertCorrectionApproval(dir, project, stage, now, signoff);

@@ -3,7 +3,7 @@
 ## The live Review loop
 
 Use Review to inspect the current parts, rig or direction and leave comments.
-Tell the owner the step plan and ask the three post-interview choices in
+Tell the owner the step plan and ask the composition question in
 chat. Relay their exact words through Create when recording an answer or
 an optional signoff. Work proceeds through the checks and writers.
 
@@ -123,10 +123,9 @@ Review re-enumerates and validates the supplied identity under API@2/act@2.
 
 ## Commit and recovery
 
-Open the current selector to publish a recorded output. Entering
-`rig-review` or `direction-review` on a bound current project checks the
-target output and leaves the existing page open. Open the desired selector
-again when ready to show the result.
+Open the current selector to publish a recorded output. The recorded rig and
+fresh motion are checked at `advance direction`. Stage moves leave the existing
+page open. Open the desired selector again when ready to show the result.
 
 For current direction, Create verifies each file in `current.direction.files`
 against its recorded bytes and SHA-256. The published package declares the
@@ -316,23 +315,24 @@ Live owner comments ingest through `comment --from-review <actId>` and preserve
 the fetched act directly. Already recorded reopen acts remain checkable alongside their
 `reopens[]` entries. An un-ingested reopen act produces
 `REOPEN_ACT_RETIRED` in `job acts`. To correct an interview answer,
-record the owner's new selection with `interview-options` and
-`interview-answer`, then re-sign the approvals named by `next`. For an
-artifact change, record the owner's correction with `amend` at the owning
-stage. After an accepted post is bounced, `next` offers
-`amend direction-review`. Then update the scene and direction specs, compose,
+register a new set with `interview-options` and relay the owner's choice
+with `interview-answer`. For an artifact change, record the owner's correction
+with `amend`. After a retained numbered post is bounced, `next` offers
+`amend direction-review` using the original target identity. Follow `next`
+to update the scene and direction specs, compose,
 and run `record direction --from <dir> --direction specs/direction/direction.json --answers-feedback <version>:<verdict>`
 to bind the replacement direction output to the bounce.
 [Forward amendments](PROJECT.md#forward-amendments).
 
 ## Live sign-off routes
 
-This section records the retired Review routes and stored receipts. Current signoffs, when given, are optional relays of actual owner chat.
+Current signoffs are optional relays of actual owner chat. Create's current
+publications are view-only for options, plans and outputs.
 
-Review 4.22.0 refuses fresh `signoff`, `checkpoint` and `interview-picks`
-asks with `JOB_ASK_INVALID`. New submissions for those kinds refuse with
-`JOB_ACT_KIND_DISABLED`. Eligible `review-verdict` and `parts-verdict` asks
-remain available. Relay new owner approvals and interview answers through
+Review 4.22.0 disabled fresh `signoff`, `checkpoint` and `interview-picks`
+asks with `JOB_ASK_INVALID` and submissions with `JOB_ACT_KIND_DISABLED`.
+The numbered verdict routes below describe retained evidence. Relay new
+owner approvals and interview answers through
 Create's writers with the owner's `--by` and
 `--owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`.
 [Review 4.22.0 changelog](https://github.com/rig-c/review/blob/v4.22.0/CHANGELOG.md#4220)
@@ -374,16 +374,13 @@ supplies the control labels and other interface copy in its own language.
 Review uses the option set's question ID as the heading and the authored
 `asks[].prompt` as the question wording.
 
-Create asks for each eligible verdict subject in the process that acknowledges
-the publication. Fresh option-set and plan record publications
-declare `subjects: []` (showing the set, images or plan for viewing and
-comments without opening an ask). Review's `next` response advertises
-`capabilities.askBatch: true` for the host; Create batches eligible record
-subjects, with up to 64 subjects per call.
-A `draft`, `rig` or `post` selector publication now declares `subjects: []`
-(view-only) across `advance rig-review|direction-review`, `job reconcile`
-and `job open`. The process already
-holds Review's agent authority in memory for the publish, so the ask needs no
+Create previously asked for each eligible verdict subject when it acknowledged
+a publication. With `capabilities.askBatch: true`, it batched up to 64 eligible
+subjects per call. Current option-set and plan publications declare
+`subjects: []` and show the material for viewing and comments.
+Historical publications used the `draft`, `rig` and `post` selectors.
+Today these selectors publish view-only with `subjects: []`. The historical
+ask process held Review's agent authority in memory, so the ask needed no
 other transport. The authority never enters argv, the environment or a project
 file, and agents never handle it. A subject already asked on that publication,
 pending or answered, is not asked again (create reads the job's own `pending`
@@ -391,32 +388,37 @@ events), so a retry or re-open shows no second control. A new publication
 supersedes the previous one's pending asks, as Review defines.
 
 An ask Review refuses never makes the acknowledged publication pending again.
-The publishing command reports `JOB_ASK_REFUSED` with each refused subject and
-Review's code. Address the refusal before using `job open` to retry an
-eligible verdict ask.
+The historical publishing command reported `JOB_ASK_REFUSED` with each
+refused subject and Review's code.
 
-| Sign-off | Route | When |
-| --- | --- | --- |
-| `parts` checkpoints | owner chat | At an enabled checkpoint in `parts`, relay `signoff parts --checkpoint <id> --owner-chat ...` |
-| `rigging` checkpoints | owner chat | At an enabled checkpoint in `rigging`, relay `signoff rigging --checkpoint <id> --owner-chat ...` |
-| `post` checkpoints | owner chat | At an enabled checkpoint in `post`, relay `signoff post --checkpoint <id> --owner-chat ...` |
-| `parts-review` | owner chat | On `current.parts`, prepare `structure-snapshot` and relay any owner chat sign-off against the live recorded output |
-| `rig-review` | owner chat | On `current.rig`, relay any owner chat sign-off against the live recorded output |
-| `direction-review` | owner chat | On `current.direction`, relay sign-off against the live recorded output, then run `advance accepted` |
-| `plan-approved`, `rigging-interview`, `post-interview` | owner chat | Relay `signoff <stage> --owner-chat ...` at the approval stage |
-| `interview` | owner chat | After `interview --check` passes, relay `signoff interview --owner-chat ...`, then `advance plan-approved` |
+### Current owner-chat routes
 
-Use `job open --questions` to publish the effective interview stage's
-registered pending sets on one Review page, or `job open --question <id>` for a
-single set. Option-set publications carry `subjects: []`: Review shows the
-option sets and their images for looking and commenting, while the owner is
-asked in chat and each answer is relayed with `interview-answer --owner-chat`
-using the displayed set hash and explicit option IDs. When the current post has
-a live changes-requested verdict, both question selectors can publish pending
-`post-interview` sets during active `direction-review`, and `next` lists the
-owner-chat picks before it offers the replacement post write. Unanswered
-historical asks are superseded on publication. Finalized acts awaiting
-resolution can still hold a replacement with `JOB_ASK_PENDING`.
+Relay a signoff only if the owner gave one. The `signoff` argument is the
+receipt identity.
+
+| Current work | Optional owner-chat signoff |
+| --- | --- |
+| `parts` | Prepare `structure-snapshot` and use `signoff parts-review` to bind the relayed words to `current.parts`. |
+| `motion` | Use `signoff rig-review` to bind the relayed words to `current.rig`. |
+| `direction` | Use `signoff direction-review` to bind the relayed words to `current.direction`. |
+
+Enabled checkpoints retain their `parts`, `rigging` or `post` signature
+identities, and historical plan signatures keep their original stage IDs.
+Follow `next` for progression. Neither checkpoint nor stage signoffs gate it.
+
+Record fresh motion from the bound rig, then `advance direction`. If using
+Review, share the recorded rig's link once in chat at the handoff. In
+`direction`, propose the plan, register the background and ask for one
+`post_composition` choice. Offer its camera and take length in chat, then relay
+the pick with `interview-answer --owner-chat`, the displayed set hash and
+explicit option IDs. Retained `post-interview` option sets keep that identity.
+
+Use `job open --question <id>` to show a registered pending set, or
+`job open --questions` to show several on one page. These publications carry
+`subjects: []` and support viewing and comments. For a retained
+changes-requested verdict, follow `next` for any replacement choice and output.
+Unanswered historical asks are superseded on publication. Finalized acts
+awaiting resolution can still hold a replacement with `JOB_ASK_PENDING`.
 
 Un-ingested finalized `interview-picks` acts on legacy pages are listed by
 `job acts` as unavailable (`SIGNOFF_FROM_REVIEW_REMOVED`), naming the
@@ -450,35 +452,31 @@ comment records agent work. Owner answers and approvals still follow their
 existing routes, and version `FEEDBACK_OPEN` counts continue to track bounced
 verdicts.
 
-At rigging-interview and post-interview, record the answer first, then revise
-each earlier step that rests on it before running `job open --plan`. Compare
+In `rigging` and `direction`, record the answer first, then revise each earlier
+step that rests on it before using `job open --plan` to show the revision. Compare
 the step with the effective guide's recorded `at` even when owner chat carries
 an earlier `said_at`. For previously completed work, `next` asks for an owner
 amendment when needed, then prints the `plan replace` command that retains
 the completed definition and execution history.
 
-After recording every pick, run `interview --check` and relay the owner's
-signature with `signoff interview --owner-chat`. Grouped and single-set
-option publications remain available for viewing and comments in
-[Review 5.3.0](https://github.com/rig-c/review/tree/v5.3.0), including the
-multi-set route from [Review #1004](https://github.com/rig-c/review/issues/1004).
-After advancing, `next` offers the separate `plan-approved` signature.
+After recording a pick, run `interview --check` and follow `next`.
+Grouped and single-set option publications are available for viewing and
+comments in [Review 5.3.0](https://github.com/rig-c/review/tree/v5.3.0),
+including the multi-set route from [Review #1004](https://github.com/rig-c/review/issues/1004).
 
-Stored interview sign-off acts using the plan carrier from
-[Review #803](https://github.com/rig-c/review/pull/803) remain ingestible.
-That carrier identifies non-empty displayed plan steps. The signature
-approves the interview answers.
+Stored interview sign-off acts retain the plan carrier from
+[Review #803](https://github.com/rig-c/review/pull/803). That carrier identifies
+non-empty displayed plan steps and the signature approves the interview answers.
 
-The historical publication and first ingest use the same full `checkProject` function as
-`interview --check`. An unclean record refuses `INTERVIEW_SIGNOFF_NOT_CLEAN`;
-an empty displayed plan refuses `INTERVIEW_SIGNOFF_PLAN_REQUIRED`.
-First ingest also checks the act's record hash, displayed plan identities
-and current interview stage. Refusals leave `project.json` byte-identical.
-Immutable replay returns the recorded signature before current-stage checks.
-The CLI `--by` route and earlier package-mode acts retain their behavior.
+The historical publication and first ingest used the same full `checkProject`
+function as `interview --check`. An unclean record refused
+`INTERVIEW_SIGNOFF_NOT_CLEAN` and an empty plan refused
+`INTERVIEW_SIGNOFF_PLAN_REQUIRED`. Ingest checked the record hash, displayed
+plan identities and interview phase. Immutable replay returned the stored
+signature before stage checks.
 
-In `post` and `direction-review`, `job open --plan` names the picture the owner
-judges the plan against as `planPicture: {path, sha256}`
+When a retained numbered post supplies a picture in the direction phase,
+`job open --plan` names it as `planPicture: {path, sha256}`
 ([Review #983](https://github.com/rig-c/review/issues/983), issue #665). It is the
 first `.png`, `.jpg`, `.jpeg` or `.webp` row of the newest live `kind: "post"`
 version, read from `evidence` (newest first) and then `outputs`. The path and

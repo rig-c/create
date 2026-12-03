@@ -69,6 +69,11 @@ test('historical reopen snapshots and a step-status chain preserve the exact lap
   expect(findings(dir, 'refusals')).toEqual([]);
   expect(findings(dir, 'warnings')).toEqual(POST_LAPSES);
   status(dir, 'camera', 'in-progress'); status(dir, 'camera', 'at-checkpoint'); status(dir, 'timing', 'in-progress');
+  const beforeSecond = read(dir);
+  expect(beforeSecond.stage).toBe('motion');
+  // Reconstruct the raw cursor the historical reopen writer saw at the second event.
+  beforeSecond.stage = 'post';
+  save(dir, beforeSecond);
   reopen(dir, 'post');
   const project = read(dir);
   expect([before(project, 'camera', 1).status, before(project, 'timing', 1).status, before(project, 'composition', 1).status])

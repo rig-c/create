@@ -2903,7 +2903,9 @@ pre-2.1 changes first with
 then run `packages upgrade` (the installed 2.0.x `rig-create` binary has no
 `history` command).
 
-Run `rig-create packages upgrade [dir] --by <operator>` before opening a record
+For every upgrade, run the target Create release's executable with
+`npx -y @rig-c/create@<version> packages upgrade [dir] --by <operator>`, where
+`<version>` is the release you want to upgrade to. Upgrade before opening a record
 ask on a host whose parts release differs from the project's. The writer moves
 `dependencies` for core, create, parts and review to Create's release pins, using a
 staged `bun install --ignore-scripts`. No manual `bun add` is needed. The

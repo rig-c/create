@@ -49,6 +49,7 @@ Feedback and approval never gate writes.
    `post_option_context` from `rig-create next` into `context`. Retain the set with
    `rig-create interview-options post_composition --file <set.json>`. Relay the pick with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
+   If the owner hands the choice back and the bound set has a recommendation, use its auto option id (e.g. `--pick post_composition=auto`) to select the recommended option.
    Register backgrounds with `rig-create input add <path> --origin <words>`.
    Bind keyed options to their Parts scene with `fragment.compose.camera_scene`.
    Read next after the pick and follow its remaining direction work.

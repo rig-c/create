@@ -44,6 +44,7 @@ interview-decision <question> [<dir>] --by <agent> --reasoning-file <file>
 interview-decision <question> [<dir>] --by agent --reasoning-file <file>
   --value-file <JSON file> --plan-quote-file <file>   (a value code reads, under a step plan)
 Retain the shown set first. Each ask is picked explicitly; no recommended option is preselected.
+If the owner hands back post_composition, relay their words and pass the set's auto option id with --pick (for example, post_composition=auto) to select the recommended option.
 Write ask prompts, option labels and effects, and recommendation reasons in the owner's declared language.
 For current direction, register post_composition with each option's camera and take length determined by its compose input.
 To ask an answered question again, retain and register a new set id/path with

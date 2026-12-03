@@ -7,7 +7,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, selection } from './choices.ts';
+import { ChoiceError, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, recommendedValueOption, selection } from './choices.ts';
 import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -486,11 +486,17 @@ function ownerChatPickMoves(dir: string, project: JsonObject, move: NextMove, qu
       const { label, effect, reason } = compositionOptionText(dir, project, option);
       return [`  ${String(option.id)} — ${label}`, effect, reason].filter(Boolean).join(' ');
     })) : [];
+    const compositionAsk = question === CURRENT_POST_QUESTION ? asks.find(ask => ask.id === question) : undefined;
+    const compositionOptions = asArray(compositionAsk?.options).filter(isObject);
+    const auto = compositionOptions.find(option => option.kind === 'auto');
+    const delegation = typeof auto?.id === 'string' && recommendedValueOption(compositionOptions)
+      ? `. If the owner hands the choice back, pass the set's auto option id with --pick ${shellWord(`${question}=${auto.id}`)} to select the recommended option.`
+      : '';
     const ask = options.length ? { ...move, act: [move.act, ...options].join('\n') } : move;
     return [ask, {
       ...move,
       command: `rig-create interview-answer ${shellWord(question)} ${shellWord(dir)} --set ${shellWord(binding.path)} --sha256 ${shellWord(binding.sha256)} ${OWNER_CHAT_COMMAND_FLAGS}${picks}`,
-      act: `relay the owner chat answer for ${question} and explicit option ids from the displayed set`,
+      act: `relay the owner chat answer for ${question} and explicit option ids from the displayed set${delegation}`,
       review_act: undefined,
     }];
   } catch { /* The check's named option-file refusal supplies the repair route. */ }
@@ -3449,6 +3455,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
+      || move.command.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
       lines.push(`    ${move.act}`);
     }

@@ -15,7 +15,7 @@ import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { freshProjectRecord, run } from './init.ts';
 import { checkInputs } from './inputs.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
-import { OWNER_CHAT_FLAGS, REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, REOPEN_RESTART_OWNER_CHAT_SINCE, ownerChatAuthorityFinding, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { readVerbatim, writeRecord } from './record-input.ts';
@@ -209,8 +209,10 @@ export function restartCommand(args: string[], now: number): { stdout: string; e
     const rejected = newFindings(baselineOf(fresh), checkProject(dir, structuredClone(candidate), { now }).refusals)[0];
     if (rejected !== undefined) refuse(rejected.code, rejected.message);
     assertCleanProjectStep(dir, ['project.json']);
+    const ownerInput = prepareOwnerChatCommit(dir, opts['--owner-chat'], chat);
+    if (ownerInput) assertCleanProjectStep(dir, [ownerInput.path], true);
     writeRecord(file, original, candidate, 'restart', 'RESTART_SOURCE_CHANGED');
-    commitToolWrite(dir, 'restart', ['project.json'], original,
+    commitToolWrite(dir, 'restart', ownerInput ? ['project.json', ownerInput.path] : ['project.json'], original,
       toolSubject('restart', `from ${String(entry.previous_record_sha256).slice(0, 8)}`, chat ? ' (relayed)' : ''));
     const rows = asArray(candidate.fix_ledger).length;
     const droppedText = dropped.map(row => `  ${String(row.path)} (source: ${JSON.stringify(row.source)})`);

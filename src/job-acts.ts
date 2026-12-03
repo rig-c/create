@@ -5,11 +5,11 @@ import { isDeepStrictEqual } from 'node:util';
 import type { RecordPublicationResult } from './job-publication.ts';
 import type { CreateJobSelector } from './job-outbox.ts';
 import { asArray, collectItems, isObject, loadCollection, type Finding } from './check.ts';
-import { existsSync, readFileSync } from './check-reads.ts';
+import { existsSync, readFileSync, statSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { isRiggingDraftAct } from './parts-act.ts';
-import { refuse } from './refusal.ts';
+import { refuse, Refusal } from './refusal.ts';
 import { liveSignoff } from './reopen.ts';
 import { isRecordPicksAct, matchesActProjectSource, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { readVersions } from './review.ts';
@@ -108,18 +108,28 @@ export function shellWord(value: string): string {
 
 /** A retained snapshot is reusable only for this exact draft and config.
  * Never overwrite unrelated or invalid bytes: choose the next retained name.
+ * The writer can supply a reader that returns undefined for a missing path
+ * and refuses unsafe paths before reading them.
  */
-export function partsStructureSnapshot(root: string, project: JsonObject, draft: string): { path: string; valid: boolean } {
+export function partsStructureSnapshot(
+  root: string, project: JsonObject, draft: string, read?: (path: string) => Buffer | undefined,
+): { path: string; valid: boolean } {
   const stem = `evidence/structure-${encodeURIComponent(draft)}`;
   for (let suffix = 0; ; suffix++) {
     const path = `${stem}${suffix === 0 ? '' : `-${suffix}`}.json`;
-    if (!existsSync(join(root, path))) return { path, valid: false };
+    const file = join(root, path);
+    if (!read && !existsSync(file)) return { path, valid: false };
     try {
-      const bytes = readFileSync(join(root, path));
+      if (!read && !statSync(file).isFile()) continue;
+      const bytes = read ? read(path) : readFileSync(file);
+      if (bytes === undefined) return { path, valid: false };
       const errors: Finding[] = [];
       const signoff = { draft_id: draft, structure: { path, sha256: createHash('sha256').update(bytes).digest('hex') } };
       if (checkStructure(root, project, signoff, path, errors) !== null && errors.length === 0) return { path, valid: true };
-    } catch { /* Preserve the existing bytes and select another output path. */ }
+    } catch (error) {
+      if (read && error instanceof Refusal) throw error;
+      // Preserve unreadable or invalid existing bytes and select another output path.
+    }
   }
 }
 

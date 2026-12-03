@@ -59,12 +59,9 @@ function changedPath(line: string): string | undefined {
 
 const PROJECT_WRITERS = new Set([
   'direction adopt',
-  'feedback withdraw',
   'input painting',
   'interview-decision',
-  'job close',
   'job open',
-  'job withdraw-act',
   'ledger add',
   'ledger retire',
   'owner-language set',
@@ -77,7 +74,6 @@ const PROJECT_WRITERS = new Set([
   'plan replace',
   'plan revise',
   ...CURRENT_KINDS.map(kind => `record ${kind} adopt`),
-  'restart',
   'resume',
   'step-status',
 ]);
@@ -91,11 +87,15 @@ const BINDING_WRITERS = new Set([
   'correction',
   'derived add',
   'diff-classes',
+  'feedback withdraw',
   'input add',
   'intake-report',
   'interview-answer',
   'interview-options',
+  'job close',
+  'job withdraw-act',
   'plan propose',
+  'restart',
   'signoff',
 ]);
 const SHARED_PATHS = new Set<string>(BASELINE_PATHS);
@@ -139,6 +139,7 @@ function commandScope(command: string, subject: string, writer: string): ((path:
   if (!subject.startsWith(`${command}: `)) return;
   if (command === 'history baseline') return () => true;
   if (command === 'packages upgrade') return path => PACKAGE_UPGRADE_PATHS.has(path);
+  if (command === 'structure-snapshot') return isEligibleBoundPath;
   if (PROJECT_WRITERS.has(command)) return path => path === 'project.json';
   if (BINDING_WRITERS.has(command)) return path => isEligibleBoundPath(path) || path === 'project.json';
 }

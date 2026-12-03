@@ -9,7 +9,7 @@ import { relativeInventory } from './draft-reuse.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
-import { OWNER_CHAT_FLAGS, ownerChatAuthorityFinding, ownerChatFinding, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, ownerChatAuthorityFinding, ownerChatFinding, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
 import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -361,6 +361,8 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     const rejected = fresh.find(finding => finding.code !== 'PLAN_STEP_PREDATES_ANSWER' || !staleSteps.has(finding.path));
     if (rejected !== undefined) refuse(rejected.code, rejected.message);
     const assets = eligibleBoundPaths((entry.changes as { path: string }[]).map(change => change.path));
+    const ownerInput = prepareOwnerChatCommit(dir, opts['--owner-chat'], chat);
+    if (ownerInput) assets.push(ownerInput.path);
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });

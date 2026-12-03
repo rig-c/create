@@ -1,6 +1,6 @@
 import { acquireCandidateRecordWrite, candidatePickPreflight, retireSupersededCandidates, type CandidatePick } from './candidate-command.ts';
 import { candidateSubmitMessage, CANDIDATE_SUBMIT_REFUSED, DISCARD_CANDIDATE_SUBMIT } from './candidate-submit.ts';
-import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
 import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { overrideFindings } from './overrides.ts';
 import { intakeItem, intakeWarnings, INTAKE_QUESTION } from './intake.ts';
@@ -501,10 +501,13 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     const next = structuredClone(project);
     assertTurnBody(draft.item.id, draft.answer, draft.item.path);
     applyInterviewAnswer(dir, next, draft);
+    const assets = [...draft.assets];
     save(file,dir,project,next,now,[],[{ id: draft.item.id, correction: draft.correction }],original,() => {
       assertCleanProjectStep(dir, ['project.json']);
+      const ownerInput = prepareOwnerChatCommit(dir, opts.one['--owner-chat'], chat);
+      if (ownerInput) assets.push(ownerInput.path);
+      if (assets.length) assertCleanProjectStep(dir, assets, true);
       if (draft.assets.length) {
-        assertCleanProjectStep(dir, draft.assets, true);
         validateOtherCameraFragments(dir, draft.item.id, asArray((draft.answer.choice as JsonObject).picks).filter(isObject));
       }
       draft.validateTiming();
@@ -514,7 +517,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
       ? String(pick.option_id)
       : `${String(pick.ask)}:${String(pick.option_id)}`);
     const answerSubject = toolListSubject('interview-answer', `${draft.item.id} = `, pickTokens, chat ? ' (relayed)' : '');
-    commitToolWrite(dir, 'interview-answer', ['project.json', ...draft.assets], original, answerSubject);
+    commitToolWrite(dir, 'interview-answer', ['project.json', ...assets], original, answerSubject);
     answeredPostSet = draft.item.kind === 'post';
     return JSON.stringify(draft.answer);
   } finally {

@@ -1,4 +1,4 @@
-import { OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_USAGE, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -485,7 +485,7 @@ async function withBoundJobRecord(
     binding: WriterBinding;
     project: JsonObject;
     original: Buffer;
-  }) => Promise<{ next?: JsonObject | string; subject?: string; afterWrite?: () => void }>,
+  }) => Promise<{ next?: JsonObject | string; subject?: string; afterWrite?: () => void; ownerInput?: ReturnType<typeof prepareOwnerChatCommit> }>,
   beforeAttach?: (root: string) => void,
   lockWaitMs = 0,
 ): Promise<void> {
@@ -508,16 +508,18 @@ async function withBoundJobRecord(
       }
       const original = readFileSync(file);
       const project = JSON.parse(original.toString('utf8')) as JsonObject;
-      const { next, subject, afterWrite } = await edit({ root, file, host, binding, project, original });
+      const { next, subject, afterWrite, ownerInput } = await edit({ root, file, host, binding, project, original });
       assertUnchangedBindingAndRecord(root, file, binding, original, verb, next !== undefined);
       if (next !== undefined) {
         assertCleanProjectStep(root, ['project.json']);
+        const ownerAsset = ownerInput?.path;
+        if (ownerAsset) assertCleanProjectStep(root, [ownerAsset], true);
         writeFileSync(temporary, typeof next === 'string' ? next : `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
         renameSync(temporary, file);
         const warning = commitKeptToolWrite(
           root,
           `job ${verb}`,
-          ['project.json'],
+          ownerAsset ? ['project.json', ownerAsset] : ['project.json'],
           'the Review act disposition was recorded against the bound live job',
           subject!,
         );
@@ -584,6 +586,7 @@ export async function withdrawCreateJobAct(
     return {
       next: appendWithdrawalReceipt(original, receipt),
       subject: toolSubject('job withdraw-act', `act ${shortHistoryId(trimmedActId)}`),
+      ownerInput: prepareOwnerChatCommit(root, options['--owner-chat'], chat),
     };
   });
 }
@@ -601,10 +604,11 @@ export async function closeCreateJob(
   lockWaitMs = CLOSE_LOCK_WAIT_MS,
 ): Promise<CloseResult> {
   let discardEvidence: JsonObject | undefined;
+  let chat: JsonObject | undefined;
   if (discardActs) {
     const by = discardActs['--by']?.trim() ?? '';
     const reason = discardActs['--discard-acts']?.trim();
-    const chat = readOwnerChat(discardActs, by, now, 'project.json.review_acts');
+    chat = readOwnerChat(discardActs, by, now, 'project.json.review_acts');
     if (!chat && (by !== 'agent' || !reason)) {
       refuse('JOB_BINDING_INVALID', 'project.json.review_acts: use --discard-acts <reason> --by agent or relay the owner’s words with --by <owner> --owner-chat --said-at --relayed-by', USAGE_EXIT);
     }
@@ -677,7 +681,11 @@ export async function closeCreateJob(
         next = appendDiscardedJobActs(root, project, acts.map(act => buildDiscardActReceipt(binding.jobId, act.actId, discardEvidence)), now);
       }
       assertUnchangedBindingAndRecord(root, file, binding, original, 'close');
-      if (next !== undefined) assertCleanProjectStep(root, ['project.json']);
+      const ownerInput = next === undefined ? undefined : prepareOwnerChatCommit(root, discardActs?.['--owner-chat'], chat);
+      if (next !== undefined) {
+        assertCleanProjectStep(root, ['project.json']);
+        if (ownerInput) assertCleanProjectStep(root, [ownerInput.path], true);
+      }
       const response = await host.ports.handleJobApi(new Request(`${host.origin}/jobs/${binding.jobId}/api`, {
         method: 'POST',
         headers: { authorization: `Bearer ${host.session.hostCredentials().agent}`, 'content-type': 'application/json' },
@@ -699,7 +707,10 @@ export async function closeCreateJob(
         renameSync(temporary, file);
         const closeSubject = toolListSubject('job close', `job ${shortHistoryId(binding.jobId)} discard `,
           acts.map(act => shortHistoryId(act.actId)));
-        const warning = commitKeptToolWrite(root, 'job close', ['project.json'], 'the live Review job was already closed', closeSubject);
+        const keepReason = 'the live Review job was already closed';
+        const warning = ownerInput && !ownerInput.unchanged()
+          ? `rig-create: WARN PROJECT_COMMIT_FAILED: ${ownerInput.path}: owner chat file changed after reading; kept the saved changes because ${keepReason} — restore the relayed words and review the evidence and saved record before committing`
+          : commitKeptToolWrite(root, 'job close', ownerInput ? ['project.json', ownerInput.path] : ['project.json'], keepReason, closeSubject);
         if (warning !== undefined) process.stderr.write(`${warning}\n`);
       }
       if (retireRefused) retireRefusedPublications(root, failed);

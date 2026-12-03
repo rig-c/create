@@ -1,5 +1,5 @@
 import { missingPickSignoffSteps, pickSignoffEvidence } from './pick-signoff.ts';
-import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
+import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, prepareOwnerChatCommit, readOwnerChat } from './owner-chat.ts';
 import { literalFile, pendingInterviewOptions, pendingInterviewOptionsPath } from './choices.ts';
 import { assertSignoffCandidate } from './parts-signoff.ts';
 import { selectAnswerHashes, staleSignoffAnswer } from './signoff-answers.ts';
@@ -281,6 +281,8 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     const assets = isObject(signoff.structure) && typeof signoff.structure.path === 'string'
       ? eligibleBoundPaths([signoff.structure.path])
       : [];
+    const ownerInput = prepareOwnerChatCommit(dir, opts['--owner-chat'], chat);
+    if (ownerInput) assets.push(ownerInput.path);
     assertCleanProjectStep(dir, ['project.json']);
     assertCleanProjectStep(dir, assets, true);
     if (picks) commitIngestedSignoff(file, original!, project);

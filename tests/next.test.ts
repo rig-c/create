@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -8,7 +8,7 @@ import { decodePng, encodePng } from '@rig-c/core/plate';
 import { JOB_COMMENTS_ACT_SCHEMA, startJobHost, type ActV3, type JobOwnerHost } from '@rig-c/review/job-host';
 import { main } from '../src/cli.ts';
 import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN_STEP_ANSWER_SINCE, type CheckReport } from '../src/check.ts';
-import { outputSetHash } from '../src/current.ts';
+import { outputSetHash, treeFiles } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
 import { canonicalProjectStage, PARTS_STEPS, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
@@ -34,7 +34,7 @@ import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
-import { partsCheckRecord } from '../src/parts-check.ts';
+import { partsCheckRecord, recordedPartsCheck } from '../src/parts-check.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
@@ -1726,18 +1726,55 @@ test('#1356 check and next keep the original painting while split Parts producer
   expect(read('outputs/parts.next/run.json').inputs).toContainEqual({ role: 'source',
     path: `../../${recovery}`, sha256: sha256(opaque) });
   produce(...producerArgs(producerCommand(next(), 'parts', 'check-parts')));
+  const stagedPartsCheck = readFileSync(join(dir, 'outputs/parts.next/check/parts-check.json'));
   status(splitPartsSteps, 'done');
   create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig]);
 
+  const boundPartsCheck = 'outputs/parts/check/parts-check.json';
+  const boundPartsCheckFile = join(dir, boundPartsCheck);
+  const partsCheckHash = sha256(stagedPartsCheck);
+  expect(obj(read('project.json').current).parts).toMatchObject({
+    report: { path: boundPartsCheck, sha256: partsCheckHash },
+  });
+  expect(readFileSync(boundPartsCheckFile)).toEqual(stagedPartsCheck);
+
   const retainedCheckMove = () => next().moves.find(move => move.field === 'advances[].parts_check')?.command;
-  expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && rig-parts check-parts --parts ${partsRoot} --out evidence)`);
-  mkdirSync(join(dir, 'evidence'), { recursive: true });
-  writeFileSync(join(dir, partsCheck), '{}');
-  expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && test ! -L evidence/parts-check-1 && rig-parts check-parts --parts ${partsRoot} --out evidence/parts-check-1)`);
-  rmSync(join(dir, partsCheck));
-  produce('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
+  // Keep the output inventory valid while removing the standard report binding.
+  const projectFile = join(dir, 'project.json');
+  const projectBytes = readFileSync(projectFile);
+  const alternateCheck = 'outputs/parts/check/legacy-parts-check.json';
+  const alternateCheckFile = join(dir, alternateCheck);
+  renameSync(boundPartsCheckFile, alternateCheckFile);
+  try {
+    const fallbackProject = read('project.json');
+    const fallbackParts = obj(obj(fallbackProject.current).parts);
+    obj(fallbackParts.report).path = alternateCheck;
+    const files = treeFiles(dir, 'outputs/parts');
+    fallbackParts.files = files;
+    fallbackParts.files_sha256 = outputSetHash(files);
+    writeFileSync(projectFile, JSON.stringify(fallbackProject));
+    expect(recordedPartsCheck(dir, fallbackProject)).toMatchObject({ code: 'PARTS_CHECK_UNREAD' });
+    expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && rig-parts check-parts --parts ${partsRoot} --out evidence)`);
+    mkdirSync(join(dir, 'evidence'), { recursive: true });
+    writeFileSync(join(dir, partsCheck), '{}');
+    expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && test ! -L evidence/parts-check-1 && rig-parts check-parts --parts ${partsRoot} --out evidence/parts-check-1)`);
+  } finally {
+    rmSync(join(dir, partsCheck), { force: true });
+    renameSync(alternateCheckFile, boundPartsCheckFile);
+    writeFileSync(projectFile, projectBytes);
+  }
+
   create(['structure-snapshot', dir]);
-  create(['advance', 'rigging', dir, '--parts-check', partsCheck, '--parts', partsRoot]);
+  const rigging = next();
+  expect(rigging.moves.some(move => move.field === 'advances[].parts_check')).toBe(false);
+  const advance = rigging.moves.find(move => move.field === 'stage' && move.command?.startsWith('rig-create advance rigging '));
+  expect(advance).toMatchObject({ role: 'agent', command: `rig-create advance rigging ${dir} --retain-parts-check ${partsCheck}` });
+  create(printedArgs(advance!.command!).slice(1));
+  expect(readFileSync(join(dir, partsCheck))).toEqual(stagedPartsCheck);
+  expect(readFileSync(boundPartsCheckFile)).toEqual(stagedPartsCheck);
+  const arrival = obj(arr(read('project.json').advances).at(-1));
+  expect(arrival).toMatchObject({ from_stage: 'parts', stage: 'rigging',
+    parts_check: { path: partsCheck, parts: partsRoot, sha256: partsCheckHash } });
   writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a one-second breathing loop.\n');
   create(['plan', 'propose', 'motion', dir, '--file', 'plans/motion.md', '--by', 'agent']);
   const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];

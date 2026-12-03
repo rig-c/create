@@ -436,7 +436,11 @@ async function probeStalePartsNext(destination: string): Promise<void> {
         const stdout = next();
         const stale = JSON.parse(stdout) as NextReport;
         expect(stale.refusals.map(finding => finding.code), stdout).toEqual(['NEXT_NO_FORWARD_MOVE']);
-        expect(stale.moves).toEqual([]);
+        const feedbackField = 'interview.step_plans[0].feedback';
+        expect(stale.moves).toEqual([expect.objectContaining({
+          role: 'agent', field: feedbackField, awaits: feedbackField,
+        })]);
+        expect(stale.moves[0]?.command?.startsWith(`rig-create plan feedback parts ${shellWord(dir)} --sha256 `)).toBe(true);
         expect(stdout).not.toContain('--retain-parts-check');
         expect(readFileSync(projectFile)).toEqual(projectBytes);
         expect(readFileSync(reportFile)).toEqual(reportBytes);

@@ -190,9 +190,8 @@ describe('AGENTS.md generator and fixture check table', () => {
     if (script === 'scripts/generate-composed-direction-fixture.ts') timeoutMs = 90_000;
     if (script === 'scripts/generate-example-current.ts') timeoutMs = 125_000;
     if (script === 'scripts/generate-adopted-animations-fixture.ts') timeoutMs = 150_000;
-    // #1211 measured a post-change maximum of 85.94 s (Apple M4, registry dependencies).
-    // Round up to 90 s and allow 30 s for registry and hosted runner variation.
-    if (script === 'scripts/generate-historical-review-fixture.ts') timeoutMs = 120_000;
+    // #1359 observed this generator hit its 120 s child limit under hosted CI load.
+    if (script === 'scripts/generate-historical-review-fixture.ts') timeoutMs = 250_000;
     const runInvocation = () => {
       const scratch = realpathSync(tempDir('rig-create-test-gen-table-'));
       const freshDir = join(scratch, 'fresh');

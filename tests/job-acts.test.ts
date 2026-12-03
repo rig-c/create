@@ -10,7 +10,7 @@ import { plantLegacyReopen, fixture, retainSignoffs, arr, obj, step } from './fi
 import { stageIndex } from '../src/stages.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
-import { agentCall, pendingJobActs, pendingJobAsksForTarget, jobActsText, shellWord, type IngestedJobAct, type PendingJobAct } from '../src/job-acts.ts';
+import { agentCall, pendingJobActs, pendingJobAsksForTarget, jobActsJson, jobActsText, shellWord, type IngestedJobAct, type PendingJobAct } from '../src/job-acts.ts';
 import { amendCommand, testClock } from './clock.ts';
 import { acknowledgePublication, enqueuePublication, JOB_BINDING_FILE, writePrivateJson, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
@@ -1268,7 +1268,7 @@ test('#846 the ledger refuses tampered routes and warns for missing routes at an
 }, 30_000);
 
 test('#860 act@6 interview feedback preserves a rig point and check refuses an edited anchor', async () => {
-  const { root, view, value } = await openMotionQuestion();
+  const { root, url, view, value } = await openMotionQuestion();
   const png = readFileSync(join(root, 'evidence/scene-background.png'));
   const sha256 = jobHash(png);
   const sourceHash = obj(view.head.source).sourceHash;
@@ -1294,6 +1294,29 @@ test('#860 act@6 interview feedback preserves a rig point and check refuses an e
   const decoded = parseCommentsAct(act);
   expect(decoded.kind).toBe('interview-picks');
   expect(decoded.value).toMatchObject({ comments: [comment] });
+  const beforeListing = snapshot(root);
+  const compact = await cli(root, ['job', 'acts', root, '--json']);
+  expectExit0(compact);
+  const submittedMark = comment.anchor.context.comment;
+  const { png: inlinePng, ...crop } = submittedMark.crop;
+  expect(compact.stdout.includes(inlinePng)).toBe(false);
+  const full = await cli(root, ['job', 'acts', root, '--json', '--include-images']);
+  expectExit0(full);
+  const fullResult = JSON.parse(full.stdout) as { acts: PendingJobAct[] };
+  expect(fullResult.acts).toHaveLength(1);
+  expect(JSON.stringify(fullResult.acts[0]!.value)).toBe(JSON.stringify(decoded.value));
+  const compactComment = { ...comment, anchor: { ...comment.anchor, context: { comment: {
+    ...submittedMark, crop: { ...crop, png_omitted: true },
+  } } } };
+  expect(JSON.parse(compact.stdout)).toEqual({ ...fullResult, acts: [{
+    ...fullResult.acts[0], value: { ...decoded.value, comments: [compactComment] },
+  }] });
+  const response = await fetch(new URL(crop.path, url), {
+    headers: { 'X-Review-Capability': url.hash.replace('#cap=', '') },
+  });
+  expect(response.status).toBe(200);
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(png);
+  expect(snapshot(root)).toEqual(beforeListing);
   const retired = await cli(root, ['interview-answer', 'motion', root, '--from-review', decoded.actId]);
   expect(retired.exit).toBe(2);
   expect(retired.stderr).toContain('SIGNOFF_FROM_REVIEW_REMOVED');
@@ -1401,6 +1424,26 @@ test('#1374 job acts summarizes ingested acts and keeps pending comments and com
     `pending-act comments record at ${at}`, '  comment: Keep the original frame.', `  ${command}`,
     'job: 1 already ingested for 2 current ask(s)',
   ].join('\n'));
+});
+
+test('#1374 job acts JSON adds no path for inline-only PNGs and leaves metadata-only crops unchanged', () => {
+  const text = 'The quoted prefix data:image/png;base64, is owner text.';
+  const sha256 = 'a'.repeat(64);
+  const nativeCrop = { path: `comment-crops/${sha256}.png`, sha256, width: 4, height: 4 };
+  const crop = { width: 2, height: 2 };
+  const comment = { text, anchor: { name: 'reference.png', nativeCrop } };
+  const pending = { actId: 'pending-act', kind: 'comments', subject: 'record', at: '2026-12-03T00:00:00Z',
+    args: ['comment', '--from-review', 'pending-act'], command: 'rig-create comment --from-review pending-act' } as const;
+  const listing = (value: JsonObject) => ({ acts: [{ ...pending, args: [...pending.args], value: value as PendingJobAct['value'] }], asked: 0 });
+  const metadataOnly = listing({ comments: [comment] });
+  expect(jobActsJson(metadataOnly)).toBe(JSON.stringify(metadataOnly));
+
+  const inlinePng = 'data:image/png;base64,iVBORw0KGgo=';
+  const withImage = listing({ comments: [{ ...comment, anchor: { ...comment.anchor, crop: { ...crop, png: inlinePng } } }] });
+  expect(jobActsJson(withImage)).toBe(JSON.stringify(listing({ comments: [{
+    ...comment, anchor: { ...comment.anchor, crop: { ...crop, png_omitted: true } },
+  }] })));
+  expect(jobActsJson(withImage, true)).toBe(JSON.stringify(withImage));
 });
 
 test('merged record-mode host lists finalized picks and its printed writer command ingests them', async () => {
@@ -1716,6 +1759,14 @@ test('#698 timeout options require a bounded integer and --wait', async () => {
     expect(result.exit).toBe(2);
     expect(result.stderr).toContain('JOB_BINDING_INVALID');
   }
+});
+
+test('#1374 job acts requires --json with --include-images', async () => {
+  const root = copy('0b-plan-pending');
+  const result = await cli(root, ['job', 'acts', '--include-images']);
+  expect(result.exit).toBe(2);
+  expect(result.stderr).toContain('JOB_BINDING_INVALID');
+  expect(result.stderr).toContain('--include-images requires job acts --json');
 });
 
 test('#633 post composition Other leads to a cited scene through two Review picks', async () => {
@@ -2242,7 +2293,7 @@ test('#556 job close refuses un-ingested acts byte-identically, closes after ing
   await thirdOpen.proc.exited;
 }, 30_000);
 
-test('#1136 job acts --json preserves a direction pin anchor as Review wrote it', async () => {
+test('#1136 job acts --json --include-images preserves a direction pin anchor as Review wrote it', async () => {
   testClock.set(Date.parse('2026-11-08T00:00:00Z'));
   const root = copy('example-chain', project => {
     project.stage = 'direction-review';
@@ -2266,7 +2317,7 @@ test('#1136 job acts --json preserves a direction pin anchor as Review wrote it'
       [null, null, null, 1.25, TIME_ONLY_BASIS, { x: 40, y: 30, width: 0, height: 0 }, { x: 4, y: 19, width: 0, height: 0 }]);
 
     const before = readFileSync(join(root, 'project.json'));
-    const listed = await cli(root, ['job', 'acts', root, '--json']);
+    const listed = await cli(root, ['job', 'acts', root, '--json', '--include-images']);
     expectExit0(listed);
     expect(readFileSync(join(root, 'project.json'))).toEqual(before);
     const row = (JSON.parse(listed.stdout) as { acts: PendingJobAct[] }).acts.find(item => item.actId === act.actId)!;

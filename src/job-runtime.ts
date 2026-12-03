@@ -9,7 +9,7 @@ import { assertRequestedCurrent, assertRequestedDraft, assertRequestedRig, listC
 import { failPublication, pendingPublications, readWriterBinding, reconcilePublication } from './job-outbox.ts';
 import { postJobProgress, type JobProgressUpdate } from './job-progress.ts';
 import { CURRENT_RIG_CONFIG_UNAVAILABLE } from './job-publication.ts';
-import { jobActsText, shellWord, type JobWriteAskTarget } from './job-acts.ts';
+import { jobActsJson, jobActsText, shellWord, type JobWriteAskTarget } from './job-acts.ts';
 import { projectCommandRenderer } from './project-command.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { replacedRootRefusal } from './job-host-state.ts';
@@ -46,7 +46,7 @@ export function candidateAttachFailure(error: unknown, root: string): Refusal | 
 }
 
 async function run(): Promise<void> {
-  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate };
+  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; includeImages?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate };
   const root = resolve(input.root);
   switch (process.argv[2]) {
     case 'progress': {
@@ -112,7 +112,7 @@ async function run(): Promise<void> {
         const acts = [...standing.acts, ...(candidates?.acts ?? [])].map(act => act.runnable_command === undefined
           ? act : { ...act, runnable_command: render(act.runnable_command) });
         const result = { ...standing, acts };
-        console.log(input.json ? JSON.stringify(result) : jobActsText(result, render));
+        console.log(input.json ? jobActsJson(result, input.includeImages) : jobActsText(result, render));
       } catch (error) {
         if (!controller.signal.aborted) throw error;
         process.exitCode = 1;

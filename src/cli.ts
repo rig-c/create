@@ -49,7 +49,7 @@ const INPUT_CLI = `  rig-create input add <path> [<dir>] --origin <words>
 export const BOUND_WRITE_HELP = 'Keep the job host up across bound writes; if it stopped, run job open again, then job reconcile.';
 
 const JOB_USAGE = `  rig-create job open [<dir>] --reviewer <id> --role owner|delegate [--draft <id> | --rig <n> | --current parts|rig|direction | --questions | --question <question>...]
-  rig-create job acts [<dir>] [--json] [--wait [--timeout-ms N]]
+  rig-create job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms N]]
                                               list finalized acts and their ingest commands
                                               wait 1–600000 ms (default 600000), timeout exit 3
   rig-create job reconcile [<dir>]
@@ -76,6 +76,10 @@ const JOB_OPTIONS = `job open:
   ${BOUND_WRITE_HELP}
   --current <parts|rig|direction>
                  publishes current.<output> in review-live.json for looking and commenting
+
+job acts:
+  --json           list crops by their Review job path and hash and omit inline PNG bodies
+  --include-images include the original inline PNG bodies in --json output
 
 job reconcile:
   ${BOUND_WRITE_HELP}`;
@@ -412,7 +416,7 @@ export function main(argv: string[], now: number): number {
           if (!value || value.startsWith('-') || !value.trim()) refuse('JOB_BINDING_INVALID', 'project.json: job close --discard-acts requires a non-empty reason', USAGE_EXIT);
           options[arg] = value;
         }
-        else if (action === 'acts' && ['--json', '--wait'].includes(arg) && !options[arg]) options[arg] = 'true';
+        else if (action === 'acts' && ['--json', '--include-images', '--wait'].includes(arg) && !options[arg]) options[arg] = 'true';
         else if (action === 'acts' && arg === '--timeout-ms' && options[arg] === undefined) {
           const value = args[++index] ?? '';
           if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 600_000) {
@@ -425,6 +429,9 @@ export function main(argv: string[], now: number): number {
       }
       if (options['--timeout-ms'] !== undefined && !options['--wait']) {
         refuse('JOB_BINDING_INVALID', 'project.json: --timeout-ms requires job acts --wait', USAGE_EXIT);
+      }
+      if (options['--include-images'] && !options['--json']) {
+        refuse('JOB_BINDING_INVALID', 'project.json: --include-images requires job acts --json', USAGE_EXIT);
       }
       const timeoutMs = options['--wait'] ? Number(options['--timeout-ms'] ?? '600000') : undefined;
       if (action === 'withdraw-act') {
@@ -456,7 +463,7 @@ export function main(argv: string[], now: number): number {
       }
       const rootArg = action === 'withdraw-act' ? (positional[1] ?? process.cwd()) : (positional[0] ?? process.cwd());
       const question = options['--questions'] ? true : questions.length > 1 ? questions : questions[0];
-      const stdin = Buffer.from(JSON.stringify({ root: rootArg, actId: action === 'withdraw-act' ? positional[0] : undefined, reviewer: options['--reviewer'], role: options['--role'], draft: options['--draft'], rig: options['--rig'], current: options['--current'], question, json: options['--json'] === 'true', timeoutMs, retireRefused: options['--retire-refused'] === 'true', discardActs: action === 'withdraw-act' || options['--discard-acts'] !== undefined ? options : undefined, now }));
+      const stdin = Buffer.from(JSON.stringify({ root: rootArg, actId: action === 'withdraw-act' ? positional[0] : undefined, reviewer: options['--reviewer'], role: options['--role'], draft: options['--draft'], rig: options['--rig'], current: options['--current'], question, json: options['--json'] === 'true', includeImages: options['--include-images'] === 'true', timeoutMs, retireRefused: options['--retire-refused'] === 'true', discardActs: action === 'withdraw-act' || options['--discard-acts'] !== undefined ? options : undefined, now }));
       const runtime = join(import.meta.dir, 'job-runtime.ts');
       if (action === 'open' || timeoutMs !== undefined) {
         const child = Bun.spawn(jobRuntimeCommand(action, runtime), {

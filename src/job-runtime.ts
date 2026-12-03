@@ -89,6 +89,11 @@ async function run(): Promise<void> {
       }
       break;
     }
+    case 'standing-acts': {
+      const { acts } = await listCreateJobActs(root);
+      console.log(JSON.stringify(acts.filter(act => act.kind === 'comments')));
+      break;
+    }
     case 'acts': {
       const controller = new AbortController();
       const interrupt = () => controller.abort();

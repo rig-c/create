@@ -52,11 +52,11 @@ import {
   resolveDiffMapPartsFile,
   validateDiffMapRecord,
 } from './diff-map.ts';
-import { partsStructureSnapshot, shellWord } from './job-acts.ts';
+import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
-import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
-import { beginJobProgress } from './job-writer.ts';
+import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
+import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
@@ -3604,11 +3604,45 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   };
 }
 
+function withStandingReviewComments(dir: string, report: NextReport): NextReport {
+  let acts: PendingJobAct[];
+  const readCommand = `rig-create job acts ${shellWord(dir)}`;
+  try {
+    if (!readWriterBinding(dir)) return report;
+    const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
+      stdin: Buffer.from(JSON.stringify({ root: dir })), stdout: 'pipe', stderr: 'ignore', timeout: 4_000,
+    });
+    if (!child.success) throw new Error('Review act listing failed');
+    acts = JSON.parse(child.stdout.toString()) as PendingJobAct[];
+  } catch {
+    const warning: Finding = {
+      code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
+      message: `project.json: could not read pending comments from the bound Review host; restore the host and run ${readCommand}`,
+    };
+    return { ...report, warnings: [...(report.warnings ?? []), warning] };
+  }
+  const fields: string[] = [];
+  const moves = acts.flatMap((act): NextMove[] => {
+    if (act.command === null) return [];
+    const field = `review_comments[${act.actId}]`;
+    fields.push(field);
+    return [
+      { role: 'agent', field, awaits: field, command: readCommand, act: `Read Review comment act ${act.actId}.` },
+      {
+        role: 'agent', field, awaits: field, command: act.command,
+        ...(act.runnable_command === undefined ? {} : { runnable_command: act.runnable_command }),
+        act: `Record Review comment act ${act.actId}.`,
+      },
+    ];
+  });
+  return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
+}
+
 export function nextCommand(args: string[], now: number = Date.now()): { stdout: string; stderr?: string; exit: number } {
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : nextProject(dir, now);
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

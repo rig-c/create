@@ -843,7 +843,7 @@ test('numbered direction publication stays byte-unchanged', async () => {
   expect(postContext.plan).not.toBeNull();
 });
 
-test('job acts prints a project-local comment command in help order in text and JSON', async () => {
+test('#1370 job acts and next show the pending comment and next drops it after ingestion', async () => {
   const root = cloneExampleCurrent({ git: true });
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'create-job-copy-')));
   try {
@@ -871,6 +871,28 @@ test('job acts prints a project-local comment command in help order in text and 
     });
     const printed = text.stdout.split('\n').map(line => line.trim()).find(line => line === expected);
     expect(printed).toBe(expected);
+    const [nextJson, nextText] = await Promise.all([
+      runCli(root, ['next', root, '--json']),
+      runCli(root, ['next', root]),
+    ]);
+    expect(nextJson.exit, nextJson.stderr).toBe(0);
+    expect(nextText.exit, nextText.stderr).toBe(0);
+    const observed = {
+      jobActs: listed.actId === actId,
+      nextJson: nextJson.stdout.includes(actId),
+      nextText: nextText.stdout.includes(actId),
+    };
+    expect(observed).toEqual({ jobActs: true, nextJson: true, nextText: true });
+    const field = `review_comments[${actId}]`;
+    const read = `rig-create job acts ${shellWord(root)}`;
+    const nextReport = JSON.parse(nextJson.stdout);
+    expect(nextReport.awaits).toContain(field);
+    expect(nextReport.moves.filter((move: { field: string }) => move.field === field)).toEqual([
+      expect.objectContaining({ command: read, awaits: field }),
+      expect.objectContaining({ command: listed.command, runnable_command: expected, awaits: field }),
+    ]);
+    expect(nextText.stdout).toContain(`bun x --no-install ${read}`);
+    expect(nextText.stdout).toContain(expected);
     const env = {
       ...isolatedGitEnv(),
       PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
@@ -881,10 +903,40 @@ test('job acts prints a project-local comment command in help order in text and 
       expect(copied.code, copied.stdout + copied.stderr).toBe(0);
     }
     expect(readJson(root, 'project.json').comments).toHaveLength(1);
+    for (const args of [[], ['--json']]) {
+      const next = await runCli(root, ['next', root, ...args]);
+      expect(next.exit, next.stderr).toBe(0);
+      expect(next.stdout).not.toContain(field);
+    }
   } finally {
     rmSync(outside, { recursive: true, force: true });
   }
 }, 30_000);
+
+test('#1370 next warns and keeps the ordinary moves when the bound Review host is unreachable', async () => {
+  const root = cloneExampleCurrent({ git: true });
+  await openBackground(root, ['--current', 'parts']);
+  const live = await runCli(root, ['next', root, '--json']);
+  expect(live.exit, live.stderr).toBe(0);
+  const { proc } = opened.find(entry => entry.root === root)!;
+  proc.kill('SIGTERM');
+  await proc.exited;
+  expect(readWriterBinding(root)).not.toBeNull();
+
+  const [json, text] = await Promise.all([
+    runCli(root, ['next', root, '--json']),
+    runCli(root, ['next', root]),
+  ]);
+  expect(json.exit, json.stderr).toBe(0);
+  expect(text.exit, text.stderr).toBe(0);
+  const report = JSON.parse(json.stdout);
+  expect(report.warnings).toContainEqual(expect.objectContaining({
+    code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
+  }));
+  expect(text.stdout).toContain('WARN [JOB_ACTS_READ_REFUSED]');
+  expect(report.moves).toEqual(JSON.parse(live.stdout).moves);
+  expect(report.awaits).toEqual(JSON.parse(live.stdout).awaits);
+}, 15_000);
 
 test(
   '#1065 job open --current parts and --current rig publish review-live.json, bind git commits, and ingest act@10 comments with commit verified',

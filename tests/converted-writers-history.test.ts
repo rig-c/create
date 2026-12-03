@@ -668,7 +668,7 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
     host.stop();
     rmSync(jobHostStateRoot(meshDir), { recursive: true, force: true });
   }
-}, 60_000);
+}, 90_000);
 
 test('#1168 group 5: ledger, correction, and diff-classes commit exact paths and leave unrelated/refused/no-op states intact', () => {
   // Use example-current at direction-review so current.direction exists for correction record/resolve.

@@ -144,7 +144,7 @@ test('CLI release override reaches both real packs beyond the default bound and 
     expect(elapsed).toBeLessThan(ALIAS_COMMAND_TIMEOUT_MS + 5_000);
     console.log(`ALIAS_RELEASE_OVERRIDE: ${elapsed} ms; two native packs each delayed beyond ${PACK_TIMEOUT_MS} ms; CLI equality gate passed`);
   });
-}, 65_000);
+}, ALIAS_COMMAND_TIMEOUT_MS + 15_000);
 
 test('CLI refuses above-ceiling and malformed pack bounds before invoking npm', () => {
   control((dir, bin) => {

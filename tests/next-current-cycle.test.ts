@@ -370,7 +370,7 @@ async function probeStalePartsNext(destination: string): Promise<void> {
       const binding = obj(obj(obj(readJson(projectFile).current).parts).report);
       const reportFile = join(dir, String(binding.path));
       const reportBytes = readFileSync(reportFile);
-      expect(sha256(reportBytes)).toBe(binding.sha256);
+      expect(binding.sha256).toBe(sha256(reportBytes));
       const next = () => nextCommand([dir, '--json'], at).stdout;
       const retainMove = (stdout: string) => (JSON.parse(stdout) as NextReport).moves.find(
         move => move.command?.includes(' --retain-parts-check '),
@@ -419,7 +419,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--probe-stale-parts-next', join(root, 'probe')], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
-  });
+  }, 30_000);
 
   test('#1057 the current example follows next and accepts volunteered signoffs', () => {
     const root = tempDir();

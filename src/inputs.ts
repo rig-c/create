@@ -1,4 +1,4 @@
-/** Register immutable source bytes without interpreting producer content. */
+/** Register immutable source bytes and inspect the declared painting's PNG border. */
 import { createHash } from 'node:crypto';
 import { closeSync, fchmodSync, openSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { readFileSync, realpathSync, statSync } from './check-reads.ts';
@@ -7,6 +7,7 @@ import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { sameArtworkFor } from './init.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
+import { paintingBorderNotice, transparentPaintingBorder, type CanvasSize } from './painting-opacity.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
@@ -45,8 +46,10 @@ function sourceBytes(dir: string, name: string, path: string): Buffer {
   }
 }
 
+interface TransparentPainting extends CanvasSize { path: string; sha256: string }
+
 /** The writer and check use the same shape, containment and raw-byte validator. */
-export function checkInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>): void {
+export function checkInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, inspectPainting = false): TransparentPainting | undefined {
   const painting = ctx.project.painting;
   if (painting !== undefined && (!text(painting) || !asArray(ctx.project.inputs).some(input => isObject(input) && input.path === painting))) {
     ctx.refusals.push({ code: 'INPUT_PAINTING_INVALID', path: 'painting', message: 'painting: expected the path of one registered input; restore the declaration written by init --painting or input add --painting' });
@@ -56,29 +59,42 @@ export function checkInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'war
     return;
   }
   const paths = new Set<string>();
+  let transparent: TransparentPainting | undefined;
   asArray(ctx.project.inputs).forEach((raw, index) => {
     const path = `inputs[${index}]`;
     const entry = isObject(raw) ? raw : {};
     const at = typeof entry.at === 'string' ? Date.parse(entry.at) : NaN;
-    const complete = text(entry.path) && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256)
-      && typeof entry.bytes === 'number' && Number.isSafeInteger(entry.bytes) && entry.bytes >= 0 && text(entry.origin) && Number.isFinite(at);
+    const bound = text(entry.path) && typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256)
+      && typeof entry.bytes === 'number' && Number.isSafeInteger(entry.bytes) && entry.bytes >= 0;
+    const complete = bound && text(entry.origin) && Number.isFinite(at);
     if (!complete) {
       const legacy = !Number.isFinite(at) || at < Date.parse(INPUT_WRITER_SINCE);
       (legacy ? ctx.warnings : ctx.refusals).push({ code: 'INPUT_WRITER_MISSING', path,
         message: `${path}: '${String(entry.path ?? '(missing path)')}' lacks writer metadata {path, sha256, bytes, origin, at}${legacy ? '; legacy record retained' : ''}; preserve historical bytes and register a new source name with input add --origin` });
-      return;
+      // A legacy declaration may still have a verifiable byte binding. Inspect it
+      // for opacity without promoting any of its file findings to refusals.
+      if (!legacy || !inspectPainting || entry.path !== painting || !bound) return;
     }
     try {
       const name = inputPath(ctx.dir, entry.path as string);
-      if (paths.has(name)) ctx.refusals.push({ code: 'INPUT_PATH_DUPLICATE', path: `${path}.path`, message: `${path}.path: '${name}' is already registered; keep one record per source name and use a new name for changed bytes` });
-      paths.add(name);
+      if (complete) {
+        if (paths.has(name)) ctx.refusals.push({ code: 'INPUT_PATH_DUPLICATE', path: `${path}.path`, message: `${path}.path: '${name}' is already registered; keep one record per source name and use a new name for changed bytes` });
+        paths.add(name);
+      }
       const bytes = sourceBytes(ctx.dir, name, `${path}.path`);
-      if (sha256(bytes) !== entry.sha256 || bytes.length !== entry.bytes) ctx.refusals.push({ code: 'INPUT_FILE_CHANGED', path, message: `${path}: '${name}' differs from its recorded raw sha256 or bytes; restore the original file and register changed bytes under a new name` });
+      const hash = sha256(bytes);
+      if (hash !== entry.sha256 || bytes.length !== entry.bytes) {
+        if (complete) ctx.refusals.push({ code: 'INPUT_FILE_CHANGED', path, message: `${path}: '${name}' differs from its recorded raw sha256 or bytes; restore the original file and register changed bytes under a new name` });
+      } else if (inspectPainting && entry.path === painting && transparent === undefined) {
+        const canvas = transparentPaintingBorder(bytes);
+        if (canvas) transparent = { ...canvas, path: name, sha256: hash };
+      }
     } catch (error) {
       if (!(error instanceof Refusal)) throw error;
-      ctx.refusals.push({ code: error.code, path: `${path}.path`, message: `${path}.path: ${error.message}` });
+      if (complete) ctx.refusals.push({ code: error.code, path: `${path}.path`, message: `${path}.path: ${error.message}` });
     }
   });
+  return transparent;
 }
 
 export const INPUT_HELP = `input add <path> [<project dir>] --origin <words> [--painting [--projects-root <dir>] [--same-artwork-reason <file>]] [--json]
@@ -209,7 +225,8 @@ export function inputCommand(args: string[], now: number): { stdout: string; exi
     commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json'], before, subject);
     const stdout = json ? JSON.stringify(entry, null, 2)
       : mode === 'add' ? `input: recorded '${path}' (${bytes.length} bytes)` : `input: declared '${path}' as the painting`;
-    return { stdout, exit: 0 };
+    const stderr = painting && transparentPaintingBorder(bytes) ? paintingBorderNotice(dir, path) : undefined;
+    return { stdout, exit: 0, ...(stderr === undefined ? {} : { stderr }) };
   } finally {
     try { closeSync(fd); if (!published) unlinkSync(lock); }
     finally { releaseJob(); }

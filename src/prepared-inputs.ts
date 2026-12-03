@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { FLATTEN_PAINTING, opaquePaintingCanvas, type CanvasSize } from './painting-opacity.ts';
 import { sourceSha256, type FileBinding } from './parts-verdict.ts';
 import { checkDerivedReceipt, checkPlateRegistrations, derivedReceiptExtraBindings, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -89,11 +90,13 @@ export function hashRunFolder(dir: string, folder: string): { members: FileBindi
 
 type CheckedFile = { record: JsonObject; at: string; optional: boolean };
 
-function verifySourceFiles(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, files: CheckedFile[], entry: JsonObject): void {
+/** Return the optional prepared result's bytes only when its hash matches. */
+function verifySourceFiles(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, files: CheckedFile[], entry: JsonObject): Buffer | undefined {
+  let result: Buffer | undefined;
   for (const { record, at, optional } of files) {
     const name = record.path as string;
-    let actual: string;
-    try { actual = readHash(ctx.dir, name); } catch (error) {
+    let bytes: Buffer;
+    try { bytes = readFileSync(resolve(ctx.dir, name)); } catch (error) {
       if (optional && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
         ctx.warnings.push({ code: 'DERIVED_RESULT_MISSING', path: `${at}.path`, message: `${at}: '${name}' is absent; regenerate with the recorded operation: ${entry.operation as string}` });
         continue;
@@ -101,8 +104,10 @@ function verifySourceFiles(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, file
       ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${at}.path`, message: `${at}: cannot read '${name}'; restore the recorded file` });
       continue;
     }
-    if (actual !== (record.sha256 as string).toLowerCase()) ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${at}.sha256`, message: `${at}: '${name}' no longer matches its recorded sha256` });
+    if (hash(bytes) !== (record.sha256 as string).toLowerCase()) ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${at}.sha256`, message: `${at}: '${name}' no longer matches its recorded sha256` });
+    else if (optional) result = bytes;
   }
+  return result;
 }
 
 function checkRunEntry(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string, sourceFiles: CheckedFile[]): void {
@@ -181,7 +186,11 @@ function checkRunEntry(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: J
   }
 }
 
-function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string): void {
+interface VerifiedFlattenedPainting extends CanvasSize { path: string; sourceSha256: string }
+
+function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string,
+  painting?: string): VerifiedFlattenedPainting | undefined {
+  const before = ctx.refusals.length;
   if (entry.at !== undefined && !Number.isFinite(derivedTime(entry.at))) {
     ctx.refusals.push({ code: 'DERIVED_AT_INVALID', path: `${path}.at`, message: `${path}.at: expected an ISO date-time with a zone; restore the timestamp recorded by derived add` });
   }
@@ -212,15 +221,27 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
     ctx.refusals.push({ code: 'DERIVED_MALFORMED', path, message: `${path}: prepared-input needs operation, source or sources { path, sha256 }, and derived path and sha256; paths are distinct project-relative files other than project.json` });
     return;
   }
-  verifySourceFiles(ctx, files, entry);
+  const bytes = verifySourceFiles(ctx, files, entry);
+  if (!bytes || ctx.refusals.length !== before || painting === undefined || entry.operation !== FLATTEN_PAINTING
+      || entry.receipt !== undefined || sourceFiles.length !== 1
+      || (entry.source !== undefined && entry.sources !== undefined)) return;
+  const source = sourceFiles[0]!.record;
+  if (resolve(ctx.dir, source.path as string) !== resolve(ctx.dir, painting)) return;
+  const canvas = opaquePaintingCanvas(bytes);
+  if (canvas) return { ...canvas, path: entry.path as string, sourceSha256: (source.sha256 as string).toLowerCase() };
 }
 
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
-export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>): void {
+export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>): VerifiedFlattenedPainting[] {
+  const painting = typeof ctx.project.painting === 'string' ? ctx.project.painting : undefined;
+  const flattened: VerifiedFlattenedPainting[] = [];
   asArray(ctx.project.derived).forEach((entry, i) => {
-    if (isObject(entry)) checkPreparedInput(ctx, entry, `derived[${i}]`);
+    if (!isObject(entry)) return;
+    const result = checkPreparedInput(ctx, entry, `derived[${i}]`, painting);
+    if (result) flattened.push(result);
   });
   checkPlateRegistrations(ctx);
+  return flattened;
 }
 
 export const DERIVED_HELP = `derived add [<project dir>] --source <file> [--source <file> …] --file <file> [--operation <text>] [--receipt <path>] [--json]

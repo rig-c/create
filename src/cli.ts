@@ -245,7 +245,7 @@ ${SPLIT_CAPTIONS_HELP}
  */
 type Command = (args: string[], now: number) => string | number | CommandResult;
 
-function initCommand(args: string[], now: number): string {
+function initCommand(args: string[], now: number): string | CommandResult {
   if (args.includes('--collection') || args.includes('--member')) {
     const made = collectionInitCommand(args, now);
     if (made.installError !== null) {
@@ -284,14 +284,16 @@ function initCommand(args: string[], now: number): string {
   };
   const result = initProject(positional[0] as string, { install, now,
     ...(ownerLanguage === undefined ? {} : { ownerLanguage }), ...(painting === undefined ? {} : { painting }) });
+  const stdout = describeInit(result);
   if (result.installError !== null) {
-    process.stdout.write(`${describeInit(result)}\n`);
+    process.stdout.write(`${stdout}\n`);
+    if (result.paintingWarning) process.stderr.write(`${result.paintingWarning}\n`);
     refuse(
       'INIT_INSTALL_FAILED',
       `bun install failed in ${result.dir}; the project and its first commit are in place. Run bun install there, then commit bun.lock.\n${result.installError}`,
     );
   }
-  return describeInit(result);
+  return result.paintingWarning ? { stdout, stderr: result.paintingWarning, exit: 0 } : stdout;
 }
 
 /** Subcommands by name. */

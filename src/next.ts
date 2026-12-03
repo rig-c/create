@@ -53,6 +53,7 @@ import {
   validateDiffMapRecord,
 } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
+import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress } from './job-writer.ts';
@@ -1391,7 +1392,8 @@ function rigPreparation(spec?: JsonObject): string[] {
   return steps;
 }
 
-function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number, splitOnly = false): NextMove {
+function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
+  { flattenedPainting, splitOnly = false }: { flattenedPainting?: string; splitOnly?: boolean }): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1410,7 +1412,8 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     role: 'producer', field, awaits: field, command: null,
     act: `Inspect and preserve the incomplete or changed output in ${from}. Restore its matching run, config and green check or set it aside before building a fresh staging tree.`,
   };
-  const source = shellWord(typeof project.painting === 'string' ? project.painting : '<painting.png>');
+  const original = shellWord(typeof project.painting === 'string' ? project.painting : '<painting.png>');
+  const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
   if (kind === 'parts') {
     if (staged) return producer(`rig-parts check-parts --parts ${from}/rig --out ${from}/check`,
       'Check the staged assembly before recording it.');
@@ -1430,7 +1433,12 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.\nrig-create derived add ${shellWord(dir)} --source ${source} --file ${retainedLayers}`;
+      const layerSource = flattenedPainting === undefined ? original : shellWord('<layer-source>');
+      act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
+      if (flattenedPainting !== undefined) {
+        act += `\nReplace ${layerSource} with the PNG actually used to prepare the layers, such as ${original} or ${source}.`;
+      }
+      act += `\nrig-create derived add ${shellWord(dir)} --source ${layerSource} --file ${retainedLayers}`;
     }
     return producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`, act);
   }
@@ -1454,15 +1462,16 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     ? posix.join(posix.dirname(staged.config), requirements) : '<requirements-file>';
   const flag = requirements === undefined ? '' : ` --requirements ${shellWord(requirementsPath.startsWith('../') ? '<requirements-file>' : requirementsPath)}`;
   return producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
-    'Check the staged rig against the recorded painting and the requirements named by its spec. Supply any requested check options that the spec leaves open.');
+    `Check the staged rig against ${flattenedPainting === undefined ? 'the recorded painting' : 'the opaque working copy of the recorded painting'} and the requirements named by its spec. Supply any requested check options that the spec leaves open.`);
 }
 
-function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number): NextMove[] {
+function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string): NextMove[] {
   const partsField = 'current.parts';
   const partsStaging = `${outputRoot('parts')}.next`;
-  const staged = retouchPathExists(dir, partsStaging) ? currentBuildMove(dir, project, 'parts', now) : undefined;
+  const staged = retouchPathExists(dir, partsStaging) ? currentBuildMove(dir, project, 'parts', now, { flattenedPainting }) : undefined;
   const publish = currentOpenCommand(dir, 'parts');
-  const prepare = staged?.act ?? `Assemble the intended set into ${partsStaging} and check it with rig-parts check-parts.`;
+  const source = flattenedPainting === undefined ? '' : ` with --source ${shellWord(flattenedPainting)}`;
+  const prepare = staged?.act ?? `Assemble the intended set into ${partsStaging}${source} and check it with rig-parts check-parts.`;
   const record = staged?.command?.startsWith('rig-create record parts ') ? ''
     : ' After a passing check, record it with rig-create record parts using the assemble config.';
   const partsMove: NextMove = {
@@ -1474,7 +1483,7 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
   const rigMove: NextMove = partsStale
     ? { role: 'agent', field: rigField, awaits: rigField, command: null,
         act: 'To keep the recorded Parts membership, resolve the stale Parts inputs first, then build and check a split rig from outputs/parts/rig and record the green rig.' }
-    : currentBuildMove(dir, project, 'rig', now, true);
+    : currentBuildMove(dir, project, 'rig', now, { flattenedPainting, splitOnly: true });
   return [rigMove, partsMove];
 }
 
@@ -1976,7 +1985,11 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 
 export function nextProject(projectDirArg: string, now: number = Date.now()): NextReport {
   const dir = resolve(projectDirArg);
-  const report: CheckReport = checkProject(dir, undefined, { now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true });
+  let flattenedPainting: string | undefined;
+  const report: CheckReport = checkProject(dir, undefined, {
+    now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
+    onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
+  });
   const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
   if (fatal !== undefined) refuse(fatal.code, fatal.message);
 
@@ -2112,7 +2125,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           producer = currentPostOutputMove(dir, project, kind);
         } else if (kind === 'parts' || kind === 'rig') {
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')) {
-            producer = currentBuildMove(dir, project, kind, now);
+            producer = currentBuildMove(dir, project, kind, now, { flattenedPainting });
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
           producer = currentPostOutputMove(dir, project, kind);
@@ -2300,7 +2313,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     }
   }
   if (result.stage !== PAUSED_STAGE && report.warnings.some(w => w.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
-    const remedies = rigPartsMembershipMoves(dir, project, report, now);
+    const remedies = rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
   }
@@ -2350,6 +2363,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
+    || w.code === INPUT_PAINTING_BORDER_TRANSPARENT
     || w.code === 'INTERVIEW_VALUE_UNANSWERED'
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED

@@ -236,6 +236,11 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
     .find(item => item.id === 'post_composition')!.pending_options = { path: noRecPath, sha256: noRecSha };
   const beforeNoRec = `${JSON.stringify(withNoRecPending, null, 2)}\n`;
   writeFileSync(recordPath, beforeNoRec);
+  const noRecText = nextCommand([dir], now + 5).stdout;
+  const noRecReport = JSON.parse(nextCommand([dir, '--json'], now + 5).stdout) as NextReport;
+  expect(noRecReport.refusals).toContainEqual(expect.objectContaining({ code: 'INTERVIEW_OPTIONS_INVALID' }));
+  expect(noRecReport.moves.some(move => delegationHint.test(move.act))).toBe(false);
+  expect(noRecText).not.toMatch(delegationHint);
   let noRecFailure: unknown;
   try {
     interviewAnswerCommand(

@@ -85,7 +85,7 @@ function build(collectionDir: string, member: string, n: number, flavour: string
     .map(([path, bytes]) => ({ path, sha256: sha(bytes), bytes: bytes.length }));
   const configPath = `derived/v${n}/config.json`;
   project.versions = [
-    ...arr(project.versions),
+    ...arr(project.versions ?? []),
     {
       n,
       kind: 'rig',

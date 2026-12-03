@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import type { Finding } from './check.ts';
 import { shellWord } from './job-acts.ts';
+import { refuse } from './refusal.ts';
 
 export const INPUT_PAINTING_BORDER_TRANSPARENT = 'INPUT_PAINTING_BORDER_TRANSPARENT';
+export const INPUT_PAINTING_BORDER_SINCE = '2026-12-03T00:00:00Z';
 export const FLATTEN_PAINTING = 'flatten-painting';
 
 export interface CanvasSize { width: number; height: number }
@@ -56,4 +58,13 @@ export function paintingBorderWarning(dir: string, painting: string): Finding {
 export function paintingBorderNotice(dir: string, painting: string): string {
   const { code, message } = paintingBorderWarning(dir, painting);
   return `WARN ${code}: ${message}`;
+}
+
+/** The two writers that register and declare a painting in a single command. */
+export function paintingRegistrationNotice(dir: string, painting: string, bytes: Uint8Array, now: number): string | undefined {
+  if (!transparentPaintingBorder(bytes)) return;
+  if (now >= Date.parse(INPUT_PAINTING_BORDER_SINCE)) {
+    refuse('INPUT_PAINTING_BORDER_NOT_OPAQUE', `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Flatten a copy onto a plain light background without changing the canvas size, then register the flattened file with init --painting or input add --painting.`);
+  }
+  return paintingBorderNotice(dir, painting);
 }

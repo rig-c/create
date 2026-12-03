@@ -19,8 +19,9 @@ import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.t
 import { TEST_NOW } from './clock.ts';
 import { syntheticLedgerReport } from './fix-ledger-report-fixture.ts';
 import { arr, fixture, obj } from './fixtures.ts';
-import { gitEnv, run, tempDir, treeDigest, type Run, copyDraftRigOut } from './helpers.ts';
+import { gitEnv, run, tempDir, treeDigest, type Run } from './helpers.ts';
 import { assertInterruptedGitCommit, RECORD_INTERRUPTED_GIT_TRACE } from './interrupted-git-commit.ts';
+import { stageDraftRigOut } from './rig-producer-fixture.ts';
 
 const load = createRequire(import.meta.url);
 const { newRaster } = load('@rig-c/parts/src/raster/types.ts') as typeof import('../node_modules/@rig-c/parts/src/raster/types.ts');
@@ -638,7 +639,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
 
   // record rig: commits edited --config and requirements.file, refuses post-build edit of requirements.file with both hashes, leaves unrelated specs untouched.
   const producerDraft = join(TEMPLATES_DIR, 'example-draft');
-  copyDraftRigOut(join(dir, 'outputs/rig.next'));
+  stageDraftRigOut(join(dir, 'outputs/rig.next'), join(dir, rigCfg));
   put(repo, rigCfg, readFileSync(join(producerDraft, 'config.json'), 'utf8'));
   putJson(repo, reqPath, { spec: 'rig-parts-requirements/1', bars: {} });
   const consumedReqSha = sha256(bytes(repo, reqPath));

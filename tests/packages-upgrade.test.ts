@@ -9,8 +9,9 @@ import { readTemplate } from '../src/templates.ts';
 import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
 import { Refusal } from '../src/refusal.ts';
 import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
-import { tempDir, copyDraftRigOut } from './helpers.ts';
+import { tempDir } from './helpers.ts';
 import { lazySuiteTempDir } from './lazy-suite-temp.ts';
+import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
@@ -892,7 +893,7 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   expect(missingAdopt.code).toBe(1);
   expect(missingAdopt.stderr).toContain('RECORD_ADOPT_SOURCE_MISSING');
 
-  copyDraftRigOut(join(numberedDir, 'outputs/rig.next'));
+  stageDraftRigOut(join(numberedDir, 'outputs/rig.next'), join(numberedDir, 'specs/rig/config.json'));
   mkdirSync(join(numberedDir, 'specs/rig'), { recursive: true });
   cpSync(join(repo, 'templates/example-draft/config.json'), join(numberedDir, 'specs/rig/config.json'));
   cpSync(join(repo, 'templates/example-draft/interview-requirements.json'), join(numberedDir, 'specs/rig/interview-requirements.json'));

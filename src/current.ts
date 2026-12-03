@@ -570,8 +570,8 @@ export function currentRigConfigBinding(root: string, project: JsonObject): { pa
   const rig = isObject(project.current) ? project.current.rig : undefined;
   if (!isObject(rig) || !isObject(run?.config) || !hex64(run.config.sha256)) return undefined;
   const sha256 = run.config.sha256;
-  // The writer accepts a byte-identical --config alias. The original --from and config_refs are not retained,
-  // so neither the run's relative path nor its input roles can resolve a tie in built_from.
+  // Older writers accepted byte-identical --config aliases. The original --from is not retained,
+  // so the run's relative path cannot resolve a tie in built_from.
   const [match, ...others] = rigConfigMatches(rig, sha256);
   if (match !== undefined && others.length === 0) return { path: match.path, sha256 };
 }

@@ -18,6 +18,7 @@ import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { gitEnv, run, stagedCreateRegistry, tempDir, treeDigest, type Run } from './helpers.ts';
+import { assertInterruptedGitCommit, RECORD_INTERRUPTED_GIT_TRACE } from './interrupted-git-commit.ts';
 
 const PROJECT = 'project.json';
 const PAINTING = 'inputs/painting.png';
@@ -72,6 +73,7 @@ done
 if "$commit" && "$only" && "$writer"; then
   if [ -n "$RIG_TEST_KILL_MARKER" ]; then
     test "$PPID" = "$RIG_TEST_WRITER_PID" || exit 71
+    ${RECORD_INTERRUPTED_GIT_TRACE}
     printf '%s\\n' "$PPID" > "$RIG_TEST_KILL_MARKER" || exit 72
     kill -KILL "$PPID" || exit 73
     exit 74
@@ -82,17 +84,8 @@ fi`, { RIG_TEST_WRITER: writer, RIG_TEST_KILL_MARKER: killMarker ?? '' });
 }
 
 function interruptedCommit(repo: Repo, writer: string, argv: string[], stdin?: Buffer): void {
-  // The parent cleans up the child’s trace directory after SIGKILL.
-  const childTemp = realpathSync(tempDir());
-  const marker = join(childTemp, 'killed-writer');
-  const faulty = commitFault(repo, writer, marker);
-  const interrupted = Bun.spawnSync(['/bin/sh', '-c', 'export RIG_TEST_WRITER_PID=$$; exec "$@"', 'writer', ...argv], {
-    cwd: repo.dir, env: { ...faulty.env, TMPDIR: childTemp, TMP: childTemp, TEMP: childTemp },
-    stdin, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
-  });
-  expect(interrupted.exitedDueToTimeout).not.toBe(true);
-  expect(['SIGKILL', 9]).toContain(interrupted.signalCode ?? '<none>');
-  expect(readFileSync(marker, 'utf8')).toBe(`${interrupted.pid}\n`);
+  const marker = join(realpathSync(tempDir()), 'killed-writer');
+  assertInterruptedGitCommit(commitFault(repo, writer, marker), argv, marker, stdin);
 }
 
 const probeFailures = [

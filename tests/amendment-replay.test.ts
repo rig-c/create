@@ -372,12 +372,16 @@ function historicalReplay(completed: boolean) {
 function historicalReplayWarnings(dir: string, project: JsonObject) {
   const questionSet = obj(project.interview).question_set;
   expect(questionSet).toBe('rig-create/interview@2 (waypoints read from @rig-c/parts 2.71.0)');
+  const staleGuide = [{ code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' }];
   const installed = readPartsSections(dir).version;
-  if (installed === '2.71.0') return [];
-  return [{
-    code: 'QUESTION_SET_STALE',
-    path: 'interview.question_set',
-  }];
+  if (installed === '2.71.0') return staleGuide;
+  return [
+    ...staleGuide,
+    {
+      code: 'QUESTION_SET_STALE',
+      path: 'interview.question_set',
+    },
+  ];
 }
 
 test('#1279 a completed old replay still checks and detects a broken historical stage link', () => {

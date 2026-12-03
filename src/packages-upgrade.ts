@@ -1,16 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
+import { AGENT_REFERENCE, expectedAgentGuideFiles, GUIDE_FILES } from './agent-guide.ts';
 import { isObject, type CheckReport } from './check.ts';
 import { spawnCommandSync } from './git-spawn.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite, jobRuntimeExecArgv } from './job-writer.ts';
-import { PACKAGE_NAMES, compareVersions, exactVersion, packageUpgradeFindings } from './package-upgrades.ts';
+import { PACKAGE_NAMES, compareVersions, exactVersion, isCollectionMemberDir, packageUpgradeFindings } from './package-upgrades.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from './pins.ts';
 import { toolListSubject } from './history-subjects.ts';
-import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
+import { assertCleanProjectStep, commitToolWrite, readProjectHeadCommit } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
@@ -81,7 +83,47 @@ function rehearsalTarballPath(spec: string): string | null {
 }
 
 const DEFAULT_INSTALL_REFUSAL = 'package.json/bun.lock: staged bun install failed; check registry access and package versions before retrying packages upgrade';
-const UPGRADE_PATHS = ['package.json', 'bun.lock', 'project.json'];
+const UPGRADE_PATHS = ['package.json', 'bun.lock', 'project.json', ...GUIDE_FILES];
+
+export interface GuideRewrite {
+  path: (typeof GUIDE_FILES)[number];
+  prior_commit: string | null;
+  local_edits?: boolean;
+}
+
+const loadInstalledModule = createRequire(import.meta.url);
+
+function installedCreateGuideFiles(dir: string, member: boolean): Map<string, Buffer> {
+  const out = new Map<string, Buffer>();
+  const createRoot = member
+    ? join(dirname(dirname(dir)), 'node_modules', ...CREATE_PACKAGE.split('/'))
+    : join(dir, 'node_modules', ...CREATE_PACKAGE.split('/'));
+  if (!existsSync(join(createRoot, 'package.json'))) return out;
+  try {
+    const entry = loadInstalledModule.resolve(join(createRoot, 'src/agent-guide.ts'));
+    for (const key of Object.keys(loadInstalledModule.cache)) {
+      if (key.startsWith(createRoot)) delete loadInstalledModule.cache[key];
+    }
+    const mod = loadInstalledModule(entry) as { renderAgentGuide?: unknown };
+    if (typeof mod.renderAgentGuide === 'function') {
+      const rendered = String((mod.renderAgentGuide as () => string)());
+      const text = member ? rendered.replaceAll('](node_modules/', '](../../node_modules/') : rendered;
+      out.set('AGENTS.md', Buffer.from(text, 'utf8'));
+    }
+  } catch { /* Installed version has no compatible renderAgentGuide export; omit local_edits. */ }
+  try {
+    const refPath = join(createRoot, 'docs', AGENT_REFERENCE);
+    if (statSync(refPath).isFile()) out.set(AGENT_REFERENCE, readFileSync(refPath));
+  } catch { /* Installed version has no shipped AGENT-REFERENCE.md; omit local_edits. */ }
+  return out;
+}
+
+function formatGuideRewriteLine(entry: GuideRewrite, rehearsal: boolean): string {
+  const action = rehearsal ? 'would rewrite' : 'rewrote';
+  const commitNote = entry.prior_commit !== null ? ` (prior bytes in ${entry.prior_commit})` : ' (no git commit)';
+  const localNote = entry.local_edits === true ? '; this file had local edits' : '';
+  return `packages: ${action} ${entry.path}${commitNote}${localNote}`;
+}
 
 function unpublishedRunningCreate(stderr: string, runningVersion: string): { name: string; version: string } | null {
   const text = stripVTControlCharacters(stderr).replace(/\r\n/g, '\n');
@@ -113,13 +155,14 @@ function unpublishedRunningCreate(stderr: string, runningVersion: string): { nam
 }
 
 export function packagesCommand(args: string[], now: number, options?: { runningCreateVersion?: string }): string {
-  const usage = 'project.json: use packages upgrade [dir] --by <operator> [--rehearsal]';
+  const usage = 'project.json: use packages upgrade [dir] --by <operator> [--rehearsal] [--json]';
   if (args[0] !== 'upgrade') refuse('PACKAGE_UPGRADE_USAGE', usage, USAGE_EXIT);
-  let by = ''; let dirArg: string | undefined; let rehearsal = false;
+  let by = ''; let dirArg: string | undefined; let rehearsal = false; let json = false;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--by' && !by && args[i + 1] && !args[i + 1]!.startsWith('-')) by = args[++i]!;
     else if (arg === '--rehearsal' && !rehearsal) rehearsal = true;
+    else if (arg === '--json' && !json) json = true;
     else if (!arg.startsWith('-') && dirArg === undefined) dirArg = arg;
     else refuse('PACKAGE_UPGRADE_USAGE', usage, USAGE_EXIT);
   }
@@ -130,20 +173,25 @@ export function packagesCommand(args: string[], now: number, options?: { running
   try {
     releasePackages = tryJobDirectoryLock(join(dir, '.rig-create-packages.lock'));
     if (!releasePackages) refuse('PACKAGE_UPGRADE_CONFLICT', 'project.json: cannot acquire the package writer lock; finish or recover the active package write before packages upgrade');
-    return upgradePackages(dir, by, rehearsal, now, options?.runningCreateVersion ?? runningCreateVersion());
+    return upgradePackages(dir, by, rehearsal, json, now, options?.runningCreateVersion ?? runningCreateVersion());
   } finally {
     try { releasePackages?.(); } finally { release(); }
   }
 }
 
-function upgradePackages(dir: string, by: string, rehearsal: boolean, now: number, createVersion: string): string {
+function upgradePackages(dir: string, by: string, rehearsal: boolean, json: boolean, now: number, createVersion: string): string {
   let scratch: string | undefined;
   let swapped = false; let saved = false;
   const backup = join(dir, `.node_modules-${randomUUID()}`);
   const originals = new Map<string, Buffer | null>();
   try {
     assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
-    for (const path of UPGRADE_PATHS) originals.set(path, existsSync(join(dir, path)) ? readFileSync(join(dir, path)) : null);
+    for (const path of UPGRADE_PATHS) {
+      const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
+      if (stat === undefined) originals.set(path, null);
+      else if (stat.isFile()) originals.set(path, readFileSync(join(dir, path)));
+      else refuse('PACKAGE_UPGRADE_INPUT', `${path}: expected a regular file before packages upgrade`);
+    }
     const pkgBytes = originals.get('package.json'); const recordBytes = originals.get('project.json');
     if (!pkgBytes || !recordBytes) refuse('PACKAGE_UPGRADE_INPUT', 'project.json/package.json: missing record or manifest; restore them before packages upgrade');
     let pkg: JsonObject; let project: JsonObject;
@@ -201,11 +249,31 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
     });
     const current = rehearsedDeps.size === 0 && packages.every(pin => pin.from === pin.to);
     const questionSet = questionSetMove(project, pins['@rig-c/parts']);
-    const currentRefusal = () => refuse('PACKAGE_UPGRADE_CURRENT', 'package.json.dependencies: all packages already match Create release pins, and interview.question_set and waypoint config[] match the installed parts; no upgrade to record');
+    const member = isCollectionMemberDir(dir);
+    const hasAgentsMd = originals.get('AGENTS.md') !== null;
+    const expectedGuides = hasAgentsMd ? expectedAgentGuideFiles({ member }) : new Map<(typeof GUIDE_FILES)[number], Buffer>();
+    const installedGuides = hasAgentsMd ? installedCreateGuideFiles(dir, member) : new Map<string, Buffer>();
+    const priorHead = hasAgentsMd ? readProjectHeadCommit(dir) : null;
+    const guideWrites: { path: (typeof GUIDE_FILES)[number]; bytes: Buffer; rewrite: GuideRewrite | null }[] = [];
+    for (const [path, expected] of expectedGuides) {
+      const prev = originals.get(path) ?? null;
+      if (prev !== null && prev.equals(expected)) continue;
+      const installed = installedGuides.get(path);
+      const rewrite: GuideRewrite | null = prev === null
+        ? null
+        : {
+          path,
+          prior_commit: priorHead,
+          ...(installed !== undefined ? { local_edits: !prev.equals(installed) } : {}),
+        };
+      guideWrites.push({ path, bytes: expected, rewrite });
+    }
+    const guideRewrites = guideWrites.flatMap(w => w.rewrite ? [w.rewrite] : []);
+    const currentRefusal = () => refuse('PACKAGE_UPGRADE_CURRENT', 'package.json.dependencies: all packages already match Create release pins, interview.question_set and waypoint config[] match the installed parts, and the generated agent guide is current; no upgrade to record');
     if (pkg.workspaces) refuse('PACKAGE_UPGRADE_INPUT', 'package.json.workspaces: upgrade a standalone project install; resolve workspace ownership before packages upgrade');
     const before = checked(dir, project, now);
     if (before.stage === null) refuse('PACKAGE_UPGRADE_CHECK_FAILED', 'project.json: check stopped before validating the project; repair its schema and stage before packages upgrade');
-    if (current && questionSet === null && !before.warnings.some(w => w.code === 'WAYPOINT_CONFIG_STALE')) currentRefusal();
+    if (current && questionSet === null && !before.warnings.some(w => w.code === 'WAYPOINT_CONFIG_STALE') && guideWrites.length === 0) currentRefusal();
     const nextDependencies: JsonObject = { ...dependencies };
     for (const pin of packages) if (!rehearsedDeps.has(pin.name)) nextDependencies[pin.name] = pin.to;
     const manifest = serializePackageJson({ ...pkg, dependencies: nextDependencies }, pkgBytes);
@@ -237,8 +305,10 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
     const invalid = packageUpgradeFindings(candidate)[0];
     if (invalid) refuse(invalid.code, invalid.message);
     for (const [path, bytes] of originals) {
-      const current = existsSync(join(dir, path)) ? readFileSync(join(dir, path)) : null;
-      if (bytes === null ? current !== null : !current?.equals(bytes)) refuse('PACKAGE_UPGRADE_CONFLICT', `project.json: ${path} changed during installation; retry packages upgrade against the current files`);
+      const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
+      const currentBytes = stat?.isFile() ? readFileSync(join(dir, path)) : null;
+      const unchanged = bytes === null ? stat === undefined : (stat?.isFile() === true && currentBytes?.equals(bytes) === true);
+      if (!unchanged) refuse('PACKAGE_UPGRADE_CONFLICT', `project.json: ${path} changed during installation; retry packages upgrade against the current files`);
     }
     for (const dep of localDeps) {
       let unchanged = false;
@@ -257,6 +327,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
     // The check sees the candidate install and package pins, but never a committed history row.
     writeFileSync(join(dir, 'package.json'), manifest);
     writeFileSync(join(dir, 'bun.lock'), nextLock);
+    for (const write of guideWrites) writeFileSync(join(dir, write.path), write.bytes);
     let after = checked(dir, candidate, now);
     const configs = waypointConfigMoves(candidate, after.waypoint_configs);
     if (configs.length > 0) {
@@ -267,7 +338,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
       if (invalidMove) refuse(invalidMove.code, invalidMove.message);
       after = checked(dir, candidate, now);
     }
-    if (current && questionSet === null && configs.length === 0) currentRefusal();
+    if (current && questionSet === null && configs.length === 0 && guideWrites.length === 0) currentRefusal();
     const counts = new Map<string, number>();
     const key = (finding: CheckReport['refusals'][number]) => JSON.stringify(finding);
     for (const finding of before.refusals) counts.set(key(finding), (counts.get(key(finding)) ?? 0) + 1);
@@ -283,12 +354,30 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, now: numbe
       : [
         ...(questionSet ? [`question_set ${questionSet.to}`] : []),
         ...configs.map(move => `waypoints[${move.id}].config`),
+        ...guideWrites.map(write => write.path),
       ];
     const subject = toolListSubject('packages upgrade', '', subjectItems, rehearsal ? ' (rehearsal)' : '');
     commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS, originals, subject);
     saved = true;
-    const moved = [...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []), ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`)];
-    return `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]${rehearsal ? ' (rehearsal)' : ''}`;
+    const addedGuides = guideWrites.filter(write => write.rewrite === null).map(write => `wrote ${write.path}`);
+    const waypointMoves = configs.map(({ id, from, to }) => ({ id, from, to }));
+    if (json) {
+      return JSON.stringify({
+        rehearsal,
+        packages,
+        ...(questionSet ? { question_set: questionSet } : {}),
+        ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
+        recorded_index: history.length - 1,
+        guide_rewrites: guideRewrites,
+      }, null, 2);
+    }
+    const moved = [
+      ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
+      ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
+      ...addedGuides,
+    ];
+    const summary = `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]${rehearsal ? ' (rehearsal)' : ''}`;
+    return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, false))].join('\n');
   } catch (error) {
     if (error instanceof Refusal) throw error;
     return refuse('PACKAGE_UPGRADE_INSTALL', 'project.json/package.json: package migration could not complete; restore filesystem access and retry packages upgrade');

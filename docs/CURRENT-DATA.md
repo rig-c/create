@@ -446,7 +446,7 @@ Commit scopes:
 | `scene write`, `direction write` | each writer's generated spec (`specs/direction/scene.json` or `specs/direction/direction.json`), plus `--compose-scene` on `scene write` or `--file` on `direction write` when trackable and changed |
 | `job open`, `job withdraw-act`, `job close` (with disposition) | `project.json` when the live job binding or act disposition changes |
 | `job open --current` | its generated manifest when HEAD already contains the exact record and trackable inputs |
-| `packages upgrade` | `project.json`, `package.json` and `bun.lock` |
+| `packages upgrade` | `project.json`, `package.json`, `bun.lock`, and (when `AGENTS.md` exists) `AGENTS.md` and `AGENT-REFERENCE.md` |
 | `input add`, `plan propose`, `interview-options`, `interview-answer`, `comment --from-review`, `comment --close`, `correction`, `diff-classes`, `derived add`, `intake-report`, `checkpoint-evidence --clear`, `signoff`, `amend`, `collection-binding`, `advance` | `project.json` and any eligible trackable files registered or bound by that step |
 | `input painting`, `owner-language set`, `interview-decision`, `plan feedback` / `add` / `revise` / `remove` / `replace` / `bar-amend`, `ledger add` / `retire`, `restart`, `pause`, `resume`, `step-status` | `project.json` |
 

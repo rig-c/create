@@ -1,8 +1,9 @@
 /** Optional package migration history: old records need no adoption date. */
 import { join } from 'node:path';
-import { lstatSync } from './check-reads.ts';
+import { expectedAgentGuideFiles } from './agent-guide.ts';
+import { lstatSync, readFileSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
-import { COLLECTION_SCHEMA } from './collection-binding-reader.ts';
+import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import type { JsonObject } from './templates.ts';
@@ -60,6 +61,45 @@ export function createPinWarning(
     };
   }
   return undefined;
+}
+
+export function isCollectionMemberDir(dir: string): boolean {
+  if (!isLiveMemberRoot(dir)) return false;
+  const read = readJsonObject(externalCollectionFile(dir));
+  return read.ok && read.value.schema === COLLECTION_SCHEMA;
+}
+
+export function agentGuideWarnings(
+  dir: string,
+  collection: JsonObject | null = null,
+  currentPath = true,
+): Finding[] {
+  if (!currentPath) return [];
+  if (lstatSync(join(dir, 'AGENTS.md'), { throwIfNoEntry: false }) === undefined) return [];
+  const member = isLiveMemberRoot(dir) && collection !== null && collection.schema === COLLECTION_SCHEMA;
+  const out: Finding[] = [];
+  for (const [path, expected] of expectedAgentGuideFiles({ member })) {
+    const file = join(dir, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    let matches = false;
+    if (stat?.isFile()) {
+      try {
+        matches = readFileSync(file).equals(expected);
+      } catch {
+        matches = false;
+      }
+    }
+    if (!matches) {
+      out.push({
+        code: 'AGENT_GUIDE_STALE',
+        path,
+        message: stat === undefined
+          ? `${path}: generated file is missing; run rig-create packages upgrade --by <operator> to write the installed ${CREATE_PACKAGE} copy`
+          : `${path}: generated file differs from the installed ${CREATE_PACKAGE} copy; run rig-create packages upgrade --by <operator> to refresh it`,
+      });
+    }
+  }
+  return out;
 }
 const sha256Hex = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export function compareVersions(a: string, b: string): number {

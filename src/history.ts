@@ -1,5 +1,6 @@
 import { existsSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { GUIDE_FILES } from './agent-guide.ts';
 import { CURRENT_KINDS } from './current.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
@@ -98,6 +99,7 @@ const BINDING_WRITERS = new Set([
   'signoff',
 ]);
 const SHARED_PATHS = new Set<string>(BASELINE_PATHS);
+const PACKAGE_UPGRADE_PATHS = new Set<string>([...BASELINE_PATHS, ...GUIDE_FILES]);
 
 function writerFlagValue(writer: string, flag: string): string | undefined {
   const escaped = flag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -136,7 +138,7 @@ function commandScope(command: string, subject: string, writer: string): ((path:
   }
   if (!subject.startsWith(`${command}: `)) return;
   if (command === 'history baseline') return () => true;
-  if (command === 'packages upgrade') return path => SHARED_PATHS.has(path);
+  if (command === 'packages upgrade') return path => PACKAGE_UPGRADE_PATHS.has(path);
   if (PROJECT_WRITERS.has(command)) return path => path === 'project.json';
   if (BINDING_WRITERS.has(command)) return path => isEligibleBoundPath(path) || path === 'project.json';
 }

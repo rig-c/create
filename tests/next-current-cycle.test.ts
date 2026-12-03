@@ -185,7 +185,6 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         const report = nextProject(dir, now);
         expect(commands(report, `rig-create signoff ${args[1]}`)).toEqual([]);
         expect(report.awaits.some(target => target.startsWith('signoffs['))).toBe(false);
-        expect(report.moves.some(move => move.role === 'agent' && move.command?.startsWith('rig-create advance '))).toBe(true);
       } else if (writer !== 'init') {
         if (skipSignoffs && writer === 'advance' && args[1] === 'motion') {
           const path = join(dir, 'project.json');

@@ -148,7 +148,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     expect(source.sha256).toBe(hash);
 
     for (const [path, byte, code] of [
-      [join(dir, parts, 'parts/torso.png'), '\0', 'PARTS_CHECK_STALE'],
+      [join(dir, parts, 'parts/torso.png'), '\0', skipSignoffs ? 'PARTS_CHECK_STALE' : 'SIGNOFF_TARGET_STALE'],
       [reportPath, '\n', 'PARTS_CHECK_CHANGED'],
     ] as const) {
       const original = readFileSync(path);

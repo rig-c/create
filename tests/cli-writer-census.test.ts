@@ -15,10 +15,11 @@ import { BASELINE_PATHS } from '../src/project-step-commit.ts';
 import { readTemplate, type JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
-import { fixture } from './fixtures.ts';
+import { fixture, step } from './fixtures.ts';
 import { gitEnv, stagedCreateRegistry, tempDir } from './helpers.ts';
 import { runChild, runChildSync, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
 import { seedFixtureInstallCache } from './fixture-install-cache.ts';
+import { copyLegacyPartsStatusFixture } from './legacy-parts-status-fixture.ts';
 
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
 // Hosted job 144444037599 exhausted 120.825 s with this install pending.
@@ -402,7 +403,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     runCli(cpRepo, 'checkpoint-evidence', cw.root, '--clear');
   })();
 
-  // signoff, pause, resume, step-status, advance, direction, record, correction, ledger, comment
+  // signoff, pause, resume, advance, and direction on the compact current fixture
   const curDir = realpathSync(fixture(p => {
     p.stage = 'parts';
     p.signoffs = (p.signoffs as JsonObject[]).filter(s => ['interview', 'plan-approved'].includes(String(s.stage)));
@@ -420,10 +421,6 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     }
     (p.interview as JsonObject).step_plans = ((p.interview as JsonObject).step_plans as JsonObject[]).filter(plan => plan.step === 'parts');
     (p.plan as JsonObject).steps = ((p.plan as JsonObject).steps as JsonObject[]).filter(step => ['seethrough', 'assemble'].includes(String(step.id)));
-    for (const step of ((p.plan as JsonObject).steps as JsonObject[])) {
-      step.status = 'pending';
-      step.status_history = [];
-    }
   }, 'example-current/project.json'));
   const curRepo: Repo = { dir: curDir, env };
   git(curRepo, 'init', '-q');
@@ -441,10 +438,18 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   await exercise('resume', curRepo, () => {
     runCli(curRepo, 'resume', 'parts', curDir, '--by', 'owner', '--verbatim-file', 'scratch/words.txt');
   })();
-  await exercise('step-status', curRepo, () => {
+  const statusRepo: Repo = { dir: join(tempDir(), 'legacy-status'), env };
+  copyLegacyPartsStatusFixture(statusRepo.dir);
+  git(statusRepo, 'init', '-q');
+  git(statusRepo, 'add', '--', '.');
+  seedCommit(statusRepo, 'Seed retained Parts status repo');
+  await exercise('step-status', statusRepo, () => {
     for (const id of ['seethrough', 'assemble']) {
-      runCli(curRepo, 'step-status', id, 'in-progress', curDir, '--by', 'agent');
-      runCli(curRepo, 'step-status', id, 'done', curDir, '--by', 'agent');
+      for (const status of ['in-progress', 'done']) {
+        runCli(statusRepo, 'step-status', id, status, statusRepo.dir, '--by', 'agent');
+        const project = JSON.parse(readFileSync(join(statusRepo.dir, 'project.json'), 'utf8')) as JsonObject;
+        expect(step(project, id).status).toBe(status);
+      }
     }
   })();
   await exercise('advance', curRepo, () => {

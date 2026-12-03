@@ -47,6 +47,13 @@ function motionProject(mutate: (project: JsonObject) => void = () => {}): string
     interview.step_plans = arr(interview.step_plans).filter(entry => obj(entry).step !== 'direction');
     const plan = obj(project.plan);
     plan.steps = arr(plan.steps).filter(entry => obj(entry).phase === 'rig');
+    // This test uses the explicit authored constraints row whose historical hash it verifies.
+    Object.assign(step(project, 'constraints'), {
+      does: 'Prepare synthetic constraints.',
+      produces: 'Synthetic constraints evidence.',
+      bar: 'Retain the proposed synthetic result.',
+      status: 'done',
+    });
     delete obj(project.current).direction;
     delete step(project, 'constraints').physics_required;
     mutate(project);

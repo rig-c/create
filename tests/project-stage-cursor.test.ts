@@ -145,7 +145,9 @@ test('open canonical Parts uses the initial interview phase and completed or his
 
   const worked = readTemplate('example-current/project.json');
   if (!isObject(worked.current) || !isObject(worked.plan)) throw new Error('fixture has no completed Parts');
-  const completedSteps = records(worked.plan.steps).filter(step => step.id === 'assemble' || step.id === 'seethrough');
+  const historical = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/legacy-current-example/project.json'), 'utf8')) as JsonObject;
+  if (!isObject(historical.plan)) throw new Error('fixture has no historical plan rows');
+  const completedSteps = records(historical.plan.steps).filter(step => step.id === 'assemble' || step.id === 'seethrough');
   for (const candidate of [
     { ...fresh, current: { parts: worked.current.parts! } },
     { ...fresh, plan: { steps: completedSteps } },

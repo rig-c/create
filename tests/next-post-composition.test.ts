@@ -12,9 +12,10 @@ import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
 function motionProject() {
@@ -193,8 +194,8 @@ test('#1305 records motion before entering direction, then offers one compositio
   const works = workRows(now + 6);
   const [work] = works;
   expect(works).toHaveLength(1);
-  expect(work?.command).toStartWith('rig-create plan add composition ');
-  expect(work?.command).toContain('--rests-on post_composition');
+  const addComposition = ['add', 'composition', dir, '--by', 'agent'];
+  expect(work?.command).toBe(`rig-create plan ${addComposition.map(shellWord).join(' ')}`);
 
   const beforeScene = nextProject(dir, now + 7);
   expect(beforeScene.stage).toBe('direction');
@@ -213,9 +214,8 @@ test('#1305 records motion before entering direction, then offers one compositio
   }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(beforeWrite);
 
-  expect(planCommand(['add', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '20',
-    '--does', 'Compose the selected view.', '--produces', 'A looping take.', '--rests-on', 'post_composition',
-    '--bar', 'Use the selected framing and recorded rig idle.'], now + 8).exit).toBe(0);
+  expect(planCommand(addComposition, now + 8).exit).toBe(0);
+  expect(step(read(), 'composition')).toMatchObject({ phase: 'post', rests_on: ['post_composition'] });
   expect(directionCommand(['write', dir, '--file', intent], now + 9).exit).toBe(0);
 }, 10_000);
 

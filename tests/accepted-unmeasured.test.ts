@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
-import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
+import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';
@@ -172,9 +173,8 @@ test('returning to motion leaves the acceptance receipt in history and out of ha
   expect(amendCommand(['rigging', dir, '--kind', 'motion-track', '--target', 'wind', '--change', change,
     '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now - 1000).toISOString(),
     '--relayed-by', 'agent'], now).exit).toBe(0);
-  for (const status of ['in-progress', 'done']) {
-    expect(stepStatusCommand(['motion', status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
-  }
+  cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now += 1000).exit).toBe(0);
   expect(advanceCommand(['motion', dir], now += 1000).exit).toBe(0);
   const reopened = read(dir);
   expect(reopened.stage).toBe('motion');

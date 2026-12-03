@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { AMENDMENT_APPROVAL_GAPS, collectAmendments, keepByBinding, liveRecordedSignoff } from '../src/amend.ts';
 import { checkProject as rawCheckProject, collectSignoffs, formatReport } from '../src/check.ts';
+import { recordCommand } from '../src/record.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { latestAccepted, readVersions } from '../src/review.ts';
@@ -149,14 +150,19 @@ describe('forward human amendments', () => {
     amendMotion(dir);
 
     const after = read(dir);
-    const reset = template === 'example-current/project.json'
-      ? ['motion', 'composition'] : ['motion', 'camera', 'timing', 'composition'];
+    const current = template === 'example-current/project.json';
+    const reset = current ? ['motion', 'composition'] : ['motion', 'camera', 'timing', 'composition'];
+    const acceptance = obj(arr(before.advances).at(-1));
     for (const id of reset) {
-      expect(step(before, id).status).toBe('done');
-      expect(arr(step(before, id).status_history).length).toBeGreaterThan(0);
+      if (current) {
+        expect(acceptance.steps_before).toContainEqual(expect.objectContaining({ id, status: 'done' }));
+      } else {
+        expect(step(before, id).status).toBe('done');
+        expect(arr(step(before, id).status_history).length).toBeGreaterThan(0);
+      }
     }
     // Compare whole steps to verify retained history and unchanged independent work.
-    expect(after.plan).toEqual({ ...obj(before.plan), steps: arr(obj(before.plan).steps).map(raw => {
+    expect(after.plan).toEqual(current ? before.plan : { ...obj(before.plan), steps: arr(obj(before.plan).steps).map(raw => {
       const prior = obj(raw);
       return reset.includes(String(prior.id)) ? { ...prior, status: 'pending' } : prior;
     }) });
@@ -167,12 +173,13 @@ describe('forward human amendments', () => {
     expect(after.current).toEqual(before.current);
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
-    const current = template === 'example-current/project.json';
     expect(report.effective_stage).toBe(current ? before.stage as string : 'rigging');
     const next = nextProject(dir, EXAMPLE_NOW);
     expect(next.refusals).toEqual([]);
     if (current) {
-      expect(next.moves).toContainEqual(expect.objectContaining({ command: `rig-create step-status motion in-progress ${dir} --by agent` }));
+      expect(next.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.motion' }));
+      expect(next.moves).toContainEqual(expect.objectContaining({ role: 'producer', field: 'current.motion',
+        command: expect.stringMatching(/rig-create record motion .+ --from outputs\/motion\.next$/) }));
     } else {
       expect(next.awaits.filter(path => path.startsWith('plan.steps['))).toEqual(['plan.steps[motion].status']);
     }
@@ -203,14 +210,21 @@ describe('forward human amendments', () => {
     }
 
     testClock.set(EXAMPLE_NOW + 86_400_000);
-    for (const status of ['in-progress', 'done']) {
-      expect(stepStatusCommand(['motion', status, dir, '--by', 'agent']).exit).toBe(0);
+    if (current) {
+      cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+      expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], testClock.now()).exit).toBe(0);
+      expect(advanceCommand(['motion', dir]).exit).toBe(0);
+    } else {
+      for (const status of ['in-progress', 'done']) {
+        expect(stepStatusCommand(['motion', status, dir, '--by', 'agent']).exit).toBe(0);
+      }
     }
     const redone = read(dir);
-    expect(step(redone, 'motion').status).toBe('done');
     expect(step(redone, 'constraints')).toEqual(step(before, 'constraints'));
-    if (template === 'example-current/project.json') {
-      expect(advanceCommand(['motion', dir]).exit).toBe(0);
+    if (current) {
+      expect(obj(arr(redone.advances).at(-1)).steps_before).toContainEqual(expect.objectContaining({ id: 'motion', status: 'done' }));
+    } else {
+      expect(step(redone, 'motion').status).toBe('done');
     }
     const resumed = checkProject(dir);
     expect(resumed.refusals).toEqual([]);

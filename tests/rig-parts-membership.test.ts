@@ -131,7 +131,8 @@ test('both CLI readers warn once on 23 → 28 and next offers usable state-depen
   const parts = next.moves.find(move => move.field === 'current.parts');
   expect(parts?.command).toBeNull();
   expect(parts?.act).toContain(" --current parts --reviewer '<reviewer>' --role owner");
-  expect(next.moves.some(move => move.field === 'current.motion')).toBe(true);
+  // The fixture registers replacement Parts after the retained rig, so motion must wait for the rig rebuild.
+  expect(next.moves.some(move => move.field === 'current.motion')).toBe(false);
 });
 
 test('equal membership with different bytes is silent, and same-count substitutions identify removals', () => {

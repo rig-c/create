@@ -180,15 +180,35 @@ const NOT_VALUE_READERS: Record<string, string> = {
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
+// Exact sites that map a step id or answer identity, without opening its value.
+const DERIVED_METADATA_READS: Record<string, string[]> = {
+  'check.ts': ["&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')"],
+  'derived-plan.ts': [
+    "rests_on: [row.id === 'composition' ? 'post_composition' : row.id],",
+    "if (step.id === 'turn' && step.phase === 'rig') {",
+    "return rows.some(row => row.id === 'bones' && derivedStepKind(project, row) === 'rig') ? 'rig' : undefined;",
+  ],
+};
+
+function valueReadSites(file: string, lines: string[]): string[] {
+  return lines.flatMap(line => {
+    if (!READ_SITE.test(line) || DERIVED_METADATA_READS[file]?.includes(line.trim())) return [];
+    return GUIDE_IDS.filter(id => line.includes(`'${id}'`)).map(id => `${file} ${id}`);
+  });
+}
+
+test('#1373 a metadata exclusion does not hide a new value read of the same question', () => {
+  const metadata = DERIVED_METADATA_READS['derived-plan.ts']![1]!;
+  expect(valueReadSites('derived-plan.ts', [metadata])).toEqual([]);
+  expect(valueReadSites('derived-plan.ts', [metadata, "const value = resolvedValue(itemFor(ctx, 'turn'));"]))
+    .toEqual(['derived-plan.ts turn']);
+});
 
 test('#983 every source site that reads an interview value is listed in INTERVIEW_VALUE_READERS', () => {
   const src = join(REPO, 'src');
   const found = new Set<string>();
   for (const file of readdirSync(src).filter(name => name.endsWith('.ts') && name !== 'stages.ts')) {
-    for (const line of readFileSync(join(src, file), 'utf8').split('\n')) {
-      if (!READ_SITE.test(line)) continue;
-      for (const id of GUIDE_IDS) if (line.includes(`'${id}'`)) found.add(`${file} ${id}`);
-    }
+    for (const site of valueReadSites(file, readFileSync(join(src, file), 'utf8').split('\n'))) found.add(site);
   }
   const listed = new Set(INTERVIEW_VALUE_READERS.map(reader => `${reader.file} ${reader.question}`));
   expect([...found].filter(site => !listed.has(site) && !(site in NOT_VALUE_READERS)).sort()).toEqual([]);
@@ -374,16 +394,21 @@ test('#1373 next offers a compact plan row and an explicit progress write is ref
 });
 
 test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {
-  // Golden output from be28fe3f, with only the temporary project path and name normalized.
+  // Golden output from be28fe3f, with only the temporary project path normalized.
   testClock.set(Date.parse('2026-12-03T19:00:00Z'));
-  const dir = freshProject();
-  expect(quiet(() => main(['owner-language', 'set', 'en', dir], testClock.now()))).toBe(0);
-  proposeParts(dir, PARTS_PLAN);
+  const root = tempDir();
+  const dir = join(root, 'synthetic');
+  expect(spawnCli(['init', dir, '--no-install', '--owner-language', 'en', '--painting',
+    join(REPO, 'templates/example-current/inputs/painting.png'), '--origin', 'Synthetic geometric painting.',
+    '--projects-root', root], root, gitEnv()).code).toBe(0);
+  const rigType = 'Build a standing idle character.';
+  const assemble = 'Use core projection and keep the synthetic painted outlines.';
+  proposeParts(dir, `${rigType} ${assemble}\n`);
   testClock.set(testClock.now() + 1000);
-  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
-  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  decide(dir, 'rig_type', 'character.idle', rigType);
+  decide(dir, 'assemble', { project: 'core' }, assemble);
   const at = Date.parse('2026-12-04T00:00:00Z');
-  const normalize = (value: string) => value.replaceAll(dir, '<project>').replaceAll('synthetic-fresh', 'synthetic');
+  const normalize = (value: string) => value.replaceAll(dir, '<project>');
   const next = nextCommand([dir], at);
   expect(next.exit).toBe(0);
   expect(normalize(next.stderr ?? '')).toBe('');

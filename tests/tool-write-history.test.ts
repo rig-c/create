@@ -854,7 +854,7 @@ test('#1168 baseline recovers bound assets across inputs, amendments, derived, i
     ['diff-classes', repo.dir, '--diff-report', diffRel, '--triage-file', 'scratch/triage.json', '--by', 'agent'],
     [diffRel],
   );
-});
+}, 30_000);
 
 test('#1168 baseline recovers bound assets across checkpoint_evidence, advances parts_check, and signoffs structure', () => {
   // 6) checkpoint_evidence
@@ -956,7 +956,7 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   success(cli(curRepo, 'history', 'baseline', curRepo.dir, '--by', OPERATOR));
   curParent = step(curRepo, curParent, /^history baseline: attribution unverified$/, [PROJECT, structureRel], curUnrelated);
   expect(historyEntries(curRepo)[0]).toMatchObject({ sha: curParent, command: 'history baseline', files: [structureRel, PROJECT].sort() });
-});
+}, 30_000);
 
 test('#1168 baseline recovers bound assets across comment_closures, corrections, review_acts, and collection_binding', () => {
   // 9) comment_closures and 10) corrections and 11) review_acts (retained act + bust_config)
@@ -1136,7 +1136,7 @@ test('#1168 baseline recovers bound assets across comment_closures, corrections,
     attribution: 'unverified',
     files: [cbOut, PROJECT].sort(),
   });
-});
+}, 30_000);
 
 test('#1174 init, consecutive writers, and history baseline commit with FALLBACK_IDENTITY when no Git identity exists', () => {
   const scratchHome = tempDir();

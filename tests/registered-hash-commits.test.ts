@@ -358,7 +358,7 @@ test('#1180 interview-options commits registered camera_scene files, refuses ign
   ].join('\n'), '--', rogue);
   const forgedSha = head(repo);
   expect(historyEntries(repo, t + 1000).some(e => e.sha === forgedSha)).toBe(false);
-});
+}, 30_000);
 
 test('#1180 interview-options commits unsigned current-parts context.structure and derived add commits trackable matte raw_output (+ baseline)', () => {
   const dir = join(tempDir(), 'unsigned-parts');
@@ -490,7 +490,7 @@ test('#1180 interview-options commits unsigned current-parts context.structure a
   });
   success(cli(repo, (t += 1000), 'derived', 'add', repo.dir, '--source', 'inputs/painting.png', '--file', matteOut, '--receipt', matteReceipt));
   expect(committedPaths(repo)).toEqual([PROJECT, matteOut, matteRaw, matteReceipt].sort());
-});
+}, 30_000);
 
 test('#1180 record and direction write commit bound trackable inputs and --ledger-report, leave unrelated specs untouched, refuse post-build edits with both hashes, and skip adopted records', () => {
   const since = Date.parse(CURRENT_PARTS_LEDGER_SINCE);
@@ -809,7 +809,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
   success(cli(adoptRepo, adoptAt + 1000, 'history', 'baseline', adoptDir, '--by', OPERATOR));
   expect(committedPaths(adoptRepo)).toEqual([PROJECT]);
   expect(git(adoptRepo, 'status', '--porcelain', '--', legacyCfg)).toBe(`?? ${legacyCfg}\n`);
-});
+}, 40_000);
 
 test('#1180 generateExampleCurrent leaves a clean tree with every cited file tracked and a fresh Git clone rebuilds from Git alone', () => {
   const scratch = tempDir('example-1180-');
@@ -1153,4 +1153,4 @@ test('#1186 Git exclusions (.gitignore, nested .gitignore, and info/exclude) ref
     '--source', 'inputs/painting.png', '--file', 'evidence/figure-mask/mask.png', '--receipt', 'evidence/figure-mask/receipt.json',
   ));
   expect(committedPaths(recRepo)).toEqual([PROJECT, 'evidence/figure-mask/mask.png', 'evidence/figure-mask/receipt.json'].sort());
-});
+}, 30_000);

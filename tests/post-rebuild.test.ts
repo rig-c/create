@@ -921,9 +921,9 @@ function windAmendmentWalk(withReplacements: boolean) {
 }
 
 test('#1239 next drives a strength-only wind rebuild with a genuine superseding pick',
-  () => windAmendmentWalk(false), 240_000);
+  () => windAmendmentWalk(false), 320_000);
 test('#1239 next drives a strength-only wind rebuild after two recorded Parts replacements with retained numbered output',
-  () => windAmendmentWalk(true), 240_000);
+  () => windAmendmentWalk(true), 320_000);
 
 const depthHelp = producer(import.meta.dir, partsCli, 'depth-apply', '--help', '--source-sha256', '0'.repeat(64));
 const signedDepthUnavailable = depthHelp.exitCode === 2

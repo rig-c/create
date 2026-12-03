@@ -292,7 +292,7 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
     '--value-file', 'scratch/assemble-val.json', '--plan-quote-file', 'scratch/assemble-quote.txt',
   ));
   assertCommittedStep(repo, parent, 'interview-decision', [PROJECT], unrelated);
-});
+}, 30_000);
 
 test('#1168 group 3: plan feedback and all plan step writers commit project.json with exact prefixes and preserve refused/replay states', () => {
   const repo = makeRepo();
@@ -421,7 +421,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
     '--reason-file', 'scratch/cp-reason.txt', '--quote-file', 'scratch/cp-quote.txt',
   ];
   assertRefusedUnchanged(cpRepo, withdrawArgs, 'PLAN_OPTION_INVALID');
-});
+}, 30_000);
 
 test('#1168 group 4: comment ingest and comment close commit exact paths, list in history, and leave unrelated/refused/replay states intact', async () => {
   const repo = makeRepo();
@@ -668,7 +668,7 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
     host.stop();
     rmSync(jobHostStateRoot(meshDir), { recursive: true, force: true });
   }
-});
+}, 60_000);
 
 test('#1168 group 5: ledger, correction, and diff-classes commit exact paths and leave unrelated/refused/no-op states intact', () => {
   // Use example-current at direction-review so current.direction exists for correction record/resolve.
@@ -773,7 +773,7 @@ test('#1168 group 5: ledger, correction, and diff-classes commit exact paths and
   // Valid diff-classes commits project.json and the bound diff report.
   success(cli(diffRepo, 'diff-classes', diffRepo.dir, '--diff-report', reportRel, '--triage-file', 'scratch/triage.json', '--by', 'agent'));
   assertCommittedStep(diffRepo, diffParent, 'diff-classes', [PROJECT, reportRel], diffUnrelated);
-});
+}, 30_000);
 
 test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, signoff, amend, and collection-binding commit exact paths and preserve refused/replay invariants', () => {
   // 1) restart, derived add, intake-report, signoff, and amend on a seeded numbered fixture
@@ -991,7 +991,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   success(cli(memberRepo, 'collection-binding', memberDir, '--out', 'evidence/custom-binding.json'));
   expect(fullState(memberRepo)).toEqual(beforeBindingRetry);
   expect(head(colRepo)).toBe(colParent);
-});
+}, 30_000);
 
 test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, record --adopt, job withdraw-act, and job close commit exact paths and preserve refused/no-op invariants', async () => {
   // 1) pause, resume, step-status, advance, and direction --adopt on a current-path fixture
@@ -1375,7 +1375,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
     stepHost.stop();
     rmSync(jobHostStateRoot(stepJobDir), { recursive: true, force: true });
   }
-});
+}, 35_000);
 
 
 

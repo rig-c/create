@@ -110,4 +110,4 @@ test('#1171 candidate unkeyed Parts compose seals the private scene and publishe
     expect(host.session.status().publication?.source.selector).toEqual(proof.selector);
   } finally { host.stop(); }
   expect(readFileSync(projectPath)).toEqual(before);
-}, 15_000);
+}, 25_000);

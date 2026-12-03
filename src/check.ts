@@ -69,7 +69,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, isCurrentProject, plannedRigPhysicsWarning } from './current.ts';
+import { currentFindings, hasNumberedOutputs, isCurrentProject, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
@@ -1106,8 +1106,15 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
-    const physicsWarning = plannedRigPhysicsWarning(dir, project, steps);
-    if (physicsWarning) warnings.push(physicsWarning);
+    const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
+    if (constraints) {
+      const crossed = currentPath && (effectiveCursor === 'direction' || effectiveCursor === 'accepted')
+        && asArray(project.advances).some(move => isObject(move) && move.order === PROJECT_STAGE_ORDER
+          && move.from_stage === 'motion' && move.stage === 'direction');
+      const requireDeclaration = currentPath && constraints.record.status === 'done' && (crossed || effectiveCursor === 'motion');
+      const finding = plannedRigPhysicsFinding(dir, project, constraints, requireDeclaration);
+      if (finding) (crossed && requireDeclaration ? refusals : warnings).push(finding);
+    }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
     const move = asArray(project.advances).at(-1);

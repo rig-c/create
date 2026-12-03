@@ -9,9 +9,10 @@ import { currentJobIdentity } from '../src/job-publication.ts';
 import { signoffCommand as rawSignoff } from '../src/signoff.ts';
 import { currentSignoffTimingFinding, SIGNOFF_OUTPUT_TIME_SINCE } from '../src/signoff-target.ts';
 import { stageIndex } from '../src/stages.ts';
+import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, signoffCommand, testClock } from './clock.ts';
-import { arr, fixture, obj, plantHistoricalAdvance, withdrawSignature } from './fixtures.ts';
+import { arr, byId, fixture, obj, plantHistoricalAdvance, withdrawSignature } from './fixtures.ts';
 import { clockedCli } from './helpers.ts';
 
 const words = '\uFEFF  Approve this output.\r\n\r\n';
@@ -112,9 +113,7 @@ const outputTimingCutoff = Date.parse(SIGNOFF_OUTPUT_TIME_SINCE);
 test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owner words against the bound output finish', kind => {
   const dir = fixture(() => {}, currentExample, { 'words.txt': words });
   const stage = `${kind}-review`;
-  const before = load(dir);
-  const runPath = kind === 'direction' ? directionBuildRun : String(obj(obj(obj(before.current)[kind]).run).path);
-  const finish = JSON.parse(readFileSync(join(dir, runPath), 'utf8')).finished_at as string;
+  const { runPath, finish } = pinSignoffOutputClock(dir, kind);
   const early = new Date(Date.parse(finish) - 1).toISOString();
   const args = (said: string) => [stage, dir, '--by', 'owner', '--json',
     '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
@@ -150,10 +149,68 @@ const directionOf = (project: JsonObject) => obj(obj(project.current).direction)
 const directionApprovalOf = (project: JsonObject) =>
   obj(arr(project.signoffs).find(signature => obj(signature).stage === 'direction-review'));
 
-function bindDirectionStamp(node: JsonObject, path: string, bytes: string): void {
+function rebuildRunBindings(node: JsonObject): JsonObject[] {
+  return node.rebuild === undefined ? [] : arr(obj(node.rebuild).runs).map(obj);
+}
+
+function bindDirectionStamp(node: JsonObject, path: string, bytes: string): string {
   const row = obj(arr(node.files).find(file => obj(file).path === path));
-  row.sha256 = sha256(bytes);
+  const digest = sha256(bytes);
+  row.sha256 = digest;
   row.bytes = Buffer.byteLength(bytes);
+  return digest;
+}
+
+function bindRunStamp(node: JsonObject, path: string, bytes: string): void {
+  const digest = bindDirectionStamp(node, path, bytes);
+  const primary = node.run === undefined ? undefined : obj(node.run);
+  if (primary?.path === path) primary.sha256 = digest;
+  for (const binding of rebuildRunBindings(node)) {
+    if (binding.path === path) binding.sha256 = digest;
+  }
+}
+
+function pinSignoffOutputClock(dir: string, kind: 'parts' | 'rig' | 'direction'): { runPath: string; finish: string } {
+  const project = load(dir);
+  const node = obj(obj(project.current)[kind]);
+  const runPath = kind === 'direction' ? directionBuildRun : String(obj(node.run).path);
+  const paths = new Set([runPath, ...rebuildRunBindings(node).map(row => String(row.path))]);
+  if (kind === 'direction') paths.add(directionRenderRun);
+  // Keep the signed output before both stored-at probes even when the example anchor moves.
+  for (const path of paths) {
+    const file = join(dir, path);
+    const stamp = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+    stamp.started_at = earlierFinish;
+    stamp.finished_at = laterFinish;
+    const bytes = JSON.stringify(stamp);
+    writeFileSync(file, bytes);
+    bindRunStamp(node, path, bytes);
+  }
+  node.at = new Date(Date.parse(laterFinish) + 1_000).toISOString();
+  const approval = obj(arr(project.signoffs).find(signature => obj(signature).stage === `${kind}-review`));
+  const target = obj(approval.target);
+  target.record_sha256 = currentRecordHash(node);
+  if (kind === 'rig') {
+    // The existing composition pick seals the exact rig approval and primary run it was shown.
+    const item = byId(arr(obj(obj(project.interview).post).items), 'post_composition');
+    const binding = obj(obj(obj(item.guide).choice).set);
+    const file = join(dir, String(binding.path));
+    const set = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+    const context = obj(set.context);
+    context.target = target;
+    context.run = node.run!;
+    const bytes = JSON.stringify(set);
+    writeFileSync(file, bytes);
+    binding.sha256 = sha256(bytes);
+  }
+  save(dir, project);
+  if (kind === 'parts') {
+    expect(structureSnapshotCommand([dir]).exit).toBe(0);
+    const path = `evidence/structure/current-parts/${String(target.record_sha256)}.json`;
+    approval.structure = { path, sha256: sha256(readFileSync(join(dir, path))) };
+    save(dir, project);
+  }
+  return { runPath, finish: laterFinish };
 }
 
 function directionWithReceipts(buildFinish: string, renderFinish: string): string {

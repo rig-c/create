@@ -1301,6 +1301,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (closures) refusals.push(...closures.findings);
   const commentClosures = checkCommentClosures(dir, project, options.now, options.verifyingCommentClosure);
   refusals.push(...commentClosures.findings);
+  warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');

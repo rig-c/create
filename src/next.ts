@@ -1329,6 +1329,64 @@ function projectConfig(dir: string, path: string): JsonObject | undefined {
   } catch { /* Ask the operator for a readable spec. */ }
 }
 
+const PARTS_AUTHORING = 'node_modules/@rig-c/parts/docs/AUTHORING.md';
+
+function assemblePreparation(project: JsonObject, fullMissing: boolean, head: boolean, spec?: JsonObject): string[] {
+  const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
+  const seethrough = isObject(spec?.seethrough) ? spec.seethrough : undefined;
+  const plan = Array.isArray(assemble?.plan) ? assemble.plan : undefined;
+  const steps: string[] = [];
+  if (typeof project.painting !== 'string') {
+    steps.push('Register the source painting with rig-create input add --painting (rig-create input add --help).');
+  }
+  if (spec?.key === undefined) steps.push(`Set the assembly config key to identify this rig (${PARTS_AUTHORING}, §3).`);
+  const runSettings = ['resolution', 'steps', 'seed', 'offload'].filter(field => seethrough?.[field] === undefined);
+  if (runSettings.length > 0) {
+    steps.push(`Set ${runSettings.map(field => `seethrough.${field}`).join(', ')} from the layer-run settings (${PARTS_AUTHORING}, §3).`);
+  }
+  if (assemble?.rig_scale === undefined) {
+    steps.push(`Set assemble.rig_scale in rig pixels per source pixel before preparing the assembly plan (${PARTS_AUTHORING}, §3).`);
+  }
+  if (fullMissing) {
+    steps.push(`Prepare full layers from the registered painting: use rig-parts inputs and the full See-through pass, or supply an authored layered file (${PARTS_AUTHORING}, §4).`);
+  }
+  if (head || seethrough?.head_box !== undefined || !plan) {
+    const condition = head || seethrough?.head_box !== undefined ? '' : 'For a two-pass split, ';
+    if (seethrough?.head_box === undefined) {
+      steps.push(`${condition}set seethrough.head_box using rig-parts propose --head-box from the full layers (rig-parts propose --help).`);
+    }
+    steps.push(`${condition}supply the head layers as --head. If a head run is still needed, cut the crop with rig-parts inputs and run See-through on that crop (${PARTS_AUTHORING}, §4).`);
+  }
+  if (!plan?.length) {
+    steps.push('Draft assemble.plan in draw order with rig-parts assemble --propose-plan and review the rows (rig-parts assemble --help).');
+  }
+  if (spec?.limbs !== undefined && spec.bones === undefined) {
+    steps.push(`Author the bones and joint origins referenced by the limb cuts (${PARTS_AUTHORING}, §3, limbs).`);
+  }
+  return steps;
+}
+
+function rigPreparation(spec?: JsonObject): string[] {
+  const steps: string[] = [];
+  const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
+  const base = [
+    ...(spec?.key === undefined ? ['key'] : []),
+    ...(assemble?.rig_scale === undefined ? ['assemble.rig_scale'] : []),
+    ...(assemble?.plan === undefined ? ['assemble.plan'] : []),
+  ];
+  if (base.length > 0) {
+    steps.push(`Carry ${base.join(', ')} from the recorded Parts assembly config into the rig config (${PARTS_AUTHORING}, §3).`);
+  }
+  const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
+  if (sections.length > 0) {
+    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded parts and source painting. Inspect and correct the proposal against render/landmarks.png before adding the missing sections to the rig config (rig-parts propose --help).`);
+  }
+  if (spec?.bones === undefined) {
+    steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);
+  }
+  return steps;
+}
+
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number, splitOnly = false): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
@@ -1352,14 +1410,19 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   if (kind === 'parts') {
     if (staged) return producer(`rig-parts check-parts --parts ${from}/rig --out ${from}/check`,
       'Check the staged assembly before recording it.');
-    const config = ['specs/rig/assemble.json', 'specs/rig/config.json']
-      .find(path => isObject(projectConfig(dir, path)?.assemble));
+    let spec: JsonObject | undefined;
+    const config = ['specs/rig/assemble.json', 'specs/rig/config.json'].find(path => {
+      const candidate = projectConfig(dir, path);
+      if (!isObject(candidate?.assemble)) return false;
+      spec = candidate;
+      return true;
+    });
     const full = existsSync(join(dir, 'derived/layers/layers.json')) ? 'derived/layers' : '<full-layers>';
-    const plan = config ? projectConfig(dir, config)?.assemble : undefined;
-    const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head')
-      ? ` --head ${shellWord('<head-layers>')}` : '';
-    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full)}${head} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`,
-      'Supply the registered source painting, prepared layers and assembly spec for any placeholders.');
+    const plan = spec?.assemble;
+    const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head');
+    const headArg = head ? ` --head ${shellWord('<head-layers>')}` : '';
+    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full)}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`,
+      assemblePreparation(project, full === '<full-layers>', head, spec).join('\n') || 'Assemble the prepared layers before checking and recording the parts.');
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
@@ -1368,11 +1431,12 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const bound = splitOnly ? currentRigConfigBinding(dir, project)?.path : undefined;
     const candidate = amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
     const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
-    const config = compatible && projectConfig(dir, candidate) ? candidate : '<rig-config.json>';
+    const spec = compatible ? projectConfig(dir, candidate) : undefined;
+    const config = spec ? candidate : '<rig-config.json>';
     return producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       splitOnly && config !== candidate
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
-        : 'Build the staged rig from the recorded parts and supply the authored rig spec if needed.');
+        : rigPreparation(spec).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
   }
   const spec = projectConfig(dir, staged.config);
   const requirements = spec?.requirements;
@@ -3457,7 +3521,7 @@ export function formatNext(report: NextReport | NextCollectionReport): string {
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
       || move.command.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
-      lines.push(`    ${move.act}`);
+      lines.push(...move.act.split('\n').map(line => `    ${line}`));
     }
     if (move.unanswered_by_record) {
       lines.push(`    unanswered by record: ${move.unanswered_by_record}`);

@@ -408,11 +408,70 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   console.log(`offered_writers=${writers} human_writers=${humanWriters} build_steps=${buildStep} direction_steps=${directionStep}`);
 }
 
+async function probeStalePartsNext(destination: string): Promise<void> {
+  const main = cli.main;
+  const probed = Symbol('Parts boundary probed');
+  mock.module('../src/cli.ts', () => ({
+    ...cli,
+    main(args: string[], at: number) {
+      if (args[0] !== 'advance' || args[1] !== 'rigging') return main(args, at);
+      const dir = args[2]!;
+      const projectFile = join(dir, 'project.json');
+      const projectBytes = readFileSync(projectFile);
+      const binding = obj(obj(obj(readJson(projectFile).current).parts).report);
+      const reportFile = join(dir, String(binding.path));
+      const reportBytes = readFileSync(reportFile);
+      expect(sha256(reportBytes)).toBe(binding.sha256);
+      const next = () => nextCommand([dir, '--json'], at).stdout;
+      const retainMove = (stdout: string) => (JSON.parse(stdout) as NextReport).moves.find(
+        move => move.command?.includes(' --retain-parts-check '),
+      );
+      const before = retainMove(next());
+      expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
+
+      const part = join(dir, 'outputs/parts/rig/parts/torso.png');
+      const original = readFileSync(part);
+      try {
+        appendFileSync(part, Buffer.of(0));
+        const stdout = next();
+        const stale = JSON.parse(stdout) as NextReport;
+        expect(stale.refusals.map(finding => finding.code), stdout).toEqual(['NEXT_NO_FORWARD_MOVE']);
+        expect(stale.moves).toEqual([]);
+        expect(stdout).not.toContain('--retain-parts-check');
+        expect(readFileSync(projectFile)).toEqual(projectBytes);
+        expect(readFileSync(reportFile)).toEqual(reportBytes);
+      } finally {
+        writeFileSync(part, original);
+      }
+      expect(retainMove(next())).toEqual(before);
+      expect(readFileSync(projectFile)).toEqual(projectBytes);
+      expect(readFileSync(reportFile)).toEqual(reportBytes);
+      throw probed;
+    },
+  }));
+  const { generateExampleCurrent } = await import('../scripts/generate-example-current.ts');
+  try {
+    generateExampleCurrent(destination, undefined, undefined, false);
+  } catch (error) {
+    if (error === probed) return;
+    throw error;
+  }
+  throw new Error('the generator did not reach the Parts boundary');
+}
+
 if (process.argv[2] === '--render-picked-candidate') {
   await renderPickedCandidate(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
 } else if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
+} else if (process.argv[2] === '--probe-stale-parts-next') {
+  await probeStalePartsNext(process.argv[3]!);
 } else {
+  test('#1375 next withholds --retain-parts-check when a recorded Parts input changed', () => {
+    const root = tempDir();
+    const result = run([process.execPath, import.meta.path, '--probe-stale-parts-next', join(root, 'probe')], root, gitEnv());
+    expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
+  });
+
   test('#1057 the current example follows next and accepts volunteered signoffs', () => {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay')], root, gitEnv());

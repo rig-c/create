@@ -10,6 +10,8 @@ import { nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
 import { handoff } from '../src/review.ts';
+import { signoffCommand } from '../src/signoff.ts';
+import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
@@ -139,6 +141,22 @@ function stageReplacement(dir: string, channel: number, source = `${PARTS}/rig`)
   expect(parsed.result_sha256).toBe(api.replacementTreeDigest(join(dir, NEXT, 'rig'), { result: true }));
   return { receipt, bytes, parsed };
 }
+
+producerTest('Parts replacement signoff has no finish time in its bound receipt', () => {
+  const dir = project();
+  const { receipt, parsed } = stageReplacement(dir, 0);
+  expect(parsed).not.toHaveProperty('finished_at');
+  expect(record(dir, receipt).exit).toBe(0);
+  expect(structureSnapshotCommand([dir]).exit).toBe(0);
+
+  const words = join(dir, 'replacement-approval.txt');
+  writeFileSync(words, 'I approve the synthetic replacement.');
+  const saidAt = new Date(EXAMPLE_NOW - 1).toISOString();
+  expect(signoffCommand(['parts-review', dir, '--by', 'owner', '--owner-chat', words,
+    '--said-at', saidAt, '--relayed-by', 'operator'], EXAMPLE_NOW + 1000).exit).toBe(0);
+  const { refusals, warnings } = checkProject(dir, undefined, { now: EXAMPLE_NOW + 1000 });
+  expect([...refusals, ...warnings].map(finding => finding.code)).not.toContain('SIGNOFF_PREDATES_OUTPUT');
+});
 
 const ADOPTED_PARTS = 'outputs/v6/out';
 const NUMBERED_SIBLINGS = ['rig/rig.json', 'check/build/skeleton.model.json'];

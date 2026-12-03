@@ -543,6 +543,23 @@ export function plannedRigPhysicsWarning(dir: string, project: JsonObject, steps
     message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Revise the constraints plan or build and record the rig with physics constraints.` };
 }
 
+/** The assemble receipt for this Parts record. Replacement receipts use a different contract. */
+export function currentPartsRun(dir: string, parts: JsonObject): { path: string; record: JsonObject } | undefined {
+  if (parts.replacement !== undefined) return;
+  return readCurrentPartsAssembleRun(dir, parts);
+}
+
+function readCurrentPartsAssembleRun(dir: string, parts: JsonObject): { path: string; record: JsonObject } | undefined {
+  const path = `${outputRoot('parts')}/${RUN_RECORD_NAME}`;
+  if (parts.adopted !== undefined || !isObject(parts.run) || parts.run.path !== path) return;
+  const bytes = readBoundFileBytes(dir, path, parts.run.sha256);
+  if (!bytes) return;
+  try {
+    const { record } = validateRunRecord(bytes, path, { specs: ['rig-run/1'], allowAssembleInputs: true });
+    if (record.command === 'assemble' && Array.isArray(record.inputs)) return { path, record };
+  } catch { return undefined; }
+}
+
 /** The canonical rig writer's primary Parts run, verified against its recorded file identity. */
 export function currentRigRun(root: string, project: JsonObject): { path: string; record: JsonObject } | undefined {
   const rig = isObject(project.current) ? project.current.rig : undefined;
@@ -557,6 +574,37 @@ export function currentRigRun(root: string, project: JsonObject): { path: string
     const { record } = validateRunRecord(bytes, path, { specs });
     if (record.command === (split ? 'rig' : 'build')) return { path, record };
   } catch { return undefined; }
+}
+
+// Parts src/scene.ts runs check under check/. Parts src/check.ts puts the
+// packed build in build/ and the idle render in idle_frames/.
+const DIRECTION_RUN_RECEIPTS = [
+  { relative: 'check/build/run.json', spec: 'rigc-run/1', command: 'build' },
+  { relative: 'check/idle_frames/render-run.json', spec: 'rigc-run/2', command: 'render' },
+] as const;
+
+/** The latest timestamped build or render receipt from the recorded compose output inventory. */
+export function currentDirectionRun(dir: string, direction: JsonObject): { path: string; record: JsonObject } | undefined {
+  if (direction.adopted !== undefined) return;
+  const files = asArray(direction.files).filter(isObject);
+  let latest: { path: string; record: JsonObject } | undefined;
+  let latestFinish = -Infinity;
+  for (const { relative, spec, command } of DIRECTION_RUN_RECEIPTS) {
+    const path = `${outputRoot('direction')}/${relative}`;
+    const binding = files.find(file => file.path === path);
+    if (!binding) continue;
+    const bytes = readBoundFileBytes(dir, path, binding.sha256);
+    if (!bytes) continue;
+    try {
+      const { record } = validateRunRecord(bytes, path, { specs: [spec] });
+      const finish = Date.parse(String(record.finished_at));
+      if (record.command === command && finish > latestFinish) {
+        latest = { path, record };
+        latestFinish = finish;
+      }
+    } catch { continue; }
+  }
+  return latest;
 }
 
 function rigConfigMatches(rig: JsonObject, digest: string): { path: string; index: number }[] {
@@ -612,16 +660,10 @@ function boundPartsManifest(dir: string, binding: FileBinding): PartsFile | unde
 }
 
 function assembledPartsBinding(dir: string, parts: JsonObject): FileBinding | undefined {
-  if (parts.adopted !== undefined) return;
-  const partsRunPath = `${outputRoot('parts')}/${RUN_RECORD_NAME}`;
-  if (!isObject(parts.run) || parts.run.path !== partsRunPath) return;
   const baseline = currentPartsManifestHash(parts);
-  const stamp = readBoundFileBytes(dir, partsRunPath, parts.run.sha256);
-  if (!baseline || !stamp) return;
-  try {
-    const { record } = validateRunRecord(stamp, partsRunPath, { specs: ['rig-run/1'], allowAssembleInputs: true });
-    if (record.command !== 'assemble' || !Array.isArray(record.inputs) || !producerOutputMatches(record, 'rig/parts.json', baseline)) return;
-  } catch { return; }
+  if (!baseline) return;
+  const assemble = readCurrentPartsAssembleRun(dir, parts);
+  if (!assemble || !producerOutputMatches(assemble.record, 'rig/parts.json', baseline)) return;
   return { path: PARTS_MANIFEST, sha256: baseline };
 }
 

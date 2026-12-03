@@ -1,14 +1,15 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { outputSetHash, treeFiles } from '../src/current.ts';
+import { currentRecordHash, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { DIRECTION_CONTRACT } from '../src/direction.ts';
 import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
 import { signoffCommand as rawSignoff } from '../src/signoff.ts';
+import { currentSignoffTimingFinding, SIGNOFF_OUTPUT_TIME_SINCE } from '../src/signoff-target.ts';
 import { stageIndex } from '../src/stages.ts';
-import type { JsonObject } from '../src/templates.ts';
+import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, signoffCommand, testClock } from './clock.ts';
 import { arr, fixture, obj, plantHistoricalAdvance, withdrawSignature } from './fixtures.ts';
 import { clockedCli } from './helpers.ts';
@@ -101,6 +102,161 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
   expect(checkProject(dir).refusals).toContainEqual(expect.objectContaining({
     code: 'SIGNOFF_TARGET_STALE', path: `signoffs[${arr(before.signoffs).length}].target`,
   }));
+});
+
+const directionBuildRun = 'outputs/direction/check/build/run.json';
+const directionRenderRun = 'outputs/direction/check/idle_frames/render-run.json';
+const currentExample = 'example-current/project.json';
+const outputTimingCutoff = Date.parse(SIGNOFF_OUTPUT_TIME_SINCE);
+
+test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owner words against the bound output finish', kind => {
+  const dir = fixture(() => {}, currentExample, { 'words.txt': words });
+  const stage = `${kind}-review`;
+  const before = load(dir);
+  const runPath = kind === 'direction' ? directionBuildRun : String(obj(obj(obj(before.current)[kind]).run).path);
+  const finish = JSON.parse(readFileSync(join(dir, runPath), 'utf8')).finished_at as string;
+  const early = new Date(Date.parse(finish) - 1).toISOString();
+  const args = (said: string) => [stage, dir, '--by', 'owner', '--json',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
+  const code = 'SIGNOFF_PREDATES_OUTPUT';
+
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
+  refusesUnchanged(dir, code, () => signoffCommand(args(early)));
+  expect(signoffCommand(args(finish)).exit).toBe(0);
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
+
+  const stored = load(dir);
+  const index = arr(stored.signoffs).length - 1;
+  const signature = obj(arr(stored.signoffs)[index]);
+  const finding = expect.objectContaining({ code, path: `signoffs[${index}].said_at`, message: expect.stringContaining(runPath) });
+  signature.said_at = early;
+  expect(checkProject(dir, stored).refusals).toContainEqual(finding);
+
+  signature.at = new Date(outputTimingCutoff).toISOString();
+  const current = checkProject(dir, stored);
+  expect(current.refusals).toContainEqual(finding);
+  expect(current.warnings).not.toContainEqual(finding);
+
+  signature.at = new Date(outputTimingCutoff - 1).toISOString();
+  const legacy = checkProject(dir, stored);
+  expect(legacy.refusals).not.toContainEqual(finding);
+  expect(legacy.warnings).toContainEqual(finding);
+});
+
+const earlierFinish = new Date(outputTimingCutoff - 70_000).toISOString();
+const laterFinish = new Date(outputTimingCutoff - 30_000).toISOString();
+const betweenFinishes = new Date(Date.parse(laterFinish) - 32_000).toISOString();
+const directionOf = (project: JsonObject) => obj(obj(project.current).direction);
+const directionApprovalOf = (project: JsonObject) =>
+  obj(arr(project.signoffs).find(signature => obj(signature).stage === 'direction-review'));
+
+function bindDirectionStamp(node: JsonObject, path: string, bytes: string): void {
+  const row = obj(arr(node.files).find(file => obj(file).path === path));
+  row.sha256 = sha256(bytes);
+  row.bytes = Buffer.byteLength(bytes);
+}
+
+function directionWithReceipts(buildFinish: string, renderFinish: string): string {
+  const stamps: Record<string, string> = {};
+  for (const [path, finish] of [[directionBuildRun, buildFinish], [directionRenderRun, renderFinish]] as const) {
+    const stamp = JSON.parse(readFileSync(join(TEMPLATES_DIR, 'example-current', path), 'utf8')) as JsonObject;
+    stamp.started_at = new Date(Date.parse(earlierFinish) - 1_000).toISOString();
+    stamp.finished_at = finish;
+    stamps[path] = JSON.stringify(stamp);
+  }
+  return fixture(project => {
+    const node = directionOf(project);
+    for (const [path, bytes] of Object.entries(stamps)) bindDirectionStamp(node, path, bytes);
+    obj(directionApprovalOf(project).target).record_sha256 = currentRecordHash(node);
+  }, currentExample, { ...stamps, 'words.txt': words });
+}
+
+test.each([directionBuildRun, directionRenderRun])('direction signoff uses the later finish from %s', laterPath => {
+  const buildIsLater = laterPath === directionBuildRun;
+  const dir = directionWithReceipts(buildIsLater ? laterFinish : earlierFinish, buildIsLater ? earlierFinish : laterFinish);
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
+
+  const args = (said: string) => ['direction-review', dir, '--by', 'owner', '--json',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
+  refusesUnchanged(dir, 'SIGNOFF_PREDATES_OUTPUT', () => signoffCommand(args(betweenFinishes)));
+  expect(signoffCommand(args(laterFinish)).exit).toBe(0);
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
+
+  const stored = load(dir);
+  const index = arr(stored.signoffs).length - 1;
+  obj(arr(stored.signoffs)[index]).said_at = betweenFinishes;
+  expect(checkProject(dir, stored).refusals).toContainEqual(expect.objectContaining({
+    code: 'SIGNOFF_PREDATES_OUTPUT', path: `signoffs[${index}].said_at`, message: expect.stringContaining(laterPath),
+  }));
+});
+
+test('a stored pre-cutoff direction signoff warns when owner words predate the verified render finish', () => {
+  const dir = directionWithReceipts(earlierFinish, laterFinish);
+  const project = load(dir);
+  const node = directionOf(project);
+  node.at = new Date(Date.parse(laterFinish) + 1_000).toISOString();
+  obj(project.corrections_contract).adopted_at = earlierFinish;
+  const approval = directionApprovalOf(project);
+  obj(approval.target).record_sha256 = currentRecordHash(node);
+  // Keep the original signature referenced by the advance to accepted.
+  project.signoffs = [{ ...approval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
+    ...arr(project.signoffs)];
+  save(dir, project);
+
+  const result = checkProject(dir);
+  expect(result.refusals).toEqual([]);
+  expect(result.warnings).toEqual([expect.objectContaining({
+    code: 'SIGNOFF_PREDATES_OUTPUT', path: 'signoffs[0].said_at', message: expect.stringContaining(directionRenderRun),
+  })]);
+
+  testClock.set(outputTimingCutoff - 1);
+  refusesUnchanged(dir, 'SIGNOFF_PREDATES_OUTPUT', () => signoffCommand(['direction-review', dir, '--by', 'owner',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', betweenFinishes, '--relayed-by', 'operator']));
+});
+
+const unavailableDirectionStamps: [string, (dir: string, node: JsonObject) => void][] = [
+  ['is missing', dir => rmSync(join(dir, directionRenderRun))],
+  ['is unbound', (_dir, node) => { node.files = arr(node.files).filter(file => obj(file).path !== directionRenderRun); }],
+  ['fails the SHA-256 check', dir => {
+    const file = join(dir, directionRenderRun);
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\n`);
+  }],
+  ['has no finished_at', (dir, node) => {
+    const file = join(dir, directionRenderRun);
+    const stamp = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+    delete stamp.finished_at;
+    const bytes = JSON.stringify(stamp);
+    writeFileSync(file, bytes);
+    bindDirectionStamp(node, directionRenderRun, bytes);
+  }],
+];
+
+test.each(unavailableDirectionStamps)('direction timing uses the build receipt when the render receipt %s', (_name, edit) => {
+  const dir = directionWithReceipts(earlierFinish, laterFinish);
+  const project = load(dir);
+  const node = directionOf(project);
+  const signature = directionApprovalOf(project);
+  const timing = () => currentSignoffTimingFinding(dir, project, signature, 'signoffs[0]');
+  signature.said_at = betweenFinishes;
+  expect(timing()).toMatchObject({ code: 'SIGNOFF_PREDATES_OUTPUT', message: expect.stringContaining(directionRenderRun) });
+
+  edit(dir, node);
+  obj(signature.target).record_sha256 = currentRecordHash(node);
+  expect(timing()).toBeUndefined();
+  signature.said_at = new Date(Date.parse(earlierFinish) - 1).toISOString();
+  expect(timing()).toMatchObject({ code: 'SIGNOFF_PREDATES_OUTPUT', message: expect.stringContaining(directionBuildRun) });
+});
+
+test('direction signoff stays valid with both canonical receipts absent', () => {
+  const dir = fixture(project => {
+    const node = directionOf(project);
+    node.files = arr(node.files).filter(file => obj(file).path !== directionBuildRun && obj(file).path !== directionRenderRun);
+    obj(directionApprovalOf(project).target).record_sha256 = currentRecordHash(node);
+  }, currentExample, { 'words.txt': words });
+  for (const path of [directionBuildRun, directionRenderRun]) rmSync(join(dir, path));
+  expect(signoffCommand(['direction-review', dir, '--by', 'owner', '--json',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', new Date(outputTimingCutoff - 1).toISOString(), '--relayed-by', 'operator']).exit).toBe(0);
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 });
 
 test.each(['--owner-chat', '--said-at', '--relayed-by'])('current relay without %s refuses before writing', omitted => {

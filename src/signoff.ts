@@ -4,7 +4,7 @@ import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { literalFile, pendingInterviewOptions, pendingInterviewOptionsPath } from './choices.ts';
 import { assertSignoffCandidate } from './parts-signoff.ts';
 import { selectAnswerHashes, staleSignoffAnswer } from './signoff-answers.ts';
-import { selectSignoffTarget } from './signoff-target.ts';
+import { currentSignoffTimingFinding, selectSignoffTarget } from './signoff-target.ts';
 import { signoffPairFinding } from './signoff-pair.ts';
 import { assertCorrectionApproval } from './correction-writers.ts';
 import { randomUUID } from 'node:crypto';
@@ -264,6 +264,8 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     };
     // Capture signing evidence, while keeping unrelated producer-output validation outside the record closure.
     const prepared = preview ? recordCheckReads(dir, prepare) : { value: prepare(), reads: [] };
+    const timing = currentSignoffTimingFinding(dir, project, signoff, `signoffs[${project.signoffs.length}]`);
+    if (timing) refuse(timing.code, timing.message);
     project.signoffs.push(signoff);
     const pair = signoffPairFinding(project, signoff, `signoffs[${project.signoffs.length - 1}]`, true);
     if (pair) refuse(pair.code, pair.message);

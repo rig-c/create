@@ -12,13 +12,19 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, statSync } from './
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, type Ctx, type Finding } from './check.ts';
-import { sha256 } from './choices.ts';
+import { literalFile, sha256 } from './choices.ts';
 import { IGNORED_DIRS } from './init.ts';
 import { PROJECT_STAGE_ORDER } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/1';
 export const PARTS_CHECK_FILE = 'parts-check.json';
+export const CURRENT_PARTS_CHECK_ROOT = 'outputs/parts/rig';
+
+export interface PendingPartsCheck {
+  path: string;
+  bytes: Buffer;
+}
 
 /** Dates the parts-check requirement by the advance's own `at`. */
 export const PARTS_CHECK_SINCE = '2026-11-08T00:00:00Z';
@@ -77,6 +83,40 @@ const literal = (value: Json | undefined): value is string => typeof value === '
   && !isAbsolute(value) && !value.includes('\\') && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
 const code = (value: Json | undefined): boolean => typeof value === 'string' && /^[A-Z][A-Z0-9_]*$/.test(value);
 const finding = (code: string, path: string, why: string, remedy: string): Finding => ({ code, path, message: `${path}: ${why}; ${remedy}` });
+
+/** Read the report recorded by record parts, without treating its ignored output path as retained evidence. */
+export function recordedPartsCheck(dir: string, project: JsonObject): Buffer | Finding {
+  const path = 'current.parts.report';
+  const reportPath = `outputs/parts/check/${PARTS_CHECK_FILE}`;
+  const parts = isObject(project.current) ? project.current.parts : undefined;
+  const report = isObject(parts) ? parts.report : undefined;
+  if (!isObject(report) || report.path !== reportPath || typeof report.sha256 !== 'string') {
+    return finding('PARTS_CHECK_UNREAD', path, 'there is no recorded current Parts check at the standard path', RUN);
+  }
+  let bytes: Buffer;
+  try { bytes = readFileSync(literalFile(dir, reportPath)); }
+  catch { return finding('PARTS_CHECK_UNREAD', path, `${reportPath} cannot be read as a regular file`, RUN); }
+  if (sha256(bytes) !== report.sha256) {
+    return finding('PARTS_CHECK_CHANGED', path, `${reportPath} no longer hashes to current.parts.report.sha256`, RUN);
+  }
+  return bytes;
+}
+
+/** Only fresh paths in the same evidence namespace that next uses for checks. */
+export function newPartsCheckDestination(dir: string, path: string): boolean {
+  if (!path.endsWith(`/${PARTS_CHECK_FILE}`) || !/^evidence\/(?:parts-check-[1-9][0-9]*\/)?parts-check\.json$/.test(path)) return false;
+  const segments = path.split('/');
+  let current = dir;
+  for (const [index, segment] of segments.entries()) {
+    current = join(current, segment);
+    try {
+      if (!lstatSync(current).isDirectory() || index === segments.length - 1) return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false;
+    }
+  }
+  return true;
+}
 
 /** Read the retained report bytes at a project-relative path, the way both the writer and the check do. */
 export function readPartsCheckBytes(dir: string, path: Json | undefined, at: string): Buffer | Finding {
@@ -243,7 +283,7 @@ export function partsCheckRecord(dir: string, reportPath: string, partsRoot: str
  * `PARTS_CHECK_SINCE`, or on the move being written, is refused; on an earlier move it WARNs.
  * A `parts_check` on any other move is refused. Staleness is judged only for the move being written.
  */
-export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
+export function checkPartsChecks(ctx: Ctx, forwardWrite = false, pending?: PendingPartsCheck): void {
   const advances = asArray(ctx.project.advances);
   const since = Date.parse(PARTS_CHECK_SINCE);
   for (const [index, entry] of advances.entries()) {
@@ -264,7 +304,9 @@ export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
       ctx.refusals.push(finding('PARTS_CHECK_INVALID', path, `a parts-stage check report is recorded only on a ${boundary} move`, 'restore the move as advance wrote it'));
       continue;
     }
-    ctx.refusals.push(...partsCheckFindings(ctx.dir, entry.parts_check, path, atMove));
+    const read = atMove && pending && isObject(entry.parts_check) && pending.path === entry.parts_check.path
+      ? () => pending.bytes : undefined;
+    ctx.refusals.push(...partsCheckFindings(ctx.dir, entry.parts_check, path, atMove, read));
   }
 }
 

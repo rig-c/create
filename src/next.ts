@@ -57,7 +57,7 @@ import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
-import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
 import { pausedFrom } from './pause.ts';
@@ -856,7 +856,7 @@ function candidateAdvance(
   project: JsonObject,
   targetStage: string,
   now: number,
-  partsCheck?: { report: string; root: string },
+  partsCheck?: { report: string; root: string; bytes?: Buffer },
 ): string | null {
   const target = targetStage === 'parts-review' && partsCheck ? 'rigging' : canonicalProjectStage(targetStage);
   const from = canonicalProjectStage(project.stage);
@@ -886,7 +886,8 @@ function candidateAdvance(
   const checkPath = `advances[${asArray(clone.advances).length}].parts_check`;
   if (isPartsCheckMove(entry)) {
     if (!partsCheck) return null;
-    const read = partsCheckRecord(dir, partsCheck.report, partsCheck.root, checkPath);
+    const bytes = partsCheck.bytes;
+    const read = partsCheckRecord(dir, partsCheck.report, partsCheck.root, checkPath, bytes && (() => bytes));
     if ('refusal' in read) return null;
     entry.parts_check = read.record;
   } else if (partsCheck) {
@@ -904,12 +905,15 @@ function candidateAdvance(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true });
+  const pendingPartsCheck = partsCheck?.bytes && { path: partsCheck.report, bytes: partsCheck.bytes };
+  const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true, pendingPartsCheck });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
   if (target === 'accepted' && openDirectionFeedback(checked).length > 0) return null;
-  return partsCheck
-    ? `rig-create advance ${target} ${shellWord(dir)} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`
-    : `rig-create advance ${target} ${shellWord(dir)}`;
+  const command = `rig-create advance ${target} ${shellWord(dir)}`;
+  if (!partsCheck) return command;
+  return partsCheck.bytes
+    ? `${command} --retain-parts-check ${shellWord(partsCheck.report)}`
+    : `${command} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`;
 }
 
 function candidateStepStatus(
@@ -1171,7 +1175,7 @@ function hasCurrentPartsCheck(dir: string, report: string, partsRoot: string): b
 }
 
 function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
-  const root = `${outputRoot('parts')}/rig`;
+  const root = CURRENT_PARTS_CHECK_ROOT;
   const field = 'advances[].parts_check';
   const retained = new Set(asArray(project.advances).filter(isObject).flatMap(entry =>
     isObject(entry.parts_check) && typeof entry.parts_check.path === 'string' ? [entry.parts_check.path] : []));
@@ -1186,7 +1190,14 @@ function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number):
     return command ? { role: 'agent', field: 'stage', awaits: 'project.stage', command,
       act: 'Advance to rigging with the retained check of the recorded parts.' } : undefined;
   }
-  const out = posix.dirname(reportPaths.at(-1)!);
+  const report = reportPaths.at(-1)!;
+  const bytes = recordedPartsCheck(dir, project);
+  if (Buffer.isBuffer(bytes) && newPartsCheckDestination(dir, report)) {
+    const command = candidateAdvance(dir, project, 'rigging', now, { report, root, bytes });
+    if (command) return { role: 'agent', field: 'stage', awaits: 'project.stage', command,
+      act: 'Advance to rigging and retain the check already bound to the recorded parts.' };
+  }
+  const out = posix.dirname(report);
   return { role: 'producer', field, awaits: field,
     command: `(cd ${shellWord(dir)} && test ! -L evidence && test ! -L ${out} && rig-parts check-parts --parts ${root} --out ${out})`,
     act: 'Retain a passing check of the recorded parts in evidence, then run next for the advance to rigging.' };

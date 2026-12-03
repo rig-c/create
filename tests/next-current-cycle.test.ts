@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
@@ -128,8 +128,43 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   let now = 0;
   let directionStep = 0;
   let buildStep = 0;
+  let partsCheckRuns = 0;
   const toldByStage = new Map<string, string>();
   const main = cli.main;
+  const retainPartsCheck = (args: string[], at: number): number => {
+    const retained = 'evidence/parts-check.json';
+    const parts = 'outputs/parts/rig';
+    expect(args).toEqual(['advance', 'rigging', dir, '--retain-parts-check', retained]);
+    expect(existsSync(join(dir, retained))).toBe(false);
+    const recordPath = join(dir, 'project.json');
+    const source = obj(obj(obj(readJson(recordPath).current).parts).report);
+    const reportPath = join(dir, String(source.path));
+    const reportBytes = readFileSync(reportPath);
+    const hash = sha256(reportBytes);
+    expect(source.sha256).toBe(hash);
+
+    for (const [path, byte, code] of [
+      [join(dir, parts, 'parts/torso.png'), '\0', 'PARTS_CHECK_STALE'],
+      [reportPath, '\n', 'PARTS_CHECK_CHANGED'],
+    ] as const) {
+      const original = readFileSync(path);
+      try {
+        appendFileSync(path, byte);
+        const before = treeDigest(dir);
+        expect(() => advanceCommand(args.slice(1), at)).toThrow(expect.objectContaining({ code }));
+        expect(treeDigest(dir), code).toEqual(before);
+      } finally {
+        writeFileSync(path, original);
+      }
+    }
+
+    const exit = main(args, at);
+    expect(exit).toBe(0);
+    expect(readFileSync(join(dir, retained))).toEqual(reportBytes);
+    const arrival = obj(asArray(readJson(recordPath).advances).at(-1));
+    expect(arrival.parts_check).toMatchObject({ path: retained, parts, sha256: hash });
+    return exit;
+  };
   const observePlanMoves = (report: NextReport) => {
     const plans = planMoves(report);
     if (plans.length > 1) throw new Error(`next at ${report.stage} printed ${plans.length} plan moves`);
@@ -203,6 +238,10 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
           expect(commands(report, 'rig-create signoff')).toEqual([]);
           const stages = report.moves.flatMap(move => /^rig-create advance (\S+) /.exec(move.command ?? '')?.[1] ?? []);
           expect(stages.every(stage => STAGE_VALUES.includes(stage))).toBe(true);
+          if (args[1] === 'rigging') {
+            expect(offered).toEqual([`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`]);
+            expect(commands(report, 'rig-parts check-parts')).toEqual([]);
+          }
           if (args[1] === 'direction') {
             expect(report.stage).toBe('motion');
             expect(commands(report, 'rig-create plan propose direction')).toEqual([]);
@@ -230,12 +269,18 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         writers++;
       }
       now = at;
+      if (writer === 'advance' && args[1] === 'rigging') return retainPartsCheck(args, at);
       return main(args, at);
     },
   }));
   Bun.spawnSync = new Proxy(Bun.spawnSync, {
     apply(target, receiver, args) {
       const [command, options] = args;
+      if (Array.isArray(command) && command.includes('check-parts')) {
+        expect(options?.cwd).toBe(dir);
+        expect(command.slice(2)).toEqual(['check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check']);
+        expect(++partsCheckRuns).toBe(1);
+      }
       if (options?.cwd === dir && Array.isArray(command) && typeof command[1] === 'string') {
         if (command[1].endsWith('/rigc.cjs') && command[2] === 'render') {
           const { report, offered } = assertOffered('rigc render', now);
@@ -256,13 +301,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
           } finally { writeFileSync(spec, original); }
         }
         if (command[1].endsWith('/rig-parts.cjs') && typeof command[2] === 'string') {
-          const prefix = `rig-parts ${command[2]}`;
-          // The retained boundary report is distinct from the staged output check.
-          if (command[2] === 'check-parts' && command.includes('outputs/parts/rig')) {
-            const report = nextProject(dir, now);
-            expect(commands(report, prefix)).toHaveLength(1);
-            expect(commands(report, 'rig-create advance rigging')).toEqual([]);
-          } else assertOffered(prefix, now);
+          assertOffered(`rig-parts ${command[2]}`, now);
         }
       }
       return Reflect.apply(target, receiver, args);
@@ -282,6 +321,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
     },
   } : undefined, !skipSignoffs);
+  expect(partsCheckRuns).toBe(1);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;

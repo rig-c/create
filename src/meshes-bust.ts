@@ -11,9 +11,9 @@
  * every `additions[].value`, since a later sentence can carry the exclusion.
  * A value that is not an object is not read: free-text values predate this shape.
  */
-import { asArray, isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { answerValueCandidates, pushDatedValueFindings } from './answer-value-candidates.ts';
+import { isObject, itemFor, type Ctx, type Finding } from './check.ts';
 import { refuse } from './refusal.ts';
-import { INTERVIEW_DECISION_VALUE_SINCE } from './rig-version.ts';
 import { STEP_PLAN_SOURCE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -26,45 +26,31 @@ export const BUST_DEFAULT = 'default';
 /** Keys that Create's code actually reads from a `meshes` value (`checkMeshesBust`). */
 export const MESHES_READ_KEYS = ['bust'] as const;
 
+const MESHES_KEY_HINT = `read keys: ${MESHES_READ_KEYS.join(', ')} (record {} for the default bust, or { "bust": "${BUST_DEFAULT}" | { "excluded": true, "reason": "…" } })`;
+
 function valuesOf(ctx: Ctx): { value: Json | undefined; path: string }[] {
   const item = itemFor(ctx, MESHES_WAYPOINT);
   if (item === undefined) return [];
   const s = item.state;
-  const out: { value: Json | undefined; path: string }[] = [];
-  if (s.state === 'user') out.push({ value: s.answer.value, path: `${item.path}.value` });
-  else if (s.state !== 'delegated') return [];
+  if (s.state !== 'user' && s.state !== 'delegated') return [];
   // A user sentence that left part open carries the agent's choice beside it
   // (docs/INTERVIEW.md), so the decision is read on both states.
-  if (isObject(s.answer.agent_decision)) {
-    out.push({ value: s.answer.agent_decision.value, path: `${item.path}.agent_decision.value` });
-  }
-  asArray(s.answer.additions).forEach((add, i) => {
-    if (isObject(add)) out.push({ value: add.value, path: `${item.path}.additions[${i}].value` });
-  });
-  return out;
+  return answerValueCandidates(s.answer, item.path)
+    .filter(candidate => s.state === 'user' || candidate.kind !== 'value');
 }
 
 /** Findings for a step-plan (`--value-file`) `meshes` answer whose value is not an object or carries unread keys. */
 export function meshesStepPlanKeyFindings(answer: JsonObject, itemPath: string): { finding: Finding; at: Json | undefined }[] {
   if (answer.source !== STEP_PLAN_SOURCE && !isObject(answer.step_plan)) return [];
-  const candidates: { value: Json | undefined; path: string; at: Json | undefined }[] = [];
-  if ('value' in answer) candidates.push({ value: answer.value, path: `${itemPath}.value`, at: answer.at });
-  if (isObject(answer.agent_decision) && 'value' in answer.agent_decision) {
-    candidates.push({ value: answer.agent_decision.value, path: `${itemPath}.agent_decision.value`, at: answer.agent_decision.at ?? answer.at });
-  }
-  asArray(answer.additions).forEach((add, i) => {
-    if (isObject(add) && 'value' in add) candidates.push({ value: add.value, path: `${itemPath}.additions[${i}].value`, at: 'at' in add ? add.at : answer.at });
-  });
-  const readKeys = MESHES_READ_KEYS.join(', ');
   const findings: { finding: Finding; at: Json | undefined }[] = [];
-  for (const { value, path, at } of candidates) {
+  for (const { value, path, at } of answerValueCandidates(answer, itemPath)) {
     if (!isObject(value)) {
       findings.push({
         at,
         finding: {
           code: 'MESHES_KEY_UNKNOWN',
           path,
-          message: `${path}: meshes value must be an object (got ${JSON.stringify(value ?? null)}); read keys: ${readKeys} (record {} for the default bust, or { "bust": "${BUST_DEFAULT}" | { "excluded": true, "reason": "…" } })`,
+          message: `${path}: meshes value must be an object (got ${JSON.stringify(value ?? null)}); ${MESHES_KEY_HINT}`,
         },
       });
       continue;
@@ -76,7 +62,7 @@ export function meshesStepPlanKeyFindings(answer: JsonObject, itemPath: string):
       finding: {
         code: 'MESHES_KEY_UNKNOWN',
         path,
-        message: `${path}: unknown key ${unknown.map(key => JSON.stringify(key)).join(', ')} in meshes value; read keys: ${readKeys} (record {} for the default bust, or { "bust": "${BUST_DEFAULT}" | { "excluded": true, "reason": "…" } })`,
+        message: `${path}: unknown key ${unknown.map(key => JSON.stringify(key)).join(', ')} in meshes value; ${MESHES_KEY_HINT}`,
       },
     });
   }
@@ -97,12 +83,7 @@ export function checkMeshesBust(ctx: Ctx): void {
     : item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer
     : isObject(item.raw) ? item.raw : null;
   if (item !== undefined && answer !== null) {
-    for (const { finding, at } of meshesStepPlanKeyFindings(answer, item.path)) {
-      const time = typeof at === 'string' ? Date.parse(at) : NaN;
-      if (Number.isFinite(time) && time < Date.parse(INTERVIEW_DECISION_VALUE_SINCE)) {
-        ctx.warnings.push({ ...finding, message: `${finding.message}; record dated ${String(at)} predates ${INTERVIEW_DECISION_VALUE_SINCE}, so preserve it and record a valid meshes value with the next decision` });
-      } else ctx.refusals.push(finding);
-    }
+    pushDatedValueFindings(ctx, meshesStepPlanKeyFindings(answer, item.path), 'record a valid meshes value with the next decision');
   }
   for (const { value, path } of valuesOf(ctx)) {
     if (!isObject(value) || !('bust' in value)) continue;

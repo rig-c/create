@@ -5,6 +5,8 @@ import { BODY_YAW_DIAL_BONE } from '@rig-c/parts/src/turn.ts';
 import { dirname, isAbsolute, join, posix, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectItems, isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { answerValueCandidates, INTERVIEW_DECISION_VALUE_SINCE, pushDatedValueFindings } from './answer-value-candidates.ts';
+export { INTERVIEW_DECISION_VALUE_SINCE };
 import { literalFile } from './choices.ts';
 import { configInputReferences } from './config-inputs.ts';
 import { refuse } from './refusal.ts';
@@ -871,9 +873,6 @@ function depthAnswer(project: JsonObject, collection: JsonObject | null = null):
 /** Records dated from this day refuse an invalid turn `body`; earlier records WARN (#1000, #1003). */
 export const TURN_BODY_SINCE = '2026-11-25T00:00:00Z';
 
-/** Records dated from this day refuse an unknown `turn` value or step-plan `meshes` key; earlier records WARN (#1322). */
-export const INTERVIEW_DECISION_VALUE_SINCE = '2026-12-03T00:00:00Z';
-
 /** Every `turn` value that Create's readers accept (`depthAnswer`, `turnBodyFindings`, `TURN_OPTIONS`). */
 export const ACCEPTED_TURN_VALUES = [
   { mode: 'fixed' },
@@ -889,18 +888,10 @@ export function isAcceptedTurnValue(value: Json | undefined): boolean {
     && value.mode === 'depth' && value.body === true;
 }
 
-function turnValueCandidates(answer: JsonObject, itemPath: string): { value: Json | undefined; path: string; at: Json | undefined }[] {
-  const candidates: { value: Json | undefined; path: string; at: Json | undefined }[] = [];
+function turnValueCandidates(answer: JsonObject, itemPath: string) {
   const pendingOther = answer.value === null && isObject(answer.choice)
     && asArray(answer.asks).some(ask => isObject(ask) && ask.state === 'other-pending');
-  if ('value' in answer && !pendingOther) candidates.push({ value: answer.value, path: `${itemPath}.value`, at: answer.at });
-  if (isObject(answer.agent_decision) && 'value' in answer.agent_decision) {
-    candidates.push({ value: answer.agent_decision.value, path: `${itemPath}.agent_decision.value`, at: answer.agent_decision.at });
-  }
-  asArray(answer.additions).forEach((add, i) => {
-    if (isObject(add) && 'value' in add) candidates.push({ value: add.value, path: `${itemPath}.additions[${i}].value`, at: 'at' in add ? add.at : answer.at });
-  });
-  return candidates;
+  return answerValueCandidates(answer, itemPath).filter(candidate => !(pendingOther && candidate.kind === 'value'));
 }
 
 function isBodyOnlyMismatch(value: Json | undefined): boolean {
@@ -959,18 +950,9 @@ export function checkTurnValue(ctx: Ctx): void {
     ? item.state.answer
     : isObject(item.raw) ? item.raw : null;
   if (answer === null) return;
-  for (const { finding, at } of turnBodyFindings(answer, item.path)) {
-    const time = typeof at === 'string' ? Date.parse(at) : NaN;
-    if (Number.isFinite(time) && time < Date.parse(TURN_BODY_SINCE)) {
-      ctx.warnings.push({ ...finding, message: `${finding.message}; record dated ${String(at)} predates ${TURN_BODY_SINCE}, so preserve it and record a valid turn value with the next answer or decision` });
-    } else ctx.refusals.push(finding);
-  }
-  for (const { finding, at } of turnUnknownValueFindings(answer, item.path)) {
-    const time = typeof at === 'string' ? Date.parse(at) : NaN;
-    if (Number.isFinite(time) && time < Date.parse(INTERVIEW_DECISION_VALUE_SINCE)) {
-      ctx.warnings.push({ ...finding, message: `${finding.message}; record dated ${String(at)} predates ${INTERVIEW_DECISION_VALUE_SINCE}, so preserve it and record a valid turn value with the next answer or decision` });
-    } else ctx.refusals.push(finding);
-  }
+  const remedy = 'record a valid turn value with the next answer or decision';
+  pushDatedValueFindings(ctx, turnBodyFindings(answer, item.path), remedy, TURN_BODY_SINCE);
+  pushDatedValueFindings(ctx, turnUnknownValueFindings(answer, item.path), remedy);
 }
 
 /** The optional depth step is drafted before its rigging-interview approval, just like the other rig steps. */

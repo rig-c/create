@@ -3,6 +3,7 @@ import type { Finding } from './check.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
+import { afterWriteTime } from './write-time.ts';
 
 export const OWNER_CHAT_SOURCE = 'owner chat, relayed';
 export const OWNER_CHAT_FLAGS = ['--owner-chat', '--said-at', '--relayed-by'];
@@ -53,8 +54,9 @@ export function ownerChatFinding(record: JsonObject, path: string, words = recor
       ? '`at` is missing or blank; keep the write timestamp `at` on the record'
       : `\`at\` ${JSON.stringify(record.at)} is not a valid timestamp; keep the write timestamp \`at\` on the record`);
   }
-  if (saidValid && atValid && Date.parse(said) > atMs) {
-    problems.push(`\`said_at\` ${said} is after the write time \`at\` ${atText}; pass the time the owner spoke with --said-at, not a later one`);
+  if (saidValid && atValid) {
+    const future = afterWriteTime('said_at', said, atText);
+    if (future) problems.push(`${future}; pass the time the owner spoke with --said-at, not a later one`);
   }
   const actFields = (['actId', 'act_id'] as const).filter(key => record[key] !== undefined);
   if (actFields.length > 0) {

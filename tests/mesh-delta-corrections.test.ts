@@ -114,6 +114,19 @@ function check(dir: string, project: JsonObject) {
   return ctx.refusals.map(finding => finding.code);
 }
 
+test('a future mesh act is refused before applying or recording its edits', () => {
+  const f = fixture(entry('left'));
+  const before = readFileSync(f.record);
+  const dirs = readdirSync(f.derived);
+  const at = new Date(now + 1).toISOString();
+  expect(() => applyMeshDeltaCorrections(f.dir, { ...f.act, at }, f.paths, now)).toThrow(expect.objectContaining({
+    code: 'CORRECTION_MESH_DELTA_INVALID',
+    message: expect.stringContaining(`\`act.at\` ${at} is after the write time \`at\` ${new Date(now).toISOString()}; the timestamp is in the future`),
+  }));
+  expect(readFileSync(f.record)).toEqual(before);
+  expect(readdirSync(f.derived)).toEqual(dirs);
+});
+
 test.each([
   ['missing path', { path: undefined }, 'CORRECTION_MALFORMED'],
   ['missing SHA', { sha256: undefined }, 'CORRECTION_MALFORMED'],

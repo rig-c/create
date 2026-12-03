@@ -53,7 +53,7 @@ export const RECORD_HELP = `record:
                  after). <producer out> must be a folder beside outputs/rig/ (normally outputs/rig.next) or outputs/rig itself,
                  holding the parts rig output with run.json (rig-run/1) or build-run.json (rig-run/2 or rig-run/3), check/check.json
                  (rig-parts-check/1), check/build/ with its run.json (rigc-run/1), and optional check/check-run.json (rig-run/2)
-                 and render-run.json (rigc-run/2). --config must be the config the run names by sha256. --by defaults to agent.
+                 and render-run.json (rigc-run/2). --config must match the config path and sha256 in the Parts run. --by defaults to agent.
   rig-create record motion [<dir>] --from <render out> [--by <who>] [--json]
                  record rigc frames.json and its render tree beside outputs/motion/, with render-run.json when present.
   rig-create record direction [<dir>] --from <compose out> --direction specs/direction/direction.json [--by <who>] [--json]
@@ -378,7 +378,7 @@ function bindRigPartsInput(dir: string, project: JsonObject, from: string, rig: 
 }
 
 function recordPartsOrRig(
-  dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, config: string, at: string,
+  dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, configArg: string, at: string,
   files: FileHash[], byPath: Map<string, string>,
 ): RecordDetails {
   const root = outputRoot(kind);
@@ -409,18 +409,25 @@ function recordPartsOrRig(
     }
   }
   const run = primaryRun.record;
+  const configRun = run.config as FileHash;
+  const receipt = `${from}/${primaryRunRel}`;
+  // The Parts producer reports the path relative to its output folder, before Create installs that folder.
+  const config = kind === 'rig' ? posix.normalize(posix.join(posix.dirname(receipt), configRun.path)) : configArg;
+  if (config !== configArg) {
+    return refuse('RECORD_CONFIG_MISMATCH', `record rig --config ${configArg}: ${receipt}.config.path resolves to ${config}; pass that exact config inside the project or rebuild with the intended config`);
+  }
 
   let configBytes: Buffer;
   try { configBytes = readFileSync(literalFile(dir, config)); }
   catch { return refuse('RECORD_CONFIG_MISMATCH', `record ${kind} --config ${config}: expected a regular file inside the project`); }
-  const configRun = run.config as JsonObject;
-  if (sha256(configBytes) !== configRun.sha256) {
-    refuse('RECORD_CONFIG_MISMATCH', `record ${kind} --config ${config}: its sha256 ${sha256(configBytes)} differs from the config ${String(configRun.sha256)} that ${from}/${primaryRunRel} names; pass the config the ${kind === 'parts' ? 'parts were assembled' : 'rig was built'} from`);
+  const configDigest = sha256(configBytes);
+  if (configDigest !== configRun.sha256) {
+    refuse('RECORD_CONFIG_MISMATCH', `record ${kind} --config ${config}: its sha256 ${configDigest} differs from the config ${configRun.sha256} that ${receipt} names; pass the config the ${kind === 'parts' ? 'parts were assembled' : 'rig was built'} from`);
   }
   if (!builtFromNameAllowed(config)) {
     refuse('RECORD_BUILT_FROM_INVALID', `record ${kind} --config ${config}: a run record is provenance and never a built_from input; name the config file`);
   }
-  const builtFrom: { path: string; sha256: string }[] = [{ path: config, sha256: sha256(configBytes) }];
+  const builtFrom: FileHash[] = [{ path: config, sha256: configRun.sha256 }];
   if (kind === 'rig' && !hasBuildRun) {
     const parts = bindRigPartsInput(dir, project, from, run, checkRun);
     if (parts) builtFrom.push(parts);

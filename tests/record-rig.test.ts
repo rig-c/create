@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject as checkProjectAt } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
-import { isRunRecordFile, outputSetHash, treeFiles } from '../src/current.ts';
+import { currentRigConfigBinding, isRunRecordFile, outputSetHash, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { inputCommand } from '../src/inputs.ts';
 import { nextProject } from '../src/next.ts';
@@ -13,12 +13,14 @@ import { PINNED_PACKAGES } from '../src/pins.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
+import { handoff } from '../src/review.ts';
 import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, testClock } from './clock.ts';
 import { copyLegacyCurrentExample, fixture } from './fixtures.ts';
-import { cli, gitEnv, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
+import { cli, gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+import { stageDraftRigOut } from './rig-producer-fixture.ts';
 
 const PRODUCER = join(TEMPLATES_DIR, 'example-draft');
 const NEXT = 'outputs/rig.next';
@@ -36,7 +38,7 @@ function write(dir: string, path: string, bytes: string | Buffer): void {
 
 /** A synthetic producer output: the example draft's parts rig and core build, with a check report bound to its model. */
 function producerOut(dir: string, at = NEXT): void {
-  copyDraftRigOut(join(dir, at));
+  stageDraftRigOut(join(dir, at), join(dir, CONFIG));
   const model = sha(readFileSync(join(dir, at, 'check/build/skeleton.model.json')));
   write(dir, `${at}/check/check.json`, `${JSON.stringify({ spec: 'rig-parts-check/1', bar_outcomes: {}, build: { model_sha256: model }, PASS: true }, null, 1)}\n`);
 }
@@ -108,6 +110,52 @@ test('a changed requirements file cited only by the rig check makes the recorded
   expect(rig(dir).built_from).toContainEqual({ path: requirements, sha256: sha(bytes) });
   write(dir, requirements, '{"changed":true}\n');
   expect(checkProject(dir).warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+});
+
+test('#1306 a digest tie cannot substitute an alias for the producer config', () => {
+  const dir = join(tempDir('rig-create-test-'), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  const installed = join(dir, 'outputs/rig');
+  const staged = join(dir, NEXT);
+  cpSync(installed, staged, { recursive: true });
+  const configBytes = readFileSync(join(dir, CONFIG));
+  const alias = 'specs/rig/config-alias.json';
+  const tiedCopy = 'specs/rig/config-copy.json';
+  write(dir, alias, configBytes);
+  write(dir, tiedCopy, configBytes);
+
+  // Synthetic check report and its covering receipt: check read the tied copy.
+  const reportPath = `${NEXT}/check/check.json`;
+  const report = JSON.parse(readFileSync(join(dir, reportPath), 'utf8')) as {
+    requirements: { file: { path: string; sha256: string } };
+  };
+  Object.assign(report.requirements.file, { path: `../../../${tiedCopy}`, sha256: sha(configBytes) });
+  const reportBytes = JSON.stringify(report);
+  write(dir, reportPath, reportBytes);
+  const stampPath = `${NEXT}/check/check-run.json`;
+  const stamp = JSON.parse(readFileSync(join(dir, stampPath), 'utf8')) as { outputs: { path: string; sha256: string }[] };
+  stamp.outputs.find(file => file.path === 'check.json')!.sha256 = sha(reportBytes);
+  write(dir, stampPath, JSON.stringify(stamp));
+
+  const before = readFileSync(join(dir, 'project.json'));
+  const installedBefore = treeDigest(installed);
+  const stagedBefore = treeDigest(staged);
+  refused(() => recordCommand(['rig', dir, '--from', NEXT, '--config', alias], testClock.now()), 'RECORD_CONFIG_MISMATCH');
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  expect(treeDigest(installed)).toEqual(installedBefore);
+  expect(treeDigest(staged)).toEqual(stagedBefore);
+
+  expect(record(dir).exit).toBe(0);
+  const project = read(dir);
+  expect(rig(dir).built_from).toEqual(expect.arrayContaining([CONFIG, tiedCopy].map(path => ({ path, sha256: sha(configBytes) }))));
+  expect(currentRigConfigBinding(dir, project)).toBeUndefined();
+  expect(checkProject(dir).warnings).toContainEqual(expect.objectContaining({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS' }));
+  const now = testClock.now();
+  expect(handoff(dir, null, now).ok).toBe(true);
+  write(dir, CONFIG, Buffer.concat([configBytes, Buffer.from('\n')]));
+  expect(checkProject(dir).warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+  expect(nextProject(dir, now).moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+  refused(() => handoff(dir, null, now), 'OUTPUT_STALE');
 });
 
 test('a second record replaces outputs/rig and deletes the old tree, leaving no copy beside it', () => {

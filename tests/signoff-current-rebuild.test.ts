@@ -10,7 +10,8 @@ import { stageIndex } from '../src/stages.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, signoffCommand, testClock } from './clock.ts';
 import { arr, fixture, obj, plantLegacyReopen } from './fixtures.ts';
-import { treeDigest, copyDraftRigOut } from './helpers.ts';
+import { treeDigest } from './helpers.ts';
+import { stageDraftRigOut } from './rig-producer-fixture.ts';
 
 const producer = join(TEMPLATES_DIR, 'example-draft');
 const root = 'outputs/rig';
@@ -24,7 +25,7 @@ const record = (dir: string) => recordCommand(['rig', dir, '--from', staged, '--
 afterEach(() => testClock.reset());
 
 function stageProducerOutput(dir: string, revision: number): void {
-  copyDraftRigOut(join(dir, staged));
+  stageDraftRigOut(join(dir, staged), join(dir, config));
   const report = JSON.stringify({ revision });
   writeFileSync(join(dir, staged, 'mesh_report.json'), report);
   const runFile = join(dir, staged, 'run.json');

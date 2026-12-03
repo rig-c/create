@@ -28,7 +28,8 @@ import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
-import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
+import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
+import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
@@ -2790,7 +2791,7 @@ test('#1030 canonical rig replacement surfaces stale adopted motion then stale a
   const producer = join(REPO, 'templates/example-draft');
   const from = 'outputs/rig.next';
   const config = 'specs/rig/config.json';
-  copyDraftRigOut(join(dir, from));
+  stageDraftRigOut(join(dir, from), join(dir, config));
   mkdirSync(dirname(join(dir, config)), { recursive: true });
   cpSync(join(producer, 'config.json'), join(dir, config));
   cpSync(join(producer, 'interview-requirements.json'), join(dirname(join(dir, config)), 'interview-requirements.json'));

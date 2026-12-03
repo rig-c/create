@@ -10,6 +10,7 @@ import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig,
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding } from './owner-chat.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { sorted } from './step-hash.ts';
@@ -168,6 +169,11 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
   const at = `${path}.target`;
   const remedy = current ? currentRemedy(kind, stage) : `numbered ${stage} signatures are read-only — restore the signed target and reviewed inputs, or record current.${kind} with rig-create record ${kind} and relay owner chat sign-off with rig-create signoff ${stage} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`;
   const fix = historical ? 'restore the original signature and its bound evidence' : remedy;
+  if (current && !historical && !missing) {
+    (legacy ? warnings : refusals).push(withProjectRestore(code, at, reason,
+      `Restore the matching reviewed current.${kind} record with its signed bytes. If rebuilding, use rig-create record ${kind} and relay a new ${stage} signoff.`));
+    return;
+  }
   (legacy ? warnings : refusals).push({ code, path: at, message: `${at}: ${reason}; ${fix}` });
 }
 

@@ -59,6 +59,24 @@ under [Versions](#versions).
 
 Keep earlier numbered records and their referenced evidence when using a historical reader.
 
+### Moving an accepted project
+
+Copy the project directory with its original `outputs/` and any bound inputs
+outside Git, such as a layer under `derived/`. Keep the recorded bytes at the
+same project-relative paths. A Git clone carries only tracked files, which
+normally include `outputs/parts/` but omit the current rig, motion and
+direction output trees. When starting from a clone, copy the missing bound
+files from the source project. Run `rig-create interview --check <dir>` to
+verify the restored project and its existing signoffs.
+
+If the original files are unavailable, restore the authored inputs and use
+the existing producer and `rig-create record` commands to rebuild upstream
+first: parts, rig, motion, then direction. Use `rig-create next <dir>` to
+inspect the findings and any available moves. Refresh any composition options
+whose recorded context changed. If the project has a signoff whose target
+changed, relay a new signoff using the owner's words. Run
+`rig-create interview --check <dir>` after recovery.
+
 ## Stages
 
 Use the stage names to see where work stands. The usual sequence is:

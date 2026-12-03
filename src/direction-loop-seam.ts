@@ -2,6 +2,7 @@ import { readFileSync } from './check-reads.ts';
 import { isObject, type Finding } from './check.ts';
 import { literalFile, sha256 } from './choices.ts';
 import type { MotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { withProjectRestore } from './project-carry.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const COMPOSE_CHECK_PATH = 'check/check.json';
@@ -53,7 +54,12 @@ export function directionLoopSeamFindings(
     return invalid('current.direction.report', 'expected the binding for check/check.json from the direction inventory');
   }
   const report = boundJson(COMPOSE_CHECK_PATH);
-  if (report?.spec !== 'rig-parts-check/1') return invalid(reportPath, 'expected inventory-bound rig-parts-check/1 bytes');
+  if (report?.spec !== 'rig-parts-check/1') {
+    const why = 'expected inventory-bound rig-parts-check/1 bytes';
+    return from === 'outputs/direction'
+      ? [withProjectRestore('DIRECTION_LOOP_SEAM_INVALID', reportPath, why, `If rebuilding, ${remedy}.`)]
+      : invalid(reportPath, why);
+  }
   const seam = report.loop_seam;
   if (seam === undefined) return policy ? [{ code: 'DIRECTION_LOOP_SEAM_MISSING', path: seamPath,
     message: `${seamPath}: the declared loop seam budget requires embedded Parts evidence; ${remedy}` }] : [];

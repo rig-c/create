@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import type { NextReport } from '../src/next.ts';
-import { tempDir } from './helpers.ts';
+import { gitEnv, run as runProcess, tempDir } from './helpers.ts';
 
 function run(...args: string[]): { exit: number; stdout: string; stderr: string } {
   let stdout = '';
@@ -26,6 +26,46 @@ function copyExample(name: 'example-current' | 'example-chain'): string {
   cpSync(join(import.meta.dir, '../templates', name), dir, { recursive: true });
   return dir;
 }
+
+test('an accepted clone recovers its signed record by restoring the original bound files', () => {
+  const source = copyExample('example-current');
+  const clone = join(tempDir(), 'clone');
+  const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
+  for (const args of [
+    ['init', '-q'],
+    ['add', '--', '.', ':(exclude)outputs'],
+    ['commit', '-qm', 'Project without outputs'],
+    ['clone', '-q', source, clone],
+  ]) {
+    const result = runProcess(['git', ...args], source, env);
+    expect(result.code, result.stderr).toBe(0);
+  }
+
+  const checked = run('interview', '--check', clone);
+  expect(checked.exit).toBe(1);
+  const next = run('next', clone, '--json');
+  expect(next.exit).toBe(0);
+  const report = JSON.parse(next.stdout) as NextReport;
+  expect(report.accepted).toBe(false);
+  expect(report.refusals.map(finding => finding.code).sort()).toEqual([
+    'DIRECTION_LOOP_SEAM_INVALID', 'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
+    'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE',
+  ]);
+  expect(report.warnings?.map(finding => finding.code)).toEqual(Array<string>(4).fill('OUTPUT_STALE'));
+  for (const finding of report.refusals) {
+    expect(finding.fix).toContain('Copy the original outputs/ and any missing bound inputs');
+    expect(checked.stdout).toContain(finding.fix);
+  }
+  expect(report.refusals.find(finding => finding.field === 'signoffs[0].target')?.fix)
+    .toContain('rig-create record parts');
+
+  cpSync(join(source, 'outputs'), join(clone, 'outputs'), { recursive: true });
+  cpSync(join(source, 'derived/layers'), join(clone, 'derived/layers'), { recursive: true });
+  const restored = run('interview', '--check', clone);
+  expect(restored.exit).toBe(0);
+  expect(restored.stdout).toContain('clean: 0 warnings; the record is complete for stage accepted');
+  expect(readFileSync(join(clone, 'project.json'))).toEqual(readFileSync(join(source, 'project.json')));
+});
 
 test('clean current next and handoff keep their output shapes', () => {
   const dir = copyExample('example-current');

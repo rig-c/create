@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { lstatSync, readFileSync } from './check-reads.ts';
 import { isObject, type Finding } from './check.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { literalFile } from './choices.ts';
 import { sha256 } from './current.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -79,7 +80,11 @@ export function motionLoopSeamFindings(
 
   const frames = boundJson('frames.json');
   if (frames?.spec !== 'rigc-frames/1' || !Array.isArray(frames.sets) || frames.sets.length === 0) {
-    return [invalid(`${from}/frames.json`, 'expected the bound rigc-frames/1 inventory for the seam reports')];
+    const path = `${from}/frames.json`;
+    const why = 'expected the bound rigc-frames/1 inventory for the seam reports';
+    return [from === 'outputs/motion'
+      ? withProjectRestore('MOTION_LOOP_SEAM_INVALID', path, why, `If rebuilding, ${rerender}.`)
+      : invalid(path, why)];
   }
   const findings: Finding[] = [];
   for (const set of frames.sets) {

@@ -697,3 +697,42 @@ test('#514 a later date alone does not retrofit the new question into historical
   const dir = fixture(p => { obj(p.interview).date = '2026-11-14T01:00:00Z'; });
   expect(checkProject(dir).refusals).not.toContainEqual(expect.objectContaining({ code: 'WAYPOINT_MISSING', path: 'interview.waypoints[turn]' }));
 });
+
+test('#1327 advance text prints the recorded legacy stage on the left while canonical and --json stay unchanged', () => {
+  const legacyDir = partsProject('plan-approved');
+  const cliResult = Bun.spawnSync([process.execPath, ...clockedCli(), 'advance', 'parts', legacyDir], { stdout: 'pipe', stderr: 'pipe' });
+  expect({ exitCode: cliResult.exitCode, stdout: cliResult.stdout.toString(), stderr: cliResult.stderr.toString() }).toEqual({
+    exitCode: 0, stdout: 'advance: plan-approved -> parts\n', stderr: '',
+  });
+  const storedLegacy = obj(arr(read(legacyDir).advances).at(-1));
+  expect(storedLegacy).toMatchObject({ from_stage: 'parts', stage: 'parts', order: PROJECT_STAGE_ORDER });
+  expect(codes(legacyDir)).toEqual([]);
+
+  const arrivalDir = interviewArrival('rigging-interview');
+  const boundary = obj(arr(read(arrivalDir).advances).find(raw => obj(raw).stage === 'parts-review'));
+  const receipt = obj(boundary.parts_check);
+  const arrivalText = advanceCommand(['rigging', arrivalDir, '--parts-check', String(receipt.path), '--parts', String(receipt.parts)]);
+  expect(arrivalText.exit).toBe(0);
+  expect(arrivalText.stdout.split('\n')[0]).toBe('advance: parts-review -> rigging');
+  expect(arrivalText.stdout.split('\n')[1]).toContain('parts check ');
+
+  const legacyJsonDir = partsProject('plan-approved');
+  const legacyJson = advanceCommand(['parts', legacyJsonDir, '--json']);
+  expect(legacyJson.exit).toBe(0);
+  expect(JSON.parse(legacyJson.stdout)).toEqual(obj(arr(read(legacyJsonDir).advances).at(-1)));
+  expect(Object.keys(JSON.parse(legacyJson.stdout))).toEqual([
+    'stage', 'from_stage', 'at', 'post_not_passed', 'order', 'signoffs_before', 'signoff', 'steps_before',
+  ]);
+  expect(codes(legacyJsonDir)).toEqual([]);
+
+  const canonicalDir = partsProject('parts');
+  expect(advanceCommand(['parts', canonicalDir])).toEqual({ stdout: 'advance: parts -> parts', exit: 0 });
+  for (const id of ['seethrough', 'assemble']) {
+    status(canonicalDir, id, 'in-progress');
+    status(canonicalDir, id, 'done');
+  }
+  const canonicalExit = advanceCommand(['rigging', canonicalDir, ...withPartsCheck(canonicalDir)]);
+  expect(canonicalExit.exit).toBe(0);
+  expect(canonicalExit.stdout.split('\n')[0]).toBe('advance: parts -> rigging');
+  expect(codes(canonicalDir)).toEqual([]);
+});

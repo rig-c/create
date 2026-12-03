@@ -1,9 +1,13 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import type { Finding } from '../src/check.ts';
+import { commentEntry } from '../src/comment-record.ts';
 import { isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
+import { decodeReviewAct } from '../src/review-act.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
 
@@ -155,4 +159,56 @@ test('record parts moves the warning baseline and preserves the historical advan
   expect(membership(invoke<{ warnings: Finding[] }>(dir, 'interview', '--check'))).toEqual([]);
   expect(read(dir, 'project.json').advances).toEqual(before);
   expect(readFileSync(join(dir, report))).toEqual(bytes);
+});
+
+test('a split rig with unchanged membership needs the displayed manifest identity or a later acknowledged display', () => {
+  const dir = tempDir('rig-parts-split-review-');
+  cpSync(EXAMPLE, dir, { recursive: true });
+  const project = read(dir, 'project.json');
+  const path = 'outputs/parts/rig/parts.json';
+  const built = sha256(readFileSync(join(dir, path)));
+  const shown = sha256('synthetic older manifest');
+  const boundary = (project.advances as JsonObject[])[0]!.parts_check as JsonObject;
+  const reportPath = String(boundary.path);
+  const report = read(dir, reportPath);
+  (report.inputs as JsonObject[]).find(row => row.path === 'parts.json')!.sha256 = shown;
+  boundary.sha256 = write(dir, reportPath, report);
+
+  const jobId = 'synthetic-parts-review';
+  const publicationId = 'part-display-1';
+  const projectSha = sha256('synthetic displayed record');
+  const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record: projectSha } } as const;
+  const bytes = JSON.stringify({
+    schema: JOB_COMMENT_ONLY_ACT_SCHEMA, jobId, publicationId, actId: 'comment-1', kind: 'comments',
+    at: '2026-12-03T00:00:13Z',
+    authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'owner', role: 'owner' } },
+    source: {
+      sourceHash: sha256('synthetic source'), projectHash: projectSha, package: { id: 'create', revision: 'synthetic' },
+      selector: result.selector, model: null, direction: null, optionSet: null, plan: null, appliedResult: null,
+      parts: { enumeratorVersion: '2.72.0', manifest: { path, sha256: shown }, images: [] },
+    },
+    value: { comments: [{ text: 'The displayed Parts are ready.' }] },
+  });
+  const act = decodeReviewAct(bytes, 'comments');
+  project.comments = [commentEntry(act, 'user', null)];
+  project.review_acts = [{ schema: 'rig-create/review-act@1', jobId, actId: act.actId, kind: 'comments', comment: 0, sha256: jobHash(bytes), bytes }];
+  write(dir, 'project.json', project);
+  const original = readFileSync(join(dir, 'project.json'));
+
+  const next = invoke<NextReport>(dir, 'next');
+  expect(next.refusals).toEqual([expect.objectContaining({ code: CODE, field: 'current.rig',
+    message: expect.stringContaining(`manifest ${shown.slice(0, 12)} and the recorded rig consumed ${built.slice(0, 12)}`) })]);
+  expect(next.refusals[0]!.message).toContain('Added (0): []. Removed (0): [].');
+  expect(next.accepted).toBe(false);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(original);
+
+  const acknowledge = (id: string, generation: number, versionHash: string | null): void => {
+    const name = jobHash(JSON.stringify([jobId, id]));
+    writePrivateJson(join(dir, '.rig-create-review/acknowledged-publications', `${name}.json`), {
+      schema: 'rig-create/job-acknowledged@1', jobId, publicationId: id, generation, requestId: id, result, versionHash,
+    });
+  };
+  acknowledge(publicationId, 1, sha256('older parts output version'));
+  acknowledge('part-display-2', 2, publicationVersionHash(original, result));
+  expect(invoke<NextReport>(dir, 'next').refusals).toEqual([]);
 });

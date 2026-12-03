@@ -268,6 +268,24 @@ export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
   }
 }
 
+/** Read the producer's inventory for a retained Parts boundary, keyed by its exact manifest. */
+export function retainedPartsInventory(dir: string, project: JsonObject, manifestSha: string): string[] | undefined {
+  for (const move of asArray(project.advances).filter(isObject).reverse()) {
+    if (!isPartsCheckMove(move) || !isObject(move.parts_check) || move.parts_check.parts !== 'outputs/parts/rig') continue;
+    const receipt = move.parts_check;
+    const bytes = readPartsCheckBytes(dir, receipt.path, 'advances.parts_check.path');
+    if (!Buffer.isBuffer(bytes) || partsCheckFindings(dir, receipt, 'advances.parts_check', false, () => bytes).length) continue;
+    const report = parseReport(bytes);
+    if (!isObject(report?.parts) || !asArray(report.inputs).some(input => isObject(input)
+      && input.path === 'parts.json' && input.status === 'read' && input.sha256 === manifestSha)) continue;
+    const names = report.parts.primary;
+    // Alternates have separate membership semantics in the producer report.
+    if (Array.isArray(report.parts.alternates) && report.parts.alternates.length === 0
+      && Array.isArray(names) && names.every((name): name is string => typeof name === 'string' && name.length > 0)
+      && new Set(names).size === names.length) return names;
+  }
+}
+
 /** The producer's own fields of one reported row, as written; nothing is derived from them. */
 function reportedSummary(row: JsonObject): string {
   const set = row.set === null || row.set === undefined ? '' : `set ${String(row.set)}, `;

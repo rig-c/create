@@ -115,7 +115,8 @@ export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY',
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
 
 function consumingAdvanceTime(
-  project: JsonObject, cursor: ProjectStage, reopens: ReturnType<typeof collectReopens>, forwardWrite: boolean,
+  project: JsonObject, cursor: ProjectStage, recordedStage: string,
+  reopens: ReturnType<typeof collectReopens>, forwardWrite: boolean,
 ): number | undefined {
   const advances = asArray(project.advances);
   const current = isObject(project.current) ? project.current : {};
@@ -126,11 +127,19 @@ function consumingAdvanceTime(
   const candidates = forwardWrite ? advances.slice(-1) : advances;
   for (let index = candidates.length - 1; index >= 0; index--) {
     const move = candidates[index];
-    if (!isObject(move) || move.order !== PROJECT_STAGE_ORDER) continue;
+    if (!isObject(move)) continue;
+    const at = Date.parse(String(move.at));
+    if (move.order === 'split' && !forwardWrite) {
+      const from = stageIndex(String(move.from_stage));
+      const to = stageIndex(String(move.stage));
+      if (from >= 0 && from < to && to >= stageIndex('rig-review') && to <= stageIndex('accepted')
+        && to <= stageIndex(recordedStage) && pairAt <= at && liveSignoff(reopens, 'rig-review', at)) return at;
+      continue;
+    }
+    if (move.order !== PROJECT_STAGE_ORDER) continue;
     const from = STAGE_VALUES.indexOf(String(move.from_stage));
     const to = STAGE_VALUES.indexOf(String(move.stage));
     if (from < 0 || from >= to || to < STAGE_VALUES.indexOf('motion') || to > STAGE_VALUES.indexOf('accepted')) continue;
-    const at = Date.parse(String(move.at));
     if (forwardWrite ? move.stage === cursor : to <= cursorIndex && pairAt <= at && liveSignoff(reopens, 'rig-review', at)) return at;
   }
 }
@@ -1131,7 +1140,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
-    if (membership >= 0 && consumingAdvanceTime(project, options.forwardWrite ? cursor : effectiveCursor, reopens, options.forwardWrite === true) !== undefined) {
+    if (membership >= 0 && consumingAdvanceTime(project, options.forwardWrite ? cursor : effectiveCursor,
+      stage === PAUSED_STAGE ? effectiveStage : stage, reopens, options.forwardWrite === true) !== undefined) {
       refusals.push(...warnings.splice(membership, 1));
     }
     const physicsWarning = plannedRigPhysicsWarning(dir, project, steps);

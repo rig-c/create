@@ -16,7 +16,11 @@ import { successfulBuildReportGates } from './build-report.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
+import { laterAcknowledgedPartsDisplay } from './job-outbox.ts';
+import { retainedPartsInventory } from './parts-check.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
+import { partsReplacementApi } from './record-replacement.ts';
+import { reviewedPartsAct } from './review-act.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -606,35 +610,79 @@ function boundPartNames(dir: string, binding: FileBinding): string[] | undefined
   } catch { /* Only readable, producer-valid manifests can establish changed membership. */ }
 }
 
-function rigPartsMembershipWarning(dir: string, project: JsonObject, parts: JsonObject, run: JsonObject): Finding | undefined {
-  if (parts.adopted !== undefined || run.spec !== 'rig-run/3') return;
+function assembledPartsBinding(dir: string, parts: JsonObject): FileBinding | undefined {
+  if (parts.adopted !== undefined) return;
   const partsRunPath = `${outputRoot('parts')}/${RUN_RECORD_NAME}`;
   if (!isObject(parts.run) || parts.run.path !== partsRunPath) return;
   const baseline = currentPartsManifestHash(parts);
-  const built = currentRigFileBinding(project, 'parts.json');
-  const rig = currentRigFileBinding(project, 'rig/rig.json');
-  if (!baseline || !built || baseline === built.sha256 || !rig) return;
-  if (!producerOutputMatches(run, 'parts.json', built.sha256) || !producerOutputMatches(run, 'rig/rig.json', rig.sha256)
-    || !readBoundFileBytes(dir, rig.path, rig.sha256)) return;
   const stamp = readBoundFileBytes(dir, partsRunPath, parts.run.sha256);
-  if (!stamp) return;
+  if (!baseline || !stamp) return;
   try {
     const { record } = validateRunRecord(stamp, partsRunPath, { specs: ['rig-run/1'], allowAssembleInputs: true });
     if (record.command !== 'assemble' || !Array.isArray(record.inputs) || !producerOutputMatches(record, 'rig/parts.json', baseline)) return;
   } catch { return; }
+  return { path: PARTS_MANIFEST, sha256: baseline };
+}
 
-  const before = boundPartNames(dir, { path: PARTS_MANIFEST, sha256: baseline });
-  const after = boundPartNames(dir, built);
-  if (!before || !after) return;
+function membershipDiff(before: string[], after: string[]): { added: string[]; removed: string[] } {
   const beforeNames = new Set(before);
   const afterNames = new Set(after);
-  const added = after.filter(name => !beforeNames.has(name));
-  const removed = before.filter(name => !afterNames.has(name));
+  return {
+    added: after.filter(name => !beforeNames.has(name)).sort(),
+    removed: before.filter(name => !afterNames.has(name)).sort(),
+  };
+}
+
+function splitRigConsumesParts(dir: string, project: JsonObject, parts: JsonObject, rig: JsonObject, run: JsonObject): boolean {
+  const model = currentRigFileBinding(project, 'rig.json');
+  const input = run.parts_input;
+  if (!model || !producerOutputMatches(run, 'rig.json', model.sha256) || !readBoundFileBytes(dir, model.path, model.sha256)
+    || !isObject(input) || typeof input.path !== 'string' || posix.join(outputRoot('rig'), input.path) !== outputRoot('parts') + '/rig'
+    || !asArray(rig.built_from).some(row => isObject(row) && row.path === outputRoot('parts') && row.sha256 === parts.files_sha256)) return false;
+  if (currentHash(dir, outputRoot('parts')) !== parts.files_sha256) return false;
+  try {
+    const digest = withExternalCheckRead(() => partsReplacementApi().replacementTreeDigest(join(dir, outputRoot('parts'), 'rig')));
+    return digest === input.sha256;
+  } catch { return false; }
+}
+
+function rigPartsMembershipWarning(dir: string, project: JsonObject, rigNode: JsonObject, parts: JsonObject, run: JsonObject): Finding | undefined {
+  const split = run.spec === 'rig-run/1';
+  const reviewed = reviewedPartsAct(project, PARTS_MANIFEST);
+  if (split && !reviewed) return;
+  const baseline = assembledPartsBinding(dir, parts);
+  if (!baseline) return;
+  const built = split
+    ? (splitRigConsumesParts(dir, project, parts, rigNode, run) ? baseline : undefined)
+    : currentRigFileBinding(project, 'parts.json');
+  if (!built) return;
+  if (!split) {
+    const rig = currentRigFileBinding(project, 'rig/rig.json');
+    if (run.spec !== 'rig-run/3' || !rig || !producerOutputMatches(run, 'parts.json', built.sha256)
+      || !producerOutputMatches(run, 'rig/rig.json', rig.sha256) || !readBoundFileBytes(dir, rig.path, rig.sha256)) return;
+  }
+  const shown = reviewed?.source.parts?.manifest.sha256;
+  const compared = shown ?? baseline.sha256;
+  if (compared === built.sha256) return;
+  if (reviewed && built.sha256 === baseline.sha256
+    && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project)) return;
+  const after = boundPartNames(dir, built);
+  if (!after) return;
+  const before = compared === baseline.sha256 ? boundPartNames(dir, baseline) : retainedPartsInventory(dir, project, compared);
+  const remedy = 'Build the rig from the recorded Parts set, or record the intended new set with rig-create record parts, show it with rig-create job open --current parts, then rebuild and record the rig.';
+  if (reviewed) {
+    const diff = before && membershipDiff(before, after);
+    const inventory = before && diff ? ` Reviewed ${before.length} parts; the rig consumed ${after.length}. Added (${diff.added.length}): ${JSON.stringify(diff.added)}. Removed (${diff.removed.length}): ${JSON.stringify(diff.removed)}.` : '';
+    return { code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
+      message: `current.rig: the owner saw Parts manifest ${compared.slice(0, 12)} and the recorded rig consumed ${built.sha256.slice(0, 12)}.${inventory} ${remedy}` };
+  }
+  if (!before) return;
+  const { added, removed } = membershipDiff(before, after);
   if (added.length === 0 && removed.length === 0) return;
   return {
     code: RIG_PARTS_MEMBERSHIP_CHANGED,
     path: 'current.rig',
-    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Build the rig from the recorded Parts set, or record the intended new set with rig-create record parts, show it with rig-create job open --current parts, then rebuild and record the rig.`,
+    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. ${remedy}`,
   };
 }
 
@@ -643,7 +691,7 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
   const { path: runPath, sha256: runDigest } = rig.run;
   const primary = currentRigRun(dir, project);
   const run = primary?.record;
-  const membership = parts && run && rigPartsMembershipWarning(dir, project, parts, run);
+  const membership = parts && run && rigPartsMembershipWarning(dir, project, rig, parts, run);
   if (membership) warnings.push(membership);
   const at = 'current.rig.run';
   if (primary && run?.spec === 'rig-run/1' && !Object.hasOwn(run, 'parts_input')

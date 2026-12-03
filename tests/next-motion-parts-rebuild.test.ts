@@ -12,7 +12,10 @@ function readJson(path: string): JsonObject {
   return JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
 }
 
-test('#1358 next rebuilds stale Parts before offering the rig at motion', () => {
+test.each([
+  ['#1358', ['specs/rig/assemble.json', 'specs/rig/config.json'], 'specs/rig/assemble.json'],
+  ['#1390', ['specs/rig/config.json'], 'specs/rig/config.json'],
+])('%s next rebuilds stale Parts before offering the rig at motion', (issue, editedConfigs, rebuildConfig) => {
   const dir = realpathSync(fixture(project => {
     project.current = { parts: obj(project.current).parts };
     project.stage = 'motion';
@@ -30,9 +33,16 @@ test('#1358 next rebuilds stale Parts before offering the rig at motion', () => 
   }, 'example-current/project.json'));
 
   const seams = [{ part: 'face', neighbour: 'torso' }];
-  for (const config of ['specs/rig/assemble.json', 'specs/rig/config.json']) {
+  for (const config of editedConfigs) {
     const path = join(dir, config);
     writeFileSync(path, `${JSON.stringify({ ...readJson(path), motion_seams: seams })}\n`);
+  }
+
+  if (issue === '#1390') {
+    const rig = run([join(import.meta.dir, '../node_modules/.bin/rig-parts'), 'rig',
+      '--config', 'specs/rig/config.json', '--parts', 'outputs/parts/rig', '--out', 'outputs/rig.next'], dir);
+    expect(rig.code).not.toBe(0);
+    expect(rig.stderr).toContain('ASSEMBLY_CONFIG_STALE');
   }
 
   // Use the checkout's linked producer and run the record writer on the same clock as next.
@@ -52,7 +62,7 @@ test('#1358 next rebuilds stale Parts before offering the rig at motion', () => 
   };
   const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
   const before = readNext();
-  expect(before.warnings).toContainEqual(stale);
+  expect(before.warnings ?? []).toContainEqual(stale);
   expect(before.moves.some(move => /\brig-parts (?:rig|build)\s/.test(move.command ?? ''))).toBe(false);
   const rebuild = before.moves.find(move => move.field === 'current.parts');
   expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
@@ -61,6 +71,7 @@ test('#1358 next rebuilds stale Parts before offering the rig at motion', () => 
   expect(command.match(/\b(?:rig-parts (?:assemble|check-parts)|rig-create record parts)\b/g)).toEqual([
     'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
   ]);
+  expect(command).toContain(`--config ${rebuildConfig}`);
   const human = nextCommand([dir], EXAMPLE_NOW);
   expect(human.exit, human.stderr).toBe(0);
   expect(human.stdout).toContain(command);

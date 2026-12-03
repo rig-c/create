@@ -1393,6 +1393,13 @@ function rigPreparation(spec?: JsonObject): string[] {
   return steps;
 }
 
+function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): string {
+  const current = isObject(project.current) ? project.current : undefined;
+  const rig = isObject(current?.rig) ? current.rig : undefined;
+  const bound = splitOnly ? currentRigConfigBinding(dir, project)?.path : undefined;
+  return amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
+}
+
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
   { flattenedPainting, splitOnly = false }: { flattenedPainting?: string; splitOnly?: boolean }): NextMove {
   const from = `${outputRoot(kind)}.next`;
@@ -1446,9 +1453,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
     const current = isObject(project.current) ? project.current : undefined;
-    const rig = isObject(current?.rig) ? current.rig : undefined;
-    const bound = splitOnly ? currentRigConfigBinding(dir, project)?.path : undefined;
-    const candidate = amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
+    const candidate = rigBuildConfig(dir, project, splitOnly);
     const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
     const spec = compatible ? projectConfig(dir, candidate) : undefined;
     const config = spec ? candidate : '<rig-config.json>';
@@ -2104,6 +2109,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const hasAdoptionSources = hasNumberedOutputs(project);
       const motionAtBoundary = needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
         || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item)));
+      const rigInputConfig = current.rig === undefined && derived.effective_stage === 'rigging'
+        && !retouchPathExists(dir, `${outputRoot('rig')}.next`) ? rigBuildConfig(dir, project) : undefined;
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
         if (awaitingAmendedMotion && kind === 'direction') return [];
@@ -2148,7 +2155,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
         : report.warnings;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
-        currentPath && Boolean(report.amendments?.length), now);
+        currentPath && Boolean(report.amendments?.length), now, rigInputConfig);
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);

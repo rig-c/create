@@ -520,7 +520,8 @@ function freshPartsStage(root: string): string | undefined {
   }
 }
 
-function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObject, finding: Finding, quote: ShellWord, now: number): NextMove | undefined {
+function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObject, finding: Finding, quote: ShellWord, now: number,
+  rigInput?: { config: string; changes: string[] }): NextMove | undefined {
   const field = finding.path;
   const act = `${staleOutputReason('parts', finding)}.`;
   const pending = (why: string): NextMove => ({ role: 'agent', field, awaits: field, command: null, act: `${act} ${why}` });
@@ -578,20 +579,36 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
       return pending(`${config} does not match the recorded assembly reading (${changed.join(', ')}); confirm any config edits or CLI overrides before rebuilding Parts.`);
     }
 
+    // The rig-only seam edit needs a new assembly stamped from the rig input.
+    // Other differences may reflect overrides or a changed assemble plan.
+    let rebuildConfig = config;
+    if (rigInput) {
+      const { config: candidate, changes } = rigInput;
+      if (changes.length !== 1 || changes[0] !== 'motion_seams' || changed.length > 0
+        || !builtFromNameAllowed(candidate) || within(candidate, PARTS_ROOT) || within(candidate, PARTS_STAGE)) {
+        return pending('Align the assemble and rig inputs, then assemble, check and record Parts before building the rig.');
+      }
+      const rigSpec: Json = JSON.parse(readFileSync(literalFile(root, candidate), 'utf8'));
+      if (!isObject(rigSpec) || !isObject(rigSpec.assemble) || asArray(rigSpec.assemble.alternates).length) {
+        return pending(`Obtain the assemble arguments for ${candidate}, then assemble, check and record Parts before building the rig.`);
+      }
+      rebuildConfig = candidate;
+    }
+
     const problems: Finding[] = [];
     if (node.ledger !== undefined || liveRows(ledgerRows(project, problems, now) ?? [], now).length || problems.length) {
       return pending('Obtain the fix-ledger report for the new build and bind it with record parts --ledger-report.');
     }
     const occupied = freshPartsStage(root);
     if (occupied) return pending(occupied);
-    const assemble = ['rig-parts', 'assemble', ...args, '--config', assemblePathArg(config), '--out', PARTS_STAGE].map(quote).join(' ');
+    const assemble = ['rig-parts', 'assemble', ...args, '--config', assemblePathArg(rebuildConfig), '--out', PARTS_STAGE].map(quote).join(' ');
     const check = `rig-parts check-parts --parts ${PARTS_STAGE}/rig --out ${PARTS_STAGE}/check`;
     const prepare = inDirectory(join(root, dirname(PARTS_STAGE)),
       `test -w .. && test -x .. && test -w . && test -x . && mkdir -- ${quote(basename(PARTS_STAGE))}`, quote);
     const produce = inDirectory(root, `${assemble} && ${check}`, quote);
-    const record = currentOutputMove(root, 'parts', quote, assemblePathArg(config)).command;
+    const record = currentOutputMove(root, 'parts', quote, assemblePathArg(rebuildConfig)).command;
     return { role: 'producer', field, awaits: field, command: `${prepare} && ${produce} && ${record}`,
-      act: `${act} Rebuild from the recorded assemble inputs and config, check ${PARTS_STAGE}/rig, then record the green Parts. Recover any separately supplied requirements before attempting to repeat their gates.` };
+      act: `${act} Rebuild from the recorded assemble inputs using ${rebuildConfig}, check ${PARTS_STAGE}/rig, then record the green Parts. Recover any separately supplied requirements before attempting to repeat their gates.` };
   } catch (error) {
     const why = error instanceof RunRecordError ? `${error.path}: ${error.why}` : error instanceof Error ? error.message : String(error);
     return pending(`${why}. Restore the bound inputs or obtain the assemble arguments from the operator.`);
@@ -705,14 +722,34 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
   if (move.field === 'versions') return STAGE_OUTPUT[next.effective_stage];
 }
 
+function rigInputAssemblyChanges(dir: string, parts: unknown, config: string): string[] {
+  if (!isObject(parts)) return [];
+  const manifest = partsAssemblyManifest(dir, parts);
+  if (manifest === undefined) return [];
+  try {
+    const file = literalFile(dir, config);
+    return withExternalCheckRead(() => assemblyConfigChanges(file, manifest));
+  } catch { return []; }
+}
+
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
   missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
-  project: JsonObject, deferAmendedMotion: boolean, now: number): NextReport {
+  project: JsonObject, deferAmendedMotion: boolean, now: number, rigInputConfig?: string): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
   const amendment = amendedRigConfigBinding(dir, project, rigNode);
   const amendedConfig = amendment?.path;
-  const staleFinding = (kind: CurrentKind) => warnings.find(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
+  let rigInput: { config: string; changes: string[] } | undefined;
+  if (rigInputConfig !== undefined && !warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === 'current.parts')) {
+    const changes = rigInputAssemblyChanges(dir, current.parts, rigInputConfig);
+    if (changes.length > 0) {
+      rigInput = { config: rigInputConfig, changes };
+      replayWarnings.push({ code: 'OUTPUT_STALE', path: 'current.parts',
+        message: `current.parts: ${rigInputConfig} changes the assembly config (${changes.join(', ')}); rebuild it upstream-first and record it with rig-create record parts` });
+    }
+  }
+  const staleFinding = (kind: CurrentKind) => [...warnings, ...replayWarnings]
+    .find(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   const partsStale = staleFinding('parts') !== undefined;
   const waitForRig = deferAmendedMotion && (partsStale || staleFinding('rig') !== undefined);
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
@@ -720,7 +757,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     const finding = staleFinding(kind);
     const node = current[kind];
     if (finding && kind === 'parts' && isObject(node) && node.replacement === undefined) {
-      const assemble = canonicalAssembleMove(dir, project, node, finding, quote, now);
+      const assemble = canonicalAssembleMove(dir, project, node, finding, quote, now, rigInput);
       if (assemble) return [[kind, assemble]] as const;
     }
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {

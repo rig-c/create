@@ -1712,6 +1712,12 @@ test('#1356 check and next keep the original painting while split Parts producer
   status(splitPartsSteps, 'done');
   create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig]);
 
+  const retainedCheckMove = () => next().moves.find(move => move.field === 'advances[].parts_check')?.command;
+  expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && rig-parts check-parts --parts ${partsRoot} --out evidence)`);
+  mkdirSync(join(dir, 'evidence'), { recursive: true });
+  writeFileSync(join(dir, partsCheck), '{}');
+  expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && test ! -L evidence/parts-check-1 && rig-parts check-parts --parts ${partsRoot} --out evidence/parts-check-1)`);
+  rmSync(join(dir, partsCheck));
   produce('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
   create(['structure-snapshot', dir]);
   create(['advance', 'rigging', dir, '--parts-check', partsCheck, '--parts', partsRoot]);

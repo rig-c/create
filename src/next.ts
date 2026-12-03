@@ -1285,8 +1285,9 @@ function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number):
       act: 'Advance to rigging and retain the check already bound to the recorded parts.' };
   }
   const out = posix.dirname(report);
+  const guards = [...new Set(['evidence', out])].map(path => `test ! -L ${shellWord(path)}`).join(' && ');
   return { role: 'producer', field, awaits: field,
-    command: `(cd ${shellWord(dir)} && test ! -L evidence && test ! -L ${out} && rig-parts check-parts --parts ${root} --out ${out})`,
+    command: `(cd ${shellWord(dir)} && ${guards} && rig-parts check-parts --parts ${root} --out ${shellWord(out)})`,
     act: 'Retain a passing check of the recorded parts in evidence, then run next for the advance to rigging.' };
 }
 

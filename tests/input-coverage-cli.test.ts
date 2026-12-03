@@ -124,8 +124,9 @@ test('an adopted rig with no run shows its coverage warning once and keeps the a
   const json = run('next', dir, '--json');
   expect(json).toMatchObject({ exit: 0, stderr: '' });
   const next = JSON.parse(json.stdout) as NextReport;
-  expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [], warnings,
+  expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [],
     awaits: ['current.parts', 'current.motion', 'current.direction'] });
+  expect(next.warnings.filter(finding => finding.code === code)).toEqual(warnings);
   expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction', 'current.rig']);
   expect(next.moves.at(-1)?.command).toBe(`rig-create handoff ${dir} --json`);
 

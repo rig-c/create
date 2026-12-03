@@ -4,7 +4,7 @@ import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { handoffCommand } from '../src/review.ts';
 import type { JsonObject } from '../src/templates.ts';

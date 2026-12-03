@@ -161,10 +161,9 @@ export function generateExampleCurrent(
   parts('check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
   status(partsSteps, 'done');
   record('parts', ['--config', assembleConfig]);
-  parts('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
   write(['structure-snapshot', dir], ['structure-snapshot']);
   sign('parts-review');
-  advance('rigging', ['--parts-check', partsCheck, '--parts', partsRoot]);
+  advance('rigging', ['--retain-parts-check', partsCheck]);
   propose('rigging', 'Keep the painted view. Keep the torso rigid.\n');
   propose('motion', 'Give the body a four-second breathing loop.\n');
   decide('turn', { mode: 'fixed' }, 'Keep the painted view.');

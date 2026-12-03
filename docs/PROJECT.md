@@ -133,6 +133,7 @@ stand in for it.
 
 ```sh
 rig-create advance <stage> [<project dir>] [--json]
+rig-create advance rigging --retain-parts-check evidence/parts-check.json
 rig-create advance rigging --parts-check evidence/parts-check.json --parts <assembled dir>
 rig-create step-status <step> <status> --by <who> [<project dir>] [--note-file <path>] [--json]
 ```
@@ -147,6 +148,11 @@ findings so its inputs can be recorded there.
 Finish the plan or chat choices, read `next` again, and run the check
 before leaving the stage.
 
+For recorded current Parts, `next` can offer `--retain-parts-check`.
+The advance checks the report against `current.parts.report.sha256` and the
+live assembled files, then saves the same report bytes to a fresh evidence
+path as part of the move.
+
 The move from `parts` to `rigging` also takes `--parts-check <report>
 --parts <assembled dir>`, both project-relative: the `parts-check.json` that
 `rig-parts check-parts` wrote for the assembled parts, retained in the project
@@ -154,8 +160,8 @@ as evidence with the root it was run on. Write the report
 straight into `evidence/` (`check-parts --out <project>/evidence`, as `next`
 prints it): the move binds the report's bytes and every later `check` rereads
 them, so a report under `derived/`, `outputs/` or `scratch/`, which a clone
-does not carry, is refused. Both are required on
-that move and refused on any other. The report must pass (`exit_code` 0, no
+does not carry, is refused. Supply both flags for an explicit report. These
+options apply only to this move. The report must pass (`exit_code` 0, no
 `refusals`) and match the parts on disk at the move. Its HOLE rows, defect
 classes parts cannot measure yet, are printed one named line each and stored.
 HOLE rows report unmeasured defects and allow the move to proceed.

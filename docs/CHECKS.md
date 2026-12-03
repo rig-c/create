@@ -1498,7 +1498,10 @@ The move from `parts` to `rigging` binds the report of `rig-parts
 check-parts`, spec `rig-parts-parts-check/1` (`@rig-c/parts`
 docs/STABILITY.md § Parts-stage integrity report). `advance rigging
 --parts-check <report> --parts <assembled dir>` takes both paths
-project-relative; retain the report under the project and point to the assembled root it was run on. The entry gains a closed
+project-relative; retain the report under the project and point to the assembled root it was run on.
+`advance rigging --retain-parts-check <fresh evidence path>` instead reads the report
+bound by `current.parts.report.sha256` and retains its bytes after validating the
+move against `outputs/parts/rig`. The entry gains a closed
 `parts_check { path, sha256, spec, parts, exit_code, holes, reported }`:
 `sha256` binds the report bytes, and `exit_code`, `holes` and `reported` are
 copied from the report, never computed. At the write the check refuses a
@@ -1518,9 +1521,9 @@ keep their original receipt requirements.
 | Code | Fires when | Remedy |
 | --- | --- | --- |
 | `PARTS_CHECK_MISSING` | a `parts` → `rigging` advance or historical `parts` → `parts-review` advance has no `advances[].parts_check`. New moves refuse. Historical moves refuse from `PARTS_CHECK_SINCE` and warn before it | run `rig-parts check-parts --parts <assembled dir> --out <dir>`, retain `parts-check.json` under the project and advance with `--parts-check` and `--parts`; preserve an earlier move |
-| `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
+| `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object, or the recorded current Parts check cannot be read or retained | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
 | `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows are not `rig-parts-parts-check/1`, the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `rigging` or the historical `parts` → `parts-review` move | record the report through advance |
-| `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` | restore the retained report bytes; a new check is recorded by a new move |
+| `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` or the recorded current Parts check no longer hashes to `current.parts.report.sha256` | restore the bound report bytes; a new check is recorded by a new move |
 | `PARTS_CHECK_FAILED` | the bound report records a non-zero `exit_code` or any `refusals` row | fix the refused parts, rerun `rig-parts check-parts` and advance with the passing report |
 | `PARTS_CHECK_STALE` | at the move, the report's `inputs` do not match the files under `advances[].parts_check.parts` | rerun `rig-parts check-parts` on the parts as they are now and advance with that report |
 

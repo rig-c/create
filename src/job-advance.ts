@@ -1,12 +1,13 @@
-import { renameSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { linkSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { asArray, isObject, type CheckReport, type Finding } from './check.ts';
-import { readFileSync } from './check-reads.ts';
+import { readFileSync, realpathSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
+import { newPartsCheckDestination, type PendingPartsCheck } from './parts-check.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
@@ -74,6 +75,21 @@ function defaultWriteRecord(temp: string, target: string, bytes: Buffer): void {
   renameSync(temp, target);
 }
 
+function publishPartsCheck(dir: string, report: PendingPartsCheck, temp: string): void {
+  const target = join(realpathSync(dir), report.path);
+  try {
+    if (!newPartsCheckDestination(dir, report.path)) throw new Error('destination is occupied');
+    mkdirSync(dirname(target), { recursive: true });
+    if (realpathSync(dirname(target)) !== dirname(target)) throw new Error('destination follows a link');
+    writeFileSync(temp, report.bytes, { flag: 'wx' });
+    linkSync(temp, target);
+  } catch {
+    refuse('PARTS_CHECK_UNREAD', `${report.path}: cannot retain the recorded check at a fresh evidence path; preserve existing evidence and run next again`);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 export function commitAdvance(
   dir: string,
   file: string,
@@ -81,6 +97,7 @@ export function commitAdvance(
   writeRecord: (temp: string, target: string, bytes: Buffer) => void = defaultWriteRecord,
   assets: readonly string[] = [],
   original?: Buffer,
+  pending?: PendingPartsCheck,
 ): void {
   const stage = String(project.stage);
   const last = asArray(project.advances).filter(isObject).at(-1);
@@ -93,13 +110,19 @@ export function commitAdvance(
   }
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, assets, true);
+  if (pending) assertCleanProjectStep(dir, [pending.path]);
   const preWrite = original ?? readFileSync(file);
   const temp = join(dir, `.project.json.advance-${process.pid}-${crypto.randomUUID()}`);
   const bytes = Buffer.from(`${JSON.stringify(project, null, 2)}\n`);
+  if (pending) publishPartsCheck(dir, pending, `${temp}.report`);
   try {
     writeRecord(temp, file, bytes);
+  } catch (error) {
+    if (pending) rmSync(join(dir, pending.path));
+    throw error;
   } finally {
     rmSync(temp, { force: true });
   }
-  commitToolWrite(dir, 'advance', ['project.json', ...assets], preWrite, subject);
+  const originals = pending ? new Map([['project.json', preWrite], [pending.path, null]]) : preWrite;
+  commitToolWrite(dir, 'advance', ['project.json', ...assets], originals, subject);
 }

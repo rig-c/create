@@ -12,7 +12,7 @@ import { checkCommentClosures, projectCommentViews, type NextComment } from './c
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
-import { checkPartsChecks } from './parts-check.ts';
+import { checkPartsChecks, type PendingPartsCheck } from './parts-check.ts';
 import { pendingPublicationHoles } from './job-outbox.ts';
 import { checkSignoffAnswers } from './signoff-answers.ts';
 import { checkSignoffTarget, isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target.ts';
@@ -999,6 +999,8 @@ export function activeCurrentSignoffTargetPath(project: JsonObject, kind: 'parts
 interface CheckOptions {
   now: number;
   forwardWrite?: boolean;
+  /** Report bytes to publish with the final advance after candidate validation. */
+  pendingPartsCheck?: PendingPartsCheck;
   readOnly?: boolean;
   recordReads?: boolean;
   recordPublication?: boolean;
@@ -1222,7 +1224,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkStepStatusHistory(ctx);
   checkProgressLinkage(ctx);
   checkPauses(ctx);
-  if (!options.recordPublication) checkPartsChecks(ctx, options.forwardWrite);
+  if (!options.recordPublication) checkPartsChecks(ctx, options.forwardWrite, options.pendingPartsCheck);
   if (!options.recordPublication) checkDirectionReviewAdvances(ctx, options.forwardWrite);
   if (!options.recordPublication) checkPreInterview(ctx);
   if (!options.recordPublication) checkReviews(ctx);

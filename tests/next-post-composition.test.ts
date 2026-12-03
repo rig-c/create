@@ -179,7 +179,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(directionCommand(['write', dir, '--file', intent], now + 9).exit).toBe(0);
 }, 10_000);
 
-test('#1324 hides auto in next, resolves delegated post_composition picks to recommended, refuses unrecommended sets, and feeds concrete id downstream', () => {
+test('#1324 hides auto from the owner option list, resolves delegated picks to recommended, refuses unrecommended sets, and feeds concrete id downstream', () => {
   const { dir, now, read } = motionProject();
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
@@ -197,7 +197,7 @@ test('#1324 hides auto in next, resolves delegated post_composition picks to rec
   const setSha = sha256(bytes);
   expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], now + 4))).toEqual({ path, sha256: setSha });
 
-  // 1. next hides the auto option in both text and --json output while showing concrete options and Other.
+  // 1. next hides auto from the owner option list and explains it on the relay move in text and JSON.
   const nextText = nextCommand([dir], now + 5).stdout;
   const nextJson = JSON.parse(nextCommand([dir, '--json'], now + 5).stdout) as NextReport;
   expect(nextText).toContain('keep — Keep the proposed post_composition (Fixed camera · 4 s)');
@@ -211,6 +211,10 @@ test('#1324 hides auto in next, resolves delegated post_composition picks to rec
   expect(humanMove?.act).not.toContain('auto —');
   expect(humanMove?.act).not.toContain('Delegate');
   expect(humanMove?.act).not.toContain('Ask the agent to decide.');
+  const relayMove = nextJson.moves.find(move => move.command?.startsWith('rig-create interview-answer post_composition '));
+  const delegationHint = /If the owner hands the choice back.*--pick .*post_composition=auto.*recommended option/;
+  expect(relayMove?.act).toMatch(delegationHint);
+  expect(nextText).toMatch(delegationHint);
 
   // 2. A stored set without a recommended option refuses a delegated pick with POST_DELEGATION_NO_RECOMMENDED and leaves project.json unchanged.
   const recordPath = join(dir, 'project.json');
@@ -330,7 +334,9 @@ test('#1324 hides auto in next, resolves delegated post_composition picks to rec
   writeFileSync(join(dir, customAutoPath), customAutoBytes);
   expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', customAutoPath], now + 5)))
     .toEqual({ path: customAutoPath, sha256: customAutoSha });
-  expect(nextCommand([dir], now + 5).stdout).not.toContain('let_agent_pick');
+  const customAutoNext = nextCommand([dir], now + 5).stdout;
+  expect(customAutoNext).not.toContain('let_agent_pick —');
+  expect(customAutoNext).toContain("--pick 'post_composition=let_agent_pick'");
   const reDelegated = obj(JSON.parse(interviewAnswerCommand(
     ['post_composition', dir, '--set', customAutoPath, '--sha256', customAutoSha, '--pick', 'post_composition=let_agent_pick',
       '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));

@@ -46,6 +46,7 @@ interview-decision <question> [<dir>] --by agent --reasoning-file <file>
 Retain the shown set first. Each ask is picked explicitly; no recommended option is preselected.
 Write ask prompts, option labels and effects, and recommendation reasons in the owner's declared language.
 For current direction, register post_composition with each option's camera and take length determined by its compose input.
+If the owner hands back post_composition, relay their words and pass the set's auto option id with --pick (for example, post_composition=auto) to select the recommended option.
 To ask an answered question again, retain and register a new set id/path with
 interview-options <question> --file <path>, then relay the owner's answer with
 interview-answer <question> --set <id> --sha256 <hash> --pick <option> --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>; history is kept.

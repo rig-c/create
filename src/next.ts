@@ -1,8 +1,8 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
-import { composableOptions } from './compose-value.ts';
-import { canWriteFromComposition, isGeneratedCompositionScene } from './composition-writer.ts';
+import { composableOptions, type ComposeValueSpec } from './compose-value.ts';
+import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
@@ -19,7 +19,7 @@ import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-com
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
-import { currentCompositionChoice, formatCompositionChoiceRef, refuseComposeChoiceMismatch } from './direction-compose.ts';
+import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
@@ -1522,7 +1522,6 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
   return inventory;
 }
 
-const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
 const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
@@ -1531,6 +1530,38 @@ function canOfferCompositionWriter(project: JsonObject, item: Item | undefined, 
   const current = isObject(project.current) ? project.current : undefined;
   const adoptedInputs = [current?.rig, current?.motion].some(output => isObject(output) && isObject(output.adopted));
   return !adoptedInputs && (!rebuild || rebuild.compositionOnly) && canWriteFromComposition(item);
+}
+
+function compositionSceneVariant(dir: string, project: JsonObject, choice: ComposeValueSpec, sealed: JsonObject | undefined) {
+  // An active seal identifies the source in use. Other retained inputs can coexist with it.
+  const path = sealed ? String(sealed.path) : PARTS_SCENE_PATH;
+  if (!sealed && !retouchPathExists(dir, path)) return 'absent';
+  try {
+    const bytes = sceneBytes(dir, path, 'SCENE_FILE_CHANGED');
+    const hash = sha256(bytes);
+    if (sealed && sealed.sha256 !== hash) return 'diverged';
+    if (sceneBinding(choice.camera_scene)) {
+      return choice.camera_scene.path === path && choice.camera_scene.sha256 === hash ? 'keyed' : 'diverged';
+    }
+    const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
+    if (!model) return 'diverged';
+    if (bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, false).bytes)) return 'fixed';
+    return bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, true).bytes) ? 'clip' : 'diverged';
+  } catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    return 'diverged';
+  }
+}
+
+function stagedGeneratedCompositionRun(dir: string, from: string, snapshots: Map<string, Buffer>): boolean {
+  const path = `${from}/${COMPOSE_RUN_PATH}`;
+  try {
+    const run = readComposeRun(sceneBytes(dir, path, 'DIRECTION_COMPOSE_RUN', snapshots), path);
+    return isGeneratedCompositionScene(relative(dir, resolve(dir, run.scene.path)).split(sep).join('/'));
+  } catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    return false;
+  }
 }
 
 type TiledDirectionIntent = { duration: number; repair?: string };
@@ -1602,9 +1633,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const field = `current.${kind}`;
   const { policy: seam } = readMotionLoopSeamPolicy(dir);
   const flags = seam ? ` --loop-seam-bar ${seam.channel_delta},${seam.pixels_above} --loop-seam-cap ${seam.warmup_cap}` : '';
-  const preserveStaging = (reason: string): NextMove => ({
+  const preserveStaging = (reason: string, followUp = ''): NextMove => ({
     role: 'producer', field, awaits: field, command: null,
-    act: `${reason} Preserve ${from} by moving the whole tree to an unused path, then run next again for the fresh producer command.`,
+    act: `${reason} Preserve ${from} by moving the whole tree to an unused path, then run next again for the fresh producer command.${followUp}`,
   });
   if (kind === 'motion') {
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
@@ -1631,24 +1662,33 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const postItem = collectItems(project, { collection: loadCollection(dir, project) })
     .find(item => item.kind === 'post' && item.id === 'post_composition');
   const compositionWriter = `rig-create scene write ${shellWord(dir)} --from-composition`;
-  const fromComposition: NextMove | undefined = compChoice?.compose && canOfferCompositionWriter(project, postItem, rebuild) ? {
-      role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
-      command: compositionWriter,
-      act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
-    } : undefined;
+  const derivableChoice = canOfferCompositionWriter(project, postItem, rebuild) ? compChoice?.compose : undefined;
   const manualIntent = existsSync(join(dir, DIRECTION_INTENT_PATH));
   let pickedScene: JsonObject | undefined;
+  let sealedCompose: JsonObject | undefined;
   let sealedComposePath: string | undefined;
+  const sceneVariant = () => derivableChoice && compositionSceneVariant(dir, project, derivableChoice, sealedCompose);
+  const fromComposition = (variant: ReturnType<typeof sceneVariant>): NextMove | undefined => {
+    if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
+    return {
+      role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
+      command: variant === 'clip' ? `${compositionWriter} --canvas-clip` : compositionWriter,
+      act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
+    };
+  };
   try {
     const binding = currentCameraChoice(dir, project)?.binding;
     if (sceneBinding(binding)) pickedScene = binding;
     const scene = directionJson(sceneBytes(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED'), CURRENT_SCENE_PATH);
+    if (sceneBinding(scene.compose)) {
+      sealedCompose = scene.compose;
+      sealedComposePath = String(sealedCompose.path);
+    }
     validateCurrentScene(dir, project, scene);
-    if (!sceneBinding(scene.compose)) throw new SceneError('SCENE_MALFORMED', CURRENT_SCENE_PATH, 'expected a Parts compose scene');
-    const path = String(scene.compose.path);
-    sealedComposePath = path;
+    if (!sealedCompose || !sealedComposePath) throw new SceneError('SCENE_MALFORMED', CURRENT_SCENE_PATH, 'expected a Parts compose scene');
+    const path = sealedComposePath;
     const source = directionJson(sceneBytes(dir, path, 'SCENE_FILE_CHANGED'), path);
-    if (pickedScene && !equal(scene.compose, pickedScene)) {
+    if (pickedScene && !equal(sealedCompose, pickedScene)) {
       throw new SceneError('SCENE_CAMERA_CHOICE_MISMATCH', path, 'scene write must bind the current camera choice');
     }
     if (tiledIntent) {
@@ -1663,24 +1703,29 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       }
     }
     if (compChoice?.compose) {
-      const inputs = readComposeSceneInputs(dir, project, { path, sha256: String(scene.compose.sha256) }, source, new Map());
+      const inputs = readComposeSceneInputs(dir, project, { path, sha256: String(sealedCompose.sha256) }, source, new Map());
       const mismatch = composeValueMismatch(compChoice.compose, source, inputs.character, inputs.idle, inputs.registered);
       if (mismatch) refuseComposeChoiceMismatch(path, mismatch, compChoice.picked);
     }
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
-    if (fromComposition && (!manualIntent || (sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) {
-      return fromComposition;
-    }
+    const variant = sceneVariant();
+    const automatic = fromComposition(variant);
+    if (automatic) return automatic;
     if (adoptedBuild && !adoptedComposeBuildMatches(dir, project)) {
       return { role: 'agent', field, awaits: field, command: `rig-create scene stage-adopted ${shellWord(dir)}`,
         act: `Reuse the verified adopted rig and motion. Stage the retained Parts build at ${ADOPTED_COMPOSE_BUILD}, then run next for scene write.` };
     }
-    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
-      const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
+    if ((error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH')
+      || (variant === 'diverged' && sealedComposePath && !pickedScene)) {
+      const retained = variant === 'diverged' && sealedComposePath && isGeneratedCompositionScene(sealedComposePath) ? sealedComposePath : undefined;
+      const targetPath = pickedScene ? String(pickedScene.path) : retained ? PARTS_SCENE_PATH : sealedComposePath ?? PARTS_SCENE_PATH;
+      const repair = retained && !pickedScene
+        ? `Retain ${retained}. Prepare ${targetPath} with the current pick, then reseal it against the recorded rig and motion. Use ${DIRECTION_INTENT_PATH} to write the direction spec.`
+        : 'Reseal the edited Parts scene against the recorded rig and motion.';
       return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
-        act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
+        act: `${error.code}: ${error.message}. ${repair}` };
     }
     if (pickedScene) return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(String(pickedScene.path))}`,
@@ -1690,7 +1735,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       : ' Point characters[0].build at a separate in-project folder (such as ../../derived/compose-character) containing the recorded Parts tree from outputs/parts/rig/ without run records (parts.json, any declared painting_in_rig.png and parts/*), rig/rig.json, rig/motion.json, rig/images/* and check/check.json (or let rig-create scene stage-compose stage it).';
     return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${PARTS_SCENE_PATH}`,
-      act: `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
+      act: variant === 'diverged'
+        ? `Keep the staged Parts scene at ${PARTS_SCENE_PATH}. Align its scene fields with the recorded pick${choiceNote}, then reseal it against the recorded rig and motion. Use ${DIRECTION_INTENT_PATH} to write the direction spec.`
+        : `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
   }
 
   let input: ReturnType<typeof currentDirectionSource>;
@@ -1704,13 +1751,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
     input = currentDirectionSource(dir, project, document, snapshots, now);
     const citation = isObject(document.citations) ? document.citations.composition : undefined;
-    exactChat = fromComposition !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
+    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
-    if (fromComposition && (!manualIntent || (sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) {
-      return fromComposition;
-    }
-    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
+    const variant = sceneVariant();
+    const automatic = fromComposition(variant);
+    if (automatic) return automatic;
+    if (variant !== 'diverged' && error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
       const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
       return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
@@ -1719,38 +1766,47 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const citationGuidance = rebuild && !rebuild.compositionOnly
       ? 'Reuse the validated camera, timing and composition citations for the looping take, then seal the direction spec.'
       : COMPOSITION_ONLY_DIRECTION;
+    const manualRepair = variant === 'diverged'
+      ? `${error.code}: ${error.message}. Keep the authored Parts scene. If you edit the scene, reseal it with rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(sealedComposePath ?? PARTS_SCENE_PATH)}. Prepare ${DIRECTION_INTENT_PATH} and write the direction spec. After compose succeeds, run ${directionRecord?.command ?? currentOutputMove(dir, kind, shellWord).command}.`
+      : '';
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
       command: directionIntentCommand(dir),
-      act: tiledIntent?.repair ? `${tiledIntent.repair} ${citationGuidance}` : citationGuidance };
+      act: [manualRepair, tiledIntent?.repair, citationGuidance].filter(Boolean).join(' ') };
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
   const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
+  const generatedScene = isGeneratedCompositionScene(input.source.path);
+  const verifyStaging = () => rebuild || exactChat || generatedScene || stagedGeneratedCompositionRun(dir, from, snapshots);
+  const clip = generatedScene && input.character.canvas_clip !== true && sceneVariant() === 'fixed'
+    ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
   if (rebuild && !composed && retouchPathExists(dir, from)) {
-    return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`);
+    return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`, clip);
   }
   if (composed) {
-    if (rebuild || exactChat) {
+    if (verifyStaging()) {
       try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
       catch (error) {
         if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-        return preserveStaging(`${error.code}: ${error.message}.`);
+        return preserveStaging(`${error.code}: ${error.message}.`, clip);
       }
     }
     if (seam) {
       const inventory = stagedSeamInventory(dir, root, from, kind);
       const path = `${root}/${COMPOSE_CHECK_PATH}`;
       const [problem] = directionLoopSeamFindings(dir, seam, inventory, from, { path, sha256: inventory.get(path) ?? null }, input.takeDuration);
-      if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
+      if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`, clip);
     }
   } else {
     const composeFailure = missingComposeRunFinding(dir, from);
     if (composeFailure) return {
       role: 'producer', field, awaits: field, command: null,
-      act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
+      act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.${clip}`,
     };
-    if ((seam || exactChat) && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
+    if (retouchPathExists(dir, from) && (seam || verifyStaging())) {
+      return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`, clip);
+    }
   }
   const buildReady = currentComposeBuildMatches(dir, project, input.build);
   if (!buildReady) {
@@ -1759,23 +1815,21 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       : composeBuildDestinationProblem(project, input.build);
     if (problem) {
       return { role: 'agent', field, awaits: field, command: null,
-        act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.` };
+        act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.${clip}` };
     }
     if (!exactChat || composed) {
       return { role: 'agent', field, awaits: field, command: stage,
-        act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
+        act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.${clip}` };
     }
   }
   if (composed) {
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
-  const clip = fromComposition && isGeneratedCompositionScene(input.source.path) && input.character.canvas_clip !== true
-    ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
-      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`
+      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}`
       : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}` };
 }
 

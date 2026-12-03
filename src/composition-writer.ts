@@ -3,7 +3,7 @@ import { ADOPTED_COMPOSE_BUILD } from './adopted-compose.ts';
 import { cameraBindingFinding, cameraChoiceId, hasKeyedCamera } from './camera-choice.ts';
 import { collectItems, isObject, loadCollection, PROJECT_SCHEMA, type Item } from './check.ts';
 import { compositionModelIdleDuration, declaredCompositionDuration, pendingInterviewOptions } from './choices.ts';
-import { readComposeValue } from './compose-value.ts';
+import { readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { fixedCompositionScene } from './composition-scene.ts';
 import { assertCurrentDirectionPlanAnswers, CURRENT_DIRECTION_PATH, prepareCurrentDirection } from './current-direction.ts';
 import { directionSpecBytes, writeDirectionSpecs } from './direction-spec-write.ts';
@@ -22,6 +22,7 @@ const QUESTION = 'post_composition';
 const CODE = 'DIRECTION_COMPOSE_CITATION';
 const retainedPath = (kind: 'scene' | 'intent', bytes: Buffer) => `specs/direction/composition-${directionHash(bytes)}.${kind}.json`;
 export const isGeneratedCompositionScene = (path: string) => /^specs\/direction\/composition-[a-f0-9]{64}\.scene\.json$/.test(path);
+export const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
 
 function pickedAnswer(item: Item | undefined): JsonObject | undefined {
   if (item?.state.state === 'user' && !pendingInterviewOptions(item)) {
@@ -48,6 +49,15 @@ function composeCharacterBuild(project: JsonObject): string {
   // A rebuild uses a fresh staging tree and keeps the prior producer inputs intact.
   const build = directionHash(Buffer.from(JSON.stringify([parts.files_sha256, rig.files_sha256])));
   return `outputs/compose-character-${build}`;
+}
+
+export function deriveFixedCompositionScene(dir: string, project: JsonObject, value: ComposeValueSpec,
+  modelPath: string, canvasClip: boolean, snapshots?: Map<string, Buffer>) {
+  const duration = declaredCompositionDuration(value)
+    ?? compositionModelIdleDuration(directionJson(sceneBytes(dir, modelPath, 'DIRECTION_COMPOSE_DURATION', snapshots), modelPath));
+  if (typeof duration !== 'number') directionFail('DIRECTION_COMPOSE_DURATION', modelPath, 'restore a current model with a positive idle duration');
+  const bytes = directionSpecBytes(fixedCompositionScene(PARTS_SCENE_PATH, value, composeCharacterBuild(project), duration, canvasClip));
+  return { bytes, duration };
 }
 
 export function writeFromComposition(args: string[], now: number, beforeCommit?: () => void): CommandResult {
@@ -103,10 +113,7 @@ export function writeFromComposition(args: string[], now: number, beforeCommit?:
       duration = idle?.duration;
     } else {
       const modelPath = String((rig.model as JsonObject).path);
-      duration = declaredCompositionDuration(value)
-        ?? compositionModelIdleDuration(directionJson(sceneBytes(dir, modelPath, 'DIRECTION_COMPOSE_DURATION', snapshots), modelPath));
-      if (typeof duration !== 'number') directionFail('DIRECTION_COMPOSE_DURATION', modelPath, 'restore a current model with a positive idle duration');
-      composed = directionSpecBytes(fixedCompositionScene('specs/direction/compose-scene.json', value, composeCharacterBuild(project), duration, canvasClip));
+      ({ bytes: composed, duration } = deriveFixedCompositionScene(dir, project, value, modelPath, canvasClip, snapshots));
       sha256 = directionHash(composed);
       sourcePath = retainedPath('scene', composed);
     }

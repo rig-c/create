@@ -2104,8 +2104,11 @@ test('#1137 reserved post options require a concrete owner pick', () => {
     'interview-answer', 'camera_depth', dir, '--set', 'evidence/printed-options.json',
     '--sha256', sha256(setBytes), '--by', 'user', '--pick',
   ];
-  expect(runMainCapture([...answer, 'camera_depth=auto'], CHAIN_NOW))
-    .toMatchObject({ code: 1, stderr: expect.stringContaining('POST_OWNER_CHOICE_REQUIRED') });
+  const refusedAuto = runMainCapture([...answer, 'camera_depth=auto'], CHAIN_NOW);
+  expect(refusedAuto.code).toBe(1);
+  expect(refusedAuto.stderr).toContain('POST_OWNER_CHOICE_REQUIRED');
+  expect(refusedAuto.stderr).toContain('option "auto"');
+  expect(refusedAuto.stderr).not.toContain('register a set with interview-options');
   expect(readFileSync(file)).toEqual(before);
   expect(runMainCapture([...answer, 'camera_depth=keep'], CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
 });

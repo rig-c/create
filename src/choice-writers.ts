@@ -12,7 +12,7 @@ import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, collectionAnswer, type Item } from './check.ts';
 import { currentStepPlan, planStepOfGuide, STEP_PLAN_SOURCE, stepPlanValue, VALUE_QUESTIONS } from './stages.ts';
-import { SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
+import { CURRENT_POST_QUESTION, SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
 import { readProject } from './feedback.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -296,14 +296,33 @@ function prepareInterviewAnswer(
   const registered = item.record.pending_options;
   if (isObject(registered) && binding.sha256 !== registered.sha256) refuse('INTERVIEW_OPTIONS_STALE',`${item.path}: displayed set sha differs from the registered set; refresh the questionnaire`);
   if (!equal(registered,binding)) refuse('INTERVIEW_CHOICE_INVALID',`${item.path}: displayed set is not the registered pending set; register/refresh the shown options`);
-  const {set} = optionFile(dir,binding); validateSet(project,item,set,loadCollection(dir)); validateContext(dir,project,set,now,true);
+  const {set} = optionFile(dir,binding);
+  if (item.id === CURRENT_POST_QUESTION) {
+    const selectedId = opts.many['--pick']?.get(CURRENT_POST_QUESTION);
+    const postAsk = asArray(set.asks).filter(isObject).find(a => a.id === CURRENT_POST_QUESTION);
+    const postOptions = postAsk ? asArray(postAsk.options).filter(isObject) : [];
+    const pickedPostOption = selectedId !== undefined ? postOptions.find(o => o.id === selectedId) : undefined;
+    if (pickedPostOption?.kind === 'auto' && !postOptions.some(o => o.kind === 'value' && o.recommended === true)) {
+      refusePostDelegationNoRecommended(item, set, binding, selectedId!, postOptions);
+    }
+  }
+  validateSet(project,item,set,loadCollection(dir)); validateContext(dir,project,set,now,true);
   validateCameraOptions(dir, set);
   const offered = asArray(set.asks).filter(isObject);
   const selected = opts.many['--pick'] ?? new Map<string,string>();
   if (selected.size !== offered.length || [...selected.keys()].some(k => !offered.some(a => a.id === k))) throw new ChoiceError('INTERVIEW_CHOICE_INVALID','pick exactly once per applicable ask in questionnaire order');
+  let ownerDelegated = false;
   const picks: JsonObject[] = offered.map(ask => {
-    const option = asArray(ask.options).filter(isObject).find(o => o.id === selected.get(String(ask.id)));
-    if (!option) throw new ChoiceError('INTERVIEW_CHOICE_INVALID',`unknown option for ${String(ask.id)}`);
+    const askOptions = asArray(ask.options).filter(isObject);
+    const pickedOption = askOptions.find(o => o.id === selected.get(String(ask.id)));
+    if (!pickedOption) throw new ChoiceError('INTERVIEW_CHOICE_INVALID',`unknown option for ${String(ask.id)}`);
+    let option = pickedOption;
+    if (option.kind === 'auto' && item.id === CURRENT_POST_QUESTION) {
+      const recommended = askOptions.find(o => o.kind === 'value' && o.recommended === true);
+      if (!recommended) refusePostDelegationNoRecommended(item, set, binding, String(option.id), askOptions);
+      option = recommended;
+      ownerDelegated = true;
+    }
     const pick: JsonObject = {ask:ask.id as Json,option_id:option.id as Json,shown:{label:option.label as Json,effect:option.effect as Json}};
     if (option.kind === 'other') {
       const textPath = opts.many['--other']?.get(String(ask.id)); const fragment = opts.many['--other-fragment']?.get(String(ask.id));
@@ -319,8 +338,12 @@ function prepareInterviewAnswer(
   const choice: JsonObject = {spec:CHOICE_SPEC,set:binding,picks};
   if (opts.one['--note-file']) choice.note = readText(opts.one['--note-file']);
   const result = selection(set,choice);
-  if (result.autos.length && SECTIONLESS_POST_ITEMS.includes(item.id)) refusePostOwnerChoice(item.id);
-  const answer: JsonObject = {delegated:result.delegated,by:opts.one['--by'],at:new Date(now).toISOString(),verbatim:choiceVerbatim(picks,choice.note),source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
+  if (result.autos.length && SECTIONLESS_POST_ITEMS.includes(item.id)) {
+    const askOptions = asArray(offered[0]?.options).filter(isObject);
+    const valueIds = askOptions.filter(o => o.kind === 'value' && typeof o.id === 'string').map(o => String(o.id));
+    refusePostOwnerChoice(item.id, selected.get(item.id), valueIds, binding);
+  }
+  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegated ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim:choiceVerbatim(picks,choice.note),source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
   if (chat) { answer.owner_words = chat.owner_words!; answer.said_at = chat.said_at!; answer.relayed_by = chat.relayed_by!; answer.source = chat.source!; }
   if (result.value !== undefined) answer.value = result.value;
   if (result.autos.length) answer.agent_decision = {covers:result.autos.join(',')};
@@ -398,9 +421,32 @@ function closeInterviewComment(args: string[], now: number): string {
 
 const INTERVIEW_OWNER_CHAT_REMEDY = 'interview-answer <question> --set <id> --sha256 <hash> --pick <option> --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>';
 
-function refusePostOwnerChoice(id: string): never {
+function refusePostDelegationNoRecommended(
+  item: Item, set: JsonObject, binding: { path: string; sha256: string }, pickedOptionId: string, options: JsonObject[],
+): never {
+  const concreteIds = options.filter(o => o.kind !== 'auto' && typeof o.id === 'string').map(o => String(o.id));
+  const relay = INTERVIEW_OWNER_CHAT_REMEDY
+    .replace('<question>', item.id)
+    .replace('<id>', binding.path)
+    .replace('<hash>', binding.sha256)
+    .replace('<option>', `${item.id}=<option>`);
+  refuse('POST_DELEGATION_NO_RECOMMENDED', `${item.path}: option set ${String(set.id ?? binding.path)} has no recommended option for delegated pick ${JSON.stringify(pickedOptionId)} (available options: ${concreteIds.join(', ') || 'none'}); ask the owner in chat for a concrete pick and relay one of those option ids with ${relay}`);
+}
+
+function refusePostOwnerChoice(
+  id: string, refusedOptionId?: string, valueIds?: readonly string[], binding?: { path: string; sha256: string },
+): never {
+  if (refusedOptionId !== undefined) {
+    const listed = valueIds?.length ? ` (${valueIds.join(', ')})` : '';
+    const relay = INTERVIEW_OWNER_CHAT_REMEDY
+      .replace('<question>', id)
+      .replace('<id>', binding?.path ?? '<id>')
+      .replace('<hash>', binding?.sha256 ?? '<hash>')
+      .replace('<option>', `${id}=<value-option>`);
+    refuse('POST_OWNER_CHOICE_REQUIRED', `interview.post.items[${id}].guide: option ${JSON.stringify(refusedOptionId)} delegates ${id}, which requires a concrete owner choice; ask the owner in chat for a value option${listed} (or Other with their words) and relay that pick with ${relay}`);
+  }
   const relay = INTERVIEW_OWNER_CHAT_REMEDY.replace('<question>', id).replace('<option>', `${id}=<option>`);
-  refuse('POST_OWNER_CHOICE_REQUIRED', `interview.post.items[${id}].guide: register a set with interview-options ${id}, ask the owner in chat for a concrete choice, then relay it with ${relay}`);
+  refuse('POST_OWNER_CHOICE_REQUIRED', `interview.post.items[${id}].guide: interview-decision cannot decide ${id}; ask the owner in chat and relay their pick with ${relay}`);
 }
 
 export function interviewAnswerCommand(args: string[], now: number): string { return run(() => {

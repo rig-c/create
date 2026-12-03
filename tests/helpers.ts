@@ -99,18 +99,23 @@ export function trackTempDir<T extends string>(dir: T, scope: TempDirScope = 'te
   return dir;
 }
 
-/** Every directory and file under root, files by SHA-256: equal digests mean an unchanged tree. */
+/** Snapshot directories and hash files under root, skipping entries that vanish during the walk. */
 export function treeDigest(root: string): Map<string, string> {
   const out = new Map<string, string>();
   const walk = (current: string): void => {
     for (const entry of readdirSync(current).sort()) {
       const full = join(current, entry);
       const rel = relative(root, full).split('\\').join('/');
-      if (statSync(full).isDirectory()) {
-        out.set(`${rel}/`, 'dir');
-        walk(full);
-      } else {
-        out.set(rel, createHash('sha256').update(readFileSync(full)).digest('hex'));
+      try {
+        if (statSync(full).isDirectory()) {
+          out.set(`${rel}/`, 'dir');
+          walk(full);
+        } else {
+          out.set(rel, createHash('sha256').update(readFileSync(full)).digest('hex'));
+        }
+      } catch (error) {
+        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+        out.delete(`${rel}/`);
       }
     }
   };

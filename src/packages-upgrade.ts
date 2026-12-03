@@ -125,6 +125,26 @@ function formatGuideRewriteLine(entry: GuideRewrite, rehearsal: boolean): string
   return `packages: ${action} ${entry.path}${commitNote}${localNote}`;
 }
 
+function formatUpgradeText(
+  upgradeVerb: 'rehearsal would upgrade' | 'upgraded',
+  writeVerb: 'would write' | 'wrote',
+  tail: string,
+  rehearsal: boolean,
+  packages: { name: string; from: unknown; to: string }[],
+  questionSet: { from: string; to: string } | null,
+  waypointMoves: { id: string; from: string[]; to: string[] }[],
+  addedGuidePaths: string[],
+  guideRewrites: GuideRewrite[],
+): string {
+  const moved = [
+    ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
+    ...waypointMoves.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
+    ...addedGuidePaths.map(path => `${writeVerb} ${path}`),
+  ];
+  const summary = `packages: ${upgradeVerb} ${packages.map(pin => `${pin.name} ${String(pin.from ?? '(absent)')} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; ${tail}`;
+  return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, rehearsal))].join('\n');
+}
+
 function unpublishedRunningCreate(stderr: string, runningVersion: string): { name: string; version: string } | null {
   const text = stripVTControlCharacters(stderr).replace(/\r\n/g, '\n');
   const resolution = text.split(/^warn:\s+Ignoring lockfile\s*$/m).pop()!;
@@ -360,27 +380,34 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     }
     const addedGuidePaths = guideWrites.filter(write => write.rewrite === null).map(write => write.path);
     const waypointMoves = configs.map(({ id, from, to }) => ({ id, from, to }));
+    const sharedJson = {
+      packages,
+      ...(questionSet ? { question_set: questionSet } : {}),
+      ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
+      guide_rewrites: guideRewrites,
+    };
     if (rehearsal) {
       if (json) {
         return JSON.stringify({
           rehearsal: true,
           unchanged: true,
-          packages,
+          ...sharedJson,
           local_dependencies: localDependencies,
           lock_sha256: lockSha256,
-          ...(questionSet ? { question_set: questionSet } : {}),
-          ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
-          guide_rewrites: guideRewrites,
           ...(addedGuidePaths.length ? { guide_writes: addedGuidePaths } : {}),
         }, null, 2);
       }
-      const moved = [
-        ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
-        ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
-        ...addedGuidePaths.map(path => `would write ${path}`),
-      ];
-      const summary = `packages: rehearsal would upgrade ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; project left unchanged`;
-      return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, true))].join('\n');
+      return formatUpgradeText(
+        'rehearsal would upgrade',
+        'would write',
+        'project left unchanged',
+        true,
+        packages,
+        questionSet,
+        waypointMoves,
+        addedGuidePaths,
+        guideRewrites,
+      );
     }
     writeRecord(join(dir, 'project.json'), recordBytes, candidate, 'packages', 'PACKAGE_UPGRADE_CONFLICT');
     const changedPins = packages.filter(pin => pin.from !== pin.to).map(pin => `${pin.name} ${pin.to}`);
@@ -398,20 +425,21 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     if (json) {
       return JSON.stringify({
         rehearsal: false,
-        packages,
-        ...(questionSet ? { question_set: questionSet } : {}),
-        ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
+        ...sharedJson,
         recorded_index: history.length - 1,
-        guide_rewrites: guideRewrites,
       }, null, 2);
     }
-    const moved = [
-      ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
-      ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
-      ...addedGuidePaths.map(path => `wrote ${path}`),
-    ];
-    const summary = `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]`;
-    return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, false))].join('\n');
+    return formatUpgradeText(
+      'upgraded',
+      'wrote',
+      `recorded package_upgrades[${history.length - 1}]`,
+      false,
+      packages,
+      questionSet,
+      waypointMoves,
+      addedGuidePaths,
+      guideRewrites,
+    );
   } catch (error) {
     if (error instanceof Refusal) throw error;
     return refuse('PACKAGE_UPGRADE_INSTALL', 'project.json/package.json: package migration could not complete; restore filesystem access and retry packages upgrade');

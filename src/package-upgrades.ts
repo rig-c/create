@@ -5,7 +5,7 @@ import { lstatSync, readFileSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
-import { getUpgradeInstallRoot } from './parts-sections.ts';
+import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import type { JsonObject } from './templates.ts';
 

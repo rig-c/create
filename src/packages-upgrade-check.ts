@@ -1,6 +1,7 @@
 /** A fresh process avoids parts module-cache reuse across an install swap. */
 import { checkProject, deriveProjectWaypoints } from './check.ts';
-import { readPartsSections, setUpgradeInstallRoot } from './parts-sections.ts';
+import { readPartsSections } from './parts-sections.ts';
+import { setUpgradeInstallRoot } from './upgrade-install-root.ts';
 if (import.meta.main) {
   const input = await Bun.stdin.json();
   if (typeof input.installDir === 'string') setUpgradeInstallRoot(input.installDir);

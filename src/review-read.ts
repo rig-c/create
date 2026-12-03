@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { REVIEW_COMMENTS_SESSION_SCHEMA, REVIEW_COMMENTS_COMPARE_SESSION_SCHEMA,
     parseCommentsSession, parseCommentsCompareSession, projectSelectedCommentsFeedback } from '@rig-c/review/job-host';
 import { jobRuntimeExecArgv } from './job-writer.ts';
-import { getUpgradeInstallRoot } from './parts-sections.ts';
+import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import type { JsonObject } from './templates.ts';
 export const REVIEW_READ_SINCE = '2026-11-08T00:00:00Z';

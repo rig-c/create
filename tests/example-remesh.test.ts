@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
@@ -116,16 +115,12 @@ describe('five-version amended example with a producer mesh', () => {
   });
 
   test('generator --check verifies every frozen file hash and reader result against the baseline', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'rig-create-remesh-check-'));
-    try {
-      const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '../scripts/generate-example-remesh.ts'), join(dir, 'run'), '--check'], {
-        stdout: 'pipe', stderr: 'pipe',
-      });
-      expect(result.stderr.toString()).toBe('');
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout.toString()).toContain('example remesh: 264 file hashes, 2 pre-amendment checks and 8 reader results match');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = tempDir('rig-create-remesh-check-');
+    const result = Bun.spawnSync([process.execPath, join(import.meta.dir, '../scripts/generate-example-remesh.ts'), join(dir, 'run'), '--check'], {
+      stdout: 'pipe', stderr: 'pipe',
+    });
+    expect(result.stderr.toString()).toBe('');
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.toString()).toContain('example remesh: 264 file hashes, 2 pre-amendment checks and 8 reader results match');
   });
 });

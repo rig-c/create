@@ -541,12 +541,15 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     if (error instanceof Refusal) throw error;
     return refuse('PACKAGE_UPGRADE_INSTALL', 'project.json/package.json: package migration could not complete; restore filesystem access and retry packages upgrade');
   } finally {
-    if (swapped && !saved) {
-      rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
-      if (existsSync(backup)) renameSync(backup, join(dir, 'node_modules'));
-      for (const [path, bytes] of originals) if (bytes === null) rmSync(join(dir, path), { force: true }); else writeFileSync(join(dir, path), bytes);
+    try {
+      if (swapped && !saved) {
+        rmSync(join(dir, 'node_modules'), { recursive: true, force: true });
+        if (existsSync(backup)) renameSync(backup, join(dir, 'node_modules'));
+        for (const [path, bytes] of originals) if (bytes === null) rmSync(join(dir, path), { force: true }); else writeFileSync(join(dir, path), bytes);
+      }
+      if (saved) rmSync(backup, { recursive: true, force: true });
+    } finally {
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
     }
-    if (saved) rmSync(backup, { recursive: true, force: true });
-    if (scratch) rmSync(scratch, { recursive: true, force: true });
   }
 }

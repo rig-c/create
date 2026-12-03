@@ -1,7 +1,6 @@
-import { afterAll, afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { packagesCommand } from '../src/packages-upgrade.ts';
 import { packageUpgradeFindings, packageUpgradeWarnings } from '../src/package-upgrades.ts';
@@ -11,22 +10,22 @@ import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
 import { Refusal } from '../src/refusal.ts';
 import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
 import { tempDir, copyDraftRigOut } from './helpers.ts';
+import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
 // The staged install resolves @rig-c/create at the running version. A release candidate's version is not on
 // the registry until it is published, so fixtures resolve it from a tarball packed from the tree under test.
 let packedCreate: string | undefined;
-let packedCreateDir: string | undefined;
-afterAll(() => { if (packedCreateDir) rmSync(packedCreateDir, { recursive: true, force: true }); });
+const newPackedCreateDir = lazySuiteTempDir('rig-create-packed-');
 function createOverrides(): Record<string, string> {
   if (!packedCreate) {
-    const out = packedCreateDir = mkdtempSync(join(tmpdir(), 'rig-create-packed-'));
-    const pack = Bun.spawnSync(['npm', 'pack', '--pack-destination', out], { cwd: join(import.meta.dir, '..'), stdout: 'pipe', stderr: 'pipe' });
+    const packedCreateDir = newPackedCreateDir();
+    const pack = Bun.spawnSync(['npm', 'pack', '--pack-destination', packedCreateDir], { cwd: join(import.meta.dir, '..'), stdout: 'pipe', stderr: 'pipe' });
     // Read the tarball from the destination, not npm's stdout: its shape differs between npm versions.
-    const packed = readdirSync(out).filter((name) => name.endsWith('.tgz'));
+    const packed = readdirSync(packedCreateDir).filter((name) => name.endsWith('.tgz'));
     if (pack.exitCode !== 0 || packed.length !== 1) throw new Error(`npm pack failed (exit ${pack.exitCode}, ${packed.length} tarballs): ${pack.stderr.toString()}`);
-    packedCreate = join(out, packed[0]!);
+    packedCreate = join(packedCreateDir, packed[0]!);
   }
   return { [CREATE_PACKAGE]: `file:${packedCreate}` };
 }

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -121,10 +121,13 @@ exec "$RIG_TEST_REAL_GIT" "$@"
 }
 
 function interruptedCommit(repo: Repo, writer: string, atMs: number, ...args: string[]): void {
-  const marker = join(tempDir(), 'killed-writer');
+  // The parent cleans up the child’s trace directory after SIGKILL.
+  const childTemp = realpathSync(tempDir());
+  const marker = join(childTemp, 'killed-writer');
   const faulty = commitFault(repo, writer, marker);
   const interrupted = Bun.spawnSync(['/bin/sh', '-c', 'export RIG_TEST_WRITER_PID=$$; exec "$@"', 'writer', ...cliArgv(atMs, ...args)], {
-    cwd: repo.dir, env: faulty.env, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
+    cwd: repo.dir, env: { ...faulty.env, TMPDIR: childTemp, TMP: childTemp, TEMP: childTemp },
+    stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
   });
   expect(interrupted.exitedDueToTimeout).not.toBe(true);
   expect(['SIGKILL', 9]).toContain(interrupted.signalCode ?? '<none>');

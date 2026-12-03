@@ -1,8 +1,8 @@
-import { readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
-const DEFAULT_PREFIX = 'rig-create-test-';
+const DEFAULT_PREFIX = 'rig-create-';
 
 export function listMatchingTmpEntries(dir = tmpdir(), prefix = DEFAULT_PREFIX): string[] {
   return readdirSync(dir)
@@ -15,47 +15,57 @@ export function countMatchingTmpEntries(dir = tmpdir(), prefix = DEFAULT_PREFIX)
 }
 
 export function runTmpLeakCheck(
-  command: string[] = [process.execPath, 'test'],
-  options: { cwd?: string; env?: Record<string, string | undefined>; tmpDir?: string; prefix?: string } = {},
+  command: string[] = [process.execPath, 'test', '--timeout', '30000'],
+  options: {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    tmpParent?: string;
+    stdout?: Bun.Spawn.Readable;
+    stderr?: Bun.Spawn.Readable;
+  } = {},
 ): { before: number; after: number; leaked: string[]; exitCode: number } {
-  const dir = options.tmpDir ?? tmpdir();
-  const prefix = options.prefix ?? DEFAULT_PREFIX;
-  const beforeEntries = listMatchingTmpEntries(dir, prefix);
-  const beforeSet = new Set(beforeEntries);
-  const before = beforeEntries.length;
-
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries({ ...process.env, ...options.env })) {
     if (value !== undefined) env[key] = value;
   }
+  const keepTmp = env.RIG_CREATE_KEEP_TMP?.trim();
+  const dir = mkdtempSync(join(realpathSync(options.tmpParent ?? tmpdir()), 'create-suite-tmp-'));
+  try {
+    // jobHostStateRoot() shares this fixed per-UID namespace across projects. Its
+    // existence is infrastructure, so provision it before taking the baseline.
+    mkdirSync(join(dir, `rig-create-review-${process.getuid?.() ?? 'user'}`), { mode: 0o700 });
+    const beforeSet = new Set(listMatchingTmpEntries(dir));
+    const before = beforeSet.size;
 
-  const proc = Bun.spawnSync(command, {
-    cwd: options.cwd ?? resolve(import.meta.dir, '..'),
-    env,
-    stdout: 'inherit',
-    stderr: 'inherit',
-  });
+    const proc = Bun.spawnSync(command, {
+      cwd: options.cwd ?? resolve(import.meta.dir, '..'),
+      env: { ...env, TMPDIR: dir, TMP: dir, TEMP: dir },
+      stdout: options.stdout ?? 'inherit',
+      stderr: options.stderr ?? 'inherit',
+    });
 
-  const afterEntries = listMatchingTmpEntries(dir, prefix);
-  const after = afterEntries.length;
-  const leaked = afterEntries.filter((name) => !beforeSet.has(name));
-
-  console.log(`tmp-leak-check: ${prefix}* in ${dir}: before=${before}, after=${after}, delta=${after - before}`);
-  if (proc.exitCode !== 0) {
-    return { before, after, leaked, exitCode: proc.exitCode ?? 1 };
+    const afterEntries = listMatchingTmpEntries(dir);
+    const after = afterEntries.length;
+    const leaked = afterEntries.filter((name) => !beforeSet.has(name));
+    console.log(`tmp-leak-check: ${DEFAULT_PREFIX}* in ${dir}: before=${before}, after=${after}, delta=${after - before}, new=${leaked.length}`);
+    if (leaked.length > 0) {
+      console.error(
+        `TMP_LEAK_CHECK: new entries in ${dir}: ${leaked.slice(0, 20).join(', ')}; use tempDir() from tests/helpers.ts or remove the entries during test cleanup`,
+      );
+    }
+    const childExit = proc.exitCode ?? 1;
+    return { before, after, leaked, exitCode: childExit || Number(leaked.length > 0) };
+  } finally {
+    if (keepTmp === '1' || keepTmp === 'true') {
+      console.log(`tmp-leak-check: RIG_CREATE_KEEP_TMP is set, keeping ${dir}`);
+    } else {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
-  if (after > before) {
-    console.error(
-      `tmp-leak-check: FAIL — ${prefix}* count grew from ${before} to ${after} (+${after - before}): ${leaked.slice(0, 20).join(', ')}`,
-    );
-    return { before, after, leaked, exitCode: 1 };
-  }
-  return { before, after, leaked, exitCode: 0 };
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  const command = args.length > 0 ? args : [process.execPath, 'test'];
-  const result = runTmpLeakCheck(command);
+  const result = runTmpLeakCheck(args.length > 0 ? args : undefined);
   process.exit(result.exitCode);
 }

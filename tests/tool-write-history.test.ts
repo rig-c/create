@@ -82,10 +82,13 @@ fi`, { RIG_TEST_WRITER: writer, RIG_TEST_KILL_MARKER: killMarker ?? '' });
 }
 
 function interruptedCommit(repo: Repo, writer: string, argv: string[], stdin?: Buffer): void {
-  const marker = join(tempDir(), 'killed-writer');
+  // The parent cleans up the child’s trace directory after SIGKILL.
+  const childTemp = realpathSync(tempDir());
+  const marker = join(childTemp, 'killed-writer');
   const faulty = commitFault(repo, writer, marker);
   const interrupted = Bun.spawnSync(['/bin/sh', '-c', 'export RIG_TEST_WRITER_PID=$$; exec "$@"', 'writer', ...argv], {
-    cwd: repo.dir, env: faulty.env, stdin, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
+    cwd: repo.dir, env: { ...faulty.env, TMPDIR: childTemp, TMP: childTemp, TEMP: childTemp },
+    stdin, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
   });
   expect(interrupted.exitedDueToTimeout).not.toBe(true);
   expect(['SIGKILL', 9]).toContain(interrupted.signalCode ?? '<none>');

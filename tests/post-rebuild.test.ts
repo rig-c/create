@@ -276,7 +276,7 @@ test('after a real Parts preview refusal, a fresh composition pick supersedes th
   const row = step(read('project.json'), 'composition');
   create(dir, now + 1, 'plan', 'replace', 'composition', '.', '--by', 'agent', '--phase', 'post',
     '--order', String(row.order), '--does', 'Compose the newly selected four-second take.',
-    '--produces', String(row.produces), '--rests-on', 'post_composition', '--bar', String(row.bar), '--checkpoint-proposed', 'false');
+    '--produces', String(row.produces), '--rests-on', 'post_composition', '--bar', String(row.bar));
   expect(nextProject(dir, now + 1).moves).toContainEqual(expect.objectContaining({
     command: expect.stringContaining('rig-create direction write '),
     act: expect.stringContaining('Cite only citations.composition'),

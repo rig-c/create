@@ -609,7 +609,7 @@ test('Create pin CLI check exits 0 and names the newer declared release and loca
   expect(next.code, next.stderr).toBe(0);
   const nextReport = JSON.parse(next.stdout) as CheckReport;
   expect(nextReport.refusals).toEqual([]);
-  expect(nextReport.warnings).toContainEqual(warning);
+  expect(nextReport.warnings.find(finding => finding.code === 'CREATE_PIN_MISMATCH')).toEqual(warning);
   const text = cli(['next', dir], dir, env);
   expect(text.code, text.stderr).toBe(0);
   expect(text.stdout).toContain('CREATE_PIN_MISMATCH');

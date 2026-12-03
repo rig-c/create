@@ -118,8 +118,9 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
   const progress = beginJobProgress(dir, 'other', 'Preparing to advance the project stage');
   try {
     const { file, project, bytes: original } = readProject(dir);
+    const recordedFrom = String(project.stage);
     const from = canonicalProjectStage(project.stage);
-    if (from === undefined) refuse('STAGE_UNKNOWN', `stage: ${String(project.stage)} is unknown; restore the recorded project stage`);
+    if (from === undefined) refuse('STAGE_UNKNOWN', `stage: ${recordedFrom} is unknown; restore the recorded project stage`);
     if (from === PAUSED_STAGE) refuse('PROGRESS_OPTION_INVALID', 'stage: use rig-create resume before advancing from paused');
     const history: Finding[] = [];
     const reopens = collectReopens(project, history);
@@ -157,7 +158,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
     return {
-      stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${String(entry.from_stage)} -> ${String(entry.stage)}`, ...lines].join('\n'),
+      stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${recordedFrom} -> ${String(entry.stage)}`, ...lines].join('\n'),
       exit: 0,
     };
   } finally {

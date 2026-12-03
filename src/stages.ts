@@ -259,6 +259,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'post_composition', file: 'post-rebuild.ts', empty: 'next has no recorded declaration or camera scene binding to carry across a rig rebuild' },
   { question: 'post_composition', file: 'next.ts', empty: 'next prints no scene command citation' },
   { question: 'post_composition', file: 'project-step-commit.ts', empty: 'history baseline binds no answer camera_scene' },
+  { question: 'post_composition', file: 'provenance.ts', empty: 'without matching, valid owner_words in the current or historical answers, a quote must match retained verbatim or additions verbatim or the reader refuses QUOTE_NOT_FOUND' },
   { question: 'post_composition', file: 'scene-authority.ts', empty: 'scene write refuses SCENE_CITATION_MISSING' },
   { question: 'post_composition', file: 'scene.ts', empty: 'scene check finds no citable answer' },
   { question: 'post_composition', file: 'stage-progress.ts', empty: 'composeChoice is false, so post progress treats the project as having no compose value' },

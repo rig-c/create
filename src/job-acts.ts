@@ -17,7 +17,7 @@ import { collectAmendments } from './amend.ts';
 import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import type { JsonObject } from './templates.ts';
+import type { Json, JsonObject } from './templates.ts';
 import { shellWord } from './shell-word.ts';
 
 export { shellWord } from './shell-word.ts';
@@ -316,6 +316,18 @@ function actContentLines(value: PendingJobAct['value']): string[] {
     lines.push(`  words: ${value.words}`);
   }
   return lines;
+}
+
+/** Project only the CLI output. Crop paths refer to the authorized Review job. */
+export function jobActsJson(result: { acts: readonly PendingJobAct[] }, includeImages = false): string {
+  if (includeImages) return JSON.stringify(result);
+  return JSON.stringify(result, (key, value: Json | undefined) => {
+    if ((key !== 'crop' && key !== 'nativeCrop') || !isObject(value)
+      || typeof value.png !== 'string' || !value.png.startsWith('data:image/png;base64,')
+      || !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height)) return value;
+    const { png: _png, ...metadata } = value;
+    return { ...metadata, png_omitted: true };
+  });
 }
 
 export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }, render?: (command: string) => string): string {

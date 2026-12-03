@@ -657,7 +657,7 @@ rig-create handoff [<project dir>] [--rig <n>] [--json]
 
 What post-production tooling runs before it runs
 ([PROJECT.md § The hand-off to post-production](PROJECT.md#the-hand-off-to-post-production)).
-Exit `0` prints `current.rig`, its recording time and the verified file paths and hashes on the current path. Numbered JSON retains `rig_version`, `accepted` and optional `still`. Exit `1` prints the first refusal on stderr as
+On the current path, exit `0` prints `current.rig`, its recording time and `recorded files: N`. Use `--json` for the verified file paths and SHA-256 hashes. Numbered JSON retains `rig_version`, `accepted` and optional `still`. Exit `1` prints the first refusal on stderr as
 `rig-create: CODE: message`; exit `2` on a usage error (`HANDOFF_RIG_INVALID`,
 `HANDOFF_TOO_MANY_ARGUMENTS`, `UNKNOWN_OPTION`).
 
@@ -2016,11 +2016,13 @@ are never discounted.
 
 ### Listing finalized Review acts
 
-`job acts [<dir>] [--json] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
+`job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
 using the same reader as publication ask reconciliation. It lists finalized
 acts absent from `project.json.review_acts` and signoff source identities,
 with their exact writer arguments/POSIX-quoted command. It never ingests, advances,
 creates a host or writes the project/binding/outbox. Empty lists succeed.
+By default, JSON uses the existing job-relative `path` and `sha256` references
+for comment crops. Use `job acts --json --include-images` to include inline PNGs.
 It also lists, as `ingested` in `--json` and as "already recorded" lines in
 text, the acts on the current publication's asks that `project.json` already
 holds: ask id, act id, kind, question or stage, `at`, and the `recorded` path
@@ -2038,7 +2040,7 @@ attachment preserves stored identities.
 | Code | Meaning and remedy |
 | --- | --- |
 | `JOB_ACTS_READ_REFUSED` | `project.json`: the live job event read or wait failed, or paging exceeded its bound. `next` warns and retains the record-derived moves if it cannot read the bound Review host's comments. Restore or reopen the bound live host as needed, and retry `job acts`. |
-| `JOB_NEXT_TIMEOUT` | `project.json`: no finalized un-ingested act arrived during `job acts --wait`. Exit 3 with the code on stderr. The message names the acts already ingested for the current asks and where each is recorded, or that none were asked; those need no ingest. When a grouped interview page has acts for only some of its sets, the message says it is waiting for n/K sets; ingest nothing until the owner submits the rest. Otherwise retry the wait, optionally setting `--timeout-ms` (1–600000, default 600000). |
+| `JOB_NEXT_TIMEOUT` | `project.json`: no finalized un-ingested act arrived during `job acts --wait`. Exit 3 with the code on stderr. The message reports how many acts were already ingested for the current asks, or that none were asked. Use `job acts --json` for the ingested act IDs and where each is recorded. Already-ingested acts need no ingest. When a grouped interview page has acts for only some of its sets, the message says it is waiting for n/K sets; ingest nothing until the owner submits the rest. Otherwise retry the wait, optionally setting `--timeout-ms` (1–600000, default 600000). |
 | `JOB_ACTS_WRITER_UNAVAILABLE` | `project.json`: a listed act has no current writer target (for example a removed checkpoint step or a subject without a Create adapter). Its command is null, not guessed. Restore the named plan step or use a supported Review subject before ingestion. |
 | `JOB_ACTS_PENDING` | `project.json.review_acts`: `job close` found finalized human Review acts that have not been ingested into `project.json`. The message names each act id and its ingest command. Ingest each act before closing, or run `rig-create job close --discard-acts <reason>` with `--by agent` to record the discarded act ids and close. To relay a person’s instruction, use `job close --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`. |
 | `JOB_ACT_NOT_PENDING` | `project.json.review_acts`: `job withdraw-act <actId>` named an act id that is not pending on the bound live job, or passed only a prefix of a pending act id (act ids never resolve by prefix; when a prefix matches pending act(s), the refusal names the full pending act id(s)). Pass the full act id from `rig-create job acts`. |

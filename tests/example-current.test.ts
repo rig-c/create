@@ -15,6 +15,7 @@ import { recordCommand } from '../src/record.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { isUnmeasuredRow } from '../src/unmeasured.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
 import { arr, obj } from './fixtures.ts';
 import { unstampPartsInput } from './helpers.ts';
@@ -58,6 +59,9 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     });
     expect(files.some(file => file.sha256 === historicHash)).toBe(false);
     const { unmeasured } = obj(arr(project.advances).at(-1));
+    if (!Array.isArray(unmeasured) || !unmeasured.every(isUnmeasuredRow)) {
+      throw new Error('expected valid unmeasured rows on the fixture acceptance');
+    }
     expect(handoff(dir, null, now)).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, unmeasured });
     expect(() => handoff(dir, 1, now)).toThrow(expect.objectContaining({ code: 'HANDOFF_RIG_INVALID' }));
 

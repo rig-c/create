@@ -626,8 +626,8 @@ test('missing and stopped hosts refuse without bootstrapping or changing produce
   const before = snapshot(root);
   const missing = await cli(root, ['job', 'acts', root, '--json']);
   expect(missing.exit).toBe(1); expect(missing.stderr).toContain('JOB_HOST_ATTACH_REFUSED'); expect(snapshot(root)).toEqual(before);
-  await open(root);
-  const proc = opened.at(-1)!.proc; proc.kill('SIGTERM'); await proc.exited;
+  const { proc } = await open(root);
+  proc.kill('SIGTERM'); await proc.exited;
   const stopped = snapshot(root);
   const dead = await cli(root, ['job', 'acts', root]);
   expect(dead.exit).toBe(1); expect(dead.stderr).toContain('JOB_HOST_ATTACH_REFUSED'); expect(snapshot(root)).toEqual(stopped);

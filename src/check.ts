@@ -69,7 +69,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, isCurrentProject } from './current.ts';
+import { currentFindings, hasNumberedOutputs, isCurrentProject, plannedRigPhysicsWarning } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
@@ -222,7 +222,7 @@ interface Signoff {
   readonly record: JsonObject;
 }
 
-interface Step {
+export interface Step {
   readonly index: number;
   readonly id: string;
   readonly path: string;
@@ -1102,7 +1102,11 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkReviewPackages(ctx);
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
   const currentInfo: { motionProvenance?: JsonObject } = {};
-  if (!options.recordPublication) refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+  if (!options.recordPublication) {
+    refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    const physicsWarning = plannedRigPhysicsWarning(dir, project, steps);
+    if (physicsWarning) warnings.push(physicsWarning);
+  }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
     const move = asArray(project.advances).at(-1);
     if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {

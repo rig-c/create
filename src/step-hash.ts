@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 import type { Json, JsonObject } from './templates.ts';
 
-const AUTHORED_FIELDS = ['id', 'phase', 'order', 'does', 'produces', 'rests_on', 'bar'] as const;
+const AUTHORED_FIELDS = ['id', 'phase', 'order', 'does', 'produces', 'rests_on', 'bar', 'physics_required'] as const;
 // Stored signatures and journals bind the checkpoint fields whenever the historical row has them.
 const FIELDS = [...AUTHORED_FIELDS, 'checkpoint_proposed', 'checkpoint'] as const;
 

@@ -10,7 +10,8 @@ import { createHash } from 'node:crypto';
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding, type Step } from './check.ts';
+import { successfulBuildReportGates } from './build-report.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
@@ -475,7 +476,7 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   const at = `${path}.wrapper_pngs`;
   const warning = { code: PARTS_WRAPPER_PNGS_UNBOUND, path: at,
     message: `${at}: the recorded assemble run binds a wrapper manifest but has no PNG inventory; rerun rig-parts assemble with a version that reports wrapper_pngs and record parts again` };
-  const bytes = readBoundRunBytes(dir, path, node.run.sha256);
+  const bytes = readBoundFileBytes(dir, path, node.run.sha256);
   if (bytes === undefined) {
     // Installing a replacement removes the original run. The retained release and
     // manifest binding identify wrapper assembles from before PNG inventories.
@@ -502,13 +503,37 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   if (hasWrapper) return warning;
 }
 
-function readBoundRunBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
+function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
   try {
     const file = regularProjectFile(dir, path);
     if (!file) return;
     const bytes = readFileSync(file);
     if (sha256(bytes) === digest) return bytes;
   } catch { return undefined; }
+}
+
+/** Physics count attested by the bound Core report for the recorded rig's packed artifact. */
+function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): number | undefined {
+  const binding = currentRigFileBinding(project, 'check/build-report.json');
+  const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
+  if (!bytes) return;
+  try {
+    const [gate, ...others] = successfulBuildReportGates(bytes).filter(gate => gate.atlas === 'packed');
+    if (!isObject(gate?.stats) || others.length > 0) return;
+    const count = gate.stats.physicsConstraints;
+    if (typeof count === 'number' && Number.isInteger(count) && count >= 0) return count;
+  } catch { return undefined; }
+}
+
+export const PHYSICS_PLAN_STEP = 'constraints';
+export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
+
+export function plannedRigPhysicsWarning(dir: string, project: JsonObject, steps: readonly Step[]): Finding | undefined {
+  if (!steps.some(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig' && step.record.physics_required === true)
+    || currentRigPhysicsConstraintCount(dir, project) !== 0) return;
+  const path = `plan.steps[${PHYSICS_PLAN_STEP}].physics_required`;
+  return { code: PLANNED_RIG_PHYSICS_MISSING, path,
+    message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Revise the constraints plan or build and record the rig with physics constraints.` };
 }
 
 /** The canonical rig writer's primary Parts run, verified against its recorded file identity. */
@@ -518,7 +543,7 @@ export function currentRigRun(root: string, project: JsonObject): { path: string
   const { path, sha256: digest } = rig.run;
   const split = path === 'outputs/rig/run.json';
   if (!split && path !== 'outputs/rig/build-run.json') return undefined;
-  const bytes = readBoundRunBytes(root, path, digest);
+  const bytes = readBoundFileBytes(root, path, digest);
   if (!bytes) return undefined;
   try {
     const specs = split ? ['rig-run/1'] as const : ['rig-run/2', 'rig-run/3'] as const;
@@ -557,7 +582,7 @@ function retainedCheckPartsArg(dir: string, rig: JsonObject): string | undefined
   const path = 'outputs/rig/check/check-run.json';
   const file = asArray(rig.files).filter(isObject).find(entry => entry.path === path);
   if (!file) return undefined;
-  const bytes = readBoundRunBytes(dir, path, file.sha256);
+  const bytes = readBoundFileBytes(dir, path, file.sha256);
   if (!bytes) return undefined;
   try {
     const { record } = validateRunRecord(bytes, path, { specs: ['rig-run/2'] });

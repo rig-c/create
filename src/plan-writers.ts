@@ -8,6 +8,7 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 
 import { asArray, checkProject, isObject } from './check.ts';
+import { PHYSICS_PLAN_STEP } from './current.ts';
 import { readProject } from './feedback.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
@@ -19,9 +20,10 @@ import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
   --rests-on <id,id,...> --bar <text>
+  --physics-required | --no-physics-required (optional, rig constraints row only)
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
-  Add and replace require all fields. Revise accepts any of these fields and preserves the id.
+  Add and replace require the phase, order, does, produces, rests-on and bar fields. Revise accepts individual fields and preserves the id.
   Replace removes the current step and adds its new definition with the same id and phase in one write.
   Revise also accepts --reason <text> alone to re-date the same definition after reviewing its answers.
   Write --does, --produces, --bar and --reason in the owner's declared language.
@@ -43,6 +45,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   const opts: Record<string, string> = {};
   const positional: string[] = [];
   let json = false;
+  let physicsRequired: boolean | undefined;
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `plan.steps: ${why}; see plan help`, USAGE_EXIT);
   if (action === 'checkpoint-withdraw') usage('checkpoint-withdraw was removed; continue the step with step-status');
   if (!['add', 'revise', 'remove', 'replace', 'bar-amend'].includes(action ?? '')) usage('expected propose, feedback, add, revise, remove, replace or bar-amend');
@@ -53,7 +56,10 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       usage('--checkpoint-proposed was removed; author the plan row without a checkpoint flag and record progress with step-status');
     }
     if (arg === '--json') json = true;
-    else if (flags.includes(arg)) {
+    else if (arg === '--physics-required' || arg === '--no-physics-required') {
+      if (physicsRequired !== undefined) usage('supply one physics requirement flag at most');
+      physicsRequired = arg === '--physics-required';
+    } else if (flags.includes(arg)) {
       const value = args[++index];
       if (opts[arg] !== undefined || value === undefined || !value.trim() || value.startsWith('--')) usage(`${arg} needs one nonempty value`);
       if ((action === 'replace' || action === 'revise') && AUTHORED_TEXT_FLAGS.has(arg) && UNFILLED_PLACEHOLDER.test(value.trim())) {
@@ -69,6 +75,10 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   for (const field of FIELDS) {
     const value = opts[`--${field.replaceAll('_', '-')}`];
     if (value !== undefined) patch[field] = value;
+  }
+  if (physicsRequired !== undefined) {
+    if (id !== PHYSICS_PLAN_STEP) usage('physics requirement flags belong to the rig constraints row');
+    patch.physics_required = physicsRequired;
   }
   const amendingBar = action === 'bar-amend';
   if (opts['--reason'] && action !== 'revise') usage('--reason belongs only to revise');
@@ -153,7 +163,14 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       if (action === 'add' || action === 'replace' || (action === 'revise' && patch.order !== undefined)) {
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }
-      const changedSteps = [previous, ...steps.filter(step => isObject(step) && step.id === id)].filter(isObject);
+      const updated = steps.find(step => isObject(step) && step.id === id);
+      if (updated && id === PHYSICS_PLAN_STEP) {
+        if ((physicsRequired !== undefined || updated.physics_required === true) && updated.phase !== 'rig') {
+          usage('physics requirement flags belong to the rig constraints row');
+        }
+        if (physicsRequired === false) delete updated.physics_required;
+      }
+      const changedSteps = [previous, updated].filter(isObject);
       const ownerships = new Set(changedSteps.map(step => approvalStageOfStep(step.phase as 'rig' | 'post', id!, hasStageOrder(project))));
       if (ownerships.has('plan-approved')) {
         plan.drafted_by = opts['--by']!;

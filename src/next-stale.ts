@@ -540,9 +540,12 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
     }
     let file: string;
     let spec: Json;
+    let configSha256: string;
     try {
       file = literalFile(root, config);
-      spec = JSON.parse(readFileSync(file, 'utf8')) as Json;
+      const bytes = readFileSync(file);
+      spec = JSON.parse(bytes.toString('utf8')) as Json;
+      configSha256 = sha256(bytes);
     } catch {
       return pending(`${receipt} binds the assemble config at ${config}; restore a readable literal config there before rebuilding Parts.`);
     }
@@ -567,7 +570,11 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
       return pending(`${receipt} was produced by a different Parts version; verify the assemble options with that producer before rebuilding.`);
     }
     const changed = withExternalCheckRead(() => assemblyConfigChanges(file, manifest));
-    if (changed.length > 0) {
+    // Parts reads motion_seams only from the config. A sole delta there does not
+    // hide an assemble CLI override, and the changed hashes establish a file edit.
+    const editedMotionSeams = changed.length === 1 && changed[0] === 'motion_seams'
+      && isObject(run.config) && run.config.sha256 !== configSha256;
+    if (changed.length > 0 && !editedMotionSeams) {
       return pending(`${config} does not match the recorded assembly reading (${changed.join(', ')}); confirm any config edits or CLI overrides before rebuilding Parts.`);
     }
 

@@ -1,0 +1,80 @@
+import { expect, test } from 'bun:test';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { shellWord } from '../src/job-acts.ts';
+import { nextCommand, type NextReport } from '../src/next.ts';
+import type { JsonObject } from '../src/templates.ts';
+import { arr, fixture, obj } from './fixtures.ts';
+import { run } from './helpers.ts';
+
+function readJson(path: string): JsonObject {
+  return JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+}
+
+test('#1358 next rebuilds stale Parts before offering the rig at motion', () => {
+  const dir = realpathSync(fixture(project => {
+    project.current = { parts: obj(project.current).parts };
+    project.stage = 'motion';
+    project.advances = arr(project.advances).slice(0, 2).map(advance => ({
+      ...obj(advance), signoffs_before: [], signoff: null,
+    }));
+    project.signoffs = [];
+    const post = obj(obj(project.interview).post);
+    post.held = false;
+    post.date = null;
+    for (const item of arr(post.items).map(obj)) {
+      item.guide = null;
+      item.history = [];
+    }
+  }, 'example-current/project.json'));
+
+  const seams = [{ part: 'face', neighbour: 'torso' }];
+  for (const config of ['specs/rig/assemble.json', 'specs/rig/config.json']) {
+    const path = join(dir, config);
+    writeFileSync(path, `${JSON.stringify({ ...readJson(path), motion_seams: seams })}\n`);
+  }
+
+  // Use the checkout's linked producer and run the record writer on the same clock as next.
+  const bin = join(dir, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(join(import.meta.dir, '../node_modules/.bin/rig-parts'), join(bin, 'rig-parts'));
+  const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString()];
+  writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
+
+  const readNext = () => {
+    const result = nextCommand([dir, '--json'], EXAMPLE_NOW);
+    expect(result.exit, result.stderr).toBe(0);
+    const report = JSON.parse(result.stdout) as NextReport;
+    expect(report.stage).toBe('motion');
+    expect(report.refusals).toEqual([]);
+    return report;
+  };
+  const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
+  const before = readNext();
+  expect(before.warnings).toContainEqual(stale);
+  expect(before.moves.some(move => /\brig-parts (?:rig|build)\s/.test(move.command ?? ''))).toBe(false);
+  const rebuild = before.moves.find(move => move.field === 'current.parts');
+  expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
+  const command = rebuild?.runnable_command;
+  if (!command) throw new Error(`next did not offer a runnable Parts rebuild: ${JSON.stringify(rebuild)}`);
+  expect(command.match(/\b(?:rig-parts (?:assemble|check-parts)|rig-create record parts)\b/g)).toEqual([
+    'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
+  ]);
+  const human = nextCommand([dir], EXAMPLE_NOW);
+  expect(human.exit, human.stderr).toBe(0);
+  expect(human.stdout).toContain(command);
+
+  const node = Bun.which('node');
+  const replay = run(['/bin/sh', '-c', command], dir, {
+    PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(delimiter),
+    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+  });
+  expect(replay.code, `${replay.stdout}\n${replay.stderr}`).toBe(0);
+  expect(readJson(join(dir, 'outputs/parts/rig/parts.json')).motion_seams).toEqual(seams);
+
+  const after = readNext();
+  expect(after.warnings ?? []).not.toContainEqual(stale);
+  expect(after.moves.find(move => move.field === 'current.rig')?.command)
+    .toContain('rig-parts rig --config specs/rig/config.json --parts outputs/parts/rig');
+}, 30_000);

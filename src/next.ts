@@ -1383,6 +1383,7 @@ function rigPreparation(spec?: JsonObject): string[] {
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
   if (sections.length > 0) {
     steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded parts and source painting. Inspect and correct the proposal against render/landmarks.png before adding the missing sections to the rig config (rig-parts propose --help).`);
+    steps.push('motion_seams is an assembly input. To adopt proposed motion_seams, update the assemble config, then assemble, check and record Parts before running rig with that change.');
   }
   if (spec?.bones === undefined) {
     steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);

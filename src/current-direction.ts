@@ -16,6 +16,7 @@ import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
 import { CURRENT_SCENE_PATH, SceneError, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, validateCurrentScene } from './scene.ts';
 import { validateAgentPlateRegistration } from './scene-authority.ts';
+import { supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import type { JsonObject } from './templates.ts';
 
 export const CURRENT_DIRECTION_PATH = 'specs/direction/direction.json';
@@ -170,7 +171,10 @@ function readLegacyCurrentTiming(dir: string, project: JsonObject, doc: JsonObje
 }
 
 /** Validate the spec and producer input against current bindings and the existing owner answers. */
-export function currentDirectionSource(dir: string, project: JsonObject, doc: JsonObject, snapshots: Map<string, Buffer>, now = Date.now()) {
+interface PendingDirectionScene { sealed: Buffer; compose?: Buffer }
+
+export function currentDirectionSource(dir: string, project: JsonObject, doc: JsonObject, snapshots: Map<string, Buffer>,
+  now = Date.now(), pending?: PendingDirectionScene) {
   const bad = (why: string): never => directionFail('DIRECTION_CURRENT_SPEC_INVALID', CURRENT_DIRECTION_PATH, why);
   if (!closed(doc, ['schema', 'rig', 'scene', 'take'], ['citations']) || doc.schema !== CURRENT_DIRECTION_SPEC
     || !closed(doc.rig, ['model']) || !sceneBinding(doc.rig.model) || !sceneBinding(doc.scene) || doc.scene.path !== CURRENT_SCENE_PATH
@@ -178,24 +182,28 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
     || doc.take.duration <= 0 || doc.take.loop !== true) return bad('write a direction spec with the current rig, scene and a positive looping take');
   const takeDuration = doc.take.duration;
   const citationForm = validateComposeCitations(doc, bad, true);
-  const sceneBytesRaw = sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
+  const sceneBytesRaw = pending?.sealed ?? sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
   const actualSceneSha = sha256(sceneBytesRaw);
   if (actualSceneSha !== doc.scene.sha256) {
     bad(`the scene changed (${CURRENT_SCENE_PATH} sha256 ${actualSceneSha} differs from ${String(doc.scene.sha256)}); run direction write again`);
   }
   const authoredScene = directionJson(sceneBytesRaw, CURRENT_SCENE_PATH);
-  validateCurrentScene(dir, project, authoredScene, snapshots);
+  validateCurrentScene(dir, project, authoredScene, snapshots, pending?.compose);
   const { model, animation } = authoredScene.rig as JsonObject;
   if (!equal(doc.rig.model, model) || (animation as JsonObject).name !== 'idle' || !sceneBinding(authoredScene.compose)) {
     return bad('run scene write --compose-scene with the current rig and idle frames, then run direction write');
   }
   const source = authoredScene.compose as Binding;
-  const sourceBytes = directionBytes(dir, source.path);
+  const sourceBytes = pending?.compose ?? directionBytes(dir, source.path);
   const actualSourceSha = sha256(sourceBytes);
   if (actualSourceSha !== source.sha256) {
     bad(`the Parts scene changed (${source.path} sha256 ${actualSourceSha} differs from ${source.sha256}); run scene write and direction write again`);
   }
-  snapshots.set(source.path, sourceBytes);
+  if (!pending?.compose) {
+    const original = snapshots.get(source.path);
+    if (original && !original.equals(sourceBytes)) bad(`${source.path} changed while validating; retry direction write`);
+    snapshots.set(source.path, sourceBytes);
+  }
   const scene = directionJson(sourceBytes, source.path);
   const keyed = hasKeyedCamera(scene);
   if (citationForm === 'legacy' && now >= Date.parse(CAMERA_SCENE_BINDING_SINCE)) {
@@ -246,11 +254,21 @@ export function currentDirectionSource(dir: string, project: JsonObject, doc: Js
   return { authoredScene, source, scene, character, build, registered, idle, chosen, ...(pickedChoice ? { pickedChoice } : {}), takeDuration, timing, sourceIdle };
 }
 
-export function prepareCurrentDirection(dir: string, project: JsonObject, intent: JsonObject, snapshots: Map<string, Buffer>, now: number): JsonObject {
+export function assertCurrentDirectionPlanAnswers(dir: string, project: JsonObject): void {
+  const repairs = supersededPlanAnswerRepairs(dir, project, collectItems(project, { collection: loadCollection(dir, project) }));
+  if (repairs.length > 0) {
+    const rows = repairs.map(({ path, command, message }) => `${path}: ${command ?? message}`);
+    throw new DirectionError('DIRECTION_PLAN_ANSWER_SUPERSEDED', 'project.json.plan.steps',
+      'one or more rows rest on a superseded answer', `review each definition against the current answer, then retry direction write:\n${rows.join('\n')}`);
+  }
+}
+
+export function prepareCurrentDirection(dir: string, project: JsonObject, intent: JsonObject, snapshots: Map<string, Buffer>,
+  now: number, pending?: PendingDirectionScene): JsonObject {
   try {
     if (!closed(intent, ['take'], ['citations'])) directionFail('DIRECTION_CURRENT_SPEC_INVALID', 'direction --file', 'supply a JSON object containing the take and citations');
     requireCompositionCitation(intent.citations);
-    const raw = sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
+    const raw = pending?.sealed ?? sceneBytes(dir, CURRENT_SCENE_PATH, 'DIRECTION_CURRENT_SPEC_INVALID', snapshots);
     const binding = currentRigFileBinding(project, COMPOSE_MODEL_PATH);
     if (!binding) directionFail('SCENE_CURRENT_RIG_REQUIRED', 'current.rig.files', 'record the rig before direction write');
     let citations = intent.citations!;
@@ -260,7 +278,7 @@ export function prepareCurrentDirection(dir: string, project: JsonObject, intent
     }
     const doc: JsonObject = { schema: CURRENT_DIRECTION_SPEC, rig: { model: binding }, scene: { path: CURRENT_SCENE_PATH, sha256: sha256(raw) },
       take: intent.take!, citations };
-    currentDirectionSource(dir, project, doc, snapshots, now);
+    currentDirectionSource(dir, project, doc, snapshots, now, pending);
     return doc;
   } catch (error) { return transitionError(error); }
 }

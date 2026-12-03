@@ -5,6 +5,7 @@ import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
 import { RIG_TYPES } from './cg-gates.ts';
 import { MESHES_KEY_HINT } from './meshes-bust.ts';
 import { composableOptions } from './compose-value.ts';
+import { canWriteFromComposition, isGeneratedCompositionScene } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
@@ -1718,6 +1719,16 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
   const choiceNote = formatCompositionChoiceRef(compChoice?.picked);
+  const postItem = collectItems(project, { collection: loadCollection(dir, project) })
+    .find(item => item.kind === 'post' && item.id === 'post_composition');
+  const compositionWriter = `rig-create scene write ${shellWord(dir)} --from-composition`;
+  const fromComposition: NextMove | undefined = compChoice?.compose && canWriteFromComposition(postItem)
+    && (!rebuild || rebuild.compositionOnly) ? {
+      role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
+      command: compositionWriter,
+      act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
+    } : undefined;
+  const manualIntent = existsSync(join(dir, DIRECTION_INTENT_PATH));
   let pickedScene: JsonObject | undefined;
   let sealedComposePath: string | undefined;
   try {
@@ -1750,6 +1761,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
+    if (fromComposition && (!manualIntent || (sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) {
+      return fromComposition;
+    }
     if (adoptedBuild && !adoptedComposeBuildMatches(dir, project)) {
       return { role: 'agent', field, awaits: field, command: `rig-create scene stage-adopted ${shellWord(dir)}`,
         act: `Reuse the verified adopted rig and motion. Stage the retained Parts build at ${ADOPTED_COMPOSE_BUILD}, then run next for scene write.` };
@@ -1772,6 +1786,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
 
   let input: ReturnType<typeof currentDirectionSource>;
+  let exactChat = false;
   const snapshots = new Map<string, Buffer>();
   try {
     const document = directionJson(sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots), CURRENT_DIRECTION_PATH);
@@ -1780,8 +1795,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       throw new DirectionError('DIRECTION_CITATION', 'direction.citations', COMPOSITION_ONLY_DIRECTION);
     }
     input = currentDirectionSource(dir, project, document, snapshots, now);
+    const citation = isObject(document.citations) ? document.citations.composition : undefined;
+    exactChat = fromComposition !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
+    if (fromComposition && (!manualIntent || (sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) {
+      return fromComposition;
+    }
     if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
       const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
       return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
@@ -1797,12 +1817,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
+  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
   if (rebuild && !composed && retouchPathExists(dir, from)) {
     return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`);
   }
   if (composed) {
-    if (rebuild) {
+    if (rebuild || exactChat) {
       try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
       catch (error) {
         if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
@@ -1821,9 +1842,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       role: 'producer', field, awaits: field, command: null,
       act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
     };
-    if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
+    if ((seam || exactChat) && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
   }
-  if (!currentComposeBuildMatches(dir, project, input.build)) {
+  const buildReady = currentComposeBuildMatches(dir, project, input.build);
+  if (!buildReady) {
     const problem = input.build === outputRoot('rig')
       ? `The character build at ${input.build} lacks the verified Parts compose layout`
       : composeBuildDestinationProblem(project, input.build);
@@ -1831,19 +1853,22 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       return { role: 'agent', field, awaits: field, command: null,
         act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.` };
     }
-    return { role: 'agent', field, awaits: field, command: stage,
-      act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
+    if (!exactChat || composed) {
+      return { role: 'agent', field, awaits: field, command: stage,
+        act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
+    }
   }
   if (composed) {
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
-  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
+  const clip = isGeneratedCompositionScene(input.source.path) && input.character.canvas_clip !== true
+    ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
-    command: inProject(compose),
+    command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
       ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
+      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -2423,7 +2448,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     };
     result = { ...result, moves: [move, ...result.moves], awaits: [field, ...result.awaits] };
   }
-  if (tiledIntent?.repair) {
+  if (tiledIntent?.repair && (!canWriteFromComposition(composition) || existsSync(join(dir, DIRECTION_INTENT_PATH)))) {
     const command = directionIntentCommand(dir);
     if (!result.moves.some(move => move.command === command)) {
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };

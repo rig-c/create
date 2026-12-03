@@ -8,6 +8,7 @@ import { eligibleWindRefusalClips } from './compose-wind.ts';
 import { collectItems, isObject, loadCollection, type Item } from './check.ts';
 import { compositionModelIdleDuration, declaredCompositionDuration, optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
 import { composableOptions, readComposeValue } from './compose-value.ts';
+import { fixedCompositionScene } from './composition-scene.ts';
 import { currentFileBinding, outputRoot, sha256, treeFiles } from './current.ts';
 import { composeValueMismatch, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
 import { COMPOSE_CAMERA_REPORT_SPEC, composeGreenRemedy, refuseComposeChoiceMismatch, validateComposeDuration } from './direction-compose.ts';
@@ -86,23 +87,6 @@ function stageCurrentCandidateBuild(root: string, project: JsonObject, path: str
   return path;
 }
 
-function cameraFreeScene(sourcePath: string, value: ReturnType<typeof readComposeValue>, build: string, duration: number): JsonObject {
-  const ids = value.order.filter(id => !value.plates.some(plate => plate.name === id));
-  if (ids.length !== 1) directionFail('DIRECTION_COMPOSE_SCHEMA', sourcePath, 'name one character and each declared plate in the composition order');
-  const relative = (path: string) => posix.relative(posix.dirname(sourcePath), path);
-  const { offset, scale, with_idle, idle_repeats } = value.character;
-  return {
-    spec: 'spine-parts-scene/1',
-    canvas: { ...value.canvas },
-    order: value.order,
-    characters: [{ id: ids[0]!, build: relative(build), offset, ...(scale === undefined ? {} : { scale }),
-      ...(with_idle === undefined ? {} : { with_idle }), ...(idle_repeats === undefined ? {} : { idle_repeats }), canvas_clip: true }],
-    plates: value.plates.map(plate => ({ ...plate, image: relative(plate.image), provenance: 'unknown' })),
-    animations: { idle: { duration, loop: true, tracks: value.idle_tracks as unknown as JsonObject[] } },
-    ...(value.repeats === undefined ? {} : { repeats: value.repeats }),
-  };
-}
-
 export function prepareCandidateScene(root: string, project: JsonObject, option: ReturnType<typeof composableOptions>[number],
   generatedPath: string, snapshots: Map<string, Buffer>) {
   const value = readComposeValue(option.compose, `options[${option.optionId}].fragment.compose`);
@@ -124,7 +108,7 @@ export function prepareCandidateScene(root: string, project: JsonObject, option:
       directionFail('DIRECTION_COMPOSE_DURATION', modelPath, 'restore a current model with a positive idle duration');
     }
     const build = adopted ? ADOPTED_COMPOSE_BUILD : stageCurrentCandidateBuild(root, project, posix.join(posix.dirname(generatedPath), 'character'), snapshots);
-    scene = cameraFreeScene(generatedPath, value, build, declaredCompositionDuration(value) ?? duration);
+    scene = fixedCompositionScene(generatedPath, value, build, declaredCompositionDuration(value) ?? duration, true);
     const bytes = Buffer.from(`${JSON.stringify(scene, null, 2)}\n`);
     source = { path: generatedPath, sha256: sha256(bytes) };
     writeFileSync(join(root, generatedPath), bytes, { flag: 'wx', mode: 0o600 });

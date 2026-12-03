@@ -1,4 +1,5 @@
 import { fixedNotApplicableCamera } from './direction-citation.ts';
+import { matchesOwnerChatQuote } from './owner-chat.ts';
 /**
  * Provenance per config section (docs/INTERVIEW.md § Provenance): every
  * section of the config a version was built from cites the guide sentence or
@@ -272,7 +273,8 @@ export function checkEntry(ctx: Ctx, kind: 'rig' | 'post', path: string, raw: Js
   checkCitationAsks(ctx, item, raw, path);
   if (quote !== null && quote !== '') {
     const candidates = sentences(item, ctx);
-    if (!candidates.some(({ text }) => text.includes(quote))) {
+    if (!candidates.some(({ text }) => text.includes(quote))
+      && !(item.id === 'post_composition' && answersOf(item, ctx).some(answer => matchesOwnerChatQuote(answer, quote)))) {
       const marks = quote.length >= 2
         ? OUTER_MARKS.find(([open, close]) => quote.startsWith(open) && quote.endsWith(close))
         : undefined;
@@ -282,7 +284,8 @@ export function checkEntry(ctx: Ctx, kind: 'rig' | 'post', path: string, raw: Js
         const match = candidates.find(({ text }) => text === inner);
         if (match) detail = `\n  Removing the outer marks ${marks.join('')} would match ${match.path} exactly. Quote that field verbatim.`;
       }
-      ctx.refusals.push({ code: 'QUOTE_NOT_FOUND', path, message: `${named}: quote ${JSON.stringify(quote)} is in no verbatim or additions[] of ${item.path} (current or history[]); a quote is an exact fragment of a stored sentence${detail}` });
+      const ownerChat = item.id === 'post_composition' ? ' or complete owner_words' : '';
+      ctx.refusals.push({ code: 'QUOTE_NOT_FOUND', path, message: `${named}: quote ${JSON.stringify(quote)} is in no verbatim or additions[]${ownerChat} of ${item.path} (current or history[]); a quote is an exact fragment of a stored sentence${detail}` });
     }
   } else {
     const d = delegationOf(item, ctx);

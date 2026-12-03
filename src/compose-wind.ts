@@ -125,6 +125,48 @@ const refusalRemedy = `offer a Parts-valid on option or cite exact evidence from
 const WIND_EVIDENCE_ROOT = 'evidence/wind/';
 const WITH_IDLE = 'scene.characters[0].with_idle';
 
+function windRefusalCitation(value: Json | undefined) {
+  if (isObject(value) && Object.keys(value).length === 2 && sceneBinding(value.scene) && sceneBinding(value.compose)) {
+    return { scene: value.scene, compose: value.compose };
+  }
+}
+
+function windOptions(set: JsonObject): JsonObject[] {
+  if (set.question !== 'post_composition') return [];
+  return asArray(set.asks).filter(isObject)
+    .flatMap(ask => asArray(ask.options).filter(isObject).filter(option => option.kind === 'value'));
+}
+
+/** Read sealed citations without requiring the historical rig or its generated outputs on disk. */
+export function optionSetWindRefusalBindings(set: JsonObject): JsonObject[] {
+  return windOptions(set).flatMap(option => {
+    const character = characterOf(composeOf(option.fragment));
+    const refusals = character?.with_idle_refused;
+    const declarations = character?.with_idle;
+    if (!isObject(refusals) || !isObject(declarations)) return [];
+    return Object.entries(refusals).flatMap(([clip, value]) => {
+      const citation = windRefusalCitation(value);
+      if (!citation || !Object.hasOwn(declarations, clip) || declarations[clip] !== false) return [];
+      const { scene, compose } = citation;
+      const [model] = String(scene.path).slice(WIND_EVIDENCE_ROOT.length).split('/');
+      if (!model || !/^[a-f0-9]{64}$/.test(model)) return [];
+      const original = windRefusalOriginalScene(scene, model);
+      return original && matchingWindRefusalCompose(scene, compose, original) ? [scene, compose] : [];
+    });
+  });
+}
+
+function windRefusalOriginalScene(scene: JsonObject, modelSha256: string): string | undefined {
+  const prefix = `${WIND_EVIDENCE_ROOT}${modelSha256}/${String(scene.sha256)}/`;
+  const path = String(scene.path);
+  if (path.startsWith(prefix) && path.endsWith('.scene.json')) return path.slice(prefix.length, -'.scene.json'.length);
+}
+
+function matchingWindRefusalCompose(scene: JsonObject, compose: JsonObject, original: string): boolean {
+  const stem = String(scene.path).slice(0, -'.scene.json'.length);
+  return sceneBinding({ path: original, sha256: scene.sha256 }) && compose.path === `${stem}.compose.txt`;
+}
+
 /** Parts' refusal can authorize leaving only the attempted numeric clips off. */
 export function eligibleWindRefusalClips(scene: JsonObject, stdout: Buffer | string): string[] {
   if (scene.spec !== 'spine-parts-scene/1' || !Array.isArray(scene.characters) || scene.characters.length !== 1
@@ -152,19 +194,19 @@ function boundEvidence(dir: string, binding: JsonObject): Buffer {
 
 /** Return the failed evidence check, or undefined when both producer artifacts bind this clip and rig. */
 export function composeWindRefusalProblem(dir: string, project: JsonObject, clip: string, citation: Json | undefined): string | undefined {
-  if (!isObject(citation) || Object.keys(citation).length !== 2 || !sceneBinding(citation.scene) || !sceneBinding(citation.compose)) {
+  const binding = windRefusalCitation(citation);
+  if (!binding) {
     return 'expected candidate open evidence binding both scene and compose as {path, sha256}';
   }
-  const { scene, compose } = citation;
+  const { scene, compose } = binding;
   const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
   if (!model) return 'current.rig does not bind a compiled model';
-  const prefix = `${WIND_EVIDENCE_ROOT}${model.sha256}/${String(scene.sha256)}/`;
   const scenePath = String(scene.path);
-  if (!scenePath.startsWith(prefix) || !scenePath.endsWith('.scene.json')) {
+  const original = windRefusalOriginalScene(scene, model.sha256);
+  if (original === undefined) {
     return 'scene evidence must match the current rig model sha256 and scene sha256 in evidence/wind/<rig-model-sha>/<scene-sha>/<original-scene-path>.scene.json';
   }
-  const original = scenePath.slice(prefix.length, -'.scene.json'.length);
-  if (!sceneBinding({ path: original, sha256: scene.sha256 }) || compose.path !== `${prefix}${original}.compose.txt`) {
+  if (!matchingWindRefusalCompose(scene, compose, original)) {
     return 'compose stdout must bind the matching .compose.txt sibling for the original scene path';
   }
   let authored: Json;
@@ -231,8 +273,7 @@ interface WindOptionContext {
 
 export function composeWindOptionFindings(set: JsonObject, clips: readonly PhysicsOnlyClip[] | undefined, path: string, context?: WindOptionContext): Finding[] {
   if (set.question !== 'post_composition') return [];
-  const asks = asArray(set.asks).filter(isObject);
-  const options = asks.flatMap(ask => asArray(ask.options).filter(isObject).filter(option => option.kind === 'value'));
+  const options = windOptions(set);
   const findings: Finding[] = [];
   const citedClips = new Set<string>();
   const owner = context?.project.owner;

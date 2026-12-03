@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readCandidateWindAttempt, retainWindRefusal } from '../src/candidate-wind-refusal.ts';
 import { prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
@@ -7,11 +7,14 @@ import { collectItems, type Ctx } from '../src/check.ts';
 import { checkChoices, currentRigOptionContext, postCompositionWindFindings } from '../src/choices.ts';
 import { COMPOSE_WIND_SINCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, readComposeWind, undeclaredComposeWind } from '../src/compose-wind.ts';
 import { treeFiles, outputSetHash } from '../src/current.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand } from '../src/next.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, candidateFixture, literalDigest } from './candidate-fixture.ts';
 import { interviewOptionsCommand } from '../src/choice-writers.ts';
 import { arr, obj } from './fixtures.ts';
+import { gitEnv, run, tempDir } from './helpers.ts';
+import { interruptWriterCommit } from './history-recovery-fixture.ts';
 
 const clips = [{ name: 'wind', duration: 6, constraints: ['body_wind'] }];
 const optionPath = 'evidence/interview/post_composition.json';
@@ -227,6 +230,45 @@ function offOptions({ sceneSpec = 'spine-parts-scene/1', play: count = 1 as numb
 function findings(f: ReturnType<typeof offOptions>) {
   return composeWindOptionFindings(f.set, clips, optionPath, { dir: f.root, project: f.project });
 }
+
+test('#1367 history baseline recovers both wind refusal files in a fresh clone', () => {
+  const f = offOptions();
+  addWindClip(f);
+  f.save();
+  const env = gitEnv({ name: 'Synthetic Test', email: 'synthetic@example.invalid' });
+  const git = (...args: string[]) => {
+    const result = run(['git', ...args], f.root, env);
+    expect(result.code, result.stderr).toBe(0);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  git('add', 'project.json');
+  git('commit', '-qm', 'Seed synthetic project');
+  const before = git('rev-parse', 'HEAD');
+  const path = 'evidence/interview/wind-recovery.json';
+  f.set.id = 'wind-recovery';
+  f.set.drafted_at = new Date(CANDIDATE_NOW).toISOString();
+  f.set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
+  f.write(path, f.set);
+  const cli = [process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'cli-at.ts'), new Date(CANDIDATE_NOW).toISOString()];
+  interruptWriterCommit(f.root, env, 'interview-options', [...cli, 'interview-options', 'post_composition', f.root, '--file', path]);
+  expect(git('rev-parse', 'HEAD')).toBe(before);
+  const baseline = run([...cli, 'history', 'baseline', f.root, '--by', 'synthetic-operator'], f.root, env);
+  expect(baseline.code, baseline.stderr).toBe(0);
+  const clone = join(tempDir(), 'clone');
+  git('clone', '-q', f.root, clone);
+  expect(readFileSync(join(clone, path))).toEqual(readFileSync(join(f.root, path)));
+  const bindings = Object.values(f.evidence);
+  expect(bindings.filter(binding => !existsSync(join(clone, binding.path))).map(binding => binding.path)).toEqual([]);
+  for (const binding of bindings) expect(literalDigest(readFileSync(join(clone, binding.path)))).toBe(binding.sha256);
+  const history = run([...cli, 'history', clone, '--json'], clone, env);
+  expect(history.code, history.stderr).toBe(0);
+  expect(JSON.parse(history.stdout)[0]).toMatchObject({
+    command: 'history baseline',
+    attribution: 'unverified',
+    files: expect.arrayContaining([path, 'project.json', ...bindings.map(binding => binding.path)]),
+  });
+});
 
 test.each([
   { diagnostics: noPair, scale: 1 },

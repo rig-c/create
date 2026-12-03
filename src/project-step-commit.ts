@@ -6,6 +6,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads
 import { asArray, collectItems, isObject, PROJECT_SCHEMA, type Finding } from './check.ts';
 import { answerCameraScenes, optionSetCameraScenes } from './camera-choice.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC } from './choices.ts';
+import { optionSetWindRefusalBindings } from './compose-wind.ts';
 import { CURRENT_KINDS, currentShapeFindings, type CurrentKind } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { gitIdentityArgs } from './init.ts';
@@ -15,6 +16,7 @@ import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { derivedReceiptExtraBindings } from './plate-receipt.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import { refuse } from './refusal.ts';
+import { retainedCurrentRigActPath, retainedRigActPath } from './review-bust.ts';
 import { PLAN_STEPS, STEP_PLAN_SCHEMA } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { BASELINE_PATHS, GITIGNORE_MIGRATION_LINE, OUTPUTS_IGNORE } from './writer-commit-paths.ts';
@@ -556,11 +558,13 @@ const BASELINE_RESERVED = new Set([
   '.git', '.gitignore', '.gitattributes', '.gitmodules', 'scratch', 'node_modules', '.plan.lock', 'project.json.record.lock',
 ]);
 
-function baselineAssetPath(path: string): boolean {
+function baselineAssetPath(path: string, windRefusal = false): boolean {
   const parts = path.toLowerCase().split('/');
+  const windEvidence = windRefusal && path.startsWith('evidence/wind/');
   return !BASELINE_PROJECT_FILES.has(parts[0]!) && !/[\\:\0\r\n]/.test(path)
-    && parts.every(part => part && part !== '.' && part !== '..'
-      && !BASELINE_RESERVED.has(part) && !part.startsWith('.rig-create-'));
+    && parts.every((part, index) => part && part !== '.' && part !== '..'
+      && (!BASELINE_RESERVED.has(part) || (part === 'scratch' && windEvidence && index >= 4))
+      && !part.startsWith('.rig-create-'));
 }
 
 type BaselineBinding = StepBinding & { question?: string };
@@ -597,7 +601,9 @@ const BASELINE_RECORD_BINDING_SPECS: readonly BaselineRecordBindingSpec[] = [
         const parsed = jsonObject(Buffer.from(row.bytes, 'utf8'));
         const selector = isObject(parsed?.source) && isObject(parsed.source.selector) ? parsed.source.selector : undefined;
         if (selector?.kind === 'rig' && Number.isSafeInteger(selector.version)) {
-          items.push({ path: `evidence/v${String(selector.version)}/${row.sha256}.act.json`, sha256: row.sha256 });
+          items.push({ path: retainedRigActPath(Number(selector.version), row.sha256), sha256: row.sha256 });
+        } else if (selector?.kind === 'current' && selector.output === 'rig' && row.kind === 'comments' && baselineBinding(row.bust_config)) {
+          items.push({ path: retainedCurrentRigActPath(row.sha256), sha256: row.sha256 });
         }
       }
       return items;
@@ -660,9 +666,9 @@ function baselineRecordBindings(
   readBlob?: (path: string) => Buffer | undefined,
 ): Map<string, BaselineBinding[]> {
   const bindings = new Map<string, BaselineBinding[]>();
-  const add = (value: Json | undefined, question?: string): StepBinding | undefined => {
+  const add = (value: Json | undefined, question?: string, windRefusal = false): StepBinding | undefined => {
     const binding = baselineBinding(value);
-    if (!binding || !baselineAssetPath(binding.path)) return;
+    if (!binding || !baselineAssetPath(binding.path, windRefusal)) return;
     if (question !== undefined && /^(?:derived|outputs)(?:\/|$)/i.test(binding.path)) return;
     const entries = bindings.get(binding.path) ?? [];
     entries.push({ ...binding, question });
@@ -680,6 +686,7 @@ function baselineRecordBindings(
     const set = verifiedJson(binding);
     if (set?.schema !== OPTIONS_SPEC || set.question !== question) return;
     for (const scene of optionSetCameraScenes(set)) add(scene);
+    for (const evidence of optionSetWindRefusalBindings(set)) add(evidence, undefined, true);
     if (isObject(set.context) && set.context.kind === 'current-parts') add(set.context.structure);
   };
   for (const project of records) {
@@ -771,7 +778,9 @@ function baselineBlob(dir: string, entry: { mode: string; oid: string } | undefi
 /** Verify added baseline paths against the exact contents of the commit and its parent record. */
 export function baselineCommitMatches(dir: string, commit: string, parent: string | undefined, assets: ReadonlyMap<string, string>): boolean {
   if (!assets.size) return true;
-  if ([...assets.keys()].some(path => !baselineAssetPath(path))) return false;
+  // Wind citations may retain the candidate's original scratch/ path under evidence/wind/.
+  // The binding census below still requires a verified option set and exact artifact bytes.
+  if ([...assets.keys()].some(path => !baselineAssetPath(path, true))) return false;
   const tree = baselineTreeEntries(dir, commit, ['project.json', ...assets.keys()]);
   const parentTree = parent ? baselineTreeEntries(dir, parent, ['project.json']) : new Map<string, { mode: string; oid: string }>();
   const currentRecord = baselineRecord(baselineBlob(dir, tree.get('project.json')));

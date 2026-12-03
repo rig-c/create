@@ -371,7 +371,7 @@ writes `collection.json` without committing it.
 
 Current-data members always pin their committed `current.rig`, and historical
 numbered members pin their latest numbered rig version. The numbered version
-selector flag (`collection pin --member <name>=<version>`) is retired
+selector flag (`collection pin --member <name>=<version>`) was retired in 3.0.0
 (`NUMBERED_WRITER_REMOVED`, exit 2); stored `"selection": "explicit"` pins
 remain readable and verified by `collection --check`, and
 `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` reproduces

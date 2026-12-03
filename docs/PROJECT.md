@@ -983,7 +983,8 @@ step hashes and version-bound `source.selector` targets).
 
 For new-order `plan-approved`, coverage is the parts steps; `rigging-interview` covers the remaining rig steps. Legacy `plan-approved` covers every rig step. For `post-interview`, it is
 every post step. `--steps` narrows coverage within that phase and stores the
-covered ids in `steps[]`. The old `--checkpoint` writer is retired.
+covered ids in `steps[]`. Checkpoint signing via `--checkpoint` was retired in
+3.0.0. `check` still validates stored checkpoint signoffs.
 Stored execution checkpoint signatures (with a checkpoint step id instead
 of `steps` or `step_hashes`) remain readable.
 
@@ -1909,8 +1910,9 @@ producer measurement, build or diff is recomputed by create.
 `{kind:"parts",manifest:{path,sha256},files:[{path,sha256}]}`, or
 `{kind:"draft",id,config,parts,model}` (parts is `{manifest,files}`).
 A rig binds to its version's provenance config and frozen review package model.
-An @1 post binds config to `provenance.config`, and model to one declared retained
-output explicitly selected by `--model-file`; it is output identity only,
+The checker reads a stored @1 post's config from `provenance.config` and its
+model from the retained output selected by the historical `--model-file` flag.
+This binding identifies output bytes only,
 without a parts, rig or CG claim. `config-patch/1` is rig/draft-only: a direct
 post edit is unsupported. A described post closure requires changed output bytes
 under @1, or a different bound direction document hash under @2.
@@ -1945,7 +1947,8 @@ rig-create correction resolve refine <dir> --by agent --reasoning-file reasoning
 The described direction writer binds the recorded `current.direction` as its
 source, then binds a changed current output when resolved. New parts corrections
 can use `--parts-file <retained parts identity JSON>`. The former
-`--version`, `--model-file` and `--draft` forms refuse before writing. For
+`--version`, `--model-file` and `--draft` forms were retired in 3.0.0 and
+refuse before writing. `check` still validates stored corrections. For
 repaints, assemble with `edited_parts` and record current parts. An existing
 `--resolves <id>` link names the earlier correction.
 A Review session item supplies its exact summary as verbatim. For a description,
@@ -1997,9 +2000,9 @@ file uses its real byte hash. The frozen legacy example's exact warning set is
 
 On the current path, an owner-accepted retouch enters through `assemble.edited_parts`
 and is recorded with `record parts --from <dir> --config <file>` (or `record rig`).
-On historical draft projects where one part image needed a bounded hand pass
-before `parts rig`, `correction record` captured a `made` correction at
-`parts-review` on the parent draft:
+The draft repaint writer was retired in 3.0.0. `check` still validates stored
+part-image corrections. A historical `correction record` invocation captured
+a `made` correction at `parts-review` on the parent draft:
 
 ```sh
 rig-create correction record <dir> --id repaint-topwear --path made --stage parts-review \
@@ -2017,7 +2020,8 @@ no compiled model, and the parent draft may be one recorded from a standalone
 `parts rig` output with no `skeleton.model.json`. Whether a later draft changed
 is read from its parts inventory. A part-image record that bound a model is
 still read, and its model must match the draft. Other draft corrections (`described`, a config
-patch Apply) still bind the draft's one retained compiled model. Both the writer and `check` decode the PNGs and
+patch Apply) still bind the draft's one retained compiled model. For stored
+part-image corrections, `check` decodes the PNGs and
 refuse when `before` is not the parent draft's bound `<parts.path>/parts/<part>.png`
 or `after` makes no change (`CORRECTION_PART_IMAGE_BEFORE`), when `mask` or
 `after` dimensions differ from `before` (`CORRECTION_PART_IMAGE_MASK_SIZE`), when
@@ -2025,7 +2029,7 @@ or `after` makes no change (`CORRECTION_PART_IMAGE_BEFORE`), when `mask` or
 or when `after` increases alpha outside the mask (`CORRECTION_PART_IMAGE_ADDED_ALPHA`,
 including the outside texel count). Alpha increases inside the mask are allowed.
 `added_alpha_texels` counts texels where `afterA > beforeA`, including restoration
-from transparent to opaque; text and JSON command output report the count.
+from transparent to opaque. The historical writer reported the count.
 A present count must match the retained PNGs (`CORRECTION_PART_IMAGE_ALPHA_COUNT`);
 historical records without a count remain readable.
 In stored `drafts[]`, a later draft whose bound `<parts.path>/parts/<part>.png`
@@ -2541,12 +2545,12 @@ identity and owner link. Record publications use the V3 symbols and types
 exported by the release-pinned Review 5.3.0.
 
 Eligibility comes from the one `checkProject` call with `readOnly: true`.
-Its effective stage must match the requested option set's stage. Plan
-signoffs are offered only for an unsigned effective `plan-approved`,
-`rigging-interview` or `post-interview` stage that closes by signoff.
-Checkpoint subjects require an enabled at-checkpoint step in the effective
-execution stage. An empty subject list permits plan inspection. Warnings
-remain eligible, and publication HOLEs refuse publication.
+Its effective stage must match the requested option set's stage. The plan
+reader preserves the context of stored publications with an empty subject
+list. Older publications could offer stage signoffs and checkpoint subjects
+for an enabled `at-checkpoint` step. Checkpoint signoff writing was retired
+in 3.0.0, and `check` still validates the stored receipts. Warnings remain
+eligible, and publication HOLEs refuse publication.
 
 `inputs` projects every declared input to `{path, sha256}` in project-input
 order and rehashes its bytes. `files` seals the record, inputs and selected
@@ -2653,9 +2657,11 @@ into `inputs/`, registers it as the first input and declares its path in
 
 The fix ledger lives in `project.json.fix_ledger`, so a restart or a new build
 cannot drop an accepted fix unnoticed. `ledger add <id> --by <who> --check <check
-id> --bar <text> --note <ref> --verbatim-file <file>` records one owner fix:
-the note it answers (`corrections[<id>]` or `versions[v<n>].verdicts[<i>]`),
-the owner's words quoted from it, an opaque check id and the bar.
+id> --bar <text> --note <ref> --verbatim-file <file>` records one owner fix
+with a `corrections[<id>]` reference, the owner's exact words from that
+correction, an opaque check id and the bar. New `versions[v<n>].verdicts[<i>]`
+note references were retired in 3.0.0. `check` still reads those stored
+ledger entries and their quoted words.
 `ledger retire <id> --by <who> --reason-file <file>` retires it with a reason.
 A retired row stays in the ledger.
 
@@ -2838,7 +2844,7 @@ the project's next moves and whose they are from `project.json`:
 ### Retained checkpoint withdrawals
 
 Earlier releases wrote `plan.checkpoint_withdrawals[]` through
-`plan checkpoint-withdraw`. Each entry retains the
+`plan checkpoint-withdraw`, retired in 3.0.0. Each stored entry retains the
 `rig-create/checkpoint-withdrawal@1` schema, original step and its hash,
 replacement generation, operator, date, reason and exact owner words.
 The checker still resolves the original step and generation for recorded

@@ -355,7 +355,7 @@ Source column:
 | 25 | Checkpoint before/after pair | `src/checkpoint-evidence.ts:34-56` | producer-supplied pair | producer bytes as today, or **git** for a tracked "before" | rig-c/review#1225 step 2 makes it an ordinary comparison |
 | 26 | Config provenance readers over `versions[]` | `src/provenance.ts:286-290`; `src/cg-gates.ts:146`; `src/setup-painting.ts:18-29`; `src/assemble-answers.ts:43-47`; `src/figure-mask.ts:80-98` | each version's config | **current** `current.rig` (one entry); `versions[]` kept for old | Same rules, one subject |
 | 27 | Post option context | `src/choices.ts:189-198` | latest live rig version and its parts | **current** `current.rig`, `current.parts` | No "latest accepted" to find |
-| 28 | Collection pins | `src/pins-check.ts:83-135`, `:262-267` | member and collection `outputs/v<N>/` bytes | unchanged in #985: the reader and `--member name=version` are kept; a separate card (Appendix B Q3) | HQ ruling: collections are out of #985 |
+| 28 | Collection pins | `src/pins-check.ts:83-135`, `:262-267` | member and collection `outputs/v<N>/` bytes | outside #985. Stored explicit pins remain readable via `collection --check`. The `--member name=version` selector was retired in 3.0.0 | HQ ruling: collections are out of #985 |
 | 29 | Review's retained snapshot | `@rig-c/review` `job-source.ts:1273-1300` (inventory F1b row 1) | its own copy | Review side, unchanged by this card | Comments no longer depend on it |
 
 Every row in inventory F1c and every "previous" reader found in `src/` is listed
@@ -447,8 +447,8 @@ Commit scopes:
 | `job open`, `job withdraw-act`, `job close` (with disposition) | `project.json` when the live job binding or act disposition changes |
 | `job open --current` | its generated manifest when HEAD already contains the exact record and trackable inputs |
 | `packages upgrade` | `project.json`, `package.json` and `bun.lock` |
-| `input add`, `plan propose`, `interview-options`, `interview-answer`, `comment --from-review`, `comment --close`, `correction`, `diff-classes`, `derived add`, `intake-report`, `checkpoint-evidence`, `signoff`, `amend`, `collection-binding`, `advance` | `project.json` and any eligible trackable files registered or bound by that step |
-| `input painting`, `owner-language set`, `interview-decision`, `plan feedback` / `add` / `revise` / `remove` / `replace` / `checkpoint-withdraw` / `bar-amend`, `ledger add` / `retire`, `restart`, `pause`, `resume`, `step-status` | `project.json` |
+| `input add`, `plan propose`, `interview-options`, `interview-answer`, `comment --from-review`, `comment --close`, `correction`, `diff-classes`, `derived add`, `intake-report`, `checkpoint-evidence --clear`, `signoff`, `amend`, `collection-binding`, `advance` | `project.json` and any eligible trackable files registered or bound by that step |
+| `input painting`, `owner-language set`, `interview-decision`, `plan feedback` / `add` / `revise` / `remove` / `replace` / `bar-amend`, `ledger add` / `retire`, `restart`, `pause`, `resume`, `step-status` | `project.json` |
 
 Every record and package writer checks its shared paths before mutation. Review any
 pre-existing edits to `project.json`, `package.json` and `bun.lock` and run
@@ -587,7 +587,7 @@ reader is kept for records that still hold `versions[]` (§6).
 | direction@3 `rig.version`, `rig.acceptance` | `src/direction-compose.ts:20-24` | `rig: { model: {path, sha256} }` |
 | direction@2 `rig.version` | `src/direction.ts:216-224` | same |
 | corrections `on` / `outcome` `{kind, n}` | `src/corrections.ts:840` | `[{path, sha256}]` |
-| fix-ledger note ref `versions[v<n>].verdicts[<i>]` | `src/fix-ledger.ts:31`, `:53`, `:413`, `:446` | `comments[<id>]` |
+| fix-ledger note ref `versions[v<n>].verdicts[<i>]` | `src/fix-ledger.ts` | New numbered verdict references were retired in 3.0.0. `ledger add` uses `corrections[<id>]`. `check` still reads stored verdict references and quotes. |
 | `restarts[]` | `src/restart.ts:212` | old reader; writer fate is #981/#986 |
 
 ### 5.2 Commands and arguments
@@ -605,7 +605,7 @@ reader is kept for records that still hold `versions[]` (§6).
 | `draft-rig <id>`, `--reuse`, `--reuse-record` | `src/cli.ts:108-111`; `src/drafts.ts:359-370` | Refuses `NUMBERED_WRITER_REMOVED` (exit 2); use `record parts` / `record rig`; reuse deleted. |
 | `signoff … --version`, `--draft` | `src/signoff.ts:91`, `:203` | Refuses `NUMBERED_WRITER_REMOVED` (exit 2); stage-review `signoff` without `current` also refuses `NUMBERED_WRITER_REMOVED` (#981). |
 | `version config-lost <n>`, `version outputs-lost <n>` | `src/cli.ts:122`, `:124`; `src/config-lost.ts` | writers deleted (`UNKNOWN_COMMAND`, exit 2); old readers kept |
-| `collection pin --member name=version` | `src/cli.ts:76`; `src/pins-check.ts:262-267` | kept in #985; a separate card (Appendix B Q3) |
+| `collection pin --member name=version` | `src/pins-check.ts` | Retired in 3.0.0 with `NUMBERED_WRITER_REMOVED`. `collection --check` still verifies stored explicit selections. |
 
 ### 5.3 CHECKS.md codes
 
@@ -915,8 +915,8 @@ document disposes of the file. Package-version hits are listed as out of scope.
    - Code waits on HQ's sign.
 3. **Collections.**
    - A separate card, out of #985.
-   - #985 leaves collections working as today: the reader and
-     `--member name=version` are kept (§1.4, §3.2 row 28, §5.2, §5.3).
+   - #985 left collection pins in place. The selector was retired in 3.0.0,
+     and `collection --check` still reads stored explicit selections.
 4. **Attribution.**
    - No trailer and no pass-through.
    - Create commits with the configured git identity only (§4.2).

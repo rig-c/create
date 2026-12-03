@@ -33,7 +33,7 @@ absence keeps its existing behavior. Review validates PNG format at publication.
 | Code | Finding and remedy |
 | --- | --- |
 | `CHECKPOINT_EVIDENCE_USAGE` | `plan.checkpoint_evidence` command options are incomplete or repeated. Use `checkpoint-evidence --clear` for a retained attachment or `checkpoint-table --file --rows --out` for a lossless table. |
-| `CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED` | `checkpoint-evidence --file` retires new writes to `plan.checkpoint_evidence` (exit 2). Retain producer evidence with the current step plan and share it for viewing. |
+| `CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED` | `checkpoint-evidence --file` was retired in 3.0.0 (exit 2). `check` still validates retained `plan.checkpoint_evidence`. Retain producer evidence with the current step plan and share it for viewing. |
 | `CHECKPOINT_EVIDENCE_INVALID` | `plan.checkpoint_evidence` has an invalid closed packet shape, duplicate identity, unknown step, alias, declaration size or aggregate table size. Restore the original sealed checkpoint packet and its recorded assets. |
 | `CHECKPOINT_EVIDENCE_PAIR_INVALID` | `plan.checkpoint_evidence[i].pair` is malformed, or its `before` or `after` does not identify a distinct tile by its ID and exact SHA-256 within that packet. Restore the original sealed checkpoint packet and its recorded assets. |
 | `CHECKPOINT_EVIDENCE_PATH_REFUSED` | `plan.checkpoint_evidence` names an unsafe, missing, symlinked, nonregular or oversized asset, or the table output directory is unavailable. Restore a bounded regular project-relative file and its regular directory chain. |
@@ -58,7 +58,7 @@ Declared files must match their recorded hashes.
 | `JOB_OWNER_SUBMIT_REFUSED` (WARN) | Review refused an owner submission for the live `project.json` job. The listening `job open` process prints one stderr line with Review's code, the route template `/jobs/:jobId/ui/acts`, the number of request bytes Review read (possibly zero), and the byte limit if Review supplied one. Use Review's code to resolve the refusal: for `JOB_ACT_KIND_DISABLED`, relay choices or optional signoffs from chat instead; for a comment submission error, fix the issue and submit the comment again in Review. A refused submission produces no finalized act for `job acts --wait`. |
 | `JOB_ROOT_REPLACED` | `project.json`: the managed Review state belongs to a replaced project directory, or its ownership/liveness cannot be established safely. Stop the original `job open` host in its terminal, then retry `job open` or `job reconcile`. With no pending publication or startup claim, both commands preserve the old state in a dated `.replaced-…` sibling only when its recorded PID is absent and its recorded loopback port refuses connections. Missing/unsafe metadata, an occupied port or uncertain liveness refuses without retiring state; restore the retained metadata or original directory before retrying. |
 | `JOB_HOST_ATTACH_REFUSED` | Strict reuse-only attach to the bound live host was refused. The pending receipt names the host `reason` and `phase` (including `incarnation-missing` on `record` or `probe`). Reopen or restore the bound live host before reconciling. Under `job acts`, an unrecoverable candidate host attach refusal on `scratch/candidates` also refuses with this code; restore the private candidate binding, or run `rig-create candidate close` or reopen the candidate with `rig-create candidate open`. When the binding matches the current pin and hooks, `job close` reads the job's finalized owner acts and retires the job through the live host, never from the record alone, so a stopped host refuses close and the message names the `job open <dir> --reviewer <id> --role <role>` restart; the restart serves the same job, then retry `job close` (for a stopped binding from an older pin or hook that `job open` refuses with `JOB_HOST_REUSE_MISMATCH`, `job close` retires the binding directly; see [job retirement](JOB-RETIREMENT.md)). The refusal leaves `project.json` and the job state byte-identical. |
-| `JOB_HOST_REUSE_MISMATCH` | Opening a question or plan against a legacy host can report `publicationMode expected=record-and-package found=package-only`. Finish and ingest its pending acts, explicitly run `job close`, then reopen with `--question <id>` or `--plan`. For other mismatches in the bound host tuple (`jobId`, `origin`, `listenerIncarnation`, `root`, `stateDir`, `fingerprint`, `reviewer.id`, `reviewer.role`, `readerId`, `bindingId`, `partsEnumeratorId`, `partsEnumeratorVersion`, `apiSchema`, `actSchema`, `port`), restore the original bound configuration, then run `job reconcile` for a pending publication or retry the intended command. Field-level pending receipts name the `field` and both `expected` and `actual` values. For a pin or hook bump, follow [job retirement](JOB-RETIREMENT.md). |
+| `JOB_HOST_REUSE_MISMATCH` | Opening a question against a legacy host can report `publicationMode expected=record-and-package found=package-only`. Resolve its pending acts, explicitly run `job close`, then reopen with `--question <id>`. For other mismatches in the bound host tuple (`jobId`, `origin`, `listenerIncarnation`, `root`, `stateDir`, `fingerprint`, `reviewer.id`, `reviewer.role`, `readerId`, `bindingId`, `partsEnumeratorId`, `partsEnumeratorVersion`, `apiSchema`, `actSchema`, `port`), restore the original bound configuration, then run `job reconcile` for a pending publication or retry the intended command. Field-level pending receipts name the `field` and both `expected` and `actual` values. For a pin or hook bump, follow [job retirement](JOB-RETIREMENT.md). |
 | `JOB_PUBLICATION_STALE` | The pending version entry is missing or has a different entry hash. Restore that retained version and its files before reconciling. Later surrounding-record changes do not invalidate version publications. Exception: a record publication binds the whole project.json byte hash, so any record change while it is pending makes it stale; restore the bound record bytes before reconciling. The check preserves the receipt and names the HOLE. If an outbox receipt records a failure, `next` also offers `job close <dir> --retire-refused` to abandon failed publications. |
 | `JOB_PUBLICATION_INVALID` | A result, selector or retained file (including a declared rig/post or draft original painting (the input `painting` names, or `inputs[0]` when none is declared) and its PNG header) differs from the writer's recorded rig/post or draft, or a declared publication path violates Review's `jobPath` rule (empty, `.`, `..` or matching `[\\:%?#]`). Restore its declared package, source painting and direction bytes with literal project-relative paths; a `painting` that names no registered input also refuses here. Missing/empty rig/post inputs keep no reference; an unreadable legacy original retains `INPUT_WRITER_MISSING` and no reference, as check does. |
 | `JOB_PUBLICATION_SOURCE_LIMIT` | `job open --current direction` found that the known publication files already exceed a Review retained-source limit (64 MiB per file, 256 MiB total, or 4,096 files). The refusal names the file and its folder, or the folder that contributes the most to the refused total. Reduce the published source in that folder, record a new direction output if it changed, and retry `job open --current direction`. |
@@ -69,7 +69,7 @@ Declared files must match their recorded hashes.
 | `JOB_PUBLICATION_PLATE_MISSING` | An @2 post scene lacks a plate identity or a plate file is missing or unreadable; restore every declared plate before publishing. |
 | `JOB_PUBLICATION_PLATE_CHANGED` | An @2 post plate differs from its scene-recorded sha256; restore the retained plate bytes before publishing. |
 | `JOB_PUBLICATION_FRAMES_CHANGED` | A rig version's `versions[v<N>].registration.idle` binding is malformed or its `frames.json` file is missing, unreadable or differs from its recorded sha256; restore the recorded `registration.idle` binding and retained `frames.json` bytes before publishing. |
-| `JOB_BINDING_INVALID` | The private sibling/outbox is tracked or not effectively ignored, the binding is malformed, unavailable or mismatched, or a job command has invalid arguments. For retired `job open --plan` (exit 2), read `project.json.plan` and share the plan in chat. Restore effective private ignores. Restore the matching writer-owned binding through `job open`, then retry publication into the existing job. |
+| `JOB_BINDING_INVALID` | The private sibling/outbox is tracked or not effectively ignored, the binding is malformed, unavailable or mismatched, or a job command has invalid arguments. For `job open --plan`, retired in 3.0.0 (exit 2), read `project.json.plan` and share the plan in chat. The record publication reader still validates stored plan publications. Restore effective private ignores. Restore the matching writer-owned binding through `job open`, then retry publication into the existing job. |
 | `JOB_PRIVATE_STORAGE_INVALID` | Private publication storage has unsafe permissions, type or symlinks. Restore owner-only real directories and regular files. |
 | `JOB_OUTBOX_INVALID` | A private publication receipt is absent, malformed or unreadable. Restore its writer-owned bytes before reconciling. The check reports this as a HOLE. |
 | `JOB_ASK_PENDING` | A bound writer or publication would advance past an unresolved finalized act. The message names the job and the acts to inspect with `job acts`. Unanswered asks are historical and do not hold the job. Comment ingestion with `comment --from-review` can proceed. For one stale act on an active bound job, use the reported `job withdraw-act <actId>` command with the owner-chat flags to keep the page and URL. For multiple stale acts, follow the reported `job close --discard-acts` remedy. A verdict or signoff on a rig or post version superseded by amendment does not hold the job. `job acts` still lists the retained act. Refusal preserves `project.json` and the job state byte-identically. |
@@ -481,7 +481,7 @@ These refusals exit `2`.
 | Code | Fires when | Clear it by |
 | --- | --- | --- |
 | `UNKNOWN_COMMAND` | the first argument names no Create command | choose a command from `rig-create --help` |
-| `NUMBERED_WRITER_REMOVED` | a removed numbered writer command or flag is invoked, including `amend --kind draft` (refused before reading or writing) | use the current-path replacement named in the refusal, adopt onto the current path ([Adopting existing numbered outputs](PROJECT.md#adopting-existing-numbered-outputs)), or stay on Create 1.27.0 to finish the numbered project |
+| `NUMBERED_WRITER_REMOVED` | a removed numbered writer command or flag is invoked, including `amend --kind draft`, retired in 3.0.0 (refused before reading or writing). `check` still reads stored draft amendments | use the current-path replacement named in the refusal, adopt onto the current path ([Adopting existing numbered outputs](PROJECT.md#adopting-existing-numbered-outputs)), or stay on Create 1.27.0 to finish the numbered project |
 | `INTERVIEW_MODE_MISSING` | `interview` is called without `--check` | use `rig-create interview --check [<project dir>]` |
 | `INTERVIEW_TOO_MANY_ARGUMENTS` | `interview --check` receives more than one target | supply one project or collection target, or omit it to use the current folder |
 
@@ -549,7 +549,7 @@ Exit `1`. Each names its object in `path`.
 | `PLAN_REPLACED_ORDER` | a history entry predates an earlier entry | preserve append order and restore the recorded dates |
 | `PLAN_REPLACED_DUPLICATE` | two entries share `step.id` and `at` | retain unique history identities and retry with the current clock |
 | `PLAN_REPLACED_SIGNOFF` | a signature's hash for a replaced id matches neither the current step nor its retained history | restore the signed step and its replacement history |
-| `PLAN_OPTION_INVALID` | plan CLI arguments are missing, repeated or malformed, `--checkpoint-proposed` or `plan checkpoint-withdraw` is invoked, plan revise/replace leaves a `<...>` placeholder unfilled, or plan propose/feedback names no step (exit 2) | use plan propose, feedback, add, revise, remove or replace with the documented fields and drafter; continue the step with step-status |
+| `PLAN_OPTION_INVALID` | plan CLI arguments are missing, repeated or malformed, one of the forms retired in 3.0.0 (`--checkpoint-proposed` or `plan checkpoint-withdraw`) is invoked, plan revise/replace leaves a `<...>` placeholder unfilled, or plan propose/feedback names no step (exit 2) | use plan propose, feedback, add, revise, remove or replace with the documented fields and drafter; continue the step with `step-status`. `check` still validates stored checkpoint proposals and withdrawal entries |
 | `PLAN_STEP_INVALID` | plan writer sees no steps list, a duplicate add id, no unique revise/remove/replace target or a replace that changes the phase | restore the plan and use the appropriate action and id |
 | `PLAN_WRITE_CONFLICT` | another plan write holds the project lock, or project bytes change during validation | finish or recover the active writer, reload the project and retry |
 | `STEP_MALFORMED` | a step has no string `id`, a `phase` other than `rig` / `post`, or an id used twice | fix the step |
@@ -708,7 +708,7 @@ Exit `0`. Bookkeeping that names no missing decision.
 | `CG_GATES_CONFIG_LOST` | a CG rig has a valid pre-interview `config_lost` declaration and no config; may accompany `CG_GATES_PREDATE` | preserve its loss note and source; build and accept a new rig with its retained config before post work |
 | `CG_GATES_PREDATE` | a CG project's `rig` version was built with `@rig-c/parts` older than 2.4.0, before the CG gates existed (§ CG gates) | nothing for that version; the next CG version declares the gates |
 | `CG_GATE_UNDECLARED`, `CG_BEHIND_SEAMS_THRESHOLD_RAISED` (behind-part seams) | the same missing/invalid or raised behind-part seam threshold on a CG rig version dated before `CG_BEHIND_SEAMS_SINCE` | preserve history; declare the gate with threshold at most 12 on the next CG rig |
-| `REOPEN_SIGNOFF_LAPSED` | a human sign-off (stage or checkpoint) is history because of a `reopens[]` entry, and no live sign-off of the same stage and checkpoint exists; one per approval, at its latest lapsed record, naming the reopen (§ Reopening stages) | relay the owner's renewed approval with `signoff` and `--owner-chat` (with `--checkpoint <id>` for a checkpoint; record `current.<kind>` first for a review stage) |
+| `REOPEN_SIGNOFF_LAPSED` | a human sign-off (stage or checkpoint) is history because of a `reopens[]` entry, and no live sign-off of the same stage and checkpoint exists; one per approval, at its latest lapsed record, naming the reopen (§ Reopening stages) | relay a renewed stage approval with `signoff --owner-chat` after recording `current.<kind>` for a review stage. For a historical checkpoint, retain the lapsed signature and use `step-status` to continue progress |
 | `REOPEN_VERDICT_LAPSED` | the latest human rig-review or direction-review acceptance is history because of a `reopens[]` entry, and no live acceptance of that review exists; the message names the verdict and the reopen | numbered versions and verdicts are read-only, so no live numbered acceptance remains on that review |
 
 ## Collections
@@ -858,13 +858,13 @@ declaration list is `entries: []`.
 | --- | --- |
 | `SIGNOFF_PICKS_REQUIRED` | `--from-picks` needs the current interview, plan-approved or rigging-interview stage and an ingested owner pick for every relevant answer; record the missing picks or use the regular sign-off route for other answers |
 | `SIGNOFF_PICKS_PLAN_INCOMPLETE` | `--from-picks` cannot sign until the stage's required plan steps exist; add those steps through the plan writer |
-| `SIGNOFF_OPTION_INVALID` | missing or repeated options, unknown stage, extra positional arguments, `--steps` outside a plan approval stage or with `--checkpoint`, or `--structure-file` outside `parts-review` (exit 2) |
+| `SIGNOFF_OPTION_INVALID` | missing or repeated options, unknown stage, extra positional arguments, `--steps` outside a plan approval stage, or `--structure-file` outside `parts-review` (exit 2) |
 | `SIGNOFF_NOT_HUMAN` | `--by` is `agent`, case-insensitively |
 | `SIGNOFF_MALFORMED` | the record's `signoffs` is not a list |
 | `SIGNOFF_REASK_PENDING` | a new `interview`, `rigging-interview` or `post-interview` stage signature has a pending option set in that stage. Show the named question with `rig-create job open --question <id>` if needed, record the owner's pick with `interview-answer --owner-chat`, then ask for sign-off. |
 | `SIGNOFF_STEP_INVALID` | coverage is empty, ids are missing or repeated, or a requested step is outside the stage's phase (malformed `--steps` exits 2) |
 | `SIGNOFF_CHECKPOINT_INVALID` | Retired plan-coverage refusal. Older writers required a valid checkpoint proposal and decision. |
-| `SIGNOFF_CHECKPOINT_REMOVED` | `signoff --checkpoint` is retired (exit 2). Record progress with `step-status` or relay an optional stage signoff with `--owner-chat`. |
+| `SIGNOFF_CHECKPOINT_REMOVED` | `signoff --checkpoint` was retired in 3.0.0 (exit 2). `check` still validates stored checkpoint signoffs. Record progress with `step-status` or relay an optional stage signoff with `--owner-chat`. |
 | `RIG_VERSION_UNACCEPTED` | Retired. Earlier numbered `signoff rig-review` writes used this refusal when the latest live rig lacked an accepted verdict; `handoff` still raises `RIG_VERSION_UNACCEPTED` above. |
 | `UNKNOWN_OPTION` | an unsupported option, including `signoff --at` (exit 2) |
 | `VERBATIM_UNREADABLE` | a verbatim file or stdin cannot be read; relative --verbatim-file paths resolve against the current working directory, not the project folder; use an absolute path or run from the file's folder |
@@ -876,8 +876,8 @@ declaration list is `entries: []`.
 
 `signoff parts-review` on `current.parts` binds the retained structure snapshot
 and checks `project.json` before writing. Refusals preserve the project file
-bytes. `--checkpoint` records an enabled execution checkpoint without a plan
-hash or phase approval.
+bytes. Checkpoint approvals supplied by older releases remain readable in
+`signoffs[]`.
 
 ## Prepared inputs and agent-found history bounces
 
@@ -1230,7 +1230,7 @@ patch, computes a producer check/diff, or launches an Apply.
 
 | Finding | Frozen bar list |
 | --- | --- |
-| `CORRECTION_USAGE` | invalid arity or flags, including retired `--version`, `--model-file`, `--draft` and draft repaint flags (exit 2). Record descriptions on `current.direction` or use `--parts-file` with a parts inventory. For current repaints, assemble with `edited_parts` and record current parts. |
+| `CORRECTION_USAGE` | invalid arity or flags (exit 2), including correction selectors `--version`, `--model-file`, `--draft` and draft repaint flags `--part-image-file`, `--part`, `--mask-file`, `--tool` and `--before-file`, retired in 3.0.0. `check` still validates the stored correction identities and repaint evidence. Record descriptions on `current.direction` or use `--parts-file` with a parts inventory. For current repaints, assemble with `edited_parts` and record current parts. |
 | `CORRECTION_CONTRACT_INVALID` | malformed/unknown explicit adoption, or mutation before adoption |
 | `CORRECTION_MALFORMED` | invalid closed record/union/human time fields, duplicate id or invalid replacement reference |
 | `CORRECTION_FILE` | unavailable/nonregular/symlink/escaping required retained file, or invalid retained JSON |
@@ -1304,19 +1304,21 @@ negative controls; failed writer/transaction tests also assert unchanged record
 bytes. Existing handoff, correction and provenance codes keep their meaning.
 
 `rig-create/correction@2` covers authored-direction descriptions and the
-`direction-patch` artifact. When `--version` is omitted on `correction record`
-or `correction resolve`, the binding is `{kind:"current.direction",at,record_sha256,direction:{path,sha256}}`,
-carrying the sorted-JSON SHA-256 of `current.direction` and the SHA-256 of its
-bound direction spec, and resolves once `current.direction` and its bound
-direction spec change at or after capture. With `--version`, post identities add
-`direction:{path,sha256}` to `{kind:"post",n,config,model}`, binding the source rig's compiled model.
+`direction-patch` artifact. On the current path, `correction record` and
+`correction resolve` use `{kind:"current.direction",at,record_sha256,direction:{path,sha256}}`,
+with the sorted-JSON SHA-256 of `current.direction` and the SHA-256 of its
+bound direction spec. A resolution requires both bindings to change at or
+after capture. The numbered `--version` and
+`--model-file` forms were retired in 3.0.0. The checker still validates their
+stored post identities, which add `direction:{path,sha256}` to
+`{kind:"post",n,config,model}` and bind the source rig's compiled model.
 A described artifact remains `{kind:"description"}` with unchanged human words.
 Its outcome is a changed `current.direction` or a later post with a different bound direction document hash,
 checked with the same exact direction identity validator as its source.
 This includes a later accepted rig because direction@1 embeds `rig.model`.
 The agent's closure reasoning carries the semantic claim that the request
-was met. An optional
-`--model-file` must name the bound compiled model, never the direction JSON.
+was met. In a stored numbered identity, the model binding names the compiled
+model.
 
 The made artifact remains
 `{kind,patch:{path,sha256},state,result:null|{path,sha256}}`, with state
@@ -1409,7 +1411,7 @@ checkpoint signature. Dependency, not stage, decides what is rebuilt.
 | `RIGGING_INTERVIEW_PAINTING_LEGACY` | a retained move before the cutoff lacks `painting`. For records without a move, the earliest retained downstream signature dates the check | preserve the retained move and declare the source with `rig-create input painting <registered input path>` |
 | `DIRECTION_REVIEW_POST_MISSING` | a retained `post` → `direction-review` advance lacks its original direction evidence. Moves dated from `DIRECTION_REVIEW_ADVANCE_SINCE = 2026-11-18T00:00:00Z` refuse. Earlier moves warn | restore the original evidence. For current work, build and record a direction before `advance accepted` |
 | `PROGRESS_OPTION_INVALID` | advance, step-status, pause or resume arguments are missing, repeated or malformed, a step-status note is unreadable, empty, invalid UTF-8, over 1,000 bytes, contains controls other than newline, or has an incomplete or mismatched note/hash pair, or advance's `--parts-check` and `--parts` are not given together or are given on a move other than `parts` → `rigging` | supply the target (advance) or step/status and --by once (step-status), a valid --note-file with its matching retained note_sha256 when used, and both parts-check flags only on that move |
-| `STEP_STATUS_TRANSITION` | a progress event is malformed, the step is missing, or it attempts an invalid transition (including writing a new `at-checkpoint` hop). A retained event can still fail its original event-time checkpoint snapshot checks | use `pending` → `in-progress` → `done`; an older `at-checkpoint` step can finish at `done`, and a completed step can run again at `in-progress` |
+| `STEP_STATUS_TRANSITION` | a progress event is malformed, the step is missing, or it attempts an invalid transition. Writing a new `at-checkpoint` hop was retired in 3.0.0. A retained event can still fail its original event-time checkpoint snapshot checks | use `pending` → `in-progress` → `done`; an older `at-checkpoint` step can finish at `done`, and a completed step can run again at `in-progress` |
 | `STEP_STATUS_SIGNOFF` | a retained status history entry names a checkpoint signature that does not resolve to a human signature of that step dated at or before it | retain the matching checkpoint signoff, or the original history |
 | `STAGE_MOVE_UNLINKED` | an advance or reopen’s `from_stage` disagrees with the preceding move or an advance is out of timestamp order. Current history starts at `parts`, and historical linkage uses the original IDs starting at `interview` | preserve the history and record later moves through advance, pause or resume |
 | `STEP_STATUS_UNLINKED` | a `status_history[]` entry's `from_status` is not the previous entry's `status` (`pending` for the first, or after a reopen or amendment that reset the step), an entry is dated before the one before it, or the step's `status` is not the last recorded status | preserve the history; record transitions through step-status (a reopen copies a hand-set status into `steps_before`, where `REOPEN_STEP_UNLINKED` reports it) |
@@ -1744,11 +1746,11 @@ changes-requested evidence on historical numbered records.
 `project.json.fix_ledger` holds the owner fixes every version inherits. Each row
 is `{ id, note: { ref, verbatim }, at, by, check, bar }`, plus `retired: { at,
 by, reason }` once retired. `ledger add` and `ledger retire` write it, and the
-writers and check validate rows with the same function. A row's `note.ref`
-names `corrections[<id>]` or `versions[v<n>].verdicts[<i>]`, and its words
-must be quoted from that note when `ledger add` writes the row. Check does not
-re-read an older row's note: a restart retires the record it pointed into, and
-the row keeps the words it quoted.
+writers and check validate rows with the same function. A new `ledger add`
+row quotes the words from `corrections[<id>]`. New numbered verdict note
+references were retired in 3.0.0. `check` still reads stored
+`versions[v<n>].verdicts[<i>]` references and their exact quotes. An older row
+can retain its quote across a restart after the source record is retired.
 
 create never runs a ledger check. Stored `drafts[]` entries bind the
 project's own `rig-create/fix-ledger-report@1` report in `ledger_report` by
@@ -1789,7 +1791,7 @@ Adopted parts keep the numbered ledger contract.
 | `FIX_LEDGER_MALFORMED` | `fix_ledger` is not a list, or a row has an unknown key, a duplicate or invalid id, a future or unreadable `at`, empty `by`, `check` or `bar`, an invalid `note`, or a `retired` without `{ at, by, reason }` dated after the row | restore the row `ledger add` wrote, or retire it with `ledger retire` |
 | `FIX_LEDGER_NOTE_UNKNOWN` | `ledger add`: `--note` names no recorded correction | quote an owner note the record holds |
 | `FIX_LEDGER_NOTE_MISMATCH` | `ledger add`: the `--verbatim-file` words are not in the note `--note` names | quote the owner's words verbatim |
-| `LEDGER_USAGE` | `ledger` arguments are missing, repeated or unsupported, `--note` is not `corrections[<id>]`, or the retire reason is empty (exit 2) | use `ledger add <id> --by --check --bar --note --verbatim-file` or `ledger retire <id> --by --reason-file` |
+| `LEDGER_USAGE` | `ledger` arguments are missing, repeated or unsupported, `--note` names something other than `corrections[<id>]`, or the retire reason is empty (exit 2). New notes pointing to numbered verdicts were retired in 3.0.0. `check` still reads stored verdict references | use `ledger add <id> --by --check --bar --note --verbatim-file` or `ledger retire <id> --by --reason-file` |
 | `LEDGER_ROW_UNKNOWN` | `ledger retire` names no row | name a row `ledger add` wrote |
 | `LEDGER_ROW_RETIRED` | `ledger retire` names a row already retired | keep the retirement |
 | `LEDGER_SOURCE_CHANGED` | `project.json` changed while `ledger` was validating | retry against the current record |
@@ -1880,12 +1882,11 @@ entry continue to use `review-live-v<N>.json`.
 Register a retained set with `interview-options <question> <dir> --file <set>`.
 Then run `job open <dir> --reviewer <id> --role owner --questions` for all
 pending sets in the effective interview stage, or use one `--question <question>`
-per set to select specific pending sets. For an eligible plan use the same
-command with `--plan` instead. These selectors are exclusive with each other,
-`--draft` and `--rig`; without one, no pending question is selected. Switch
-selectors on the same port and owner capability. For a legacy package-only
-host, finish and ingest its pending acts, run `job close` once, then reopen
-with a question selector or `--plan`.
+per set to select specific pending sets. Use one selector mode per open.
+Draft and rig selectors show their retained outputs. Share plans in chat.
+Switch selectors on the same port and owner capability. For a legacy
+package-only host, resolve its pending acts, run `job close` once, then
+reopen with a question selector.
 
 Record asks seal `project.json`, their declared inputs and context evidence, and
 all files read by the shared decision-record check, without rechecking or sealing
@@ -1906,11 +1907,11 @@ The record reader discounts only pending transport holes for its own exact
 record hash and result while publishing; unrelated/stale outbox entries still
 block it, and ordinary `check` continues to report pending transport holes.
 
-Interview answers and stage/checkpoint sign-offs are relayed from owner chat
-with `interview-answer ... --owner-chat` and `signoff ... --owner-chat`;
-calling `interview-answer --from-review` / `--batch` or `signoff --from-review`
-refuses with `SIGNOFF_FROM_REVIEW_REMOVED` (exit 2). Historical stored receipts
-remain validated by `check`. If an owner-chat write changes `project.json` while
+Relay interview answers and volunteered stage signoffs from owner chat with
+`interview-answer ... --owner-chat` and `signoff ... --owner-chat`. Record
+step progress with `step-status`. Review-act interview and signoff flags
+refuse with `SIGNOFF_FROM_REVIEW_REMOVED` (exit 2). `check` still validates
+stored receipts, including historical checkpoint receipts. If an owner-chat write changes `project.json` while
 option sets are displayed in Review, refresh any remaining sets with `--question`
 and the exact same option-set bindings. Stage advancement remains a separate
 `advance` command. This adds no historical record refusal or SINCE.

@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync } from './check-reads.ts';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
+import { literalFile } from './choices.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { FLATTEN_PAINTING, opaquePaintingCanvas, type CanvasSize } from './painting-opacity.ts';
 import { sourceSha256, type FileBinding } from './parts-verdict.ts';
@@ -186,7 +187,7 @@ function checkRunEntry(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: J
   }
 }
 
-interface VerifiedFlattenedPainting extends CanvasSize { path: string; sourceSha256: string }
+interface VerifiedFlattenedPainting extends CanvasSize, FileBinding { sourceSha256: string }
 
 function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string,
   painting?: string): VerifiedFlattenedPainting | undefined {
@@ -228,20 +229,65 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
   const source = sourceFiles[0]!.record;
   if (resolve(ctx.dir, source.path as string) !== resolve(ctx.dir, painting)) return;
   const canvas = opaquePaintingCanvas(bytes);
-  if (canvas) return { ...canvas, path: entry.path as string, sourceSha256: (source.sha256 as string).toLowerCase() };
+  if (canvas) return { ...canvas, path: entry.path as string, sha256: (entry.sha256 as string).toLowerCase(),
+    sourceSha256: (source.sha256 as string).toLowerCase() };
+}
+
+interface PreparedInputs {
+  flattenedPainting?: string;
+  boundLayers?: string;
 }
 
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
-export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>): VerifiedFlattenedPainting[] {
+export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers: boolean,
+  transparent?: CanvasSize & { sha256: string }): PreparedInputs {
   const painting = typeof ctx.project.painting === 'string' ? ctx.project.painting : undefined;
   const flattened: VerifiedFlattenedPainting[] = [];
+  const runs: JsonObject[] = [];
   asArray(ctx.project.derived).forEach((entry, i) => {
     if (!isObject(entry)) return;
+    const before = ctx.refusals.length + ctx.warnings.length;
     const result = checkPreparedInput(ctx, entry, `derived[${i}]`, painting);
     if (result) flattened.push(result);
+    if (readLayers && entry.kind === 'run' && before === ctx.refusals.length + ctx.warnings.length) runs.push(entry);
   });
   checkPlateRegistrations(ctx);
-  return flattened;
+
+  const selected = transparent && flattened.find(candidate => candidate.sourceSha256 === transparent.sha256
+    && candidate.width === transparent.width && candidate.height === transparent.height);
+  let boundLayers: string | undefined;
+  const paintings = new Map<string, string>();
+  if (readLayers && painting !== undefined) {
+    const registered = asArray(ctx.project.inputs).find(input => isObject(input) && input.path === painting && hex(input.sha256));
+    if (isObject(registered) && hex(registered.sha256)) paintings.set(resolve(ctx.dir, painting), registered.sha256.toLowerCase());
+    if (selected) paintings.set(resolve(ctx.dir, selected.path), selected.sha256);
+  }
+  for (const entry of runs) {
+    const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+    if (!sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
+      && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase()) || typeof entry.path !== 'string') continue;
+    // The existing run check binds every member, including this report. Read its
+    // wrapper shape only; Parts owns interpretation of layers and measurements.
+    const members = new Map(asArray(entry.members).filter(isObject).map(member => [member.path, member.sha256]));
+    const digest = members.get('layers.json');
+    if (typeof digest !== 'string') continue;
+    try {
+      const file = relative(ctx.dir, resolve(ctx.dir, entry.path, 'layers.json')).split(sep).join('/');
+      const bytes = readFileSync(literalFile(ctx.dir, file));
+      if (hash(bytes) !== digest.toLowerCase()) continue;
+      const report = JSON.parse(bytes.toString('utf8')) as Json;
+      if (!isObject(report)) continue;
+      const { width, height, layers } = report;
+      if (typeof width === 'number' && Number.isSafeInteger(width) && width > 0
+        && typeof height === 'number' && Number.isSafeInteger(height) && height > 0
+        && Array.isArray(layers) && layers.length > 0 && layers.every(layer => isObject(layer)
+          && nonempty(layer.name) && memberPath(layer.filename)
+          && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)))) {
+        boundLayers = relative(ctx.dir, resolve(ctx.dir, entry.path)).split(sep).join('/');
+      }
+    } catch { /* The done row needs a readable, bound report. */ }
+  }
+  return { flattenedPainting: selected?.path, boundLayers };
 }
 
 export const DERIVED_HELP = `derived add [<project dir>] --source <file> [--source <file> …] --file <file> [--operation <text>] [--receipt <path>] [--json]

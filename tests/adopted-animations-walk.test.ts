@@ -19,7 +19,7 @@ const config = 'specs/rig/config.json';
 const animations = 'specs/rig/animations.json';
 const partsRoot = 'outputs/v1/out';
 const model = 'check/build/skeleton.model.json';
-const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
+const rigPreparationSteps = ['bones', 'meshes', 'constraints'];
 
 const sha256 = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
 const jsonBytes = (value: Json) => `${JSON.stringify(value, null, 2)}\n`;
@@ -253,6 +253,11 @@ test.each([
       { value: { camera: 'fixed', depth: false } }, { value: { seconds: 4, loop: true } },
     ]);
     const configBytes = read(config);
+    expect(JSON.parse(read('evidence/v1/registration/compile-report.json').toString())).toMatchObject({
+      gates: expect.arrayContaining([
+        expect.objectContaining({ atlas: 'packed', stats: expect.objectContaining({ physicsConstraints: 0 }) }),
+      ]),
+    });
     const target = repick ? 'idle' : 'gesture';
     if (repick) {
       const retimed = JSON.parse(configBytes.toString()) as { motion: { duration: number; tracks: { period: number }[] } };
@@ -273,7 +278,8 @@ test.each([
     }
     create('amend', 'rigging', '.', '--kind', 'motion-track', '--target', target, '--change', repick ? config : animations,
       ...relay(target, repick ? 'Rebuild with a five-second idle.' : 'Rebuild with the revised gesture.'));
-    status(rigSteps, 'in-progress');
+    status([...rigPreparationSteps, 'motion'], 'in-progress');
+    create('plan', 'revise', 'constraints', '.', '--by', 'agent', '--no-physics-required');
 
     const requirements = 'specs/rig/rig-check-requirements.json';
     cpSync(join(repo, 'templates/example-remesh/evidence/rig-check-requirements.json'), join(dir, requirements));
@@ -292,7 +298,7 @@ test.each([
     expect(JSON.parse(read('outputs/rig/motion.json').toString())).toMatchObject({
       animations: { idle: { duration: replacementPeriod, loop: true } },
     });
-    status(rigSteps, 'done');
+    status(rigPreparationSteps, 'done');
 
     const beforeNext = read('project.json');
     const beforeMotion = next();
@@ -316,6 +322,7 @@ test.each([
       '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags,
     ]);
     create('record', 'motion', '.', '--from', 'outputs/motion.next');
+    status(['motion'], 'done');
 
     const characterBuild = 'derived/compose-character';
     const takeDuration = tiled ? 3 * replacementPeriod : replacementPeriod;

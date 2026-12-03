@@ -35,7 +35,7 @@ function producer() {
   const project = () => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
   const findings = () => {
     const ctx = { dir, project: project(), refusals: [] as Finding[], warnings: [] as Finding[] };
-    checkPreparedInputs(ctx);
+    checkPreparedInputs(ctx, false);
     return ctx;
   };
   return { dir, args, project, findings };
@@ -66,7 +66,7 @@ function matteProducer() {
   const project = () => JSON.parse(readFileSync(projectPath, 'utf8')) as JsonObject;
   const findings = () => {
     const ctx = { dir, project: project(), refusals: [] as Finding[], warnings: [] as Finding[] };
-    checkPreparedInputs(ctx);
+    checkPreparedInputs(ctx, false);
     return ctx;
   };
   return { dir, args, receipt, receiptPath, projectPath, project, findings };
@@ -224,7 +224,7 @@ function externalProducer() {
   const project = () => JSON.parse(readFileSync(projectPath, 'utf8')) as JsonObject;
   const findings = () => {
     const ctx = { dir, project: project(), refusals: [] as Finding[], warnings: [] as Finding[] };
-    checkPreparedInputs(ctx);
+    checkPreparedInputs(ctx, false);
     return ctx;
   };
   return { dir, args, receipt, receiptPath, projectPath, writeReceipt, project, findings };
@@ -440,7 +440,7 @@ test('producer receipt records through derived add and registers a new scene thr
   expect(seedRetainedScene(args, testClock.now()).exit).toBe(0);
   expect(checkProject(f.dir).refusals).toEqual(baseline);
   const ctx = { dir: f.dir, project: f.load(), refusals: [] as Finding[], warnings: [] as Finding[] };
-  checkPreparedInputs(ctx);
+  checkPreparedInputs(ctx, false);
   expect(ctx.refusals).toEqual([]);
   expect(ctx.warnings).toEqual([]);
 });

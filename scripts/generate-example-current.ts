@@ -16,6 +16,7 @@ const repository = resolve(import.meta.dir, '..');
 const installedExample = join(repository, 'templates/example-current');
 const painting = 'inputs/painting.png';
 const layers = 'derived/layers';
+const layersEvidence = 'inputs/layers';
 const assembleConfig = 'specs/rig/assemble.json';
 const rigConfig = 'specs/rig/config.json';
 const requirements = 'specs/rig/interview-requirements.json';
@@ -116,7 +117,8 @@ export function generateExampleCurrent(
       '--value-file', put('scratch/value.json', jsonBytes(value)), '--plan-quote-file', put('scratch/quote.txt', quote)], ['interview-decision', question]);
   const plan = (step: string, guide: string, phase: string, order: number) =>
     write(['plan', 'add', step, dir, '--by', 'agent', '--phase', phase, '--order', String(order), '--does', `Prepare synthetic ${step}.`,
-      '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide, '--bar', 'Retain the proposed synthetic result.'], ['plan', 'add', step]);
+      '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide, '--bar', 'Retain the proposed synthetic result.',
+      ...(step === 'constraints' ? ['--no-physics-required'] : [])], ['plan', 'add', step]);
   const status = (steps: readonly string[], value: string) => {
     for (const step of steps) write(['step-status', step, value, dir, '--by', 'agent'], ['step-status', step, value]);
   };
@@ -151,7 +153,10 @@ export function generateExampleCurrent(
   partsSteps.forEach((step, i) => plan(step, step, 'rig', i + 1));
   status(partsSteps, 'in-progress');
   copy(join(producer, 'config.json'), assembleConfig);
-  copy(join(producer, 'layers'), layers);
+  copy(join(producer, 'layers'), layersEvidence);
+  parts('layers', layersEvidence);
+  write(['derived', 'add', dir, '--source', painting, '--file', layersEvidence], ['derived', 'add']);
+  copy(join(dir, layersEvidence), layers);
   parts('assemble', '--source', painting, '--full', layers, '--config', assembleConfig, '--out', 'outputs/parts.next');
   parts('check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
   status(partsSteps, 'done');
@@ -179,12 +184,13 @@ export function generateExampleCurrent(
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
   replay?.recordedRig(dir);
-  status(rigSteps, 'done');
+  status(rigSteps.filter(step => step !== 'motion'), 'done');
   sign('rig-review');
   put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
   produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
     '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
   record('motion', []);
+  status(['motion'], 'done');
   advance('direction');
   propose('direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.\n');
   const plate = 'inputs/background.png';

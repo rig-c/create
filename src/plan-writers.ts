@@ -20,7 +20,7 @@ import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
   --rests-on <id,id,...> --bar <text>
-  --physics-required | --no-physics-required (optional, rig constraints row only)
+  --physics-required | --no-physics-required (declare true or false on the rig constraints row)
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
   Add and replace require the phase, order, does, produces, rests-on and bar fields. Revise accepts individual fields and preserves the id.
@@ -164,11 +164,8 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }
       const updated = steps.find(step => isObject(step) && step.id === id);
-      if (updated && id === PHYSICS_PLAN_STEP) {
-        if ((physicsRequired !== undefined || updated.physics_required === true) && updated.phase !== 'rig') {
-          usage('physics requirement flags belong to the rig constraints row');
-        }
-        if (physicsRequired === false) delete updated.physics_required;
+      if (updated && id === PHYSICS_PLAN_STEP && typeof updated.physics_required === 'boolean' && updated.phase !== 'rig') {
+        usage('physics requirement flags belong to the rig constraints row');
       }
       const changedSteps = [previous, updated].filter(isObject);
       const ownerships = new Set(changedSteps.map(step => approvalStageOfStep(step.phase as 'rig' | 'post', id!, hasStageOrder(project))));

@@ -51,18 +51,43 @@ test('#1131 next restores the composition plan after advancing to direction and 
   delete obj(project.current).direction;
   const plan = obj(project.plan);
   plan.steps = arr(plan.steps).filter(step => obj(step).phase === 'rig');
+  const motion = step(project, 'motion');
+  const start = obj(arr(motion.status_history)[0]);
+  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+  motion.status = start.status!;
+  motion.status_history = [start];
   writeFileSync(recordPath, JSON.stringify(project));
   unlinkSync(join(dir, 'specs/direction/scene.json'));
   unlinkSync(join(dir, 'specs/direction/direction.json'));
 
-  // Reuse the motion producer bytes and enter Direction before plan and background registration.
-  const beforeMotion = readFileSync(recordPath);
-  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({
+  // Exercise the general publication gate on an independent project with no planned Motion row.
+  const publicationDir = join(tempDir(), 'project');
+  cpSync(dir, publicationDir, { recursive: true });
+  const publicationPath = join(publicationDir, 'project.json');
+  const publication = structuredClone(project);
+  const publicationPlan = obj(publication.plan);
+  publicationPlan.steps = arr(publicationPlan.steps).filter(row => obj(row).id !== 'motion');
+  writeFileSync(publicationPath, JSON.stringify(publication));
+  const beforeMotion = readFileSync(publicationPath);
+  expect(() => advanceCommand(['direction', publicationDir], now)).toThrow(expect.objectContaining({
     code: 'JOB_PUBLICATION_INVALID', message: expect.stringContaining('current.motion'),
   }));
-  expect(readFileSync(recordPath)).toEqual(beforeMotion);
+  expect(readFileSync(publicationPath)).toEqual(beforeMotion);
+
+  // Record real motion evidence before completing the planned row, then exercise its durable gate.
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now++).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now++).exit).toBe(0);
+  const contactPath = join(dir, 'outputs/motion/idle@1fps/contact.png');
+  const contact = readFileSync(contactPath);
+  writeFileSync(contactPath, Buffer.concat([contact, Buffer.from('\n')]));
+  const beforePlannedAdvance = readFileSync(recordPath);
+  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({
+    code: 'PLANNED_MOTION_RENDER_MISSING', message: expect.stringContaining('plan.steps[motion]'),
+  }));
+  expect(readFileSync(recordPath)).toEqual(beforePlannedAdvance);
+  writeFileSync(contactPath, contact);
+
   expect(advanceCommand(['direction', dir], now++).exit).toBe(0);
   writeFileSync(join(dir, 'plans/recovered-direction.md'), 'Keep the camera fixed and loop for four seconds.\n');
   expect(planCommand(['propose', 'direction', dir, '--file', 'plans/recovered-direction.md', '--by', 'agent'], now++).exit).toBe(0);

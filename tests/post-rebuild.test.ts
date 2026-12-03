@@ -608,6 +608,13 @@ function windAmendmentWalk(withReplacements: boolean) {
   put(rigConfig, config);
   putWind(1);
   rig();
+  const packedGates = arr(read('outputs/rig/check/build-report.json').gates).map(obj)
+    .filter(gate => gate.atlas === 'packed');
+  expect(packedGates).toEqual([expect.objectContaining({
+    failures: [], stats: expect.objectContaining({ physicsConstraints: 1 }),
+  })]);
+  cli('plan', 'revise', 'constraints', '.', '--by', 'agent', '--physics-required',
+    '--reason', 'The wind clip drives the body_wind physics constraint.');
 
   const scene = read(scenePath);
   const tiledActor = { idle_repeats: 3, with_idle: { wind: 2 } };
@@ -1176,10 +1183,12 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
 test('#1270 a same-rig motion-track amendment waits for fresh motion before carrying post answers', () => {
   const dir = legacyFixture();
   const project = (): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  const original = project();
-  const rig = obj(original.current).rig;
   let now = EXAMPLE_NOW;
   const cli = (...args: string[]) => create(dir, now += 1000, ...args);
+  cli('plan', 'revise', 'constraints', '.', '--by', 'agent', '--no-physics-required',
+    '--reason', 'The retained rig has zero physics constraints in its packed build report.');
+  const original = project();
+  const rig = obj(original.current).rig;
   const words = 'evidence/interview/motion-amendment-words.txt';
   writeFileSync(join(dir, words), 'Rerender the recorded idle with the same rig.\n');
   cli('amend', 'rigging', '.', '--kind', 'motion-track', '--target', 'idle', '--change', 'specs/motion/loop-seam.json',

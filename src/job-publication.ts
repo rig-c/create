@@ -36,7 +36,7 @@ import { hasCurrentParts, latestPartsApproval, previousPartsApproval, retainedJs
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
 import { jobHash, pendingPublications, isRecordResult, type CurrentPublicationOutput, type CurrentPublicationSelector, type JobIdentity, type NumberedPublicationSelector, type PackagePublicationResult, type PendingPublication } from './job-outbox.ts';
 import { CURRENT_DIRECTION_PATH, CURRENT_DIRECTION_SPEC } from './current-direction.ts';
-import { CURRENT_RIG_MODEL, currentRigConfigBinding, currentShapeFindings } from './current.ts';
+import { CURRENT_RIG_MODEL, currentRigConfigBinding, currentShapeFindings, partsConfigPath } from './current.ts';
 import { resolvePublishedRecordCommit } from './project-step-commit.ts';
 import { decodeReviewAct, PLAN_BOUND_SIGNOFF_STAGES, retainedActBy, reviewActVerdict } from './review-act.ts';
 import { Refusal, refuse } from './refusal.ts';
@@ -827,11 +827,26 @@ function currentPaintingReference(
 
 export interface CurrentPublicationInspection {
   readonly manifestBytes: Buffer;
-  readonly legacyManifestBytes?: Buffer;
+  readonly legacyManifest?: { bytes: Buffer; closureFiles: CurrentPublicationInspection['closureFiles'] };
   readonly parts: JobPublishedContext['parts'];
   readonly partIds: readonly string[];
   readonly closureFiles: { path: string; sha256: string }[];
   readonly chestLandmarks?: PublishedChestLandmarks;
+}
+
+/** Review requires a config when declaring a painting. Use only a verifiable assembly binding. */
+function currentPartsPublicationConfig(root: string, node: JsonObject, seals: ReadonlyMap<string, string>): FileSeal | undefined {
+  const replacement = isObject(node.replacement) ? node.replacement.assembly_config : undefined;
+  const configPath = isObject(node.run) && typeof node.run.path === 'string' && seals.get(node.run.path) === node.run.sha256
+    ? partsConfigPath(root, node) : undefined;
+  const binding = isObject(replacement) ? replacement : asArray(node.built_from).filter(isObject).find(row => row.path === configPath);
+  if (typeof binding?.path !== 'string' || typeof binding.sha256 !== 'string') return undefined;
+  try {
+    if (jobHash(publicationFile(root, binding.path)) === binding.sha256) return { path: binding.path, sha256: binding.sha256 };
+  } catch (error) {
+    if (!(error instanceof Refusal)) throw error;
+  }
+  return undefined;
 }
 
 function currentDirectionSceneReport(recorded: FileSeal & { bytes: Buffer }, modelSha256: string, take: JsonObject): FileSeal | undefined {
@@ -1012,18 +1027,22 @@ export function inspectCurrentPublication(
         side: ['parts.issues', 'act.submit'],
       },
     };
-    const manifest = painting ? { ...legacyManifest, producer: { source: painting.file.path } } : legacyManifest;
-    const closureFiles = [...seals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
+    const sealedFiles = () => [...seals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
+    const config = painting ? currentPartsPublicationConfig(root, node, seals) : undefined;
+    const producer = config && painting ? { config: config.path, parts: posix.dirname(manifestPath), source: painting.file.path } : undefined;
+    const legacy = producer ? { bytes: Buffer.from(`${JSON.stringify(legacyManifest, null, 2)}\n`), closureFiles: sealedFiles() } : undefined;
+    if (config) addSeal(config.path, config.sha256);
+    const manifest = producer ? { ...legacyManifest, producer } : legacyManifest;
     return {
       manifestBytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
-      ...(painting ? { legacyManifestBytes: Buffer.from(`${JSON.stringify(legacyManifest, null, 2)}\n`) } : {}),
+      ...(legacy ? { legacyManifest: legacy } : {}),
       parts: {
         enumeratorVersion: partsEnumerator.version,
         manifest: { path: manifestPath, sha256: jobHash(manifestBuf) },
         images: images.map(({ role, path, sha256 }) => ({ role, path, sha256 })),
       },
       partIds,
-      closureFiles,
+      closureFiles: sealedFiles(),
     };
   }
 
@@ -1155,13 +1174,14 @@ function readCurrentPublished(
   if (selector.record !== recordHash || path !== CURRENT_LIVE_MANIFEST) {
     refuse('JOB_PUBLICATION_INVALID', 'project.json: current publication result differs from its committed record or manifest path; rerun rig-create job open --current');
   }
-  const { manifestBytes, legacyManifestBytes, parts, partIds, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, selector.output, recordHash);
+  const { manifestBytes, legacyManifest, parts, partIds, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, selector.output, recordHash);
   const manifestDisk = publicationFile(root, CURRENT_LIVE_MANIFEST);
-  // Pending publications can still point to the exact manifest written before the source declaration.
-  if (!manifestDisk.equals(manifestBytes) && !legacyManifestBytes?.equals(manifestDisk)) {
+  const retainedFiles = manifestDisk.equals(manifestBytes) ? closureFiles
+    : legacyManifest?.bytes.equals(manifestDisk) ? legacyManifest.closureFiles : undefined;
+  if (!retainedFiles) {
     refuse('JOB_PUBLICATION_INVALID', `project.json.current.${selector.output}: ${CURRENT_LIVE_MANIFEST} differs from the expected current manifest; rerun rig-create job open --current ${selector.output}`);
   }
-  const files = [...closureFiles, { path: CURRENT_LIVE_MANIFEST, sha256: jobHash(manifestDisk) }]
+  const files = [...retainedFiles, { path: CURRENT_LIVE_MANIFEST, sha256: jobHash(manifestDisk) }]
     .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   let pendingEntry: PendingPublication | undefined;
   try {

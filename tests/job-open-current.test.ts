@@ -1110,10 +1110,7 @@ test.each([
       return result.stdout.trim();
     };
     const before = git('rev-parse', 'HEAD');
-    const fault = interruptWriterCommit('comment ingest');
-    const interrupted = await runCli(root, comment, fault.env, 30_000);
-    expect(interrupted.exit, interrupted.stderr).toBe(137);
-    expect(existsSync(fault.marker)).toBe(true);
+    interruptWriterCommit(root, env, 'comment ingest', [process.execPath, ...jobRuntimeExecArgv(), CLI, ...comment]);
     expect(git('rev-parse', 'HEAD')).toBe(before);
     const receipt = (readJson(root, 'project.json').review_acts as JsonObject[]).find(entry => entry.actId === actId)!;
     const retained = `evidence/current-rig/${String(receipt.sha256)}.act.json`;

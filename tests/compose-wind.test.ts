@@ -251,12 +251,7 @@ test('#1367 history baseline recovers both wind refusal files in a fresh clone',
   f.set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
   f.write(path, f.set);
   const cli = [process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'cli-at.ts'), new Date(CANDIDATE_NOW).toISOString()];
-  const fault = interruptWriterCommit('interview-options');
-  const interrupted = Bun.spawnSync([...cli, 'interview-options', 'post_composition', f.root, '--file', path], {
-    cwd: f.root, env: { ...env, ...fault.env }, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
-  });
-  expect(interrupted.signalCode, interrupted.stderr.toString()).toBe('SIGKILL');
-  expect(readFileSync(fault.marker, 'utf8').trim()).toBe(String(interrupted.pid));
+  interruptWriterCommit(f.root, env, 'interview-options', [...cli, 'interview-options', 'post_composition', f.root, '--file', path]);
   expect(git('rev-parse', 'HEAD')).toBe(before);
   const baseline = run([...cli, 'history', 'baseline', f.root, '--by', 'synthetic-operator'], f.root, env);
   expect(baseline.code, baseline.stderr).toBe(0);

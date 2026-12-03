@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext, OPTIONS_SPEC } from '../src/choices.ts';
@@ -217,7 +218,7 @@ test('#1322 interview-decision turn refuses unknown values before writing and re
 
 test('#1322 option-set Other/auto writers also refuse unknown turn values while allowing pending Other', () => {
   const dir = join(tempDir(), 'synthetic-turn-choice');
-  const now = Date.parse(INTERVIEW_DECISION_VALUE_SINCE) + 60_000;
+  const now = EXAMPLE_NOW;
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   mkdirSync(join(dir, 'evidence/interview'), { recursive: true });
   const base = readTemplate('example-current/project.json');

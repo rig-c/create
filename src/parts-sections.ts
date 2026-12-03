@@ -20,6 +20,7 @@
 import { existsSync, readFileSync } from './check-reads.ts';
 import { createRequire } from 'node:module';
 import { basename, dirname, join } from 'node:path';
+import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 
 export const PARTS_PACKAGE = '@rig-c/parts';
 const CONFIG_SOURCE = join('src', 'config.ts');
@@ -60,14 +61,17 @@ export const OWN_NODE_MODULES = existsSync(join(checkoutNodeModules, PARTS_PACKA
   : dirname(dirname(dirname(load.resolve(`${PARTS_PACKAGE}/package.json`))));
 
 /**
- * Where the installed package is looked for, in order: the project's own
+ * Where the installed package is looked for, in order: a staged upgrade
+ * scratch install when rehearsing, the project's own
  * install, the collection's for a member (`<collection>/members/<name>/`, which
  * installs nothing itself: docs/COLLECTIONS.md), then create's.
  */
 export function partsCandidates(projectDir: string): string[] {
   const pkg = PARTS_PACKAGE.split('/');
+  const installRoot = getUpgradeInstallRoot();
+  const staged = installRoot !== null ? [join(installRoot, 'node_modules', ...pkg)] : [];
   const collection = basename(dirname(projectDir)) === 'members' ? [join(dirname(dirname(projectDir)), 'node_modules', ...pkg)] : [];
-  return [join(projectDir, 'node_modules', ...pkg), ...collection, join(OWN_NODE_MODULES, ...pkg)];
+  return [...staged, join(projectDir, 'node_modules', ...pkg), ...collection, join(OWN_NODE_MODULES, ...pkg)];
 }
 
 export function locateParts(projectDir: string): string | null {

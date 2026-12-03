@@ -2922,16 +2922,30 @@ changes the `@rig-c/parts <version>` in `interview.question_set` to the pinned
 version. It also regenerates each record waypoint's `config[]` whose set differs
 from what the installed parts places there. The row records each move as
 `question_set` (`from`, `to`) and `waypoint_config[]` (`id`, `from`, `to`).
-`config[]` is not part of any answer binding, so no signature goes stale. With
-all four pins already current, the writer still runs when either move is due.
-It refuses `PACKAGE_UPGRADE_CURRENT` only when nothing is left to move. A
-question set that names no parts version is left alone; its warning remains.
+`config[]` is not part of any answer binding, so no signature goes stale. When
+`AGENTS.md` exists on disk, the upgrade also rewrites `AGENTS.md` and
+`AGENT-REFERENCE.md` to the installed Create release's generated copies (`CLAUDE.md`
+is left alone) and prints each rewritten file with the commit holding its prior
+bytes (plus whether it had local edits against the previously installed Create).
+With all four pins already current, the writer still runs when `question_set`,
+any waypoint `config[]` or the generated guide is stale. In a collection member
+directory (`members/<name>`), `packages upgrade <member-dir> --by <operator>`
+performs a guide-only refresh through the collection-owned install, rewriting
+and committing the member's `AGENTS.md` and `AGENT-REFERENCE.md` without a
+manifest or `package_upgrades[]` row. It refuses `PACKAGE_UPGRADE_CURRENT` only
+when nothing is left to move. A question set that
+names no parts version is left alone; its warning remains.
 
 The same project check runs in fresh processes before and after the install
 swap, avoiding cached parts modules. Added or changed refusals abort the move;
-the record, manifest, lockfile and original install are restored. Complete
-this command before another process reads or writes the project. This is an
-operator pin migration, not a review verdict or stage transition.
+the record, manifest, lockfile and original install are restored. Passing
+`--rehearsal` runs the staged install and fresh-process check in scratch without
+touching the project directory, `node_modules` or Git history, printing (or with
+`--json` emitting) what the upgrade would change; stored `rehearsal: true` rows
+from earlier releases remain valid and clear when a live `packages upgrade --by
+<operator>` runs. Complete a live upgrade before another process reads or writes
+the project. This is an operator pin migration, not a review verdict or stage
+transition.
 
 ## Composed idle direction (direction@3, create#600 and #601)
 

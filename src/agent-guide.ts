@@ -175,6 +175,7 @@ export const READ_FIRST = [
 export const GUIDE_TEMPLATE = 'agent-guide.md';
 /** Copied from the same installed create distribution as the rendered guide. */
 export const AGENT_REFERENCE = 'AGENT-REFERENCE.md';
+export const GUIDE_FILES = ['AGENTS.md', AGENT_REFERENCE] as const;
 
 /** CLAUDE.md is a pointer: Claude Code reads CLAUDE.md, and an `@path` line imports that file into it. */
 export const CLAUDE_MD = [
@@ -224,14 +225,31 @@ export function renderAgentGuide(): string {
   });
 }
 
+export function renderProjectAgentGuide(options?: { member?: boolean }): string {
+  const guide = renderAgentGuide();
+  return options?.member ? guide.replaceAll('](node_modules/', '](../../node_modules/') : guide;
+}
+
+export function readShippedAgentReference(): Buffer<ArrayBuffer> {
+  return readFileSync(join(TEMPLATES_DIR, '..', 'docs', AGENT_REFERENCE));
+}
+
+export function expectedAgentGuideFiles(options?: { member?: boolean }): Map<(typeof GUIDE_FILES)[number], Buffer<ArrayBuffer>> {
+  return new Map([
+    ['AGENTS.md', Buffer.from(renderProjectAgentGuide(options), 'utf8')],
+    [AGENT_REFERENCE, readShippedAgentReference()],
+  ]);
+}
+
 /**
  * Writes the guide an agent reads first in a project — AGENTS.md, and a
  * CLAUDE.md that imports it, plus its shipped reference — and returns the paths written (relative to the
  * project) so init can add exactly those to git.
  */
-export function writeAgentGuide(dir: string): string[] {
-  writeFileSync(join(dir, 'AGENTS.md'), renderAgentGuide());
+export function writeAgentGuide(dir: string, options?: { member?: boolean }): string[] {
+  for (const [path, bytes] of expectedAgentGuideFiles(options)) {
+    writeFileSync(join(dir, path), bytes);
+  }
   writeFileSync(join(dir, 'CLAUDE.md'), CLAUDE_MD);
-  writeFileSync(join(dir, AGENT_REFERENCE), readFileSync(join(TEMPLATES_DIR, '..', 'docs', AGENT_REFERENCE)));
   return ['AGENTS.md', 'CLAUDE.md', AGENT_REFERENCE];
 }

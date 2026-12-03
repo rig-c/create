@@ -268,9 +268,7 @@ export function initMember(collectionArg: string, name: string, now: Date, owner
   }
   for (const sub of IGNORED_DIRS) mkdirSync(join(dir, sub), { recursive: true });
   // The member's guide links the installed docs in the collection's node_modules, two folders up.
-  written.push(...writeAgentGuide(dir).map(rel));
-  const guide = join(dir, 'AGENTS.md');
-  writeFileSync(guide, readFileSync(guide, 'utf8').replaceAll('](node_modules/', '](../../node_modules/'));
+  written.push(...writeAgentGuide(dir, { member: true }).map(rel));
 
   collection.members = [...members, { name, project: rel('project.json'), input: null, note: null }];
   writeJson(join(collectionDir, 'collection.json'), collection);

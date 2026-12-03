@@ -1,9 +1,11 @@
 /** Optional package migration history: old records need no adoption date. */
 import { join } from 'node:path';
-import { lstatSync } from './check-reads.ts';
+import { expectedAgentGuideFiles } from './agent-guide.ts';
+import { lstatSync, readFileSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
-import { COLLECTION_SCHEMA } from './collection-binding-reader.ts';
+import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
+import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -18,7 +20,8 @@ export function createPinWarning(
   running = runningCreateVersion(),
   currentPath = true,
 ): Finding | undefined {
-  const file = join(dir, 'package.json');
+  const manifestRoot = getUpgradeInstallRoot() ?? dir;
+  const file = join(manifestRoot, 'package.json');
   if (lstatSync(file, { throwIfNoEntry: false }) === undefined) {
     if (collection !== null && collection.schema === COLLECTION_SCHEMA) return undefined;
     return {
@@ -60,6 +63,48 @@ export function createPinWarning(
     };
   }
   return undefined;
+}
+
+export function isCollectionMemberDir(dir: string): boolean {
+  if (!isLiveMemberRoot(dir)) return false;
+  const read = readJsonObject(externalCollectionFile(dir));
+  return read.ok && read.value.schema === COLLECTION_SCHEMA;
+}
+
+export function agentGuideWarnings(
+  dir: string,
+  collection: JsonObject | null = null,
+  currentPath = true,
+): Finding[] {
+  if (!currentPath) return [];
+  if (lstatSync(join(dir, 'AGENTS.md'), { throwIfNoEntry: false }) === undefined) return [];
+  const member = isLiveMemberRoot(dir) && collection !== null && collection.schema === COLLECTION_SCHEMA;
+  const out: Finding[] = [];
+  for (const [path, expected] of expectedAgentGuideFiles({ member })) {
+    const file = join(dir, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    let matches = false;
+    if (stat?.isFile()) {
+      try {
+        matches = readFileSync(file).equals(expected);
+      } catch {
+        matches = false;
+      }
+    }
+    if (!matches) {
+      const refreshCmd = member
+        ? 'rig-create packages upgrade <member-dir> --by <operator>'
+        : 'rig-create packages upgrade --by <operator>';
+      out.push({
+        code: 'AGENT_GUIDE_STALE',
+        path,
+        message: stat === undefined
+          ? `${path}: generated file is missing; run ${refreshCmd} to write the installed ${CREATE_PACKAGE} copy`
+          : `${path}: generated file differs from the installed ${CREATE_PACKAGE} copy; run ${refreshCmd} to refresh it`,
+      });
+    }
+  }
+  return out;
 }
 const sha256Hex = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export function compareVersions(a: string, b: string): number {
@@ -128,7 +173,7 @@ export function packageUpgradeWarnings(project: JsonObject): Finding[] {
     out.push({
       code: 'PACKAGE_UPGRADE_REHEARSAL',
       path,
-      message: `${path}: rehearsed package upgrade; a live project should rerun rig-create packages upgrade against the published release`,
+      message: `${path}: rehearsed package upgrade; run rig-create packages upgrade --by <operator> against the published release to record a live upgrade and clear this warning`,
     });
   }
   return out;

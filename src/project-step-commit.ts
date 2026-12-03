@@ -532,6 +532,14 @@ function projectHead(dir: string): string | undefined {
   if (head.status !== 1) throw new Error(gitFailure(head));
 }
 
+export function readProjectHeadCommit(dir: string): string | null {
+  try {
+    return hasProjectGit(dir) ? (projectHead(dir) ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
 function exactChanges(dir: string, paths: readonly string[], staged: ChangedStepPath[] = []): ChangedStepPath[] {
   const scope = new Set(paths);
   const additions = listPaths(dir, ['--others', '--exclude-standard'], paths).filter(path => scope.has(path));

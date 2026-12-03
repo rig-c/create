@@ -1,7 +1,7 @@
 import { checkCandidateReceipts } from './candidate-check.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
-import { createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
+import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
 import { checkScratchBindings } from './scratch-bindings.ts';
 import { checkPublicationGenerations } from './job-publication.ts';
 import { collectBarAmendments, effectiveBar } from './plan-bar-amendments.ts';
@@ -1010,6 +1010,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) {
     const createPin = createPinWarning(dir, collection, options.runningCreateVersion, currentPath);
     if (createPin) warnings.push(createPin);
+    warnings.push(...agentGuideWarnings(dir, collection, currentPath));
   }
   const reopens = collectReopens(project, refusals, warnings);
   const historySignoffs = collectSignoffs(project, refusals).filter(s => {

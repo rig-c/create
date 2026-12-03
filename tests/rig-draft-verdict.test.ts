@@ -18,6 +18,8 @@ import { meshEdits } from './mesh-edit-fixture.ts';
 import { seedRetainedDraft, seedRetainedRigVersion } from './numbered-seed.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk } from './historical-review-fixture.ts';
 
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
+
 const subject = { kind: 'review-verdict', stage: 'rig-review' } as const;
 const draftId = 'synthetic-review';
 const draft = `derived/drafts/${draftId}`;
@@ -431,8 +433,8 @@ test('#803 check refuses a carried verdict with a pending correction and next le
   prepareDraft(root, citations, fixtureNow - 1000);
   const beforeCorrection = check();
   expect(beforeCorrection.refusals.map(f => f.code)).toEqual([]);
-  assertSuccess(await cli(root, ['correction', 'record', root, '--stage', 'rig-review', '--version', '1',
-    '--path', 'described', '--id', 'revise-motion', '--by', 'synthetic-owner', '--verbatim-file', words]));
+  expect(retainedCorrectionCommand(['record', root, '--stage', 'rig-review', '--version', '1',
+    '--path', 'described', '--id', 'revise-motion', '--by', 'synthetic-owner', '--verbatim-file', words], undefined, Date.now()).exit).toBe(0);
   const afterCorrection = check();
   expect(afterCorrection.refusals.map(f => f.code)).toEqual([]);
   const url = await openLegacyVerdict(root);

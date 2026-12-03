@@ -20,7 +20,7 @@ const read = (root: string): JsonObject => JSON.parse(readFileSync(file(root), '
 const write = (root: string, project: JsonObject): void => writeFileSync(file(root), `${JSON.stringify(project, null, 2)}\n`);
 const codes = (root: string): string[] => checkProject(root).refusals.map(finding => finding.code);
 const DEPTH = ['--phase', 'rig', '--order', '2.5', '--does', 'Turn the synthetic head with depth.', '--produces', 'A synthetic depth turn.',
-  '--rests-on', 'turn', '--bar', 'The synthetic head turns.', '--checkpoint-proposed', 'false'];
+  '--rests-on', 'turn', '--bar', 'The synthetic head turns.'];
 
 afterEach(() => testClock.reset());
 
@@ -96,7 +96,8 @@ test('#993 a done depth step is replaced in one write after a turn amendment, wh
   const next = JSON.parse(rendered.stdout) as NextReport;
   expect(next.refusals).toEqual([expect.objectContaining({ code: STALE, field: 'plan.steps[turn]', message: expect.stringContaining('plan replace turn') })]);
   expect(next.moves[0]).toMatchObject({ role: 'agent', field: 'plan.steps[turn]' });
-  expect(next.moves[0]!.command).toMatch(/^rig-create plan replace turn .* --by agent --phase rig --order 2\.5 .* --rests-on turn .* --checkpoint-proposed false$/);
+  expect(next.moves[0]!.command).toMatch(/^rig-create plan replace turn .* --by agent --phase rig --order 2\.5 .* --rests-on turn --bar .+$/);
+  expect(next.moves[0]!.command).not.toContain('--checkpoint-proposed');
   expect(next.moves[0]!.command).not.toContain('plan remove');
 
   // The two-command path next used to offer refuses without a write.
@@ -110,7 +111,9 @@ test('#993 a done depth step is replaced in one write after a turn amendment, wh
   expect(planCommand(['replace', 'turn', root, '--by', 'agent', ...DEPTH]).exit).toBe(0);
   const replaced = read(root);
   expect(arr(obj(replaced.plan).replaced).at(-1)).toEqual({ step: reset, sha256: stepHash(reset), action: 'removed', at: testClock.iso(), by: 'agent' });
-  const fresh: JsonObject = { ...reset, checkpoint: null, status: 'pending', drafted_at: testClock.iso() };
+  const fresh: JsonObject = { ...reset, status: 'pending', drafted_at: testClock.iso() };
+  delete fresh.checkpoint;
+  delete fresh.checkpoint_proposed;
   delete fresh.status_history;
   expect(step(replaced, 'turn')).toEqual(fresh);
   expect(arr(obj(replaced.plan).steps).map(value => obj(value).id)).toEqual(arr(obj(project.plan).steps).map(value => obj(value).id));
@@ -120,7 +123,7 @@ test('#993 a done depth step is replaced in one write after a turn amendment, wh
 }, 60_000);
 
 const POST = ['--phase', 'post', '--order', '1', '--does', 'Frame the approved rig.', '--produces', 'A camera track.',
-  '--rests-on', 'bones', '--bar', 'The frame retains every approved part.', '--checkpoint-proposed', 'false'];
+  '--rests-on', 'bones', '--bar', 'The frame retains every approved part.'];
 
 function seethroughReplacement(): { dir: string; flags: string[] } {
   testClock.set(EXAMPLE_NOW);
@@ -130,7 +133,7 @@ function seethroughReplacement(): { dir: string; flags: string[] } {
   writeFileSync(words, 'Reopen the plan for a new draft.');
   plantLegacyReopen(dir, 'plan-approved', { by: 'user', wordsFile: words });
   return { dir, flags: ['--phase', 'rig', '--order', String(original.order), '--does', 'Rebuild the approved parts.',
-    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.', '--checkpoint-proposed', 'false'] };
+    '--produces', 'Replacement parts.', '--rests-on', 'seethrough', '--bar', 'The replacement meets the owner answer.'] };
 }
 
 test('#993 #981 a completed non-depth step is replaced, the same record as remove then add', () => {
@@ -143,7 +146,8 @@ test('#993 #981 a completed non-depth step is replaced, the same record as remov
   expect(planCommand(['remove', 'seethrough', viaPair.dir, '--by', 'agent']).exit).toBe(0);
   expect(planCommand(['add', 'seethrough', viaPair.dir, '--by', 'agent', ...viaPair.flags]).exit).toBe(0);
   expect(read(viaReplace.dir)).toEqual(read(viaPair.dir));
-  expect(step(read(viaReplace.dir), 'seethrough')).toMatchObject({ status: 'pending', checkpoint: null, does: 'Rebuild the approved parts.' });
+  expect(step(read(viaReplace.dir), 'seethrough')).toMatchObject({ status: 'pending', does: 'Rebuild the approved parts.' });
+  expect(step(read(viaReplace.dir), 'seethrough').checkpoint).toBeUndefined();
   expect(obj(arr(obj(read(viaReplace.dir).plan).replaced).at(-1))).toMatchObject({ action: 'removed' });
   expect(codes(viaReplace.dir)).toEqual([]);
 });
@@ -157,6 +161,7 @@ test('#993 an unfinished non-depth step is replaced, and replace needs an existi
   unchanged(dir, 'PLAN_STEP_INVALID', () => planCommand(['replace', 'camera', dir, '--by', 'agent', ...POST]));
   expect(planCommand(['add', 'camera', dir, '--by', 'agent', ...POST]).exit).toBe(0);
   unchanged(dir, 'PLAN_OPTION_INVALID', () => planCommand(['replace', 'camera', dir, '--by', 'agent', '--does', 'Only one field.']));
+  unchanged(dir, 'PLAN_OPTION_INVALID', () => planCommand(['replace', 'camera', dir, '--by', 'agent', ...POST, '--checkpoint-proposed', 'false']));
   const before = step(read(dir), 'camera');
   testClock.set('2026-11-20T00:00:01Z');
   expect(planCommand(['replace', 'camera', dir, '--by', 'agent', ...POST.map(value => value === 'Frame the approved rig.' ? 'Frame the rig closer.' : value)]).exit).toBe(0);

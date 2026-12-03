@@ -211,7 +211,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
           subject += ` / ${stage}`;
           unavailable = {
             code: 'SIGNOFF_FROM_REVIEW_REMOVED',
-            message: `project.json.signoffs: signoff --checkpoint ${act.value.planStepId} --from-review was removed for act ${act.actId} (${subject}); use signoff ${stage} ${shellWord(root)} --checkpoint ${act.value.planStepId} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`,
+            message: `project.json.signoffs: checkpoint signoff from Review was removed for act ${act.actId} (${subject}); use signoff ${stage} ${shellWord(root)} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`,
           };
         }
         break;

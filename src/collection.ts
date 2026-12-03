@@ -37,17 +37,17 @@ import { canonicalProjectStage } from './stages.ts';
 import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from './templates.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
 
-/** The collection's stages, in order (COLLECTIONS.md § Collection stages); `closed_by` as in src/stages.ts. */
+/** The collection's stages, in order (COLLECTIONS.md § Collection stages). */
 export const COLLECTION_STAGES = [
-  { id: 'parts', closed_by: 'signoff' },
-  { id: 'reference', closed_by: 'signoff' },
-  { id: 'members', closed_by: 'bar' },
-  { id: 'motion', closed_by: 'signoff' },
-  { id: 'direction', closed_by: 'signoff' },
-  { id: 'accepted', closed_by: 'none' },
-] as const satisfies readonly { id: string; closed_by: 'signoff' | 'bar' | 'none' }[];
+  'parts',
+  'reference',
+  'members',
+  'motion',
+  'direction',
+  'accepted',
+] as const;
 
-export const COLLECTION_STAGE_VALUES: readonly string[] = [...COLLECTION_STAGES.map((s) => s.id), 'paused'];
+export const COLLECTION_STAGE_VALUES: readonly string[] = [...COLLECTION_STAGES, 'paused'];
 
 /** Frozen root order for historical gates, signoff identities and deferrals. */
 export const LEGACY_COLLECTION_STAGE_VALUES: readonly string[] = [

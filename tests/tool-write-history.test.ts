@@ -875,12 +875,12 @@ test('#1168 baseline recovers bound assets across checkpoint_evidence, advances 
   put(cpRepo, 'scratch/packets.json', `${JSON.stringify([cw.packet], null, 2)}\n`);
   const cpBefore = bytes(cpRepo, PROJECT);
   const cpArgs = ['checkpoint-evidence', cpRepo.dir, '--file', 'scratch/packets.json'];
-  const cpFailed = cli(commitFault(cpRepo, 'checkpoint-evidence'), ...cpArgs);
-  expect(cpFailed.code).toBe(1);
-  expect(cpFailed.stderr).toMatch(/PROJECT_COMMIT_FAILED:/);
+  const cpFailed = cli(cpRepo, ...cpArgs);
+  expect(cpFailed.code).toBe(2);
+  expect(cpFailed.stderr).toContain('CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED');
   expect(bytes(cpRepo, PROJECT)).toEqual(cpBefore);
   expect(head(cpRepo)).toBe(cpInitial);
-  interruptedCommit(cpRepo, 'checkpoint-evidence', cliArgv(cpArgs));
+  cw.attach();
 
   success(cli(cpRepo, 'history', 'baseline', cpRepo.dir, '--by', OPERATOR));
   const cpRecovered = step(cpRepo, cpInitial, /^history baseline: attribution unverified$/, [PROJECT, ...cpAssets], cpUnrelated);

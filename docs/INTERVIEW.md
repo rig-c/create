@@ -407,9 +407,9 @@ answer):
 - `game_states`: `{ "states": [{ "name", "loop", "motions" }], "transitions": [{ "from", "to", "trigger" }] }`.
 
 The full label map — every part outlined on an image with one label — is the
-agent's reading of the `assemble` and `constraints` guides, shown back for the
-user to sign at the `assemble` checkpoint ([PROJECT.md § Split approval](PROJECT.md#split-approval-is-a-plan-checkpoint)).
-It is not asked.
+agent's reading of the `assemble` and `constraints` guides. Show the map for
+context when discussing the assembly. Older records may have a signature at
+the `assemble` checkpoint.
 
 When the `assemble` guide is answered, tell the user, in plain words, that they
 will see the assembled parts before anything is rigged, and why: a part with
@@ -721,7 +721,8 @@ without a new signature (#981).
 
 To update a waypoint or post answer on the current path, register a fresh option
 set with `interview-options`, relay the owner's pick with `interview-answer --owner-chat`,
-then follow `rig-create next` for the affected outputs. Relay any signoff the owner actually gives in chat.
+then follow `rig-create next` for the affected outputs. If the owner gives a
+signoff in chat, relay it directly with `rig-create signoff`.
 
 An item id in a stored verdict that is no framing, waypoint or post item is refused
 (`FEEDBACK_ITEM_UNKNOWN`). A verdict never moved `stage` and wrote no sign-off:

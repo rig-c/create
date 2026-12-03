@@ -7,8 +7,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { asArray, asString, checkProject, collectItems, collectSignoffs, isObject, loadCollection, type Finding } from './check.ts';
 import { relativeInventory } from './draft-reuse.ts';
 import { readProject } from './feedback.ts';
-import { publicationFile } from './job-publication.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { refuseNumberedWriter } from './numbered-retirement.ts';
 import { OWNER_CHAT_FLAGS, ownerChatAuthorityFinding, ownerChatFinding, readOwnerChat } from './owner-chat.ts';
 import { collectPlanReplaced, retainedPlanStepAt } from './plan-history.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -184,31 +184,31 @@ export function draftAmendmentTime(project: JsonObject, draftId: string): number
     .map(amendment => amendment.at));
 }
 
-/** The changes must name the actual new parts inputs, including the target's manifest. */
+/** A retained draft amendment binds the target's actual parts inputs, including its manifest. */
 export function assertDraftAmendmentChanges(draft: JsonObject, changes: Json | undefined, path: string): { path: string; sha256: string } {
   const parts = draft.parts;
-  if (!isObject(parts)) refuse('AMENDMENT_TARGET_INVALID', `${path}: target draft must retain its parts inventory; register the corrected draft`);
+  if (!isObject(parts)) refuse('AMENDMENT_TARGET_INVALID', `${path}: target draft must retain its parts inventory; restore the recorded draft`);
   const inventory = new Map(relativeInventory(parts, path).map(file => [`${parts.path}/${file.path}`, file.sha256]));
   const manifest = `${parts.path}/parts.json`;
   if (!Array.isArray(changes) || !changes.some(change => isObject(change) && change.path === manifest)
     || changes.some(change => !isObject(change) || typeof change.path !== 'string' || typeof change.sha256 !== 'string'
       || inventory.get(change.path) !== change.sha256)) {
-    refuse('AMENDMENT_CHANGES_INVALID', `${path}: changes must bind the target draft's recorded parts bytes; use --change ${manifest} with the registered draft`);
+    refuse('AMENDMENT_CHANGES_INVALID', `${path}: changes must bind the target draft's recorded parts bytes; restore the retained amendment and ${manifest}`);
   }
   return { path: manifest, sha256: inventory.get(manifest)! };
 }
 
-/** A draft amendment changes the inventory bound by the parts approval it lapses. */
+/** A retained draft amendment changes the inventory bound by the parts approval it lapses. */
 export function changedDraftInventory(project: JsonObject, draft: JsonObject, at: number): ReturnType<typeof relativeInventory> {
   const approvedId = latestPartsApproval(project, at)?.draft_id;
   const approved = asArray(project.drafts).filter(isObject).filter(row => row.id === approvedId);
   const approvedParts = approved[0]?.parts;
   if (!(Date.parse(String(draft.at)) <= at) || !isObject(draft.parts) || approved.length !== 1 || !isObject(approvedParts)) {
-    refuse('AMENDMENT_TARGET_INVALID', 'amendments.target: a registered draft and a live prior parts-review signoff are required; restore their records before amending');
+    refuse('AMENDMENT_TARGET_INVALID', 'amendments.target: a registered draft and a live prior parts-review signoff are required; restore their records');
   }
   const inventory = relativeInventory(draft.parts, 'amendments.target');
   if (isDeepStrictEqual(relativeInventory(approvedParts, 'amendments.target'), inventory)) {
-    refuse('AMENDMENT_CHANGES_INVALID', 'amendments.changes: the target parts match the live parts-review signoff; amend a draft with changed parts bytes');
+    refuse('AMENDMENT_CHANGES_INVALID', 'amendments.changes: the target parts match the live parts-review signoff; restore the retained amendment for the changed parts');
   }
   return inventory;
 }
@@ -255,14 +255,14 @@ export function amendmentSummaries(project: JsonObject, amendments: readonly Ame
 
 export const AMEND_HELP = `amend:
   <stage> [<project dir>]  record a forward amendment, retaining project.stage
-  --kind <kind>           part, config-field, motion-track, interview-answer or draft
-  --target <id>           artifact id, config pointer, track id, answer id or path, or draft id
+  --kind <kind>           part, config-field, motion-track or interview-answer
+  --target <id>           artifact id, config pointer, track id, or answer id or path
   --change <file>         new input under the project, hashed by the writer (repeatable)
   --by <who>              human signer (agent is refused)
   --verbatim-file <file>  unchanged UTF-8 words, or - for stdin (default)
   --source <text>         optional origin, separate from verbatim
   --owner-chat <file> --said-at <ISO> --relayed-by <who>
-                          required for a registered draft at parts-review or changed parts at rigging
+                          relay the owner's exact words and their provenance
   --json                  print the amendment record
   The clock supplies at. Approval cutoffs start at the owning stage.
   Upstream steps keep their state. An interview-answer amendment resets only
@@ -286,6 +286,12 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     } else if (arg.startsWith('-')) refuse('UNKNOWN_OPTION', `amendments: unsupported ${arg}; see amend help`, USAGE_EXIT);
     else positional.push(arg);
   }
+  if (opts['--kind'] === 'draft') {
+    refuseNumberedWriter('amend --kind draft', {
+      path: 'amendments.target',
+      replacement: 'record current parts with rig-create record parts --from <producer out> --config <rig config> and relay any owner chat signoff on the recorded output',
+    });
+  }
   if (positional.length < 1 || positional.length > 2 || opts['--by'] === undefined || opts['--kind'] === undefined || opts['--target'] === undefined || files.length === 0) {
     refuse('AMENDMENT_OPTION_INVALID', 'amendments: supply an owning stage, --kind, --target, --change and --by; see amend help', USAGE_EXIT);
   }
@@ -304,8 +310,6 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
       by: opts['--by'], at: new Date(now).toISOString(), verbatim: '', changes: [],
     };
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
-    // A draft amendment may be recorded at any stage (#981). With a live parts approval at rigging, its changed bytes are verified.
-    const riggingDraft = opts['--kind'] === 'draft' && project.stage === 'rigging' && latestPartsApproval(project, now) !== undefined;
     if (opts['--kind'] === 'interview-answer'
       && !collectItems(project, { collection: loadCollection(dir, project) }).some(item => item.id === opts['--target'] || item.path === opts['--target'])) {
       refuse('AMENDMENT_TARGET_INVALID', `amendments.target: interview-answer ${opts['--target']} names no question of this interview; name the changed answer by its question id or answer path`);
@@ -318,7 +322,7 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     // Check the entry before reading change files or legacy verbatim words.
     entry.changes = files.map(path => ({ path, sha256: '0'.repeat(64) }));
     const entryErrors: Finding[] = [];
-    collectAmendments({ drafts: project.drafts, amendments: [entry] }, entryErrors);
+    collectAmendments({ amendments: [entry] }, entryErrors);
     if (entryErrors[0] !== undefined) refuse(entryErrors[0].code, entryErrors[0].message);
     entry.changes = files.map(path => {
       try {
@@ -330,22 +334,6 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
         refuse('AMENDMENT_INPUT_UNREAD', `amendments.changes ${path}: ${error instanceof Error ? error.message : String(error)}; retain the new input under the project and amend again`);
       }
     });
-    if (riggingDraft) {
-      const draft = asArray(project.drafts).filter(isObject).find(draft => draft.id === opts['--target'])!;
-      assertDraftAmendmentChanges(draft, entry.changes, 'amendments.changes');
-      const parts = draft.parts as JsonObject;
-      const inventory = changedDraftInventory(project, draft, now);
-      const root = realpathSync(dir);
-      for (const binding of inventory) {
-        const path = `${parts.path}/${binding.path}`;
-        let bytes: Buffer;
-        try { bytes = publicationFile(root, path); }
-        catch { refuse('AMENDMENT_INPUT_UNREAD', `amendments.changes ${path}: restore the target draft's registered parts file before amending`); }
-        if (createHash('sha256').update(bytes).digest('hex') !== binding.sha256) {
-          refuse('AMENDMENT_CHANGES_INVALID', `amendments.changes ${path}: bytes differ from the registered target draft; restore them or register a new draft`);
-        }
-      }
-    }
     if (!chat) entry.verbatim = readVerbatim(opts['--verbatim-file'] ?? '-');
     project.amendments = [...asArray(project.amendments), entry];
     const target = entry.target as JsonObject;

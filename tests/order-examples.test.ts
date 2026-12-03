@@ -64,7 +64,7 @@ test('the default materialized example has current outputs and passes at zero re
   const dir = materializeFixture(join(tempDir(), 'current'));
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
   expect(project.stage).toBe('accepted');
-  expect(project.versions).toEqual([]);
+  expect(project).not.toHaveProperty('versions');
   expect(Object.keys(obj(project.current)).sort()).toEqual(['direction', 'motion', 'parts', 'rig']);
   const report = checkProject(dir);
   expect(report.refusals).toEqual([]);

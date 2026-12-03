@@ -340,7 +340,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   assertRefusedUnchanged(repo, [
     'plan', 'add', 'assemble', repo.dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Assemble parts.', '--produces', 'Parts output.', '--rests-on', 'unknown_guide',
-    '--bar', 'Parts check passes with <= 0 refusals.', '--checkpoint-proposed', 'true',
+    '--bar', 'Parts check passes with <= 0 refusals.',
   ], 'STEP_BASIS_UNKNOWN');
 
   // Dirty project.json refuses before writing.
@@ -349,7 +349,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   assertRefusedUnchanged(repo, [
     'plan', 'add', 'assemble', repo.dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Assemble parts.', '--produces', 'Parts output.', '--rests-on', 'assemble',
-    '--bar', 'Parts check passes with <= 0 refusals.', '--checkpoint-proposed', 'true',
+    '--bar', 'Parts check passes with <= 0 refusals.',
   ], 'PROJECT_COMMIT_DIRTY');
   put(repo, PROJECT, cleanProject);
 
@@ -357,7 +357,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   success(cli(repo,
     'plan', 'add', 'assemble', repo.dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Assemble parts.', '--produces', 'Parts output.', '--rests-on', 'assemble',
-    '--bar', 'Parts check passes with <= 0 refusals.', '--checkpoint-proposed', 'true',
+    '--bar', 'Parts check passes with <= 0 refusals.',
   ));
   parent = assertCommittedStep(repo, parent, 'plan add', [PROJECT], unrelated);
 
@@ -379,19 +379,19 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   success(cli(repo, ...barAmendArgs));
   expect(fullState(repo)).toEqual(beforeBarReplay);
 
-  // plan checkpoint-withdraw refuses on an unsigned checkpoint, leaving HEAD, index and tree unchanged.
+  // The retired checkpoint withdrawal leaves HEAD, index and tree unchanged.
   put(repo, 'scratch/cp-reason.txt', 'Owner asked to skip the intermediate checkpoint.\n');
   put(repo, 'scratch/cp-quote.txt', 'Proceed without stopping at assemble checkpoint.\n');
   assertRefusedUnchanged(repo, [
     'plan', 'checkpoint-withdraw', 'assemble', repo.dir, '--by', 'operator',
     '--reason-file', 'scratch/cp-reason.txt', '--quote-file', 'scratch/cp-quote.txt',
-  ], 'CHECKPOINT_WITHDRAWAL_SCOPE');
+  ], 'PLAN_OPTION_INVALID');
 
   // plan replace
   success(cli(repo,
     'plan', 'replace', 'assemble', repo.dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Assemble replaced parts.', '--produces', 'Replaced parts output.', '--rests-on', 'assemble',
-    '--bar', 'Parts check exits with refusals = 0.', '--checkpoint-proposed', 'false',
+    '--bar', 'Parts check exits with refusals = 0.',
   ));
   parent = assertCommittedStep(repo, parent, 'plan replace', [PROJECT], unrelated);
 
@@ -399,7 +399,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   success(cli(repo, 'plan', 'remove', 'assemble', repo.dir, '--by', 'agent'));
   assertCommittedStep(repo, parent, 'plan remove', [PROJECT], unrelated);
 
-  // plan checkpoint-withdraw on a seeded enabled checkpoint + unchanged replay
+  // A retained enabled checkpoint also refuses a new withdrawal without changes.
   const seeded = JSON.parse(bytes(repo, PROJECT).toString('utf8')) as JsonObject;
   const atIso = new Date(TEST_NOW - 1_000).toISOString();
   (seeded.plan as JsonObject).steps = [{
@@ -413,19 +413,14 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
   put(cpRepo, planPath, 'Build a standing idle character. Use core projection.\n');
   git(cpRepo, 'add', '--', source, planPath);
   git(cpRepo, 'commit', '-qm', 'Seed inputs and plan');
-  const cpUnrelated = plantUnrelated(cpRepo);
-  const cpStart = head(cpRepo);
+  plantUnrelated(cpRepo);
   put(cpRepo, 'scratch/cp-reason.txt', 'Owner asked to skip the intermediate checkpoint.\n');
   put(cpRepo, 'scratch/cp-quote.txt', 'Proceed without stopping at assemble checkpoint.\n');
   const withdrawArgs = [
     'plan', 'checkpoint-withdraw', 'assemble', cpRepo.dir, '--by', 'operator',
     '--reason-file', 'scratch/cp-reason.txt', '--quote-file', 'scratch/cp-quote.txt',
   ];
-  success(cli(cpRepo, ...withdrawArgs));
-  assertCommittedStep(cpRepo, cpStart, 'plan checkpoint-withdraw', [PROJECT], cpUnrelated);
-  const beforeWithdrawReplay = fullState(cpRepo);
-  success(cli(cpRepo, ...withdrawArgs));
-  expect(fullState(cpRepo)).toEqual(beforeWithdrawReplay);
+  assertRefusedUnchanged(cpRepo, withdrawArgs, 'PLAN_OPTION_INVALID');
 });
 
 test('#1168 group 4: comment ingest and comment close commit exact paths, list in history, and leave unrelated/refused/replay states intact', async () => {
@@ -894,32 +889,20 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   ));
   assertCommittedStep(intakeRepo, intakeParent, 'intake-report', [PROJECT, 'evidence/intake-preflight.json'], intakeUnrelated);
 
-  // checkpoint-evidence: attach, unchanged replay, clear, and clear replay
+  // Checkpoint attachment is retired; clearing retained evidence remains atomic.
   const cw = checkpointWorkspace();
+  cw.attach();
   const cpRepo: Repo = { dir: cw.root, env: repo.env };
   put(cpRepo, '.gitignore', GITIGNORE);
   put(cpRepo, UNRELATED, 'initial unrelated\n');
   const cpBoundAssets = [...cw.packet.tiles.map(tile => tile.path), cw.packet.table.path];
-  const savedAssets = new Map(cpBoundAssets.map(path => [path, bytes(cpRepo, path)]));
-  for (const path of cpBoundAssets) writeFileSync(join(cpRepo.dir, path), '');
   git(cpRepo, 'init', '-q');
-  git(cpRepo, 'add', '--', '.gitignore', PROJECT, UNRELATED);
-  git(cpRepo, 'commit', '-qm', 'Seed checkpoint workspace');
-  for (const [path, content] of savedAssets) put(cpRepo, path, content);
+  git(cpRepo, 'add', '--', '.gitignore', PROJECT, UNRELATED, ...cpBoundAssets);
+  git(cpRepo, 'commit', '-qm', 'Seed retained checkpoint workspace');
   const cpUnrelated = plantUnrelated(cpRepo);
-  let cpParent = head(cpRepo);
-
-  put(cpRepo, 'scratch/bad-packets.json', '{not-json');
-  assertRefusedUnchanged(cpRepo, ['checkpoint-evidence', cpRepo.dir, '--file', 'scratch/bad-packets.json'], 'CHECKPOINT_EVIDENCE_INVALID');
-
-  put(cpRepo, 'scratch/packets.json', `${JSON.stringify([cw.packet], null, 2)}\n`);
-  success(cli(cpRepo, 'checkpoint-evidence', cpRepo.dir, '--file', 'scratch/packets.json'));
-  cpParent = assertCommittedStep(cpRepo, cpParent, 'checkpoint-evidence', [PROJECT, ...cpBoundAssets], cpUnrelated);
-
-  // Unchanged replay makes no commit.
-  const beforeCpReplay = fullState(cpRepo);
-  success(cli(cpRepo, 'checkpoint-evidence', cpRepo.dir, '--file', 'scratch/packets.json'));
-  expect(fullState(cpRepo)).toEqual(beforeCpReplay);
+  const cpParent = head(cpRepo);
+  assertRefusedUnchanged(cpRepo, ['checkpoint-evidence', cpRepo.dir, '--file', 'scratch/bad-packets.json'],
+    'CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED');
 
   // --clear commits project.json; repeating --clear makes no commit.
   success(cli(cpRepo, 'checkpoint-evidence', cpRepo.dir, '--clear'));

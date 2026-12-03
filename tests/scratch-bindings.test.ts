@@ -90,12 +90,12 @@ test('#988 owner-chat and decision files read from scratch/ and copied verbatim 
   planCommand([
     'add', 'seethrough', dir, '--by', 'agent', '--phase', 'rig', '--order', '1',
     '--does', 'Prepare synthetic layers.', '--produces', 'derived/layers/',
-    '--rests-on', 'seethrough', '--bar', 'Synthetic bar.', '--checkpoint-proposed', 'false',
+    '--rests-on', 'seethrough', '--bar', 'Synthetic bar.',
   ]);
   planCommand([
     'add', 'assemble', dir, '--by', 'agent', '--phase', 'rig', '--order', '2',
     '--does', 'Assemble synthetic parts.', '--produces', 'outputs/parts/',
-    '--rests-on', 'assemble', '--bar', 'Synthetic bar.', '--checkpoint-proposed', 'false',
+    '--rests-on', 'assemble', '--bar', 'Synthetic bar.',
   ]);
 
   const ownerWords = 'Approved in chat for the synthetic interview.\n';

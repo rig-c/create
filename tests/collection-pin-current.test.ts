@@ -73,20 +73,21 @@ function pinned() {
   return f;
 }
 
-test('collection pin binds exact committed current bytes and mixes with an explicit numbered pin', () => {
+test('collection pin binds exact committed current bytes and mixes with a numbered pin', () => {
   const f = fixture();
   f.git('commit', '--quiet', '--allow-empty', '-m', 'unrelated HEAD');
   const before = f.read();
-  const written = f.pin('--member', 'second=1');
+  const written = f.pin();
   expect(written.exit).toBe(0);
-  expect(written.stdout).toContain(`first current.rig @ ${f.head()}, second v1`);
+  expect(written.stdout).toContain(`first current.rig @ ${f.head()}, second v2`);
   const after = f.read();
   expect(arr(after.versions)[0]).toEqual(arr(before.versions)[0]);
   const pins = arr(f.version(after).pins);
   expect(pins[0]).toEqual({ member: 'first', kind: 'current-rig',
     record: { path: FIRST, commit: f.head(), sha256: sha256(f.bytes(FIRST)) },
     rig: { files_sha256: f.liveRig.files_sha256 } });
-  expect(pins[1]).toMatchObject({ member: 'second', version: 1, selection: 'explicit' });
+  expect(pins[1]).toMatchObject({ member: 'second', version: 2 });
+  expect(obj(pins[1]).selection).toBeUndefined();
   expect(checkCollection(f.dir)).toMatchObject({ ok: true, pins_checked: 2, refusals: [], warnings: [] });
 });
 
@@ -119,7 +120,7 @@ test('PIN_MEMBER_COMMIT_UNVERIFIED refuses staged but uncommitted bytes without 
 test('a current-data member cannot fall back to its historical numbered rig', () => {
   const f = fixture();
   const original = f.bytes('collection.json');
-  expect(f.pin('--member', 'first=1').stdout).toContain('PIN_SELECTION_INVALID: members[first]');
+  expect(() => f.pin('--member', 'first=1')).toThrow(expect.objectContaining({ code: 'NUMBERED_WRITER_REMOVED', exitCode: 2 }));
   f.setRig(null);
   expect(f.pin().stdout).toContain('PIN_NO_BUILD: members[first]');
   expect(f.bytes('collection.json')).toEqual(original);

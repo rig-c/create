@@ -281,7 +281,7 @@
   },
   {
     "file": "tests/parts-act.test.ts",
-    "name": "retained parts approval survives real rigging signoff checkpoint changes and still rejects changed images",
+    "name": "retained parts approval survives a stored rigging signoff checkpoint change and still rejects changed images",
     "reason": "Exercises published Review behavior under sibling source resolution"
   },
   {

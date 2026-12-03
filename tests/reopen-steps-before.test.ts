@@ -7,6 +7,7 @@ import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, fixture, obj, retimeFixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
+import { seedStoredCheckpointProgress } from './historical-checkpoint-fixture.ts';
 import { advanceCommand, checkProject, stepStatusCommand, testClock } from './clock.ts';
 
 const CHECKPOINTS = join(import.meta.dir, '../templates/example-chain/checkpoints');
@@ -68,7 +69,11 @@ test('historical reopen snapshots and a step-status chain preserve the exact lap
   expect(before(read(dir), 'camera').status).toBe('done');
   expect(findings(dir, 'refusals')).toEqual([]);
   expect(findings(dir, 'warnings')).toEqual(POST_LAPSES);
-  status(dir, 'camera', 'in-progress'); status(dir, 'camera', 'at-checkpoint'); status(dir, 'timing', 'in-progress');
+  tick();
+  const historical = read(dir);
+  seedStoredCheckpointProgress(historical, 'camera', clock);
+  save(dir, historical);
+  status(dir, 'timing', 'in-progress');
   const beforeSecond = read(dir);
   expect(beforeSecond.stage).toBe('motion');
   // Reconstruct the raw cursor the historical reopen writer saw at the second event.
@@ -134,7 +139,7 @@ test('a step whose history is malformed is skipped; its shape error keeps its ow
   reopen(dir, 'parts');
   const planted = read(dir);
   before(planted, 'seethrough').status = 'done';
-  delete obj(arr(obj(arr(obj(planted.plan).steps).find(raw => obj(raw).id === 'seethrough')).status_history)[0]).checkpoint_required;
+  delete obj(arr(obj(arr(obj(planted.plan).steps).find(raw => obj(raw).id === 'seethrough')).status_history)[0]).by;
   save(dir, planted);
   expect(unlinked(dir, 'refusals')).toEqual([]);
   expect(findings(dir, 'refusals').map(([code]) => code)).toContain('STEP_STATUS_TRANSITION');

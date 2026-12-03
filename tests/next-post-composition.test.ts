@@ -167,6 +167,6 @@ test('#1305 records motion before entering direction, then offers one compositio
 
   expect(planCommand(['add', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '20',
     '--does', 'Compose the selected view.', '--produces', 'A looping take.', '--rests-on', 'post_composition',
-    '--bar', 'Use the selected framing and recorded rig idle.', '--checkpoint-proposed', 'false'], now + 8).exit).toBe(0);
+    '--bar', 'Use the selected framing and recorded rig idle.'], now + 8).exit).toBe(0);
   expect(directionCommand(['write', dir, '--file', intent], now + 9).exit).toBe(0);
 }, 10_000);

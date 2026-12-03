@@ -29,7 +29,10 @@ test('a writer-built project reopened to parts past rig-review and post-intervie
     ['REOPEN_SIGNOFF_LAPSED', 'signoffs[6]'],
     ['REOPEN_VERDICT_LAPSED', 'versions[v1].verdicts[0]'],
   ]);
-  // Each names the reopen that voided it and the writer that records the restoring act.
+  const checkpoint = report.warnings.find(f => f.path === 'signoffs[2]');
+  expect(checkpoint?.code).toBe('REOPEN_SIGNOFF_LAPSED');
+  expect(checkpoint?.message).toContain('retain the lapsed signature and use step-status to continue progress');
+  // Each names the reopen that voided it and explains how to continue.
   const byPath = new Map(report.warnings.map(f => [f.path, f.message]));
   for (const message of byPath.values()) expect(message).toContain('the reopen to parts at 2026-11-06T02:00:00.000Z (reopens[0])');
   expect(byPath.get('signoffs[5]')).toContain('rig-create signoff rig-review');

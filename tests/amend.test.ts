@@ -14,8 +14,10 @@ import { STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantLegacyReopen, arr, fixture, obj, step } from './fixtures.ts';
 import { seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
+import { seedStoredCheckpointProgress, seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
 import { CLI, cli, clockedCli, gitEnv } from './helpers.ts';
 import { advanceCommand, amendCommand, checkProject, correctionCommand, handoff, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 import { nextProject } from '../src/next.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -201,7 +203,7 @@ describe('forward human amendments', () => {
     }
 
     testClock.set(EXAMPLE_NOW + 86_400_000);
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
+    for (const status of ['in-progress', 'done']) {
       expect(stepStatusCommand(['motion', status, dir, '--by', 'agent']).exit).toBe(0);
     }
     const redone = read(dir);
@@ -242,7 +244,7 @@ describe('forward human amendments', () => {
     expect(checkProject(dir).amendments![1]!.keep_by_binding).toEqual([]);
   });
 
-  test.each(['legacy-example-project.json', 'example-numbered/example-project.json'])('%s: step-status links the retained constraints approval after a motion amendment', template => {
+  test.each(['legacy-example-project.json', 'example-numbered/example-project.json'])('%s: historic checkpoint completion links the retained constraints approval after a motion amendment', template => {
     const dir = fixture(() => {}, template);
     const before = read(dir);
     const checkpoint = arr(before.signoffs).map(obj).findLast(s => s.stage === 'rigging' && s.checkpoint === 'constraints')!;
@@ -252,15 +254,18 @@ describe('forward human amendments', () => {
     amendMotion(dir);
 
     testClock.set(EXAMPLE_NOW + 86_400_000);
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
-      expect(stepStatusCommand(['constraints', status, dir, '--by', 'agent']).exit).toBe(0);
-    }
     const after = read(dir);
+    seedStoredCheckpointProgress(after, 'constraints', testClock.now(), checkpoint);
+    save(dir, after);
     const recorded = arr(step(after, 'constraints').status_history);
     expect(recorded.slice(0, history.length)).toEqual(history);
     expect(recorded.at(-1)).toMatchObject({ from_status: 'at-checkpoint', status: 'done', checkpoint_required: true, signoff: expected });
     expect(after.signoffs).toEqual(before.signoffs);
     expect(checkProject(dir).refusals).toEqual([]);
+    const broken = structuredClone(after);
+    const completion = obj(arr(step(broken, 'constraints').status_history).at(-1));
+    obj(completion.signoff).at = testClock.iso();
+    expect(checkProject(dir, broken).refusals).toContainEqual(expect.objectContaining({ code: 'STEP_STATUS_SIGNOFF' }));
   });
 
   test('an independent checkpoint restored after a reopen stays live through a motion amendment', () => {
@@ -272,7 +277,9 @@ describe('forward human amendments', () => {
     expect(warning()).toMatchObject({ code: 'REOPEN_SIGNOFF_LAPSED', path: lapsedPath });
 
     testClock.set(EXAMPLE_NOW + 86_400_000);
-    expect(signoffCommand(['rigging', dir, '--checkpoint', 'constraints', '--by', 'owner', '--verbatim-file', words(dir)]).exit).toBe(0);
+    const reopened = read(dir);
+    seedStoredCheckpointSignoff(reopened, 'rigging', 'constraints', { by: 'owner', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8') });
+    save(dir, reopened);
     const restored = `signoffs[${arr(read(dir).signoffs).length - 1}]`;
     expect(warning()).toBeUndefined();
 
@@ -325,7 +332,7 @@ describe('forward human amendments', () => {
     // The reset post steps are redone through step-status at the effective stage.
     for (const raw of arr(obj(read(dir).plan).steps)) {
       const id = String(obj(raw).id);
-      if (obj(raw).phase === 'post') for (const status of ['in-progress', 'at-checkpoint', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
+      if (obj(raw).phase === 'post') for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
     }
     expect(checkProject(dir).effective_stage).toBe('direction');
     seedStoredVersionSignoff(dir, 'direction-review', 4, { by: 'owner', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8') });
@@ -385,7 +392,7 @@ describe('forward human amendments', () => {
     amend(dir, 'rig-review');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     correctionCommand(['--adopt', dir]);
-    correctionCommand(['record', dir, '--id', 'panel-fix', '--path', 'described', '--stage', 'rig-review', '--version', '2', '--by', 'owner', '--verbatim-file', words(dir)]);
+    retainedCorrectionCommand(['record', dir, '--id', 'panel-fix', '--path', 'described', '--stage', 'rig-review', '--version', '2', '--by', 'owner', '--verbatim-file', words(dir)]);
     expect(checkProject(dir).refusals).toEqual([]);
     expect(checkProject(dir).warnings.map(w => w.code)).toContain('CORRECTION_OPEN');
     expect(read(dir).stage).toBe('accepted');
@@ -486,8 +493,6 @@ describe('forward human amendments', () => {
       expect(stepAwaits(dir, testClock.now())).toEqual(['plan.steps[bones].status', 'plan.steps[constraints].status']);
       for (const id of ['bones', 'constraints']) {
         stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
-        stepStatusCommand([id, 'at-checkpoint', dir, '--by', 'agent']);
-        if (id === 'constraints') signoffCommand(['rigging', dir, '--by', 'owner', '--checkpoint', id, '--verbatim-file', words(dir)]);
         stepStatusCommand([id, 'done', dir, '--by', 'agent']);
       }
       const done = checkProject(dir);

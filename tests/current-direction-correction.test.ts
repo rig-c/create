@@ -7,14 +7,13 @@ import { CAMERA_SCENE_BINDING_SINCE, validateCameraOptions } from '../src/camera
 import { correctionApprovalFindings, currentDirectionIdentity } from '../src/corrections.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH, DIRECTION_TIMING_DERIVED_SINCE } from '../src/current-direction.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
-import { DIRECTION_CORRECTION_SPEC, directionPostIdentity, objects } from '../src/direction.ts';
+import { DIRECTION_CORRECTION_SPEC, objects } from '../src/direction.ts';
 import { inspectCurrentPublication, prepareCurrentManifest } from '../src/job-publication.ts';
 import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { checkCorrections, checkProject, correctionCommand, directionCommand, signoffCommand, testClock } from './clock.ts';
 import { tempDir } from './helpers.ts';
-import { seedRetainedDirectionPost } from './numbered-seed.ts';
 
 afterEach(() => testClock.reset());
 
@@ -368,6 +367,13 @@ test('recording without --version binds current.direction, gates direction-revie
   expect(findings(f.dir).refusals).toEqual([]);
 });
 
+test('current direction without numbered verdicts refuses migration feedback', () => {
+  const { dir } = cloneFixture();
+  refusesByteIdentical(dir, 'DIRECTION_FEEDBACK_REF_INVALID', 1, () => recordCommand([
+    'direction', dir, '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH, '--answers-feedback', '2:0',
+  ], testClock.now()));
+});
+
 test('missing, malformed or spec-unbound current.direction and invalid flag combinations refuse byte-identically', () => {
   const f = cloneFixture('2026-11-26T09:10:00Z');
 
@@ -451,25 +457,33 @@ test('check refuses tampered on or outcome hashes and schema downgrades on curre
   expect(findings(f.dir, downgraded).refusals.map(r => r.code)).toContain('CORRECTION_MALFORMED');
 });
 
-test('adopted current.direction binds its legacy direction document on record and resolves against canonical current.direction; --version keeps working', () => {
-  const dir = join(tempDir(), 'adopted');
-  cpSync(join(import.meta.dir, '../templates/example-numbered/example-direction'), dir, { recursive: true });
-  // Keep --version working unchanged on numbered posts.
-  testClock.set(new Date('2026-11-06T10:00:00Z'));
-  const numbered = correctionCommand([
-    'record', dir, '--id', 'legacy-versioned', '--path', 'described', '--stage', 'direction-review',
-    '--version', '3', '--by', 'user', '--verbatim-file', join(dir, 'words.txt'), '--json',
-  ]);
-  expect(numbered.exit).toBe(0);
-  const p0 = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  expect(JSON.parse(numbered.stdout).on).toEqual(directionPostIdentity(dir, p0, 3));
-  testClock.set(new Date('2026-11-06T10:05:00Z'));
-  expect(seedRetainedDirectionPost(['write', '4', dir, '--file', 'evidence/input.json', '--rig', '1'], testClock.now()).exit).toBe(0);
-  testClock.set(new Date('2026-11-06T10:10:00Z'));
-  expect(correctionCommand([
-    'resolve', 'legacy-versioned', dir, '--version', '4', '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt'),
-  ]).exit).toBe(0);
+test('numbered correction selectors refuse byte-identically while stored numbered corrections still read', () => {
+  const dir = join(tempDir(), 'numbered-correction');
+  cpSync(join(import.meta.dir, 'fixtures/correction-api-path/post'), dir, { recursive: true });
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  expect(findings(dir, project).refusals).toEqual([]);
+  const record = ['record', dir, '--id', 'numbered', '--path', 'described', '--stage', 'direction-review',
+    '--by', 'user', '--verbatim-file', join(dir, 'words.txt')];
+  const resolve = ['resolve', 'response', dir, '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt')];
+  for (const flag of [['--version', '1'], ['--model-file', 'evidence/source.model.json']]) {
+    refusesByteIdentical(dir, 'CORRECTION_USAGE', 2, () => correctionCommand([...record, ...flag]));
+    refusesByteIdentical(dir, 'CORRECTION_USAGE', 2, () => correctionCommand([...resolve, ...flag]));
+  }
 
+  const stored = objects(project.corrections)[0]!;
+  writeFileSync(join(dir, 'evidence/numbered-identity.json'), JSON.stringify(stored.on));
+  const withInventory = [...record];
+  withInventory[withInventory.indexOf('direction-review')] = 'parts-review';
+  refusesByteIdentical(dir, 'CORRECTION_SOURCE', 1, () => correctionCommand([
+    ...withInventory, '--parts-file', 'evidence/numbered-identity.json',
+  ]));
+  stored.outcome = null;
+  delete stored.closure;
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
+  refusesByteIdentical(dir, 'CORRECTION_OUTCOME', 1, () => correctionCommand(resolve));
+});
+
+test('adopted current.direction binds its legacy direction document and resolves against canonical current.direction', () => {
   // Adopt direction in place on a synthetic composed post, record a correction without --version, then rebuild canonical current.direction and resolve.
   const f = cloneFixture('2026-11-26T09:10:00Z');
   const project = f.load();

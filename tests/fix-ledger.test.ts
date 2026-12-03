@@ -53,6 +53,17 @@ const restartArgs = (dir: string, reason = 'restart'): string[] => [dir, '--by',
 
 /** The filled example: ledger row T1, the draft `example` (parts receipt, no report) and `lantern` (T1 pass). */
 const example = (): string => fixture(() => {}, 'example-numbered/example-project.json');
+const noteRef = 'corrections[response]';
+const noteQuote = 'Keep the precise words.';
+const exampleWithCorrection = (): string => {
+  const root = join(import.meta.dir, 'fixtures/correction-api-path/parts');
+  const stored = load(root);
+  const dir = fixture(project => { project.corrections = stored.corrections; }, 'example-numbered/example-project.json');
+  for (const arm of ['source', 'outcome']) {
+    cpSync(join(root, 'evidence', arm), join(dir, 'evidence', arm), { recursive: true, force: false, errorOnExist: true });
+  }
+  return dir;
+};
 const manifest = (dir: string, id: string): string => sha(readFileSync(join(dir, `derived/drafts/${id}/input/parts.json`)));
 
 /** A labelled draft with the example's producer bytes under derived/drafts/<id>/. */
@@ -66,7 +77,7 @@ function report(dir: string, id: string, rows: Record<string, string> | JsonObje
 }
 const draftArgs = (dir: string, id: string, ...extra: string[]): string[] => [id, dir, '--config', `derived/drafts/${id}/config.json`, '--from', `derived/drafts/${id}/out`, '--parts', `derived/drafts/${id}/input`, '--json', ...extra];
 const record = (dir: string, id: string, ...extra: string[]): JsonObject => { step(); return JSON.parse(seedRetainedDraft(draftArgs(dir, id, ...extra), testClock.now()).stdout) as JsonObject; };
-const addRow = (dir: string, id: string, note = 'versions[v3].verdicts[0]', quote = 'The beam sweeps right at the start.'): void => {
+const addRow = (dir: string, id: string, note = noteRef, quote = noteQuote): void => {
   const file = words(dir, quote); step();
   ledgerCommand(['add', id, dir, '--by', 'agent', '--check', `${id}-check`, '--bar', 'synthetic bar', '--note', note, '--verbatim-file', file], testClock.now());
 };
@@ -81,14 +92,19 @@ test('the filled example carries a ledger row and a draft whose passing report f
 });
 
 test('ledger add quotes a recorded owner note; retire needs a reason; refusals leave project.json byte-identical', () => {
-  const dir = example();
-  refused(dir, 'FIX_LEDGER_NOTE_UNKNOWN', () => addRow(dir, 'T2', 'versions[v9].verdicts[0]'));
-  refused(dir, 'FIX_LEDGER_NOTE_MISMATCH', () => addRow(dir, 'T2', 'versions[v3].verdicts[0]', 'words the owner never said'));
+  const dir = exampleWithCorrection();
+  const original = readFileSync(join(dir, 'project.json'));
+  expect(() => addRow(dir, 'T2', 'versions[v3].verdicts[0]', 'The beam sweeps right at the start.'))
+    .toThrow(expect.objectContaining({ code: 'LEDGER_USAGE', exitCode: 2 }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(original);
+  refused(dir, 'FIX_LEDGER_NOTE_UNKNOWN', () => addRow(dir, 'T2', 'corrections[missing]'));
+  refused(dir, 'FIX_LEDGER_NOTE_MISMATCH', () => addRow(dir, 'T2', noteRef, 'words the owner never said'));
   refused(dir, 'FIX_LEDGER_MALFORMED', () => addRow(dir, 'T1'));
   refused(dir, 'LEDGER_USAGE', () => ledgerCommand(['add', 'T2', dir, '--by', 'agent'], step()));
   addRow(dir, 'T2');
   const row = obj(arr(load(dir).fix_ledger)[1]);
-  expect(row).toMatchObject({ id: 'T2', note: { ref: 'versions[v3].verdicts[0]', verbatim: 'The beam sweeps right at the start.' }, by: 'agent', check: 'T2-check', bar: 'synthetic bar' });
+  expect(row).toMatchObject({ id: 'T2', note: { ref: noteRef, verbatim: noteQuote }, by: 'agent', check: 'T2-check', bar: 'synthetic bar' });
+  expect(arr(load(dir).fix_ledger)[0]).toEqual(arr((JSON.parse(original.toString()) as JsonObject).fix_ledger)[0]);
   refused(dir, 'LEDGER_ROW_UNKNOWN', () => ledgerCommand(['retire', 'T9', dir, '--by', 'owner', '--reason-file', words(dir, 'gone')], step()));
   refused(dir, 'LEDGER_USAGE', () => ledgerCommand(['retire', 'T2', dir, '--by', 'owner', '--reason-file', words(dir, '  \n')], step()));
   ledgerCommand(['retire', 'T2', dir, '--by', 'owner', '--reason-file', words(dir, 'The beam was cut from the take.')], step());
@@ -130,7 +146,7 @@ test.each(['fail', 'unmeasurable'])('a row the predecessor passed and the new re
 });
 
 test('a known regression stays owed: the next draft passes the row or records it as a known regression again', () => {
-  const dir = example(); addRow(dir, 'X');
+  const dir = exampleWithCorrection(); addRow(dir, 'X');
   copyDraft(dir, 'd1'); record(dir, 'd1', '--ledger-report', report(dir, 'd1', { T1: 'pass', X: 'pass' }));
   copyDraft(dir, 'd2'); record(dir, 'd2', '--ledger-report', report(dir, 'd2', { T1: 'pass', X: 'fail' }), '--known-regression', `X=${words(dir, 'X is rebuilt in the next draft.')}`);
   copyDraft(dir, 'd3');
@@ -251,7 +267,7 @@ test('check refuses accepted-fail record and report tampering before surfacing a
 });
 
 test('fixes count against the last draft a person saw, and a retired row is not covered', () => {
-  const dir = example(); addRow(dir, 'T2');
+  const dir = exampleWithCorrection(); addRow(dir, 'T2');
   copyDraft(dir, 'd3');
   expect(record(dir, 'd3', '--ledger-report', report(dir, 'd3', { T1: 'pass', T2: 'pass' }))).toMatchObject({ fixes_against: 'example', fixes: ['T1', 'T2'] });
   copyDraft(dir, 'd4');
@@ -316,7 +332,8 @@ test('restart keeps inputs and every ledger row, appends restarts[], and checks 
   expect(result.stdout).toContain('interview.waypoints[motion].guide.additions[0] (source: "polish feedback, v3")');
   expect(result.stdout).not.toContain(motionWords.trim());
   const restarted = load(dir);
-  expect(restarted).toMatchObject({ stage: 'parts', versions: [], signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
+  expect(restarted).toMatchObject({ stage: 'parts', signoffs: [], name: old.name!, owner: old.owner!, painting: old.painting!, same_artwork: old.same_artwork!, inputs: old.inputs!, fix_ledger: old.fix_ledger! });
+  expect(restarted).not.toHaveProperty('versions');
   for (const key of ['drafts', 'review_acts', 'advances', 'scenes']) expect(restarted[key]).toBeUndefined();
   expect(obj(restarted.plan).steps).toEqual([]);
   // The example also contains two copies of the same addition in distinct historical answers.
@@ -441,7 +458,7 @@ test('restart refuses before writing unless project.json is committed: untracked
   expect(refused(untracked, 'RESTART_RECORD_UNCOMMITTED', () => restartCommand(restartArgs(untracked), step())).message).toContain('is untracked');
   expect(run(['git', 'add', '--', 'project.json'], untracked, env).code).toBe(0);
   expect(refused(untracked, 'RESTART_RECORD_UNCOMMITTED', () => restartCommand(restartArgs(untracked), step())).message).toContain('never committed');
-  const dirty = example(); commit(dirty);
+  const dirty = exampleWithCorrection(); commit(dirty);
   addRow(dirty, 'T2');
   const committedBytes = readFileSync(join(dirty, 'project.json'));
   writeFileSync(join(dirty, 'project.json'), `${committedBytes.toString('utf8')}\n`);
@@ -455,7 +472,7 @@ test('restart refuses before writing unless project.json is committed: untracked
 });
 
 test('restart resolves project.json at HEAD when the project is a subfolder of the repo', () => {
-  const dir = example(); const root = dirname(dir);
+  const dir = exampleWithCorrection(); const root = dirname(dir);
   commit(dir, root);
   addRow(dir, 'T2');
   expect(refused(dir, 'RESTART_RECORD_UNCOMMITTED', () => restartCommand(restartArgs(dir), step())).message).toContain(`differs from HEAD:${relative(root, dir)}/project.json`);

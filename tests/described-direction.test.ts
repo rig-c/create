@@ -5,7 +5,8 @@ import { type Finding } from '../src/check.ts';
 import { directionPostIdentity } from '../src/direction.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
-import { checkProject, correctionCommand, checkCorrections, testClock } from './clock.ts';
+import { checkProject, checkCorrections, testClock } from './clock.ts';
+import { retainedCorrectionCommand as correctionCommand } from './retained-correction-writer.ts';
 import { seedRetainedDirectionPost } from './numbered-seed.ts';
 
 afterEach(() => testClock.reset());

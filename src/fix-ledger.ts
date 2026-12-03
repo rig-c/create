@@ -33,8 +33,8 @@ type LedgerResult = typeof RESULTS[number];
 interface ReportRow { readonly result: LedgerResult; readonly measured?: Json }
 const ROW_KEYS = ['id', 'note', 'at', 'by', 'check', 'bar', 'retired'];
 const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-/** A correction by id, or a verdict by version number and index, as the record paths name them. */
-const NOTE_REF = /^(?:corrections\[([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})\]|versions\[v(\d+)\]\.verdicts\[(\d+)\])$/;
+const CORRECTION_NOTE_REF = /^corrections\[([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})\]$/;
+const NUMBERED_NOTE_REF = /^versions\[v\d+\]\.verdicts\[\d+\]$/;
 const hex = (v: Json | undefined): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const time = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -50,15 +50,10 @@ export const liveRows = (rows: readonly LedgerRow[], at: number): LedgerRow[] =>
 
 /** The owner words the note's reference points at, or undefined when the record no longer holds it. */
 function noteWords(project: JsonObject, ref: string): string | undefined {
-  const match = NOTE_REF.exec(ref);
+  const match = CORRECTION_NOTE_REF.exec(ref);
   if (!match) return undefined;
-  if (match[1] !== undefined) {
-    const correction = asArray(project.corrections).filter(isObject).find(c => c.id === match[1]);
-    return typeof correction?.verbatim === 'string' ? correction.verbatim : undefined;
-  }
-  const version = asArray(project.versions).filter(isObject).find(v => v.n === Number(match[2]));
-  const verdict = version === undefined ? undefined : asArray(version.verdicts)[Number(match[3])];
-  return isObject(verdict) && typeof verdict.verbatim === 'string' ? verdict.verbatim : undefined;
+  const correction = asArray(project.corrections).filter(isObject).find(c => c.id === match[1]);
+  return typeof correction?.verbatim === 'string' ? correction.verbatim : undefined;
 }
 
 /**
@@ -81,7 +76,7 @@ export function ledgerRows(project: JsonObject, refusals: Finding[], now: number
     if (!Number.isFinite(at) || at > now) return bad('needs an at that is not in the future');
     if (!text(raw.by) || !text(raw.check) || !text(raw.bar)) return bad('needs by, check and bar text');
     const note = raw.note;
-    if (!isObject(note) || typeof note.ref !== 'string' || !NOTE_REF.test(note.ref) || !text(note.verbatim)) {
+    if (!isObject(note) || typeof note.ref !== 'string' || !(CORRECTION_NOTE_REF.test(note.ref) || NUMBERED_NOTE_REF.test(note.ref)) || !text(note.verbatim)) {
       return bad('needs note { ref: corrections[<id>] or versions[v<n>].verdicts[<i>], verbatim }');
     }
     let retiredAt: number | null = null;
@@ -94,7 +89,7 @@ export function ledgerRows(project: JsonObject, refusals: Finding[], now: number
     }
     if (index === writing) {
       const words = noteWords(project, note.ref);
-      if (words === undefined) refusals.push(finding('FIX_LEDGER_NOTE_UNKNOWN', `${path}.note.ref`, `${note.ref} names no recorded correction or verdict; quote an owner note the record holds`));
+      if (words === undefined) refusals.push(finding('FIX_LEDGER_NOTE_UNKNOWN', `${path}.note.ref`, `${note.ref} names no recorded correction with owner words; quote a correction the record holds`));
       else if (!words.includes(note.verbatim)) refusals.push(finding('FIX_LEDGER_NOTE_MISMATCH', `${path}.note.verbatim`, `the words are not in ${note.ref}; quote the owner's words verbatim`));
     }
     rows.push({ id: raw.id, at, retiredAt });
@@ -530,7 +525,7 @@ export const LEDGER_HELP = `ledger:
   add <id> [<dir>] --by <who> --check <check id> --bar <text> --note <ref> --verbatim-file <file> [--json]
   retire <id> [<dir>] --by <who> --reason-file <file> [--json]
   Append a fix_ledger row { id, note { ref, verbatim }, at, by, check, bar }, or retire one with a reason.
-  --note is corrections[<id>] or versions[v<n>].verdicts[<i>]; the words must be quoted from that note.
+  --note is corrections[<id>]; the words must be quoted from that correction.
   Every version inherits every row; record parts --ledger-report binds the project's own check report.`;
 
 export function ledgerCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
@@ -552,6 +547,10 @@ export function ledgerCommand(args: string[], now: number): { stdout: string; ex
   }
   const id = positional[0];
   if (!id || !idPattern.test(id) || positional.length > 2 || allowed.some(flag => opts[flag] === undefined)) refuse('LEDGER_USAGE', LEDGER_HELP, USAGE_EXIT);
+  const ref = opts['--note'];
+  if (ref !== undefined && !CORRECTION_NOTE_REF.test(ref)) {
+    refuse('LEDGER_USAGE', `fix_ledger: --note ${ref} must name corrections[<id>]; quote the words from that correction`, USAGE_EXIT);
+  }
   const dir = resolve(positional[1] ?? process.cwd());
   readProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);
@@ -565,9 +564,7 @@ export function ledgerCommand(args: string[], now: number): { stdout: string; ex
     let index: number;
     let row: JsonObject;
     if (action === 'add') {
-      const ref = opts['--note']!;
-      if (!NOTE_REF.test(ref)) refuse('LEDGER_USAGE', `fix_ledger: --note ${ref} must be corrections[<id>] or versions[v<n>].verdicts[<i>]`, USAGE_EXIT);
-      row = { id, note: { ref, verbatim: readVerbatim(opts['--verbatim-file']!).trim() }, at: stamp, by: opts['--by']!, check: opts['--check']!, bar: opts['--bar']! };
+      row = { id, note: { ref: ref!, verbatim: readVerbatim(opts['--verbatim-file']!).trim() }, at: stamp, by: opts['--by']!, check: opts['--check']!, bar: opts['--bar']! };
       index = rows.length;
       project.fix_ledger = [...rows, row];
     } else {

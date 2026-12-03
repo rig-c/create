@@ -22,7 +22,7 @@ function voidingReopen(project: JsonObject, events: readonly Reopen[], stage: st
 }
 
 function signoffRemedy(stage: string, checkpoint: string | null): string {
-  if (checkpoint !== null) return `ask the person to approve checkpoint ${checkpoint} again and record it with rig-create signoff ${stage} --checkpoint ${checkpoint} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`;
+  if (checkpoint !== null) return 'retain the lapsed signature and use step-status to continue progress';
   if (stage === PARTS_REVIEW) return 'record current parts with rig-create record parts --from <producer out> --config <rig config>, run rig-create structure-snapshot, and relay the owner chat sign-off with rig-create signoff parts-review --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>';
   if (stage === RIG_REVIEW || stage === DIRECTION_REVIEW) {
     const recordCmd = stage === RIG_REVIEW

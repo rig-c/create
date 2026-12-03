@@ -18,11 +18,13 @@ member's `members/<name>/project.json`, and nowhere else.
 ## The order, and what you may not do
 
 `parts` → `reference` (one member goes first and sets the
-direction) → `members` (the rest, in parallel once their interviews are signed)
+direction) → `members` (the rest, in parallel. Hold owner conversations one
+member at a time)
 → `motion` → `direction` → `accepted`. Any stage can
 become `paused`.
 
-- Never move `stage` forward yourself. Only a person's `signoffs[]` entry does.
+- No stage waits on a recorded approval gate: tell the owner each stage's plan
+  once in chat and move on; record any owner words verbatim with attribution.
 - A member's answer that the collection gave is inherited, not copied. Never
   copy a collection answer into a member; an override names what it overrides
   and why, in the user's words.

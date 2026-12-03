@@ -170,25 +170,18 @@ work rows and recording a live `current.direction`. If every post answer
 is not applicable, the accepted boundary can start at `motion`.
 Advances need no signature.
 
-`step-status` runs in any stage and records one transition
-through `pending` (also the absent status), `in-progress`, `at-checkpoint`,
-then `done`. A step whose checkpoint is off goes from `in-progress` straight
-to `done`; `at-checkpoint` stays allowed for it, and a checkpointed step keeps
-the hop. A `done` step may return to `in-progress` to run again, with no
-amendment. No checkpoint signature is required for `done`; a live checkpoint
-signoff, when one exists, is recorded as `signoff`, otherwise `signoff` is null.
-Each step's `status_history[]` retains
-`{ from_status, status, by, at, checkpoint_required, signoff }`.
+`step-status` runs in any stage and records one transition from `pending`
+(also the absent status) to `in-progress` to `done`. A `done` step may return
+to `in-progress` to run again. A step left at `at-checkpoint` by an earlier
+release can continue to `done` through the same writer.
+Each new `status_history[]` entry contains
+`{ schema: "rig-create/step-status@2", from_status, status, by, at }`.
 `--note-file <path>` optionally retains verbatim UTF-8 text as `note` and its byte
 sha256 as `note_sha256`. The readable file must contain 1–1,000 bytes and no
-control characters except newline. Both keys are absent without the flag; the
-check refuses incomplete pairs or mismatched hashes. Notes do not change signed
-step content.
-`checkpoint_required` snapshots the resolved boolean requirement at that event.
-History validates that snapshot when checking a done entry. Reopening and
-replanning a checkpoint preserve earlier completion history. Earlier completion history preserves any bound checkpoint signature. Other
-transitions have `signoff` null. Existing status-only history remains readable. Status and its
-history stay outside the signed plan hash.
+control characters except newline. Both keys are absent without the flag.
+Retained events without the new schema preserve and validate their historical
+`checkpoint_required` snapshot and `signoff` binding. Status and its history
+stay outside the signed plan hash.
 History must link: each advance or reopen leaves from the stage the previous
 move reached. A current project starts at `parts`. Each status entry starts from the
 previous entry's status, or `pending` first and after a reopen or amendment
@@ -264,10 +257,10 @@ rig-create amend parts --kind part --target panel --change inputs/replacement.sv
 ```
 
 `amendments[]` retains `{ target, by, at, verbatim, source?, changes }`.
-`target` contains `{ stage, kind, id }`, where `kind` is `part`, `config-field`,
-`motion-track`, `interview-answer` or `draft`. `id` names the artifact, config
-pointer, track, answer (question id or answer path) or registered draft. A draft target belongs to
-parts-review.
+`target` contains `{ stage, kind, id }`, where new amendments use `part`,
+`config-field`, `motion-track` or `interview-answer`. `id` names the artifact,
+config pointer, track or answer (question id or answer path). Stored
+`parts-review` amendments with `kind: "draft"` still validate.
 `changes` contains `{ path, sha256 }` for every repeated `--change` file.
 The writer reads and hashes those files under the project. These are declared
 new inputs retained as historical byte identities. Checking history validates
@@ -275,23 +268,12 @@ their shape and does not require the mutable working files to retain those
 bytes forever. `at` comes from the clock, and UTF-8 words are retained unchanged.
 An agent signer is refused. Optional `--source` records the origin separately.
 
-At parts-review the owner can correct a verdict on the same draft. Retain the
-owner's correction in the project and record it first.
-
-```sh
-rig-create amend parts-review --kind draft --target d1 --change evidence/correction.txt \
-  --by owner --owner-chat evidence/correction.txt --said-at 2026-11-20T00:00:00Z --relayed-by operator
-rig-create job open --draft d1 --reviewer owner --role owner
-```
-
-The amendment lists the previous approval in `amendments[].lapsed`. `job open
---draft d1` opens the retained draft view-only for inspection and comments;
-Review 5.x refuses new `parts-verdict` submissions, and numbered draft
-sign-offs are retired. To continue on the current path, record current parts
-with `rig-create record parts --from <producer out> --config <rig config>` (or
-adopt with `rig-create record parts --adopt`), prepare `structure-snapshot`,
-and relay any owner chat sign-off with `rig-create signoff parts-review
---owner-chat`.
+Historical amendments can retain a correction to the verdict on a numbered
+draft. To do new work, record the corrected output with
+`rig-create record parts --from <producer out> --config <rig config>`. Use
+`rig-create record parts --adopt` to carry forward an eligible retained
+output. Record a `structure-snapshot` before relaying any owner chat signoff
+with `rig-create signoff parts-review --owner-chat`.
 For historical changed-parts signatures recorded at `rigging`, see the
 [recorded approval exception](#signing-amended-parts-at-rigging).
 
@@ -961,15 +943,15 @@ checkpoints against history. Live approvals bind current steps.
   ([INTERVIEW.md § Questions outside this set](INTERVIEW.md#questions-outside-this-set)).
   A step resting on a delegation is legal; the delegation is read from the
   guide, not restated here.
-- **`checkpoint`** takes the answer shape from INTERVIEW.md: the user's `true` /
-  `false` as `value`, or delegated. The drafter may fill `checkpoint_proposed`;
-  only the user (or a delegation) fills `checkpoint`.
+- **Historical checkpoints** retain the original `checkpoint_proposed` and
+  `checkpoint` values, including the owner's words and any delegation. New plan
+  rows omit those fields.
 - **`bar`** is what *done* is measured by for that step, written before the
   step runs. A sentence that names a part, effect or extent is a bar line
   ([INTERVIEW.md § Direction and exact words](INTERVIEW.md#direction-and-exact-words)).
-- **`status`** records `pending`, `in-progress`, any checkpoint hop and
-  `done`. Record readings before marking completion. Changes in a guide
-  can require rebuilding the outputs that use it.
+- **`status`** records `pending`, `in-progress` and `done`. Older
+  histories may also contain an `at-checkpoint` hop. Record readings before
+  marking completion. Changes in a guide can require rebuilding the outputs that use it.
 - **Provenance**: each version built from a config records, per config
   section, the guide sentence or delegation each entry follows
   (`versions[].provenance`, [INTERVIEW.md § Provenance](INTERVIEW.md#provenance-every-config-section-cites-its-guide)).
@@ -1001,11 +983,10 @@ step hashes and version-bound `source.selector` targets).
 
 For new-order `plan-approved`, coverage is the parts steps; `rigging-interview` covers the remaining rig steps. Legacy `plan-approved` covers every rig step. For `post-interview`, it is
 every post step. `--steps` narrows coverage within that phase and stores the
-covered ids in `steps[]`. Execution stages accept `--checkpoint <step id>`
-when that step runs in the
-named stage and its recorded checkpoint is enabled. This records
-`checkpoint: <step id>`, without `steps` or `step_hashes`. It cannot be combined
-with `--steps`.
+covered ids in `steps[]`. Checkpoint signing via `--checkpoint` was retired in
+3.0.0. `check` still validates stored checkpoint signoffs.
+Stored execution checkpoint signatures (with a checkpoint step id instead
+of `steps` or `step_hashes`) remain readable.
 
 On `current.parts`, `signoff parts-review` requires `--owner-chat` and binds the
 retained structure snapshot (`structure-snapshot`). The removed `--evidence`
@@ -1014,18 +995,13 @@ flag refuses before writing.
 Only `plan-approved`, `rigging-interview` and `post-interview` accept `--steps`. Stage movement
 remains a separate act read by the check.
 
-Each covered step needs a boolean `checkpoint_proposed`. A null checkpoint
-becomes `{ delegated: false, by, at, verbatim, value: checkpoint_proposed }`.
-Existing user answers and decided delegations stay as recorded. An undecided
-delegation, malformed checkpoint or unknown step refuses the whole command
-before the file is written.
-
-Each plan signature also records `step_hashes`, mapping covered step ids to
+Each plan signature records `step_hashes`, mapping covered step ids to
 SHA-256 of UTF-8 JSON with object keys recursively sorted and array order
-preserved. The fields are `id`, `phase`, `order`, `does`, `produces`,
-`rests_on`, `bar`, `checkpoint_proposed` and `checkpoint`, after filling the
-checkpoint. Absent fields are omitted. `status` and other fields are excluded.
-The shared implementation is `src/step-hash.ts`.
+preserved. A new plan step binds `id`, `phase`, `order`, `does`, `produces`,
+`rests_on` and `bar`. Older rows also bind their original
+`checkpoint_proposed` and `checkpoint` when present. Absent fields,
+`status` and other fields are excluded. The shared implementation is
+`src/step-hash.ts`.
 
 The four answer approvals (`interview`, `plan-approved`, `rigging-interview`,
 `post-interview`) also record `answer_hashes`, mapping item ids to SHA-256 of
@@ -1070,7 +1046,7 @@ Amendments and historical reopens preserve every version and verdict. Numbered
 `versions[]` entries are read-only history; new builds record into `current`
 through `record parts`, `record rig`, `record motion` and `record direction`.
 
-After a human bounce on a numbered post adopted into `current.direction`,
+For migration of a retained human bounce on a numbered post adopted into `current.direction`,
 `next` reads check's `FEEDBACK_OPEN` finding and names the rebuild route.
 For each open numbered direction-review verdict, `record direction --from`
 requires either `--answers-feedback <version>:<verdict-index>` or
@@ -1934,8 +1910,9 @@ producer measurement, build or diff is recomputed by create.
 `{kind:"parts",manifest:{path,sha256},files:[{path,sha256}]}`, or
 `{kind:"draft",id,config,parts,model}` (parts is `{manifest,files}`).
 A rig binds to its version's provenance config and frozen review package model.
-An @1 post binds config to `provenance.config`, and model to one declared retained
-output explicitly selected by `--model-file`; it is output identity only,
+The checker reads a stored @1 post's config from `provenance.config` and its
+model from the retained output selected by the historical `--model-file` flag.
+This binding identifies output bytes only,
 without a parts, rig or CG claim. `config-patch/1` is rig/draft-only: a direct
 post edit is unsupported. A described post closure requires changed output bytes
 under @1, or a different bound direction document hash under @2.
@@ -1947,9 +1924,9 @@ Paths must be literal project-relative regular files without symlink traversal;
 patch/session evidence belongs in tracked evidence. Outputs and draft files
 must survive handoff/clone when used to close a correction.
 
-An ordinary correction may name the historical version actually inspected.
+Stored corrections keep the version identities they originally inspected.
 An explicit `resolves` replacement must name the latest source at its capture
-time; a future source timestamp always refuses.
+time. A future source timestamp refuses.
 
 A result must be distinct, later and changed. Version and draft times bind the
 ordering; for raw parts, create's later closure records the declared response
@@ -1962,22 +1939,21 @@ operation inventory. A correction does not supply a missing guide citation.
 
 ```sh
 rig-create correction --adopt <dir>
-rig-create correction record <dir> --id refine --path described --stage rig-review \
-  --version 1 --by reviewer --verbatim-file words.txt
-rig-create correction record <dir> --id tune --path made --stage rig-review \
-  --version 1 --by user --patch-file evidence/patch.json --verbatim-file words.txt
-rig-create correction record <dir> --id applied --path made --stage rig-review \
-  --version 1 --by user --feedback-file evidence/session.json --item change-1
-rig-create correction resolve tune <dir> --version 2 --by agent --reasoning-file reasoning.txt \
-  --applied-feedback evidence/session.json --feedback-id change-1
+rig-create correction record <dir> --id refine --path described --stage direction-review \
+  --by owner --verbatim-file words.txt
+rig-create correction resolve refine <dir> --by agent --reasoning-file reasoning.txt
 ```
 
-Use `--draft <id>` or `--parts-file <retained parts identity JSON>` instead of
-`--version`; post versions require `--model-file`. `--resolves <id>` appends a
-replacement. A made record requires `--by user`; its clock is create's ingest
-time. A session item supplies its exact summary as verbatim, otherwise use
-`--verbatim-file`. Review does not invoke create or write project.json. There
-is no new review correction-export schema and no `--correction-file`.
+The described direction writer binds the recorded `current.direction` as its
+source, then binds a changed current output when resolved. New parts corrections
+can use `--parts-file <retained parts identity JSON>`. The former
+`--version`, `--model-file` and `--draft` forms were retired in 3.0.0 and
+refuse before writing. `check` still validates stored corrections. For
+repaints, assemble with `edited_parts` and record current parts. An existing
+`--resolves <id>` link names the earlier correction.
+A Review session item supplies its exact summary as verbatim. For a description,
+give the owner's exact words with `--verbatim-file`.
+
 Record, resolve and check share validation; writes use a same-directory temporary
 file and atomic rename. Refusals leave project.json byte-identical. Unrelated
 pre-existing interview holes do not prevent capture, but a writer cannot add a
@@ -2024,9 +2000,9 @@ file uses its real byte hash. The frozen legacy example's exact warning set is
 
 On the current path, an owner-accepted retouch enters through `assemble.edited_parts`
 and is recorded with `record parts --from <dir> --config <file>` (or `record rig`).
-On historical draft projects where one part image needed a bounded hand pass
-before `parts rig`, `correction record` captured a `made` correction at
-`parts-review` on the parent draft:
+The draft repaint writer was retired in 3.0.0. `check` still validates stored
+part-image corrections. A historical `correction record` invocation captured
+a `made` correction at `parts-review` on the parent draft:
 
 ```sh
 rig-create correction record <dir> --id repaint-topwear --path made --stage parts-review \
@@ -2044,7 +2020,8 @@ no compiled model, and the parent draft may be one recorded from a standalone
 `parts rig` output with no `skeleton.model.json`. Whether a later draft changed
 is read from its parts inventory. A part-image record that bound a model is
 still read, and its model must match the draft. Other draft corrections (`described`, a config
-patch Apply) still bind the draft's one retained compiled model. Both the writer and `check` decode the PNGs and
+patch Apply) still bind the draft's one retained compiled model. For stored
+part-image corrections, `check` decodes the PNGs and
 refuse when `before` is not the parent draft's bound `<parts.path>/parts/<part>.png`
 or `after` makes no change (`CORRECTION_PART_IMAGE_BEFORE`), when `mask` or
 `after` dimensions differ from `before` (`CORRECTION_PART_IMAGE_MASK_SIZE`), when
@@ -2052,7 +2029,7 @@ or `after` makes no change (`CORRECTION_PART_IMAGE_BEFORE`), when `mask` or
 or when `after` increases alpha outside the mask (`CORRECTION_PART_IMAGE_ADDED_ALPHA`,
 including the outside texel count). Alpha increases inside the mask are allowed.
 `added_alpha_texels` counts texels where `afterA > beforeA`, including restoration
-from transparent to opaque; text and JSON command output report the count.
+from transparent to opaque. The historical writer reported the count.
 A present count must match the retained PNGs (`CORRECTION_PART_IMAGE_ALPHA_COUNT`);
 historical records without a count remain readable.
 In stored `drafts[]`, a later draft whose bound `<parts.path>/parts/<part>.png`
@@ -2200,17 +2177,13 @@ identity is `{kind:"post",n,config,model,direction:{path,sha256}}`; config binds
 the direction file, model binds the source rig's compiled model, and direction
 matches `provenance.direction`. This identity is not accepted by @1.
 
-A described request at direction-review on a post with authored direction
-binds this exact identity, using `artifact:{kind:"description"}`. Record it
-with `--version`; an optional `--model-file` must name the source rig's compiled
-model. Selecting the direction JSON as model refuses before writing. Resolve
-it to a later authored post with a different bound direction document hash
-through `correction resolve --version`. This includes a later accepted rig
-because direction@1 embeds `rig.model`. The agent's closure reasoning carries
-the semantic claim that the request was met. Both source and outcome use
-`validateDirectionIdentity`. An existing @1 description cannot resolve with
-the direction document named as model. Capture a new @2 described record to
-close that legacy request.
+A historical described request at direction-review may bind an authored post
+to `artifact:{kind:"description"}`. Both source and stored outcome are
+validated through `validateDirectionIdentity`. To resolve an eligible retained
+description today, record the changed current direction and run
+`correction resolve <id> --by agent --reasoning-file <file>`. The closure
+binds the exact current output and retains the original historical source.
+The agent's reasoning states how the changed output meets the request.
 
 `DESCRIBED_DIRECTION_SINCE = 2026-11-06T00:00:00Z` dates existing @1 authored
 direction descriptions by their original `at`. Earlier records receive
@@ -2572,12 +2545,12 @@ identity and owner link. Record publications use the V3 symbols and types
 exported by the release-pinned Review 5.3.0.
 
 Eligibility comes from the one `checkProject` call with `readOnly: true`.
-Its effective stage must match the requested option set's stage. Plan
-signoffs are offered only for an unsigned effective `plan-approved`,
-`rigging-interview` or `post-interview` stage that closes by signoff.
-Checkpoint subjects require an enabled at-checkpoint step in the effective
-execution stage. An empty subject list permits plan inspection. Warnings
-remain eligible, and publication HOLEs refuse publication.
+Its effective stage must match the requested option set's stage. The plan
+reader preserves the context of stored publications with an empty subject
+list. Older publications could offer stage signoffs and checkpoint subjects
+for an enabled `at-checkpoint` step. Checkpoint signoff writing was retired
+in 3.0.0, and `check` still validates the stored receipts. Warnings remain
+eligible, and publication HOLEs refuse publication.
 
 `inputs` projects every declared input to `{path, sha256}` in project-input
 order and rehashes its bytes. `files` seals the record, inputs and selected
@@ -2684,9 +2657,11 @@ into `inputs/`, registers it as the first input and declares its path in
 
 The fix ledger lives in `project.json.fix_ledger`, so a restart or a new build
 cannot drop an accepted fix unnoticed. `ledger add <id> --by <who> --check <check
-id> --bar <text> --note <ref> --verbatim-file <file>` records one owner fix:
-the note it answers (`corrections[<id>]` or `versions[v<n>].verdicts[<i>]`),
-the owner's words quoted from it, an opaque check id and the bar.
+id> --bar <text> --note <ref> --verbatim-file <file>` records one owner fix
+with a `corrections[<id>]` reference, the owner's exact words from that
+correction, an opaque check id and the bar. New `versions[v<n>].verdicts[<i>]`
+note references were retired in 3.0.0. `check` still reads those stored
+ledger entries and their quoted words.
 `ledger retire <id> --by <who> --reason-file <file>` retires it with a reason.
 A retired row stays in the ledger.
 
@@ -2852,11 +2827,7 @@ the project's next moves and whose they are from `project.json`:
       "field": "<source record field>",
       "awaits": "<awaited record target>",
       "command": "<complete runnable command or null>",
-      "act": "<description of the move or review-tool act>",
-      "review_act": {
-        "kind": "parts-verdict|review-verdict|signoff|signoff-checkpoint",
-        "stage": "<stage>"
-      },
+      "act": "<description of the move>",
       "lapse": {
         "code": "REOPEN_SIGNOFF_LAPSED|REOPEN_VERDICT_LAPSED|AMENDED_STEP",
         "source_field": "reopens[0]",
@@ -2870,24 +2841,15 @@ the project's next moves and whose they are from `project.json`:
 ```
 
 
-### Operator withdrawal of an execution checkpoint
+### Retained checkpoint withdrawals
 
-`plan checkpoint-withdraw <id> [<project dir>] --by <operator>
---reason-file <file> --quote-file <file>` appends one optional
-`plan.checkpoint_withdrawals[]` entry. Each entry has schema
-`rig-create/checkpoint-withdrawal@1`, the complete original `step`, its `sha256`
-from stepHash, its per-id replacement `generation`, `by`, `at`, `reason` and
-`verbatim`. Both input files are strict UTF-8 and retain their exact text.
-The operation requires an enabled unfinished checkpoint in the current execution
-stage. Identical retry inputs preserve project bytes. Conflicting retries refuse.
-
-The original step, checkpoint decision, proposal, approval hashes and signatures
-remain unchanged. A withdrawal supplies operator policy without creating a human
-act or signature. Only an exact step hash and replacement generation match makes
-the effective requirement false. A later revision or re-enabled decision needs
-its own policy. Old journal entries and event-time status snapshots remain
-history. Absence of the optional journal preserves existing behavior.
-
+Earlier releases wrote `plan.checkpoint_withdrawals[]` through
+`plan checkpoint-withdraw`, retired in 3.0.0. Each stored entry retains the
+`rig-create/checkpoint-withdrawal@1` schema, original step and its hash,
+replacement generation, operator, date, reason and exact owner words.
+The checker still resolves the original step and generation for recorded
+progress events. The current writer moves an unfinished legacy step to
+`done` with `step-status` and leaves the stored history in place.
 
 ### Operator amendment of an execution bar
 

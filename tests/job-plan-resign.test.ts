@@ -12,6 +12,7 @@ import { arr, obj, waypoint } from './fixtures.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredReviewVerdictAct } from './historical-review-fixture.ts';
 import { tempDir } from './helpers.ts';
 import { seedRetainedRigVersion } from './numbered-seed.ts';
+import { retainedPlanRequest, runRetainedPlan } from './retained-plan-runtime.ts';
 
 const checkpoint = join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review');
 const remesh = join(import.meta.dir, '../templates/example-remesh');
@@ -50,7 +51,6 @@ async function routeReviewComment() {
   const file = join(root, 'project.json');
   const load = () => readJson(file);
   const bytes = () => readFileSync(file);
-  const planArgs = ['job', 'open', root, '--reviewer', reviewer.id, '--role', reviewer.role, '--plan'];
   let now = Date.now();
   const afterAct = (at: string) => { now = Math.max(now, Date.parse(at), Date.now()) + 1_000; };
   const spawn = (...argv: string[]) => Bun.spawn([
@@ -142,13 +142,15 @@ async function routeReviewComment() {
   expect(checked.effective_stage).toBe('rigging');
   expect(arr(checked.refusals).map(row => ({ code: obj(row).code, path: obj(row).path }))).toEqual(expectedRefusals);
   expect(checked.holes ?? []).toEqual([]);
-  return { root, file, load, bytes, planArgs, spawn, cli, success, inspect, additions, afterAct, now: () => now };
+  return { root, file, load, bytes, success, inspect, additions, now: () => now };
 }
 
 test('#820 a routed motion comment can be re-signed in Review and cited by the next rig version', async () => {
   const f = await routeReviewComment();
   const addition = f.additions();
-  const opening = f.spawn(...f.planArgs);
+  const opening = Bun.spawn({
+    ...retainedPlanRequest(f.root, reviewer.id, f.now()), cwd: f.root, stdout: 'pipe', stderr: 'pipe', timeout: 12_000,
+  });
   const stderr = new Response(opening.stderr).text();
   try {
     let stdout = '';
@@ -165,7 +167,7 @@ test('#820 a routed motion comment can be re-signed in Review and cited by the n
       reader.releaseLock();
     }
     if (!published.test(stdout)) {
-      throw Error(`step 4 job open --plan exit ${await opening.exited}\n${await stderr}`);
+      throw Error(`step 4 retained plan publication exit ${await opening.exited}\n${await stderr}`);
     }
     const host = await openCreateJob(f.root, reviewer, f.now(), undefined, true);
     try {
@@ -232,8 +234,8 @@ test('#820 a separate invalid signoff still blocks plan publication byte-identic
   const before = f.bytes();
   const checked = await f.inspect(1);
   expect(arr(checked.refusals).map(row => ({ code: obj(row).code, path: obj(row).path }))).toEqual([other, ...expectedRefusals]);
-  const denied = await f.cli(...f.planArgs);
-  console.info(`#820 negative control: job open --plan exit ${denied.exit}; ${denied.stderr.trim()}`);
+  const denied = await runRetainedPlan(f.root, reviewer.id, f.now(), 12_000);
+  console.info(`#820 negative control: retained plan publication exit ${denied.exit}; ${denied.stderr.trim()}`);
   expect(denied).toMatchObject({ exit: 1, stdout: '', stderr: expect.stringContaining(`JOB_RECORD_INCOMPLETE: project.json: ${other.code} at ${other.path}`) });
   expect(f.bytes()).toEqual(before);
   expect(readWriterBinding(f.root)).toBeNull();

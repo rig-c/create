@@ -16,6 +16,7 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { assertActSubjectDeclared, decodeReviewAct } from '../src/review-act.ts';
 import { fixture, plantHistoricalAdvance, retainSignoffs, obj, arr } from './fixtures.ts';
 import { seedStoredInterviewPicks } from './historical-review-fixture.ts';
+import { retainedPlanRequest } from './retained-plan-runtime.ts';
 import { stageIndex } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 const CLI = join(import.meta.dir, '../src/cli.ts');
@@ -43,11 +44,19 @@ afterEach(async () => {
 const WORDS = '  Synthetic page words.\n';
 const read = (root: string): JsonObject => JSON.parse(readFileSync(join(root, 'project.json'), 'utf8'));
 
-async function cli(root: string, args: string[]): Promise<{ stdout: string; stderr: string; exit: number }> {
+function jobRequest(root: string, args: string[] | 'retained-plan') {
+  if (args === 'retained-plan') {
+    return { ...retainedPlanRequest(root, 'synthetic-owner', Date.now()), command: ['bun', 'src/job-runtime.ts', 'open', 'plan=true'] };
+  }
+  return { cmd: [process.execPath, ...jobRuntimeExecArgv(), CLI, ...args], command: ['bun', 'src/cli.ts', ...args.map(arg => clean(arg, root))] };
+}
+
+async function cli(root: string, args: string[] | 'retained-plan'): Promise<{ stdout: string; stderr: string; exit: number }> {
   const before = jobHash(bytes(root));
-  const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), CLI, ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const { command, ...request } = jobRequest(root, args);
+  const child = Bun.spawn({ ...request, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  receipt({ command: ['bun', 'src/cli.ts', ...args.map(arg => clean(arg, root))], exit, before, after: jobHash(bytes(root)), stdout: clean(stdout, root), stderr: clean(stderr, root) });
+  receipt({ command, exit, before, after: jobHash(bytes(root)), stdout: clean(stdout, root), stderr: clean(stderr, root) });
   return { stdout, stderr, exit };
 }
 
@@ -68,14 +77,14 @@ async function drainOutput(stream: ReadableStream<Uint8Array>, observe: (text: s
   }
 }
 
-/** Start `job open` and wait for its URL and publication summary or a startup failure. */
-async function open(root: string, options: string[] = []): Promise<{ url: URL; lines: string[] }> {
+/** Wait for the publication URL and summary or a startup failure. */
+async function open(root: string, options: string[] | 'retained-plan' = []): Promise<{ url: URL; lines: string[] }> {
   const before = jobHash(bytes(root));
   const previousListener = readWriterBinding(root)?.listenerIncarnation;
-  const args = ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...options];
-  const command = ['bun', 'src/cli.ts', ...args.map(arg => clean(arg, root))];
-  const proc = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), CLI, ...args],
-    { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+  const { command, ...request } = jobRequest(root, options === 'retained-plan'
+    ? options
+    : ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...options]);
+  const proc = Bun.spawn({ ...request, cwd: root, stdout: 'pipe', stderr: 'pipe' });
   const urlLine = /^http:\/\/[^\n]+\n/;
   const hasSummary = (text: string) => urlLine.test(text) && /\njob: .*\n$/.test(text);
   const namedRefusal = /^(?:rig-create: )?[A-Z][A-Z0-9_]*: .*\n/m;
@@ -228,7 +237,7 @@ async function reviseAfterAnswer(root: string, step: string, reason: string) {
   expect(revised.exit, revised.stderr).toBe(0);
 }
 
-async function unchanged(root: string, args: string[], code: string, remedy: RegExp[] = [], excluded: string[] = []) {
+async function unchanged(root: string, args: string[] | 'retained-plan', code: string, remedy: RegExp[] = [], excluded: string[] = []) {
   const before = readFileSync(join(root, 'project.json'));
   for (let n = 0; n < 2; n++) {
     const result = await cli(root, args);
@@ -605,7 +614,7 @@ test.each(['rigging-interview', 'post-interview'])('first unanswered %s question
   writeFileSync(join(root, path), JSON.stringify(set, null, 2) + '\n');
   const registered = await cli(root, ['interview-options', question, root, '--file', path]);
   expect(registered.exit, registered.stderr).toBe(0);
-  await unchanged(root, ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--plan'], 'JOB_RECORD_INCOMPLETE');
+  await unchanged(root, 'retained-plan', 'JOB_RECORD_INCOMPLETE');
   const beforeCheck = await cli(root, ['interview', '--check', root, '--json']);
   const beforeCodes = JSON.parse(beforeCheck.stdout).refusals.map((finding: { code: string; path: string }) => [finding.code, finding.path]);
   expect(beforeCodes).toContainEqual(['INTERVIEW_INCOMPLETE', item.path]);
@@ -718,10 +727,9 @@ test('record selectors refuse a legacy package-only host byte-identically with t
     expect(recordOptions.publicationMode).toBe('record-and-package');
     await expect(startJobHost({ ...recordOptions, port: Number(new URL(legacy.origin).port) }))
       .rejects.toMatchObject({ code: 'JOB_HOST_REUSE_MISMATCH' });
-    const args = ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner'];
     const recordBefore = bytes(root);
     for (let attempt = 0; attempt < 2; attempt++) {
-      const refused = await cli(root, [...args, '--plan']);
+      const refused = await cli(root, 'retained-plan');
       expect(refused.exit).toBe(1);
       expect(refused.stderr).toContain('JOB_HOST_REUSE_MISMATCH');
       expect(refused.stderr).toContain('publicationMode expected=record-and-package found=package-only');
@@ -734,7 +742,7 @@ test('record selectors refuse a legacy package-only host byte-identically with t
   } finally {
     legacy.stop();
   }
-  const record = await open(root, ['--plan']);
+  const record = await open(root, 'retained-plan');
   expect(record.lines).toHaveLength(1);
   expect(record.lines[0]).toMatch(/^job: plan published \(publication .+\)$/);
 }, 20_000);

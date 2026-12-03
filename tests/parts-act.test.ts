@@ -20,7 +20,7 @@ import { stepHash } from '../src/step-hash.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { plantHistoricalAdvance } from './fixtures.ts';
-import { amendCommand } from '../src/amend.ts';
+import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { latestPartsApproval } from '../src/structure.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
 import { derivedCommand } from '../src/prepared-inputs.ts';
@@ -575,7 +575,7 @@ function answerRiggingInterview(root: string): void {
   }
 }
 
-test('retained parts approval survives real rigging signoff checkpoint changes and still rejects changed images', async () => {
+test('retained parts approval survives a stored rigging signoff checkpoint change and still rejects changed images', async () => {
   const { root, host } = await bound();
   const act = await submit(root, host);
   expect(ingestSyntheticFetch(root, act).exit).toBe(0);
@@ -592,10 +592,24 @@ test('retained parts approval survives real rigging signoff checkpoint changes a
   const before = steps.find(step => step.id === 'bones')!;
   expect(before.checkpoint).toBeNull();
   const hash = stepHash(before);
-  signoffCommand(['rigging-interview', root, '--by', 'user', '--verbatim-file', join(root, 'evidence/approval.txt')], Date.now());
-  const after = ((read(root).plan as JsonObject).steps as JsonObject[]).find(step => step.id === 'bones')!;
-  expect(after.checkpoint).not.toBeNull();
-  expect(stepHash(after)).not.toBe(hash);
+  const signedAt = Date.now();
+  const verbatimPath = join(root, 'evidence/approval.txt');
+  signoffCommand(['rigging-interview', root, '--by', 'user', '--verbatim-file', verbatimPath], signedAt);
+  const signed = read(root);
+  const signedSteps = (signed.plan as JsonObject).steps as JsonObject[];
+  const signoff = (signed.signoffs as JsonObject[]).at(-1)!;
+  // A retained stage signature may have filled the old proposal decisions.
+  for (const id of signoff.steps as string[]) {
+    const row = signedSteps.find(step => step.id === id)!;
+    if (row.checkpoint !== null || typeof row.checkpoint_proposed !== 'boolean') continue;
+    row.checkpoint = { by: 'user', at: signoff.at!, delegated: false, value: row.checkpoint_proposed,
+      verbatim: readFileSync(verbatimPath, 'utf8') };
+    (signoff.step_hashes as JsonObject)[id] = stepHash(row);
+  }
+  const updated = signedSteps.find(step => step.id === 'bones')!;
+  expect(updated.checkpoint).not.toBeNull();
+  expect(stepHash(updated)).not.toBe(hash);
+  writeFileSync(join(root, 'project.json'), JSON.stringify(signed));
   expect(checkProject(root, undefined, { now: Date.now() }).refusals.map(finding => finding.code)).toEqual([]);
   const image = act.source.parts!.images.find(row => row.role === 'part')!;
   writeFileSync(join(root, 'derived/drafts/chain/input', image.path), Buffer.from('synthetic changed image'));
@@ -646,11 +660,16 @@ test('#686 owner amendment lapses parts approval and view-only openDraftPublicat
   const amendmentAt = Date.now();
   const words = 'Please enter the three synthetic corrections again.\n';
   writeFileSync(join(root, 'evidence/correction.txt'), words);
-  const args = ['parts-review', root, '--kind', 'draft', '--target', 'chain', '--change', 'evidence/correction.txt', '--by', 'synthetic-owner'];
-  const relay = ['--owner-chat', join(root, 'evidence/correction.txt'), '--said-at', new Date(amendmentAt).toISOString(), '--relayed-by', 'operator'];
-  expectAtomicRefusal(root, 'OWNER_CHAT_REQUIRED', () => amendCommand(args, amendmentAt));
-  expectAtomicRefusal(root, 'AMENDMENT_TARGET_INVALID', () => amendCommand([...args.slice(0, 5), 'missing', ...args.slice(6), ...relay], amendmentAt));
-  expect(amendCommand([...args, ...relay], amendmentAt).exit).toBe(0);
+  // Keep exercising an amendment made before the draft writer retired.
+  const amendmentTime = new Date(amendmentAt).toISOString();
+  const amendedRecord = read(root);
+  amendedRecord.amendments = [{
+    target: { stage: 'parts-review', kind: 'draft', id: 'chain' },
+    by: 'synthetic-owner', at: amendmentTime, verbatim: words,
+    changes: [{ path: 'evidence/correction.txt', sha256: jobHash(words) }],
+    said_at: amendmentTime, relayed_by: 'operator', source: OWNER_CHAT_SOURCE,
+  }];
+  write(root, amendedRecord);
 
   const amended = read(root);
   expect(amended.amendments).toEqual([expect.objectContaining({ target: { stage: 'parts-review', kind: 'draft', id: 'chain' },

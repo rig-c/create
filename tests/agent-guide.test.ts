@@ -321,7 +321,7 @@ test('parts instructions keep the check report and make owner signoff optional',
   expect(guide).toContain('`rig-create record parts --from <dir> --config <file>`');
   expect(guide).toContain('`rig-create structure-snapshot`');
   expect(guide).toContain('`rig-create advance rigging --parts-check <report> --parts <assembled-dir>`');
-  expect(guide).toContain('optional signoff in chat');
+  expect(guide).toContain('owner volunteers a signoff in chat');
   expect(guide).not.toContain('parts-review --from-review');
   expect(guide).not.toContain('structure-snapshot --draft <id>');
 });

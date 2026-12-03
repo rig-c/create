@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkpointEvidenceCommand, checkpointTableCommand } from '../src/checkpoint-evidence-writer.ts';
+import { checkpointTableCommand } from '../src/checkpoint-evidence-writer.ts';
+import { parseCheckpointEvidence, readCheckpointEvidence } from '../src/checkpoint-evidence.ts';
+import type { Json, JsonObject } from '../src/templates.ts';
 import { jobHash } from '../src/job-outbox.ts';
 import { stageIndex } from '../src/stages.ts';
-import { TEST_NOW } from './clock.ts';
 import { arr, fixture, obj, retainSignoffs } from './fixtures.ts';
 
 export function checkpointWorkspace(sourceFormat: 'png' | 'svg' = 'png') {
@@ -40,10 +41,15 @@ export function checkpointWorkspace(sourceFormat: 'png' | 'svg' = 'png') {
   const packet = { schema: 'rig-review-checkpoint-evidence/1' as const, checkpointId: 'assemble', planStepId: 'assemble', tiles,
     table: { path: 'evidence/checkpoint/table.json', sha256: jobHash(readFileSync(join(root, 'evidence/checkpoint/table.json'))), label: 'Complete 103 rows' },
     routesText: '(i) accept openings\n(ii) repair\n(iii) change source', recommendationText: 'HQ recommendation — (i), preserve raw FAIL' };
-  const file = join(root, 'evidence/checkpoint/packets.json');
+  // Seed a retained record shape. The public writer no longer attaches packets.
   const attach = (packets: unknown = [packet]) => {
-    writeFileSync(file, JSON.stringify(packets));
-    return checkpointEvidenceCommand([root, '--file', file], TEST_NOW);
+    const file = join(root, 'project.json');
+    const original = readFileSync(file, 'utf8');
+    const record = JSON.parse(original) as JsonObject;
+    obj(record.plan).checkpoint_evidence = parseCheckpointEvidence(packets, record) as unknown as Json;
+    readCheckpointEvidence(root, record);
+    const bytes = JSON.stringify(record, null, 2) + '\n';
+    if (bytes !== original) writeFileSync(file, bytes);
   };
   return { root, packet, rows, attach };
 }

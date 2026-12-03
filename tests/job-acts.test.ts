@@ -470,7 +470,11 @@ test('#789 job acts preserves checkpoint and signoff words and interview comment
     const text = await cli(root, ['job', 'acts', root]);
     expectExit0(text);
     expect(parsed.acts[0]!.command).toBeNull();
-    expect(parsed.acts[0]!.unavailable?.code).toBe('SIGNOFF_FROM_REVIEW_REMOVED');
+    const unavailable = parsed.acts[0]!.unavailable;
+    expect(unavailable?.code).toBe('SIGNOFF_FROM_REVIEW_REMOVED');
+    expect(unavailable?.message).toContain(
+      `; use signoff parts ${shellWord(root)} --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator>`,
+    );
     expect(text.stdout).toContain([
       `${String(checkpoint.actId)} checkpoint checkpoint assemble / parts at ${String(checkpoint.at)}`,
       `  words: ${words}`,
@@ -1791,15 +1795,15 @@ test('#633 post composition Other leads to a cited scene through two Review pick
   testClock.set(testClock.now() + 1_000);
   expectExit0(await cli(root, ['plan', 'add', 'composition', root, '--by', 'agent', '--phase', String(previous.phase),
     '--order', String(previous.order), '--does', does, '--produces', String(previous.produces),
-    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar),
-    '--checkpoint-proposed', String(previous.checkpoint_proposed)]));
+    '--rests-on', arr(previous.rests_on).join(','), '--bar', String(previous.bar)]));
   const replaced = read(root);
   expect(obj(replaced.plan).replaced).toEqual([
     ...arr(obj(beforeReplacement.plan).replaced),
     { step: { ...completed, status: 'pending' }, sha256: stepHash(previous), action: 'removed', at: removedAt, by: 'agent' },
   ]);
   const replacement = step(replaced, 'composition');
-  expect(replacement).toMatchObject({ does, status: 'pending', checkpoint: null, drafted_at: testClock.iso() });
+  expect(replacement).toMatchObject({ does, status: 'pending', drafted_at: testClock.iso() });
+  expect(replacement).not.toHaveProperty('checkpoint');
   expect(replacement.status_history).toBeUndefined();
   writeCitations(ingested.verbatim);
   expect(seedRetainedScene(sceneArgs, testClock.now()).exit).toBe(0);

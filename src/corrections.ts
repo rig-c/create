@@ -148,7 +148,7 @@ function partsIdentity(dir: string, value: JsonObject): void {
  */
 export function currentDirectionIdentity(project: JsonObject, code = 'CORRECTION_SOURCE'): JsonObject {
   if (!isObject(project.current) || project.current.direction === undefined) {
-    fail(code, 'current.direction: record current direction before binding a direction correction, or pass --version <n> for a numbered post');
+    fail(code, 'current.direction: record current direction before binding a direction correction');
   }
   const node = project.current.direction;
   if (!isObject(node) || currentShapeFindings('direction', node, project).length > 0) {

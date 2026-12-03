@@ -14,7 +14,8 @@ import { fixture as exampleFixture, obj, version } from './fixtures.ts';
 import { reviewExampleFiles } from './review-fixture.ts';
 import { run } from './helpers.ts';
 import { seedRetainedReviewPackage } from './numbered-seed.ts';
-import { checkCorrections, checkProject, correctionCommand, TEST_NOW, testClock } from './clock.ts';
+import { checkCorrections, checkProject, TEST_NOW, testClock } from './clock.ts';
+import { retainedCorrectionCommand as correctionCommand } from './retained-correction-writer.ts';
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });

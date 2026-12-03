@@ -3,10 +3,13 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { checkProject as checkProjectAt } from '../src/check.ts';
+import { checkProject as checkProjectAt, collectSignoffs } from '../src/check.ts';
+import { liveRecordedSignoff } from '../src/amend.ts';
+import { collectReopens } from '../src/reopen.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { seedStoredVersionSignoff } from './historical-review-fixture.ts';
+import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
 import { amendCommand, checkProject, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -25,7 +28,7 @@ const rawEffectiveStage = (dir: string): string | null =>
   checkProjectAt(dir, undefined, { now: testClock.now(), rawStageReport: true }).effective_stage;
 
 function redo(dir: string, id: string): void {
-  for (const status of ['in-progress', 'at-checkpoint', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
+  for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
 }
 
 // Amend retains project.stage; step-status follows the check's effective stage, so the cycle closes on writers alone.
@@ -83,25 +86,24 @@ describe('redoing the steps an amendment reset', () => {
     expect([report.stage, report.effective_stage]).toEqual(['accepted', 'accepted']);
   });
 
-  test('a rigging config-field amendment resets the suffix and records a new live checkpoint signature', () => {
+  test('a rigging config-field amendment resets the suffix and a stored later checkpoint stays live', () => {
     const dir = fixture(() => {}, 'example-numbered/example-project.json');
     amend(dir, 'rigging', 'config-field');
     testClock.set(EXAMPLE_NOW + 86_400_000);
     const pending = arr(obj(read(dir).plan).steps).map(obj).filter(s => s.status === 'pending').map(s => String(s.id));
     expect(pending).toEqual(['bones', 'meshes', 'constraints', 'motion', 'camera', 'timing', 'composition']);
     expect(checkProject(dir).amendments![0]!.lapsed.filter(a => a.checkpoint !== undefined).map(a => a.checkpoint)).toEqual(['constraints', 'constraints']);
-    for (const id of pending.slice(0, 4)) {
-      stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
-      stepStatusCommand([id, 'at-checkpoint', dir, '--by', 'agent']);
-      if (id === 'constraints') {
-        signoffCommand(['rigging', dir, '--by', 'owner', '--checkpoint', 'constraints', '--verbatim-file', words(dir)]);
-      }
-      stepStatusCommand([id, 'done', dir, '--by', 'agent']);
-    }
+    const historical = read(dir);
+    seedStoredCheckpointSignoff(historical, 'rigging', 'constraints', { by: 'owner', at: testClock.now(), verbatim: readFileSync(words(dir), 'utf8') });
+    writeFileSync(join(dir, 'project.json'), JSON.stringify(historical));
+    for (const id of pending.slice(0, 4)) redo(dir, id);
     const report = checkProject(dir);
     expect(report.refusals).toEqual([]);
     expect([report.stage, report.effective_stage]).toEqual(['accepted', 'rigging']);
     expect(rawEffectiveStage(dir)).toBe('rig-review');
+    const after = read(dir);
+    const live = collectSignoffs(after, []).filter(s => s.checkpoint === 'constraints' && liveRecordedSignoff(collectReopens(after, []), s));
+    expect(live.map(s => s.at)).toEqual([testClock.now()]);
   });
 
 });

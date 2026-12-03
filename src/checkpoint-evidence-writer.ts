@@ -2,27 +2,23 @@ import { closeSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { dirname, join, resolve } from 'node:path';
 import { checkProject, isObject } from './check.ts';
-import { parseCheckpointEvidence, parseCheckpointTable, readCheckpointEvidence } from './checkpoint-evidence.ts';
+import { parseCheckpointTable } from './checkpoint-evidence.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
-import { toolListSubject, toolSubject } from './history-subjects.ts';
+import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
-export const CHECKPOINT_EVIDENCE_HELP = `checkpoint-evidence [<project dir>] (--file <packet-list.json> | --clear) [--json]
-  Attach an ordered sealed packet list as plan.checkpoint_evidence. Assets already live
-  inside the project. Checkpoint IDs name their existing plan steps. Replays write nothing.
-  --clear removes the optional field so plan steps can be edited or removed; --json prints null.
-  Publication includes packets only for admitted checkpoint subjects. Review validates PNGs.
+export const CHECKPOINT_EVIDENCE_HELP = `checkpoint-evidence [<project dir>] --clear [--json]
+  Remove retained checkpoint attachments before editing the attached plan rows.
 checkpoint-table [<project dir>] --file <producer.json> --rows <field> --out <relative.json>
   Present every object row and every column in order. Nested values become lossless JSON
   text cells. No measurements or classifications change. Existing output is immutable.`;
 
-function options(args: string[], table: boolean): { root: string; opts: Record<string, string>; json: boolean; clear: boolean } {
+function options(args: string[], table: boolean): { root: string; opts: Record<string, string>; json: boolean } {
   const opts: Record<string, string> = {};
   const positional: string[] = [];
   let json = false;
@@ -31,16 +27,15 @@ function options(args: string[], table: boolean): { root: string; opts: Record<s
     const arg = args[index]!;
     if (arg === '--json' && !json) json = true;
     else if (arg === '--clear' && !table && !clear) clear = true;
-    else if ((table ? ['--file', '--rows', '--out'] : ['--file']).includes(arg) && opts[arg] === undefined) {
+    else if (table && ['--file', '--rows', '--out'].includes(arg) && opts[arg] === undefined) {
       const value = args[++index];
       if (!value || value.startsWith('--')) usage();
       opts[arg] = value;
     } else if (arg.startsWith('-')) usage();
     else positional.push(arg);
   }
-  if (positional.length > 1 || (!opts['--file'] && !clear) || (opts['--file'] && clear)
-    || table && (!opts['--rows'] || !opts['--out'])) usage();
-  return { root: realpathSync(resolve(positional[0] ?? process.cwd())), opts, json, clear };
+  if (positional.length > 1 || (table ? !opts['--file'] || !opts['--rows'] || !opts['--out'] : !clear)) usage();
+  return { root: realpathSync(resolve(positional[0] ?? process.cwd())), opts, json };
 }
 
 function usage(): never {
@@ -53,8 +48,11 @@ function readJson(file: string): Json {
 }
 
 export function checkpointEvidenceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
-  const { root, opts, json, clear } = options(args, false);
-  const raw = clear ? undefined : readJson(resolve(root, opts['--file']!));
+  if (args.some(arg => arg === '--file' || arg.startsWith('--file='))) {
+    refuse('CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED',
+      'project.json.plan.checkpoint_evidence: new checkpoint attachments are retired; retain producer evidence with the current step plan and share it for viewing', USAGE_EXIT);
+  }
+  const { root, json } = options(args, false);
   const release = acquireBoundJobWrite(root, undefined, true);
   const lock = join(root, '.checkpoint-evidence.lock');
   let descriptor: number;
@@ -64,37 +62,18 @@ export function checkpointEvidenceCommand(args: string[], now: number): { stdout
   try {
     const { file, project } = readProject(root);
     const original = readFileSync(file);
-    const packets = clear ? undefined : parseCheckpointEvidence(raw, project);
     const next = structuredClone(project);
-    if (clear) {
-      if (isObject(next.plan)) delete next.plan.checkpoint_evidence;
-    } else (next.plan as JsonObject).checkpoint_evidence = packets as unknown as Json;
-    // The same checker validates every stored declaration and raw file seal.
-    readCheckpointEvidence(root, next);
-    const fresh = newFindings(baselineOf(checkProject(root, project, { now, readOnly: true })), checkProject(root, next, { now, readOnly: true }).refusals)[0];
-    if (fresh) refuse(fresh.code, fresh.message);
-    const previous = isObject(project.plan) ? project.plan.checkpoint_evidence : undefined;
-    if (JSON.stringify(previous) !== JSON.stringify(packets)) {
-      const assets = packets
-        ? eligibleBoundPaths(packets.flatMap(packet => [...packet.tiles.map(tile => tile.path), packet.table.path]))
-        : [];
+    if (isObject(next.plan) && Object.hasOwn(next.plan, 'checkpoint_evidence')) {
+      delete next.plan.checkpoint_evidence;
+      const fresh = newFindings(baselineOf(checkProject(root, project, { now, readOnly: true })), checkProject(root, next, { now, readOnly: true }).refusals)[0];
+      if (fresh) refuse(fresh.code, fresh.message);
       assertCleanProjectStep(root, ['project.json']);
-      assertCleanProjectStep(root, assets, true);
       writeFileSync(temporary, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
-      // Check the raw assets again after candidate validation, before committing.
-      readCheckpointEvidence(root, next);
       if (!readFileSync(file).equals(original)) refuse('CHECKPOINT_EVIDENCE_WRITE_CONFLICT', 'project.json: changed during checkpoint attachment; reload and retry');
       renameSync(temporary, file);
-      const subject = packets
-        ? toolListSubject('checkpoint-evidence', '', packets.map(packet => packet.checkpointId))
-        : toolSubject('checkpoint-evidence', 'clear');
-      commitToolWrite(root, 'checkpoint-evidence', ['project.json', ...assets], original, subject);
+      commitToolWrite(root, 'checkpoint-evidence', ['project.json'], original, toolSubject('checkpoint-evidence', 'clear'));
     }
-    return {
-      stdout: json ? JSON.stringify(packets ?? null, null, 2)
-        : packets ? `checkpoint-evidence: retained ${packets.length} packet(s)` : 'checkpoint-evidence: cleared',
-      exit: 0,
-    };
+    return { stdout: json ? 'null' : 'checkpoint-evidence: cleared', exit: 0 };
   } finally {
     rmSync(temporary, { force: true });
     closeSync(descriptor);

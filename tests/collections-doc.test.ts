@@ -184,7 +184,7 @@ const collectionsCommandProbes: ReadonlyArray<{
   },
   { args: ['record', 'rig', '.', '--from', 'outputs/rig.next', '--config', 'specs/rig/config.json'], code: 'PROJECT_JSON_MISSING' },
   { args: ['collection', 'pin', '.', '--changed', 'first lineup'], code: 'COLLECTION_JSON_MISSING' },
-  { args: ['collection', 'pin', '.', '--changed', 'first lineup', '--member', 'first=1'], code: 'COLLECTION_JSON_MISSING' },
+  { args: ['collection', 'pin', '.', '--changed', 'first lineup', '--member', 'first=1'], code: 'NUMBERED_WRITER_REMOVED', exit: 2 },
   { args: ['collection', '--check', '.', '--json'], code: 'COLLECTION_JSON_MISSING' },
   { args: ['interview', '--check', '.', '--json'], code: 'PROJECT_JSON_MISSING' },
   { args: ['interview', '--check', '.'], code: 'PROJECT_JSON_MISSING' },

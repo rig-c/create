@@ -530,26 +530,22 @@
           "seethrough"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:05.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:07.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:07.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:09.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:09.000Z"
           }
         ]
       },
@@ -563,26 +559,22 @@
           "assemble"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:06.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:08.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:08.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:10.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:10.000Z"
           }
         ]
       },
@@ -596,26 +588,22 @@
           "bones"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:19.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:24.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:24.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:29.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:29.000Z"
           }
         ]
       },
@@ -629,26 +617,22 @@
           "meshes"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:20.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:25.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:25.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:30.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:30.000Z"
           }
         ]
       },
@@ -662,26 +646,22 @@
           "constraints"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:21.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:26.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:26.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:31.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:31.000Z"
           }
         ]
       },
@@ -695,26 +675,22 @@
           "motion"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:22.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:27.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:27.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:32.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:32.000Z"
           }
         ]
       },
@@ -728,26 +704,22 @@
           "post_composition"
         ],
         "bar": "Retain the proposed synthetic result.",
-        "checkpoint_proposed": false,
-        "checkpoint": null,
         "status": "done",
         "drafted_at": "2026-11-30T05:00:40.000Z",
         "status_history": [
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "pending",
             "status": "in-progress",
             "by": "agent",
-            "at": "2026-11-30T05:00:41.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:41.000Z"
           },
           {
+            "schema": "rig-create/step-status@2",
             "from_status": "in-progress",
             "status": "done",
             "by": "agent",
-            "at": "2026-11-30T05:00:45.000Z",
-            "checkpoint_required": false,
-            "signoff": null
+            "at": "2026-11-30T05:00:45.000Z"
           }
         ]
       }
@@ -785,7 +757,6 @@
   ],
   "fix_ledger": [],
   "derived": [],
-  "versions": [],
   "archive": null,
   "notes": [],
   "owner": {

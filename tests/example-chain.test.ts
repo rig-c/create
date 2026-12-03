@@ -499,6 +499,17 @@ test.each(['0a-interview-options', '0b-plan-pending', '2-rigging-answers'])('%s 
       const args = step.command.slice(1);
       const hashIndex = args.indexOf('--sha256');
       if (hashIndex >= 0) args[hashIndex + 1] = sha256(readFileSync(join(dir, args[args.indexOf('--set') + 1]!)));
+      const checkpointIndex = args.indexOf('--checkpoint-proposed');
+      if (checkpointIndex >= 0) {
+        const recordPath = join(dir, 'project.json');
+        const original = readFileSync(recordPath);
+        const retired = Bun.spawnSync([process.execPath, ...clockedCli(), ...args], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+        expect(retired.exitCode).toBe(2);
+        expect(retired.stderr.toString()).toContain('PLAN_OPTION_INVALID');
+        expect(readFileSync(recordPath)).toEqual(original);
+        // Replay the authoring step without the retired flag. The sealed command stays in the checkpoint.
+        args.splice(checkpointIndex, 2);
+      }
       const result = Bun.spawnSync([process.execPath, ...clockedCli(), ...args], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
       expect(result.stderr.toString()).toBe('');
       expect(result.exitCode).toBe(0);

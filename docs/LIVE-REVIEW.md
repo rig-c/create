@@ -74,9 +74,10 @@ HOLE visible.
 
 For already recorded work, `job open --draft <id>` shows a retained draft;
 `job open --rig <n>` selects a retained numbered rig or post (`1` or `v1`).
-`job open --questions`, `--question <id>` and `--plan` show retained
-question sets or plan material. These selectors are view-only. Choose one
-selector per open. The readers validate the retained identities and files.
+`job open --questions` and `--question <id>` show pending question sets.
+Share step plans in chat. The `job open --plan` selector was retired in 3.0.0.
+The record publication reader still validates the identities and files in stored
+plan publications. The live selectors are view-only. Choose one selector per open.
 A legacy package-only host must be closed before opening a job that needs
 record publications. Review comments can also be displayed or kept with
 historical evidence. The current workflow uses the current selector above.
@@ -210,8 +211,10 @@ refuses invalid or stale editable `pending_options` sets with
 Historical verdict receipts remain readable and checkable. Current publications ingest comment-only acts. Numbered verdict writers and Review-act signoff and pick ingestion have retired.
 
 `rig-create review` and `rig-create parts-review` are retired (`NUMBERED_WRITER_REMOVED`, exit 2), and
-`signoff --from-review`, `signoff --checkpoint --from-review`, and
-`interview-answer --from-review` / `--batch` are retired (`SIGNOFF_FROM_REVIEW_REMOVED`, exit 2).
+Review-act signoff and interview-pick flags are retired
+(`SIGNOFF_FROM_REVIEW_REMOVED`, exit 2). This includes the historical
+`signoff --checkpoint --from-review` form. See [retained checkpoint
+signoffs](#retained-checkpoint-signoffs) for the 3.0.0 checkpoint retirement.
 Live comment acts (`rig-review/act@10`) ingest through:
 
 ```sh
@@ -228,8 +231,9 @@ retains validation of historical stored `review-verdict`, `parts-verdict`,
 `interview-picks`, `checkpoint` and `signoff` receipts in `project.json.review_acts`
 (including `act@2` through `act@9`), checking the act's Parts enumerator version
 against `>=2.25.0 <4.0.0`. API@1 and act@1 are refused without migration.
-Interview answers and stage/checkpoint sign-offs are relayed from chat with
-`interview-answer --owner-chat` and `signoff <stage> [--checkpoint <id>] --owner-chat`;
+Relay interview answers with `interview-answer --owner-chat` and volunteered
+stage signoffs with `signoff <stage> --owner-chat`, including the owner and
+relay attribution. Record step progress with `step-status`.
 `job acts` marks un-ingested finalized `interview-picks`, `signoff` and `checkpoint`
 acts unavailable with `SIGNOFF_FROM_REVIEW_REMOVED`, and finalized `review-verdict`
 and `parts-verdict` acts unavailable with `NUMBERED_ACT_RETIRED`. Image-review
@@ -453,7 +457,7 @@ existing routes, and version `FEEDBACK_OPEN` counts continue to track bounced
 verdicts.
 
 In `rigging` and `direction`, record the answer first, then revise each earlier
-step that rests on it before using `job open --plan` to show the revision. Compare
+step that rests on it before sharing the revised plan in chat. Compare
 the step with the effective guide's recorded `at` even when owner chat carries
 an earlier `said_at`. For previously completed work, `next` asks for an owner
 amendment when needed, then prints the `plan replace` command that retains
@@ -475,8 +479,8 @@ function as `interview --check`. An unclean record refused
 plan identities and interview phase. Immutable replay returned the stored
 signature before stage checks.
 
-When a retained numbered post supplies a picture in the direction phase,
-`job open --plan` names it as `planPicture: {path, sha256}`
+A retained plan publication in the direction phase names its picture as
+`planPicture: {path, sha256}`
 ([Review #983](https://github.com/rig-c/review/issues/983), issue #665). It is the
 first `.png`, `.jpg`, `.jpeg` or `.webp` row of the newest live `kind: "post"`
 version, read from `evidence` (newest first) and then `outputs`. The path and
@@ -546,11 +550,10 @@ source files refuse `REVIEW_ACT_SOURCE_STALE`.
 
 Historical attachments and validation. The current loop has no checkpoint approval requirement.
 
-The agent attaches a producer's ordered presentation through the writer.
+The lossless table command is still available for producer evidence.
 
 ```sh
 rig-create checkpoint-table --file evidence/classification.json --rows pairFrames --out evidence/checkpoint-table.json
-rig-create checkpoint-evidence --file evidence/checkpoint-packets.json
 ```
 
 `checkpoint-table` converts every object in the selected top-level array into
@@ -560,26 +563,23 @@ become JSON text cells. Scalars retain their values. The command validates the
 complete signed table grammar and size before writing, preserves the producer
 source, and refuses to overwrite different output bytes.
 
-`checkpoint-evidence` takes a JSON array of `rig-review-checkpoint-evidence/1`
-packets. Each packet declares `checkpointId`, `planStepId`, ordered
+Historical `plan.checkpoint_evidence` holds an ordered list of
+`rig-review-checkpoint-evidence/1` packets. Each packet declares `checkpointId`, `planStepId`, ordered
 `tiles[{id,label,path,sha256}]`, `table{path,sha256,label?}`, `routesText` and
 `recommendationText`. Paths are literal project-relative asset paths. The table's
 raw UTF-8 JSON has exactly `schema`, `columns` and `rows`, with schema
 `rig-review-checkpoint-table/1`. Labels, all ordered rows, routes and recommendation
 text remain verbatim. The declaration contains the table seal and optional label.
 
-The writer stores the canonical ordered packets in `plan.checkpoint_evidence`.
-Each checkpoint ID equals its existing plan step ID. It validates the candidate
-with the ordinary check, verifies raw asset seals and table grammar, and commits
-atomically under the attachment lock and any bound job write freeze. Refused writes
-preserve `project.json` bytes. An identical retry writes nothing. The writer adds
-presentation evidence without changing plan approval fields or stage authority.
+Each checkpoint ID equals its existing plan step ID. The checker validates
+the historical declarations and their exact asset seals. New attachments through `checkpoint-evidence --file` were retired in 3.0.0
+and refuse with
+`CHECKPOINT_EVIDENCE_ATTACHMENT_REMOVED`. Share producer evidence with the
+current step plan for viewing.
 
-`checkpoint-evidence --clear` removes the optional `plan.checkpoint_evidence`
-field entirely, allowing its plan steps to be edited or removed through the plan
-writer. Choose one of `--file` and `--clear`. Clear uses the same locks, candidate
-check and atomic commit. Its JSON result is `null`. Repeating clear on an absent
-field writes nothing.
+Use `checkpoint-evidence --clear` to remove a retained attachment before
+editing or removing its plan steps. Clear leaves the asset files in place.
+Its JSON result is `null`. Repeating clear on an absent field writes nothing.
 
 The trusted record-plan and package readers include `checkpointEvidence` whenever
 the record carries sealed packets, without declaring a checkpoint ask. Every supplied asset enters the
@@ -633,20 +633,20 @@ and refuses with `JOB_SOURCE_MISMATCH` from `PARTS_PAINTING_PNG` before projecti
 checkpoint evidence. The PNG-positive and SVG-refusal regression cases cover
 this boundary. [Review #636](https://github.com/rig-c/review/issues/636)
 
-Enabled checkpoints are relayed from owner chat with
-`signoff <stage> --checkpoint <id> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`;
-`signoff --checkpoint --from-review` is retired (`SIGNOFF_FROM_REVIEW_REMOVED`, exit 2),
-while historical passed `act@2` and `act@4` checkpoint receipts in `review_acts[]`
-continue to validate in `check`. The recommendation remains labelled producer
-text and grants no approval authority.
+### Retained checkpoint signoffs
 
+Checkpoint signoff writing via `signoff --checkpoint` was retired in 3.0.0.
+Record progress with `step-status` and finish an older checkpointed step at
+`done`. Use `signoff <stage> --owner-chat` for volunteered stage signoffs.
+`check` still validates stored checkpoint signoffs and passed `act@2` and
+`act@4` checkpoint receipts in `review_acts[]`.
 
 ### Withdrawn checkpoint subjects
 
-After `plan checkpoint-withdraw`, the next normal publication omits the matching
-withdrawn checkpoint subject and its checkpoint presentation. Other checkpoint
-and signoff subjects retain their existing selection rules. The withdrawal
-writer does not refresh an existing publication or alter packet records/assets.
+`plan checkpoint-withdraw` was retired in 3.0.0. `check` reads the stored
+withdrawal journal when validating historical progress. In older publications,
+the journal suppressed the matching checkpoint subject. Current publications
+carry sealed packets for viewing without opening checkpoint asks.
 
 
 ### Execution-bar policy journal

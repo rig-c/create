@@ -33,6 +33,7 @@ import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
 import { partsCheckRecord } from '../src/parts-check.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
+import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
 import type { JsonObject } from '../src/templates.ts';
 
 const REPO = join(import.meta.dir, '..');
@@ -502,8 +503,11 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     const [checkpointLapse, ...stageLapses] = lapseMoves;
     expect(checkpointLapse?.awaits).toBe('signoffs[checkpoint=assemble]');
     expect(checkpointLapse?.review_act).toBeUndefined();
-    expect(printedArgs(checkpointLapse?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', dir, '--checkpoint', 'assemble',
-      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    expect(checkpointLapse?.command).toBeNull();
+    expect(checkpointLapse).toMatchObject({
+      lapse: { code: 'REOPEN_SIGNOFF_LAPSED' },
+      act: expect.stringContaining('retain the lapsed signature and use step-status to continue progress'),
+    });
     for (const move of stageLapses) expect(move.command).toBeNull();
     expectRetiredVerdict(report, 'signoffs[stage=parts-review]');
 
@@ -544,8 +548,8 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     expect(amendLapses[0]?.role).toBe('human');
     expect(amendLapses[0]?.field).toBe('amendments[0]');
     expect(amendLapses[0]?.awaits).toBe('signoffs[checkpoint=assemble]');
-    expect(printedArgs(amendLapses[0]?.command ?? '')).toEqual(['rig-create', 'signoff', 'parts', amendDir, '--checkpoint', 'assemble',
-      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    expect(amendLapses[0]?.command).toBeNull();
+    expect(amendLapses[0]?.act).toContain('Create 2.8.0');
   });
 
   test('#755 later current re-signoffs of the same stage or checkpoint heal an amendment lapse in next', () => {
@@ -575,7 +579,7 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
       words,
     ]);
     expect(nextProject(dir, amendAt).moves.filter(m => m.lapse?.code === 'AMENDED_STEP').map(m => [m.awaits, m.command === null])).toEqual([
-      ['signoffs[checkpoint=constraints]', false],
+      ['signoffs[checkpoint=constraints]', true],
       ['signoffs[stage=post-interview]', true],
     ]);
 
@@ -590,21 +594,20 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     const checkpointLapse = remainingLapses[0]!;
     expect(checkpointLapse).toMatchObject({ role: 'human', field: 'amendments[0]' });
     expect(checkpointLapse.review_act).toBeUndefined();
-    const argv = printedArgs(checkpointLapse.command ?? '');
-    expect(argv).toEqual(['rig-create', 'signoff', 'rigging', dir, '--checkpoint', 'constraints',
-      '--by', '<owner>', '--owner-chat', '<words file>', '--said-at', '<ISO date>', '--relayed-by', '<operator>']);
+    expect(checkpointLapse.command).toBeNull();
+    expect(checkpointLapse.act).toContain('Create 2.8.0');
 
-    testClock.set(new Date(amendAt + 180_000));
-    const relay: Record<string, string | undefined> = {
-      '<owner>': 'owner', '<words file>': words, '<ISO date>': testClock.iso(), '<operator>': 'synthetic-relay',
-    };
-    const relayed = runMainCapture([...argv.slice(1).map(arg => relay[arg] ?? arg), '--json'], testClock.now());
-    expect(relayed).toMatchObject({ code: 0, stderr: '' });
-    expect(JSON.parse(relayed.stdout)).toMatchObject({ stage: 'rigging', checkpoint: 'constraints', by: 'owner',
-      verbatim: readFileSync(words, 'utf8'), source: OWNER_CHAT_SOURCE, said_at: testClock.iso(), relayed_by: 'synthetic-relay' });
-    expect(nextProject(dir, testClock.now()).moves.filter(m => m.lapse?.code === 'AMENDED_STEP')).toEqual([]);
-    testClock.set(new Date(amendAt + 240_000));
-    signoffCommand(['rigging', dir, '--checkpoint', 'constraints', '--by', 'owner', '--verbatim-file', words]);
+    const recordPath = join(dir, 'project.json');
+    const retained = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
+    const first = seedStoredCheckpointSignoff(retained, 'rigging', 'constraints', {
+      by: 'owner', at: amendAt + 180_000, verbatim: readFileSync(words, 'utf8'),
+    });
+    Object.assign(first, { source: OWNER_CHAT_SOURCE, said_at: first.at, relayed_by: 'synthetic-relay' });
+    seedStoredCheckpointSignoff(retained, 'rigging', 'constraints', {
+      by: 'owner', at: amendAt + 240_000, verbatim: readFileSync(words, 'utf8'),
+    });
+    writeFileSync(recordPath, JSON.stringify(retained));
+    expect(nextProject(dir, amendAt + 240_000).moves.filter(m => m.lapse?.code === 'AMENDED_STEP')).toEqual([]);
 
     const checked = checkProject(dir, undefined, { now: amendAt + 240_000 });
     expect(checked.refusals).toEqual([]);
@@ -635,9 +638,16 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     }));
     testClock.set(EXAMPLE_NOW + 60_000);
     expect(stepStatusCommand(['constraints', 'in-progress', dir, '--by', 'agent']).exit).toBe(0);
-    expect(stepStatusCommand(['constraints', 'at-checkpoint', dir, '--by', 'agent']).exit).toBe(0);
-    expect(signoffCommand(['rigging', dir, '--checkpoint', 'constraints', ...owner]).exit).toBe(0);
-    const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+    const path = join(dir, 'project.json');
+    const project = JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+    const constraints = arr(obj(project.plan).steps).map(obj).find(step => step.id === 'constraints')!;
+    const at = testClock.iso();
+    constraints.status = 'at-checkpoint';
+    constraints.status_history = [...arr(constraints.status_history), { from_status: 'in-progress',
+      status: 'at-checkpoint', by: 'agent', at, checkpoint_required: true, signoff: null }];
+    project.signoffs = [...arr(project.signoffs), { stage: 'rigging', checkpoint: 'constraints', by: 'owner',
+      at, verbatim: readFileSync(words, 'utf8') }];
+    writeFileSync(path, JSON.stringify(project));
     const replacementSignoff = `signoffs[${arr(project.signoffs).length - 1}]`;
     expect(nextProject(dir, testClock.now()).awaits).not.toContain(signoffAwait);
 
@@ -1354,17 +1364,24 @@ test('P1 withdrawn checkpoint next offers executable done through the normal ent
     retimeFixture(project, Date.parse('2026-11-16T00:00:00Z'));
     for (const raw of arr(obj(project.plan).steps)) obj(raw).status = 'pending';
   });
-  const words = join(dir, 'withdraw-words.txt'); const reason = join(dir, 'withdraw-reason.txt');
-  writeFileSync(words, 'Keep this evidence for parts review.'); writeFileSync(reason, 'Retire the synthetic checkpoint.');
   stepStatusCommand(['assemble', 'in-progress', dir, '--by', 'agent']);
-  stepStatusCommand(['assemble', 'at-checkpoint', dir, '--by', 'agent']);
-  const before = JSON.parse(runMainCapture(['next', dir, '--json'], testClock.now()).stdout) as NextReport;
-  expect(before.moves.find(move => move.field === 'plan.steps[assemble].status')).toMatchObject({
-    role: 'agent',
-    command: expect.stringContaining('rig-create step-status assemble done'),
-  });
-  expect(planCommand(['checkpoint-withdraw', 'assemble', dir, '--by', 'operator', '--reason-file', reason, '--quote-file', words]).exit).toBe(0);
-  const bytes = readFileSync(join(dir, 'project.json'));
+  const file = join(dir, 'project.json');
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  const plan = obj(project.plan);
+  const step = arr(plan.steps).map(obj).find(step => step.id === 'assemble')!;
+  step.checkpoint_proposed = true;
+  obj(step.checkpoint).value = true;
+  for (const signoff of arr(project.signoffs).map(obj)) {
+    if (signoff.step_hashes && obj(signoff.step_hashes).assemble !== undefined) obj(signoff.step_hashes).assemble = stepHash(step);
+  }
+  step.status = 'at-checkpoint';
+  step.status_history = [...arr(step.status_history), { from_status: 'in-progress', status: 'at-checkpoint',
+    by: 'agent', at: testClock.iso(), checkpoint_required: true, signoff: null }];
+  plan.checkpoint_withdrawals = [{ schema: 'rig-create/checkpoint-withdrawal@1', step: structuredClone(step),
+    sha256: stepHash(step), generation: 0, by: 'operator', at: testClock.iso(), reason: 'Retire the synthetic checkpoint.',
+    verbatim: 'Keep this evidence for parts review.' }];
+  writeFileSync(file, JSON.stringify(project));
+  const bytes = readFileSync(file);
   const result = runMainCapture(['next', dir, '--json'], testClock.now());
   expect({ code: result.code, stderr: result.stderr }).toEqual({ code: 0, stderr: '' });
   const after = JSON.parse(result.stdout) as NextReport;
@@ -1399,13 +1416,13 @@ test('#478 answered rigging guides request plan steps before the publishable sig
   for (const [index, id] of ids.entries()) {
     expect(before.moves[index]).toMatchObject({
       role: 'agent', field: 'plan.steps', awaits: 'plan.steps', unanswered_by_record: 'plan.steps',
-      command: `rig-create plan add ${id} ${dir} --by agent --phase rig --order ${index + 3} --does '<work>' --produces '<result>' --rests-on ${id} --bar '<acceptance bar>' --checkpoint-proposed false`,
+      command: `rig-create plan add ${id} ${dir} --by agent --phase rig --order ${index + 3} --does '<work>' --produces '<result>' --rests-on ${id} --bar '<acceptance bar>'`,
       act: `author the ${id} plan step at rigging-interview; replace the work, result and acceptance bar placeholders`,
     });
   }
   expect(before.moves.at(-1)).toMatchObject({
     role: 'human', unanswered_by_record: 'plan.steps',
-    review_act: { kind: 'signoff', stage: 'rigging-interview' },
+    awaits: 'signoffs[stage=rigging-interview]',
   });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(beforeBytes);
   for (const [index, id] of ids.entries()) {
@@ -1548,13 +1565,14 @@ test.each([
   const saved = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
   const completed = arr(obj(saved.plan).steps).map(obj).find(step => step.id === id)!;
   expect(completed.status).toBe('done');
-  expect(arr(completed.status_history).at(-1)).toMatchObject({
-    checkpoint_required: true,
-    signoff: signed ? { stage, checkpoint: id } : null,
-  });
+  expect(arr(completed.status_history).slice(0, 2)).toEqual(step.status_history);
+  const completion = obj(arr(completed.status_history).at(-1));
+  expect(completion).toMatchObject({ schema: 'rig-create/step-status@2', from_status: 'at-checkpoint', status: 'done' });
+  expect(completion).not.toHaveProperty('checkpoint_required');
+  expect(completion).not.toHaveProperty('signoff');
 });
 
-test('#1136 a relayed post-interview approval can enable a checkpoint without blocking completion', () => {
+test('#1136 relayed post-interview signoff does not recreate checkpoint fields or a progress hop', () => {
   const dir = join(tempDir(), 'current-post-checkpoint');
   cpSync(join(REPO, 'templates/example-current'), dir, { recursive: true });
   const file = join(dir, 'project.json');
@@ -1569,7 +1587,8 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   project.signoffs = arr(project.signoffs).filter(row => obj(row).stage !== 'direction-review');
   delete obj(project.current).direction;
   for (const step of arr(obj(project.plan).steps).map(obj).filter(step => step.phase === 'post')) {
-    step.checkpoint = null;
+    delete step.checkpoint;
+    delete step.checkpoint_proposed;
     step.status = 'pending';
     delete step.status_history;
   }
@@ -1581,25 +1600,20 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   };
   write(['plan', 'replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '9',
     '--does', 'Prepare synthetic composition.', '--produces', 'Synthetic composition evidence.',
-    '--rests-on', 'post_composition', '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'true'], CHAIN_NOW);
-  expect(composition().checkpoint).toBeNull();
+    '--rests-on', 'post_composition', '--bar', 'Retain the proposed synthetic result.'], CHAIN_NOW);
+  expect(composition()).not.toHaveProperty('checkpoint');
 
   const words = join(dir, 'owner-words.txt');
   writeFileSync(words, 'The synthetic post plan is ready.');
   write(['signoff', 'post-interview', dir, '--by', 'owner', '--owner-chat', words,
     '--said-at', new Date(CHAIN_NOW).toISOString(), '--relayed-by', 'operator'], CHAIN_NOW + 1000);
-  expect(obj(composition().checkpoint).value).toBe(true);
+  expect(composition()).not.toHaveProperty('checkpoint');
   write(['step-status', 'composition', 'in-progress', dir, '--by', 'agent'], CHAIN_NOW + 3000);
 
-  const atCheckpoint = CHAIN_NOW + 4000;
-  const checkpointResult = runMainCapture(['next', dir, '--json'], atCheckpoint);
-  expect(checkpointResult.code, checkpointResult.stderr).toBe(0);
-  const checkpointReport = JSON.parse(checkpointResult.stdout) as NextReport;
-  expect(checkpointReport.refusals).toEqual([]);
-  expect(checkpointReport.awaits, checkpointResult.stdout).not.toContain('signoffs[checkpoint=composition]');
-  const checkpointCmd = checkpointReport.moves.find(move => move.field === 'plan.steps[composition].status')?.command;
-  expect(checkpointCmd).toBe(`rig-create step-status composition at-checkpoint ${dir} --by agent`);
-  write(printedArgs(checkpointCmd!).slice(1), atCheckpoint);
+  const bytesBeforeCheckpoint = readFileSync(file);
+  const refused = runMainCapture(['step-status', 'composition', 'at-checkpoint', dir, '--by', 'agent'], CHAIN_NOW + 4000);
+  expect(refused).toMatchObject({ code: 1, stderr: expect.stringContaining('STEP_STATUS_TRANSITION') });
+  expect(readFileSync(file)).toEqual(bytesBeforeCheckpoint);
 
   const beforeDirection = JSON.parse(runMainCapture(['next', dir, '--json'], CHAIN_NOW + 4500).stdout) as NextReport;
   expect(beforeDirection.moves.some(move => move.command === `rig-create step-status composition done ${dir} --by agent`)).toBe(false);
@@ -1618,7 +1632,7 @@ test('#1136 a relayed post-interview approval can enable a checkpoint without bl
   expect(doneCmd).toBe(`rig-create step-status composition done ${dir} --by agent`);
   write(printedArgs(doneCmd!).slice(1), atDone);
   expect(composition().status).toBe('done');
-  expect(obj(arr(composition().status_history).at(-1)).signoff).toBeNull();
+  expect(obj(arr(composition().status_history).at(-1))).not.toHaveProperty('signoff');
 });
 
 test('#490 agent guide remains below 10000 rendered bytes', () => {
@@ -1900,7 +1914,8 @@ test.each([
   const before = readFileSync(file);
   const report = nextProject(dir, CHAIN_NOW);
   expect(report.refusals).toEqual([]);
-  const signoff = report.moves.find(move => move.review_act?.kind === 'signoff' && move.review_act.stage === 'post-interview')!;
+  const signoff = report.moves.find(move => move.field === 'signoffs' && move.awaits === 'signoffs[stage=post-interview]')!;
+  expect(signoff).not.toHaveProperty('review_act');
   expect(signoff).toMatchObject({ role: 'human', command: null, unanswered_by_record: 'plan.steps',
     act: `numbered stage post-interview signs only on Create 1.27.x (unanswered by record: ${reason} in project.json); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)` });
   expect(readFileSync(file)).toEqual(before);
@@ -1926,7 +1941,8 @@ test.each([
   const before = readFileSync(join(dir, 'project.json'));
   const report = nextProject(dir, CHAIN_NOW);
   expect(report.refusals).toEqual([]);
-  const signoff = report.moves.find(move => move.review_act?.kind === 'signoff' && move.review_act.stage === 'rigging-interview')!;
+  const signoff = report.moves.find(move => move.field === 'signoffs' && move.awaits === 'signoffs[stage=rigging-interview]')!;
+  expect(signoff).not.toHaveProperty('review_act');
   expect(signoff).toMatchObject({ role: 'human', command: null, unanswered_by_record: 'plan.steps',
     act: `numbered stage rigging-interview signs only on Create 1.27.x (unanswered by record: ${reason}); use Create 1.27.x to keep writing, or adopt (docs/PROJECT.md#adopting-existing-numbered-outputs)` });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
@@ -2686,7 +2702,6 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
   testClock.set(new Date(acceptAt + 3000));
   for (const id of ['camera', 'timing', 'composition']) {
     stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
-    stepStatusCommand([id, 'at-checkpoint', dir, '--by', 'agent']);
     stepStatusCommand([id, 'done', dir, '--by', 'agent']);
   }
   expect(runMainCapture(['direction', '--adopt', dir], acceptAt + 3000)).toMatchObject({ code: 0, stderr: '' });
@@ -2786,7 +2801,6 @@ test('#579 after a rig-review reopen, next omits history rig versions and lapsed
   testClock.set(new Date(acceptV5At + 3000));
   for (const id of ['camera', 'timing', 'composition']) {
     stepStatusCommand([id, 'in-progress', dir, '--by', 'agent']);
-    stepStatusCommand([id, 'at-checkpoint', dir, '--by', 'agent']);
     stepStatusCommand([id, 'done', dir, '--by', 'agent']);
   }
   expect(
@@ -3002,10 +3016,10 @@ test('#656 after a reopen to rigging-interview with a lapsed post-interview sign
     field: 'reopens[0]',
     awaits: 'signoffs[stage=post-interview]',
     command: null,
-    review_act: { kind: 'signoff', stage: 'post-interview' },
     lapse: expect.objectContaining({ code: 'REOPEN_SIGNOFF_LAPSED' }),
   });
 
+  expect(postMoves[0]).not.toHaveProperty('review_act');
   const rigMoves = report.moves.filter(m => m.awaits === 'signoffs[stage=rigging-interview]');
   expect(rigMoves.some(m => m.command?.includes('--plan'))).toBe(false);
   expect(rigMoves.some(m => m.role === 'human' && m.command?.includes('signoff rigging-interview') && m.command.includes('--owner-chat'))).toBe(true);

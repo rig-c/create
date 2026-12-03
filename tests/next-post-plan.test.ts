@@ -99,7 +99,7 @@ test('#1131 next restores the composition plan after advancing to direction and 
   const planArgs = (id: string, order: number): string[] =>
     ['add', id, dir, '--by', 'agent', '--phase', 'post', '--order', String(order),
       '--does', 'Prepare the synthetic take.', '--produces', 'A looping take.',
-      '--rests-on', 'post_composition', '--bar', 'Match the selected choice.', '--checkpoint-proposed', 'false'];
+      '--rests-on', 'post_composition', '--bar', 'Match the selected choice.'];
   expect(planCommand(planArgs('composition-alias', 7), now++).exit).toBe(0);
   const [command] = addedRows();
   expect(command).toContain('rig-create plan add composition ');
@@ -151,7 +151,7 @@ test('an optional post approval retains its signed answer and plan after a repic
   const compositionStep = step(project, 'composition');
   expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(compositionStep.order),
     '--does', 'Prepare the reconfirmed four-second take.', '--produces', String(compositionStep.produces),
-    '--rests-on', 'post_composition,reference', '--bar', String(compositionStep.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+    '--rests-on', 'post_composition,reference', '--bar', String(compositionStep.bar)], now++).exit).toBe(0);
   expect(direction().exit).toBe(0);
   const repaired = read('project.json');
   expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: compositionStep, action: 'removed' }));
@@ -263,7 +263,7 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
   const previous = step(project, 'composition');
   expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
     '--does', 'Use the tiled composition.', '--produces', 'A 12-second take.', '--rests-on', 'post_composition',
-    '--bar', 'Match the cited composition.', '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+    '--bar', 'Match the cited composition.'], now++).exit).toBe(0);
 
   const sourcePath = 'specs/direction/compose-scene.json';
   const beforeScene = nextProject(dir, now);
@@ -338,7 +338,7 @@ test('#1228 DIRECTION_COMPOSE_CHOICE_MISMATCH and next name the accepted post_co
   const previous = step(project, 'composition');
   expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
     '--does', 'Use the shifted composition.', '--produces', 'A shifted take.', '--rests-on', 'post_composition',
-    '--bar', 'Match the cited composition.', '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+    '--bar', 'Match the cited composition.'], now++).exit).toBe(0);
 
   const sourcePath = 'specs/direction/compose-scene.json';
   const intentPath = 'specs/direction/intent.json';
@@ -476,7 +476,7 @@ test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['po
   const previous = step(read('project.json'), stepId);
   expect(planCommand(['replace', stepId, dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
     '--does', String(previous.does), '--produces', String(previous.produces), '--rests-on', ask,
-    '--bar', String(previous.bar), '--checkpoint-proposed', 'false'], now++).exit).toBe(0);
+    '--bar', String(previous.bar)], now++).exit).toBe(0);
   expect(stepStatusCommand([stepId, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
   expect(step(read('project.json'), stepId).status).toBe('in-progress');
 

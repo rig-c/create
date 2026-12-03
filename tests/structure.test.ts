@@ -81,9 +81,7 @@ function setup(density?: number, reopen = true, productionParts = false): string
 }
 function completeParts(dir: string): void {
   for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'at-checkpoint']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-    if (id === 'assemble') signoffCommand(['parts', dir, '--checkpoint', id, '--by', 'owner', '--verbatim-file', join(dir, 'words.txt')]);
-    stepStatusCommand([id, 'done', dir, '--by', 'agent']);
+    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
   }
 }
 function partsSign(dir: string, draft = 'shape', snapshot?: string): void {

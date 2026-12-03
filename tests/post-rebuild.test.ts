@@ -276,7 +276,7 @@ test('after a real Parts preview refusal, a fresh composition pick supersedes th
   const row = step(read('project.json'), 'composition');
   create(dir, now + 1, 'plan', 'replace', 'composition', '.', '--by', 'agent', '--phase', 'post',
     '--order', String(row.order), '--does', 'Compose the newly selected four-second take.',
-    '--produces', String(row.produces), '--rests-on', 'post_composition', '--bar', String(row.bar), '--checkpoint-proposed', 'false');
+    '--produces', String(row.produces), '--rests-on', 'post_composition', '--bar', String(row.bar));
   expect(nextProject(dir, now + 1).moves).toContainEqual(expect.objectContaining({
     command: expect.stringContaining('rig-create direction write '),
     act: expect.stringContaining('Cite only citations.composition'),
@@ -645,7 +645,7 @@ function windAmendmentWalk(withReplacements: boolean) {
     cite(row, question, answer);
     cli('plan', 'add', row, '.', '--by', 'agent', '--phase', 'post', '--order', String(index + 7),
       '--does', `Prepare ${row} for the synthetic take.`, '--produces', `A recorded ${row} result.`,
-      '--rests-on', question, '--bar', 'Match the recorded choice.', '--checkpoint-proposed', 'false');
+      '--rests-on', question, '--bar', 'Match the recorded choice.');
   }
   cli('signoff', 'post-interview', '.', ...relay('initial-post-plan', 'The synthetic post plan matches the initial choices.'));
   const historicalPost = project();
@@ -913,11 +913,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const checked = next();
   const printed = formatNext(checked);
   noInterviewMoves(checked);
-  expect(checked.moves.filter(move => move.role === 'human'), printed).toEqual([{
-    role: 'human', field: 'signoffs', awaits: 'signoffs[stage=direction-review]',
-    command: `rig-create signoff direction-review ${dir} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'`,
-    act: expect.stringMatching(/^optional: if the owner said something about direction-review,/),
-  }]);
+  expect(checked.moves.filter(move => move.role === 'human'), printed).toEqual([]);
   expect([...checked.awaits].sort(), printed).toEqual([
     'plan.steps[camera].status', 'plan.steps[composition].status', 'plan.steps[timing].status',
   ]);

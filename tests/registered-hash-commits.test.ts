@@ -709,7 +709,7 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
   success(cli(
     postRepo, (pt += 1000), 'plan', 'add', 'composition', postRepo.dir, '--by', 'agent', '--phase', 'post', '--order', '7',
     '--does', 'Prepare synthetic composition.', '--produces', 'Synthetic composition evidence.', '--rests-on', 'post_composition',
-    '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
+    '--bar', 'Retain the proposed synthetic result.',
   ));
   const composeScenePath = 'specs/direction/compose-scene.json';
   putJson(postRepo, composeScenePath, unkeyed);
@@ -1054,7 +1054,7 @@ test('#1186 Git exclusions (.gitignore, nested .gitignore, and info/exclude) ref
   success(cli(
     repo, (t += 1000), 'plan', 'add', 'composition', repo.dir, '--by', 'agent', '--phase', 'post', '--order', '7',
     '--does', 'Prepare synthetic composition.', '--produces', 'Synthetic composition evidence.', '--rests-on', 'post_composition',
-    '--bar', 'Retain the proposed synthetic result.', '--checkpoint-proposed', 'false',
+    '--bar', 'Retain the proposed synthetic result.',
   ));
   const excludedComposeScene = 'specs/scratch/unkeyed-compose.json';
   const unkeyed = keyedSceneDoc(1);

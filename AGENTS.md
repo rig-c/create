@@ -36,7 +36,8 @@ Read this before choosing work. It ranks every issue in this repository.
    and the owner's `--by`. Interview picks still bind the displayed set and
    option ids. A signoff recorded on `current.<kind>` binds the live
    recorded output and quotes the owner's words, when they were said and who
-   relayed them; it never gates progression. The numbered verdict and
+   relayed them; it never gates progression. Use `signoff` directly when the
+   owner volunteers a signoff. The numbered verdict and
    stage-review signoff writers (`review`, `parts-review`, and numbered
    `signoff parts-review|rig-review|direction-review`) and Review act signoff,
    checkpoint, and interview-pick ingestion routes are retired; `job open --draft`
@@ -51,9 +52,9 @@ Read this before choosing work. It ranks every issue in this repository.
    issue; it never counts as done even when `check` passes.
 
    Direct owner instructions provide authority. Record the operator,
-   reason file and owner's exact words through `plan checkpoint-withdraw` or
-   `plan bar-amend`. Neither creates or replaces a verdict, pick, correction
-   or signature. If implementation is difficult or regressive, give grounded
+   reason file and owner's exact words through `plan bar-amend`. It does
+   not create or replace a verdict, pick, correction or signature. Older
+   checkpoint answers, signatures and withdrawals remain historical evidence. If implementation is difficult or regressive, give grounded
    pushback to the owner through HQ before acting.
 4. **Pilot projects exist to exercise the cycle.** A pilot that stalls is a
    measurement of the tools. Fix the tool, not the pilot.
@@ -154,7 +155,7 @@ and refuse an existing path. Held by `tests/generator-check-table.test.ts`.
 | Script | Exact check invocation | What it verifies |
 | --- | --- | --- |
 | `scripts/generate-adopted-animations-fixture.ts` | `bun scripts/generate-adopted-animations-fixture.ts <fresh dir> --check` | `tests/fixtures/adopted-animations/` reproduced through released rig registration and review writers, followed by current rig and Parts adoption. |
-| `scripts/generate-collection-pin-fixture.ts` | `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` | `tests/fixtures/collection-pin.json` reproduced through the collection pin writer. |
+| `scripts/generate-collection-pin-fixture.ts` | `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` | `tests/fixtures/collection-pin.json` reproduced through the collection pin writer with a seeded historical explicit lock. |
 | `scripts/generate-composed-direction-fixture.ts` | `bun scripts/generate-composed-direction-fixture.ts --check`; `bun scripts/generate-composed-direction-fixture.ts --clip --check`; `bun scripts/generate-composed-direction-fixture.ts --wind --check` | Input inventories, bytes and Parts `rig` + `check` builds for `templates/example-composed-direction/`, `templates/example-composed-clip/` and `templates/example-composed-wind/`. |
 | `scripts/generate-correction-fixture.ts` | `bun scripts/generate-correction-fixture.ts <fresh dir> --check` | `tests/fixtures/correction-api-path/` consumer correction records and review-read receipts. |
 | `scripts/generate-current-direction-correction-fixture.ts` | `bun scripts/generate-current-direction-correction-fixture.ts <fresh dir> --check` | `tests/fixtures/correction-current-direction/` current-path direction correction files through the public writers. |

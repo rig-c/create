@@ -1,7 +1,6 @@
 import { checkExampleParts } from '../scripts/generate-example-parts.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { checkInputs } from '../src/inputs.ts';
-import { planCommand } from '../src/plan-writers.ts';
 import { checkpointProblem } from '../src/signable.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { afterEach, expect, test } from 'bun:test';
@@ -473,6 +472,31 @@ function stageQuestions(extra: readonly string[] = []) {
   }
   return { root, paths, file: join(root, 'project.json') };
 }
+
+test('public job open rejects --plan before reading the project', () => {
+  const root = mkdtempSync(join(tmpdir(), 'create-job-retired-plan-'));
+  roots.push(root);
+  const cli = join(import.meta.dir, '../src/cli.ts');
+  const result = Bun.spawnSync([process.execPath, ...jobRuntimeExecArgv(), cli,
+    'job', 'open', root, '--reviewer', 'reviewer', '--role', 'owner', '--plan'], { stdout: 'pipe', stderr: 'pipe' });
+  expect(result.exitCode).toBe(2);
+  expect(result.stdout.toString()).toBe('');
+  expect(result.stderr.toString()).toContain('JOB_BINDING_INVALID:');
+  expect(result.stderr.toString()).toContain('job open --plan was removed');
+  expect(readdirSync(root)).toEqual([]);
+});
+
+test('retained plan publication still resolves its sealed step bindings', () => {
+  const root = join(import.meta.dir, '../templates/example-current');
+  const bytes = readFileSync(join(root, 'project.json'));
+  const project = JSON.parse(bytes.toString('utf8')) as { plan: { steps: JsonObject[] } };
+  const request = { root, record: { path: 'project.json' as const, sha256: jobHash(bytes) }, result: { kind: 'plan' as const } };
+  const inventory = readRecordPublished({ ...request, phase: 'inventory' }, EXAMPLE_NOW);
+  const retained = readRecordPublished({ ...request, phase: 'retained', parts: inventory.parts }, EXAMPLE_NOW);
+  expect(retained).toEqual(inventory);
+  expect(retained.plan.steps).toEqual(project.plan.steps.map(step => ({ id: String(step.id), hash: stepHash(step) })));
+  expect(retained.subjects).toEqual([]);
+});
 
 test('#558 a single pending set keeps the singular result and reader bytes', () => {
   const { root, file, paths } = stageQuestions();
@@ -1451,11 +1475,12 @@ test('normal publication omits only the withdrawn checkpoint and retains its sig
   assemble.status = 'at-checkpoint'; assemble.status_history = [];
   project.signoffs = (project.signoffs as JsonObject[]).filter(signoff => signoff.checkpoint !== 'assemble');
   writeFileSync(join(root, 'project.json'), JSON.stringify(project));
-  const reason = join(root, 'reason.txt'); const quote = join(root, 'quote.txt');
-  writeFileSync(reason, 'Retire one checkpoint.'); writeFileSync(quote, 'Keep its evidence.');
   const hash = stepHash(assemble);
   expect(checkpointProblem(project, 'parts', 'assemble')).toBeNull();
-  expect(planCommand(['checkpoint-withdraw', 'assemble', root, '--by', 'operator', '--reason-file', reason, '--quote-file', quote], now).exit).toBe(0);
+  plan.checkpoint_withdrawals = [{ schema: 'rig-create/checkpoint-withdrawal@1', step: structuredClone(assemble),
+    sha256: hash, generation: 0, by: 'operator', at: new Date(now).toISOString(), reason: 'Retire one checkpoint.',
+    verbatim: 'Keep its evidence.' }];
+  writeFileSync(join(root, 'project.json'), JSON.stringify(project));
   const after = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
   expect(checkpointProblem(after, 'parts', 'assemble')).not.toBeNull();
   const path = prepareDraftManifest(root, after, 'chain');

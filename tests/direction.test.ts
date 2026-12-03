@@ -16,6 +16,7 @@ import { directionFixture } from './direction-fixture.ts';
 import { clockedCli, tempDir } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedReviewPackage, seedRetainedScene } from './numbered-seed.ts';
 import { TEST_NOW, checkProject, correctionCommand, checkCorrections, assertCorrectionApproval, checkDirections, advanceCommand, directionCommand, planCommand, handoff, signoffCommand, testClock } from './clock.ts';
+import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 
 afterEach(() => testClock.reset());
 /** A reopen of the filled example to post or post-interview voids its direction-review sign-off and acceptance (#220). */
@@ -25,7 +26,7 @@ function setup() { const dir = join(tempDir(), 'tiny'); const f = directionFixtu
 function write(dir: string, n = 2) { return seedRetainedDirectionPost(['write', String(n), dir, '--file', 'evidence/input.json', '--rig', '1'], testClock.now()); }
 function refuses(code: string, fn: () => unknown) { try { fn(); throw Error(`expected ${code}`); } catch (e) { expect((e as { code: string }).code).toBe(code); } }
 function checked(dir: string, p?: JsonObject) { const ctx = { dir, project: p ?? JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')), refusals: [] as Finding[] }; checkDirections(ctx); return ctx.refusals.map(f => f.code); }
-function recordDescribed(f: ReturnType<typeof setup>) { testClock.set(new Date('2026-11-04T09:10:00Z')); correctionCommand(['record', f.dir, '--id', 'frame', '--path', 'described', '--stage', 'direction-review', '--version', '2', '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]); }
+function recordDescribed(f: ReturnType<typeof setup>) { testClock.set(new Date('2026-11-04T09:10:00Z')); retainedCorrectionCommand(['record', f.dir, '--id', 'frame', '--path', 'described', '--stage', 'direction-review', '--version', '2', '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]); }
 
 test('seeded direction posts and correction writers replay a described closure on the frozen probe build', () => {
   const dir = join(tempDir(), 'direction-probe');
@@ -40,12 +41,12 @@ test('seeded direction posts and correction writers replay a described closure o
   testClock.set('2026-11-04T09:10:00Z');
   expect(write(dir).exit).toBe(0);
   testClock.set('2026-11-04T09:20:00Z');
-  expect(correctionCommand(['record', dir, '--id', 'frame', '--stage', 'direction-review', '--path', 'described',
+  expect(retainedCorrectionCommand(['record', dir, '--id', 'frame', '--stage', 'direction-review', '--path', 'described',
     '--version', '2', '--by', 'user', '--verbatim-file', join(dir, 'words.txt')]).exit).toBe(0);
   testClock.set('2026-11-04T09:30:00Z');
   expect(seedRetainedDirectionPost(['write', '3', dir, '--file', 'evidence/revised-input.json', '--rig', '1'], testClock.now()).exit).toBe(0);
   testClock.set('2026-11-04T09:40:00Z');
-  expect(correctionCommand(['resolve', 'frame', dir, '--version', '3', '--by', 'agent',
+  expect(retainedCorrectionCommand(['resolve', 'frame', dir, '--version', '3', '--by', 'agent',
     '--reasoning-file', join(dir, 'reasoning.txt')]).exit).toBe(0);
 
   for (const path of ['evidence/direction/v2.json', 'evidence/direction/v3.json']) {
@@ -304,7 +305,7 @@ test('removed direction patch flags refuse byte-identically on both correction a
   const f = setup();
   write(f.dir);
   const before = readFileSync(join(f.dir, 'project.json'));
-  expect(() => correctionCommand(['record', f.dir, '--id', 'frame', '--path', 'made', '--stage', 'direction-review', '--version', '2', '--direction-patch-file', 'evidence/patch.json', '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]))
+  expect(() => correctionCommand(['record', f.dir, '--id', 'frame', '--path', 'made', '--stage', 'direction-review', '--direction-patch-file', 'evidence/patch.json', '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]))
     .toThrow(expect.objectContaining({ code: 'CORRECTION_DIRECTION_PATCH_FILE_REMOVED', exitCode: 2 }));
   expect(() => directionCommand(['patch', '3', f.dir, '--patch-file', 'evidence/patch.json']))
     .toThrow(expect.objectContaining({ code: 'NUMBERED_WRITER_REMOVED', exitCode: 2 }));
@@ -324,7 +325,7 @@ test('legacy direction_origin.patch and correction patch bindings warn under DIR
   p.corrections = [{ schema: 'rig-create/correction@2', id: 'frame', path: 'made', by: 'user', at: '2026-11-04T09:10:00Z', verbatim: 'Tighten framing', stage: 'direction-review', on: identity, artifact: { kind: 'direction-patch', patch: { path: 'evidence/missing-patch.json', sha256: 'a'.repeat(64) }, state: 'preview/pending', result: null }, outcome: null, resolves: null }];
   f.save(p);
   const before = readFileSync(join(f.dir, 'project.json'));
-  expect(() => correctionCommand(['resolve', 'frame', f.dir, '--version', '2', '--by', 'agent', '--reasoning-file', join(f.dir, 'reasoning.txt')]))
+  expect(() => correctionCommand(['resolve', 'frame', f.dir, '--by', 'agent', '--reasoning-file', join(f.dir, 'reasoning.txt')]))
     .toThrow(expect.objectContaining({ code: 'CORRECTION_DIRECTION_PATCH_FILE_REMOVED', exitCode: 2 }));
   expect(readFileSync(join(f.dir, 'project.json'))).toEqual(before);
   const dirCtx = { dir: f.dir, project: p, refusals: [] as Finding[], warnings: [] as Finding[] };
@@ -574,7 +575,7 @@ test('N/A fixed camera validates through checkProject; two keys refuse citation 
   testClock.set(testClock.now() + 1_000);
   expect(planCommand(['add', 'camera', dir, '--by', 'agent', '--phase', String(step.phase), '--order', String(step.order),
     '--does', String(step.does), '--produces', String(step.produces), '--rests-on', (step.rests_on as string[]).join(','),
-    '--bar', String(step.bar), '--checkpoint-proposed', String(step.checkpoint_proposed)]).exit).toBe(0);
+    '--bar', String(step.bar)]).exit).toBe(0);
   const replaced = (JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject).plan as JsonObject;
   expect(replaced.replaced).toEqual([...objects(plan.replaced), expect.objectContaining({ step, action: 'removed' })]);
   testClock.set(TEST_NOW + 24 * 60 * 60_000);

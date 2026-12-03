@@ -8,14 +8,13 @@ import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj, retimeFixture } from './fixtures.ts';
 import { partsCheckBytes, PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
-import { advanceCommand, checkProject, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
+import { advanceCommand, checkProject, stepStatusCommand, testClock } from './clock.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
 const save = (dir: string, project: JsonObject): void => writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
 const codes = (dir: string): string[] => checkProject(dir).refusals.map(f => f.code);
 const report = (): JsonObject => JSON.parse(partsCheckBytes().toString('utf8')) as JsonObject;
 const bytesOf = (value: JsonObject): string => `${JSON.stringify(value, null, 2)}\n`;
-function words(dir: string): string { const path = join(dir, 'words.txt'); writeFileSync(path, 'Move the synthetic parts to review.\n'); return path; }
 function advance(dir: string, flags: string[] = [], stage = 'rigging', json = false): string {
   return advanceCommand([stage, dir, ...flags, ...(json ? ['--json'] : [])]).stdout;
 }
@@ -36,8 +35,7 @@ function partsDone(): string {
     for (const raw of arr(obj(p.plan).steps)) obj(raw).status = 'pending';
   });
   for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'at-checkpoint', 'done']) {
-      if (id === 'assemble' && status === 'done') signoffCommand(['parts', dir, '--checkpoint', id, '--by', 'owner', '--verbatim-file', words(dir)]);
+    for (const status of ['in-progress', 'done']) {
       stepStatusCommand([id, status, dir, '--by', 'agent']);
     }
   }

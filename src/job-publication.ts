@@ -827,6 +827,7 @@ function currentPaintingReference(
 
 export interface CurrentPublicationInspection {
   readonly manifestBytes: Buffer;
+  readonly legacyManifestBytes?: Buffer;
   readonly parts: JobPublishedContext['parts'];
   readonly partIds: readonly string[];
   readonly closureFiles: { path: string; sha256: string }[];
@@ -994,7 +995,7 @@ export function inspectCurrentPublication(
     if (painting && !images.some(image => image.role === 'painting')) {
       references.unshift(painting.reference);
     }
-    const manifest = {
+    const legacyManifest = {
       schema: 'rig-review/1',
       id: 'create',
       revision,
@@ -1011,9 +1012,11 @@ export function inspectCurrentPublication(
         side: ['parts.issues', 'act.submit'],
       },
     };
+    const manifest = painting ? { ...legacyManifest, producer: { source: painting.file.path } } : legacyManifest;
     const closureFiles = [...seals].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([path, sha256]) => ({ path, sha256 }));
     return {
       manifestBytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`),
+      ...(painting ? { legacyManifestBytes: Buffer.from(`${JSON.stringify(legacyManifest, null, 2)}\n`) } : {}),
       parts: {
         enumeratorVersion: partsEnumerator.version,
         manifest: { path: manifestPath, sha256: jobHash(manifestBuf) },
@@ -1152,9 +1155,10 @@ function readCurrentPublished(
   if (selector.record !== recordHash || path !== CURRENT_LIVE_MANIFEST) {
     refuse('JOB_PUBLICATION_INVALID', 'project.json: current publication result differs from its committed record or manifest path; rerun rig-create job open --current');
   }
-  const { manifestBytes, parts, partIds, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, selector.output, recordHash);
+  const { manifestBytes, legacyManifestBytes, parts, partIds, closureFiles, chestLandmarks } = inspectCurrentPublication(root, project, selector.output, recordHash);
   const manifestDisk = publicationFile(root, CURRENT_LIVE_MANIFEST);
-  if (!manifestDisk.equals(manifestBytes)) {
+  // Pending publications can still point to the exact manifest written before the source declaration.
+  if (!manifestDisk.equals(manifestBytes) && !legacyManifestBytes?.equals(manifestDisk)) {
     refuse('JOB_PUBLICATION_INVALID', `project.json.current.${selector.output}: ${CURRENT_LIVE_MANIFEST} differs from the expected current manifest; rerun rig-create job open --current ${selector.output}`);
   }
   const files = [...closureFiles, { path: CURRENT_LIVE_MANIFEST, sha256: jobHash(manifestDisk) }]

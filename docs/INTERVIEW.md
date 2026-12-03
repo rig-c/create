@@ -466,6 +466,12 @@ it means they look again.
 
 ## Post-production choices on the recorded rig
 
+Use the [current `post_composition` option set](../templates/example-current/evidence/interview/post_composition.json)
+as the example for a recorded rig. Its `current-rig` context binds `current.rig`.
+The same example includes the [Parts compose scene](../templates/example-current/specs/direction/compose-scene.json)
+and [direction intent](../templates/example-current/specs/direction/intent.json)
+that carry the selected composition into direction.
+
 Record the current rig and inspect it at a fixed view before discussing
 direction. Share the recorded rig's Review link once in chat at the
 rig handoff. After recording fresh motion and advancing to `direction`, offer `post_composition`
@@ -885,7 +891,8 @@ parts contexts remain historical evidence.
 ## Per-ask choices (interview@2)
 
 Use this format for the current `post_composition` choice and when reading or
-completing already registered individual choices.
+completing already registered individual choices. For `post_composition`, start
+with the [current worked option set](../templates/example-current/evidence/interview/post_composition.json).
 
 New projects explicitly adopt `interview.order.spec: "rig-create/stage-order@2"`,
 with `adopted_at` for the split order and `choices_adopted_at` for choices.
@@ -947,9 +954,11 @@ The agent writes a retained file, for example `evidence/interview/motion-001.jso
 ```
 
 The sketch omits the remaining motion asks and context bindings; it is not a
-valid filled record. Use the complete writer-generated
+valid filled record. For the legacy numbered workflow, use the writer-generated
 [consumer fixture](../templates/example-interview-choice.json) and raw
-[option snapshots](../templates/example-interview-options/) for executable data.
+[option snapshots](../templates/example-interview-options/). The
+[numbered `post_composition` snapshot](../templates/example-interview-options/example-post-composition.json)
+uses the legacy `rig` context with `rig_version`.
 The full file is the snapshot as shown. Identity is `(raw file sha, ask id,
 option id)`; ids are unique within each ask. A redraft uses a new set id and
 file; never overwrite an already bound file. Hash raw UTF-8 bytes, not a

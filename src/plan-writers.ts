@@ -8,6 +8,7 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 
 import { asArray, checkProject, isObject } from './check.ts';
+import { PHYSICS_PLAN_STEP } from './current.ts';
 import { readProject } from './feedback.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
@@ -76,7 +77,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     if (value !== undefined) patch[field] = value;
   }
   if (physicsRequired !== undefined) {
-    if (id !== 'constraints') usage('physics requirement flags belong to the rig constraints row');
+    if (id !== PHYSICS_PLAN_STEP) usage('physics requirement flags belong to the rig constraints row');
     patch.physics_required = physicsRequired;
   }
   const amendingBar = action === 'bar-amend';
@@ -163,7 +164,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }
       const updated = steps.find(step => isObject(step) && step.id === id);
-      if (updated && id === 'constraints') {
+      if (updated && id === PHYSICS_PLAN_STEP) {
         if ((physicsRequired !== undefined || updated.physics_required === true) && updated.phase !== 'rig') {
           usage('physics requirement flags belong to the rig constraints row');
         }

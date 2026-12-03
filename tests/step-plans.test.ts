@@ -181,9 +181,6 @@ test('#983 every source site that reads an interview value is listed in INTERVIE
   for (const file of readdirSync(src).filter(name => name.endsWith('.ts') && name !== 'stages.ts')) {
     for (const line of readFileSync(join(src, file), 'utf8').split('\n')) {
       if (!READ_SITE.test(line)) continue;
-      // The rig physics check reads the id, phase and flag on a validated plan step.
-      if (file === 'check.ts' && line.trim() ===
-        "if (steps.some(step => step.id === 'constraints' && step.phase === 'rig' && step.record.physics_required === true)") continue;
       for (const id of GUIDE_IDS) if (line.includes(`'${id}'`)) found.add(`${file} ${id}`);
     }
   }

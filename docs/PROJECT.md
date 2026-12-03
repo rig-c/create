@@ -2429,8 +2429,9 @@ checks every live pilot for new same-day refusals.
 ### Scene option context
 
 A post option set uses a `scene`, `current-rig`, `adopted-rig` or numbered `rig`
-context (`rig-create next` prints `post_option_context` once `current.rig` is
-recorded). The `adopted-rig` kind is
+context. Once `current.rig` is recorded, run `rig-create next <dir> --json`
+and copy `post_option_context` into the option set's `context`.
+The `adopted-rig` kind is
 `{kind:"adopted-rig", target:{subject:"current.rig", record_sha256, files_sha256}, run?:{path,sha256}}`,
 where `record_sha256` hashes compact recursively key-sorted `current.rig` JSON
 and `run` copies `current.rig.run` when present. The numbered `rig` kind

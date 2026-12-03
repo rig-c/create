@@ -418,7 +418,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0 };
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
-      ...h.files.map(file => `  ${file.path} (sha256 ${file.sha256})`),
+      `  recorded files: ${h.files.length} (use --json for paths and SHA-256 hashes)`,
       ...(h.unmeasured ?? []).map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
     exit: 0,
   };

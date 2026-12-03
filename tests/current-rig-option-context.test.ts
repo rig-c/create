@@ -417,13 +417,12 @@ test('#1150 registers a current-rig post option set from next with no hand-compu
 
   const jsonReport = JSON.parse(nextCommand([dir, '--json'], draftTime).stdout) as NextReport;
   const textReport = nextCommand([dir], draftTime).stdout;
-  const textLine = textReport.split('\n').find(line => line.startsWith('  post_option_context: '));
-  expect(textLine).toBeDefined();
-  const fromNext = JSON.parse(textLine!.slice('  post_option_context: '.length)) as JsonObject;
-  expect(jsonReport.post_option_context).toEqual(fromNext);
+  const fromNext = jsonReport.post_option_context!;
   expect(fromNext).toMatchObject({ kind: 'current-rig', target: { subject: 'current.rig' } });
+  expect(textReport).not.toContain(JSON.stringify(fromNext));
 
   const project = load(dir);
+  expect(fromNext).toEqual(optionContext(project, stage, draftTime, dir));
   const item = collectItems(project, { collection: null }).find(entry => entry.id === questionId)!;
   const { set: templateSet } = optionFile(dir, obj(obj(item.raw).choice).set);
   const before = readFileSync(recordFile);
@@ -454,7 +453,7 @@ test('#1150 registers a current-rig post option set from next with no hand-compu
     }));
   expect(readFileSync(recordFile)).toEqual(before);
 
-  // Registering with the exact context printed by next needs no hand-computed hash.
+  // Registering with the context from next --json needs no hand-computed hash.
   const freshPath = 'evidence/interview/camera-from-next.json';
   writeFileSync(join(dir, freshPath), JSON.stringify({
     ...templateSet, id: 'camera-from-next', drafted_at: draftedAt, context: fromNext,
@@ -473,4 +472,6 @@ test('#1150 registers a current-rig post option set from next with no hand-compu
     field: 'interview.post.items[camera_depth].guide.pending_options',
     fix: expect.stringContaining('current-rig'),
   }));
+  const staleText = nextCommand([dir], Date.parse(rebuiltAt)).stdout;
+  expect(staleText.match(/^    rig-create next .+ --json$/gm)).toHaveLength(1);
 });

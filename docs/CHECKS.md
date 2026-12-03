@@ -1196,8 +1196,9 @@ answers remain unchanged. See INTERVIEW.md for the frozen shapes and writers.
 
 After a rig replacement on the current path, `rig-create next` lists the post
 answers whose retained option sets bind the replaced rig. Draft each named set
-against `post_option_context`, register it with `interview-options`, and relay
-the owner's pick with `interview-answer --owner-chat` before direction writing.
+against `post_option_context` from `rig-create next <dir> --json`, register it with
+`interview-options`, and relay the owner's pick with `interview-answer --owner-chat`
+before direction writing.
 
 `INTERVIEW_PAINTING_FIRST_SINCE = 2026-11-24T00:00:00Z` dates source interview
 option sets by `drafted_at`. At or after that instant, `context.files` puts the

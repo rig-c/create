@@ -10,7 +10,7 @@ import { plantLegacyReopen, fixture, retainSignoffs, arr, obj, step } from './fi
 import { stageIndex } from '../src/stages.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
-import { agentCall, pendingJobActs, pendingJobAsksForTarget, jobActsText, shellWord, type PendingJobAct } from '../src/job-acts.ts';
+import { agentCall, pendingJobActs, pendingJobAsksForTarget, jobActsText, shellWord, type IngestedJobAct, type PendingJobAct } from '../src/job-acts.ts';
 import { amendCommand, testClock } from './clock.ts';
 import { acknowledgePublication, enqueuePublication, JOB_BINDING_FILE, writePrivateJson, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
@@ -1384,6 +1384,25 @@ test('job acts asks for a working config only in the numbered chest comment comm
   expect(current?.runnable_command).toBe(command);
 });
 
+test('#1374 job acts summarizes ingested acts and keeps pending comments and commands', () => {
+  const at = '2026-12-03T00:00:00.000Z';
+  const ingested: IngestedJobAct[] = [{
+    askId: 'recorded-ask', actId: 'recorded-act', kind: 'interview-picks',
+    subject: 'question reference', at, recorded: 'interview.framing[reference].answer',
+  }];
+  const command = 'rig-create comment --from-review pending-act';
+  const pending: PendingJobAct = {
+    actId: 'pending-act', kind: 'comments', subject: 'record', at,
+    value: { comments: [{ text: 'Keep the original frame.' }] }, args: ['comment', '--from-review', 'pending-act'], command,
+  };
+  expect(jobActsText({ acts: [], ingested, asked: 2 }))
+    .toBe('job: no un-ingested acts; 1 already ingested for 2 current ask(s)');
+  expect(jobActsText({ acts: [pending], ingested, asked: 2 })).toBe([
+    `pending-act comments record at ${at}`, '  comment: Keep the original frame.', `  ${command}`,
+    'job: 1 already ingested for 2 current ask(s)',
+  ].join('\n'));
+});
+
 test('merged record-mode host lists finalized picks and its printed writer command ingests them', async () => {
   const { root, view, value } = await openMotionQuestion();
   const act = await view.act('interview-picks', 'interview-picks', value);
@@ -1395,18 +1414,18 @@ test('merged record-mode host lists finalized picks and its printed writer comma
   const offered = nextProject(root).moves.filter(move => move.command?.includes('--question motion'));
   expect(offered).toHaveLength(1);
   seedStoredInterviewPicksAnswer(root, act, { now: testClock.now() });
-  // #738: an empty pending list names the act already ingested for the current ask.
+  // #738: an empty pending list accounts for the act already ingested for the current ask.
   const after = JSON.parse((await cli(root, ['job', 'acts', root, '--json'])).stdout);
   expect(after.acts).toEqual([]);
   expect(after.asked).toBe(1);
   expect(after.ingested).toEqual([{ askId: expect.any(String), actId: act.actId, kind: 'interview-picks', question: 'motion',
     subject: 'question motion', at: act.at, recorded: 'interview.waypoints[motion].guide' }]);
   const text = await cli(root, ['job', 'acts', root]); expectExit0(text);
-  expect(text.stdout).toContain('job: no un-ingested acts; 1 already ingested for 1 current ask(s)');
-  expect(text.stdout).toContain(`${act.actId} interview-picks question motion at ${act.at}\n  already recorded at interview.waypoints[motion].guide; no ingest needed`);
+  expect(text.stdout).toBe('job: no un-ingested acts; 1 already ingested for 1 current ask(s)\n');
   const timeout = await cli(root, ['job', 'acts', root, '--wait', '--timeout-ms', '1']);
   expect(timeout.exit).toBe(3); expect(timeout.stderr).toContain('JOB_NEXT_TIMEOUT');
-  expect(timeout.stderr).toContain(`1 already ingested for 1 current ask(s) (${act.actId} question motion -> interview.waypoints[motion].guide)`);
+  expect(timeout.stderr).toContain('1 already ingested for 1 current ask(s)');
+  expect(timeout.stderr).not.toContain(act.actId);
   // #738: next shows the guide as answered and offers no second publication of the question.
   const report = nextProject(root);
   expect(report.refusals.map(({ code, field }) => ({ code, path: field }))).toEqual([stalePlanStep('motion')]);

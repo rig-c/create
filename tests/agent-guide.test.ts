@@ -375,9 +375,9 @@ test('#1325 the rendered guide opens with a generated-file notice naming package
   expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
 });
 
-test('#1150 the rendered guide takes post_option_context from next instead of hand-hashing the rig', () => {
+test('#1150 the rendered guide takes post_option_context from next --json', () => {
   const guide = renderAgentGuide();
-  expect(guide).toContain('copy\n   `post_option_context` from `rig-create next` into `context`');
+  expect(guide).toContain('copy\n   `post_option_context` from `rig-create next --json` into `context`');
   expect(guide).not.toContain('recursively key-sorted');
   expect(guide).not.toContain('target.record_sha256');
   expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);

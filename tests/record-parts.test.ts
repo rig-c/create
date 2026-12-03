@@ -143,7 +143,8 @@ test('record parts writes current.parts with the §1.3 shape and renames the pro
   const run = JSON.parse(readFileSync(join(dir, NEXT, 'run.json'), 'utf8')) as JsonObject;
   expect(run.wrapper_pngs).toEqual(FULL_PNGS.map(path =>
     ({ role: 'full', path, sha256: binding(dir, `${LAYERS_DIR}/${path}`).sha256 })));
-  expect(record(dir).exit).toBe(0);
+  const result = record(dir);
+  expect(result.exit).toBe(0);
   expect(existsSync(join(dir, NEXT))).toBe(false);
   expect(treeDigest(join(dir, 'outputs/parts'))).toEqual(producerBytes);
   const node = parts(dir);
@@ -152,6 +153,7 @@ test('record parts writes current.parts with the §1.3 shape and renames the pro
   expect(node.built_from).toEqual([
     ...FULL_PNGS.map(path => `${LAYERS_DIR}/${path}`), LAYERS_MANIFEST, PAINTING, CONFIG,
   ].sort().map(path => binding(dir, path)));
+  expect(result.stdout).toMatch(/^record parts: outputs\/parts recorded \(\d+ files, \d+ bytes\); built from 9 inputs$/);
   expect(node.run).toEqual({ path: 'outputs/parts/run.json', sha256: sha(readFileSync(join(dir, 'outputs/parts/run.json'))) });
   expect(node.report).toEqual({ path: 'outputs/parts/check/parts-check.json', sha256: sha(readFileSync(join(dir, 'outputs/parts/check/parts-check.json'))) });
   const files = node.files as { path: string; sha256: string }[];
@@ -162,6 +164,16 @@ test('record parts writes current.parts with the §1.3 shape and renames the pro
   expect(after.refusals).toEqual(before.refusals);
   expect(codes(after.warnings, 'OUTPUT_STALE')).toBe(0);
   expect(codes(after.warnings, 'REBUILD_ARGS_UNRECORDED')).toBe(0);
+});
+
+test('#1374 record parts --json returns the complete record with input paths and hashes', () => {
+  const dir = project({ withLedger: false });
+  const result = recordCommand(args(dir, ['--json']), testClock.now());
+  expect(result.exit).toBe(0);
+  expect(JSON.parse(result.stdout)).toEqual(parts(dir));
+  expect(parts(dir).built_from).toEqual([
+    ...FULL_PNGS.map(path => `${LAYERS_DIR}/${path}`), LAYERS_MANIFEST, PAINTING, CONFIG,
+  ].sort().map(path => binding(dir, path)));
 });
 
 test('the signed example with live row T1 refuses a missing ledger report without changing either parts tree or the record', () => {

@@ -1122,8 +1122,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const stderr = [notice, replacementWarning, migrationWarning, commitWarning,
       unboundPngs && `rig-create: WARN ${unboundPngs.code}: ${unboundPngs.message}`].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
-    const inputs = details.built_from.map(binding => binding.path).join(', ');
-    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputs ? `; built from ${inputs}` : ''}`;
+    const inputCount = details.built_from.length;
+    const inputs = kind === 'parts' ? `${inputCount} ${inputCount === 1 ? 'input' : 'inputs'}`
+      : details.built_from.map(binding => binding.path).join(', ');
+    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputCount ? `; built from ${inputs}` : ''}`;
     return { stdout: json ? JSON.stringify(node, null, 2) : summary,
       exit: 0, ...(stderr ? { stderr } : {}) };
   } catch (error) {

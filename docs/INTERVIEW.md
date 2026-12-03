@@ -453,6 +453,11 @@ register a fresh set and relay the resulting pick. Keep reading `next`
 through the direction work. Option sets keep the `post-interview` stage
 identity in their evidence.
 
+In a value option's `fragment.compose.character.offset`, write `[x, y]` in
+canvas pixels. Positive x moves right. Positive y moves down and negative y
+moves up. For example, use `compose.character.offset: [0, 60]` to move the
+character 60 pixels down from `[0, 0]`.
+
 A rebuilt rig carries a still-valid retained choice. If the rebuild
 invalidates its camera or timing authority, follow `next` to render a new
 composition set and relay one pick. Write the replacement direction with the

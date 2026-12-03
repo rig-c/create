@@ -728,6 +728,12 @@ If `outputs/rig` already has the combined Parts compose layout, point the
 character there and the writer verifies it in place. Register plate bytes
 as inputs or through the prepared-input chain.
 
+Copy the picked `compose.character.offset` directly to `characters[0].offset`.
+The [Parts compose contract][parts-compose] places the character's stage
+top-left corner at `[x, y]` in canvas pixels, measured from the canvas's
+top-left. Positive x moves right, positive y moves down and negative y moves
+up. For example, `[0, 60]` places the character 60 pixels below `[0, 0]`.
+
 Put exactly `{take:{duration,loop:true},citations:{composition}}`
 in `specs/direction/intent.json`. Duration must be positive and finite and
 match the picked candidate, the Parts scene's idle and the compiled idle.
@@ -820,6 +826,7 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
+[parts-compose]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint

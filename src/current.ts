@@ -392,6 +392,32 @@ export function currentMotionSetBinding(dir: string, project: JsonObject): FileB
   return verifiedMotionInventory(dir, project)?.binding;
 }
 
+export function isMotionFramesReport(report: Json | undefined): boolean {
+  return isObject(report) && report.spec === 'rigc-frames/1' && Array.isArray(report.sets) && report.sets.length > 0;
+}
+
+function motionFrameSetsMatch(report: JsonObject, inventory: NonNullable<ReturnType<typeof verifiedMotionInventory>>): boolean {
+  return isMotionFramesReport(report) && asArray(report.sets).every(set => isObject(set)
+    && typeof set.animation === 'string' && set.animation.length > 0 && typeof set.fps === 'number' && Number.isFinite(set.fps) && set.fps > 0
+    && literal(set.dir) && typeof set.written === 'number' && Number.isSafeInteger(set.written) && set.written > 0
+    && inventory.files.filter(file => posix.dirname(file.path) === `${inventory.binding.path}/${String(set.dir)}`
+      && /^f\d+\.png$/.test(posix.basename(file.path))).length === set.written);
+}
+
+/** The recorded frame report must belong to the complete, verified render inventory. */
+export function hasRecordedMotionRender(dir: string, project: JsonObject): boolean {
+  const inventory = verifiedMotionInventory(dir, project);
+  if (!inventory) return false;
+  const frames = inventory.files.find(file => file.path === `${inventory.binding.path}/frames.json`);
+  const bytes = frames && readBoundFileBytes(dir, frames.path, frames.sha256);
+  if (!bytes) return false;
+  try {
+    const report = JSON.parse(bytes.toString('utf8')) as Json;
+    return isObject(report) && motionFrameSetsMatch(report, inventory);
+  }
+  catch { return false; }
+}
+
 /** The co-registration plus its frozen model and rigc frames sidecar, independently checked on disk. */
 export function verifiedLegacyMotionProvenance(dir: string, project: JsonObject): JsonObject | undefined {
   const provenance = legacyMotionProvenance(project);
@@ -407,12 +433,8 @@ export function verifiedLegacyMotionProvenance(dir: string, project: JsonObject)
     const bytes = readFileSync(frames);
     if (sha256(bytes) !== legacy.frames.sha256) return undefined;
     const sidecar = JSON.parse(bytes.toString('utf8')) as Json;
-    if (!isObject(sidecar) || sidecar.spec !== 'rigc-frames/1' || !Array.isArray(sidecar.sets)) return undefined;
-    if (!sidecar.sets.some(set => isObject(set) && set.animation === 'idle') || !sidecar.sets.every(set => isObject(set)
-      && typeof set.animation === 'string' && set.animation.length > 0 && typeof set.fps === 'number' && Number.isFinite(set.fps) && set.fps > 0
-      && literal(set.dir) && typeof set.written === 'number' && Number.isSafeInteger(set.written)
-      && set.written > 0 && inventory.files.filter(file => posix.dirname(file.path) === `${inventory.binding.path}/${String(set.dir)}`
-        && /^f\d+\.png$/.test(posix.basename(file.path))).length === set.written)) return undefined;
+    if (!isObject(sidecar) || !asArray(sidecar.sets).some(set => isObject(set) && set.animation === 'idle')
+      || !motionFrameSetsMatch(sidecar, inventory)) return undefined;
     return provenance;
   } catch { return undefined; }
 }
@@ -533,14 +555,27 @@ function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): num
 }
 
 export const PHYSICS_PLAN_STEP = 'constraints';
+export const PHYSICS_PLAN_PATH = `plan.steps[${PHYSICS_PLAN_STEP}].physics_required`;
+export const PLANNED_RIG_PHYSICS_UNDECLARED = 'PLANNED_RIG_PHYSICS_UNDECLARED';
 export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
+export const PLANNED_RIG_PHYSICS_UNAVAILABLE = 'PLANNED_RIG_PHYSICS_UNAVAILABLE';
 
-export function plannedRigPhysicsWarning(dir: string, project: JsonObject, steps: readonly Step[]): Finding | undefined {
-  if (!steps.some(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig' && step.record.physics_required === true)
-    || currentRigPhysicsConstraintCount(dir, project) !== 0) return;
-  const path = `plan.steps[${PHYSICS_PLAN_STEP}].physics_required`;
+export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Step, requireDeclaration: boolean): Finding | undefined {
+  const required = step.record.physics_required;
+  const path = PHYSICS_PLAN_PATH;
+  if (requireDeclaration && typeof required !== 'boolean') {
+    return { code: PLANNED_RIG_PHYSICS_UNDECLARED, path,
+      message: `${path}: the completed constraints step needs an explicit boolean. Use rig-create plan revise constraints with --physics-required or --no-physics-required to match the plan.` };
+  }
+  if (required !== true) return;
+  const count = currentRigPhysicsConstraintCount(dir, project);
+  if (count === undefined && requireDeclaration) {
+    return { code: PLANNED_RIG_PHYSICS_UNAVAILABLE, path,
+      message: `${path}: the recorded rig has no verifiable physics constraint count in its successful packed Core build report. Check and record a rig with that report.` };
+  }
+  if (count !== 0) return;
   return { code: PLANNED_RIG_PHYSICS_MISSING, path,
-    message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Revise the constraints plan or build and record the rig with physics constraints.` };
+    message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Build and record the rig with physics constraints, or use rig-create plan revise constraints --no-physics-required if the plan changes.` };
 }
 
 /** The assemble receipt for this Parts record. Replacement receipts use a different contract. */

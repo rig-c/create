@@ -11,7 +11,7 @@ import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN
 import { outputSetHash } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
-import { canonicalProjectStage, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
+import { canonicalProjectStage, PARTS_STEPS, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { acknowledgePublication, enqueuePublication, jobHostStateRoot, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { baselineOf, newFindings } from '../src/refusal-baseline.ts';
@@ -27,8 +27,8 @@ import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
-import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, step, waypoint } from './fixtures.ts';
+import { gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
@@ -1476,7 +1476,8 @@ function authorBuildPlan(dir: string, phase: 'parts' | 'rigging',
   }
   steps.forEach((id, i) => write(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', String(firstOrder + i),
     '--does', phase === 'parts' ? 'prepare layers' : `prepare ${id}`, '--produces', phase === 'parts' ? 'parts inputs' : 'rig evidence',
-    '--rests-on', id, '--bar', phase === 'parts' ? 'parts check passes' : 'rig check passes']));
+    '--rests-on', id, '--bar', phase === 'parts' ? 'parts check passes' : 'rig check passes',
+    ...(id === 'constraints' ? ['--no-physics-required'] : [])]));
 }
 
 test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
@@ -1544,12 +1545,24 @@ test('#1356 check and next keep the original painting while split Parts producer
   const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
   const producerEnv = { ...env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
     PATH: `${join(REPO, 'node_modules/.bin')}${delimiter}${env.PATH ?? ''}` };
+  const gitKeys = [...new Set([...Object.keys(process.env), ...Object.keys(env)])].filter(name => name.startsWith('GIT_'));
+  const savedGitEnv = gitKeys.map(name => process.env[name]);
+  const setGitEnv = (values: (string | undefined)[]) => gitKeys.forEach((name, index) => {
+    const value = values[index];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  });
+  const fixtureGitEnv = gitKeys.map(name => env[name]);
   let now = CHAIN_NOW;
   const create = (args: string[]) => {
-    testClock.set(now += 1000);
-    const result = cli(args, root, env);
-    expect(result).toMatchObject({ code: 0 });
-    return result;
+    setGitEnv(fixtureGitEnv);
+    try {
+      const result = runMainCapture(args, now += 1000);
+      expect(result).toMatchObject({ code: 0 });
+      return result;
+    } finally {
+      setGitEnv(savedGitEnv);
+    }
   };
   const produce = (...args: string[]) => {
     expect(run([process.execPath, join(REPO, 'node_modules/@rig-c/parts/bin/rig-parts.cjs'), ...args], dir, producerEnv))
@@ -1557,8 +1570,7 @@ test('#1356 check and next keep the original painting while split Parts producer
   };
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   const next = () => {
-    const result = create(['next', dir, '--json']);
-    const report = JSON.parse(result.stdout) as NextReport;
+    const report = JSON.parse(create(['next', dir, '--json']).stdout) as NextReport;
     expect(report.refusals).toEqual([]);
     return report;
   };
@@ -1653,7 +1665,7 @@ test('#1356 check and next keep the original painting while split Parts producer
 
   expect(bind(recovery)).toEqual({
     kind: 'prepared-input', source: { path: source, sha256: sha256(original) },
-    path: recovery, sha256: sha256(opaque), operation: 'flatten-painting', at: testClock.iso(),
+    path: recovery, sha256: sha256(opaque), operation: 'flatten-painting', at: new Date(now).toISOString(),
   });
   const { args: assembly, act, plainNext } = inspect(recovery, false);
   const layerBinding = act.split('\n').find(line => line.startsWith('rig-create derived add '));
@@ -1661,9 +1673,13 @@ test('#1356 check and next keep the original painting while split Parts producer
   expect(printedArgs(layerBinding!)).toEqual(['rig-create', 'derived', 'add', dir,
     '--source', '<layer-source>', '--file', 'inputs/layers']);
   expect(plainNext).toContain(layerBinding!);
-  create(['derived', 'add', dir, '--source', recovery, '--file', 'inputs/layers']);
   const status = (ids: readonly string[], value: string) => ids.forEach(id => create(['step-status', id, value, dir, '--by', 'agent']));
   status(splitPartsSteps, 'in-progress');
+  const repair = next().moves.find(move => move.field === 'plan.steps[seethrough]');
+  expect(repair?.act).toContain(`either ${source} or '${recovery}'`);
+  expect(printedArgs(repair!.command!)).toEqual(printedArgs(layerBinding!));
+  create(printedArgs(repair!.command!).slice(1).map(arg => arg === '<layer-source>' ? recovery : arg));
+  expect(producerArgs(producerCommand(next(), 'parts', 'assemble'))).toEqual(assembly);
   produce(...assembly);
   expect(read('outputs/parts.next/run.json').inputs).toContainEqual({ role: 'source',
     path: `../../${recovery}`, sha256: sha256(opaque) });
@@ -1674,7 +1690,7 @@ test('#1356 check and next keep the original painting while split Parts producer
   produce('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
   create(['structure-snapshot', dir]);
   create(['advance', 'rigging', dir, '--parts-check', partsCheck, '--parts', partsRoot]);
-  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a four-second breathing loop.\n');
+  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a one-second breathing loop.\n');
   create(['plan', 'propose', 'motion', dir, '--file', 'plans/motion.md', '--by', 'agent']);
   const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
   authorBuildPlan(dir, 'rigging', [
@@ -1683,10 +1699,16 @@ test('#1356 check and next keep the original painting while split Parts producer
   ], rigSteps, create, 3);
   create(['advance', 'motion', dir]);
   status(rigSteps, 'in-progress');
-  for (const name of ['config.json', 'interview-requirements.json']) {
-    const path = `specs/rig/${name}`;
-    cpSync(join(REPO, 'templates/example-current', path), join(dir, path));
-  }
+  const requirements = 'specs/rig/interview-requirements.json';
+  cpSync(join(REPO, 'templates/example-current', requirements), join(dir, requirements));
+  const rigConfig = 'specs/rig/config.json';
+  const config = JSON.parse(readFileSync(join(REPO, 'templates/example-current', rigConfig), 'utf8')) as JsonObject;
+  const motion = obj(config.motion);
+  // The source receipt needs a real passing rig check. One cycle exercises it
+  // with fewer producer frames while retaining the same setup and poses.
+  motion.duration = 1;
+  for (const track of arr(motion.tracks).map(obj)) track.period = 1;
+  writeFileSync(join(dir, rigConfig), JSON.stringify(config));
   produce(...producerArgs(producerCommand(next(), 'rig', 'rig')));
   const check = producerArgs(producerCommand(next(), 'rig', 'check'));
   assertSource(check, recovery);
@@ -2522,8 +2544,19 @@ test('#1340 next explains missing assembly inputs in text and JSON', () => {
   project.current = {};
   project.advances = [];
   project.signoffs = [];
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).map(obj).filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
+  // Keep the writer-bound layer run and rewind assembly to its recorded start.
+  const assemble = step(project, 'assemble');
+  const start = obj(arr(assemble.status_history)[0]);
+  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+  assemble.status = start.status!;
+  assemble.status_history = [start];
   for (const item of arr(obj(obj(project.interview).post).items)) delete obj(item).guide;
   writeFileSync(path, JSON.stringify(project));
+  expect(checkProject(dir, undefined, { now: CHAIN_NOW, readOnly: true })).toMatchObject({
+    refusals: [], bound_layers: 'inputs/layers',
+  });
 
   const config = join(dir, 'specs/rig/assemble.json');
   const complete = readFileSync(config, 'utf8');

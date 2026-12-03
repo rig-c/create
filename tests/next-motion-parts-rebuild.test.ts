@@ -23,6 +23,18 @@ test.each([
       ...obj(advance), signoffs_before: [], signoff: null,
     }));
     project.signoffs = [];
+    // The recorded arrival predates the rig and render. Reuse its step snapshot.
+    const arrival = obj(arr(project.advances).at(-1));
+    expect(arr(arrival.steps_before)).toContainEqual({ id: 'motion', phase: 'rig', status: 'pending' });
+    const statuses = new Map(arr(arrival.steps_before).map(obj).map(row => [row.id, row.status]));
+    const arrivedAt = Date.parse(String(arrival.at));
+    const plan = obj(project.plan);
+    plan.steps = arr(plan.steps).map(obj).flatMap(row => {
+      const status = statuses.get(row.id);
+      if (status === undefined) return [];
+      const status_history = arr(row.status_history).map(obj).filter(event => Date.parse(String(event.at)) <= arrivedAt);
+      return [{ ...row, status, status_history }];
+    });
     const post = obj(obj(project.interview).post);
     post.held = false;
     post.date = null;

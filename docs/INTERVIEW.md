@@ -45,7 +45,26 @@ No check reads the sections.
 | `motion` | `motion` |
 | `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
-Set `physics_required: true` on the executable `constraints` row with `plan add`, `plan revise` or `plan replace` and `--physics-required` when the plan calls for physics. Clear it with `plan revise constraints --no-physics-required`.
+For current plan rows completed from 2026-12-03 18:00 UTC, record the output
+before marking the row done. Missing evidence for earlier completions warns
+on `check`. Advances from the cutoff check completion and evidence at the
+relevant stage boundary, including after a row was reopened or replaced and
+when `motion` advances directly to `accepted`.
+
+- `seethrough` needs its See-through run and `layers.json` bound to the registered
+  painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
+  Use `rig-create derived add --source <painting> --file <folder>` for either
+  input route. Keep the folder under `inputs/` when a clone must carry it.
+- `motion` needs the recorded render. Render the recorded rig and run
+  `rig-create record motion --from <render out>` before `step-status motion done`.
+- `constraints` needs an explicit physics declaration. Before the rig build,
+  use `plan add`, `plan revise` or `plan replace` with `--physics-required` to
+  store `true` or `--no-physics-required` to store `false`. A `true` declaration
+  needs a positive count from the bound, successful packed Core build report.
+  Zero and unreadable counts have distinct findings. Use `plan revise` if the
+  plan changes. To add required physics to a completed row, run `step-status
+  constraints in-progress`, revise the declaration, then build, check and
+  record the rig before marking the row done again.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...

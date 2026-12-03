@@ -356,7 +356,7 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
 const RECORDED_STEP_STATUSES = ['pending', 'in-progress', 'at-checkpoint', 'done'] as const;
 type RecordedStepStatus = typeof RECORDED_STEP_STATUSES[number];
 type StepStatus = Exclude<RecordedStepStatus, 'at-checkpoint'>;
-const STEP_STATUS_SCHEMA = 'rig-create/step-status@2';
+export const STEP_STATUS_SCHEMA = 'rig-create/step-status@2';
 
 /**
  * Whether `to` may follow `from`: one status forward, or in-progress straight to done for a step

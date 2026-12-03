@@ -22,13 +22,14 @@ import { optionContext } from '../src/choices.ts';
 import { NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
+import { INPUT_PAINTING_BORDER_SINCE } from '../src/painting-opacity.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, step, waypoint } from './fixtures.ts';
-import { gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
+import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
@@ -1598,7 +1599,10 @@ test('#1356 check and next keep the original painting while split Parts producer
   border[alpha(width - 1, 12)] = 0;
   const original = Buffer.from(encodePng(width, height, border));
   writeFileSync(join(root, 'painting.png'), original);
-  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(root, 'painting.png'), '--origin', 'Synthetic geometric painting']);
+  testClock.set(Date.parse(INPUT_PAINTING_BORDER_SINCE) - 1);
+  const initialized = cli(['init', dir, '--no-install', '--owner-language', 'en', '--painting',
+    join(root, 'painting.png'), '--origin', 'Synthetic geometric painting'], root, env);
+  expect(initialized).toMatchObject({ code: 0, stderr: expect.stringContaining(warning) });
   authorBuildPlan(dir, 'parts', splitPartsDecisions, splitPartsSteps, create);
   mkdirSync(join(dir, 'specs/rig'), { recursive: true });
   cpSync(join(fixture, 'config.json'), join(dir, assembleConfig));

@@ -81,7 +81,13 @@ comment"`, `words`, `comment_id`, `by`, `said_at`, `relayed_by`, `at`).
 are refused: feedback is what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
-plan values and executable work rows separately. Read `next` again after
+plan values and executable work rows separately. If the proposed plan says
+to ask the owner about something it covers, read that question from the
+plan and ask it in chat. `next` shows the `plan feedback` command bound to
+the proposed plan's hash. Use it to relay the exact reply, with the owner's
+identity, the time they spoke, and the relay operator. An option set is
+unnecessary for this route, and the stage can continue before the reply.
+Read `next` again after
 each write and before advancing. Record fresh motion before advancing to
 `direction`. Then follow `next` to propose the direction plan, register the
 background and register the `post_composition` set. Relay

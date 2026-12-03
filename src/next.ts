@@ -697,6 +697,20 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   return { questionItems, moves: [...moves, ...values] };
 }
 
+function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, findings: readonly Finding[]): NextMove | undefined {
+  const plan = currentStepPlan(project, step);
+  if (typeof plan?.path !== 'string' || typeof plan.sha256 !== 'string') return;
+  const plans = isObject(project.interview) ? asArray(project.interview.step_plans) : [];
+  const planPath = `interview.step_plans[${plans.indexOf(plan)}]`;
+  if (findings.some(finding => finding.path === planPath)) return;
+  const field = `${planPath}.feedback`;
+  return {
+    role: 'agent', field, awaits: field,
+    command: `rig-create plan feedback ${step} ${shellWord(dir)} --sha256 ${shellWord(plan.sha256)} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`,
+    act: `Read the proposed plan at ${JSON.stringify(plan.path)}. If it says to ask the owner about a question it covers, ask it in chat and record the owner's exact reply with this command. Skip questions already answered. Stage work can continue before a reply.`,
+  };
+}
+
 function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[], stage: string, steps: JsonObject[],
   currentPath: boolean, postRecovery = false) {
   const phase = postRecovery || stage === 'post-interview' ? 'post' : 'rig';
@@ -2323,7 +2337,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const pinMismatch = report.warnings.find(warning => warning.code === 'CREATE_PIN_MISMATCH');
   if (pinMismatch) result = { ...result, warnings: [...(result.warnings ?? []), pinMismatch] };
   result = { ...result, ...reportStages };
-  if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
+  const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
+  const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
+  const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
+  if (planChat) result = { ...result, moves: [...result.moves, planChat] };
+  if (hasForwardRoute) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
       try {

@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
@@ -12,8 +14,9 @@ import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
 
 const EXAMPLE = join(TEMPLATES_DIR, 'example-current');
-const AT = '2026-12-03T02:00:00.000Z';
+const AT = new Date(EXAMPLE_NOW).toISOString();
 const CODE = 'RIG_PARTS_MEMBERSHIP_CHANGED';
+const REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 const PARTS_RUN = 'outputs/parts/run.json';
 const BUILD_RUN = 'outputs/rig/build-run.json';
 const RIG_MANIFEST = 'outputs/rig/parts.json';
@@ -161,17 +164,29 @@ test('record parts moves the warning baseline and preserves the historical advan
   expect(readFileSync(join(dir, report))).toEqual(bytes);
 });
 
-test('a split rig with unchanged membership needs the displayed manifest identity or a later acknowledged display', () => {
+test.each([[0, false], [1, true]] as const)('split rig review with %i changed part images', (_count, changedPixels) => {
   const dir = tempDir('rig-parts-split-review-');
   cpSync(EXAMPLE, dir, { recursive: true });
   const project = read(dir, 'project.json');
   const path = 'outputs/parts/rig/parts.json';
   const built = sha256(readFileSync(join(dir, path)));
-  const shown = sha256('synthetic older manifest');
+  // A changed PNG can leave the manifest bytes themselves identical.
+  const shown = changedPixels ? built : sha256('synthetic older manifest');
   const boundary = (project.advances as JsonObject[])[0]!.parts_check as JsonObject;
   const reportPath = String(boundary.path);
   const report = read(dir, reportPath);
   (report.inputs as JsonObject[]).find(row => row.path === 'parts.json')!.sha256 = shown;
+  const manifest = readPartsManifest(join(dir, path));
+  const changedName = manifest.parts[0]!.name;
+  const changedFile = `parts/${changedName}.png`;
+  const images = declaredPartsFiles(manifest).map(image => ({
+    ...image, sha256: changedPixels && image.path === changedFile ? sha256('synthetic displayed PNG')
+      : sha256(readFileSync(join(dir, dirname(path), image.path))),
+  }));
+  if (changedPixels) {
+    (report.inputs as JsonObject[]).find(row => row.path === changedFile)!.sha256 =
+      images.find(image => image.path === changedFile)!.sha256;
+  }
   boundary.sha256 = write(dir, reportPath, report);
 
   const jobId = 'synthetic-parts-review';
@@ -180,12 +195,12 @@ test('a split rig with unchanged membership needs the displayed manifest identit
   const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record: projectSha } } as const;
   const bytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA, jobId, publicationId, actId: 'comment-1', kind: 'comments',
-    at: '2026-12-03T00:00:13Z',
+    at: new Date(Date.parse(String((project.current as Record<string, JsonObject>).parts!.at)) + 1000).toISOString(),
     authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'owner', role: 'owner' } },
     source: {
       sourceHash: sha256('synthetic source'), projectHash: projectSha, package: { id: 'create', revision: 'synthetic' },
       selector: result.selector, model: null, direction: null, optionSet: null, plan: null, appliedResult: null,
-      parts: { enumeratorVersion: '2.72.0', manifest: { path, sha256: shown }, images: [] },
+      parts: { enumeratorVersion: '2.72.0', manifest: { path, sha256: shown }, images },
     },
     value: { comments: [{ text: 'The displayed Parts are ready.' }] },
   });
@@ -196,10 +211,23 @@ test('a split rig with unchanged membership needs the displayed manifest identit
   const original = readFileSync(join(dir, 'project.json'));
 
   const next = invoke<NextReport>(dir, 'next');
-  expect(next.refusals).toEqual([expect.objectContaining({ code: CODE, field: 'current.rig',
-    message: expect.stringContaining(`manifest ${shown.slice(0, 12)} and the recorded rig consumed ${built.slice(0, 12)}`) })]);
-  expect(next.refusals[0]!.message).toContain('Added (0): []. Removed (0): [].');
-  expect(next.accepted).toBe(false);
+  const checked = Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli-at.ts'), AT, 'interview', '--check', dir, '--json'],
+    { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+  const check = JSON.parse(checked.stdout.toString()) as { refusals: Finding[]; warnings: Finding[] };
+  expect(checked.exitCode).toBe(changedPixels ? 1 : 0);
+  if (changedPixels) {
+    expect(next.refusals).toEqual([expect.objectContaining({ code: CODE, field: 'current.rig',
+      message: expect.stringContaining(`Added (0): []. Removed (0): []. Changed pixels (1): ${JSON.stringify([changedName])}.`) })]);
+    expect(check.refusals.map(finding => finding.code)).toEqual([CODE]);
+    expect(next.accepted).toBe(false);
+  } else {
+    expect(next.refusals).toEqual([]);
+    expect(check.refusals).toEqual([]);
+    expect(check.warnings).toEqual([expect.objectContaining({ code: REBUILT,
+      message: expect.stringContaining(`manifest ${shown} and the recorded rig consumed ${built}`) })]);
+    expect(next.warnings?.map(finding => finding.code)).toContain(REBUILT);
+    expect(next.accepted).toBe(true);
+  }
   expect(readFileSync(join(dir, 'project.json'))).toEqual(original);
 
   const acknowledge = (id: string, generation: number, versionHash: string | null): void => {
@@ -210,5 +238,7 @@ test('a split rig with unchanged membership needs the displayed manifest identit
   };
   acknowledge(publicationId, 1, sha256('older parts output version'));
   acknowledge('part-display-2', 2, publicationVersionHash(original, result));
-  expect(invoke<NextReport>(dir, 'next').refusals).toEqual([]);
+  const republished = invoke<NextReport>(dir, 'next');
+  expect(republished.refusals).toEqual([]);
+  expect(republished.warnings?.map(finding => finding.code) ?? []).not.toContain(REBUILT);
 });

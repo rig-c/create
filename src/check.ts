@@ -113,6 +113,7 @@ export const PROJECT_SCHEMA = 'rig-create/project@0';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
+export const RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE = '2026-12-03T19:00:00Z';
 
 function consumingAdvanceTime(
   project: JsonObject, cursor: ProjectStage, recordedStage: string,
@@ -1140,9 +1141,13 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
-    if (membership >= 0 && consumingAdvanceTime(project, options.forwardWrite ? cursor : effectiveCursor,
-      stage === PAUSED_STAGE ? effectiveStage : stage, reopens, options.forwardWrite === true) !== undefined) {
-      refusals.push(...warnings.splice(membership, 1));
+    if (membership >= 0) {
+      const forwardWrite = options.forwardWrite === true;
+      const at = consumingAdvanceTime(project, forwardWrite ? cursor : effectiveCursor,
+        stage === PAUSED_STAGE ? effectiveStage : stage, reopens, forwardWrite);
+      if (at !== undefined && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE))) {
+        refusals.push(...warnings.splice(membership, 1));
+      }
     }
     const physicsWarning = plannedRigPhysicsWarning(dir, project, steps);
     if (physicsWarning) warnings.push(physicsWarning);

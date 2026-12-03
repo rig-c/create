@@ -180,17 +180,30 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
 
   const nextCurrent = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
   expect(nextCurrent.comments).toEqual([expect.objectContaining({ comment: 0, act_sha256: actSha, status: 'current', closed: false })]);
-  const commentMove = nextCurrent.moves.find(m => m.field === 'comments[0]');
+  const commentMoves = nextCurrent.moves.filter(m => m.field === 'comments[0]');
+  const [commentMove, noChangeMove] = commentMoves;
+  expect(commentMoves).toHaveLength(2);
   expect(commentMove).toBeDefined();
   expect(commentMove!.role).toBe('agent');
   expect(commentMove!.act).toContain('Read comment 0 and act on it');
   expect(commentMove!.command).toContain(`rig-create comment --close 0 ${dir} --act-sha256 ${actSha}`);
+  expect(commentMove!.command).toEndWith(" --after '<path>=<sha256>'");
+  expect(noChangeMove).toEqual({
+    role: 'agent', field: 'comments[0]', awaits: 'comments[0]',
+    command: commentMove!.command!.replace(" --after '<path>=<sha256>'", " --no-change --reason '<reason>'"),
+    act: 'If no change is needed, close comment 0 (project.json.comments[0]) with the reason.',
+  });
+  expect(nextCurrent.moves.indexOf(noChangeMove!)).toBe(nextCurrent.moves.indexOf(commentMove!) + 1);
+  expect(nextCurrent.awaits.filter(field => field === 'comments[0]')).toEqual(['comments[0]']);
   // Progression moves remain intact and in their original order.
   expect(nextCurrent.moves.filter(m => m.field !== 'comments[0]')).toEqual(baselineMoves);
 
   const formattedCurrent = nextCommand([dir], testClock.now()).stdout;
   expect(formattedCurrent).toContain('comment comments[0] [current]: 1 comment(s)');
   expect(formattedCurrent).toContain('Read comment 0 and act on it');
+  expect(formattedCurrent).toContain(commentMove!.command!);
+  expect(formattedCurrent.indexOf(noChangeMove!.command!)).toBeGreaterThan(formattedCurrent.indexOf(commentMove!.command!));
+  expect(formattedCurrent).toContain(noChangeMove!.act);
 
   // Changing just one saw-bound file flips status to `earlier` with zero refusals and removes the act move.
   writeDiskFile(dir, partPath, 'updated-sleeve-bytes-after-rebuild');
@@ -391,7 +404,8 @@ test('#1064 multiple comments track independent closure and CLI option misuse re
   const actSha1 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-2', 'Second comment.'));
 
   const bothOpen = nextProject(dir, testClock.now());
-  expect(bothOpen.moves.filter(m => m.field.startsWith('comments['))).toHaveLength(2);
+  const openMoves = bothOpen.moves.filter(m => m.field.startsWith('comments['));
+  expect(openMoves.map(move => move.field)).toEqual(['comments[0]', 'comments[0]', 'comments[1]', 'comments[1]']);
 
   testClock.set(testClock.now() + 1_000);
   const specSha = writeDiskFile(dir, 'specs/rig/config.json', '{"first":true}\n');
@@ -403,9 +417,7 @@ test('#1064 multiple comments track independent closure and CLI option misuse re
     expect.objectContaining({ comment: 1, act_sha256: actSha1, status: 'current', closed: false }),
   ]);
   const remaining = oneLeft.moves.filter(m => m.field.startsWith('comments['));
-  expect(remaining).toHaveLength(1);
-  expect(remaining[0]!.field).toBe('comments[1]');
-  expect(remaining[0]!.act).toContain('Read comment 1 and act on it');
+  expect(remaining).toEqual(openMoves.slice(2));
 
   const invalidOpt = expectRefusedByteIdentical(
     dir,

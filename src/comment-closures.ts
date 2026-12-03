@@ -407,12 +407,16 @@ export function withCurrentComments<Report extends {
   const actMoves: CommentActMove[] = next.stage === PAUSED_STAGE ? [] : comments.flatMap((view): CommentActMove[] => {
     if (view.status !== 'current' || view.closed || view.act_sha256 === null) return [];
     const field = `comments[${view.comment}]`;
+    const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
+    const move = { role: 'agent' as const, field, awaits: field };
     return [{
-      role: 'agent',
-      field,
-      awaits: field,
-      command: `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256} --after '<path>=<sha256>'`,
+      ...move,
+      command: `${command} --after '<path>=<sha256>'`,
       act: `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+    }, {
+      ...move,
+      command: `${command} --no-change --reason '<reason>'`,
+      act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
     }];
   });
 

@@ -1,6 +1,9 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
+import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
+import { RIG_TYPES } from './cg-gates.ts';
+import { MESHES_KEY_HINT } from './meshes-bust.ts';
 import { composableOptions } from './compose-value.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -115,7 +118,7 @@ import type { Json, JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, isRetiredPostQuestion, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { currentCameraChoice } from './camera-choice.ts';
 import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
-import { depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
+import { ACCEPTED_TURN_VALUES, depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
@@ -189,6 +192,7 @@ export interface NextMove {
   command: string | null;
   runnable_command?: string;
   act: string;
+  value_shape?: string;
   review_act?: NextReviewAct;
   lapse?: NextLapse;
   unanswered_by_record?: string;
@@ -657,11 +661,20 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
   return moves;
 }
 
-function codeReadValueMove(dir: string, project: JsonObject, item: Item): NextMove {
+const DECISION_VALUE_SHAPES = new Map([
+  ['rig_type', `a JSON string, one of ${RIG_TYPES.map(value => JSON.stringify(value)).join(', ')}`],
+  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
+  ['turn', `one of ${ACCEPTED_TURN_VALUES.map(value => JSON.stringify(value)).join(', ')}`],
+  ['meshes', MESHES_KEY_HINT],
+]);
+
+function codeReadValueMove(dir: string, item: Item): NextMove {
+  const shape = DECISION_VALUE_SHAPES.get(item.id);
   return {
     role: 'agent', field: item.path, awaits: item.path,
     command: `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<why.md>' --value-file '<value.json>' --plan-quote-file '<plan sentence>'`,
     act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words; the quote file holds that sentence of the plan`,
+    ...(shape === undefined ? {} : { value_shape: shape }),
     unanswered_by_record: item.path,
   };
 }
@@ -684,7 +697,7 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   if (started) return { questionItems, moves: [] };
   // Code reads these values, so a covered question still gets one, stated in the plan's prose.
   const values = stageItems.filter(item => isUnansweredCodeReadValue(project, item))
-    .map(item => codeReadValueMove(dir, project, item));
+    .map(item => codeReadValueMove(dir, item));
   const steps = new Set(uncovered.filter(item => item.state.state === 'silent').map(item => planStepOfGuide(item.id, item.kind === 'post')));
   if (currentPath && project.stage === 'direction' && stageItems.some(item => item.kind === 'post')
     && !postNotPassed({ items: stageItems }) && !currentStepPlan(project, 'direction')) {
@@ -2640,7 +2653,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     .map(({ finding }) => finding));
   const openInterviewPaths = isOpenInterviewStage(effectiveStage) ? new Set(stageItems.map(item => item.path)) : undefined;
   const allUnansweredValueMoves = stage === PAUSED_STAGE ? []
-    : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, project, item));
+    : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, item));
   const carryOverValueMoves = allUnansweredValueMoves.filter(move => !openInterviewPaths?.has(move.field));
   const openPartsFields = needsPartsInterview ? new Set(partsItems.map(item => item.path)) : undefined;
   const outputRefusals = new Set<string>([PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING,
@@ -3715,6 +3728,7 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
       if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
       if (followUp) lines.push(`    ${followUp[1]}${renderCommand!(followUp[2]!)}`);
     }
+    if (move.value_shape !== undefined) lines.push(`    Accepted value for <value.json> — ${move.value_shape}.`);
     if (move.unanswered_by_record) {
       lines.push(`    unanswered by record: ${move.unanswered_by_record}`);
     }

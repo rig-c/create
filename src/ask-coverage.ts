@@ -1,5 +1,5 @@
 import { asArray, isDecision, isObject, type Ctx } from './check.ts';
-import { assembleAnswer, checkAssembleAnswers, PROJECTION_ASKS_SINCE } from './assemble-answers.ts';
+import { ASSEMBLE_VALUE_OPTIONS, assembleAnswer, checkAssembleAnswers, PROJECTION_ASKS_SINCE } from './assemble-answers.ts';
 import { approvalStageOfGuide, hasStageOrder } from './stages.ts';
 import { WAYPOINT_ASKS } from './waypoints.ts';
 
@@ -46,8 +46,9 @@ export function checkAskCoverage(ctx: Ctx): void {
         ctx.warnings.push({ code: 'GUIDE_ASKS_LEGACY', path: `${path}[${ask.id}]`, message: `${item.id}: '${ask.id}' predates ${PROJECTION_ASKS_SINCE}; preserve the old guide and ask when it is next revised` });
         continue;
       }
-      const value = projectionAsk ? assembleAnswer(answer, ask.id === 'projection' ? 'project' : 'ground') : undefined;
-      const valid = !projectionAsk || (ask.id === 'projection' ? value === 'core' || value === 'visible' : value === 'plain' || value === 'busy');
+      const field = ask.id === 'projection' ? 'project' : 'ground';
+      const value = projectionAsk ? assembleAnswer(answer, field) : undefined;
+      const valid = !projectionAsk || ASSEMBLE_VALUE_OPTIONS[field].some(option => option === value);
       const pending = isObject(answer.choice) && entries.some(e => isObject(e) && (e.state === 'other-pending' || (e.id === ask.id && e.state === 'delegated' && !isDecision(answer.agent_decision))));
       if (!seen.has(ask.id) || (!valid && !pending)) ctx.refusals.push({ code: 'GUIDE_ASK_UNANSWERED', path: `${path}[${ask.id}]`, message: `${item.id}: unanswered ask '${ask.id}': ${ask.text} Record its user answer or explicit delegation.` });
     }

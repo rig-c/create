@@ -9,6 +9,8 @@ import type { Json, JsonObject } from './templates.ts';
 export const PROJECTION_ASKS_SINCE = '2026-11-06T00:00:00Z';
 export const ASSEMBLE_CONFIG_MATCH_SINCE = '2026-11-20T00:00:00Z';
 
+export const ASSEMBLE_VALUE_OPTIONS = { project: ['core', 'visible'], ground: ['plain', 'busy'] } as const;
+
 /** A partial delegation can decide either field beside the user's own value. */
 export function assembleAnswer(answer: JsonObject, field: 'project' | 'ground'): Json | undefined {
   const entry = asArray(answer.asks).find((raw) => isObject(raw) && raw.id === (field === 'project' ? 'projection' : 'ground'));
@@ -34,9 +36,10 @@ export function checkAssembleAnswers(ctx: Ctx): { visible: boolean; legacy: bool
   const pendingDelegation = (id: string) => isObject(answer.choice)
     && asks.some(a => isObject(a) && a.id === id && a.state === 'delegated')
     && !asArray(decision.fragments).some(f => isObject(f) && f.ask === id);
-  const compareProjection = (projection === 'core' || projection === 'visible') && !pendingDelegation('projection');
+  const compareProjection = ASSEMBLE_VALUE_OPTIONS.project.some(value => value === projection) && !pendingDelegation('projection');
   const pendingGround = pendingDelegation('ground');
-  const compareGround = (ground === 'plain' || ground === 'busy') && !pendingGround;
+  const hasGround = ASSEMBLE_VALUE_OPTIONS.ground.some(value => value === ground);
+  const compareGround = hasGround && !pendingGround;
   let visible = projection === 'visible';
   const configs: { path: string; sha: string | null; at: string }[] = [];
   if (existsSync(join(ctx.dir, 'config.json'))) configs.push({ path: 'config.json', sha: null, at: 'config.json' });
@@ -66,7 +69,7 @@ export function checkAssembleAnswers(ctx: Ctx): { visible: boolean; legacy: bool
     }
     if (assemble.project !== 'visible') continue;
     visible = true;
-    if (legacy || pendingChoice || pendingGround || ground === 'plain' || ground === 'busy') continue;
+    if (legacy || pendingChoice || pendingGround || hasGround) continue;
     ctx.refusals.push({ code: 'ASSEMBLE_GROUND_UNANSWERED', path: `${config.at} assemble.ground`, message: `${config.path}: assemble.project is visible with no ground answer; ask plain or busy, record the assemble guide's ground ask and value (or explicit decided delegation), then write assemble.ground in the config.` });
   }
   return { visible, legacy };

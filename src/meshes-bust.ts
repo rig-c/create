@@ -26,7 +26,7 @@ export const BUST_DEFAULT = 'default';
 /** Keys that Create's code actually reads from a `meshes` value (`checkMeshesBust`). */
 export const MESHES_READ_KEYS = ['bust'] as const;
 
-const MESHES_KEY_HINT = `read keys: ${MESHES_READ_KEYS.join(', ')} (record {} for the default bust, or { "bust": "${BUST_DEFAULT}" | { "excluded": true, "reason": "…" } })`;
+export const MESHES_KEY_HINT = `read keys: ${MESHES_READ_KEYS.join(', ')} (record {} for the default bust, or { "bust": "${BUST_DEFAULT}" | { "excluded": true, "reason": "…" } })`;
 
 function valuesOf(ctx: Ctx): { value: Json | undefined; path: string }[] {
   const item = itemFor(ctx, MESHES_WAYPOINT);

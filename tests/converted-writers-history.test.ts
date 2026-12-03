@@ -6,6 +6,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA, startJobHost, type JobOwnerHost } from '@r
 import { asArray, isObject } from '../src/check.ts';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { commentCommand } from '../src/comment-act.ts';
+import { historyCommand } from '../src/history.ts';
 import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
 import { jobEvents } from '../src/job-acts.ts';
 import { closeCreateJob, withdrawCreateJobAct } from '../src/job-close.ts';
@@ -29,6 +30,7 @@ import {
   readRecordPublished,
 } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { commitToolWrite } from '../src/project-step-commit.ts';
 import { HISTORICAL_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
@@ -162,6 +164,34 @@ function assertRefusedUnchanged(repo: Repo, args: string[], expectedCode: string
   expect(fullState(repo)).toEqual(before);
 }
 
+function assertClonedOwnerChat(repo: Repo, path: string): void {
+  expect(git(repo, 'status', '--porcelain', '--', PROJECT, path)).toBe('');
+  const clone = { ...repo, dir: join(tempDir(), 'clone') };
+  git(repo, 'clone', '-q', '--', repo.dir, clone.dir);
+  expect(bytes(clone, path)).toEqual(bytes(repo, path));
+  expect(bytes(clone, PROJECT)).toEqual(bytes(repo, PROJECT));
+  expect(git(clone, 'status', '--porcelain')).toBe('');
+}
+
+test('#1357 history admits the structure-snapshot output scope and excludes project changes', () => {
+  const repo = makeRepo();
+  const output = 'evidence/structure-snapshot.json';
+  const subject = `structure-snapshot: write ${output}`;
+  putJson(repo, output, { entries: [] });
+  commitToolWrite(repo.dir, 'structure-snapshot', [output], new Map([[output, null]]), subject);
+  const outputCommit = head(repo);
+  expect(committedPaths(repo)).toEqual([output]);
+
+  const original = bytes(repo, PROJECT);
+  put(repo, PROJECT, `${original.toString()}\n`);
+  commitToolWrite(repo.dir, 'structure-snapshot', [PROJECT], original, 'structure-snapshot: write project.json');
+  expect(committedPaths(repo)).toEqual([PROJECT]);
+
+  const history = historyCommand([repo.dir, '--json']);
+  expect(history.exit).toBe(0);
+  expect(JSON.parse(history.stdout)).toMatchObject([{ sha: outputCommit, command: 'structure-snapshot', subject }]);
+});
+
 test('#1168 group 1: input add, input painting, and owner-language set commit exact paths and preserve refused/no-op invariants', () => {
   const repo = makeRepo();
   const unrelated = plantUnrelated(repo);
@@ -256,12 +286,17 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
   ], 'PROJECT_COMMIT_DIRTY');
   put(repo, PROJECT, cleanProject);
 
-  success(cli(repo,
+  const answerChat = 'evidence/interview/owner words.txt';
+  const answerWords = '\uFEFFDelegate rig_type to the agent. \r\n';
+  put(repo, answerChat, answerWords);
+  const answer = JSON.parse(success(cli(repo,
     'interview-answer', 'rig_type', repo.dir, '--set', setPath, '--sha256', setSha,
-    '--pick', 'rig_type=auto', '--by', 'synthetic-owner', '--owner-chat', 'scratch/words.txt',
+    '--pick', 'rig_type=auto', '--by', 'synthetic-owner', '--owner-chat', answerChat,
     '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
-  ));
-  parent = assertCommittedStep(repo, parent, 'interview-answer', [PROJECT], unrelated);
+  )));
+  expect(answer.owner_words).toBe(answerWords);
+  parent = assertCommittedStep(repo, parent, 'interview-answer', [PROJECT, answerChat], unrelated);
+  assertClonedOwnerChat(repo, answerChat);
 
   // Refused interview-decision (missing step plan for --value-file) leaves HEAD, index and tree unchanged.
   put(repo, 'scratch/reason.txt', 'Synthetic decision.\n');
@@ -803,11 +838,15 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   ], 'PROJECT_COMMIT_DIRTY');
   put(repo, PROJECT, cleanBeforeDirtyAmend);
 
+  const amendChat = 'evidence/amend-words.txt';
+  put(repo, amendChat, bytes(repo, 'scratch/amend-words.txt'));
   success(cli(repo,
     'amend', 'parts', repo.dir, '--kind', 'part', '--target', 'panel',
-    '--change', 'inputs/replacement-panel.svg', '--by', 'synthetic-owner', '--verbatim-file', 'scratch/amend-words.txt',
+    '--change', 'inputs/replacement-panel.svg', '--by', 'synthetic-owner', '--owner-chat', amendChat,
+    '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'synthetic-operator',
   ));
-  parent = assertCommittedStep(repo, parent, 'amend', [PROJECT, 'inputs/replacement-panel.svg'], unrelated);
+  parent = assertCommittedStep(repo, parent, 'amend', [PROJECT, 'inputs/replacement-panel.svg', amendChat], unrelated);
+  assertClonedOwnerChat(repo, amendChat);
 
   // signoff (paused): terminal accepted pause refuses, agent signer refuses, valid signoff commits project.json
   put(repo, 'scratch/pause-sign.txt', 'Pause work temporarily.\n');
@@ -843,17 +882,19 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   const restartUnrelated = plantUnrelated(restartRepo);
   const restartParent = head(restartRepo);
 
-  put(restartRepo, 'scratch/restart-chat.txt', 'Start v1 fresh while keeping inputs and ledger.\n');
+  const restartChat = 'evidence/restart-chat.txt';
+  put(restartRepo, restartChat, 'Start v1 fresh while keeping inputs and ledger.\n');
   const saidAt = new Date(TEST_NOW).toISOString();
   assertRefusedUnchanged(restartRepo, [
     'restart', restartRepo.dir, '--by', 'agent',
-    '--owner-chat', 'scratch/restart-chat.txt', '--said-at', saidAt, '--relayed-by', 'synthetic-operator',
+    '--owner-chat', restartChat, '--said-at', saidAt, '--relayed-by', 'synthetic-operator',
   ], 'SIGNOFF_NOT_HUMAN');
   success(cli(restartRepo,
     'restart', restartRepo.dir, '--by', 'synthetic-owner',
-    '--owner-chat', 'scratch/restart-chat.txt', '--said-at', saidAt, '--relayed-by', 'synthetic-operator',
+    '--owner-chat', join(restartRepo.dir, restartChat), '--said-at', saidAt, '--relayed-by', 'synthetic-operator',
   ));
-  assertCommittedStep(restartRepo, restartParent, 'restart', [PROJECT], restartUnrelated);
+  assertCommittedStep(restartRepo, restartParent, 'restart', [PROJECT, restartChat], restartUnrelated);
+  assertClonedOwnerChat(restartRepo, restartChat);
 
   // intake-report: run on a parts-stage project, verify Refusal codes (PROJECT_COMMIT_DIRTY & INTAKE_REPORT_INVALID) and bound report commit
   const intakeDir = fixture(p => { p.stage = 'parts'; }, 'example-numbered/example-project.json');
@@ -938,12 +979,15 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   const currentUnrelated = plantUnrelated(currentRepo);
   const currentParent = head(currentRepo);
 
-  put(currentRepo, 'scratch/parts-ok.txt', 'Parts look clean.\n');
+  const signoffChat = 'evidence/parts [approval].txt';
+  put(currentRepo, signoffChat, 'Parts look clean.\n');
   const currentSignOut = JSON.parse(success(cli(currentRepo,
     'signoff', 'parts-review', currentRepo.dir, '--by', 'owner',
-    '--owner-chat', 'scratch/parts-ok.txt', '--said-at', saidAt, '--relayed-by', 'example-agent', '--json',
-  ))) as { structure: { path: string } };
-  assertCommittedStep(currentRepo, currentParent, 'signoff', [PROJECT, currentSignOut.structure.path], currentUnrelated);
+    '--owner-chat', signoffChat, '--said-at', saidAt, '--relayed-by', 'example-agent', '--json',
+  ))) as { structure: { path: string }; verbatim: string };
+  expect(currentSignOut.verbatim).toBe('Parts look clean.\n');
+  assertCommittedStep(currentRepo, currentParent, 'signoff', [PROJECT, currentSignOut.structure.path, signoffChat], currentUnrelated);
+  assertClonedOwnerChat(currentRepo, signoffChat);
 
   // collection-binding: commits member project.json and snapshot in the collection repository, and replays cleanly
   const colRoot = join(tempDir(), 'collection');
@@ -1226,15 +1270,16 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
     return { startHost, isClosed: () => closed };
   };
 
-  // 3a) job withdraw-act: refuses dirty project.json, then commits project.json with 'job withdraw-act'
+  // 3a) job withdraw-act: refuses dirty project.json, then commits the record and relay file
   const job1 = installFakeBoundJob('job-withdraw-1', ['act-w1']);
   const jobUnrelated = plantUnrelated(jobRepo);
   let jobParent = head(jobRepo);
 
-  put(jobRepo, 'scratch/withdraw-chat.txt', 'Withdraw my earlier comment act.\n');
+  const withdrawChat = 'evidence/withdraw-chat.txt';
+  put(jobRepo, withdrawChat, 'Withdraw my earlier comment act.\n');
   const withdrawOpts = {
     '--by': 'synthetic-owner',
-    '--owner-chat': join(canonicalDir, 'scratch/withdraw-chat.txt'),
+    '--owner-chat': join(canonicalDir, withdrawChat),
     '--said-at': new Date(TEST_NOW).toISOString(),
     '--relayed-by': 'synthetic-operator',
   };
@@ -1251,16 +1296,32 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   git(jobRepo, 'reset', '-q', 'HEAD', '--', PROJECT);
 
   await withdrawCreateJobAct(canonicalDir, 'act-w1', withdrawOpts, tick(), job1.startHost);
-  jobParent = assertCommittedStep(jobRepo, jobParent, 'job withdraw-act', [PROJECT], jobUnrelated);
+  jobParent = assertCommittedStep(jobRepo, jobParent, 'job withdraw-act', [PROJECT, withdrawChat], jobUnrelated);
+  assertClonedOwnerChat(jobRepo, withdrawChat);
+  const retryChat = 'evidence/retry-chat.txt';
+  put(jobRepo, retryChat, 'A retry must leave this file alone.\n');
+  const retryOpts = { ...withdrawOpts, '--owner-chat': join(canonicalDir, retryChat) };
+  const beforeRetryWithdraw = fullState(jobRepo);
+  await expect(withdrawCreateJobAct(canonicalDir, 'act-w1', retryOpts, tick(), job1.startHost))
+    .rejects.toMatchObject({ code: 'REVIEW_ACT_DISCARDED' });
+  expect(fullState(jobRepo)).toEqual(beforeRetryWithdraw);
 
-  // Plain job close (no pending acts / no disposition) makes NO commit even when project.json is dirty!
+  // Plain close makes no commit even with dirty project.json.
   const dirtyBeforePlainClose = `${bytes(jobRepo, PROJECT).toString('utf8')}\n`;
   put(jobRepo, PROJECT, dirtyBeforePlainClose);
+  const beforePlainClose = fullState(jobRepo);
   const closedPlain = await closeCreateJob(canonicalDir, job1.startHost, false, undefined, tick());
   expect(closedPlain).toEqual({ status: 'closed' });
   expect(job1.isClosed()).toBe(true);
-  expect(head(jobRepo)).toBe(jobParent);
+  expect(fullState(jobRepo)).toEqual(beforePlainClose);
   git(jobRepo, 'checkout', '--', PROJECT);
+
+  // Owner close with no pending acts also leaves the supplied words untracked.
+  const jobNoActs = installFakeBoundJob('job-no-acts', []);
+  const beforeOwnerClose = fullState(jobRepo);
+  expect(await closeCreateJob(canonicalDir, jobNoActs.startHost, false, retryOpts, tick())).toEqual({ status: 'closed' });
+  expect(jobNoActs.isClosed()).toBe(true);
+  expect(fullState(jobRepo)).toEqual(beforeOwnerClose);
 
   // 3b) job close --discard-acts: refuses dirty project.json BEFORE closing host, then commits project.json with 'job close'
   const job2 = installFakeBoundJob('job-discard-2', ['act-d1']);
@@ -1277,10 +1338,22 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   expect(fullState(jobRepo)).toEqual(beforeDirtyClose);
   git(jobRepo, 'reset', '-q', 'HEAD', '--', PROJECT);
 
-  const closedDiscard = await closeCreateJob(canonicalDir, job2.startHost, false, { '--discard-acts': 'Superseded by new stage', '--by': 'agent' }, tick());
+  const closeChat = 'evidence/close-chat.txt';
+  put(jobRepo, closeChat, 'Close the job and discard the remaining comment.\n');
+  const closeOpts = { ...withdrawOpts, '--owner-chat': join(canonicalDir, closeChat) };
+  git(jobRepo, 'add', '--', closeChat);
+  const beforeStagedOwnerClose = fullState(jobRepo);
+  await expect(closeCreateJob(canonicalDir, job2.startHost, false, closeOpts, tick()))
+    .rejects.toMatchObject({ code: 'PROJECT_COMMIT_DIRTY' });
+  expect(job2.isClosed()).toBe(false);
+  expect(fullState(jobRepo)).toEqual(beforeStagedOwnerClose);
+  git(jobRepo, 'reset', '-q', 'HEAD', '--', closeChat);
+
+  const closedDiscard = await closeCreateJob(canonicalDir, job2.startHost, false, closeOpts, tick());
   expect(closedDiscard).toEqual({ status: 'closed' });
   expect(job2.isClosed()).toBe(true);
-  assertCommittedStep(jobRepo, jobParent, 'job close', [PROJECT], jobUnrelated);
+  assertCommittedStep(jobRepo, jobParent, 'job close', [PROJECT, closeChat], jobUnrelated);
+  assertClonedOwnerChat(jobRepo, closeChat);
 
   // 3c) With a pending finalized comment act on the bound job, step-status ... done still exits 0 and commits.
   const stepJobRoot = join(tempDir(), 'group7-pending-act-step-status');

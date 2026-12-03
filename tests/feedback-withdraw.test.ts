@@ -173,7 +173,10 @@ function seedCurrentDirectionProject(
 
 describe('#1181 feedback withdraw relays owner withdrawal of an open direction verdict', () => {
   test('withdraws an open verdict, clears check and next, commits with its subject, and appears in history', () => {
-    const { dir, env, wordsFile } = seedCurrentDirectionProject();
+    const { dir, env, wordsFile: scratchWords } = seedCurrentDirectionProject();
+    const evidence = 'evidence/owner-withdraw.txt';
+    const wordsFile = join(dir, evidence);
+    writeFileSync(wordsFile, readFileSync(scratchWords));
 
     const beforeCheck = checkProject(dir, undefined, { now: NOW });
     expect(beforeCheck.refusals).toEqual([]);
@@ -227,9 +230,24 @@ describe('#1181 feedback withdraw relays owner withdrawal of an open direction v
     expect(afterNext.moves.some(m => m.command?.startsWith('rig-create advance accepted '))).toBe(true);
 
     // Git tree is clean and history shows the withdrawal commit with its exact subject.
-    expect(run(['git', 'status', '--porcelain', '--', 'project.json'], dir, env).stdout).toBe('');
+    expect(run(['git', 'status', '--porcelain', '--', 'project.json', evidence], dir, env)).toMatchObject({ code: 0, stdout: '' });
+    const commit = run(['git', 'show', '--format=', '--name-only', 'HEAD'], dir, env);
+    expect(commit.code).toBe(0);
+    expect(commit.stdout.trim().split('\n').sort()).toEqual([evidence, 'project.json']);
+    const clone = join(tempDir(), 'clone');
+    expect(run(['git', 'clone', '-q', '--', dir, clone], dir, env).code).toBe(0);
+    expect(readFileSync(join(clone, evidence))).toEqual(readFileSync(wordsFile));
+    expect(readFileSync(join(clone, 'project.json'))).toEqual(readFileSync(join(dir, 'project.json')));
+    expect(run(['git', 'status', '--porcelain'], clone, env)).toMatchObject({ code: 0, stdout: '' });
     const historyJson = JSON.parse(historyCommand([dir, '--json']).stdout) as Array<{ subject: string; command?: string }>;
     expect(historyJson[0]).toMatchObject({
+      command: 'feedback withdraw',
+      subject: 'feedback withdraw: v8 verdict 0',
+    });
+    const cloneHistory = historyCommand([clone, '--json']);
+    expect(cloneHistory).toMatchObject({ exit: 0 });
+    expect(JSON.parse(cloneHistory.stdout)[0]).toMatchObject({
+      sha: run(['git', 'rev-parse', 'HEAD'], dir, env).stdout.trim(),
       command: 'feedback withdraw',
       subject: 'feedback withdraw: v8 verdict 0',
     });

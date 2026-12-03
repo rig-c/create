@@ -4,6 +4,7 @@ import { FEEDBACK_WITHDRAWALS_FIELD, parseFeedbackPair, readProject } from './fe
 import type { CommandResult } from './interview.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
+import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
@@ -95,11 +96,13 @@ export function feedbackCommand(args: string[], now: number): CommandResult {
     }
 
     assertCleanProjectStep(dir, ['project.json']);
+    const ownerInput = prepareOwnerChatCommit(dir, opts['--owner-chat'], chat);
+    if (ownerInput) assertCleanProjectStep(dir, [ownerInput.path], true);
     writeRecord(file, bytes, candidate, 'rig-create-feedback-withdraw', 'FEEDBACK_WITHDRAW_SOURCE_CHANGED');
     commitToolWrite(
       dir,
       'feedback withdraw',
-      ['project.json'],
+      ownerInput ? ['project.json', ownerInput.path] : ['project.json'],
       bytes,
       `feedback withdraw: v${pair.version} verdict ${pair.verdict}`,
     );

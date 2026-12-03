@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, 
 import { delimiter, dirname, join } from 'node:path';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash, PARTS_REPLACEMENT_SPEC, sha256, treeFiles, type CurrentKind } from '../src/current.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';

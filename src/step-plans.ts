@@ -19,10 +19,11 @@ import { assertCleanProjectStep, BASELINE_PATHS, commitToolWrite, trackedProject
 import { readVerbatim, writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
-import { PLAN_STEPS, STEP_PLAN_SCHEMA, STEP_PLAN_SOURCE, currentStepPlan, planStepOfGuide, stepPlanValue, type PlanStep } from './stages.ts';
+import { PLAN_STEPS, STEP_PLAN_SCHEMA, STEP_PLAN_SOURCE, currentStepPlan, isUnansweredCodeReadValue, planStepOfGuide, stepPlanValue, unansweredCodeReadValues, type PlanStep } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 
 export const REVIEW_COMMENT_SOURCE = 'review comment';
+export const INTERVIEW_VALUE_UNANSWERED_SINCE = '2026-12-03T00:00:00Z';
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
 const HEX = /^[a-f0-9]{64}$/;
 const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
@@ -51,7 +52,14 @@ function feedbackFinding(entry: JsonObject, path: string): Finding | undefined {
 }
 
 /** Shape refusals for every entry; staleness of the current plan per step is a WARN. */
-export function checkStepPlans(dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[], items: readonly Item[] = []): void {
+export function checkStepPlans(
+  dir: string,
+  project: JsonObject,
+  refusals: Finding[],
+  warnings: Finding[],
+  items: readonly Item[] = [],
+  effectiveStage = '',
+): void {
   const interview = isObject(project.interview) ? project.interview : {};
   if (interview.step_plans === undefined) return;
   if (!Array.isArray(interview.step_plans)) {
@@ -84,6 +92,17 @@ export function checkStepPlans(dir: string, project: JsonObject, refusals: Findi
       .filter(bound => insidePath(bound.path) && fileHash(dir, bound.path) !== bound.sha256).map(bound => String(bound.path));
     if (changed.length > 0) warnings.push({ code: 'STEP_PLAN_STALE', path: `interview.step_plans[${index}]`,
       message: `interview.step_plans[${index}] (${step}): ${changed.join(', ')} no longer match${changed.length === 1 ? 'es' : ''} the bytes the plan was proposed against; propose the plan again with plan propose ${step} so feedback binds the current content` });
+  }
+  for (const item of unansweredCodeReadValues(project, items, effectiveStage)) {
+    const step = planStepOfGuide(item.id, item.kind === 'post');
+    const current = currentStepPlan(project, step);
+    const at = Date.parse(String(current?.at));
+    const legacy = Number.isFinite(at) && at < Date.parse(INTERVIEW_VALUE_UNANSWERED_SINCE);
+    (legacy ? warnings : refusals).push({
+      code: 'INTERVIEW_VALUE_UNANSWERED',
+      path: item.path,
+      message: `${item.path}: ${item.id} is read by code and remains unanswered under the ${step} plan${legacy ? ` (proposed before ${INTERVIEW_VALUE_UNANSWERED_SINCE})` : ''}; state the value in plain words in the ${step} plan and record it with rig-create interview-decision ${item.id} --by agent --reasoning-file <why.md> --value-file <value.json> --plan-quote-file <plan sentence>`,
+    });
   }
   for (const item of items) {
     if (item.state.state !== 'delegated' || !stepPlanValue(project, item, item.state.answer)) continue;
@@ -211,6 +230,10 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     // A revised plan is a new revision of the questions it covers: like an answer correction, it may leave
     // their sign-off bindings stale for re-signing (SIGNOFF_ANSWERS_STALE), and nothing else.
     const covered = (finding: Finding): boolean => {
+      if (action === 'propose' && finding.code === 'INTERVIEW_VALUE_UNANSWERED') {
+        const item = collectItems(next, { collection: loadCollection(dir) }).find(i => i.path === finding.path);
+        return item !== undefined && planStepOfGuide(item.id, item.kind === 'post') === step && isUnansweredCodeReadValue(next, item);
+      }
       const id = action === 'propose' ? staleSignoffAnswer(finding)?.id : undefined;
       const item = id === undefined ? undefined : collectItems(next, { collection: loadCollection(dir) }).find(i => i.id === id);
       if (item === undefined || planStepOfGuide(item.id, item.kind === 'post') !== step) return false;

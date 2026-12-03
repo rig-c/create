@@ -7,8 +7,8 @@ import { freshProjectRecord } from '../src/init.ts';
 import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
 import { pauseCommand, resumeCommand } from '../src/pause.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
-import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 
 const now = EXAMPLE_NOW;

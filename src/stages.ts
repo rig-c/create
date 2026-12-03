@@ -1,5 +1,6 @@
 import type { Item } from './check.ts';
 import type { JsonObject } from './templates.ts';
+import { SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 
 /**
  * The historical stage identities, in order, and how each one was left
@@ -235,7 +236,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'rig_type', file: 'cg-gates.ts', empty: 'a full-screen (CG) project skips the CG gates' },
   { question: 'rig_type', file: 'choices.ts', empty: 'applicable asks fall back to the non-game_logic branch' },
   { question: 'rig_type', file: 'choice-writers.ts', empty: 'a step-plan value records the non-game_logic asks' },
-  { question: 'assemble', file: 'ask-coverage.ts', empty: 'the projection and ground asks are refused as unanswered' },
+  { question: 'assemble', file: 'ask-coverage.ts', empty: 'an answered guide without projection or visible ground is refused as unanswered' },
   { question: 'assemble', file: 'assemble-answers.ts', empty: 'projection and ground are not compared with config.json' },
   { question: 'assemble', file: 'choices.ts', empty: 'the ground ask applies only when a set offers a visible projection' },
   { question: 'turn', file: 'rig-version.ts', empty: 'no depth step is required, so a head turn is never built' },
@@ -265,6 +266,27 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
 
 /** The questions whose value code reads; every other covered question stays unanswered under a plan. */
 export const VALUE_QUESTIONS: readonly string[] = [...new Set(INTERVIEW_VALUE_READERS.map(reader => reader.question))];
+
+/** Whether a question is a code-read value covered by a step plan and still silent. */
+export function isUnansweredCodeReadValue(project: JsonObject, item: Pick<Item, 'id' | 'kind' | 'state'>): boolean {
+  return item.state.state === 'silent'
+    && coveredByStepPlan(project, item)
+    && VALUE_QUESTIONS.includes(item.id)
+    && !SECTIONLESS_POST_ITEMS.includes(item.id);
+}
+
+/** Unanswered code-read values placed at or before `effectiveStage`. */
+export function unansweredCodeReadValues<T extends Pick<Item, 'id' | 'kind' | 'state'>>(
+  project: JsonObject,
+  items: readonly T[],
+  effectiveStage: string,
+): T[] {
+  const cur = stageIndex(effectiveStage);
+  if (cur < 0) return [];
+  const splitOrder = hasStageOrder(project);
+  return items.filter(item => isUnansweredCodeReadValue(project, item)
+    && stageIndex(interviewStageOfGuide(item.id, item.kind === 'post', splitOrder)) <= cur);
+}
 
 /** A delegated value the agent recorded under the current plan of the question's step (no option set). */
 export function stepPlanValue(project: JsonObject, item: Pick<Item, 'id' | 'kind'>, answer: JsonObject): boolean {

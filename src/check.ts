@@ -1157,7 +1157,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkInputs(ctx);
   checkChoices(ctx);
   if (!options.recordPublication && !options.recordReads) checkCandidateReceipts(ctx);
-  checkStepPlans(dir, project, refusals, warnings, ctx.items);
+  checkStepPlans(dir, project, refusals, warnings, ctx.items, effectiveStage);
   checkComposeValues(ctx);
   const checkChat = (value: Json | undefined, path: string): void => {
     if (Array.isArray(value)) value.forEach((entry, index) => checkChat(entry, `${path}[${index}]`));

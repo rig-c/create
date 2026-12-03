@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
+import { decodePng, encodePng } from '@rig-c/core/plate';
 import { JOB_COMMENTS_ACT_SCHEMA, startJobHost, type ActV3, type JobOwnerHost } from '@rig-c/review/job-host';
 import { main } from '../src/cli.ts';
-import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN_STEP_ANSWER_SINCE } from '../src/check.ts';
+import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN_STEP_ANSWER_SINCE, type CheckReport } from '../src/check.ts';
 import { outputSetHash } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
@@ -22,11 +23,12 @@ import { NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport }
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
 import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
-import { ownerChatArgs, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
+import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest, copyDraftRigOut } from './helpers.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
@@ -34,7 +36,7 @@ import { partsCheckRecord } from '../src/parts-check.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
-import type { JsonObject } from '../src/templates.ts';
+import type { Json, JsonObject } from '../src/templates.ts';
 
 const REPO = join(import.meta.dir, '..');
 const CHAIN_DIR = join(REPO, 'templates/example-chain');
@@ -1449,6 +1451,33 @@ test('#478 answered rigging guides request plan steps before the publishable sig
 });
 
 
+const splitPartsDecisions = [
+  { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
+  { id: 'assemble', value: { project: 'core' }, quote: 'Use core projection.' },
+];
+const splitPartsSteps = ['seethrough', 'assemble'];
+
+function authorBuildPlan(dir: string, phase: 'parts' | 'rigging',
+  decisions: ReadonlyArray<{ id: string; value: Json; quote: string }>, steps: readonly string[],
+  write: (args: string[]) => void, firstOrder = 1): void {
+  mkdirSync(join(dir, 'plans'), { recursive: true });
+  const plan = `plans/${phase}.md`;
+  writeFileSync(join(dir, plan), `${decisions.map(({ quote }) => quote).join('\n')}\n`);
+  write(['plan', 'propose', phase, dir, '--file', plan, '--by', 'agent']);
+  const scratch = join(dir, 'scratch');
+  mkdirSync(scratch, { recursive: true });
+  writeFileSync(join(scratch, 'why.md'), `Use the value stated in the ${phase} plan.\n`);
+  for (const { id, value, quote } of decisions) {
+    writeFileSync(join(scratch, 'value.json'), JSON.stringify(value));
+    writeFileSync(join(scratch, 'quote.txt'), quote);
+    write(['interview-decision', id, dir, '--by', 'agent', '--reasoning-file', join(scratch, 'why.md'),
+      '--value-file', join(scratch, 'value.json'), '--plan-quote-file', join(scratch, 'quote.txt')]);
+  }
+  steps.forEach((id, i) => write(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', String(firstOrder + i),
+    '--does', phase === 'parts' ? 'prepare layers' : `prepare ${id}`, '--produces', phase === 'parts' ? 'parts inputs' : 'rig evidence',
+    '--rests-on', id, '--bar', phase === 'parts' ? 'parts check passes' : 'rig check passes']));
+}
+
 test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
   const dir = join(tempDir(), 'synthetic-project');
   const source = 'inputs/source.svg';
@@ -1457,29 +1486,9 @@ test('#1342 next advises retaining and binding prepared full layers before assem
   writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('synthetic-layers', CHAIN_NOW)));
   expect(runMainCapture(['input', 'add', source, dir, '--origin', 'synthetic source', '--painting'], CHAIN_NOW))
     .toMatchObject({ code: 0, stderr: '' });
-  mkdirSync(join(dir, 'plans'));
-  const decisions = [
-    { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
-    { id: 'assemble', value: { project: 'core' }, quote: 'Use core projection.' },
-  ];
-  writeFileSync(join(dir, 'plans/parts.md'), `${decisions.map(({ quote }) => quote).join('\n')}\n`);
-  expect(runMainCapture(['plan', 'propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent'], CHAIN_NOW))
-    .toMatchObject({ code: 0, stderr: '' });
-  const scratch = join(dir, 'scratch');
-  mkdirSync(scratch);
-  writeFileSync(join(scratch, 'why.md'), 'Use the value stated in the parts plan.\n');
-  for (const { id, value, quote } of decisions) {
-    writeFileSync(join(scratch, 'value.json'), JSON.stringify(value));
-    writeFileSync(join(scratch, 'quote.txt'), quote);
-    expect(runMainCapture(['interview-decision', id, dir, '--by', 'agent', '--reasoning-file', join(scratch, 'why.md'),
-      '--value-file', join(scratch, 'value.json'), '--plan-quote-file', join(scratch, 'quote.txt')], CHAIN_NOW))
-      .toMatchObject({ code: 0, stderr: '' });
-  }
-  for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
-    expect(runMainCapture(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order,
-      '--does', 'prepare layers', '--produces', 'parts inputs', '--rests-on', id, '--bar', 'parts check passes'], CHAIN_NOW))
-      .toMatchObject({ code: 0, stderr: '' });
-  }
+  authorBuildPlan(dir, 'parts', splitPartsDecisions, splitPartsSteps, args => {
+    expect(runMainCapture(args, CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
+  });
 
   function nextAssembly(fullArg: string) {
     const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW);
@@ -1520,6 +1529,178 @@ test('#1342 next advises retaining and binding prepared full layers before assem
   bindLayers('./inputs//layers/');
   expect(nextAssembly('inputs/layers')).toEqual({ ...retained, act: retained.act.split('\nIf these layers')[0] });
 });
+
+test('#1356 check and next keep the original painting while split Parts producers use a recorded opaque copy', () => {
+  const root = realpathSync(tempDir());
+  const dir = join(root, 'project');
+  const fixture = join(root, 'producer');
+  const source = 'inputs/painting.png';
+  const recovery = 'inputs/painting opaque.png';
+  const warning = 'INPUT_PAINTING_BORDER_TRANSPARENT';
+  const assembleConfig = 'specs/rig/assemble.json';
+  const partsRoot = 'outputs/parts/rig';
+  const partsCheck = 'evidence/parts-check.json';
+  const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
+  const producerEnv = { ...env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+    PATH: `${join(REPO, 'node_modules/.bin')}${delimiter}${env.PATH ?? ''}` };
+  let now = CHAIN_NOW;
+  const create = (args: string[]) => {
+    testClock.set(now += 1000);
+    const result = cli(args, root, env);
+    expect(result).toMatchObject({ code: 0 });
+    return result;
+  };
+  const produce = (...args: string[]) => {
+    expect(run([process.execPath, join(REPO, 'node_modules/@rig-c/parts/bin/rig-parts.cjs'), ...args], dir, producerEnv))
+      .toMatchObject({ code: 0 });
+  };
+  const read = (path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const next = () => {
+    const result = create(['next', dir, '--json']);
+    const report = JSON.parse(result.stdout) as NextReport;
+    expect(report.refusals).toEqual([]);
+    return report;
+  };
+  const producerCommand = (report: NextReport, kind: 'parts' | 'rig', verb: string) => {
+    const move = report.moves.find(move => move.field === `current.${kind}` && move.role === 'producer');
+    expect(move?.command).toContain(` && rig-parts ${verb} `);
+    return move!.command!;
+  };
+  const producerArgs = (command: string) => {
+    expect(command).toMatch(/^\(cd .*\)$/);
+    const [cd, cwd, and, parts, ...args] = printedArgs(command.slice(1, -1));
+    expect([cd, cwd, and, parts]).toEqual(['cd', dir, '&&', 'rig-parts']);
+    return args;
+  };
+  const assertSource = (args: string[], expected: string) => {
+    expect(args.filter(arg => arg === '--source')).toHaveLength(1);
+    expect(args[args.indexOf('--source') + 1]).toBe(expected);
+  };
+
+  generateExampleParts(fixture);
+  const opaque = readFileSync(join(fixture, 'painting.png'));
+  const { width, height, data } = decodePng(opaque);
+  const alpha = (x: number, y: number) => (y * width + x) * 4 + 3;
+  const border = data.slice();
+  border[alpha(width - 1, 12)] = 0;
+  const original = Buffer.from(encodePng(width, height, border));
+  writeFileSync(join(root, 'painting.png'), original);
+  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(root, 'painting.png'), '--origin', 'Synthetic geometric painting']);
+  authorBuildPlan(dir, 'parts', splitPartsDecisions, splitPartsSteps, create);
+  mkdirSync(join(dir, 'specs/rig'), { recursive: true });
+  cpSync(join(fixture, 'config.json'), join(dir, assembleConfig));
+  cpSync(join(fixture, 'layers'), join(dir, 'inputs/layers'), { recursive: true });
+  const input = read('project.json').inputs;
+
+  const inspect = (expected: string, unresolved: boolean) => {
+    const bytes = readFileSync(join(dir, 'project.json'));
+    const report = next();
+    const checked = JSON.parse(create(['interview', '--check', dir, '--json']).stdout) as CheckReport;
+    const plainNext = create(['next', dir]).stdout;
+    const plainCheck = create(['interview', '--check', dir]).stdout;
+    expect(checked).toMatchObject({ ok: true, refusals: [] });
+    const nextWarnings = report.warnings?.filter(finding => finding.code === warning) ?? [];
+    const checkWarnings = checked.warnings.filter(finding => finding.code === warning);
+    if (unresolved) {
+      expect(checkWarnings).toEqual([{ code: warning, path: expect.any(String), message: expect.stringContaining(source) }]);
+      expect(nextWarnings).toEqual(checkWarnings);
+      expect(plainNext).toContain(`WARN [${warning}]`);
+      expect(plainCheck).toContain(`warning ${warning}:`);
+    } else {
+      expect(nextWarnings).toEqual([]);
+      expect(checkWarnings).toEqual([]);
+      expect(plainNext).not.toContain(warning);
+      expect(plainCheck).not.toContain(warning);
+    }
+    const command = producerCommand(report, 'parts', 'assemble');
+    const move = report.moves.find(move => move.command === command)!;
+    expect(plainNext).toContain(command);
+    const args = producerArgs(command);
+    assertSource(args, expected);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+    return { args, act: move.act, plainNext };
+  };
+
+  writeFileSync(join(dir, recovery), opaque);
+  inspect(source, true);
+  const bind = (path: string, sources = [source], operation = 'flatten-painting') => JSON.parse(create([
+    'derived', 'add', dir, ...sources.flatMap(name => ['--source', name]), '--file', path, '--operation', operation, '--json',
+  ]).stdout) as JsonObject;
+  const other = 'inputs/unrelated.png';
+  // An identical hash under a different source path cannot stand in for the declared original.
+  writeFileSync(join(dir, other), original);
+  const interior = data.slice();
+  interior[alpha(1, 1)] = 254;
+  const imitations = [
+    { name: 'wrong-operation', bytes: opaque, operation: 'repaint' },
+    { name: 'unrelated-source', bytes: opaque, sources: [other] },
+    { name: 'multiple-sources', bytes: opaque, sources: [source, other] },
+    { name: 'different-canvas', bytes: encodePng(height * width, 1, data) },
+    { name: 'translucent-interior', bytes: encodePng(width, height, interior) },
+    { name: 'unreadable-png', bytes: opaque.subarray(0, 8) },
+    { name: 'missing-result', bytes: opaque },
+  ];
+  for (const { name, bytes, sources, operation } of imitations) {
+    const path = `${name === 'missing-result' ? 'derived' : 'inputs'}/${name}.png`;
+    writeFileSync(join(dir, path), bytes);
+    bind(path, sources, operation);
+    if (name === 'missing-result') rmSync(join(dir, path));
+    const report = next();
+    expect(report.warnings?.map(finding => finding.code)).toContain(warning);
+    assertSource(producerArgs(producerCommand(report, 'parts', 'assemble')), source);
+  }
+
+  expect(bind(recovery)).toEqual({
+    kind: 'prepared-input', source: { path: source, sha256: sha256(original) },
+    path: recovery, sha256: sha256(opaque), operation: 'flatten-painting', at: testClock.iso(),
+  });
+  const { args: assembly, act, plainNext } = inspect(recovery, false);
+  const layerBinding = act.split('\n').find(line => line.startsWith('rig-create derived add '));
+  expect(layerBinding).toBeDefined();
+  expect(printedArgs(layerBinding!)).toEqual(['rig-create', 'derived', 'add', dir,
+    '--source', '<layer-source>', '--file', 'inputs/layers']);
+  expect(plainNext).toContain(layerBinding!);
+  create(['derived', 'add', dir, '--source', recovery, '--file', 'inputs/layers']);
+  const status = (ids: readonly string[], value: string) => ids.forEach(id => create(['step-status', id, value, dir, '--by', 'agent']));
+  status(splitPartsSteps, 'in-progress');
+  produce(...assembly);
+  expect(read('outputs/parts.next/run.json').inputs).toContainEqual({ role: 'source',
+    path: `../../${recovery}`, sha256: sha256(opaque) });
+  produce(...producerArgs(producerCommand(next(), 'parts', 'check-parts')));
+  status(splitPartsSteps, 'done');
+  create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig]);
+
+  produce('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
+  create(['structure-snapshot', dir]);
+  create(['advance', 'rigging', dir, '--parts-check', partsCheck, '--parts', partsRoot]);
+  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a four-second breathing loop.\n');
+  create(['plan', 'propose', 'motion', dir, '--file', 'plans/motion.md', '--by', 'agent']);
+  const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
+  authorBuildPlan(dir, 'rigging', [
+    { id: 'turn', value: { mode: 'fixed' }, quote: 'Keep the painted view.' },
+    { id: 'meshes', value: {}, quote: 'Keep the torso rigid.' },
+  ], rigSteps, create, 3);
+  create(['advance', 'motion', dir]);
+  status(rigSteps, 'in-progress');
+  for (const name of ['config.json', 'interview-requirements.json']) {
+    const path = `specs/rig/${name}`;
+    cpSync(join(REPO, 'templates/example-current', path), join(dir, path));
+  }
+  produce(...producerArgs(producerCommand(next(), 'rig', 'rig')));
+  const check = producerArgs(producerCommand(next(), 'rig', 'check'));
+  assertSource(check, recovery);
+  produce(...check, '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+  const checkedRig = 'outputs/rig.next/check';
+  expect(read(`${checkedRig}/check.json`)).toMatchObject({ PASS: true });
+  const receipt = read(`${checkedRig}/check-run.json`);
+  expect(receipt.command).toBe('check');
+  const recordedArgs = receipt.argv as string[];
+  expect(resolve(dir, checkedRig, recordedArgs[recordedArgs.indexOf('--source') + 1]!)).toBe(join(dir, recovery));
+
+  expect(read('project.json')).toMatchObject({ painting: source, inputs: input });
+  expect(readFileSync(join(dir, source))).toEqual(original);
+  expect(readFileSync(join(dir, recovery))).toEqual(opaque);
+}, 60_000);
 
 test('#983 fresh init offers the parts plan and routes uncovered questions through chat', () => {
   const dir = join(tempDir(), "synthetic project's folder");

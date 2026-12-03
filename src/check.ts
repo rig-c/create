@@ -59,6 +59,7 @@ import { translateInvariants, type InvariantsDocument } from './invariants.ts';
 import { checkAskCoverage } from './ask-coverage.ts';
 import { checkAgentBounces } from './agent-bounce.ts';
 import { checkInputs } from './inputs.ts';
+import { paintingBorderWarning } from './painting-opacity.ts';
 import { checkPreparedInputs } from './prepared-inputs.ts';
 import { checkMeshesBust } from './meshes-bust.ts';
 import { checkComposeValues } from './compose-value.ts';
@@ -928,6 +929,8 @@ interface CheckOptions {
   recordPublication?: boolean;
   /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
   rawStageReport?: boolean;
+  /** Forward producer guidance can use the verified opaque working copy without exposing it in the report. */
+  onFlattenedPainting?: (path: string) => void;
   /** Exact target selected by the resume writer when validating the pause exit. */
   resumeStage?: string;
   includeRoutedAnswerWarnings?: boolean;
@@ -1086,7 +1089,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkAnswers(ctx, currentPath);
   checkOverrides(project, collection, refusals, warnings);
   checkAskCoverage(ctx);
-  if (!options.recordPublication) checkPreparedInputs(ctx);
+  const flattenedPaintings = options.recordPublication ? [] : checkPreparedInputs(ctx);
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);
   checkCheckpointEvidence(dir, project, refusals);
@@ -1161,7 +1164,13 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkMeshesBust(ctx);
   checkTurnValue(ctx);
   if (!hasStageOrder(project)) warnings.push(STAGE_ORDER_LEGACY_FINDING);
-  checkInputs(ctx);
+  const transparent = checkInputs(ctx, !options.recordPublication);
+  if (transparent) {
+    const flattened = flattenedPaintings.find(candidate => candidate.sourceSha256 === transparent.sha256
+      && candidate.width === transparent.width && candidate.height === transparent.height);
+    if (flattened) options.onFlattenedPainting?.(flattened.path);
+    else warnings.push(paintingBorderWarning(dir, transparent.path));
+  }
   checkChoices(ctx);
   if (!options.recordPublication && !options.recordReads) checkCandidateReceipts(ctx);
   checkStepPlans(dir, project, refusals, warnings, ctx.items, effectiveStage);

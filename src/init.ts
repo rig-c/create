@@ -12,6 +12,7 @@ import { CHOICE_ORDER_SPEC } from './stages.ts';
 import { readTemplate, type JsonObject } from './templates.ts';
 import { JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY } from './job-outbox.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
+import { paintingBorderNotice, transparentPaintingBorder } from './painting-opacity.ts';
 import { OUTPUTS_IGNORE } from './writer-commit-paths.ts';
 
 export const INTERVIEW_DOC_URL = 'https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md';
@@ -103,6 +104,7 @@ export interface InitResult {
   committed: string[];
   commit: string;
   fallbackIdentity: boolean;
+  paintingWarning?: string;
 }
 
 /** A package name npm accepts, from a folder name. */
@@ -233,6 +235,8 @@ export function initProject(target: string, options: InitOptions): InitResult {
   if (!commit.ok) refuse('INIT_GIT_FAILED', `git commit failed in ${dir}\n${commit.out}`);
 
   const head = run(['git', 'rev-parse', '--short', 'HEAD'], dir);
+  const paintingWarning = artwork && transparentPaintingBorder(artwork.bytes)
+    ? paintingBorderNotice(dir, artwork.path) : undefined;
   return {
     dir,
     name,
@@ -241,6 +245,7 @@ export function initProject(target: string, options: InitOptions): InitResult {
     committed: written,
     commit: head.out,
     fallbackIdentity: identity.fallback,
+    ...(paintingWarning === undefined ? {} : { paintingWarning }),
   };
 }
 

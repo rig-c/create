@@ -688,6 +688,12 @@ After entering `direction`, propose the direction plan, register the background
 inputs and ask for the single `post_composition` choice in chat. Show the camera
 and take length for each option, then relay the owner's pick.
 
+The current worked example follows the pick from the
+[`post_composition` option set](../templates/example-current/evidence/interview/post_composition.json)
+through the [Parts compose scene](../templates/example-current/specs/direction/compose-scene.json)
+and [direction intent](../templates/example-current/specs/direction/intent.json)
+to the [written direction spec](../templates/example-current/specs/direction/direction.json).
+
 For looping motion and direction exports, the project spec may declare a seam budget.
 Use this starting value in `specs/motion/loop-seam.json` and adjust it to suit the take.
 

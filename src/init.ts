@@ -270,7 +270,7 @@ export function describeInit(result: InitResult): string {
   }
   const painting = result.committed.find(path => path.startsWith('inputs/') && !path.endsWith('.gitkeep'));
   lines.push(painting === undefined
-    ? `  ${step++}. put the painting in inputs/, then start the interview: ${INTERVIEW_DOC_URL}`
-    : `  ${step++}. ${painting} is registered; start the interview: ${INTERVIEW_DOC_URL}`);
+    ? `  ${step++}. put the painting in inputs/, then start the parts stage: ${INTERVIEW_DOC_URL}`
+    : `  ${step++}. ${painting} is registered; start the parts stage: ${INTERVIEW_DOC_URL}`);
   return lines.join('\n');
 }

@@ -27,7 +27,7 @@ import {
   withCandidateProject,
 } from './collection-binding-reader.ts';
 import { choiceAdoption, optionContextFiles, optionFile, pendingInterviewOptionsPath, validateContext } from './choices.ts';
-import { hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
+import { canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
 import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { humanReviewVerdicts } from './review.ts';
@@ -170,7 +170,8 @@ export function optionPublicationRemedy(root: string, project: JsonObject, item:
     return `run ${check} to inspect the current record and its stage requirements. ${chat}`;
   }
   if (publicationIndex >= 0 && publicationIndex < interviewIndex) {
-    return `run ${check} and complete the current stage before asking this question at ${interview}`;
+    const targetStage = post ? 'direction' : canonicalProjectStage(interview) ?? interview;
+    return `run ${check} and complete the current stage before asking this question in ${targetStage}`;
   }
   return `run ${check} to inspect the current record and its stage requirements`;
 }

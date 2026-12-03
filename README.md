@@ -27,7 +27,7 @@ The first line of output from each command looks like this.
 
 ```text
 Created project p1 at /path/to/p1
-next: p1 — stage: interview
+next: p1 — stage: parts
 ```
 
 The folder contains the registered painting, the project record and pinned

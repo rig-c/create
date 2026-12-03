@@ -301,7 +301,7 @@ export function describeCollectionInit(result: CollectionInitResult): string {
   lines.push('', 'Next:');
   let step = 1;
   if (!result.installed) lines.push(`  ${step++}. cd ${result.dir} && bun install, then commit bun.lock`);
-  lines.push(`  ${step++}. put the group painting in inputs/, then hold the collection interview: ${INTERVIEW_DOC_URL}`);
+  lines.push(`  ${step++}. put the group painting in inputs/, then start the collection parts stage: ${INTERVIEW_DOC_URL}`);
   lines.push(`  ${step++}. add members once the shared answers are given: rig-create init --member ${result.dir} <name>`);
   return lines.join('\n');
 }

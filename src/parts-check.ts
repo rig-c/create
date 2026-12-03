@@ -203,7 +203,7 @@ export function partsCheckFindings(dir: string, record: Json | undefined, path: 
   const bytes = read ? read() : readPartsCheckBytes(dir, record.path, `${path}.path`);
   if (!Buffer.isBuffer(bytes)) return [bytes];
   if (sha256(bytes) !== record.sha256) {
-    return [finding('PARTS_CHECK_CHANGED', `${path}.sha256`, `${String(record.path)} no longer hashes to the recorded sha256`, 'restore the retained report bytes the move recorded; a new check is recorded by a new parts → parts-review move')];
+    return [finding('PARTS_CHECK_CHANGED', `${path}.sha256`, `${String(record.path)} no longer hashes to the recorded sha256`, 'restore the retained report bytes the move recorded; a new check is recorded by a new parts → rigging move')];
   }
   const report = parseReport(bytes);
   if (report === null) return [finding('PARTS_CHECK_UNREAD', `${path}.path`, `${String(record.path)} is not a JSON object`, RUN)];
@@ -256,7 +256,7 @@ export function checkPartsChecks(ctx: Ctx, forwardWrite = false): void {
       if (atMove || entry.order === PROJECT_STAGE_ORDER || !(Date.parse(String(entry.at)) < since)) {
         ctx.refusals.push(finding('PARTS_CHECK_MISSING', path, `a ${boundary} move needs a passing parts-stage check report`, RUN));
       } else {
-        ctx.warnings.push(finding('PARTS_CHECK_MISSING', path, `the move predates ${PARTS_CHECK_SINCE} and binds no parts-stage check report`, 'preserve the historical move; the next parts → parts-review move binds a report'));
+        ctx.warnings.push(finding('PARTS_CHECK_MISSING', path, `the move predates ${PARTS_CHECK_SINCE} and binds no parts-stage check report`, 'preserve the historical move; the next parts → rigging move binds a report'));
       }
       continue;
     }

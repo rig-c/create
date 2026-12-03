@@ -1776,7 +1776,7 @@ function partsDraftEvidenceMoves(
         field: 'stage',
         awaits: 'project.stage',
         command: advCmd,
-        act: 'advance stage from parts to parts-review',
+        act: 'advance stage from parts to rigging',
       });
     }
   }
@@ -2971,7 +2971,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               field: 'stage',
               awaits: 'project.stage',
               command: cmd,
-              act: `advance stage from ${stage} to ${nextStage}`,
+              act: `advance stage from ${stage} to ${canonicalProjectStage(nextStage) ?? nextStage}`,
             });
           }
         }
@@ -3013,7 +3013,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               field: 'stage',
               awaits: 'project.stage',
               command: cmd,
-              act: `advance stage from ${stage} to ${nextStage}`,
+              act: `advance stage from ${stage} to ${canonicalProjectStage(nextStage) ?? nextStage}`,
             });
           }
         }
@@ -3096,7 +3096,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               field: 'stage',
               awaits: 'project.stage',
               command: cmd,
-              act: `advance stage from ${stage} to ${nextStage}`,
+              act: `advance stage from ${stage} to ${canonicalProjectStage(nextStage) ?? nextStage}`,
             });
           }
         }
@@ -3205,7 +3205,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               field: 'stage',
               awaits: 'project.stage',
               command: cmd,
-              act: `advance stage from ${stage} to ${nextStage}`,
+              act: `advance stage from ${stage} to ${canonicalProjectStage(nextStage) ?? nextStage}`,
             });
           }
         }
@@ -3282,7 +3282,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
               field: 'stage',
               awaits: 'project.stage',
               command: cmd,
-              act: `advance stage from ${stage} to ${nextStage}`,
+              act: `advance stage from ${stage} to ${canonicalProjectStage(nextStage) ?? nextStage}`,
             });
           }
         }
@@ -3296,13 +3296,16 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     return typeof id === 'string' && partsStructureSnapshot(dir, project, id).valid && hasValidDiffMap(dir, project);
   })();
   if (laggingAdvance !== null && partsAdvancePrepared && !moves.some(m => m.role === 'agent' && m.command === laggingAdvance.command)) {
+    const laggingTarget = laggingAdvance.targetStage === 'parts-review'
+      ? 'rigging'
+      : canonicalProjectStage(laggingAdvance.targetStage) ?? laggingAdvance.targetStage;
     addAwait('project.stage');
     moves.unshift({
       role: 'agent',
       field: 'stage',
       awaits: 'project.stage',
       command: laggingAdvance.command,
-      act: `advance stage from ${stage} to ${laggingAdvance.targetStage}`,
+      act: `advance stage from ${stage} to ${laggingTarget}`,
     });
   }
 

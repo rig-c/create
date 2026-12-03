@@ -178,6 +178,8 @@ export interface CheckReport {
   readonly provenance: ProvenanceSummary[];
   /** Verified numbered co-registration for adopted current motion, including eligible records without a stored marker. */
   readonly current_motion_provenance?: JsonObject;
+  /** Project-relative folder verified against the Layers run bound to the painting. */
+  readonly bound_layers?: string;
   /** Per human bounced verdict: its items counted by cause, and the versions that answer it (docs/CHECKS.md § Polish feedback). */
   readonly feedback: FeedbackSummary[];
   /** Present only on amended records, preserving the report shape of older projects. */
@@ -498,6 +500,8 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
 
 export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISSING';
 export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
+const PLANNED_STEP_INCOMPLETE = 'PLANNED_STEP_INCOMPLETE';
+export const PLANNED_STEP_OUTPUTS_SINCE = '2026-12-03T18:00:00Z';
 
 function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[]): string {
   const current = isObject(project.current) ? project.current : {};
@@ -1091,20 +1095,46 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkAskCoverage(ctx);
   const needsStepOutputs = currentPath && (isCurrentProject(project) || matchesStageValues(project.stage_values, STAGE_VALUES));
   const numberedOutputs = hasNumberedOutputs(project);
-  const done = (id: string): boolean => needsStepOutputs && steps.some(step => {
-    if (step.id !== id || step.phase !== 'rig' || step.record.status !== 'done') return false;
+  const outputSteps = needsStepOutputs ? steps.filter(step => {
+    if (step.phase !== 'rig' || !['seethrough', 'motion', PHYSICS_PLAN_STEP].includes(step.id)) return false;
     const transition = asArray(step.record.status_history).at(-1);
     // Adopting or rebuilding a numbered output does not rewrite its old step history.
-    return !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA && transition.status === 'done');
-  });
+    return !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA)
+      || replaced.some(entry => entry.action === 'removed' && isObject(entry.step) && entry.step.id === step.id && entry.at === step.record.drafted_at);
+  }) : [];
+  const done = (id: string): Step | undefined => outputSteps.find(step => step.id === id && step.record.status === 'done');
+  const move = options.forwardWrite ? asArray(project.advances).at(-1) : undefined;
+  const from = !options.recordPublication && isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage
+    && isProjectStage(move.from_stage) && move.from_stage !== PAUSED_STAGE ? STAGE_VALUES.indexOf(move.from_stage) : -1;
+  const advanceAt = isObject(move) ? time(move.at) : NaN;
+  const since = Date.parse(PLANNED_STEP_OUTPUTS_SINCE);
+  const crosses = (stepId: string): boolean => {
+    const boundary = STAGE_VALUES.indexOf(stepId === 'seethrough' ? 'rigging' : 'direction');
+    return from >= 0 && from < boundary && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) >= boundary;
+  };
+  const outputFindings = (completed: Step | undefined): Finding[] => {
+    if (!completed) return warnings;
+    const completion = asArray(completed.record.status_history).findLast(event => isObject(event) && event.status === 'done');
+    const doneAt = isObject(completion) ? time(completion.at) : NaN;
+    // A status candidate carries its own completion event. A new boundary crossing
+    // rechecks the live output, including for a row completed before the contract.
+    return doneAt >= since || (advanceAt >= since && crosses(completed.id)) ? refusals : warnings;
+  };
+  for (const step of outputSteps) {
+    if (step.record.status === 'done' || !crosses(step.id)) continue;
+    const path = `${step.path}.status`;
+    (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,
+      message: `${path}: ${step.id} is ${String(step.record.status ?? 'pending')}. Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.` });
+  }
   const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
   const layersDone = done('seethrough');
+  let boundLayers: string | undefined;
   if (!options.recordPublication) {
-    const boundLayers = checkPreparedInputs(ctx, layersDone);
+    boundLayers = checkPreparedInputs(ctx, layersDone !== undefined || (needsStepOutputs && effectiveCursor === 'parts'));
     if (layersDone && !boundLayers) {
       const path = 'plan.steps[seethrough]';
-      refusals.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
-        message: `${path}: the completed step needs the See-through run with a bound layers.json for the project painting. Restore the recorded run or record it with rig-create derived add --source <painting> --file <run-folder>.` });
+      outputFindings(layersDone).push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
+        message: `${path}: the completed step needs a bound layers.json for the project painting. Restore the recorded folder or prepare layers, including an authored PSD via rig-parts layers --export <run-folder> <PSD>. Bind the folder with rig-create derived add --source <registered-painting> --file <run-folder>.` });
     }
   }
   checkAgentBounces(ctx);
@@ -1130,16 +1160,22 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const current = isObject(project.current) ? project.current : {};
     const recordedMotionNeedsCheck = rigWork && current.motion !== undefined
       && steps.some(step => step.id === 'motion' && step.phase === 'rig');
-    if ((motionDone || recordedMotionNeedsCheck) && !hasRecordedMotionRender(dir, project)) {
+    const staleMotionAtAdvance = motionDone && crosses('motion')
+      && warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.motion');
+    if ((motionDone || recordedMotionNeedsCheck) && (staleMotionAtAdvance || !hasRecordedMotionRender(dir, project))) {
       const path = 'plan.steps[motion]';
-      (motionDone ? refusals : warnings).push({ code: PLANNED_MOTION_RENDER_MISSING, path,
-        message: `${path}: the step needs the verified frame inventory bound by current.motion before done. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` });
+      outputFindings(motionDone).push({ code: PLANNED_MOTION_RENDER_MISSING, path,
+        message: staleMotionAtAdvance
+          ? `${path}: current.motion is stale. Render the current rig and run rig-create record motion --from <render-out> before advancing.`
+          : `${path}: the step needs the verified frame inventory bound by current.motion before done. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` });
     }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     if (constraints) {
-      const requireDeclaration = done(PHYSICS_PLAN_STEP);
-      const finding = plannedRigPhysicsFinding(dir, project, constraints, requireDeclaration || (rigWork && current.rig !== undefined));
-      if (finding) (requireDeclaration ? refusals : warnings).push(finding);
+      const constraintsDone = done(PHYSICS_PLAN_STEP);
+      const transition = asArray(constraints.record.status_history).at(-1);
+      const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+      const finding = plannedRigPhysicsFinding(dir, project, constraints, constraintsDone !== undefined || reopened || (rigWork && current.rig !== undefined));
+      if (finding) outputFindings(constraintsDone).push(finding);
     }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
@@ -1246,6 +1282,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     invariants,
     provenance,
     ...(currentInfo.motionProvenance ? { current_motion_provenance: currentInfo.motionProvenance } : {}),
+    ...(boundLayers ? { bound_layers: boundLayers } : {}),
     feedback,
     ...(amendments.length === 0 ? {} : { amendments: amendmentSummaries(project, amendments, reopens) }),
     ...(ledger.length === 0 ? {} : { ledger }),

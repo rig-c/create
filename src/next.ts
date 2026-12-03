@@ -1418,7 +1418,8 @@ function rigPreparation(spec?: JsonObject): string[] {
   return steps;
 }
 
-function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number, splitOnly = false): NextMove {
+function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
+  { splitOnly = false }: { splitOnly?: boolean } = {}): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1501,7 +1502,7 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
   const rigMove: NextMove = partsStale
     ? { role: 'agent', field: rigField, awaits: rigField, command: null,
         act: 'To keep the recorded Parts membership, resolve the stale Parts inputs first, then build and check a split rig from outputs/parts/rig and record the green rig.' }
-    : currentBuildMove(dir, project, 'rig', now, true);
+    : currentBuildMove(dir, project, 'rig', now, { splitOnly: true });
   return [rigMove, partsMove];
 }
 
@@ -2172,8 +2173,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const outputWarnings = deferDirectionReplay
         ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
         : report.warnings;
+      const physicsRepair = [...report.refusals, ...report.warnings].some(finding =>
+        finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)
+        ? derived.moves.find(move => move.field === 'current.rig') : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
-        currentPath && Boolean(report.amendments?.length), now);
+        currentPath && Boolean(report.amendments?.length), now, physicsRepair);
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
@@ -2397,6 +2401,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || w.code === PLANNED_RIG_PHYSICS_UNAVAILABLE
     || w.code === PLANNED_RIG_PHYSICS_UNDECLARED
     || w.code === PLANNED_MOTION_RENDER_MISSING
+    || w.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || w.code === RIG_PARTS_MEMBERSHIP_CHANGED
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
@@ -2560,25 +2565,37 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   if (currentPath && stage !== PAUSED_STAGE) {
     const workingOnRig = stage === 'rigging' || stage === 'motion';
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
-    const physicsFindings = workingOnRig ? [...report.refusals, ...warnings] : report.refusals;
+    const transition = asArray(constraints?.status_history).at(-1);
+    const reopened = constraints?.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+    const physicsFindings = workingOnRig || reopened ? [...report.refusals, ...warnings] : report.refusals;
     const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
     const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
     const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
-      || (workingOnRig && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
+      || ((workingOnRig || reopened) && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
-    if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise));
+    if (undeclared && constraints?.status === 'done') {
+      const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'in-progress', now);
+      if (command) physicsMoves.push({ ...revise, command,
+        act: 'If the plan calls for physics, reopen the completed constraints step. Run next to declare physics, build and record the rig, then mark the step done.' });
+      physicsMoves.push(...physicsChoiceMoves(revise, [false]));
+    } else if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise));
     if (missing || unavailable) {
       const build = currentBuildMove(dir, project, 'rig', now);
       physicsMoves.push({ ...build, act: `If the plan requires physics, build and check a rig with physics constraints and record its packed report. ${build.act}` },
         ...physicsChoiceMoves({ ...revise, act: 'Use this only if the plan changes.' }, [false]));
     }
+    if (reopened && !workingOnRig && !undeclared && !missing && !unavailable) {
+      const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'done', now);
+      if (command) physicsMoves.push({ ...revise, command, act: 'Mark the constraints step done after checking its recorded evidence.' });
+    }
   }
   const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
     && ['in-progress', 'at-checkpoint'].includes(String(step.status)));
   const layersMoves = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
-    || (layersStep && candidateStepStatus(dir, project, 'seethrough', 'done', now) === null)) ? [layersOutputMove(dir, project)] : [];
+    || (stage === 'parts' && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
+    || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
   const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);

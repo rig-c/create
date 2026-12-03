@@ -45,9 +45,11 @@ No check reads the sections.
 | `motion` | `motion` |
 | `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
-Record the output before marking each of these current plan rows done. The
-stage advance checks the done rows again, including a direct advance from
-`motion` to `accepted` when no direction work applies.
+For current plan rows completed from 2026-12-03 18:00 UTC, record the output
+before marking the row done. Missing evidence for earlier completions warns
+on `check`. Advances from the cutoff check completion and evidence at the
+relevant stage boundary, including after a row was reopened or replaced and
+when `motion` advances directly to `accepted`.
 
 - `seethrough` needs its See-through run and `layers.json` bound to the registered
   painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
@@ -60,7 +62,9 @@ stage advance checks the done rows again, including a direct advance from
   store `true` or `--no-physics-required` to store `false`. A `true` declaration
   needs a positive count from the bound, successful packed Core build report.
   Zero and unreadable counts have distinct findings. Use `plan revise` if the
-  plan changes.
+  plan changes. To add required physics to a completed row, run `step-status
+  constraints in-progress`, revise the declaration, then build, check and
+  record the rig before marking the row done again.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...

@@ -217,13 +217,13 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
 }
 
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
-export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers = false): boolean {
-  let boundLayers = false;
+export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers = false): string | undefined {
+  let boundLayers: string | undefined;
   asArray(ctx.project.derived).forEach((entry, i) => {
     if (!isObject(entry)) return;
     const before = ctx.refusals.length + ctx.warnings.length;
     checkPreparedInput(ctx, entry, `derived[${i}]`);
-    if (!readLayers || boundLayers || entry.kind !== 'run' || before !== ctx.refusals.length + ctx.warnings.length) return;
+    if (!readLayers || entry.kind !== 'run' || before !== ctx.refusals.length + ctx.warnings.length) return;
     const painting = ctx.project.painting;
     const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
     if (typeof painting !== 'string' || !sources.some(source => isObject(source) && typeof source.path === 'string'
@@ -240,11 +240,13 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
       const report = JSON.parse(bytes.toString('utf8')) as Json;
       if (!isObject(report)) return;
       const { width, height, layers } = report;
-      boundLayers = typeof width === 'number' && Number.isSafeInteger(width) && width > 0
+      if (typeof width === 'number' && Number.isSafeInteger(width) && width > 0
         && typeof height === 'number' && Number.isSafeInteger(height) && height > 0
         && Array.isArray(layers) && layers.length > 0 && layers.every(layer => isObject(layer)
           && nonempty(layer.name) && memberPath(layer.filename)
-          && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)));
+          && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)))) {
+        boundLayers = relative(ctx.dir, resolve(ctx.dir, entry.path)).split(sep).join('/');
+      }
     } catch { /* The done row needs a readable, bound report. */ }
   });
   checkPlateRegistrations(ctx);

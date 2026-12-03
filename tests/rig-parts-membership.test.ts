@@ -5,10 +5,11 @@ import type { Finding } from '../src/check.ts';
 import { isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import type { NextReport } from '../src/next.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { TEST_NOW } from './clock.ts';
 import { tempDir } from './helpers.ts';
 
 const EXAMPLE = join(TEMPLATES_DIR, 'example-current');
-const AT = '2026-12-03T02:00:00.000Z';
+const AT = new Date(TEST_NOW).toISOString();
 const CODE = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 const PARTS_RUN = 'outputs/parts/run.json';
 const BUILD_RUN = 'outputs/rig/build-run.json';
@@ -74,6 +75,10 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   project.stage = 'motion';
   project.advances = (project.advances as JsonObject[]).slice(0, 2);
   project.current = { parts: current.parts! };
+  // This scenario has reached motion but has not rendered it yet.
+  const motion = ((project.plan as JsonObject).steps as JsonObject[]).find(step => step.id === 'motion')!;
+  motion.status = 'pending';
+  delete motion.status_history;
   project.signoffs = (project.signoffs as JsonObject[]).slice(0, 1);
   const post = (project.interview as JsonObject).post as JsonObject;
   const composition = (post.items as JsonObject[])[0]!;

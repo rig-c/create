@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { checkProject, type CheckReport } from '../src/check.ts';
+import { delimiter, join } from 'node:path';
+import { main } from '../src/cli.ts';
+import { checkProject, PLANNED_STEP_OUTPUTS_SINCE, type CheckReport } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
@@ -12,7 +13,7 @@ import { recordCommand } from '../src/record.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
-import { arr, byId, fixture, obj, step } from './fixtures.ts';
+import { arr, byId, fixture, obj, retimeFixture, step } from './fixtures.ts';
 
 const code = 'PLANNED_RIG_PHYSICS_MISSING';
 const undeclared = 'PLANNED_RIG_PHYSICS_UNDECLARED';
@@ -27,7 +28,7 @@ const legacyHash = '0f184dc72a194b2ab6f1c8bb8c7b4c0a504fa026b699506f9e407e40dad4
 const read = (dir: string, file = 'project.json'): JsonObject => JSON.parse(readFileSync(join(dir, file), 'utf8')) as JsonObject;
 const write = (dir: string, file: string, record: JsonObject): void => writeFileSync(join(dir, file), JSON.stringify(record));
 const check = (dir: string): CheckReport => checkProject(dir, undefined, { now: TEST_NOW, readOnly: true });
-const next = (dir: string): NextReport => JSON.parse(nextCommand([dir, '--json'], TEST_NOW).stdout) as NextReport;
+const next = (dir: string, now = TEST_NOW): NextReport => JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
 const revise = (dir: string, args: string[], now = TEST_NOW): void => {
   expect(planCommand(['revise', 'constraints', dir, '--by', 'agent', ...args], now).exit).toBe(0);
 };
@@ -84,22 +85,62 @@ function expectRefusedWrite(dir: string, finding: string, run: () => unknown): v
 }
 
 const status = (dir: string, id: string, value: string, now = TEST_NOW) => stepStatusCommand([id, value, dir, '--by', 'agent'], now);
-const advance = (dir: string, target = 'direction') => advanceCommand([target, dir], TEST_NOW + 100);
+const advance = (dir: string, target = 'direction', now = TEST_NOW + 100) => advanceCommand([target, dir], now);
+const incomplete = 'PLANNED_STEP_INCOMPLETE';
+const cutoff = Date.parse(PLANNED_STEP_OUTPUTS_SINCE);
+
+function dateCompletion(row: JsonObject, at: number): void {
+  const [started, completed] = arr(row.status_history).map(obj);
+  started!.at = new Date(at - 1).toISOString();
+  completed!.at = new Date(at).toISOString();
+}
+
+function useOldDirectionMoves(project: JsonObject): void {
+  const [parts, rig, post, accept] = arr(project.advances).map(obj);
+  project.advances = [parts!,
+    { ...rig, stage: 'rig-review', order: 'split' },
+    { ...post, from_stage: 'rig-review', stage: 'post-interview', order: 'split' },
+    { ...accept, from_stage: 'post-interview', stage: 'direction-review', order: 'split', at: new Date(Date.parse(String(accept!.at)) - 1).toISOString() },
+    { ...accept, from_stage: 'direction-review', order: 'split' }];
+}
+
+function waiveDirection(project: JsonObject, now = TEST_NOW): void {
+  byId(arr(obj(obj(project.interview).post).items), 'post_composition').guide = { not_applicable: true,
+    because: 'No direction take is required.', by: 'owner', at: new Date(now - 1000).toISOString() };
+}
+
+function runShownWriter(dir: string, prefix: string, now: number, suffix = ''): void {
+  const command = next(dir, now).moves.find(move => move.command?.startsWith(`${prefix} `) && move.command.endsWith(suffix))?.command;
+  expect(command).toBeDefined();
+  expect(main(command!.split(' ').slice(1), now)).toBe(0);
+}
+
+function runShownProducer(dir: string, producer: string, now: number, fill: (command: string) => string = command => command): string {
+  const report = next(dir, now);
+  const command = report.moves.find(move => move.command?.includes(`&& ${producer} `))?.command;
+  expect(command, JSON.stringify({ refusals: report.refusals, moves: report.moves })).toBeDefined();
+  const searchPath = `${join(import.meta.dir, '../node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`;
+  const result = Bun.spawnSync(['sh', '-c', fill(command!)], { env: { ...process.env, PATH: searchPath } });
+  expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+  return command!;
+}
 
 test('completed current constraints need a boolean and a bound packed zero refuses an opted-in advance', () => {
   const dir = motionProject();
   expect(check(dir).refusals).toContainEqual(expect.objectContaining({ code: undeclared, path }));
   const advice = next(dir);
   expect(advice.refusals).toContainEqual(expect.objectContaining({ code: undeclared, field: path }));
-  expect(advice.moves.filter(move => move.field === path).map(move => move.command?.split(' ').at(-1)))
-    .toEqual(['--physics-required', '--no-physics-required']);
+  expect(advice.moves.filter(move => move.field === path).map(move => move.command)).toEqual([
+    `rig-create step-status constraints in-progress ${dir} --by agent`,
+    `rig-create plan revise constraints ${dir} --by agent --no-physics-required`,
+  ]);
   expect(advice.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
   expect(planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Review the same motion definition.'], TEST_NOW).exit).toBe(0);
   expectRefusedWrite(dir, undeclared, () => advance(dir));
-  expect(status(dir, 'constraints', 'in-progress').exit).toBe(0);
+  runShownWriter(dir, 'rig-create step-status constraints in-progress', TEST_NOW + 1);
   expectRefusedWrite(dir, undeclared, () => status(dir, 'constraints', 'done', TEST_NOW + 1));
 
-  revise(dir, ['--physics-required'], TEST_NOW + 1);
+  runShownWriter(dir, 'rig-create plan revise constraints', TEST_NOW + 1, '--physics-required');
   expect(check(dir).refusals).toEqual([]);
   expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code, path }));
   expectRefusedWrite(dir, code, () => status(dir, 'constraints', 'done', TEST_NOW + 2));
@@ -121,10 +162,7 @@ test.each([
     if (stage === 'direction') project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
     if (stage === 'accepted') {
       // A retained current rig can belong to a walk with the old stage names.
-      const advance = arr(project.advances).map(obj).find(move => move.stage === 'direction')!;
-      advance.from_stage = 'rig-review';
-      advance.stage = 'post-interview';
-      delete advance.order;
+      useOldDirectionMoves(project);
     }
     project.stage = stage;
     const row = step(project, 'constraints');
@@ -217,15 +255,13 @@ test.each(['direction', 'accepted'])('a retained missing render blocks advance t
   const dir = motionProject(project => {
     step(project, 'constraints').physics_required = false;
     delete obj(project.current).motion;
-    if (target === 'accepted') {
-      byId(arr(obj(obj(project.interview).post).items), 'post_composition').guide = { not_applicable: true,
-        because: 'No direction take is required.', by: 'owner', at: new Date(TEST_NOW - 1000).toISOString() };
-    }
+    if (target === 'accepted') waiveDirection(project);
   });
   expect(check(dir).refusals.map(finding => finding.code)).toEqual([missingMotion]);
   expectRefusedWrite(dir, missingMotion, () => advance(dir, target));
   expect(next(dir).moves.some(move => move.command?.includes('rigc render '))).toBe(true);
   expect(status(dir, 'motion', 'in-progress').exit).toBe(0);
+  expectRefusedWrite(dir, incomplete, () => advance(dir, target));
   expectRefusedWrite(dir, missingMotion, () => status(dir, 'motion', 'done', TEST_NOW + 1));
   expect(next(dir).moves.some(move => move.command?.startsWith('rig-create step-status motion done '))).toBe(false);
 
@@ -249,8 +285,43 @@ test('a recorded motion digest mismatch and an unbound layer run are both durabl
   ]));
 });
 
-test('current parts needs the layer folder bound to its painting before seethrough is done', () => {
+test.each([-1, 0, 1])('retained output findings use the completion timestamp at cutoff offset %i ms', offset => {
   const dir = motionProject(project => {
+    step(project, 'constraints').physics_required = true;
+    project.derived = [];
+    delete obj(project.current).motion;
+    for (const id of ['seethrough', 'constraints', 'motion']) dateCompletion(step(project, id), cutoff + offset);
+  });
+  const fields = [
+    { code: missingLayers, path: 'plan.steps[seethrough]' },
+    { code, path },
+    { code: missingMotion, path: 'plan.steps[motion]' },
+  ];
+  const report = check(dir);
+  const advice = next(dir);
+  for (const field of fields) {
+    const finding = expect.objectContaining(field);
+    expect(report[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(finding);
+    expect(report[offset < 0 ? 'refusals' : 'warnings']).not.toContainEqual(finding);
+    expect(advice[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(expect.objectContaining(
+      offset < 0 ? field : { code: field.code, field: field.path }));
+  }
+});
+
+test.each([false, true])('historical numbered steps keep their output semantics after adoption=%s', adopted => {
+  const dir = fixture(project => {
+    project.derived = [];
+    if (adopted) project.current = {};
+  }, 'example-numbered/example-project.json');
+  const report = check(dir);
+  const codes = [...report.refusals, ...report.warnings].map(finding => finding.code);
+  expect(codes).not.toContain(missingLayers);
+  expect(codes).not.toContain(missingMotion);
+  expect(codes).not.toContain(undeclared);
+});
+
+function partsProject(): string {
+  return motionProject(project => {
     project.stage = 'parts';
     delete project.current;
     project.advances = [];
@@ -258,10 +329,15 @@ test('current parts needs the layer folder bound to its painting before seethrou
     project.derived = [];
     obj(project.plan).steps = arr(obj(project.plan).steps).filter(record => ['assemble', 'seethrough'].includes(String(obj(record).id)));
   });
+}
+
+test('current parts needs the layer folder bound to its painting before seethrough is done', () => {
+  const dir = partsProject();
   const refuseLayers = expect.objectContaining({ code: missingLayers, path: 'plan.steps[seethrough]' });
   expect(check(dir).refusals).toContainEqual(refuseLayers);
   expectRefusedWrite(dir, missingLayers, () => advance(dir, 'rigging'));
   expect(status(dir, 'seethrough', 'in-progress').exit).toBe(0);
+  expectRefusedWrite(dir, incomplete, () => advance(dir, 'rigging'));
   expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', TEST_NOW + 1));
   expect(next(dir).moves.some(move => move.command?.includes('rig-create derived add '))).toBe(true);
   mkdirSync(join(dir, 'derived/incomplete-layers'));
@@ -274,4 +350,134 @@ test('current parts needs the layer folder bound to its painting before seethrou
   expect(check(dir).refusals).not.toContainEqual(refuseLayers);
   rmSync(join(dir, 'derived/layers/layers.json'));
   expect(check(dir).refusals).toContainEqual(refuseLayers);
+});
+
+test('step-status dates a new completion, including a rerun of a historical completion', () => {
+  const dir = partsProject();
+  const project = read(dir);
+  retimeFixture(project, cutoff - 5_000, false);
+  dateCompletion(step(project, 'seethrough'), cutoff - 4);
+  write(dir, 'project.json', project);
+  expect(status(dir, 'seethrough', 'in-progress', cutoff - 2).exit).toBe(0);
+  const offered = (now: number) => next(dir, now).moves.some(move =>
+    move.command?.startsWith('rig-create step-status seethrough done '));
+  expect(offered(cutoff - 1)).toBe(true);
+  expect(offered(cutoff)).toBe(false);
+  expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', cutoff));
+  expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', cutoff + 1));
+  expect(status(dir, 'seethrough', 'done', cutoff - 1).exit).toBe(0);
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: missingLayers }));
+});
+
+test('advance dates the candidate and rechecks pre-cutoff motion at direct acceptance', () => {
+  const dir = motionProject(project => {
+    step(project, 'constraints').physics_required = false;
+    delete obj(project.current).motion;
+    project.signoffs = [];
+    for (const entry of arr(project.advances).map(obj)) {
+      entry.signoff = null;
+      entry.signoffs_before = [];
+    }
+    retimeFixture(project, cutoff - 5_000, false);
+    waiveDirection(project, cutoff);
+  });
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: missingMotion }));
+  expectRefusedWrite(dir, missingMotion, () => advance(dir, 'accepted', cutoff));
+  expectRefusedWrite(dir, missingMotion, () => advance(dir, 'accepted', cutoff + 1));
+  const after = next(dir, cutoff);
+  expect(after.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
+  expect(after.moves.some(move => move.command?.includes('rigc render ')), JSON.stringify(after)).toBe(true);
+  expect(advance(dir, 'accepted', cutoff - 1).exit).toBe(0);
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: missingMotion }));
+
+  const candidate = read(dir);
+  const move = obj(arr(candidate.advances).at(-1));
+  expect(checkProject(dir, candidate, { now: TEST_NOW, forwardWrite: true, readOnly: true }).refusals).toEqual([]);
+  move.at = PLANNED_STEP_OUTPUTS_SINCE;
+  expect(checkProject(dir, candidate, { now: cutoff - 1, forwardWrite: true, readOnly: true }).refusals)
+    .toContainEqual(expect.objectContaining({ code: missingMotion }));
+});
+
+test.each(['reopening', 'replacing'])('%s a done motion row does not bypass the direct acceptance boundary', action => {
+  const dir = motionProject(project => {
+    step(project, 'constraints').physics_required = false;
+    waiveDirection(project);
+  });
+  if (action === 'reopening') {
+    expect(status(dir, 'motion', 'in-progress').exit).toBe(0);
+  } else {
+    const previous = step(read(dir), 'motion');
+    expect(planCommand(['replace', 'motion', dir, '--by', 'agent', '--phase', 'rig', '--order', String(previous.order),
+      '--does', String(previous.does), '--produces', String(previous.produces), '--rests-on', 'motion', '--bar', String(previous.bar)], TEST_NOW).exit).toBe(0);
+    expectRefusedWrite(dir, incomplete, () => advance(dir, 'accepted'));
+    runShownWriter(dir, 'rig-create step-status motion in-progress', TEST_NOW + 1);
+  }
+  expectRefusedWrite(dir, incomplete, () => advance(dir, 'accepted'));
+  runShownWriter(dir, 'rig-create step-status motion done', TEST_NOW + 2);
+  runShownWriter(dir, 'rig-create advance accepted', TEST_NOW + 3);
+});
+
+test('direct acceptance needs a fresh render for completed motion', () => {
+  const dir = motionProject(project => {
+    step(project, 'constraints').physics_required = false;
+    waiveDirection(project);
+  });
+  const config = join(dir, 'specs/rig/config.json');
+  writeFileSync(config, `${readFileSync(config, 'utf8')}\n`);
+  expect(check(dir).refusals).toEqual([]);
+  expectRefusedWrite(dir, missingMotion, () => advance(dir, 'accepted'));
+  expect(next(dir).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
+});
+
+test('next binds an authored Layers export through the real derived writer without an operation label', () => {
+  const dir = partsProject();
+  expect(status(dir, 'seethrough', 'in-progress').exit).toBe(0);
+  // The retained synthetic wrapper is a valid Parts layers input, as is a PSD.
+  cpSync(join(dir, 'derived/layers'), join(dir, 'inputs/authored-wrapper'), { recursive: true });
+  rmSync(join(dir, 'derived/layers'), { recursive: true });
+  runShownProducer(dir, 'rig-parts layers --export', TEST_NOW + 1,
+    command => command.replace("'<layered-input>'", 'inputs/authored-wrapper'));
+  runShownWriter(dir, 'rig-create derived add', TEST_NOW + 2);
+  expect(obj(arr(read(dir).derived)[0])).toMatchObject({ kind: 'run', path: 'inputs/layers' });
+  expect(obj(arr(read(dir).derived)[0]).operation).toBeUndefined();
+  runShownWriter(dir, 'rig-create step-status seethrough done', TEST_NOW + 3);
+  expect(check(dir).bound_layers).toBe('inputs/layers');
+});
+
+test('next on accepted current history with old advances offers both repairs and no stage advance', () => {
+  const dir = fixture(project => {
+    project.derived = [];
+    delete step(project, 'constraints').physics_required;
+    useOldDirectionMoves(project);
+  }, 'example-current/project.json');
+  const report = next(dir);
+  expect(report.accepted).toBe(false);
+  expect(report.refusals.map(finding => finding.code).sort()).toEqual([undeclared, missingLayers].sort());
+  expect(report.refusals).toContainEqual(expect.objectContaining({ code: missingLayers, field: 'plan.steps[seethrough]' }));
+  expect(report.refusals).toContainEqual(expect.objectContaining({ code: undeclared, field: path }));
+  expect(report.moves.some(move => move.command?.startsWith('rig-create advance '))).toBe(false);
+  runShownWriter(dir, 'rig-create step-status constraints in-progress', TEST_NOW + 1);
+  runShownWriter(dir, 'rig-create plan revise constraints', TEST_NOW + 2, '--physics-required');
+  runShownWriter(dir, 'rig-create derived add', TEST_NOW + 3);
+  expect(next(dir, TEST_NOW + 4).moves.some(move => move.command?.includes('rig-parts rig '))).toBe(true);
+});
+
+test('next sequences reopen, declaration, rig rebuild and done on a completed undeclared row', () => {
+  const dir = motionProject();
+  let now = TEST_NOW;
+  runShownWriter(dir, 'rig-create step-status constraints in-progress', now++);
+  runShownWriter(dir, 'rig-create plan revise constraints', now++, '--physics-required');
+  expectRefusedWrite(dir, code, () => status(dir, 'constraints', 'done', now));
+  const configPath = 'specs/rig/config.json';
+  const config = read(dir, configPath);
+  obj(arr(config.bones)[0]).tip = [64, 16];
+  config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
+  write(dir, configPath, config);
+  runShownProducer(dir, 'rig-parts rig', now++);
+  expect(next(dir, now).moves.some(move => move.command?.includes('&& rig-parts check '))).toBe(true);
+  // Use a synthetic attestation for the done preview. The real producer-backed
+  // check/record path is exercised independently of this test's timeout.
+  bindReport(dir, reportWithCount(dir, 1));
+  runShownWriter(dir, 'rig-create step-status constraints done', now++);
+  expect(step(read(dir), 'constraints')).toMatchObject({ status: 'done', physics_required: true });
 });

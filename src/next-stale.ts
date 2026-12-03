@@ -707,7 +707,7 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
 
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
   missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
-  project: JsonObject, deferAmendedMotion: boolean, now: number): NextReport {
+  project: JsonObject, deferAmendedMotion: boolean, now: number, rigRepair?: NextMove): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
   const amendment = amendedRigConfigBinding(dir, project, rigNode);
@@ -715,8 +715,11 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
   const staleFinding = (kind: CurrentKind) => warnings.find(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   const partsStale = staleFinding('parts') !== undefined;
   const waitForRig = deferAmendedMotion && (partsStale || staleFinding('rig') !== undefined);
+  const preparingRig = rigRepair?.command != null && !partsStale && isObject(current.parts)
+    && current.parts.adopted === undefined && staleFinding('rig') !== undefined;
   const stale = new Map(CURRENT_KINDS.flatMap(kind => {
     if (kind === 'motion' && waitForRig) return [];
+    if (preparingRig && (kind === 'motion' || kind === 'direction')) return [];
     const finding = staleFinding(kind);
     const node = current[kind];
     if (finding && kind === 'parts' && isObject(node) && node.replacement === undefined) {
@@ -726,6 +729,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {
       const replaced = supersededByPartsReplacement(current.parts, kind, node);
       const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings);
+      if (preparingRig && rigRepair && !replaced && !split?.command) return [[kind, rigRepair]] as const;
       if (split) return [[kind, split]] as const;
       if (replaced) {
         const retained = adoptedOutputPath(kind, node);

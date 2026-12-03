@@ -913,11 +913,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const checked = next();
   const printed = formatNext(checked);
   noInterviewMoves(checked);
-  expect(checked.moves.filter(move => move.role === 'human'), printed).toEqual([{
-    role: 'human', field: 'signoffs', awaits: 'signoffs[stage=direction-review]',
-    command: `rig-create signoff direction-review ${dir} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'`,
-    act: expect.stringMatching(/^optional: if the owner said something about direction-review,/),
-  }]);
+  expect(checked.moves.filter(move => move.role === 'human'), printed).toEqual([]);
   expect([...checked.awaits].sort(), printed).toEqual([
     'plan.steps[camera].status', 'plan.steps[composition].status', 'plan.steps[timing].status',
   ]);

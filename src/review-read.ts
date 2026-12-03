@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { REVIEW_COMMENTS_SESSION_SCHEMA, REVIEW_COMMENTS_COMPARE_SESSION_SCHEMA,
     parseCommentsSession, parseCommentsCompareSession, projectSelectedCommentsFeedback } from '@rig-c/review/job-host';
 import { jobRuntimeExecArgv } from './job-writer.ts';
+import { getUpgradeInstallRoot } from './parts-sections.ts';
 import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import type { JsonObject } from './templates.ts';
 export const REVIEW_READ_SINCE = '2026-11-08T00:00:00Z';
@@ -90,13 +91,15 @@ export function selectedReviewFeedback(value: JsonObject, itemId: string): JsonO
         ? value.feedback.filter(object).filter(item => item.id === itemId) : [];
 }
 
-/** Review is resolved from the project, then its collection, then create's own installation. */
+/** Review is resolved from any staged upgrade scratch install, then the project, then its collection, then create's own installation. */
 function reviewRoot(dir: string): string | undefined {
+    const installRoot = getUpgradeInstallRoot();
+    const staged = installRoot !== null ? [join(installRoot, 'node_modules/@rig-c/review')] : [];
     const collection = basename(dirname(dir)) === 'members' ? [join(dirname(dirname(dir)), 'node_modules/@rig-c/review')] : [];
     let installed: string[] = [];
     try { installed = [dirname(fileURLToPath(import.meta.resolve('@rig-c/review/package.json')))]; }
     catch { /* Not installed with create. */ }
-    return [join(dir, 'node_modules/@rig-c/review'), ...collection, ...installed].find(path => existsSync(join(path, 'package.json')));
+    return [...staged, join(dir, 'node_modules/@rig-c/review'), ...collection, ...installed].find(path => existsSync(join(path, 'package.json')));
 }
 function runReview(dir: string, argv: string[]): ReviewReadResult {
     const root = reviewRoot(dir);

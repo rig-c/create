@@ -5,6 +5,7 @@ import { lstatSync, readFileSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
+import { getUpgradeInstallRoot } from './parts-sections.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -19,7 +20,8 @@ export function createPinWarning(
   running = runningCreateVersion(),
   currentPath = true,
 ): Finding | undefined {
-  const file = join(dir, 'package.json');
+  const manifestRoot = getUpgradeInstallRoot() ?? dir;
+  const file = join(manifestRoot, 'package.json');
   if (lstatSync(file, { throwIfNoEntry: false }) === undefined) {
     if (collection !== null && collection.schema === COLLECTION_SCHEMA) return undefined;
     return {
@@ -168,7 +170,7 @@ export function packageUpgradeWarnings(project: JsonObject): Finding[] {
     out.push({
       code: 'PACKAGE_UPGRADE_REHEARSAL',
       path,
-      message: `${path}: rehearsed package upgrade; a live project should rerun rig-create packages upgrade against the published release`,
+      message: `${path}: rehearsed package upgrade; run rig-create packages upgrade --by <operator> against the published release to record a live upgrade and clear this warning`,
     });
   }
   return out;

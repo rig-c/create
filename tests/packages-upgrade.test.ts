@@ -372,50 +372,118 @@ function packTinyPackage(): { pkgDir: string; tgz: string; sha256: string } {
   return { pkgDir, tgz, sha256 };
 }
 
-test('packages upgrade --rehearsal stages an absolute file:.tgz tarball, records rehearsal:true + sha256, and check WARNs PACKAGE_UPGRADE_REHEARSAL', () => {
+test('packages upgrade --rehearsal checks against scratch, reports pin, record and guide moves in text and --json, and leaves the project tree and git HEAD untouched', async () => {
+  const { AGENT_REFERENCE, writeAgentGuide } = await import('../src/agent-guide.ts');
+  const { GITIGNORE } = await import('../src/init.ts');
+  const { gitEnv, run, treeDigest } = await import('./helpers.ts');
+  const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
+
   const { tgz, sha256 } = packTinyPackage();
-  const { dir } = fixture({ ...pins, 'tiny-rehearsal-pkg': `file:${tgz}` });
+  const { dir } = fixture({ ...pins, '@rig-c/parts': '2.23.4', 'tiny-rehearsal-pkg': `file:${tgz}` });
   const original = readFileSync(join(dir, 'project.json'), 'utf8');
   const stale = original.replace(`@rig-c/parts ${pins['@rig-c/parts']}`, '@rig-c/parts 2.23.4');
   writeFileSync(join(dir, 'project.json'), stale);
+  writeFileSync(join(dir, '.gitignore'), GITIGNORE);
+  writeAgentGuide(dir);
+  writeFileSync(join(dir, 'AGENTS.md'), '# Agent guide\n\nStale pre-rehearsal guide with local note.\n');
+  writeFileSync(join(dir, AGENT_REFERENCE), '# Agent reference\n\nStale pre-rehearsal reference.\n');
   rmSync(join(dir, 'bun.lock'));
 
-  const output = packagesCommand(['upgrade', dir, '--by', 'operator', '--rehearsal'], EXAMPLE_NOW);
-  expect(output).toContain('(rehearsal)');
-  expect(JSON.parse(readFileSync(join(dir, 'node_modules/tiny-rehearsal-pkg/package.json'), 'utf8')).version).toBe('0.0.1');
+  expect(run(['git', 'init', '-q'], dir, env).code).toBe(0);
+  expect(run(['git', 'add', '--', '.gitignore', 'project.json', 'package.json', 'AGENTS.md', AGENT_REFERENCE, 'CLAUDE.md'], dir, env).code).toBe(0);
+  expect(run(['git', 'commit', '-qm', 'seed project before rehearsal'], dir, env).code).toBe(0);
 
-  const written = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
-  expect(written.package_upgrades).toHaveLength(1);
-  expect(written.package_upgrades[0]).toMatchObject({
-    by: 'operator',
-    at: new Date(EXAMPLE_NOW).toISOString(),
+  const beforeStatus = run(['git', 'status', '--porcelain'], dir, env).stdout;
+  const beforeHead = run(['git', 'rev-parse', 'HEAD'], dir, env).stdout.trim();
+  const beforeDigest = treeDigest(dir);
+  const beforeSentinel = readFileSync(join(dir, 'node_modules/sentinel'), 'utf8');
+  expect(beforeStatus).toBe('');
+
+  // A live upgrade still requires --by, while --rehearsal accepts omitting --by (and still accepts --by when passed).
+  refusal(() => packagesCommand(['upgrade', dir], EXAMPLE_NOW), 'PACKAGE_UPGRADE_USAGE');
+  refusal(() => packagesCommand(['upgrade', dir, '--rehearsal', '--by', '   '], EXAMPLE_NOW), 'PACKAGE_UPGRADE_USAGE');
+
+  const textOut = packagesCommand(['upgrade', dir, '--rehearsal'], EXAMPLE_NOW);
+  expect(textOut).toContain(`packages: rehearsal would upgrade`);
+  expect(textOut).toContain(`@rig-c/parts 2.23.4 → ${pins['@rig-c/parts']}`);
+  expect(textOut).toContain('interview.question_set →');
+  expect(textOut).toContain('project left unchanged');
+  expect(textOut).toContain(`packages: would rewrite AGENTS.md (prior bytes in ${beforeHead})`);
+  expect(textOut).toContain(`packages: would rewrite ${AGENT_REFERENCE} (prior bytes in ${beforeHead})`);
+
+  const jsonOut = JSON.parse(packagesCommand(['upgrade', dir, '--by', 'operator', '--rehearsal', '--json'], EXAMPLE_NOW)) as {
+    rehearsal: boolean;
+    unchanged: boolean;
+    local_dependencies: { name: string; sha256: string }[];
+    question_set: { from: string; to: string };
+    guide_rewrites: { path: string; prior_commit: string | null }[];
+  };
+  expect(jsonOut).toMatchObject({
     rehearsal: true,
+    unchanged: true,
     local_dependencies: [{ name: 'tiny-rehearsal-pkg', sha256 }],
+    question_set: {
+      from: JSON.parse(stale).interview.question_set,
+      to: JSON.parse(original).interview.question_set,
+    },
+    guide_rewrites: [
+      { path: 'AGENTS.md', prior_commit: beforeHead },
+      { path: AGENT_REFERENCE, prior_commit: beforeHead },
+    ],
   });
-  expect(packageUpgradeFindings(written)).toEqual([]);
-  expect(packageUpgradeWarnings(written).map(f => `${f.code} ${f.path}`)).toEqual(['PACKAGE_UPGRADE_REHEARSAL package_upgrades[0]']);
 
-  const report = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
-  expect(report.refusals.map(f => f.code)).not.toContain('PACKAGE_UPGRADE_REHEARSAL');
-  expect(report.refusals.map(f => f.code)).not.toContain('PACKAGE_UPGRADE_MALFORMED');
-  expect(report.warnings.map(f => f.code)).not.toContain('QUESTION_SET_STALE');
-  const rehearsalWarn = report.warnings.find(f => f.code === 'PACKAGE_UPGRADE_REHEARSAL');
-  expect(rehearsalWarn).toBeDefined();
-  expect(rehearsalWarn!.path).toBe('package_upgrades[0]');
-  expect(rehearsalWarn!.message).toContain('package_upgrades[0]');
-  expect(rehearsalWarn!.message).toContain('rerun rig-create packages upgrade against the published release');
-}, 30000);
+  // Project tree, node_modules, git status and git HEAD remain byte-identical, with no stored rehearsal warning.
+  const afterStatus = run(['git', 'status', '--porcelain'], dir, env).stdout;
+  const afterHead = run(['git', 'rev-parse', 'HEAD'], dir, env).stdout.trim();
+  expect(afterStatus).toBe('');
+  expect(afterHead).toBe(beforeHead);
+  expect(treeDigest(dir)).toEqual(beforeDigest);
+  expect(readFileSync(join(dir, 'node_modules/sentinel'), 'utf8')).toBe(beforeSentinel);
+  expect(existsSync(join(dir, 'node_modules/tiny-rehearsal-pkg'))).toBe(false);
+  expect(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')).package_upgrades).toBeUndefined();
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => f.code)).not.toContain('PACKAGE_UPGRADE_REHEARSAL');
+}, 60000);
 
-test('a later published upgrade clears PACKAGE_UPGRADE_REHEARSAL on the earlier rehearsal row', () => {
+test('stored rehearsal rows from earlier releases still validate, warn with the clear remedy, and clear on a live packages upgrade even when pins are already current', () => {
   const lock = 'a'.repeat(64);
-  const pins = ['@rig-c/core', '@rig-c/parts', '@rig-c/review'].map(name => ({ name, from: '1.0.0', to: '1.0.1' }));
-  const rehearsal = { by: 'agent', at: '2026-01-02T00:00:00.000Z', packages: pins, lock_sha256: lock, rehearsal: true, local_dependencies: [{ name: '@rig-c/create', sha256: 'b'.repeat(64) }] };
-  const published = { by: 'agent', at: '2026-01-03T00:00:00.000Z', packages: pins, lock_sha256: lock };
-  expect(packageUpgradeWarnings({ package_upgrades: [rehearsal] }).map(f => f.path)).toEqual(['package_upgrades[0]']);
+  const threePins = ['@rig-c/core', '@rig-c/parts', '@rig-c/review'].map(name => ({ name, from: '1.0.0', to: '1.0.1' }));
+  const rehearsal = { by: 'agent', at: '2026-01-02T00:00:00.000Z', packages: threePins, lock_sha256: lock, rehearsal: true, local_dependencies: [{ name: '@rig-c/create', sha256: 'b'.repeat(64) }] };
+  const published = { by: 'agent', at: '2026-01-03T00:00:00.000Z', packages: threePins, lock_sha256: lock };
+  const [warn] = packageUpgradeWarnings({ package_upgrades: [rehearsal] });
+  expect(warn).toEqual({
+    code: 'PACKAGE_UPGRADE_REHEARSAL',
+    path: 'package_upgrades[0]',
+    message: expect.stringContaining('run rig-create packages upgrade --by <operator> against the published release to record a live upgrade and clear this warning'),
+  });
   expect(packageUpgradeWarnings({ package_upgrades: [rehearsal, published] })).toEqual([]);
   expect(packageUpgradeWarnings({ package_upgrades: [published, rehearsal] }).map(f => f.path)).toEqual(['package_upgrades[1]']);
   expect(packageUpgradeFindings({ package_upgrades: [rehearsal, published] })).toEqual([]);
-});
+
+  // Running the named remedy on a project whose pins are already current records a live row and clears the warning.
+  const { dir } = fixture(pins);
+  const seeded = {
+    ...readTemplate('project.json'),
+    package_upgrades: [{
+      by: 'earlier-operator',
+      at: new Date(EXAMPLE_NOW - 1000).toISOString(),
+      packages: Object.entries(pins).map(([name, to]) => ({ name, from: to, to })),
+      lock_sha256: lock,
+      rehearsal: true,
+      local_dependencies: [{ name: 'tiny-rehearsal-pkg', sha256: 'c'.repeat(64) }],
+    }],
+  };
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(seeded, null, 2)}\n`);
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => f.code)).toContain('PACKAGE_UPGRADE_REHEARSAL');
+
+  packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
+  const after = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
+  expect(after.package_upgrades).toHaveLength(2);
+  expect(after.package_upgrades[1].rehearsal).toBeUndefined();
+  expect(packageUpgradeFindings(after)).toEqual([]);
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => f.code)).not.toContain('PACKAGE_UPGRADE_REHEARSAL');
+
+  refusal(() => packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW + 1000), 'PACKAGE_UPGRADE_CURRENT');
+}, 30000);
 
 test('local dependencies without --rehearsal, and non-absolute-tarball local specs with --rehearsal, refuse with PACKAGE_UPGRADE_INPUT and leave bytes untouched', () => {
   const { pkgDir, tgz } = packTinyPackage();

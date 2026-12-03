@@ -67,8 +67,10 @@ const INIT_COLLECTION_USAGE = `  rig-create init --collection <dir> [--no-instal
 const HISTORY_USAGE = `  rig-create history [<project dir>] [--json]       list Create's step-data commits and their back commands
   rig-create history baseline [<project dir>] --by <operator> [--json]
                                                     commit pending shared record files with unverified attribution`;
-const PACKAGES_USAGE = `  rig-create packages upgrade [<dir>] --by <operator> [--rehearsal] [--json]
-                                                    update release pins with checked history`;
+const PACKAGES_USAGE = `  rig-create packages upgrade [<dir>] --by <operator> [--json]
+                                                    update release pins with checked history
+  rig-create packages upgrade [<dir>] --rehearsal [--by <operator>] [--json]
+                                                    check what an upgrade would change without modifying the project`;
 const JOB_OPTIONS = `job open:
   --rig <n>      selects a registered rig OR post version; the flag name is shared
   ${BOUND_WRITE_HELP}

@@ -1958,8 +1958,12 @@ attachment preserves stored identities.
 
 ## Package upgrades
 
-`rig-create packages upgrade [dir] --by <operator> [--rehearsal] [--json]` checks the
-project before and after installing Create's release pins. Existing refusals
+`rig-create packages upgrade [dir] --by <operator> [--json]` checks the
+project before and after installing Create's release pins and commits the
+updated manifest, lockfile, record and generated agent guide. Passing
+`--rehearsal` (`packages upgrade [dir] --rehearsal [--by <operator>] [--json]`)
+checks the staged install and prints (or with `--json` emits) what the upgrade
+would move while leaving the project tree and Git history untouched. Existing refusals
 may disappear; no refusal may be added or change its code, path or message. The
 history is optional on older records; present rows are validated by the writer
 and check.
@@ -1970,10 +1974,10 @@ and check.
 | `CREATE_PIN_MISSING` (WARN) | On a standalone project `package.json` is absent or unreadable, or `package.json.dependencies[@rig-c/create]` is absent (collection members share their parent collection's manifest), so `npx` can run a cached Create release rather than one pinned by the project. Restore `package.json` (as written by `rig-create init`) if missing, and run `rig-create packages upgrade [dir] --by <operator>` to pin `@rig-c/create` and record the move. |
 | `CREATE_PIN_MISMATCH` (WARN) | `package.json.dependencies[@rig-c/create]` differs from the running `@rig-c/create` version. On a numbered-walk project pinned at or below `LAST_NUMBERED_CREATE_RELEASE` (`1.27.0`) while running Create 2.x, numbered writers are retired: use Create 1.27.x (`@rig-c/create@1.27.0`) to keep writing on the numbered path, or adopt onto the current path ([Adopting existing numbered outputs](PROJECT.md#adopting-existing-numbered-outputs)). Otherwise run `rig-create packages upgrade [dir] --by <operator>` to move an older pin, or invoke the project's declared `@rig-c/create`. |
 | `AGENT_GUIDE_STALE` (WARN) | On a current-path project with `AGENTS.md` on disk, `AGENTS.md` or `AGENT-REFERENCE.md` differs from what the installed `@rig-c/create` generates for this project (collection members compare the `../../node_modules/` variant), or `AGENT-REFERENCE.md` is missing. Run `rig-create packages upgrade --by <operator>` to rewrite both generated files; prior bytes stay in the parent Git commit. |
-| `PACKAGE_UPGRADE_USAGE` | Supply `packages upgrade [dir] --by <operator> [--rehearsal] [--json]`. |
-| `PACKAGE_UPGRADE_INPUT` | Restore the named manifest/record field; pins must be exact versions in dependencies, with no duplicate locations, workspace or local dependencies. To rehearse in a clone against an unreleased packed tarball, pass `--rehearsal` with `file:<absolute-path>.tgz` (for example via `bun add file:<absolute-path>.tgz`); relative `file:`, `link:`, `workspace:`, bare paths and missing or non-`.tgz` targets remain refused. |
-| `PACKAGE_UPGRADE_REHEARSAL` (WARN) | `project.json.package_upgrades[i]` was recorded with `--rehearsal` (`rehearsal: true` and `local_dependencies` tarball sha256 bindings). A rehearsal clone still checks green on refusals; a live project should rerun `rig-create packages upgrade` against the published release. |
-| `PACKAGE_UPGRADE_CURRENT` | All four manifest pins already equal Create's release pins, `interview.question_set` and every waypoint `config[]` match the installed parts, and the generated agent guide (`AGENTS.md` and `AGENT-REFERENCE.md`) is current; no write is needed. |
+| `PACKAGE_UPGRADE_USAGE` | Supply `packages upgrade [dir] --by <operator> [--json]` or `packages upgrade [dir] --rehearsal [--by <operator>] [--json]`. |
+| `PACKAGE_UPGRADE_INPUT` | Restore the named manifest/record field; pins must be exact versions in dependencies, with no duplicate locations, workspace or local dependencies. To rehearse against an unreleased packed tarball without touching the project, pass `--rehearsal` with `file:<absolute-path>.tgz`; relative `file:`, `link:`, `workspace:`, bare paths and missing or non-`.tgz` targets remain refused. |
+| `PACKAGE_UPGRADE_REHEARSAL` (WARN) | `project.json.package_upgrades[i]` was recorded by an earlier Create release's `--rehearsal` (`rehearsal: true` and `local_dependencies` tarball sha256 bindings). Current `--rehearsal` runs leave the project untouched; to clear a stored rehearsal warning on a live project, run `rig-create packages upgrade --by <operator>` against the published release. |
+| `PACKAGE_UPGRADE_CURRENT` | All four manifest pins already equal Create's release pins, `interview.question_set` and every waypoint `config[]` match the installed parts, the generated agent guide (`AGENTS.md` and `AGENT-REFERENCE.md`) is current, and no earlier `PACKAGE_UPGRADE_REHEARSAL` warning remains; no write is needed. |
 | `PACKAGE_UPGRADE_DOWNGRADE` | The named package is newer than Create's release pin; use a newer Create release. |
 | `PACKAGE_UPGRADE_INSTALL` | The staged install failed; repair registry access or the package versions and retry. When the running `@rig-c/create` version is not published on the registry, run a published Create release or use `--rehearsal` with `@rig-c/create` set to `file:<absolute-path>.tgz`. |
 | `PACKAGE_UPGRADE_CHECK_FAILED` | The project check could not complete; repair the record or installed packages and retry. |

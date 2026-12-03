@@ -69,8 +69,8 @@ function waypointConfigMoves(project: JsonObject, placed: Record<string, string[
     return [...from].sort().join(',') === [...to].sort().join(',') ? [] : [{ index, id, from, to }];
   });
 }
-function checked(dir: string, project: JsonObject, now: number): UpgradeCheck {
-  const child = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'packages-upgrade-check.ts')], { stdin: Buffer.from(JSON.stringify({ dir, project, now })) });
+function checked(dir: string, project: JsonObject, now: number, installDir?: string): UpgradeCheck {
+  const child = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'packages-upgrade-check.ts')], { stdin: Buffer.from(JSON.stringify({ dir, project, now, installDir })) });
   if (child.exitCode !== 0) refuse('PACKAGE_UPGRADE_CHECK_FAILED', 'project.json: check process failed; restore the installed packages and retry packages upgrade');
   return JSON.parse(child.stdout.toString()) as UpgradeCheck;
 }
@@ -155,25 +155,29 @@ function unpublishedRunningCreate(stderr: string, runningVersion: string): { nam
 }
 
 export function packagesCommand(args: string[], now: number, options?: { runningCreateVersion?: string }): string {
-  const usage = 'project.json: use packages upgrade [dir] --by <operator> [--rehearsal] [--json]';
+  const usage = 'project.json: use packages upgrade [dir] --by <operator> [--json] | packages upgrade [dir] --rehearsal [--by <operator>] [--json]';
   if (args[0] !== 'upgrade') refuse('PACKAGE_UPGRADE_USAGE', usage, USAGE_EXIT);
-  let by = ''; let dirArg: string | undefined; let rehearsal = false; let json = false;
+  let by: string | undefined; let dirArg: string | undefined; let rehearsal = false; let json = false;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i]!;
-    if (arg === '--by' && !by && args[i + 1] && !args[i + 1]!.startsWith('-')) by = args[++i]!;
+    if (arg === '--by' && by === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) by = args[++i]!;
     else if (arg === '--rehearsal' && !rehearsal) rehearsal = true;
     else if (arg === '--json' && !json) json = true;
     else if (!arg.startsWith('-') && dirArg === undefined) dirArg = arg;
     else refuse('PACKAGE_UPGRADE_USAGE', usage, USAGE_EXIT);
   }
-  if (!by.trim()) refuse('PACKAGE_UPGRADE_USAGE', 'project.json: packages upgrade requires --by <operator>', USAGE_EXIT);
+  if (by !== undefined && !by.trim()) refuse('PACKAGE_UPGRADE_USAGE', 'project.json: packages upgrade requires a non-empty --by <operator>', USAGE_EXIT);
+  if (!rehearsal && !by) refuse('PACKAGE_UPGRADE_USAGE', 'project.json: packages upgrade requires --by <operator>', USAGE_EXIT);
   const dir = resolve(dirArg ?? process.cwd());
+  if (rehearsal) {
+    return upgradePackages(dir, by ?? '', true, json, now, options?.runningCreateVersion ?? runningCreateVersion());
+  }
   const release = acquireBoundJobWrite(dir, undefined, true);
   let releasePackages: (() => void) | null = null;
   try {
     releasePackages = tryJobDirectoryLock(join(dir, '.rig-create-packages.lock'));
     if (!releasePackages) refuse('PACKAGE_UPGRADE_CONFLICT', 'project.json: cannot acquire the package writer lock; finish or recover the active package write before packages upgrade');
-    return upgradePackages(dir, by, rehearsal, json, now, options?.runningCreateVersion ?? runningCreateVersion());
+    return upgradePackages(dir, by!, false, json, now, options?.runningCreateVersion ?? runningCreateVersion());
   } finally {
     try { releasePackages?.(); } finally { release(); }
   }
@@ -185,7 +189,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
   const backup = join(dir, `.node_modules-${randomUUID()}`);
   const originals = new Map<string, Buffer | null>();
   try {
-    assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
+    if (!rehearsal) assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
     for (const path of UPGRADE_PATHS) {
       const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
       if (stat === undefined) originals.set(path, null);
@@ -273,7 +277,8 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     if (pkg.workspaces) refuse('PACKAGE_UPGRADE_INPUT', 'package.json.workspaces: upgrade a standalone project install; resolve workspace ownership before packages upgrade');
     const before = checked(dir, project, now);
     if (before.stage === null) refuse('PACKAGE_UPGRADE_CHECK_FAILED', 'project.json: check stopped before validating the project; repair its schema and stage before packages upgrade');
-    if (current && questionSet === null && !before.warnings.some(w => w.code === 'WAYPOINT_CONFIG_STALE') && guideWrites.length === 0) currentRefusal();
+    const clearingRehearsal = !rehearsal && before.warnings.some(w => w.code === 'PACKAGE_UPGRADE_REHEARSAL');
+    if (current && questionSet === null && !before.warnings.some(w => w.code === 'WAYPOINT_CONFIG_STALE') && guideWrites.length === 0 && !clearingRehearsal) currentRefusal();
     const nextDependencies: JsonObject = { ...dependencies };
     for (const pin of packages) if (!rehearsedDeps.has(pin.name)) nextDependencies[pin.name] = pin.to;
     const manifest = serializePackageJson({ ...pkg, dependencies: nextDependencies }, pkgBytes);
@@ -293,16 +298,20 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
       refuse('PACKAGE_UPGRADE_INSTALL', DEFAULT_INSTALL_REFUSAL);
     }
     const nextLock = readFileSync(join(scratch, 'bun.lock'));
-    const row: JsonObject = { by, at: new Date(now).toISOString(), packages, lock_sha256: createHash('sha256').update(nextLock).digest('hex') };
+    const lockSha256 = createHash('sha256').update(nextLock).digest('hex');
+    const localDependencies = localDeps.map(({ name, sha256 }) => ({ name, sha256 }));
+    const row: JsonObject = { by: by.trim() || 'rehearsal', at: new Date(now).toISOString(), packages, lock_sha256: lockSha256 };
     if (rehearsal) {
       row.rehearsal = true;
-      row.local_dependencies = localDeps.map(({ name, sha256 }) => ({ name, sha256 }));
+      row.local_dependencies = localDependencies;
     }
     if (questionSet) row.question_set = questionSet;
     const history = [...(project.package_upgrades as JsonObject[] | undefined ?? []), row];
-    const candidate: JsonObject = { ...structuredClone(project), package_upgrades: history };
+    const candidate: JsonObject = rehearsal
+      ? structuredClone(project)
+      : { ...structuredClone(project), package_upgrades: history };
     if (questionSet) (candidate.interview as JsonObject).question_set = questionSet.to;
-    const invalid = packageUpgradeFindings(candidate)[0];
+    const invalid = packageUpgradeFindings({ ...candidate, package_upgrades: history })[0];
     if (invalid) refuse(invalid.code, invalid.message);
     for (const [path, bytes] of originals) {
       const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
@@ -317,28 +326,30 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
       } catch { unchanged = false; }
       if (!unchanged) refuse('PACKAGE_UPGRADE_CONFLICT', `project.json: rehearsal tarball for ${dep.name} changed during installation; retry packages upgrade --rehearsal against the current tarball`);
     }
-    assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
-    if (existsSync(join(dir, 'node_modules'))) {
-      if (!lstatSync(join(dir, 'node_modules')).isDirectory()) refuse('PACKAGE_UPGRADE_INPUT', 'package.json: node_modules must be a project-owned directory; restore a standalone install before packages upgrade');
-      renameSync(join(dir, 'node_modules'), backup);
+    if (existsSync(join(dir, 'node_modules')) && !lstatSync(join(dir, 'node_modules')).isDirectory()) {
+      refuse('PACKAGE_UPGRADE_INPUT', 'package.json: node_modules must be a project-owned directory; restore a standalone install before packages upgrade');
     }
-    swapped = true;
-    renameSync(join(scratch, 'node_modules'), join(dir, 'node_modules'));
-    // The check sees the candidate install and package pins, but never a committed history row.
-    writeFileSync(join(dir, 'package.json'), manifest);
-    writeFileSync(join(dir, 'bun.lock'), nextLock);
-    for (const write of guideWrites) writeFileSync(join(dir, write.path), write.bytes);
-    let after = checked(dir, candidate, now);
+    if (!rehearsal) {
+      assertCleanProjectStep(dir, UPGRADE_PATHS, false, 'packages upgrade');
+      if (existsSync(join(dir, 'node_modules'))) renameSync(join(dir, 'node_modules'), backup);
+      swapped = true;
+      renameSync(join(scratch, 'node_modules'), join(dir, 'node_modules'));
+      // The check sees the candidate install and package pins, but never a committed history row.
+      writeFileSync(join(dir, 'package.json'), manifest);
+      writeFileSync(join(dir, 'bun.lock'), nextLock);
+      for (const write of guideWrites) writeFileSync(join(dir, write.path), write.bytes);
+    }
+    let after = checked(dir, candidate, now, rehearsal ? scratch : undefined);
     const configs = waypointConfigMoves(candidate, after.waypoint_configs);
     if (configs.length > 0) {
       const waypoints = (candidate.interview as JsonObject).waypoints as JsonObject[];
       for (const move of configs) waypoints[move.index]!.config = move.to;
       row.waypoint_config = configs.map(({ id, from, to }) => ({ id, from, to }));
-      const invalidMove = packageUpgradeFindings(candidate)[0];
+      const invalidMove = packageUpgradeFindings({ ...candidate, package_upgrades: history })[0];
       if (invalidMove) refuse(invalidMove.code, invalidMove.message);
-      after = checked(dir, candidate, now);
+      after = checked(dir, candidate, now, rehearsal ? scratch : undefined);
     }
-    if (current && questionSet === null && configs.length === 0 && guideWrites.length === 0) currentRefusal();
+    if (current && questionSet === null && configs.length === 0 && guideWrites.length === 0 && !clearingRehearsal) currentRefusal();
     const counts = new Map<string, number>();
     const key = (finding: CheckReport['refusals'][number]) => JSON.stringify(finding);
     for (const finding of before.refusals) counts.set(key(finding), (counts.get(key(finding)) ?? 0) + 1);
@@ -346,6 +357,30 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
       const count = counts.get(key(finding)) ?? 0;
       if (!count) refuse('PACKAGE_UPGRADE_REFUSAL', `project.json: ${finding.code} at ${finding.path} changed after upgrading ${packages.filter(pin => pin.from !== pin.to).map(pin => pin.name).join(', ')}; keep the original pins and resolve this finding before retrying (${finding.message})`);
       counts.set(key(finding), count - 1);
+    }
+    const addedGuidePaths = guideWrites.filter(write => write.rewrite === null).map(write => write.path);
+    const waypointMoves = configs.map(({ id, from, to }) => ({ id, from, to }));
+    if (rehearsal) {
+      if (json) {
+        return JSON.stringify({
+          rehearsal: true,
+          unchanged: true,
+          packages,
+          local_dependencies: localDependencies,
+          lock_sha256: lockSha256,
+          ...(questionSet ? { question_set: questionSet } : {}),
+          ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
+          guide_rewrites: guideRewrites,
+          ...(addedGuidePaths.length ? { guide_writes: addedGuidePaths } : {}),
+        }, null, 2);
+      }
+      const moved = [
+        ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
+        ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
+        ...addedGuidePaths.map(path => `would write ${path}`),
+      ];
+      const summary = `packages: rehearsal would upgrade ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; project left unchanged`;
+      return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, true))].join('\n');
     }
     writeRecord(join(dir, 'project.json'), recordBytes, candidate, 'packages', 'PACKAGE_UPGRADE_CONFLICT');
     const changedPins = packages.filter(pin => pin.from !== pin.to).map(pin => `${pin.name} ${pin.to}`);
@@ -355,15 +390,14 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
         ...(questionSet ? [`question_set ${questionSet.to}`] : []),
         ...configs.map(move => `waypoints[${move.id}].config`),
         ...guideWrites.map(write => write.path),
+        ...(clearingRehearsal ? ['clear rehearsal'] : []),
       ];
-    const subject = toolListSubject('packages upgrade', '', subjectItems, rehearsal ? ' (rehearsal)' : '');
+    const subject = toolListSubject('packages upgrade', '', subjectItems);
     commitToolWrite(dir, 'packages upgrade', UPGRADE_PATHS, originals, subject);
     saved = true;
-    const addedGuides = guideWrites.filter(write => write.rewrite === null).map(write => `wrote ${write.path}`);
-    const waypointMoves = configs.map(({ id, from, to }) => ({ id, from, to }));
     if (json) {
       return JSON.stringify({
-        rehearsal,
+        rehearsal: false,
         packages,
         ...(questionSet ? { question_set: questionSet } : {}),
         ...(waypointMoves.length ? { waypoint_config: waypointMoves } : {}),
@@ -374,9 +408,9 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     const moved = [
       ...(questionSet ? [`interview.question_set → ${JSON.stringify(questionSet.to)}`] : []),
       ...configs.map(move => `interview.waypoints[${move.id}].config → [${move.to.join(', ')}]`),
-      ...addedGuides,
+      ...addedGuidePaths.map(path => `wrote ${path}`),
     ];
-    const summary = `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]${rehearsal ? ' (rehearsal)' : ''}`;
+    const summary = `packages: upgraded ${packages.map(pin => `${pin.name} ${pin.from ?? '(absent)'} → ${pin.to}`).join(', ')}${moved.length ? `; ${moved.join('; ')}` : ''}; recorded package_upgrades[${history.length - 1}]`;
     return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, false))].join('\n');
   } catch (error) {
     if (error instanceof Refusal) throw error;

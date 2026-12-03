@@ -2934,9 +2934,14 @@ names no parts version is left alone; its warning remains.
 
 The same project check runs in fresh processes before and after the install
 swap, avoiding cached parts modules. Added or changed refusals abort the move;
-the record, manifest, lockfile and original install are restored. Complete
-this command before another process reads or writes the project. This is an
-operator pin migration, not a review verdict or stage transition.
+the record, manifest, lockfile and original install are restored. Passing
+`--rehearsal` runs the staged install and fresh-process check in scratch without
+touching the project directory, `node_modules` or Git history, printing (or with
+`--json` emitting) what the upgrade would change; stored `rehearsal: true` rows
+from earlier releases remain valid and clear when a live `packages upgrade --by
+<operator>` runs. Complete a live upgrade before another process reads or writes
+the project. This is an operator pin migration, not a review verdict or stage
+transition.
 
 ## Composed idle direction (direction@3, create#600 and #601)
 

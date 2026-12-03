@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
@@ -12,12 +12,13 @@ import { currentJobIdentity } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { runningCreateVersion } from '../src/pins.ts';
 import { BASELINE_PATHS } from '../src/project-step-commit.ts';
-import type { JsonObject } from '../src/templates.ts';
+import { readTemplate, type JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { fixture } from './fixtures.ts';
 import { gitEnv, stagedCreateRegistry, tempDir } from './helpers.ts';
 import { runChild, runChildSync, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
+import { seedFixtureInstallCache } from './fixture-install-cache.ts';
 
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
 // Hosted job 144444037599 exhausted 120.825 s with this install pending.
@@ -130,16 +131,33 @@ async function withProcessEnv<T>(isolated: Record<string, string>, fn: () => T |
   }
 }
 
+function censusPackageManifest(): string {
+  const manifest = readTemplate('example-current/package.json');
+  (manifest.dependencies as JsonObject)['@rig-c/create'] = runningCreateVersion();
+  delete (manifest.dependencies as JsonObject)['@rig-c/review'];
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+// Register suite cleanup at file scope so the cache survives beforeAll.
+const packageCacheRoot = tempDir('rig-create-install-cache-', { scope: 'suite' });
+const scratchHome = tempDir('rig-create-census-home-', { scope: 'suite' });
+const censusEnv = {
+  ...gitEnv(undefined, { scope: 'suite' }),
+  HOME: scratchHome,
+  XDG_CONFIG_HOME: join(scratchHome, '.config'),
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+let packageInstallEnv: Record<string, string>;
+beforeAll(() => {
+  packageInstallEnv = seedFixtureInstallCache(
+    packageCacheRoot, '#1168 CLI writer census', censusPackageManifest(), { ...censusEnv, ...stagedCreateRegistry() }, STAGED_INSTALL_TIMEOUT_MS,
+  );
+}, testTimeoutWithChild(120_000, STAGED_INSTALL_TIMEOUT_MS));
+
 test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is accounted for and every shared-file writer ends with a clean tree', async () => {
   const callerEnv = { ...process.env };
-  const scratchHome = tempDir('rig-create-census-home-');
-  const env = {
-    ...gitEnv(),
-    HOME: scratchHome,
-    XDG_CONFIG_HOME: join(scratchHome, '.config'),
-    GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-  };
+  const env = censusEnv;
 
   // Non-project-record or read-only commands in COMMANDS / JOB_SUBCOMMANDS:
   // - Read-only inspectors: intake, interview, next, history, handoff, job acts
@@ -303,15 +321,12 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
 
   // 2. packages upgrade
   const pkgDir = fixture(() => {}, 'example-current/project.json');
-  const registry = stagedCreateRegistry();
-  const pkgRepo: Repo = { dir: pkgDir, env: { ...env, ...registry } };
-  const pkgManifest = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')) as JsonObject;
-  (pkgManifest.dependencies as JsonObject)['@rig-c/create'] = runningCreateVersion();
-  delete (pkgManifest.dependencies as JsonObject)['@rig-c/review'];
-  writeFileSync(join(pkgDir, 'package.json'), `${JSON.stringify(pkgManifest, null, 2)}\n`);
-  expect(runChildSync([process.execPath, 'install', '--ignore-scripts'], {
+  const pkgRepo: Repo = { dir: pkgDir, env: packageInstallEnv };
+  writeFileSync(join(pkgDir, 'package.json'), censusPackageManifest());
+  const install = runChildSync([process.execPath, 'install', '--ignore-scripts', '--offline'], {
     cwd: pkgDir, env: pkgRepo.env, timeoutMs: STAGED_INSTALL_TIMEOUT_MS,
-  }).code).toBe(0);
+  });
+  expect(install.code, install.stderr).toBe(0);
   git(pkgRepo, 'init', '-q');
   git(pkgRepo, 'add', '--', '.');
   seedCommit(pkgRepo, 'Seed legacy package pin');

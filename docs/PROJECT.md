@@ -718,7 +718,25 @@ refuses at any date. Use Core's `--loop-seam` for an observation without a
 verdict when no budget is declared. The [current-path example](../templates/example-current/)
 includes the starting budget and both producer reports.
 
-Author `specs/direction/compose-scene.json` as a Parts `spine-parts-scene/1`
+After relaying a concrete `post_composition` pick, run
+`rig-create scene write --from-composition [<dir>]`, as shown by `next`.
+It checks the recorded pick against its bound option set and quotes the
+entire recorded `owner_words` in the direction citation. For a fixed camera,
+the writer derives the Parts scene from `value.compose`. For a keyed camera,
+it binds the byte-identical `camera_scene` file used by the option. It seals
+`scene.json` and `direction.json` together with the derived inputs. The
+derived scene and intent filenames include their SHA-256 under
+`specs/direction/`, so a new pick can reuse matching bytes or keep both
+versions when they differ.
+
+Run `next` to get the Parts compose command. It stages the recorded
+character build as needed. After Parts succeeds, `next` gives the
+`record direction` command. If Parts reports
+`SCENE_CHARACTER_INSIDE_CANVAS` on a fixed option previewed with clipping,
+rerun `scene write --from-composition --canvas-clip` and follow `next`.
+A keyed scene already carries the clipping declaration from its preview.
+
+For the hand-written route, author `specs/direction/compose-scene.json` as a Parts `spine-parts-scene/1`
 with one character, named plates and an explicit idle animation. The
 character build and plate image paths are relative to the Parts scene.
 For split Parts and rig outputs, point `characters[0].build` at a separate
@@ -729,7 +747,8 @@ character there and the writer verifies it in place. Register plate bytes
 as inputs or through the prepared-input chain.
 
 Put exactly `{take:{duration,loop:true},citations:{composition}}`
-in `specs/direction/intent.json`. Duration must be positive and finite and
+in `specs/direction/intent.json`. An existing intent at that path keeps the
+manual writer moves available. Duration must be positive and finite and
 match the picked candidate, the Parts scene's idle and the compiled idle.
 For a fixed camera the candidate uses the composition's explicit idle duration,
 the common track end, or the recorded rig idle duration in that order.
@@ -738,7 +757,8 @@ When tracks are present, match their common end unless the take declares
 `repeats.idle` as described below. Cite the owner’s `post_composition` chat
 choice and copy its canvas, plates, order, character placement and idle tracks
 into the Parts scene. Use `post_composition` as the `guide` and the sole entry
-in `asks`, with the exact recorded `quote`. Follow `next` for the required
+in `asks`, with the exact relayed owner words or retained choice text as the
+`quote`. Follow `next` for the required
 Direction work rows. Existing three-citation documents keep their original
 evidence and validation.
 
@@ -760,8 +780,9 @@ compose evidence and binds the producer's `compose-run.json` and
 `outputs/motion` output-set hash, so changing a frame PNG makes direction
 stale even if `frames.json` stays the same.
 
-Each unnumbered spec writer commits only its own generated spec. Any unrelated
-staged `project.json` bytes stay staged.
+Each unnumbered spec writer commits its generated spec and bound input files.
+The composition writer commits both specs in one step. Any unrelated staged
+`project.json` bytes stay staged.
 
 After recording direction, complete its work rows and run
 `rig-create interview --check <dir> --json`. Then run `rig-create advance accepted`

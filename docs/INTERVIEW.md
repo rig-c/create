@@ -1116,10 +1116,11 @@ The scene can live at the project root or under a retained folder such as
 project root. For example, a registered `inputs/backdrop.png` becomes
 `../../inputs/backdrop.png` inside `specs/direction/compose-scene.json`.
 
-When using a compose preview, use the exact scene bytes the option binds.
-After relaying the pick, pass that file to `scene write --compose-scene`.
-For a rig with physics-only clips, copy the same wind declarations into this
-scene as in the option.
+After relaying the pick, run `scene write --from-composition` as shown by
+`next`. For keyed cameras it binds the exact scene bytes shown with the
+option. For fixed cameras it copies the selected wind declarations and
+placement into the derived Parts scene. For hand-written specs, use
+`scene write --compose-scene` with the retained file.
 
 ## Optional intake choice in parts
 

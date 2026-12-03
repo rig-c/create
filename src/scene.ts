@@ -323,7 +323,8 @@ export function currentSceneRig(dir: string, project: JsonObject, snapshots?: Ma
   return { rig: { model, animation: { name: animation, frames, motion: motionOutput } }, stage: sceneStage(source, model.path) };
 }
 
-export function validateCurrentScene(dir: string, project: JsonObject, doc: JsonObject, snapshots?: Map<string, Buffer>): void {
+export function validateCurrentScene(dir: string, project: JsonObject, doc: JsonObject, snapshots?: Map<string, Buffer>,
+  pendingCompose?: Buffer): void {
   const bad = (why: string): never => sceneFail('SCENE_MALFORMED', CURRENT_SCENE_PATH, why);
   const composed = doc.compose !== undefined;
   if (!closed(doc, ['schema', 'rig', 'frame', ...(composed ? ['compose'] : ['plates', 'layers'])]) || doc.schema !== CURRENT_SCENE_SPEC) bad('expected closed scene@2');
@@ -340,7 +341,9 @@ export function validateCurrentScene(dir: string, project: JsonObject, doc: Json
   if (composed) {
     if (!sceneBinding(doc.compose) || !closed(doc.frame, ['space', 'stage']) || doc.frame.space !== 'rig-world-y-up'
       || !equal(doc.frame.stage, current.stage)) bad('compose needs a Parts scene binding and the current model stage');
-    boundBytes(dir, doc.compose as JsonObject, 'SCENE_FILE_CHANGED', snapshots);
+    const binding = doc.compose as JsonObject;
+    if (pendingCompose === undefined) boundBytes(dir, binding, 'SCENE_FILE_CHANGED', snapshots);
+    else if (directionHash(pendingCompose) !== binding.sha256) sceneFail('SCENE_FILE_CHANGED', String(binding.path), 'seal the exact Parts scene bytes');
     return;
   }
   validateSceneSurface(doc, bad);

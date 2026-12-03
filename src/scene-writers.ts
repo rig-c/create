@@ -1,10 +1,12 @@
 /** Current-path scene spec writer and adopted-compose stager. */
 import { resolve } from 'node:path';
 import { isObject, type Finding } from './check.ts';
+import { ComposeValueError } from './compose-value.ts';
+import { FROM_COMPOSITION_USAGE, writeFromComposition } from './composition-writer.ts';
 import { CAMERA_SCENE_BINDING_SINCE, currentCameraBindingFinding, hasKeyedCamera } from './camera-choice.ts';
 import { stageAdoptedCompose } from './adopted-compose.ts';
 import { writeDirectionSpec } from './direction-spec-write.ts';
-import { closed, directionHash } from './direction.ts';
+import { closed, DirectionError, directionHash } from './direction.ts';
 import { checkPlateRegistrations } from './plate-receipt.ts';
 import { commitProjectStep } from './project-step-commit.ts';
 import type { CommandResult } from './interview.ts';
@@ -19,7 +21,9 @@ import type { JsonObject } from './templates.ts';
 export const SCENE_HELP = `scene write --background <path> [--foreground <path>] [--animation <name>]
   [--background-rect x,y,w,h] [--foreground-rect x,y,w,h] --citations-file <file> [<dir>]
 scene write --compose-scene <Parts scene file> [--animation <name>] [<dir>]
+${FROM_COMPOSITION_USAGE}
   Write specs/direction/scene.json binding current.rig and current.motion by hash.
+  --from-composition also derives the Parts scene and seals the direction using the recorded owner chat.
   Retain citations or the Parts scene inside the project; absolute paths and typed --by are refused.
 ${STAGE_COMPOSE_HELP}
   Verify the recorded Parts and rig files and stage the character build named by the Parts scene.
@@ -38,9 +42,18 @@ export function sceneCommand(args: string[], now = Date.now(), hooks: SceneWrite
         replacement: 'use rig-create scene write --background <path> --citations-file <file> or rig-create scene write --compose-scene <file>',
       });
     }
+    const fromComposition = args.indexOf('--from-composition');
+    if (args[0] === 'write' && fromComposition >= 0) {
+      const options = args.slice(1);
+      options.splice(fromComposition - 1, 1);
+      return writeFromComposition(options, now, hooks.beforeCommit);
+    }
     return writeCurrentScene(args, now, hooks);
   }
-  catch (error) { if (error instanceof SceneError) refuse(error.code, error.message); throw error; }
+  catch (error) {
+    if (error instanceof SceneError || error instanceof DirectionError || error instanceof ComposeValueError) refuse(error.code, error.message);
+    throw error;
+  }
 }
 
 function scenePlates(dir: string, project: JsonObject, opts: Record<string, string>, stage: JsonObject, snapshots: Map<string, Buffer>): JsonObject[] {

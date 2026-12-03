@@ -3,6 +3,7 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
 import { CHOICE_SPEC, OPTIONS_SPEC, choiceVerbatim, assembleFragments, optionFile, ownerDelegationValid, sameChoiceValue, selection } from './choices.ts';
 import { closed } from './direction.ts';
+import { matchesOwnerChatQuote } from './owner-chat.ts';
 import { checkPlateReceipt } from './plate-receipt.ts';
 import { answersOf } from './provenance.ts';
 import { sceneBytes, sceneFail } from './scene.ts';
@@ -114,6 +115,7 @@ export function matchesCitationSurface(answer: JsonObject, citation: JsonObject)
   if (typeof citation.quote === 'string' && citation.quote.trim().length > 0) {
     return (
       (typeof answer.verbatim === 'string' && answer.verbatim.includes(citation.quote)) ||
+      (citation.guide === 'post_composition' && matchesOwnerChatQuote(answer, citation.quote)) ||
       asArray(answer.additions).some(add => isObject(add) && typeof add.verbatim === 'string' && add.verbatim.includes(String(citation.quote)))
     );
   }
@@ -212,11 +214,13 @@ export function resolveAnswerValue(
       MISSING_REMEDY,
     );
   }
-  if (typeof answer.verbatim !== 'string' || !answer.verbatim.includes(String(citation.quote))) {
+  if (typeof citation.quote !== 'string' || !citation.quote.trim()
+    || !(matchesOwnerChatQuote(answer, citation.quote)
+      || typeof answer.verbatim === 'string' && answer.verbatim.includes(citation.quote))) {
     sceneFail(
       SCENE_CHOICE_MISSING,
       `${itemPath}.verbatim`,
-      'agent scene citation quote must match the recorded post_composition choice verbatim',
+      'agent scene citation must quote the exact relayed owner words or the retained post_composition choice verbatim',
       MISSING_REMEDY,
     );
   }

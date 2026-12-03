@@ -24,7 +24,7 @@ import { Refusal, formatRefusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { refuseNumberedWriter, type NumberedWriterRetirement } from './numbered-retirement.ts';
 import { PROGRESS_HELP, advanceCommand, stepStatusCommand } from './progress-writers.ts';
 import { PAUSE_HELP, pauseCommand, resumeCommand } from './pause.ts';
-import { AMEND_HELP, amendCommand } from './amend.ts';
+import { AMEND_HELP, amendCommand } from './amend-writer.ts';
 import { SIGNOFF_HELP, signoffCommand } from './signoff.ts';
 import { COMMENT_HELP, commentCommand } from './comment-act.ts';
 import { FEEDBACK_HELP, feedbackCommand } from './feedback-writers.ts';

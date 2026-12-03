@@ -23,6 +23,7 @@ import { acquireBoundJobWrite } from './job-writer.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import type { CommandResult } from './interview.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
@@ -847,6 +848,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     refuse('RECORD_CONFIG_MISMATCH', `record ${kind} --config ${config}: the config is a source, not part of the output; keep it under specs/rig/`);
   }
   const { file } = readProject(dir);
+  assertProjectWriterVersion(dir);
   const lock = `${file}.record.lock`;
   const unlockRecord = tryJobDirectoryLock(lock);
   if (!unlockRecord) refuse('RECORD_BUSY', `${lock}: another record writer holds the project lock; let it finish and retry`);

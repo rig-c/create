@@ -3,7 +3,7 @@ import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { amendCommand } from '../src/amend.ts';
+import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { assertRequestedDraft } from '../src/job-host.ts';

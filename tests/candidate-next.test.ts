@@ -119,6 +119,7 @@ test('#1171 candidate next prints the finalized comment command with both IDs', 
     expect(report.moves.filter(move => move.field === 'comments')).toEqual([{
       role: 'agent', field: 'comments', awaits: 'comments', act: 'Record the Review comment.',
       command: `rig-create comment ${f.root} --candidate-job ${jobId} --from-review ${saved.value.actId}`,
+      runnable_command: `rig-create comment --from-review ${saved.value.actId} ${f.root} --candidate-job ${jobId}`,
     }]);
     expect(report.moves.filter(move => move.field !== 'comments')).toEqual(baseline.moves);
     expect(report.awaits).toEqual(baseline.awaits);

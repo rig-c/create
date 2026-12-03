@@ -5,11 +5,11 @@ import { isDeepStrictEqual } from 'node:util';
 import type { RecordPublicationResult } from './job-publication.ts';
 import type { CreateJobSelector } from './job-outbox.ts';
 import { asArray, collectItems, isObject, loadCollection, type Finding } from './check.ts';
-import { existsSync, readFileSync } from './check-reads.ts';
+import { existsSync, readFileSync, statSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { isRiggingDraftAct } from './parts-act.ts';
-import { refuse } from './refusal.ts';
+import { refuse, Refusal } from './refusal.ts';
 import { liveSignoff } from './reopen.ts';
 import { isRecordPicksAct, matchesActProjectSource, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { readVersions } from './review.ts';
@@ -18,6 +18,9 @@ import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { JsonObject } from './templates.ts';
+import { shellWord } from './shell-word.ts';
+
+export { shellWord } from './shell-word.ts';
 
 export type AgentReply = {
   ok?: boolean;
@@ -84,6 +87,7 @@ export interface PendingJobAct {
   value?: ActV3['value'];
   args: string[] | null;
   command: string | null;
+  runnable_command?: string;
   preconditions?: { command: string | null; act: string }[];
   unavailable?: { code: 'JOB_ACTS_WRITER_UNAVAILABLE' | 'REOPEN_ACT_RETIRED' | 'NUMBERED_ACT_RETIRED' | 'SIGNOFF_FROM_REVIEW_REMOVED'; message: string };
   /** A grouped interview page whose other sets have not all submitted: no ingest command yet. */
@@ -102,24 +106,30 @@ export function actionablePendingAct(act: PendingJobAct): boolean {
   return act.waiting === undefined;
 }
 
-export function shellWord(value: string): string {
-  return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 /** A retained snapshot is reusable only for this exact draft and config.
  * Never overwrite unrelated or invalid bytes: choose the next retained name.
+ * The writer can supply a reader that returns undefined for a missing path
+ * and refuses unsafe paths before reading them.
  */
-export function partsStructureSnapshot(root: string, project: JsonObject, draft: string): { path: string; valid: boolean } {
+export function partsStructureSnapshot(
+  root: string, project: JsonObject, draft: string, read?: (path: string) => Buffer | undefined,
+): { path: string; valid: boolean } {
   const stem = `evidence/structure-${encodeURIComponent(draft)}`;
   for (let suffix = 0; ; suffix++) {
     const path = `${stem}${suffix === 0 ? '' : `-${suffix}`}.json`;
-    if (!existsSync(join(root, path))) return { path, valid: false };
+    const file = join(root, path);
+    if (!read && !existsSync(file)) return { path, valid: false };
     try {
-      const bytes = readFileSync(join(root, path));
+      if (!read && !statSync(file).isFile()) continue;
+      const bytes = read ? read(path) : readFileSync(file);
+      if (bytes === undefined) return { path, valid: false };
       const errors: Finding[] = [];
       const signoff = { draft_id: draft, structure: { path, sha256: createHash('sha256').update(bytes).digest('hex') } };
       if (checkStructure(root, project, signoff, path, errors) !== null && errors.length === 0) return { path, valid: true };
-    } catch { /* Preserve the existing bytes and select another output path. */ }
+    } catch (error) {
+      if (read && error instanceof Refusal) throw error;
+      // Preserve unreadable or invalid existing bytes and select another output path.
+    }
   }
 }
 
@@ -140,6 +150,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
     seen.add(key);
     let subject: string = act.kind;
     let args: string[] | null = null;
+    let runnableArgs: string[] | undefined;
     let unavailable: PendingJobAct['unavailable'];
     switch (act.kind) {
       case 'comments': {
@@ -149,6 +160,11 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
         subject = `${comments} comment(s)${carriers.length ? ` with ${carriers.join(', ')}` : ''}`;
         args = ['comment', root];
         if (act.schema === JOB_COMMENT_ONLY_ACT_SCHEMA && candidateCommentSubject(act)) args.push('--candidate-job', act.jobId);
+        runnableArgs = ['comment', '--from-review', act.actId, ...args.slice(1)];
+        if (act.schema === JOB_COMMENT_ONLY_ACT_SCHEMA && act.source.selector?.kind === 'rig'
+          && act.value.carriers?.some(carrier => carrier.kind === 'chest-landmarks')) {
+          runnableArgs.push('--config', '<project-relative working config>');
+        }
         break;
       }
       case 'review-verdict': {
@@ -221,6 +237,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
     const row: PendingJobAct = { actId: act.actId, ...(act.publicationId === undefined ? {} : { publicationId: act.publicationId }),
       kind: act.kind, subject, at: act.at, value: act.value, args,
       command: args ? ['rig-create', ...args].map(shellWord).join(' ') : null,
+      ...(runnableArgs ? { runnable_command: ['rig-create', ...runnableArgs].map(shellWord).join(' ') } : {}),
       ...(args ? {} : { unavailable: unavailable ?? { code: 'JOB_ACTS_WRITER_UNAVAILABLE' as const,
         message: `project.json: act ${act.actId} (${subject}) has no current writer target; restore its plan step or use a supported Review subject before ingestion` } }) };
     return [row];
@@ -303,17 +320,18 @@ function actContentLines(value: PendingJobAct['value']): string[] {
   return lines;
 }
 
-export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }): string {
+export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }, render?: (command: string) => string): string {
   const already = (result.ingested ?? []).map(act => `${act.actId} ${act.kind} ${act.subject} at ${act.at}\n  already recorded at ${act.recorded}; no ingest needed`);
   if (!result.acts.length) return [`job: no un-ingested acts; ${ingestedSummary(result)}`, ...already].join('\n');
   const printed = new Set<string>();
   const ready = result.acts.map(act => {
     const intro = [`${act.actId} ${act.kind} ${act.subject} at ${act.at}`, ...actContentLines(act.value)].join('\n');
-    const preconditions = (act.preconditions ?? []).map(step => `  first: ${step.command ?? step.act}\n`).join('');
-    if (!act.command) return `${intro}\n${act.waiting ? '' : preconditions}  ${pendingActRemedy(act)}`;
-    if (printed.has(act.command)) return `${intro}\n  included in the batch command above`;
-    printed.add(act.command);
-    return `${intro}\n${preconditions}  ${act.command}`;
+    const preconditions = (act.preconditions ?? []).map(step => `  first: ${(step.command && render ? render(step.command) : step.command) ?? step.act}\n`).join('');
+    const command = act.runnable_command ?? act.command;
+    if (!command) return `${intro}\n${act.waiting ? '' : preconditions}  ${pendingActRemedy(act)}`;
+    if (printed.has(command)) return `${intro}\n  included in the batch command above`;
+    printed.add(command);
+    return `${intro}\n${preconditions}  ${command}`;
   });
   return [...ready, ...already].join('\n');
 }

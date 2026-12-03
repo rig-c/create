@@ -17,7 +17,7 @@ import { jobRuntimeExecArgv, prepareDraftIntent } from '../src/job-writer.ts';
 import { listCreateJobActs, openCreateJob, openDraftPublication, reconcileCreateJob } from '../src/job-host.ts';
 import { assertNoPendingJobAsk } from '../src/job-close.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPublicationRequest } from '../src/job-publication.ts';
-import { JOB_COMMENTS_ACT_SCHEMA, JOB_RECORD_ACT_SCHEMA, parseCommentsAct, parseRecordAct, startJobHost, type ActV3, type JobEventV3, type JobOwnerHost, type JobHostOptions, type PendingAskV3, type RecordPlanSubject } from '@rig-c/review/job-host';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA, JOB_COMMENTS_ACT_SCHEMA, JOB_RECORD_ACT_SCHEMA, parseCommentsAct, parseRecordAct, startJobHost, type ActV3, type JobEventV3, type JobOwnerHost, type JobHostOptions, type PendingAskV3, type RecordPlanSubject } from '@rig-c/review/job-host';
 import { interviewAnswerCommand } from '../src/choice-writers.ts';
 import { decodeReviewAct, reviewActFindings, reviewActTransport } from '../src/review-act.ts';
 import { sorted, stepHash } from '../src/step-hash.ts';
@@ -1367,6 +1367,22 @@ test('#846 batch ingest routes comments atomically and omits the route for an em
   bonesEntry.feedback_route = { question: 'bones', comments: [] };
   expect(reviewActFindings(project).map(finding => finding.code)).toEqual(['REVIEW_FEEDBACK_ROUTE_INVALID']);
 }, 30_000);
+
+test('job acts asks for a working config only in the numbered chest comment command', () => {
+  const root = '/synthetic project';
+  const base = {
+    schema: JOB_COMMENT_ONLY_ACT_SCHEMA, jobId: 'synthetic-job', actId: 'synthetic-act', kind: 'comments',
+    at: '2026-11-01T00:00:00Z',
+    value: { comments: [{ text: 'Move the synthetic landmark.' }], carriers: [{ kind: 'chest-landmarks' }] },
+  };
+  const [numbered] = pendingJobActs({}, [{ ...base, source: { selector: { kind: 'rig', version: 1 } } } as unknown as ActV3], root);
+  const [current] = pendingJobActs({}, [{ ...base, source: { selector: { kind: 'current', output: 'rig' } } } as unknown as ActV3], root);
+  const command = `rig-create comment --from-review synthetic-act ${shellWord(root)}`;
+  expect(numbered?.args).toEqual(['comment', root, '--from-review', base.actId]);
+  expect(numbered?.command).toBe(current?.command);
+  expect(numbered?.runnable_command).toBe(`${command} --config '<project-relative working config>'`);
+  expect(current?.runnable_command).toBe(command);
+});
 
 test('merged record-mode host lists finalized picks and its printed writer command ingests them', async () => {
   const { root, view, value } = await openMotionQuestion();

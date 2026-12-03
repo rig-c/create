@@ -16,7 +16,7 @@ import * as directionWriters from '../src/direction-writers.ts';
 import * as intake from '../src/intake.ts';
 import * as interview from '../src/interview.ts';
 import * as inputs from '../src/inputs.ts';
-import * as amend from '../src/amend.ts';
+import * as amend from '../src/amend-writer.ts';
 import * as pins from '../src/pins-check.ts';
 import * as plan from '../src/plan-writers.ts';
 import * as preparedInputs from '../src/prepared-inputs.ts';

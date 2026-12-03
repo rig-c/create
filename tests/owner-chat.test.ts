@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test';
+import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
 import { ownerChatFinding, readOwnerChat } from '../src/owner-chat.ts';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { prepareOwnerChatCommit } from '../src/owner-chat-commit.ts';
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixture } from './fixtures.ts';
-import { checkProject } from './clock.ts';
+import { checkProject, TEST_NOW } from './clock.ts';
 import { Refusal } from '../src/refusal.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { cli, gitEnv, run, tempDir } from './helpers.ts';
 
 const at='2026-11-15T01:00:00.000Z';
 const valid: JsonObject={by:'user',at,said_at:'2026-11-15T09:59:59+09:00',relayed_by:'operator',source:'owner chat, relayed',verbatim:'Yes.\r\n'};
@@ -77,4 +80,80 @@ test('a required words file and explicit clock cannot fall back to stdin or writ
   try{readOwnerChat({'--owner-chat':file,'--relayed-by':'operator'},'user',Date.parse(at),'project.json.signoffs');throw Error('accepted');}
   catch(error){expect((error as Refusal).code).toBe('OWNER_CHAT_INVALID');}
   expect(readFileSync(join(dir,'project.json'))).toEqual(before);
+});
+
+function seedChatRepo() {
+  const outer = realpathSync(tempDir());
+  const dir = join(outer, 'projects', 'project');
+  mkdirSync(join(dir, 'evidence'), { recursive: true });
+  writeFileSync(join(dir, '.gitignore'), `${GITIGNORE}/evidence/ignored.txt\n`);
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(freshProjectRecord('synthetic-owner-chat', TEST_NOW), null, 2)}\n`);
+  const env = { ...gitEnv(), GIT_CONFIG_GLOBAL: '/dev/null' };
+  const git = (...args: string[]) => run(['git', ...args], dir, env);
+  expect(git('init', '-q').code).toBe(0);
+  expect(git('add', '--', '.gitignore', 'project.json').code).toBe(0);
+  expect(git('-c', 'user.name=Seed', '-c', 'user.email=seed@example.test', 'commit', '-qm', 'Seed project').code).toBe(0);
+  return { dir, outer, env, git };
+}
+
+test('#1357 signoff commits cwd-relative words through a project root alias without configured Git identity', () => {
+  const { dir, outer, env, git } = seedChatRepo();
+  symlinkSync(join(outer, 'projects'), join(outer, 'alias'), 'dir');
+  const paths = ['evidence/owner words.txt', 'project.json'];
+  const words = '\uFEFFPause here. \r\n';
+  writeFileSync(join(dir, paths[0]!), words);
+  const args = ['signoff', 'paused', dir, '--by', 'owner', '--owner-chat', 'alias/project/evidence/owner words.txt',
+    '--said-at', at, '--relayed-by', 'operator', '--json'];
+  expect(git('config', 'user.name').code).toBe(1);
+  expect(git('config', 'user.email').code).toBe(1);
+
+  const before = readFileSync(join(dir, 'project.json'));
+  expect(git('add', '--', paths[0]!).code).toBe(0);
+  const status = git('status', '--porcelain').stdout;
+  const refused = cli(args, outer, env);
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain('PROJECT_COMMIT_DIRTY');
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  expect(git('status', '--porcelain').stdout).toBe(status);
+  expect(git('reset', '-q', 'HEAD', '--', paths[0]!).code).toBe(0);
+
+  const signed = cli(args, outer, env);
+  expect(signed).toMatchObject({ code: 0, stderr: '' });
+  expect(JSON.parse(signed.stdout).verbatim).toBe(words);
+  expect(git('show', '--format=', '--name-only', 'HEAD').stdout.trim().split('\n').sort()).toEqual(paths);
+  expect(git('show', `HEAD:${paths[0]}`).stdout).toBe(words);
+  expect(git('status', '--porcelain')).toMatchObject({ code: 0, stdout: '' });
+});
+
+test('#1357 chat retention excludes stdin, external, ignored and symlink inputs', () => {
+  const { dir, outer } = seedChatRepo();
+  const words = 'Keep these exact words.\n';
+  const external = join(outer, 'external.txt');
+  const local = join(dir, 'evidence/owner.txt');
+  const ignored = join(dir, 'evidence/ignored.txt');
+  const scratch = join(dir, 'scratch/owner.txt');
+  mkdirSync(join(dir, 'scratch'));
+  for (const file of [external, local, ignored, scratch]) writeFileSync(file, words);
+  symlinkSync(local, join(dir, 'evidence/leaf.txt'));
+  symlinkSync(join(dir, 'evidence'), join(dir, 'local-link'), 'dir');
+  symlinkSync(outer, join(dir, 'external-link'), 'dir');
+  symlinkSync(join(outer, 'projects'), join(outer, 'alias'), 'dir');
+  symlinkSync(dir, join(dir, 'root-link'), 'dir');
+  const excluded = [external, ignored, scratch, join(dir, 'evidence/leaf.txt'), join(dir, 'local-link/owner.txt'),
+    `${dir}/local-link/../evidence/owner.txt`, join(dir, 'external-link/external.txt'), join(outer, 'alias/project/root-link/evidence/owner.txt')];
+  const relay = (file: string) => readOwnerChat({ '--owner-chat': file, '--said-at': at, '--relayed-by': 'operator' }, 'owner', TEST_NOW, 'signoffs');
+
+  for (const file of excluded) {
+    const chat = relay(file);
+    expect(chat?.owner_words).toBe(words);
+    expect(prepareOwnerChatCommit(dir, file, chat)).toBeUndefined();
+  }
+  const chat = relay(local);
+  expect(prepareOwnerChatCommit(dir, '-', chat)).toBeUndefined();
+  const ownerInput = prepareOwnerChatCommit(dir, local, chat);
+  expect(ownerInput?.path).toBe('evidence/owner.txt');
+  expect(ownerInput?.unchanged()).toBe(true);
+  writeFileSync(local, 'Edited after reading.\n');
+  expect(ownerInput?.unchanged()).toBe(false);
+  expect(() => prepareOwnerChatCommit(dir, local, chat)).toThrow(expect.objectContaining({ code: 'PROJECT_COMMIT_FAILED' }));
 });

@@ -3,15 +3,18 @@
  * or an explicitly named draft. It copies every `meshes.<part>` declaration
  * of the bound producer config. The writer measures and derives no mesh.
  */
-import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { asArray, isObject, type Finding } from './check.ts';
 import { readProject } from './feedback.ts';
+import { toolSubject } from './history-subjects.ts';
 import { IGNORED_DIRS } from './init.ts';
 import { partsStructureSnapshot } from './job-acts.ts';
+import { tryJobDirectoryLock } from './job-outbox.ts';
+import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
-import { currentPartsStructureSnapshot, hasCurrentParts, readCurrentPartsContext, retainedJson, STRUCTURE_SCHEMA, structurePathIsIgnored, validateStructureSnapshot } from './structure.ts';
+import { boundPathExclusion, currentPartsStructureSnapshot, hasCurrentParts, readCurrentPartsContext, retainedJson, STRUCTURE_SCHEMA, structurePathIsIgnored, validateStructureSnapshot } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const STRUCTURE_SNAPSHOT_HELP = `structure-snapshot:
@@ -37,16 +40,18 @@ export function isStructureSnapshotOutForDraft(draft: string, out: string): bool
 function outTarget(dir: string, out: string): string {
   const at = `structure-snapshot --out ${out}`;
   const segments = out.split('/');
-  if (isAbsolute(out) || out.includes('\\') || segments.some(s => s === '' || s === '.' || s === '..')) {
+  if (isAbsolute(out) || out.includes('\\') || out.includes('\0') || segments.some(s => s === '' || s === '.' || s === '..')) {
     refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `${at}: expected a literal project-relative POSIX path; name a file under the project, for example evidence/structure-<id>.json`);
   }
   const root = realpathSync(dir);
-  // The longest existing prefix: it carries the links the write would follow.
+  // Inspect the longest existing prefix without descending through a symlink.
   let existing = '';
   for (const segment of segments) {
     const next = existing === '' ? segment : `${existing}/${segment}`;
-    try { lstatSync(join(dir, next)); } catch { break; }
+    const entry = lstatSync(join(dir, next), { throwIfNoEntry: false });
+    if (!entry) break;
     existing = next;
+    if (entry.isSymbolicLink() || !entry.isDirectory()) break;
   }
   if (existing !== '') {
     let real: string;
@@ -59,22 +64,63 @@ function outTarget(dir: string, out: string): string {
   if (ignored.includes(segments[0] as string) || (existing !== '' && structurePathIsIgnored(dir, existing))) {
     refuse('STRUCTURE_SNAPSHOT_OUT_IGNORED', `${at}: the snapshot must survive a clone, and ${out} is under an ignored root; write it outside ignored roots, for example evidence/`);
   }
+  if (existing !== '' && lstatSync(join(dir, existing)).isSymbolicLink()) {
+    refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `${at}: ${existing} is a symlink; name a file under real project directories`);
+  }
   const file = resolve(dir, out);
   if (existing === out && !lstatSync(file).isFile()) refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `${at}: ${out} exists and is not a regular file; name a new file or remove that entry`);
   return file;
 }
 
-function writeCurrentSnapshot(file: string, out: string, snapshot: JsonObject, count: number): { stdout: string; exit: number } {
-  const bytes = `${JSON.stringify(snapshot, null, 2)}\n`;
-  mkdirSync(dirname(file), { recursive: true });
+function readSnapshot(file: string, out: string): Buffer | undefined {
+  let fd: number;
   try {
-    writeFileSync(file, bytes, { flag: 'wx' });
+    fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (!(error instanceof Error) || (error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-    if (readFileSync(file).equals(Buffer.from(bytes))) return { stdout: `structure-snapshot: ${out} already holds this snapshot of current.parts; unchanged`, exit: 0 };
-    refuse('STRUCTURE_SNAPSHOT_OUT_EXISTS', `structure-snapshot --out ${out}: the file holds different bytes; a retained snapshot is never overwritten, so name a new file`);
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return;
+    if (code === 'ELOOP') refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `structure-snapshot --out ${out}: expected a regular file; name a new file`);
+    throw error;
   }
-  return { stdout: `structure-snapshot: wrote ${out} for current.parts with ${count} ${count === 1 ? 'entry' : 'entries'}`, exit: 0 };
+  try {
+    if (!fstatSync(fd).isFile()) refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `structure-snapshot --out ${out}: expected a regular file; name a new file`);
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+
+function writeSnapshot(dir: string, out: string, snapshot: JsonObject, subject: string): { stdout: string; exit: number } {
+  const bytes = Buffer.from(`${JSON.stringify(snapshot, null, 2)}\n`);
+  const command = 'structure-snapshot';
+  const commitSubject = toolSubject(command, `write ${out}`);
+  // Serialize snapshot commits without depending on the state of a Review publication.
+  const release = tryJobDirectoryLock(join(dir, '.rig-create-structure-snapshot.lock'));
+  if (!release) refuse('PROJECT_COMMIT_DIRTY', `${out}: another structure-snapshot writer holds the output lock; wait for it to finish and retry`);
+  try {
+    const file = outTarget(dir, out);
+    let present: Buffer | undefined;
+    try { present = readSnapshot(file, out); }
+    catch (error) {
+      if (error instanceof Refusal) throw error;
+      refuse('STRUCTURE_SNAPSHOT_OUT_INVALID', `structure-snapshot --out ${out}: cannot read the output as a regular file; choose a readable file under the project`);
+    }
+    if (present && !present.equals(bytes)) {
+      refuse('STRUCTURE_SNAPSHOT_OUT_EXISTS', `structure-snapshot --out ${out}: the file holds different bytes; a retained snapshot is never overwritten, so name a new file`);
+    }
+    const exclusion = boundPathExclusion(dir, out);
+    if (exclusion) refuse('STRUCTURE_SNAPSHOT_OUT_IGNORED', `structure-snapshot --out ${out}: excluded by ${exclusion}; choose a path that can survive a clone`);
+    assertCleanProjectStep(dir, [out], true);
+    if (!present) {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, bytes, { flag: 'wx' });
+    }
+    commitToolWrite(dir, command, [out], present ? new Map() : new Map([[out, null]]), commitSubject);
+    const count = asArray(snapshot.entries).length;
+    return {
+      stdout: present ? `structure-snapshot: ${out} already holds this snapshot of ${subject}; unchanged`
+        : `structure-snapshot: wrote ${out} for ${subject} with ${count} ${count === 1 ? 'entry' : 'entries'}`,
+      exit: 0,
+    };
+  } finally { release(); }
 }
 
 export function structureSnapshotCommand(args: string[]): { stdout: string; exit: number } {
@@ -105,17 +151,17 @@ export function structureSnapshotCommand(args: string[]): { stdout: string; exit
     if (!hasCurrentParts(project)) usage();
     const parts = readCurrentPartsContext(dir, project);
     const out = requestedOut ?? `evidence/structure/current-parts/${parts.target.record_sha256}.json`;
-    const file = outTarget(dir, out);
     const snapshot = currentPartsStructureSnapshot(parts);
-    return writeCurrentSnapshot(file, out, snapshot, asArray(snapshot.entries).length);
+    return writeSnapshot(dir, out, snapshot, 'current.parts');
   }
   const index = asArray(project.drafts).findIndex(d => isObject(d) && d.id === draftId);
   const draft = asArray(project.drafts)[index];
-  const expectedOut = partsStructureSnapshot(dir, project, draftId).path;
-  const out = requestedOut ?? expectedOut;
-  const file = outTarget(dir, out);
+  const readDraftSnapshot = (path: string) => readSnapshot(outTarget(dir, path), path);
+  const out = requestedOut ?? partsStructureSnapshot(dir, project, draftId, readDraftSnapshot).path;
+  outTarget(dir, out);
   if (!isObject(draft)) refuse('STRUCTURE_SNAPSHOT_DRAFT_UNKNOWN', `drafts[${draftId}]: no recorded draft has this id; drafts[] is read-only — name an existing recorded draft id with --draft, or snapshot current.parts without --draft after rig-create record parts --from <dir> --config <file>`);
   if (requestedOut !== undefined && !isStructureSnapshotOutForDraft(draftId, requestedOut)) {
+    const expectedOut = partsStructureSnapshot(dir, project, draftId, readDraftSnapshot).path;
     refuse('STRUCTURE_SNAPSHOT_OUT_UNREAD', `structure-snapshot --out ${requestedOut}: parts-verdict publication reads only evidence/structure-${encodeURIComponent(draftId)}.json (or -<n>.json) for draft ${draftId}; omit --out or use --out ${expectedOut}`);
   }
   let config: JsonObject;
@@ -131,14 +177,5 @@ export function structureSnapshotCommand(args: string[]): { stdout: string; exit
   validateStructureSnapshot(dir, project, draftId, snapshot, out, errors);
   if (errors[0] !== undefined) refuse(errors[0].code, errors[0].message);
 
-  const bytes = `${JSON.stringify(snapshot, null, 2)}\n`;
-  let present: Buffer | undefined;
-  try { present = readFileSync(file); } catch { present = undefined; }
-  if (present !== undefined) {
-    if (present.equals(Buffer.from(bytes))) return { stdout: `structure-snapshot: ${out} already holds this snapshot of draft ${draftId}; unchanged`, exit: 0 };
-    refuse('STRUCTURE_SNAPSHOT_OUT_EXISTS', `structure-snapshot --out ${out}: the file holds different bytes; a retained snapshot is never overwritten, so name a new file`);
-  }
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, bytes);
-  return { stdout: `structure-snapshot: wrote ${out} for draft ${draftId} with ${entries.length} ${entries.length === 1 ? 'entry' : 'entries'}`, exit: 0 };
+  return writeSnapshot(dir, out, snapshot, `draft ${draftId}`);
 }

@@ -10,6 +10,7 @@ import { failPublication, pendingPublications, readWriterBinding, reconcilePubli
 import { postJobProgress, type JobProgressUpdate } from './job-progress.ts';
 import { CURRENT_RIG_CONFIG_UNAVAILABLE } from './job-publication.ts';
 import { jobActsText, shellWord, type JobWriteAskTarget } from './job-acts.ts';
+import { projectCommandRenderer } from './project-command.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { replacedRootRefusal } from './job-host-state.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
@@ -107,8 +108,11 @@ async function run(): Promise<void> {
         const standing = !candidates?.jobId || (!candidateWait && readWriterBinding(root))
           ? await listCreateJobActs(root, undefined, candidates?.acts.length ? undefined : wait)
           : { jobId: candidates.jobId, acts: [], ingested: [], asked: 0 };
-        const result = { ...standing, acts: [...standing.acts, ...(candidates?.acts ?? [])] };
-        console.log(input.json ? JSON.stringify(result) : jobActsText(result));
+        const render = projectCommandRenderer(root);
+        const acts = [...standing.acts, ...(candidates?.acts ?? [])].map(act => act.runnable_command === undefined
+          ? act : { ...act, runnable_command: render(act.runnable_command) });
+        const result = { ...standing, acts };
+        console.log(input.json ? JSON.stringify(result) : jobActsText(result, render));
       } catch (error) {
         if (!controller.signal.aborted) throw error;
         process.exitCode = 1;

@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { arr, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
@@ -23,15 +23,16 @@ function riggingQuestions(grouped: boolean) {
   const bytes = JSON.stringify(project);
   writeFileSync(file, bytes);
   const report = nextProject(dir, EXAMPLE_NOW);
+  const text = nextCommand([dir], EXAMPLE_NOW).stdout;
   expect(readFileSync(file, 'utf8')).toBe(bytes);
   expect(report.effective_stage).toBe('rigging');
   expect(report.refusals.length).toBeGreaterThan(0);
   expect(report.refusals.every(finding => finding.code === 'INTERVIEW_INCOMPLETE')).toBe(true);
-  return { dir, moves: report.moves };
+  return { dir, moves: report.moves, text };
 }
 
 test('#558 next groups the pending stage sets and retains one owner-chat route per set', () => {
-  const { dir, moves } = riggingQuestions(true);
+  const { dir, moves, text } = riggingQuestions(true);
   const open = moves.filter(move => move.command?.startsWith('rig-create job open '));
   const acts = moves.filter(move => move.command?.startsWith('rig-create job acts '));
   const ingest = moves.filter(move => move.command?.includes('--from-review'));
@@ -39,6 +40,8 @@ test('#558 next groups the pending stage sets and retains one owner-chat route p
   const chats = moves.filter(move => move.command?.includes('--owner-chat'));
   expect(open.map(move => move.command)).toEqual([`rig-create job open ${dir} --questions --reviewer '<reviewer>' --role owner`]);
   expect(open[0]!.act).toContain('optional: publish the pending sets for bones, meshes on one Review page to show their images for looking and commenting');
+  expect(open[0]!.act).toContain('run the first open in the background');
+  expect(text).toContain(`${open[0]!.command}\n    ${open[0]!.act}`);
   expect(acts).toEqual([]);
   expect(ingest).toEqual([]);
   expect(moves.some(move => move.review_act !== undefined)).toBe(false);
@@ -60,7 +63,7 @@ test('#558 next groups the pending stage sets and retains one owner-chat route p
 });
 
 test('#558 next emits the chat question step, owner-chat relay, and optional Review display for one pending set', () => {
-  const { dir, moves } = riggingQuestions(false);
+  const { dir, moves, text } = riggingQuestions(false);
   const prompts = moves.filter(move => move.role === 'human' && move.command === null);
   const chats = moves.filter(move => move.command?.includes('--owner-chat'));
   expect(prompts.map(move => move.act)).toEqual([
@@ -68,7 +71,10 @@ test('#558 next emits the chat question step, owner-chat relay, and optional Rev
   ]);
   expect(chats).toHaveLength(1);
   expect(chats[0]!.command).toStartWith(`rig-create interview-answer bones ${dir} --set evidence/interview/bones.json --sha256 `);
-  expect(moves.flatMap(move => move.command && (move.command.startsWith('rig-create job ') || move.command.includes('--from-review')) ? [move.command] : [])).toEqual([
+  const jobMoves = moves.filter(move => move.command?.startsWith('rig-create job ') || move.command?.includes('--from-review'));
+  expect(jobMoves.map(move => move.command)).toEqual([
     `rig-create job open ${dir} --question bones --reviewer '<reviewer>' --role owner`,
   ]);
+  expect(jobMoves[0]!.act).toContain('run the first open in the background');
+  expect(text).toContain(`${jobMoves[0]!.command}\n    ${jobMoves[0]!.act}`);
 });

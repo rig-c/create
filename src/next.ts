@@ -1624,6 +1624,12 @@ const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
 
+function canOfferCompositionWriter(project: JsonObject, item: Item | undefined, rebuild?: PostRebuild): boolean {
+  const current = isObject(project.current) ? project.current : undefined;
+  const adoptedInputs = [current?.rig, current?.motion].some(output => isObject(output) && isObject(output.adopted));
+  return !adoptedInputs && (!rebuild || rebuild.compositionOnly) && canWriteFromComposition(item);
+}
+
 type TiledDirectionIntent = { duration: number; repair?: string };
 
 function tiledDirectionIntent(dir: string, item: Item): TiledDirectionIntent | undefined {
@@ -1722,8 +1728,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const postItem = collectItems(project, { collection: loadCollection(dir, project) })
     .find(item => item.kind === 'post' && item.id === 'post_composition');
   const compositionWriter = `rig-create scene write ${shellWord(dir)} --from-composition`;
-  const fromComposition: NextMove | undefined = compChoice?.compose && canWriteFromComposition(postItem)
-    && (!rebuild || rebuild.compositionOnly) ? {
+  const fromComposition: NextMove | undefined = compChoice?.compose && canOfferCompositionWriter(project, postItem, rebuild) ? {
       role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: compositionWriter,
       act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
@@ -1862,7 +1867,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
-  const clip = isGeneratedCompositionScene(input.source.path) && input.character.canvas_clip !== true
+  const clip = fromComposition && isGeneratedCompositionScene(input.source.path) && input.character.canvas_clip !== true
     ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
@@ -2448,7 +2453,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     };
     result = { ...result, moves: [move, ...result.moves], awaits: [field, ...result.awaits] };
   }
-  if (tiledIntent?.repair && (!canWriteFromComposition(composition) || existsSync(join(dir, DIRECTION_INTENT_PATH)))) {
+  if (tiledIntent?.repair && (!canOfferCompositionWriter(project, composition, rebuild) || existsSync(join(dir, DIRECTION_INTENT_PATH)))) {
     const command = directionIntentCommand(dir);
     if (!result.moves.some(move => move.command === command)) {
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };

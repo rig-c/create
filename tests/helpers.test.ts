@@ -12,10 +12,11 @@ test('treeDigest skips a maintenance lock removed between listing and stat', () 
   const withoutLock = treeDigest(root);
   fs.writeFileSync(lock, 'maintenance');
 
-  const originalStat = fs.statSync;
-  const stat = spyOn(fs, 'statSync').mockImplementation((...args: Parameters<typeof fs.statSync>) => {
-    if (args[0] === lock) fs.unlinkSync(lock);
-    return originalStat(...args);
+  const treeFs: { statSync(path: fs.PathLike): fs.Stats } = fs;
+  const originalStat = treeFs.statSync;
+  const stat = spyOn(treeFs, 'statSync').mockImplementation(path => {
+    if (path === lock) fs.unlinkSync(lock);
+    return originalStat(path);
   });
   try {
     expect(treeDigest(root)).toEqual(withoutLock);

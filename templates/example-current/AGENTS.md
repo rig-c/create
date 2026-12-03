@@ -46,7 +46,7 @@ Feedback and approval never gate writes.
    See `templates/example-current` for option sets.
    Offer wind in composition and copy Parts' exact counts and take length.
    For a recorded or adopted rig, set `drafted_at` and copy
-   `post_option_context` from `rig-create next` into `context`. Retain the set with
+   `post_option_context` from `rig-create next --json` into `context`. Retain the set with
    `rig-create interview-options post_composition --file <set.json>`. Relay the pick with
    `rig-create interview-answer <question> --set <set.json> --sha256 <shown-hash> --pick <ask>=<option> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
    If the owner hands the choice back and the bound set has a recommendation, use its auto option id (e.g. `--pick post_composition=auto`) to select the recommended option.

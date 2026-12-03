@@ -7,8 +7,9 @@ import { packagesCommand } from '../src/packages-upgrade.ts';
 import { packageUpgradeFindings, packageUpgradeWarnings } from '../src/package-upgrades.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
-import { checkProject, formatReport } from '../src/check.ts';
+import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
 import { Refusal } from '../src/refusal.ts';
+import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
 import { tempDir, copyDraftRigOut } from './helpers.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
@@ -548,13 +549,17 @@ test('check warns by name when @rig-c/create is undeclared or differs from the r
     message: expect.stringContaining('rig-create packages upgrade --by <operator>'),
   }));
 
-  for (const declared of ['0.0.1', '999.0.0', `^${running}`]) {
+  for (const [declared, remedy] of [
+    ['0.0.1', 'rig-create packages upgrade --by <operator>'],
+    ['999.0.0', "run the project's declared @rig-c/create@999.0.0"],
+    [`^${running}`, 'rig-create packages upgrade --by <operator>'],
+  ] as const) {
     const mismatched = fixture({ ...pins, [CREATE_PACKAGE]: declared });
     const mismatchReport = checkProject(mismatched.dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
     expect(mismatchReport.warnings).toContainEqual(expect.objectContaining({
       code: 'CREATE_PIN_MISMATCH',
       path: `package.json.dependencies[${CREATE_PACKAGE}]`,
-      message: expect.stringContaining('rig-create packages upgrade --by <operator>'),
+      message: expect.stringContaining(remedy),
     }));
     expect(mismatchReport.warnings.map(f => f.code)).not.toContain('CREATE_PIN_MISSING');
   }
@@ -563,6 +568,97 @@ test('check warns by name when @rig-c/create is undeclared or differs from the r
   const alignedCodes = checkProject(aligned.dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => f.code);
   expect(alignedCodes).not.toContain('CREATE_PIN_MISSING');
   expect(alignedCodes).not.toContain('CREATE_PIN_MISMATCH');
+});
+
+const newerCreatePin = '999.0.0';
+
+function declareNewerCreatePin(dir: string): void {
+  const path = join(dir, 'package.json');
+  const manifest = JSON.parse(readFileSync(path, 'utf8')) as { dependencies: Record<string, string> };
+  manifest.dependencies[CREATE_PACKAGE] = newerCreatePin;
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+test('Create pin CLI check exits 0 and names the newer declared release', async () => {
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  const env = gitEnv();
+  declareNewerCreatePin(dir);
+  const before = treeDigest(dir);
+
+  const checked = cli(['interview', '--check', dir, '--json'], dir, env);
+  expect(checked.code, checked.stderr).toBe(0);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report.refusals).toEqual([]);
+  const warning = report.warnings.find(finding => finding.code === 'CREATE_PIN_MISMATCH');
+  expect(warning?.path).toBe(`package.json.dependencies[${CREATE_PACKAGE}]`);
+  expect(warning?.message).toContain(`while the running ${CREATE_PACKAGE} is ${runningCreateVersion()}`);
+  expect(warning?.message).toContain(`run the project's declared ${CREATE_PACKAGE}@${newerCreatePin}`);
+  expect(warning?.message).not.toContain('packages upgrade');
+  expect(treeDigest(dir)).toEqual(before);
+});
+
+test.each([
+  ['canonical', STAGE_VALUES, []],
+  ['historical split', HISTORICAL_STAGE_VALUES, []],
+  ['legacy unsplit', LEGACY_STAGE_VALUES, []],
+  ['stale', ['parts'], ['stage_values']],
+] as const)('Create pin CLI check handles the %s stage list', async (_label, values, expectedWarningPaths) => {
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv } = await import('./helpers.ts');
+  const dir = materialize(project => { project.stage_values = [...values]; }, 'example-current/project.json');
+  const env = gitEnv();
+  declareNewerCreatePin(dir);
+  const record = join(dir, 'project.json');
+  const before = readFileSync(record);
+
+  const checked = cli(['interview', '--check', dir, '--json'], dir, env);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report.refusals).toEqual([]);
+  expect(checked.code, checked.stderr).toBe(0);
+  expect(report.warnings.map(finding => finding.code)).toContain('CREATE_PIN_MISMATCH');
+  const stageWarningPaths = report.warnings.filter(finding => finding.code === 'STAGE_VALUES_STALE').map(finding => finding.path);
+  expect(stageWarningPaths).toEqual([...expectedWarningPaths]);
+  expect(readFileSync(record)).toEqual(before);
+});
+
+test('Create pin CLI record refuses dirty shared bytes and records with the newer pin on a clean tree', async () => {
+  const { cpSync } = await import('node:fs');
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv, run, treeDigest } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
+  declareNewerCreatePin(dir);
+  expect(run(['git', 'init', '-q'], dir, env).code).toBe(0);
+  expect(run(['git', 'add', '--', '.'], dir, env).code).toBe(0);
+  expect(run(['git', 'commit', '-qm', 'Seed synthetic project'], dir, env).code).toBe(0);
+  const head = run(['git', 'rev-parse', 'HEAD'], dir, env).stdout;
+  const manifest = readFileSync(join(dir, 'package.json'));
+  const record = join(dir, 'project.json');
+  const cleanBytes = readFileSync(record, 'utf8');
+  const output = join(dir, 'outputs/motion');
+  const staged = join(dir, 'outputs/motion.next');
+  cpSync(output, staged, { recursive: true });
+  const dirtyBytes = `${cleanBytes}\n`;
+  writeFileSync(record, dirtyBytes);
+  const before = [treeDigest(staged), treeDigest(output)];
+  const args = ['record', 'motion', dir, '--from', 'outputs/motion.next', '--by', 'synthetic-operator', '--json'];
+
+  const refused = cli(args, dir, env);
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toMatch(/PROJECT_COMMIT_DIRTY:.*project\.json/);
+  expect(readFileSync(record, 'utf8')).toBe(dirtyBytes);
+  expect([treeDigest(staged), treeDigest(output)]).toEqual(before);
+  expect(readFileSync(join(dir, 'package.json'))).toEqual(manifest);
+  expect(run(['git', 'rev-parse', 'HEAD'], dir, env).stdout).toBe(head);
+
+  writeFileSync(record, cleanBytes);
+  const written = cli(args, dir, env);
+  expect({ code: written.code, stderr: written.code === 0 ? '' : written.stderr }).toEqual({ code: 0, stderr: '' });
+  expect(JSON.parse(readFileSync(record, 'utf8')).current.motion).toEqual(JSON.parse(written.stdout));
+  expect(existsSync(staged)).toBe(false);
+  expect(readFileSync(join(dir, 'package.json'))).toEqual(manifest);
 });
 
 test('a standalone project without package.json (or with a dangling symlink) warns CREATE_PIN_MISSING, while a collection member without its own manifest does not', async () => {
@@ -664,7 +760,7 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
     expect(warning!.message).not.toContain('Create 1.26');
   }
 
-  // A numbered project declaring 1.27.0 at running 1.27.0 gets no warning; 1.26.0 at running 1.27.0 and >1.27.0 at running 2.0.0 keep generic text.
+  // Matching numbered pins stay silent. An older pin keeps the generic remedy and a newer pin names its release.
   const chainAt127 = checkProject(chainDir, undefined, {
     now: EXAMPLE_NOW,
     readOnly: true,
@@ -690,7 +786,8 @@ test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE wa
   writeFileSync(join(numberedAboveLast, 'package.json'), `${JSON.stringify(abovePkg, null, 2)}\n`);
   const aboveReport = checkProject(numberedAboveLast, undefined, { now: EXAMPLE_NOW, readOnly: true, runningCreateVersion: '2.0.0' });
   expect(aboveReport.warnings.map(f => f.code)).toEqual(['CREATE_PIN_MISMATCH']);
-  expect(aboveReport.warnings[0]!.message).toContain('rig-create packages upgrade --by <operator>');
+  expect(aboveReport.warnings[0]!.message).toContain("run the project's declared @rig-c/create@2.1.0");
+  expect(aboveReport.warnings[0]!.message).not.toContain('packages upgrade');
 
   // Bar 2 (adopt route) + Bar 3 (adopted projects at 1.26.0 and 1.27.0 drop numbered-route text on 2.0.0).
   // example-numbered predates rig-version output bindings (RECORD_ADOPT_SOURCE_MISSING in example-numbered-baseline.json),

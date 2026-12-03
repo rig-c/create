@@ -49,17 +49,20 @@ export function createPinWarning(
     };
   }
   if (declared !== running) {
-    const retiredNumberedWalk = !currentPath
-      && exactVersion(declared)
-      && exactVersion(running)
-      && compareVersions(declared, LAST_NUMBERED_CREATE_RELEASE) <= 0
-      && compareVersions(running, LAST_NUMBERED_CREATE_RELEASE) > 0;
+    const mismatch = `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}`;
+    let remedy = `; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`;
+    if (exactVersion(declared) && exactVersion(running)) {
+      if (compareVersions(declared, running) > 0) {
+        remedy = `; run the project's declared ${CREATE_PACKAGE}@${declared}`;
+      } else if (!currentPath && compareVersions(declared, LAST_NUMBERED_CREATE_RELEASE) <= 0
+        && compareVersions(running, LAST_NUMBERED_CREATE_RELEASE) > 0) {
+        remedy = `, where numbered writers are retired; use Create ${LAST_NUMBERED_CREATE_SERIES} (${CREATE_PACKAGE}@${LAST_NUMBERED_CREATE_RELEASE}) to keep writing on the numbered path, or adopt onto the current path (docs/PROJECT.md#adopting-existing-numbered-outputs)`;
+      }
+    }
     return {
       code: 'CREATE_PIN_MISMATCH',
       path,
-      message: retiredNumberedWalk
-        ? `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}, where numbered writers are retired; use Create ${LAST_NUMBERED_CREATE_SERIES} (${CREATE_PACKAGE}@${LAST_NUMBERED_CREATE_RELEASE}) to keep writing on the numbered path, or adopt onto the current path (docs/PROJECT.md#adopting-existing-numbered-outputs)`
-        : `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`,
+      message: mismatch + remedy,
     };
   }
   return undefined;

@@ -6,17 +6,20 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, posix } from 'node:path';
+import { shellWord } from '../src/shell-word.ts';
 import { asArray, isObject } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import { outputSetHash, treeFiles } from '../src/current.ts';
@@ -796,6 +799,49 @@ test('numbered direction publication stays byte-unchanged', async () => {
   expect(postContext.plan).not.toBeNull();
 });
 
+test('job acts prints a project-local comment command in help order in text and JSON', async () => {
+  const root = cloneExampleCurrent({ git: true });
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'create-job-copy-')));
+  try {
+    const bin = join(root, 'node_modules/.bin');
+    mkdirSync(bin, { recursive: true });
+    const cli = [process.execPath, ...jobRuntimeExecArgv(), CLI].map(shellWord).join(' ');
+    writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${cli} "$@"\n`, { mode: 0o700 });
+    const opened = await openBackground(root, ['--current', 'parts']);
+    const page = await openOwnerPage(root, opened.url);
+    const submitted = await page.submitComment('Check the synthetic layering.');
+    expect(submitted).toMatchObject({ ok: true, value: { kind: 'comments' } });
+    const actId = String((submitted.value as JsonObject).actId);
+    const [json, text] = await Promise.all([
+      runCli(root, ['job', 'acts', root, '--json']),
+      runCli(root, ['job', 'acts', root]),
+    ]);
+    expect(json.exit, json.stderr).toBe(0);
+    expect(text.exit, text.stderr).toBe(0);
+    const expected = `(cd ${shellWord(root)} && bun x --no-install rig-create comment --from-review ${shellWord(actId)} ${shellWord(root)})`;
+    const listed = JSON.parse(json.stdout).acts[0];
+    expect(listed).toMatchObject({
+      args: ['comment', root, '--from-review', actId],
+      command: ['rig-create', 'comment', root, '--from-review', actId].map(shellWord).join(' '),
+      runnable_command: expected,
+    });
+    const printed = text.stdout.split('\n').map(line => line.trim()).find(line => line === expected);
+    expect(printed).toBe(expected);
+    const env = {
+      ...isolatedGitEnv(),
+      PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
+      BUN_INSTALL_CACHE_DIR: join(outside, 'cache'),
+    };
+    for (const command of [printed!, listed.runnable_command]) {
+      const copied = run(['/bin/sh', '-c', command], outside, env);
+      expect(copied.code, copied.stdout + copied.stderr).toBe(0);
+    }
+    expect(readJson(root, 'project.json').comments).toHaveLength(1);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
+}, 30_000);
+
 test(
   '#1065 job open --current parts and --current rig publish review-live.json, bind git commits, and ingest act@10 comments with commit verified',
   async () => {
@@ -913,6 +959,9 @@ test.each(['missing', 'changed'] as const)('#1049 current rig warns on stderr an
 test('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
   const root = cloneExampleCurrent({ git: true });
   const initialRig = await prepareChestRig(root);
+  const bin = join(root, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  symlinkSync(join(import.meta.dir, '../node_modules/.bin/rig-parts'), join(bin, 'rig-parts'));
   const configPath = join(root, CHEST_CONFIG);
   const configBytes = readFileSync(configPath);
   const configHash = jobHash(configBytes);
@@ -973,7 +1022,7 @@ test('#1049 applies a current rig chest comment and records the rebuilt rig', as
 
   const ingested = await runCli(root, comment);
   expect(ingested.exit, ingested.stderr).toBe(0);
-  const result = JSON.parse(ingested.stdout) as { comment: string; bust_landmark_commands: string[] };
+  const result = JSON.parse(ingested.stdout) as { comment: string; bust_landmark_commands: string[]; bust_landmark_runnable_commands: string[] };
   expect(result).toMatchObject({ entry: { record: { sha256: source.projectHash, commit: source.commit } } });
   const project = readJson(root, 'project.json');
   const receipt = (project.review_acts as JsonObject[]).find(entry => entry.actId === actId)!;
@@ -988,14 +1037,29 @@ test('#1049 applies a current rig chest comment and records the rebuilt rig', as
     `rig-parts bust-landmarks --from-act ${base}.act.json --parts ${CHEST_PARTS} --config ${CHEST_CONFIG} --out ${base}.bust-landmarks.json --write-config`,
     `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out ${base}.bust-proposal --write-config ${CHEST_CONFIG} --bust-landmarks ${base}.bust-landmarks.json`,
   ]);
+  const runnable = result.bust_landmark_commands.map(command => `(cd ${shellWord(root)} && bun x --no-install ${command})`);
+  expect(result.bust_landmark_runnable_commands).toEqual(runnable);
   const beforeReplay = treeDigest(root);
   const replay = await runCli(root, comment);
   expect(replay.exit, replay.stderr).toBe(0);
   expect(JSON.parse(replay.stdout)).toEqual({
     comment: result.comment, replayed: true, bust_landmark_commands: result.bust_landmark_commands,
+    bust_landmark_runnable_commands: runnable,
   });
   expect(treeDigest(root)).toEqual(beforeReplay);
-  for (const command of result.bust_landmark_commands) await runChestParts(root, command);
+  const outside = realpathSync(mkdtempSync(join(tmpdir(), 'create-chest-copy-')));
+  try {
+    for (const command of result.bust_landmark_runnable_commands) {
+      const copied = run(['/bin/sh', '-c', command], outside, {
+        PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
+        BUN_INSTALL_CACHE_DIR: join(outside, 'cache'),
+        SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+      });
+      expect(copied.code, copied.stdout + copied.stderr).toBe(0);
+    }
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
   expect(readJson(root, CHEST_CONFIG)).toMatchObject({ meshes: { torso: { contour: { bust: edit.bust } } } });
 
   const rebuilt = await buildAndRecordChestRig(root);

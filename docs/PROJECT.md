@@ -2809,15 +2809,23 @@ the project's next moves and whose they are from `project.json`:
   - `agent`: a complete, runnable `rig-create` command the agent may run now.
   - `producer`: a command of a pinned package (`rig-parts`, `rigc`).
   - `human`: an owner-chat question or relay of what the owner actually said.
-- **Local commands.** Paste the text command from the project or collection
-  root named in the `next` invocation. For a member report, use that member's
-  root. Fill in any named placeholders before running the command. Each
-  locally installed rig tool runs through `bun x --no-install`. Commands
-  for tools without a local executable use the bare tool name. The prefix
-  preserves the original arguments, paths and shell guards. JSON keeps the
-  original `command` and includes `runnable_command` when a prefix is added.
-  The equivalent list for bust landmarks is
+- **Local commands.** Fill in any named placeholders, then paste the command
+  shown by `next` or `job acts`. Locally installed rig tools run through
+  `bun x --no-install` in the named project or collection, so the command
+  can be pasted from another folder. Commands for tools without a local
+  executable use the bare tool name. JSON keeps the legacy `command` and
+  supplies the copyable form in `runnable_command` when available.
+  The equivalent list for bust landmark follow-ups is
   `bust_landmark_runnable_commands` when present.
+  Run them with the project's declared Create release. The pin in
+  `package.json` describes the install and scoped tool commits record the
+  tool's version. Previously published binaries may still write a project
+  with a newer pin. If one leaves an uncommitted change, `next` can offer
+  `history baseline` to preserve the reviewed bytes, and a writer whose
+  paths overlap the edits reports `PROJECT_COMMIT_DIRTY`. Recognized legacy
+  `stage_values` lists still pass the check. An unrecognized list gives
+  `STAGE_VALUES_STALE` and the next `advance` or `step-status` write
+  refreshes the list.
 - **Show current work.** Publish the current parts, rig or direction into the
   standing [Review job](LIVE-REVIEW.md#the-live-review-loop) for viewing and
   comments. Ask the composition question in chat and use the relay move

@@ -20,6 +20,7 @@ import { newRefusals } from './refusal-baseline.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { assertVersionReviewActSource, commentChestAct, commentMeshAct, decodeReviewAct, fetchBustPublicationSeeds, fetchReviewActBytes,
   reviewActBy, reviewActFindings, reviewActTransport, type ReviewActTransport } from './review-act.ts';
+import { projectCommandRenderer } from './project-command.ts';
 import { bustLandmarkCommands, currentBustLandmarkCommands, currentUsesBustVersion, prepareBustConfig, prepareCurrentBustConfig,
   retainedCurrentRigActPath, retainedRigActPath } from './review-bust.ts';
 import { currentRigFileBinding } from './current.ts';
@@ -170,6 +171,15 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
   }
 }
 
+function renderBustFollowUps(root: string, commands: readonly string[] | undefined) {
+  if (!commands) return { text: [], fields: {} };
+  const text = commands.map(projectCommandRenderer(root));
+  return { text, fields: {
+    bust_landmark_commands: commands,
+    ...(text.some((line, index) => line !== commands[index]) ? { bust_landmark_runnable_commands: text } : {}),
+  } };
+}
+
 export function commentCommand(args: string[], now: number, hooks: CommentHooks = {}): { stdout: string; exit: number; stderr?: string } {
   if (args.includes('--close') && !args.includes('--from-review')) return closeCommentCommand(args, now);
   let actId: string | undefined;
@@ -282,9 +292,10 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
             commands = bustLandmarkCommands(root, project, version, String(receipt.bust_config.path), String(receipt.sha256), true);
           }
         }
-        const result = { comment: `comments[${String(receipt.comment)}]`, replayed: true, ...(commands ? { bust_landmark_commands: commands } : {}) };
+        const followUps = renderBustFollowUps(root, commands);
+        const result = { comment: `comments[${String(receipt.comment)}]`, replayed: true, ...followUps.fields };
         return { stdout: json ? JSON.stringify(result, null, 2)
-          : [`comment: ${act.actId} already recorded at ${result.comment}`, ...(commands ?? [])].join('\n'), exit: 0 };
+          : [`comment: ${act.actId} already recorded at ${result.comment}`, ...followUps.text].join('\n'), exit: 0 };
       }
     }
     const index = receipt ? Number(receipt.comment) : asArray(project.comments).length;
@@ -315,6 +326,7 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
       commands = bustLandmarkCommands(root, project, version, config, sha256);
       evidence = { path: retainedRigActPath(n, sha256), bytes: Buffer.from(bytes) };
     }
+    const followUps = renderBustFollowUps(root, commands);
     const next: JsonObject = structuredClone(project);
     const nextReceipts = asArray(next.review_acts);
     if (receipt) nextReceipts[existing] = { ...receipt, bust_config: bustConfig! };
@@ -354,11 +366,11 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     const warnings: CommentFinding[] = checked.warning ? [checked.warning] : [];
     progress?.('Review comment recorded');
     const result = { comment: path, entry: receipt ? asArray(next.comments)[index] : entry, corrections,
-      ...(warnings.length ? { warnings } : {}), ...(commands ? { bust_landmark_commands: commands } : {}) };
+      ...(warnings.length ? { warnings } : {}), ...followUps.fields };
     return { stdout: json ? JSON.stringify(result, null, 2)
       : [...warnings.map(w => `WARN ${w.code}: ${w.message}`),
         `comment: ${act.actId} recorded at ${path} (${act.value.comments.length} comment(s), ${corrections} mesh correction(s), commit ${checked.commit ?? 'null'})`,
-        ...(commands ?? [])].join('\n'), exit: 0 };
+        ...followUps.text].join('\n'), exit: 0 };
   } finally {
     if (!committed) {
       if (!recordWritten) discardReviewActOutputs(created, discardMesh);

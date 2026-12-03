@@ -11,6 +11,7 @@ import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { gitIdentityArgs } from './init.ts';
 import { intakeItem } from './intake.ts';
 import type { CurrentPublicationOutput } from './job-outbox.ts';
+import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { derivedReceiptExtraBindings } from './plate-receipt.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
 import { refuse } from './refusal.ts';
@@ -475,6 +476,8 @@ export function assertCleanProjectStep(
   indexOnly = false,
   caller?: 'packages upgrade',
 ): void {
+  // The install upgrade has its own downgrade refusal for manifest changes.
+  if (paths.includes('project.json') && caller !== 'packages upgrade') assertProjectWriterVersion(dir);
   const dirty = readProjectDirtyPaths(dir, paths, indexOnly);
   if (!dirty.length) return;
   const baseline = new Set<string>(BASELINE_PATHS);
@@ -975,6 +978,7 @@ export function commitKeptToolWrite(
 
 /** Commit reviewed work-tree contents as a baseline. The caller holds the writer locks. */
 export function commitProjectBaseline(dir: string, operator: string): string[] {
+  assertProjectWriterVersion(dir);
   if (!hasProjectGit(dir)) refuse('PROJECT_NOT_IN_GIT', 'project.json: use a project or collection Git work tree to establish a baseline');
   const head = projectHead(dir);
   const boundHashes = baselineBoundAssetHashes(dir, head);

@@ -1,18 +1,56 @@
 /** Optional package migration history: old records need no adoption date. */
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { expectedAgentGuideFiles } from './agent-guide.ts';
-import { lstatSync, readFileSync } from './check-reads.ts';
+import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
+import { refuse } from './refusal.ts';
+import { shellWord } from './shell-word.ts';
 import type { JsonObject } from './templates.ts';
 
 export const LEGACY_PACKAGE_NAMES = ['@rig-c/core', '@rig-c/parts', '@rig-c/review'] as const;
 export const PACKAGE_NAMES = ['@rig-c/core', CREATE_PACKAGE, '@rig-c/parts', '@rig-c/review'] as const;
 export const exactVersion = (value: unknown): value is string => typeof value === 'string' && /^\d+\.\d+\.\d+$/.test(value);
 const LAST_NUMBERED_CREATE_SERIES = `${LAST_NUMBERED_CREATE_RELEASE.split('.').slice(0, 2).join('.')}.x`;
+const CREATE_PIN_PATH = `package.json.dependencies[${CREATE_PACKAGE}]`;
+
+function readCreateManifest(dir: string) {
+  let root = resolve(dir);
+  try { root = realpathSync(root); } catch { /* Keep the requested path for a missing project. */ }
+  const staged = getUpgradeInstallRoot();
+  if (staged !== null) root = staged;
+  else if (lstatSync(join(root, 'package.json'), { throwIfNoEntry: false }) === undefined && isCollectionMemberDir(root)) {
+    root = dirname(externalCollectionFile(root));
+  }
+  const file = join(root, 'package.json');
+  const read = lstatSync(file, { throwIfNoEntry: false }) === undefined ? null : readJsonObject(file);
+  const dependencies = read?.ok && isObject(read.value.dependencies) ? read.value.dependencies : undefined;
+  return { root, read, declared: dependencies?.[CREATE_PACKAGE] };
+}
+
+function newerCreatePin(declared: unknown, running: string): string | undefined {
+  if (exactVersion(declared) && exactVersion(running) && compareVersions(declared, running) > 0) return declared;
+  return undefined;
+}
+
+function pinnedCreateRemedy(root: string, version: string): string {
+  const install = `(cd ${shellWord(root)} && bun install)`;
+  const bin = shellWord(join(root, 'node_modules', '.bin', 'rig-create'));
+  return `run the project's declared ${CREATE_PACKAGE}@${version}; if needed, install the pinned release with ${install}, then retry the command using ${bin}`;
+}
+
+export function assertProjectWriterVersion(dir: string): void {
+  const { root, declared } = readCreateManifest(dir);
+  if (declared === undefined) return;
+  const running = runningCreateVersion();
+  const newer = newerCreatePin(declared, running);
+  if (newer !== undefined) {
+    refuse('CREATE_WRITER_OLDER_THAN_PIN', `${CREATE_PIN_PATH}: declares ${newer}, while the running ${CREATE_PACKAGE} is ${running}; ${pinnedCreateRemedy(root, newer)}`);
+  }
+}
 
 export function createPinWarning(
   dir: string,
@@ -20,9 +58,8 @@ export function createPinWarning(
   running = runningCreateVersion(),
   currentPath = true,
 ): Finding | undefined {
-  const manifestRoot = getUpgradeInstallRoot() ?? dir;
-  const file = join(manifestRoot, 'package.json');
-  if (lstatSync(file, { throwIfNoEntry: false }) === undefined) {
+  const { root, read, declared } = readCreateManifest(dir);
+  if (read === null) {
     if (collection !== null && collection.schema === COLLECTION_SCHEMA) return undefined;
     return {
       code: 'CREATE_PIN_MISSING',
@@ -30,7 +67,6 @@ export function createPinWarning(
       message: `package.json: manifest is missing (running ${CREATE_PACKAGE} ${running}); restore package.json (as written by rig-create init) and run rig-create packages upgrade --by <operator> to pin ${CREATE_PACKAGE}`,
     };
   }
-  const read = readJsonObject(file);
   if (!read.ok) {
     return {
       code: 'CREATE_PIN_MISSING',
@@ -38,9 +74,7 @@ export function createPinWarning(
       message: `package.json: ${read.error}; restore a valid manifest and run rig-create packages upgrade --by <operator> to pin ${CREATE_PACKAGE}`,
     };
   }
-  const dependencies = isObject(read.value.dependencies) ? read.value.dependencies : undefined;
-  const declared = dependencies?.[CREATE_PACKAGE];
-  const path = `package.json.dependencies[${CREATE_PACKAGE}]`;
+  const path = CREATE_PIN_PATH;
   if (declared === undefined) {
     return {
       code: 'CREATE_PIN_MISSING',
@@ -49,17 +83,20 @@ export function createPinWarning(
     };
   }
   if (declared !== running) {
-    const retiredNumberedWalk = !currentPath
-      && exactVersion(declared)
-      && exactVersion(running)
+    const mismatch = `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}`;
+    let remedy = `; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`;
+    const newer = newerCreatePin(declared, running);
+    if (newer !== undefined) {
+      remedy = `; ${pinnedCreateRemedy(root, newer)}`;
+    } else if (exactVersion(declared) && exactVersion(running) && !currentPath
       && compareVersions(declared, LAST_NUMBERED_CREATE_RELEASE) <= 0
-      && compareVersions(running, LAST_NUMBERED_CREATE_RELEASE) > 0;
+      && compareVersions(running, LAST_NUMBERED_CREATE_RELEASE) > 0) {
+      remedy = `, where numbered writers are retired; use Create ${LAST_NUMBERED_CREATE_SERIES} (${CREATE_PACKAGE}@${LAST_NUMBERED_CREATE_RELEASE}) to keep writing on the numbered path, or adopt onto the current path (docs/PROJECT.md#adopting-existing-numbered-outputs)`;
+    }
     return {
       code: 'CREATE_PIN_MISMATCH',
       path,
-      message: retiredNumberedWalk
-        ? `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}, where numbered writers are retired; use Create ${LAST_NUMBERED_CREATE_SERIES} (${CREATE_PACKAGE}@${LAST_NUMBERED_CREATE_RELEASE}) to keep writing on the numbered path, or adopt onto the current path (docs/PROJECT.md#adopting-existing-numbered-outputs)`
-        : `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`,
+      message: mismatch + remedy,
     };
   }
   return undefined;

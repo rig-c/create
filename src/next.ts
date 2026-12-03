@@ -11,8 +11,8 @@ import { ChoiceError, compositionOptionText, expectedRigContextKind, hasPendingO
 import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
-import { accessSync, constants, type Dirent } from 'node:fs';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
+import type { Dirent } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
 import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PLANNED_RIG_PHYSICS_MISSING, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
@@ -60,6 +60,7 @@ import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecor
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
 import { pausedFrom } from './pause.ts';
+import { projectCommandRenderer } from './project-command.ts';
 import { collectionDirOf, inspectCollection } from './pins-check.ts';
 import { carriedRefusals, findingKey, newFindings } from './refusal-baseline.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
@@ -2260,7 +2261,9 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     ...(directionComments.length ? { open_direction_comments: directionComments } : {}),
   }, shellWord, now, currentPath);
   const candidateComments = pendingCandidateComments(dir).flatMap((comment): NextMove[] => comment.command ? [{
-    role: 'agent', field: 'comments', awaits: 'comments', command: comment.command, act: 'Record the Review comment.',
+    role: 'agent', field: 'comments', awaits: 'comments', command: comment.command,
+    ...(comment.runnable_command === undefined ? {} : { runnable_command: comment.runnable_command }),
+    act: 'Record the Review comment.',
   }] : []);
   if (candidateComments.length) result = { ...result, moves: [...result.moves, ...candidateComments] };
   const recovery = publicationRecoveryMove(dir, report.holes ?? []);
@@ -2304,6 +2307,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
   }
+  const pinMismatch = report.warnings.find(warning => warning.code === 'CREATE_PIN_MISMATCH');
+  if (pinMismatch) result = { ...result, warnings: [...(result.warnings ?? []), pinMismatch] };
   result = { ...result, ...reportStages };
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0
@@ -3524,18 +3529,18 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     lines.push(`moves (${report.moves.length}):`);
   }
   for (const move of report.moves) {
-    const act = renderCommand && move.field === 'current.direction'
-      ? move.act.replace(/(\n {4})(rig-create record direction [\s\S]+)$/,
-        (_, indent: string, command: string) => indent + renderCommand(command))
-      : move.act;
-    const label = move.runnable_command ?? move.command ?? act;
+    const label = move.runnable_command ?? move.command ?? move.act;
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
     if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
       || move.command.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
-      lines.push(...act.split('\n').map(line => `    ${renderCommand && line.startsWith('rig-create ') ? renderCommand(line) : line}`));
+      // A command at the end of the note can span physical lines inside a quoted path.
+      const followUp = renderCommand ? /(?:^|\n)( *)(rig-create [\s\S]+)$/.exec(move.act) : null;
+      const note = followUp ? move.act.slice(0, followUp.index) : move.act;
+      if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
+      if (followUp) lines.push(`    ${followUp[1]}${renderCommand!(followUp[2]!)}`);
     }
     if (move.unanswered_by_record) {
       lines.push(`    unanswered by record: ${move.unanswered_by_record}`);
@@ -3551,46 +3556,11 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
   return lines.join('\n');
 }
 
-function nextLocalBin(dir: string, tool: string): boolean {
-  try {
-    const bin = join(dir, 'node_modules', '.bin', tool);
-    accessSync(bin, constants.X_OK);
-    return statSync(bin).isFile();
-  } catch { return false; }
-}
-
-// The emitted shell commands use shellWord for literal arguments and join
-// invocations with subshells and shell operators. Keep all other syntax intact.
-const NEXT_SHELL_TOKEN = /(?:'[^']*'|"(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|[^\s'"\\()&|;<>])+|&&|\|\||[();|&<>]/g;
-const NEXT_SHELL_SEPARATOR = /^(?:&&|\|\||[();|&])$/;
-
-function runnableNextCommand(command: string, tools: ReadonlySet<string>): string {
-  let commandStart = true;
-  return command.replace(NEXT_SHELL_TOKEN, token => {
-    if (NEXT_SHELL_SEPARATOR.test(token)) {
-      commandStart = true;
-      return token;
-    }
-    const localTool = commandStart && tools.has(token);
-    commandStart = false;
-    return localTool ? `bun x --no-install ${token}` : token;
-  });
-}
-
-function nextCommandRenderer(dir: string): (command: string) => string {
-  const physicalRoot = realpathSync(dir);
-  const memberParent = dirname(physicalRoot);
-  const collection = basename(memberParent) === 'members' ? collectionDirOf(dirname(memberParent)) : null;
-  const tools = new Set(['rig-create', 'rig-parts', 'rigc'].filter(tool =>
-    nextLocalBin(physicalRoot, tool) || (collection !== null && nextLocalBin(collection, tool))));
-  return command => runnableNextCommand(command, tools);
-}
-
 function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   render: (command: string) => string): NextReport | NextCollectionReport {
-  const runnable = <T extends { command?: string | null }>(entry: T): T & { runnable_command?: string } => {
+  const runnable = <T extends { command?: string | null; runnable_command?: string }>(entry: T): T => {
     if (entry.command == null) return entry;
-    const command = render(entry.command);
+    const command = render(entry.runnable_command ?? entry.command);
     return command === entry.command ? entry : { ...entry, runnable_command: command };
   };
 
@@ -3617,7 +3587,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
   const raw = collectionDir !== null ? nextCollection(collectionDir) : nextProject(dir, now);
-  const render = nextCommandRenderer(collectionDir ?? dir);
+  const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');
   const gitWarning = json && 'warnings' in report

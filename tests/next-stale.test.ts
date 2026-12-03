@@ -391,10 +391,11 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   const move = json.moves.find(move => move.field === 'current.rig');
   expect(move?.command).toBe(command);
   const runnable = move!.runnable_command!;
-  expect(runnable).toBe(command!
+  const launched = command!
     .replace(' && rig-parts build ', ' && bun x --no-install rig-parts build ')
     .replace(' && rigc render ', ' && bun x --no-install rigc render ')
-    .replace(' && rig-create record ', ' && bun x --no-install rig-create record '));
+    .replace(' && rig-create record ', ' && bun x --no-install rig-create record ');
+  expect(runnable).toBe(`(cd ${shellWord(realpathSync(dir))} && ${launched})`);
   expect(runnable).toContain(`test "$PWD" = ${shellWord(join(realpathSync(dir), 'outputs/rig.next'))}`);
   expect(runnable).not.toMatch(/export PATH=|node_modules\/\.bin/);
   expect(text).not.toMatch(/export PATH=|node_modules\/\.bin/);
@@ -406,7 +407,7 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   expect(partialCommand).toContain(' && bun x --no-install rig-parts build ');
   expect(partialCommand).not.toContain('bun x --no-install rigc');
   renameSync(join(bin, 'missing-rigc'), join(bin, 'rigc'));
-  const run = () => Bun.spawnSync(['/bin/sh', '-c', runnable], { cwd: dir,
+  const run = () => Bun.spawnSync(['/bin/sh', '-c', runnable], { cwd: dirname(dir),
     env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`, REPLAY_TRACE: trace }, stderr: 'pipe' });
   const output = join(dir, 'outputs');
   const redirected = join(dir, 'redirected-outputs');

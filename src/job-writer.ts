@@ -6,6 +6,7 @@ import { spawnCommandSync } from './git-spawn.ts';
 import { acquireJobLock, enqueuePublication, failPublication, jobPrivateRoot, pendingPublications, readWriterBinding, type PendingPublication, type WriterBinding } from './job-outbox.ts';
 import { draftPackageIdentity, inspectDraftPublication, prepareDraftManifest } from './job-publication.ts';
 import { type Finding } from './check.ts';
+import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { shellWord, type JobWriteAskTarget } from './job-acts.ts';
 import type { JsonObject } from './templates.ts';
@@ -45,9 +46,12 @@ function assertBoundJobAskReady(root: string, binding: WriterBinding, askTarget:
   return head;
 }
 
-export function acquireBoundJobWrite(root: string, target?: JobWriteAskTarget, lockWithoutBinding = false): () => void {
+export function acquireBoundJobWrite(
+  root: string, target?: JobWriteAskTarget, lockWithoutBinding = false, caller?: 'packages upgrade',
+): () => void {
   // Record-only callers still report their own missing-project refusal.
   if ((target?.kind === 'record-only' || lockWithoutBinding) && !existsSync(root)) return () => {};
+  if (caller !== 'packages upgrade') assertProjectWriterVersion(root);
   const projectLock = lockWithoutBinding ? acquireJobLock(root)! : undefined;
   try { return acquireWriterBindingLock(root, target, projectLock); }
   catch (error) { projectLock?.(); throw error; }

@@ -852,7 +852,10 @@ describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RI
     saveReceipt(act6, { ...route, question: 'bones' });
     const refused = JSON.parse(nextJson().stdout) as NextReport;
     expect(refused.refusals).toContainEqual(expect.objectContaining({ code: 'REVIEW_FEEDBACK_ROUTE_INVALID', field: receiptPath }));
-    expect(refused.warnings).toBeUndefined();
+    expect(refused.warnings).toEqual([
+      expect.objectContaining({ code: 'CREATE_PIN_MISMATCH', path: 'package.json.dependencies[@rig-c/create]' }),
+    ]);
+    expect(refused.warnings).toEqual(baseReport.warnings);
   });
 
   test('plant 4 (lagging stage): after human signoff the resolving advance is emitted as an agent move that leaves a clean scratch copy (#981: lag is no finding)', () => {

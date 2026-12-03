@@ -1,6 +1,7 @@
 import { closeSync, mkdirSync, openSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { existsSync, lstatSync } from './check-reads.ts';
+import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { restoreSharedOriginals, trackedProjectStepPaths } from './project-step-commit.ts';
 import { sceneBytes, sceneFail } from './scene.ts';
 import type { JsonObject } from './templates.ts';
@@ -9,6 +10,7 @@ import type { JsonObject } from './templates.ts';
 export function writeDirectionSpec(
   dir: string, path: string, code: string, prepare: (snapshots: Map<string, Buffer>) => JsonObject, beforeCommit?: () => void,
 ): (() => void) | undefined {
+  assertProjectWriterVersion(dir);
   const lock = join(dir, '.direction.lock');
   let descriptor: number;
   try { descriptor = openSync(lock, 'wx'); }

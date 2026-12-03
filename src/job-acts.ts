@@ -18,6 +18,9 @@ import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { JsonObject } from './templates.ts';
+import { shellWord } from './shell-word.ts';
+
+export { shellWord } from './shell-word.ts';
 
 export type AgentReply = {
   ok?: boolean;
@@ -84,6 +87,7 @@ export interface PendingJobAct {
   value?: ActV3['value'];
   args: string[] | null;
   command: string | null;
+  runnable_command?: string;
   preconditions?: { command: string | null; act: string }[];
   unavailable?: { code: 'JOB_ACTS_WRITER_UNAVAILABLE' | 'REOPEN_ACT_RETIRED' | 'NUMBERED_ACT_RETIRED' | 'SIGNOFF_FROM_REVIEW_REMOVED'; message: string };
   /** A grouped interview page whose other sets have not all submitted: no ingest command yet. */
@@ -100,10 +104,6 @@ export function pendingActRemedy(act: PendingJobAct): string {
 /** The act can be acted on now: it is not part of a grouped page that is still waiting for its other sets. */
 export function actionablePendingAct(act: PendingJobAct): boolean {
   return act.waiting === undefined;
-}
-
-export function shellWord(value: string): string {
-  return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 /** A retained snapshot is reusable only for this exact draft and config.
@@ -150,6 +150,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
     seen.add(key);
     let subject: string = act.kind;
     let args: string[] | null = null;
+    let runnableArgs: string[] | undefined;
     let unavailable: PendingJobAct['unavailable'];
     switch (act.kind) {
       case 'comments': {
@@ -159,6 +160,11 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
         subject = `${comments} comment(s)${carriers.length ? ` with ${carriers.join(', ')}` : ''}`;
         args = ['comment', root];
         if (act.schema === JOB_COMMENT_ONLY_ACT_SCHEMA && candidateCommentSubject(act)) args.push('--candidate-job', act.jobId);
+        runnableArgs = ['comment', '--from-review', act.actId, ...args.slice(1)];
+        if (act.schema === JOB_COMMENT_ONLY_ACT_SCHEMA && act.source.selector?.kind === 'rig'
+          && act.value.carriers?.some(carrier => carrier.kind === 'chest-landmarks')) {
+          runnableArgs.push('--config', '<project-relative working config>');
+        }
         break;
       }
       case 'review-verdict': {
@@ -231,6 +237,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
     const row: PendingJobAct = { actId: act.actId, ...(act.publicationId === undefined ? {} : { publicationId: act.publicationId }),
       kind: act.kind, subject, at: act.at, value: act.value, args,
       command: args ? ['rig-create', ...args].map(shellWord).join(' ') : null,
+      ...(runnableArgs ? { runnable_command: ['rig-create', ...runnableArgs].map(shellWord).join(' ') } : {}),
       ...(args ? {} : { unavailable: unavailable ?? { code: 'JOB_ACTS_WRITER_UNAVAILABLE' as const,
         message: `project.json: act ${act.actId} (${subject}) has no current writer target; restore its plan step or use a supported Review subject before ingestion` } }) };
     return [row];
@@ -313,17 +320,18 @@ function actContentLines(value: PendingJobAct['value']): string[] {
   return lines;
 }
 
-export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }): string {
+export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }, render?: (command: string) => string): string {
   const already = (result.ingested ?? []).map(act => `${act.actId} ${act.kind} ${act.subject} at ${act.at}\n  already recorded at ${act.recorded}; no ingest needed`);
   if (!result.acts.length) return [`job: no un-ingested acts; ${ingestedSummary(result)}`, ...already].join('\n');
   const printed = new Set<string>();
   const ready = result.acts.map(act => {
     const intro = [`${act.actId} ${act.kind} ${act.subject} at ${act.at}`, ...actContentLines(act.value)].join('\n');
-    const preconditions = (act.preconditions ?? []).map(step => `  first: ${step.command ?? step.act}\n`).join('');
-    if (!act.command) return `${intro}\n${act.waiting ? '' : preconditions}  ${pendingActRemedy(act)}`;
-    if (printed.has(act.command)) return `${intro}\n  included in the batch command above`;
-    printed.add(act.command);
-    return `${intro}\n${preconditions}  ${act.command}`;
+    const preconditions = (act.preconditions ?? []).map(step => `  first: ${(step.command && render ? render(step.command) : step.command) ?? step.act}\n`).join('');
+    const command = act.runnable_command ?? act.command;
+    if (!command) return `${intro}\n${act.waiting ? '' : preconditions}  ${pendingActRemedy(act)}`;
+    if (printed.has(command)) return `${intro}\n  included in the batch command above`;
+    printed.add(command);
+    return `${intro}\n${preconditions}  ${command}`;
   });
   return [...ready, ...already].join('\n');
 }

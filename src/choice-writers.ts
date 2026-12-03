@@ -323,8 +323,13 @@ function prepareInterviewAnswer(
   let ownerDelegated = false;
   const picks: JsonObject[] = offered.map(ask => {
     const askOptions = asArray(ask.options).filter(isObject);
-    const pickedOption = askOptions.find(o => o.id === selected.get(String(ask.id)));
-    if (!pickedOption) throw new ChoiceError('INTERVIEW_CHOICE_INVALID',`unknown option for ${String(ask.id)}`);
+    const askId = String(ask.id);
+    const selectedId = selected.get(askId);
+    const pickedOption = askOptions.find(o => o.id === selectedId);
+    if (!pickedOption) {
+      const optionIds = askOptions.map(option => JSON.stringify(option.id)).join(', ');
+      refuse('INTERVIEW_CHOICE_INVALID', `${item.path}: unknown option ${JSON.stringify(selectedId)} for ${askId}; choose a displayed option ID for --pick ${askId}=<option>: ${optionIds}`);
+    }
     let option = pickedOption;
     if (option.kind === 'auto' && item.id === CURRENT_POST_QUESTION) {
       // validateSet guarantees asks === ['post_composition'] with one recommended value option.

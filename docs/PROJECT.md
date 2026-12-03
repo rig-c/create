@@ -2928,8 +2928,12 @@ from what the installed parts places there. The row records each move as
 is left alone) and prints each rewritten file with the commit holding its prior
 bytes (plus whether it had local edits against the previously installed Create).
 With all four pins already current, the writer still runs when `question_set`,
-any waypoint `config[]` or the generated guide is stale. It refuses
-`PACKAGE_UPGRADE_CURRENT` only when nothing is left to move. A question set that
+any waypoint `config[]` or the generated guide is stale. In a collection member
+directory (`members/<name>`), `packages upgrade <member-dir> --by <operator>`
+performs a guide-only refresh through the collection-owned install, rewriting
+and committing the member's `AGENTS.md` and `AGENT-REFERENCE.md` without a
+manifest or `package_upgrades[]` row. It refuses `PACKAGE_UPGRADE_CURRENT` only
+when nothing is left to move. A question set that
 names no parts version is left alone; its warning remains.
 
 The same project check runs in fresh processes before and after the install

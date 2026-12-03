@@ -92,12 +92,15 @@ export function agentGuideWarnings(
       }
     }
     if (!matches) {
+      const refreshCmd = member
+        ? 'rig-create packages upgrade <member-dir> --by <operator>'
+        : 'rig-create packages upgrade --by <operator>';
       out.push({
         code: 'AGENT_GUIDE_STALE',
         path,
         message: stat === undefined
-          ? `${path}: generated file is missing; run rig-create packages upgrade --by <operator> to write the installed ${CREATE_PACKAGE} copy`
-          : `${path}: generated file differs from the installed ${CREATE_PACKAGE} copy; run rig-create packages upgrade --by <operator> to refresh it`,
+          ? `${path}: generated file is missing; run ${refreshCmd} to write the installed ${CREATE_PACKAGE} copy`
+          : `${path}: generated file differs from the installed ${CREATE_PACKAGE} copy; run ${refreshCmd} to refresh it`,
       });
     }
   }

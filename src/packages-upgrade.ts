@@ -125,6 +125,53 @@ function formatGuideRewriteLine(entry: GuideRewrite, rehearsal: boolean): string
   return `packages: ${action} ${entry.path}${commitNote}${localNote}`;
 }
 
+interface GuideWrite {
+  path: (typeof GUIDE_FILES)[number];
+  bytes: Buffer;
+  rewrite: GuideRewrite | null;
+}
+
+function computeGuideWrites(dir: string, originals: ReadonlyMap<string, Buffer | null>, member: boolean): {
+  guideWrites: GuideWrite[];
+  guideRewrites: GuideRewrite[];
+  addedGuidePaths: (typeof GUIDE_FILES)[number][];
+} {
+  if (originals.get('AGENTS.md') === null) return { guideWrites: [], guideRewrites: [], addedGuidePaths: [] };
+  const expectedGuides = expectedAgentGuideFiles({ member });
+  const installedGuides = installedCreateGuideFiles(dir, member);
+  const priorHead = readProjectHeadCommit(dir);
+  const guideWrites: GuideWrite[] = [];
+  for (const [path, expected] of expectedGuides) {
+    const prev = originals.get(path) ?? null;
+    if (prev !== null && prev.equals(expected)) continue;
+    const installed = installedGuides.get(path);
+    const rewrite: GuideRewrite | null = prev === null
+      ? null
+      : {
+        path,
+        prior_commit: priorHead,
+        ...(installed !== undefined ? { local_edits: !prev.equals(installed) } : {}),
+      };
+    guideWrites.push({ path, bytes: expected, rewrite });
+  }
+  return {
+    guideWrites,
+    guideRewrites: guideWrites.flatMap(w => w.rewrite ? [w.rewrite] : []),
+    addedGuidePaths: guideWrites.filter(w => w.rewrite === null).map(w => w.path),
+  };
+}
+
+function assertNoAddedRefusals(before: CheckReport, after: CheckReport, subjectLabel: string): void {
+  const counts = new Map<string, number>();
+  const key = (finding: CheckReport['refusals'][number]) => JSON.stringify(finding);
+  for (const finding of before.refusals) counts.set(key(finding), (counts.get(key(finding)) ?? 0) + 1);
+  for (const finding of after.refusals) {
+    const count = counts.get(key(finding)) ?? 0;
+    if (!count) refuse('PACKAGE_UPGRADE_REFUSAL', `project.json: ${finding.code} at ${finding.path} changed after upgrading ${subjectLabel}; keep the original pins and resolve this finding before retrying (${finding.message})`);
+    counts.set(key(finding), count - 1);
+  }
+}
+
 function formatUpgradeText(
   upgradeVerb: 'rehearsal would upgrade' | 'upgraded',
   writeVerb: 'would write' | 'wrote',
@@ -203,7 +250,81 @@ export function packagesCommand(args: string[], now: number, options?: { running
   }
 }
 
+function upgradeMemberGuides(dir: string, rehearsal: boolean, json: boolean, now: number): string {
+  const memberPaths = ['project.json', ...GUIDE_FILES] as const;
+  const originals = new Map<string, Buffer | null>();
+  let wroteGuides = false; let saved = false;
+  try {
+    if (!rehearsal) assertCleanProjectStep(dir, GUIDE_FILES, false, 'packages upgrade');
+    for (const path of memberPaths) {
+      const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
+      if (stat === undefined) originals.set(path, null);
+      else if (stat.isFile()) originals.set(path, readFileSync(join(dir, path)));
+      else refuse('PACKAGE_UPGRADE_INPUT', `${path}: expected a regular file before packages upgrade`);
+    }
+    const recordBytes = originals.get('project.json');
+    if (!recordBytes) refuse('PACKAGE_UPGRADE_INPUT', 'project.json: missing member record; restore it before packages upgrade');
+    let project: JsonObject;
+    try { project = JSON.parse(recordBytes.toString()); checkNoDuplicateKeys(recordBytes.toString()); }
+    catch (error) { if (error instanceof Refusal) throw error; return refuse('PACKAGE_UPGRADE_INPUT', 'project.json: invalid JSON; restore a valid object before packages upgrade'); }
+    if (!isObject(project) || project.schema !== 'rig-create/project@0') refuse('PACKAGE_UPGRADE_INPUT', 'project.json: expected a project object; restore it before packages upgrade');
+    const malformed = packageUpgradeFindings(project)[0];
+    if (malformed) refuse(malformed.code, malformed.message);
+    const before = checked(dir, project, now);
+    if (before.stage === null) refuse('PACKAGE_UPGRADE_CHECK_FAILED', 'project.json: check stopped before validating the project; repair its schema and stage before packages upgrade');
+    const { guideWrites, guideRewrites, addedGuidePaths } = computeGuideWrites(dir, originals, true);
+    if (guideWrites.length === 0) {
+      refuse('PACKAGE_UPGRADE_CURRENT', 'AGENTS.md: collection member generated agent guide is already current; no refresh to commit');
+    }
+    if (rehearsal) {
+      if (json) {
+        return JSON.stringify({
+          rehearsal: true,
+          unchanged: true,
+          member: true,
+          guide_rewrites: guideRewrites,
+          ...(addedGuidePaths.length ? { guide_writes: addedGuidePaths } : {}),
+        }, null, 2);
+      }
+      const added = addedGuidePaths.map(path => `would write ${path}`);
+      const summary = `packages: rehearsal would refresh member agent guide${added.length ? `; ${added.join('; ')}` : ''}; project left unchanged`;
+      return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, true))].join('\n');
+    }
+    const guideOriginals = new Map<string, Buffer | null>(GUIDE_FILES.map(path => [path, originals.get(path) ?? null]));
+    wroteGuides = true;
+    for (const write of guideWrites) writeFileSync(join(dir, write.path), write.bytes);
+    const after = checked(dir, project, now);
+    assertNoAddedRefusals(before, after, guideWrites.map(w => w.path).join(', '));
+    const subject = toolListSubject('packages upgrade', '', guideWrites.map(w => w.path));
+    commitToolWrite(dir, 'packages upgrade', GUIDE_FILES, guideOriginals, subject);
+    saved = true;
+    if (json) {
+      return JSON.stringify({
+        rehearsal: false,
+        member: true,
+        guide_rewrites: guideRewrites,
+        ...(addedGuidePaths.length ? { guide_writes: addedGuidePaths } : {}),
+      }, null, 2);
+    }
+    const added = addedGuidePaths.map(path => `wrote ${path}`);
+    const summary = `packages: refreshed member agent guide${added.length ? `; ${added.join('; ')}` : ''}`;
+    return [summary, ...guideRewrites.map(entry => formatGuideRewriteLine(entry, false))].join('\n');
+  } catch (error) {
+    if (error instanceof Refusal) throw error;
+    return refuse('PACKAGE_UPGRADE_INSTALL', 'AGENTS.md: member guide refresh could not complete; restore filesystem access and retry packages upgrade');
+  } finally {
+    if (wroteGuides && !saved) {
+      for (const path of GUIDE_FILES) {
+        const bytes = originals.get(path) ?? null;
+        if (bytes === null) rmSync(join(dir, path), { force: true });
+        else writeFileSync(join(dir, path), bytes);
+      }
+    }
+  }
+}
+
 function upgradePackages(dir: string, by: string, rehearsal: boolean, json: boolean, now: number, createVersion: string): string {
+  if (isCollectionMemberDir(dir)) return upgradeMemberGuides(dir, rehearsal, json, now);
   let scratch: string | undefined;
   let swapped = false; let saved = false;
   const backup = join(dir, `.node_modules-${randomUUID()}`);
@@ -273,26 +394,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
     });
     const current = rehearsedDeps.size === 0 && packages.every(pin => pin.from === pin.to);
     const questionSet = questionSetMove(project, pins['@rig-c/parts']);
-    const member = isCollectionMemberDir(dir);
-    const hasAgentsMd = originals.get('AGENTS.md') !== null;
-    const expectedGuides = hasAgentsMd ? expectedAgentGuideFiles({ member }) : new Map<(typeof GUIDE_FILES)[number], Buffer>();
-    const installedGuides = hasAgentsMd ? installedCreateGuideFiles(dir, member) : new Map<string, Buffer>();
-    const priorHead = hasAgentsMd ? readProjectHeadCommit(dir) : null;
-    const guideWrites: { path: (typeof GUIDE_FILES)[number]; bytes: Buffer; rewrite: GuideRewrite | null }[] = [];
-    for (const [path, expected] of expectedGuides) {
-      const prev = originals.get(path) ?? null;
-      if (prev !== null && prev.equals(expected)) continue;
-      const installed = installedGuides.get(path);
-      const rewrite: GuideRewrite | null = prev === null
-        ? null
-        : {
-          path,
-          prior_commit: priorHead,
-          ...(installed !== undefined ? { local_edits: !prev.equals(installed) } : {}),
-        };
-      guideWrites.push({ path, bytes: expected, rewrite });
-    }
-    const guideRewrites = guideWrites.flatMap(w => w.rewrite ? [w.rewrite] : []);
+    const { guideWrites, guideRewrites, addedGuidePaths } = computeGuideWrites(dir, originals, false);
     const currentRefusal = () => refuse('PACKAGE_UPGRADE_CURRENT', 'package.json.dependencies: all packages already match Create release pins, interview.question_set and waypoint config[] match the installed parts, and the generated agent guide is current; no upgrade to record');
     if (pkg.workspaces) refuse('PACKAGE_UPGRADE_INPUT', 'package.json.workspaces: upgrade a standalone project install; resolve workspace ownership before packages upgrade');
     const before = checked(dir, project, now);
@@ -370,15 +472,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
       after = checked(dir, candidate, now, rehearsal ? scratch : undefined);
     }
     if (current && questionSet === null && configs.length === 0 && guideWrites.length === 0 && !clearingRehearsal) currentRefusal();
-    const counts = new Map<string, number>();
-    const key = (finding: CheckReport['refusals'][number]) => JSON.stringify(finding);
-    for (const finding of before.refusals) counts.set(key(finding), (counts.get(key(finding)) ?? 0) + 1);
-    for (const finding of after.refusals) {
-      const count = counts.get(key(finding)) ?? 0;
-      if (!count) refuse('PACKAGE_UPGRADE_REFUSAL', `project.json: ${finding.code} at ${finding.path} changed after upgrading ${packages.filter(pin => pin.from !== pin.to).map(pin => pin.name).join(', ')}; keep the original pins and resolve this finding before retrying (${finding.message})`);
-      counts.set(key(finding), count - 1);
-    }
-    const addedGuidePaths = guideWrites.filter(write => write.rewrite === null).map(write => write.path);
+    assertNoAddedRefusals(before, after, packages.filter(pin => pin.from !== pin.to).map(pin => pin.name).join(', '));
     const waypointMoves = configs.map(({ id, from, to }) => ({ id, from, to }));
     const sharedJson = {
       packages,

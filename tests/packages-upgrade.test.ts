@@ -867,17 +867,56 @@ test('#1325 check warns AGENT_GUIDE_STALE on current-path projects (including co
     `AGENT_GUIDE_STALE:${AGENT_REFERENCE}`,
   ]);
 
-  // Collection member compares against the ../../node_modules/ variant.
+  // Collection member compares against the ../../node_modules/ variant, names <member-dir> in the remedy,
+  // supports --rehearsal without touching the member, and refreshes + commits only the member's guide files on upgrade.
+  const { historyCommand } = await import('../src/history.ts');
+  const { gitEnv, run, treeDigest } = await import('./helpers.ts');
+  const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
   const colParent = tempDir();
   roots.push(colParent);
   const colDir = join(colParent, 'harbour');
   initCollection(colDir, { install: false });
   const member = initMember(colDir, 'keeper', new Date(EXAMPLE_NOW), 'en');
   expect(checkProject(member.dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings).toEqual([]);
-  writeFileSync(join(member.dir, 'AGENTS.md'), expectedAgentGuideFiles({ member: false }).get('AGENTS.md')!);
-  expect(checkProject(member.dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => `${f.code}:${f.path}`)).toEqual([
-    'AGENT_GUIDE_STALE:AGENTS.md',
+  refusal(() => packagesCommand(['upgrade', member.dir, '--by', 'operator'], EXAMPLE_NOW), 'PACKAGE_UPGRADE_CURRENT');
+
+  const staleMemberGuide = '# Agent guide\n\nStale member guide with hand-added note.\n';
+  writeFileSync(join(member.dir, 'AGENTS.md'), staleMemberGuide);
+  expect(run(['git', 'add', '--', 'members/keeper/AGENTS.md'], colDir, env).code).toBe(0);
+  expect(run(['git', 'commit', '-qm', 'seed stale member guide'], colDir, env).code).toBe(0);
+
+  const memberWarnings = checkProject(member.dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings;
+  expect(memberWarnings).toEqual([
+    expect.objectContaining({
+      code: 'AGENT_GUIDE_STALE',
+      path: 'AGENTS.md',
+      message: expect.stringContaining('rig-create packages upgrade <member-dir> --by <operator>'),
+    }),
   ]);
+
+  const beforeHead = run(['git', 'rev-parse', 'HEAD'], colDir, env).stdout.trim();
+  const beforeMemberDigest = treeDigest(member.dir);
+  const rehearsalOut = packagesCommand(['upgrade', member.dir, '--rehearsal'], EXAMPLE_NOW);
+  expect(rehearsalOut).toContain('packages: rehearsal would refresh member agent guide; project left unchanged');
+  expect(rehearsalOut).toContain(`packages: would rewrite AGENTS.md (prior bytes in ${beforeHead})`);
+  expect(run(['git', 'status', '--porcelain'], colDir, env).stdout).toBe('');
+  expect(run(['git', 'rev-parse', 'HEAD'], colDir, env).stdout.trim()).toBe(beforeHead);
+  expect(treeDigest(member.dir)).toEqual(beforeMemberDigest);
+
+  const upgradeOut = packagesCommand(['upgrade', member.dir, '--by', 'operator'], EXAMPLE_NOW + 1000);
+  expect(upgradeOut).toContain('packages: refreshed member agent guide');
+  expect(upgradeOut).toContain(`packages: rewrote AGENTS.md (prior bytes in ${beforeHead})`);
+  expect(existsSync(join(member.dir, 'package.json'))).toBe(false);
+  expect(JSON.parse(readFileSync(join(member.dir, 'project.json'), 'utf8')).package_upgrades).toBeUndefined();
+  expect(readFileSync(join(member.dir, 'AGENTS.md'))).toEqual(expectedAgentGuideFiles({ member: true }).get('AGENTS.md')!);
+  expect(run(['git', 'show', `${beforeHead}:members/keeper/AGENTS.md`], colDir, env).stdout).toBe(staleMemberGuide);
+  expect(run(['git', 'status', '--porcelain'], colDir, env).stdout).toBe('');
+  expect(checkProject(member.dir, undefined, { now: EXAMPLE_NOW + 1000, readOnly: true }).warnings).toEqual([]);
+
+  const memberHistory = JSON.parse(historyCommand([member.dir, '--json']).stdout) as { command?: string }[];
+  expect(memberHistory[0]).toMatchObject({ command: 'packages upgrade' });
+
+  refusal(() => packagesCommand(['upgrade', member.dir, '--by', 'operator'], EXAMPLE_NOW + 2000), 'PACKAGE_UPGRADE_CURRENT');
 });
 
 test('#1325 packages upgrade and guide-only refresh rewrite AGENTS.md and AGENT-REFERENCE.md, leave CLAUDE.md alone, report prior commit and local edits, and keep prior bytes in Git', async () => {

@@ -1409,6 +1409,22 @@ stage-level signature as `signoff`, or `null` when there is none. A step may
 change status in any stage, and a checkpointed step may be done without a
 checkpoint signature. Dependency, not stage, decides what is rebuilt.
 
+`advance accepted` records `advances[i].unmeasured` from the bound current
+producer reports. It copies every `holes[]` row from the `rig-parts-parts-check/1`
+report bound to `current.parts`. It then copies every canonical `bar_outcomes`
+SKIP from the `rig-parts-check/1` report bound to `current.rig` and, when post
+work applies, from the report of the same spec bound to `current.direction`.
+Rows follow each report's order and include SKIPs with reason `no-parts`.
+Each row holds the producer's bar ID or HOLE code as `name`, `status`
+(`SKIP` or `HOLE`), the producer's exact `reason` when present, the bound
+`report` path and `report_sha256`, and `field` (`bar_outcomes.<ID>` or
+`holes[<i>]`). The rows are informational and
+use only those bindings and fields. Advisory and child diagnostics such as
+`RECOMPOSITE_HOLES` and `CLOTH_SETTLES` keep their own report entries.
+`handoff --json` returns the active acceptance's recorded `unmeasured` rows
+and text `handoff` prints them as named lines. Earlier-stage handoffs and
+older acceptances without this record omit the field.
+
 | Code | Fires when | Remedy |
 | --- | --- | --- |
 | `ADVANCE_ACCEPTED_INCOMPLETE` | current-path acceptance starts before direction, a post step remains open, or `current.direction` is absent or stale. If all post answers are not applicable, acceptance can start at motion. Check reads the historical move and its original direction cutoff, WARNs for an incomplete acceptance before `ADVANCE_ACCEPTED_SINCE` or without an advance entry, and refuses incomplete recorded acceptances from that date. The writer also verifies the live direction's bytes and input bindings | finish post steps with `step-status` and rebuild and `record direction` before `advance accepted`. For the no-post path, advance from motion |

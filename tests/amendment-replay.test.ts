@@ -13,6 +13,7 @@ import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
 import { STEP_PLAN_SCHEMA } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { isUnmeasuredRow } from '../src/unmeasured.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
@@ -500,7 +501,14 @@ test('#1279 stale Parts inputs block rig handoff through the recorded dependency
 
 test('#1279 a hash-clean rigging motion-track amendment retains the direct rig handoff', () => {
   const dir = publicExample();
-  const handoffBefore = handoff(dir, null, START);
+  const accepted = handoff(dir, null, START);
+  if (accepted.record !== 'current.rig') throw new Error('expected the current rig handoff');
+  const { unmeasured, ...handoffBefore } = accepted;
+  const { unmeasured: fixtureRows } = obj(arr(readProject(dir).advances).at(-1));
+  if (!Array.isArray(fixtureRows) || !fixtureRows.every(isUnmeasuredRow)) {
+    throw new Error('expected valid unmeasured rows on the fixture acceptance');
+  }
+  expect(unmeasured).toEqual(fixtureRows);
   amend(dir, 'motion-track', START);
   const path = join(dir, 'project.json');
   const amended = readFileSync(path);

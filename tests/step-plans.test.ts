@@ -210,6 +210,35 @@ const PARTS_PLAN = `${PLAN_TEXT}This is a standing character with an idle loop.
 The parts are projected from their core masks on a plain ground.
 `;
 
+test('#1379 next shows how to relay a plan-covered reference question from chat without waiting for it', () => {
+  const dir = freshProject();
+  const text = `${PARTS_PLAN}I will ask the owner whether they have reference material.\n`;
+  proposeParts(dir, text);
+  const sha = createHash('sha256').update(text).digest('hex');
+  const next = nextProject(dir, testClock.now());
+  const field = 'interview.step_plans[0].feedback';
+  const move = next.moves.find(move => move.field === field);
+  expect(move?.act).toContain('ask it in chat');
+  expect(move?.act).toContain('plans/parts.md');
+  expect(move?.command).toContain(`rig-create plan feedback parts `);
+  expect(move?.command).toContain(`--sha256 ${sha} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`);
+  expect(next.awaits).not.toContain(field);
+  expect(next.moves.some(move => move.field.includes('[reference]'))).toBe(false);
+
+  const words = join(dir, 'evidence/words.txt');
+  const ownerWords = 'There is no reference material.';
+  writeFileSync(words, ownerWords);
+  const saidAt = testClock.iso();
+  testClock.set(testClock.now() + 1_000);
+  expect(planCommand(['feedback', 'parts', dir, '--sha256', sha, '--words-file', words, '--by', 'owner',
+    '--said-at', saidAt, '--relayed-by', 'operator']).exit).toBe(0);
+  expect(stepPlans(dir)[0]?.feedback).toMatchObject([{ source: 'owner chat, relayed', owner_words: ownerWords,
+    by: 'owner', said_at: saidAt, relayed_by: 'operator' }]);
+
+  writeFileSync(join(dir, 'plans/parts.md'), PARTS_PLAN);
+  expect(nextProject(dir, testClock.now()).moves.some(move => move.field === field)).toBe(false);
+});
+
 test('a current plan stops offering a covered question with a retained pending set', () => {
   const dir = freshProject();
   const projectPath = join(dir, 'project.json');

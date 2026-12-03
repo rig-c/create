@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
@@ -390,7 +390,7 @@ test('#983 current sign-offs verify the plan revision that covered each question
   ]));
 });
 
-test('#1054 a fresh project records current parts and advances with a retained check', () => {
+function recordedPartsBoundary() {
   const root = tempDir();
   const dir = join(root, "synthetic owner's project");
   const source = join(dir, 'inputs/source');
@@ -413,11 +413,12 @@ test('#1054 a fresh project records current parts and advances with a retained c
   const projectFile = join(dir, 'project.json');
   const bytes = readFileSync(projectFile, 'utf8');
   expect(JSON.parse(bytes).current).toBeUndefined();
-  const next = () => {
+  const readNext = () => {
     const result = spawnCli(['next', dir, '--json'], root, env);
     expect(result).toMatchObject({ code: 0, stderr: '' });
-    return JSON.parse(result.stdout) as NextReport;
+    return { report: JSON.parse(result.stdout) as NextReport, stdout: result.stdout };
   };
+  const next = () => readNext().report;
   const fresh = next();
   expect(fresh.refusals).toEqual([]);
   const assembleMove = fresh.moves.find(move => move.command !== null);
@@ -447,7 +448,11 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(next().moves.find(move => move.field === 'current.parts')?.command).toContain(`--config ${config}`);
   expect(spawnCli(['record', 'parts', dir, '--from', staged, '--config', config], root, env))
     .toMatchObject({ code: 0, stderr: '' });
+  return { root, dir, env, projectFile, readNext, next };
+}
 
+test('#1054 a fresh project records current parts and advances with a retained check', () => {
+  const { root, dir, env, projectFile, next } = recordedPartsBoundary();
   // Run the printed commands unchanged, with the repository CLIs and the test clock.
   writeFileSync(join(root, 'rig-create'), '#!/bin/sh\nexec "$TEST_BUN" "$TEST_CLI" "$TEST_TIME" "$@"\n', { mode: 0o700 });
   const [clockedEntry, at] = clockedCli();
@@ -488,6 +493,40 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(obj(arr(signed.signoffs).at(-1))).toMatchObject({
     stage: 'parts-review', target: { subject: 'current.parts' },
   });
+});
+
+test('#1375 next withholds --retain-parts-check when a recorded Parts input changed', () => {
+  const { dir, projectFile, readNext, next } = recordedPartsBoundary();
+  const projectBytes = readFileSync(projectFile);
+  const project = JSON.parse(projectBytes.toString()) as JsonObject;
+  const binding = obj(obj(obj(project.current).parts).report);
+  const reportFile = join(dir, String(binding.path));
+  const reportBytes = readFileSync(reportFile);
+  expect(createHash('sha256').update(reportBytes).digest('hex')).toBe(binding.sha256);
+
+  const retainMove = (report: NextReport) => report.moves.find(move => move.command?.includes(' --retain-parts-check '));
+  const before = retainMove(next());
+  expect(before?.command).toContain('rig-create advance rigging ');
+  expect(before?.command).toEndWith(' --retain-parts-check evidence/parts-check.json');
+
+  const part = join(dir, 'outputs/parts/rig/parts/torso.png');
+  const partBytes = readFileSync(part);
+  try {
+    appendFileSync(part, Buffer.of(0));
+    const stale = readNext();
+    expect(stale.report.refusals.map(finding => finding.code)).toEqual(['NEXT_NO_FORWARD_MOVE']);
+    expect(stale.report.moves).toEqual([]);
+    expect(stale.stdout).not.toContain('--retain-parts-check');
+    expect(readFileSync(projectFile)).toEqual(projectBytes);
+    expect(readFileSync(reportFile)).toEqual(reportBytes);
+  } finally {
+    writeFileSync(part, partBytes);
+  }
+  const restored = next();
+  expect(restored.refusals).toEqual([]);
+  expect(retainMove(restored)).toEqual(before);
+  expect(readFileSync(projectFile)).toEqual(projectBytes);
+  expect(readFileSync(reportFile)).toEqual(reportBytes);
 });
 
 test('#1054 numbered parts keep draft evidence moves', () => {

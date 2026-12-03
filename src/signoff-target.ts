@@ -19,7 +19,7 @@ import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } fr
 import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
-export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T00:00:00Z';
+export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T20:00:00Z';
 
 export function outputsHash(outputs: Json[]): string {
   return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');
@@ -173,9 +173,9 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
     } catch (error) { reason = error instanceof Error ? error.message : String(error); }
   }
   if (!reason) {
-    if (current && signedAt >= Date.parse(SIGNOFF_OUTPUT_TIME_SINCE)) {
+    if (current) {
       const timing = currentSignoffTimingFinding(dir, project, signoff, path);
-      if (timing) refusals.push(timing);
+      if (timing) (signedAt < Date.parse(SIGNOFF_OUTPUT_TIME_SINCE) ? warnings : refusals).push(timing);
     }
     if (currentParts) {
       const authority = ownerChatAuthorityFinding(signoff, path, signoff.verbatim);

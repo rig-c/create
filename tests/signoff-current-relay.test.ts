@@ -107,6 +107,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
 const directionBuildRun = 'outputs/direction/check/build/run.json';
 const directionRenderRun = 'outputs/direction/check/idle_frames/render-run.json';
 const currentExample = 'example-current/project.json';
+const outputTimingCutoff = Date.parse(SIGNOFF_OUTPUT_TIME_SINCE);
 
 test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owner words against the bound output finish', kind => {
   const dir = fixture(() => {}, currentExample, { 'words.txt': words });
@@ -119,7 +120,6 @@ test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owne
     '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
   const code = 'SIGNOFF_PREDATES_OUTPUT';
 
-  testClock.set('2026-12-03T01:00:00Z');
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
   refusesUnchanged(dir, code, () => signoffCommand(args(early)));
   expect(signoffCommand(args(finish)).exit).toBe(0);
@@ -132,20 +132,20 @@ test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owne
   signature.said_at = early;
   expect(checkProject(dir, stored).refusals).toContainEqual(finding);
 
-  signature.at = new Date(Date.parse(SIGNOFF_OUTPUT_TIME_SINCE)).toISOString();
+  signature.at = new Date(outputTimingCutoff).toISOString();
   const current = checkProject(dir, stored);
   expect(current.refusals).toContainEqual(finding);
   expect(current.warnings).not.toContainEqual(finding);
 
-  signature.at = new Date(Date.parse(SIGNOFF_OUTPUT_TIME_SINCE) - 1).toISOString();
+  signature.at = new Date(outputTimingCutoff - 1).toISOString();
   const legacy = checkProject(dir, stored);
   expect(legacy.refusals).not.toContainEqual(finding);
-  expect(legacy.warnings).not.toContainEqual(finding);
+  expect(legacy.warnings).toContainEqual(finding);
 });
 
-const earlierFinish = '2026-12-03T00:00:30.000Z';
-const laterFinish = '2026-12-03T00:00:40.000Z';
-const betweenFinishes = '2026-12-03T00:00:35.000Z';
+const earlierFinish = new Date(outputTimingCutoff - 70_000).toISOString();
+const laterFinish = new Date(outputTimingCutoff - 30_000).toISOString();
+const betweenFinishes = new Date(Date.parse(laterFinish) - 32_000).toISOString();
 const directionOf = (project: JsonObject) => obj(obj(project.current).direction);
 const directionApprovalOf = (project: JsonObject) =>
   obj(arr(project.signoffs).find(signature => obj(signature).stage === 'direction-review'));
@@ -160,6 +160,7 @@ function directionWithReceipts(buildFinish: string, renderFinish: string): strin
   const stamps: Record<string, string> = {};
   for (const [path, finish] of [[directionBuildRun, buildFinish], [directionRenderRun, renderFinish]] as const) {
     const stamp = JSON.parse(readFileSync(join(TEMPLATES_DIR, 'example-current', path), 'utf8')) as JsonObject;
+    stamp.started_at = new Date(Date.parse(earlierFinish) - 1_000).toISOString();
     stamp.finished_at = finish;
     stamps[path] = JSON.stringify(stamp);
   }
@@ -173,7 +174,6 @@ function directionWithReceipts(buildFinish: string, renderFinish: string): strin
 test.each([directionBuildRun, directionRenderRun])('direction signoff uses the later finish from %s', laterPath => {
   const buildIsLater = laterPath === directionBuildRun;
   const dir = directionWithReceipts(buildIsLater ? laterFinish : earlierFinish, buildIsLater ? earlierFinish : laterFinish);
-  testClock.set('2026-12-03T01:00:00Z');
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 
   const args = (said: string) => ['direction-review', dir, '--by', 'owner', '--json',
@@ -188,6 +188,30 @@ test.each([directionBuildRun, directionRenderRun])('direction signoff uses the l
   expect(checkProject(dir, stored).refusals).toContainEqual(expect.objectContaining({
     code: 'SIGNOFF_PREDATES_OUTPUT', path: `signoffs[${index}].said_at`, message: expect.stringContaining(laterPath),
   }));
+});
+
+test('a stored pre-cutoff direction signoff warns when owner words predate the verified render finish', () => {
+  const dir = directionWithReceipts(earlierFinish, laterFinish);
+  const project = load(dir);
+  const node = directionOf(project);
+  node.at = new Date(Date.parse(laterFinish) + 1_000).toISOString();
+  obj(project.corrections_contract).adopted_at = earlierFinish;
+  const approval = directionApprovalOf(project);
+  obj(approval.target).record_sha256 = currentRecordHash(node);
+  // Keep the original signature referenced by the advance to accepted.
+  project.signoffs = [{ ...approval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
+    ...arr(project.signoffs)];
+  save(dir, project);
+
+  const result = checkProject(dir);
+  expect(result.refusals).toEqual([]);
+  expect(result.warnings).toEqual([expect.objectContaining({
+    code: 'SIGNOFF_PREDATES_OUTPUT', path: 'signoffs[0].said_at', message: expect.stringContaining(directionRenderRun),
+  })]);
+
+  testClock.set(outputTimingCutoff - 1);
+  refusesUnchanged(dir, 'SIGNOFF_PREDATES_OUTPUT', () => signoffCommand(['direction-review', dir, '--by', 'owner',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', betweenFinishes, '--relayed-by', 'operator']));
 });
 
 const unavailableDirectionStamps: [string, (dir: string, node: JsonObject) => void][] = [
@@ -219,7 +243,7 @@ test.each(unavailableDirectionStamps)('direction timing uses the build receipt w
   edit(dir, node);
   obj(signature.target).record_sha256 = currentRecordHash(node);
   expect(timing()).toBeUndefined();
-  signature.said_at = '2026-12-03T00:00:29.999Z';
+  signature.said_at = new Date(Date.parse(earlierFinish) - 1).toISOString();
   expect(timing()).toMatchObject({ code: 'SIGNOFF_PREDATES_OUTPUT', message: expect.stringContaining(directionBuildRun) });
 });
 
@@ -230,9 +254,8 @@ test('direction signoff stays valid with both canonical receipts absent', () => 
     obj(directionApprovalOf(project).target).record_sha256 = currentRecordHash(node);
   }, currentExample, { 'words.txt': words });
   for (const path of [directionBuildRun, directionRenderRun]) rmSync(join(dir, path));
-  testClock.set('2026-12-03T01:00:00Z');
   expect(signoffCommand(['direction-review', dir, '--by', 'owner', '--json',
-    '--owner-chat', join(dir, 'words.txt'), '--said-at', '2026-12-02T23:59:59.999Z', '--relayed-by', 'operator']).exit).toBe(0);
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', new Date(outputTimingCutoff - 1).toISOString(), '--relayed-by', 'operator']).exit).toBe(0);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 });
 

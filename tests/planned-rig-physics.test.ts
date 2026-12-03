@@ -431,6 +431,22 @@ test('direct acceptance needs a fresh render for completed motion', () => {
   expect(next(dir).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
 });
 
+test.each([false, true])('next assembles a verified custom Layers folder with broken fixed folder present=%s', brokenFixed => {
+  const dir = partsProject();
+  cpSync(join(dir, 'derived/layers'), join(dir, 'inputs/custom-layers'), { recursive: true });
+  rmSync(join(dir, 'derived/layers'), { recursive: true });
+  rmSync(join(dir, 'inputs/layers'), { recursive: true, force: true });
+  if (brokenFixed) {
+    mkdirSync(join(dir, 'inputs/layers'));
+    cpSync(join(dir, 'inputs/custom-layers/layers.json'), join(dir, 'inputs/layers/layers.json'));
+  }
+  expect(status(dir, 'seethrough', 'in-progress').exit).toBe(0);
+  expect(derivedCommand(['add', dir, '--source', 'inputs/painting.png', '--file', 'inputs/custom-layers'], TEST_NOW + 1).exit).toBe(0);
+  expect(check(dir).bound_layers).toBe('inputs/custom-layers');
+  runShownWriter(dir, 'rig-create step-status seethrough done', TEST_NOW + 2);
+  expect(runShownProducer(dir, 'rig-parts assemble', TEST_NOW + 3)).toContain('--full inputs/custom-layers');
+});
+
 test('next binds an authored Layers export through the real derived writer without an operation label', () => {
   const dir = tempDir();
   const source = join(import.meta.dir, '../templates/example-composed-direction/inputs/source');

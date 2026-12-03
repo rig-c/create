@@ -54,7 +54,8 @@ when `motion` advances directly to `accepted`.
 - `seethrough` needs its See-through run and `layers.json` bound to the registered
   painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
   Use `rig-create derived add --source <painting> --file <folder>` for either
-  input route. Keep the folder under `inputs/` when a clone must carry it.
+  input route. `next` uses the verified folder for assembly. Keep the folder
+  under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
   `rig-create record motion --from <render out>` before `step-status motion done`.
 - `constraints` needs an explicit physics declaration. Before the rig build,

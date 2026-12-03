@@ -1440,7 +1440,7 @@ function rigPreparation(spec?: JsonObject): string[] {
 }
 
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
-  { splitOnly = false }: { splitOnly?: boolean } = {}): NextMove {
+  { splitOnly = false, boundLayers }: { splitOnly?: boolean; boundLayers?: string } = {}): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1471,7 +1471,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
       return true;
     });
     const retainedLayers = 'inputs/layers';
-    const full = [retainedLayers, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
+    const full = boundLayers ?? [retainedLayers, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
     const plan = spec?.assemble;
     const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head');
     const headArg = head ? ` --head ${shellWord('<head-layers>')}` : '';
@@ -2173,7 +2173,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')
             && !(kind === 'parts' && derived.moves.some(move => move.field === 'plan.steps[seethrough]'))
             && !(kind === 'rig' && derived.moves.some(move => move.command?.endsWith(' --physics-required')))) {
-            producer = currentBuildMove(dir, project, kind, now);
+            producer = currentBuildMove(dir, project, kind, now, { boundLayers: report.bound_layers });
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
           producer = currentPostOutputMove(dir, project, kind);

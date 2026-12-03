@@ -103,7 +103,8 @@ import {
   stageOfStep,
   stepCoveredByApproval,
   stepPlanValue,
-  VALUE_QUESTIONS,
+  isUnansweredCodeReadValue,
+  unansweredCodeReadValues,
   type PlanStep,
 } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -273,9 +274,10 @@ function parseArgs(args: string[]): { dir: string; json: boolean } {
   return { dir: resolve(positional[0] ?? process.cwd()), json };
 }
 
-function isOpenInterviewTodo(finding: Finding, effectiveStage: string): boolean {
-  return isOpenInterviewStage(effectiveStage)
-    && (finding.code === 'INTERVIEW_INCOMPLETE' || finding.code === 'INTERVIEW_CHOICE_REQUIRED');
+function isOpenInterviewTodo(finding: Finding, effectiveStage: string, openPaths?: ReadonlySet<string>): boolean {
+  if (!isOpenInterviewStage(effectiveStage)) return false;
+  if (finding.code === 'INTERVIEW_VALUE_UNANSWERED') return openPaths?.has(finding.path) === true;
+  return finding.code === 'INTERVIEW_INCOMPLETE' || finding.code === 'INTERVIEW_CHOICE_REQUIRED';
 }
 
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
@@ -642,6 +644,15 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
   return moves;
 }
 
+function codeReadValueMove(dir: string, project: JsonObject, item: Item): NextMove {
+  return {
+    role: 'agent', field: item.path, awaits: item.path,
+    command: `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<why.md>' --value-file '<value.json>' --plan-quote-file '<plan sentence>'`,
+    act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words; the quote file holds that sentence of the plan`,
+    unanswered_by_record: item.path,
+  };
+}
+
 /**
  * New work gets one plan per step (INTERVIEW.md § Step plans).
  * Composition keeps its owner route when a direction plan exists.
@@ -659,14 +670,8 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
       ...stageItems.filter(item => ownerChoice(item) && coveredByStepPlan(project, item))];
   if (started) return { questionItems, moves: [] };
   // Code reads these values, so a covered question still gets one, stated in the plan's prose.
-  const values = stageItems.filter(item => item.state.state === 'silent' && coveredByStepPlan(project, item)
-    && VALUE_QUESTIONS.includes(item.id) && !SECTIONLESS_POST_ITEMS.includes(item.id))
-    .map((item): NextMove => ({
-      role: 'agent', field: item.path, awaits: item.path,
-      command: `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<why.md>' --value-file '<value.json>' --plan-quote-file '<plan sentence>'`,
-      act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words; the quote file holds that sentence of the plan`,
-      unanswered_by_record: item.path,
-    }));
+  const values = stageItems.filter(item => isUnansweredCodeReadValue(project, item))
+    .map(item => codeReadValueMove(dir, project, item));
   const steps = new Set(uncovered.filter(item => item.state.state === 'silent').map(item => planStepOfGuide(item.id, item.kind === 'post')));
   if (currentPath && project.stage === 'direction' && stageItems.some(item => item.kind === 'post')
     && !postNotPassed({ items: stageItems }) && !currentStepPlan(project, 'direction')) {
@@ -2225,6 +2230,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
+    || w.code === 'INTERVIEW_VALUE_UNANSWERED'
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
     || isCurrentInputCoverageWarning(w)
@@ -2373,9 +2379,13 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     checkpoint === null ? stepCoveredByApproval(project, step, stage) : step.id === checkpoint);
   const scopedStale = new Set(staleSteps.filter(({ step }) => !phaseApproval || stepCoveredByApproval(project, step, effectiveStage))
     .map(({ finding }) => finding));
+  const openInterviewPaths = isOpenInterviewStage(effectiveStage) ? new Set(stageItems.map(item => item.path)) : undefined;
+  const allUnansweredValueMoves = stage === PAUSED_STAGE ? []
+    : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, project, item));
+  const carryOverValueMoves = allUnansweredValueMoves.filter(move => !openInterviewPaths?.has(move.field));
   const openPartsFields = needsPartsInterview ? new Set(partsItems.map(item => item.path)) : undefined;
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
-    : !isOpenInterviewTodo(r, effectiveStage)
+    : !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
@@ -2401,7 +2411,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       const ready = item !== undefined && answered(item.state) && !hasPendingOther(item) && !isUndecidedDelegation(item);
       readyToResign.set(signoff.stage, readyToResign.get(signoff.stage) !== false && ready);
     }
-    const moves = [...depthMoves, ...registrations];
+    const interviewCanContinue = holes.length === 0
+      && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
+      && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
+    const moves = [...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
     if (currentPath && stage !== PAUSED_STAGE && stageIndex(effectiveStage) >= stageIndex('post')
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
@@ -2438,8 +2451,6 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const sceneChoiceMoves = !beforeDirection && (!currentPath || compositionReady) && report.refusals.some(r => r.code === 'SCENE_CHOICE_MISSING')
       ? postCompositionSceneRepairMoves(dir, project, postComp, effectiveStage, now)
       : [];
-    const interviewCanContinue = holes.length === 0 && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER')
-      && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
     const stepPlans = stepPlanQuestions(dir, project, stageItems, currentPath, compositionReady);
     const questions = [...sceneChoiceMoves, ...(interviewCanContinue ? [...stepPlans.moves, ...interviewQuestionMoves(dir, stepPlans.questionItems, effectiveStage)] : [])];
     const plan = interviewCanContinue ? interviewPlanMoves(dir, project, stageItems, effectiveStage, steps, currentPath) : undefined;
@@ -2463,7 +2474,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const addAwait = (target: string): void => {
     if (!awaitsList.includes(target)) awaitsList.push(target);
   };
-  const moves: NextMove[] = [...depthMoves, ...registrations];
+  const moves: NextMove[] = [...carryOverValueMoves, ...depthMoves, ...registrations];
   moves.forEach(move => addAwait(move.awaits));
   if (effectiveStage === 'parts-review') {
     const draftState = partsDraftEvidenceMoves(dir, project, effectiveStage, now);

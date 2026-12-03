@@ -10,7 +10,7 @@ import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.t
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { findingKey, newFindings, carriedRefusals } from './refusal-baseline.ts';
-import { advanceArrivalInterviewStage, canonicalProjectStage, isProjectStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, STAGE_VALUES } from './stages.ts';
+import { advanceArrivalInterviewStage, canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isProjectStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, STAGE_VALUES, unansweredCodeReadValues } from './stages.ts';
 import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
 import { isPartsCheckMove, partsCheckLines, partsCheckRecord } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
@@ -79,6 +79,12 @@ function save(
     const items = collectItems(project, { collection: loadCollection(dir) });
     for (const item of silentInterviewItems(project, items, arrival)) {
       const key = findingKey({ code: 'INTERVIEW_INCOMPLETE', path: item.path });
+      allowed.set(key, (allowed.get(key) ?? 0) + 1);
+    }
+    const splitOrder = hasStageOrder(project);
+    for (const item of unansweredCodeReadValues(project, items, arrival)) {
+      if (interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) !== arrival) continue;
+      const key = findingKey({ code: 'INTERVIEW_VALUE_UNANSWERED', path: item.path });
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }

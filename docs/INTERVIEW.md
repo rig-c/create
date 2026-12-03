@@ -111,7 +111,12 @@ The answer is `{delegated: true, by, at, source: "step plan", step_plan: {step,
 sha256}, plan_quote, asks (waypoints), agent_decision: {by, at, reasoning,
 value}}`. It needs no option set and no owner act. It fills only a silent
 question (or replaces an earlier step-plan value) and needs a current plan for
-its step. `next` offers this move for each such question still silent. The
+its step. `next` offers this move from the stage that places the question onward
+until the value is recorded, and `interview --check` (and `advance`) refuses a
+silent plan-covered value from that stage onward as `INTERVIEW_VALUE_UNANSWERED`
+(warning on step plans proposed before `INTERVIEW_VALUE_UNANSWERED_SINCE`;
+`GUIDE_ASK_UNANSWERED` refuses missing projection and visible ground asks once an
+`assemble` guide exists). The
 check warns `STEP_PLAN_VALUE_UNSAID` when `plan_quote` does not appear in the
 current plan file of that step; the rule is a plain substring match after
 collapsing runs of whitespace to one space. For `turn`, the accepted values are

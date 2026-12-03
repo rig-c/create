@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { initCollection, initMember } from '../src/collection.ts';
 import { freshProjectRecord } from '../src/init.ts';
-import { nextCommand, remedyForFinding, type NextCollectionReport } from '../src/next.ts';
+import { formatNext, nextCommand, remedyForFinding, type NextCollectionReport } from '../src/next.ts';
 import { tempDir } from './helpers.ts';
 
 const TEST_NOW = Date.parse('2026-11-11T15:00:00Z');
@@ -32,7 +32,8 @@ describe('next on a collection root (#657)', () => {
 
     const textRes = nextCommand([dir], TEST_NOW);
     expect(textRes.exit).toBe(0);
-    expect(textRes.stdout).toContain(`next (collection): ${dir} — stage: parts`);
+    expect(textRes.stdout).toStartWith(`next (collection): ${dir} — stage: parts\n`);
+    expect(textRes.stdout).toBe(formatNext(report));
     expect(textRes.stdout).toContain('[INTERVIEW_INCOMPLETE]');
     expect(textRes.stdout).toContain(`remedy: ${incomplete[0]!.remedy}`);
     expect(textRes.stdout).toContain('members (0): none');

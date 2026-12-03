@@ -33,7 +33,7 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
-import { assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
+import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -254,18 +254,15 @@ function recordPartsInputs(
     const expectedSha256 = String(input.sha256);
     const where = `${from}/${RUN_RECORD_NAME} input ${String(input.role)} ${rawInput}`;
     // New convention (parts#1555): path is relative to --out and already names <dir>/layers.json for a See-through directory.
-    const fromCandidate = posix.normalize(posix.join(from, rawInput));
+    const { outRelative: fromCandidate, projectRelative: rawRoot, legacyManifest } = assembleInputPaths(from, rawInput, String(input.role));
     // Old convention (Parts <= 2.56.0): path is relative to cwd, naming <dir> with the sha256 of <dir>/layers.json.
-    const rawRoot = posix.normalize(rawInput);
     let rootIsDir = false;
     if (rawRoot === '.') rootIsDir = true;
     else if (insideProject(rawRoot)) {
       try { rootIsDir = realpathSync(join(dir, rawRoot)) === join(realpathSync(dir), rawRoot) && lstatSync(join(dir, rawRoot)).isDirectory(); }
       catch { rootIsDir = false; }
     }
-    const rootCandidate = (input.role === 'full' || input.role === 'head') && rootIsDir
-      ? (rawRoot === '.' ? 'layers.json' : `${rawRoot}/layers.json`)
-      : rawRoot;
+    const rootCandidate = rootIsDir ? legacyManifest ?? rawRoot : rawRoot;
     const candidates = fromCandidate === rootCandidate ? [fromCandidate] : [fromCandidate, rootCandidate];
     // The first candidate whose bytes match is the file assemble read; its policy refusal stands, with no fallback.
     const candidate = candidates.find(c => matchesHash(c, expectedSha256));

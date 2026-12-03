@@ -70,7 +70,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, isCurrentProject, plannedRigPhysicsWarning } from './current.ts';
+import { currentFindings, hasNumberedOutputs, isCurrentProject, plannedRigPhysicsWarning, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
@@ -113,6 +113,27 @@ export const PROJECT_SCHEMA = 'rig-create/project@0';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
+
+function consumingAdvanceTime(
+  project: JsonObject, cursor: ProjectStage, reopens: ReturnType<typeof collectReopens>, forwardWrite: boolean,
+): number | undefined {
+  const advances = asArray(project.advances);
+  const current = isObject(project.current) ? project.current : {};
+  const currentParts = isObject(current.parts) ? current.parts : {};
+  const currentRig = isObject(current.rig) ? current.rig : {};
+  const pairAt = Math.max(Date.parse(String(currentParts.at)), Date.parse(String(currentRig.at)));
+  const cursorIndex = STAGE_VALUES.indexOf(cursor);
+  const candidates = forwardWrite ? advances.slice(-1) : advances;
+  for (let index = candidates.length - 1; index >= 0; index--) {
+    const move = candidates[index];
+    if (!isObject(move) || move.order !== PROJECT_STAGE_ORDER) continue;
+    const from = STAGE_VALUES.indexOf(String(move.from_stage));
+    const to = STAGE_VALUES.indexOf(String(move.stage));
+    if (from < 0 || from >= to || to < STAGE_VALUES.indexOf('motion') || to > STAGE_VALUES.indexOf('accepted')) continue;
+    const at = Date.parse(String(move.at));
+    if (forwardWrite ? move.stage === cursor : to <= cursorIndex && pairAt <= at && liveSignoff(reopens, 'rig-review', at)) return at;
+  }
+}
 
 /** Heuristic only: these phrases name appearance calls, not measured step readings. */
 export const APPEARANCE_IN_MOTION_PHRASES = [
@@ -1109,6 +1130,10 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
+    if (membership >= 0 && consumingAdvanceTime(project, options.forwardWrite ? cursor : effectiveCursor, reopens, options.forwardWrite === true) !== undefined) {
+      refusals.push(...warnings.splice(membership, 1));
+    }
     const physicsWarning = plannedRigPhysicsWarning(dir, project, steps);
     if (physicsWarning) warnings.push(physicsWarning);
   }

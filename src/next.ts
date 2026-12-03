@@ -2315,7 +2315,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
     }
   }
-  if (result.stage !== PAUSED_STAGE && report.warnings.some(w => w.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
+  if (result.stage !== PAUSED_STAGE && [...report.warnings, ...report.refusals].some(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
     const remedies = rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };

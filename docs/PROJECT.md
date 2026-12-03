@@ -2809,6 +2809,15 @@ the project's next moves and whose they are from `project.json`:
   - `agent`: a complete, runnable `rig-create` command the agent may run now.
   - `producer`: a command of a pinned package (`rig-parts`, `rigc`).
   - `human`: an owner-chat question or relay of what the owner actually said.
+- **Local commands.** Paste the text command from the project or collection
+  root named in the `next` invocation. For a member report, use that member's
+  root. Fill in any named placeholders before running the command. Each
+  locally installed rig tool runs through `bun x --no-install`. Commands
+  for tools without a local executable use the bare tool name. The prefix
+  preserves the original arguments, paths and shell guards. JSON keeps the
+  original `command` and includes `runnable_command` when a prefix is added.
+  The equivalent list for bust landmarks is
+  `bust_landmark_runnable_commands` when present.
 - **Show current work.** Publish the current parts, rig or direction into the
   standing [Review job](LIVE-REVIEW.md#the-live-review-loop) for viewing and
   comments. Ask the composition question in chat and use the relay move
@@ -2825,6 +2834,13 @@ the project's next moves and whose they are from `project.json`:
   producer command. Stale outputs get upstream-first rebuild guidance
   and block dependent moves, including adoption of downstream missing
   kinds. Blocking refusals take precedence over output recording.
+  For a stale canonical Parts assembly with verifiable inputs and effective
+  options, the move reserves a fresh `outputs/parts.next`, assembles with the
+  bound config, runs `check-parts`, and records the checked output. This is a
+  config-driven rebuild. The assemble receipt does not store its exact
+  command line. Obtain separately supplied requirements before repeating
+  their gates. Unverified overrides, requirements-dependent outputs, and
+  occupied staging paths need operator input before a rebuild is offered.
 - **Refusals come first.** When `check` reports refusals (or publication holes),
   `next` lists each in `refusals[]` with its `CHECKS.md` remedy (`fix`) before
   any forward move. A project with a blocking refusal has `moves: []` and

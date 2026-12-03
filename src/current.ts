@@ -722,7 +722,7 @@ export function partsConfigPath(dir: string, node: JsonObject): string | undefin
 }
 
 /** The recorded parts.json's assembly reading; undefined (whole-file hash) unless its bytes match the `files[]` entry recorded for it. */
-function partsAssemblyManifest(dir: string, node: JsonObject): AssemblyManifest | undefined {
+export function partsAssemblyManifest(dir: string, node: JsonObject): AssemblyManifest | undefined {
   try {
     const file = regularProjectFile(dir, PARTS_MANIFEST);
     if (!file) return undefined;

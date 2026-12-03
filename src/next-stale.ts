@@ -1,18 +1,21 @@
+import { accessSync, constants } from 'node:fs';
 import { basename, dirname, join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { assemblyConfigChanges } from '@rig-c/parts/assembly-reading';
 import corePackage from '@rig-c/core/package.json';
 import partsPackage from '@rig-c/parts/package.json';
 import { collectAmendments } from './amend.ts';
-import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
+import { lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentShapeFindings, isRunRecordFile, outputRoot, partsReplacementChain, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentShapeFindings, isRunRecordFile, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
+import { ledgerRows, liveRows } from './fix-ledger.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { partsReplacementApi } from './record-replacement.ts';
-import { RunRecordError, validateRunRecord } from './run-record.ts';
+import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord } from './run-record.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -29,6 +32,7 @@ const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
 const RIG_ROOT = outputRoot('rig');
 const RIG_STAGE = `${RIG_ROOT}.next`;
 const PARTS_ROOT = outputRoot('parts');
+const PARTS_STAGE = `${PARTS_ROOT}.next`;
 const RIG_PARTS = `${PARTS_ROOT}/rig`;
 const CHECK_RUN = 'check/check-run.json';
 
@@ -450,6 +454,143 @@ function staleOutputReason(kind: CurrentKind, finding: Finding): string {
   return finding.message.replace(`; rebuild it upstream-first and record it with rig-create record ${kind}`, '');
 }
 
+function assemblePathArg(path: string): string {
+  return path.startsWith('-') ? `./${path}` : path;
+}
+
+function assembleInputArgs(root: string, receipt: string, run: JsonObject, builtFrom: JsonObject[]): string[] {
+  const protectedRoots = [PARTS_ROOT, PARTS_STAGE];
+  const allowed = (path: string) => !path.startsWith('..') && builtFromNameAllowed(path)
+    && !protectedRoots.some(out => within(path, out));
+  const verifyFile = (label: string, path: string) => {
+    try { literalFile(root, path); }
+    catch { throw new Error(`${receipt} binds ${label} at ${path}; restore that literal project file before rebuilding Parts`); }
+  };
+  const inputs = new Map<string, string>();
+  const inputArgs: string[] = [];
+  for (const entry of asArray(run.inputs).filter(isObject)) {
+    const role = String(entry.role);
+    const candidates = Object.values(assembleInputPaths(posix.dirname(receipt), String(entry.path), role));
+    // Compare the receipt to the old record, then check the live path separately. A changed
+    // input is the reason for rebuilding, so its bytes need not match the old digest.
+    const matches = builtFrom.filter(input => input.sha256 === entry.sha256 && typeof input.path === 'string'
+      && candidates.includes(input.path));
+    const path = matches.length === 1 ? String(matches[0]!.path) : undefined;
+    if (path === undefined || !allowed(path)) {
+      throw new Error(`${receipt} has no unique safe built_from binding for the ${role} input ${String(entry.path)}; recover that binding before rebuilding Parts`);
+    }
+    const wrapper = role !== 'source' && posix.basename(path) === 'layers.json';
+    if (role !== 'source' && !wrapper && posix.extname(path).toLowerCase() !== '.psd') {
+      throw new Error(`${receipt} binds ${role} at ${path}, which is neither layers.json nor a PSD; obtain the assemble input from the operator`);
+    }
+    verifyFile(role === 'source' ? 'the source painting' : `the ${role} run`, path);
+    inputs.set(role, path);
+    inputArgs.push(`--${role}`, assemblePathArg(wrapper ? posix.dirname(path) : path));
+  }
+  if ([...inputs].some(([role, path]) => role !== 'source' && posix.basename(path) === 'layers.json')
+    && !Array.isArray(run.wrapper_pngs)) {
+    throw new Error(`${receipt} does not bind the wrapper PNGs; obtain the assemble inputs from the operator before rebuilding Parts`);
+  }
+  for (const binding of assembleWrapperPngBindings(run, `${receipt}.wrapper_pngs`, inputs, protectedRoots)) {
+    if (!builtFrom.some(input => input.path === binding.path && input.sha256 === binding.sha256)) {
+      throw new Error(`${receipt} binds ${binding.path}, which has no matching built_from entry; recover that binding before rebuilding Parts`);
+    }
+    verifyFile('a wrapper PNG', binding.path);
+  }
+  return inputArgs;
+}
+
+function freshPartsStage(root: string): string | undefined {
+  try { accessSync(root, constants.W_OK | constants.X_OK); }
+  catch { return 'Restore write access to the project root before rebuilding and recording Parts.'; }
+  const out = join(root, dirname(PARTS_STAGE));
+  try {
+    if (realpathSync(out) !== out || !lstatSync(out).isDirectory()) throw new Error('not a literal directory');
+    accessSync(out, constants.W_OK | constants.X_OK);
+  } catch {
+    return `Restore write access to the literal ${dirname(PARTS_STAGE)}/ directory before rebuilding Parts.`;
+  }
+  try {
+    lstatSync(join(root, PARTS_STAGE));
+    return `Preserve the occupied ${PARTS_STAGE} at an unused path before rebuilding.`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+      return `Verify that ${PARTS_STAGE} is available as a fresh staging directory before rebuilding.`;
+    }
+  }
+}
+
+function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObject, finding: Finding, quote: ShellWord, now: number): NextMove | undefined {
+  const field = finding.path;
+  const act = `${staleOutputReason('parts', finding)}.`;
+  const pending = (why: string): NextMove => ({ role: 'agent', field, awaits: field, command: null, act: `${act} ${why}` });
+  const receipt = `${PARTS_ROOT}/${RUN_RECORD_NAME}`;
+  if (node.adopted !== undefined || !isObject(node.run) || node.run.path !== receipt || currentShapeFindings('parts', node, project).length) return;
+
+  try {
+    const root = realpathSync(dir);
+    const { bytes } = boundRun(root, 'parts', node, node.run);
+    const { record: run } = validateRunRecord(bytes, receipt, { specs: ['rig-run/1'], allowAssembleInputs: true });
+    if (run.command !== 'assemble' || !Array.isArray(run.inputs)) return;
+
+    const args = assembleInputArgs(root, receipt, run, asArray(node.built_from).filter(isObject));
+    const config = partsConfigPath(root, node);
+    if (!config || !builtFromNameAllowed(config) || within(config, PARTS_ROOT) || within(config, PARTS_STAGE)) {
+      return pending(`${receipt} has no unique safe assemble config binding; obtain the producer config before rebuilding Parts.`);
+    }
+    let file: string;
+    let spec: Json;
+    try {
+      file = literalFile(root, config);
+      spec = JSON.parse(readFileSync(file, 'utf8')) as Json;
+    } catch {
+      return pending(`${receipt} binds the assemble config at ${config}; restore a readable literal config there before rebuilding Parts.`);
+    }
+    const manifest = partsAssemblyManifest(root, node);
+    if (!manifest?.assembly_config || !isObject(spec) || !isObject(spec.assemble)) {
+      return pending(`${receipt} does not establish the effective assemble options; restore the inventory-bound Parts assembly reading and config before rebuilding.`);
+    }
+    const sidecar = asArray(node.files).filter(isObject).find(output =>
+      output.path === `${PARTS_ROOT}/rig/cut_material_sources.json`
+      || output.path === `${PARTS_ROOT}/rig/figure_rig.png`
+      || output.path === `${PARTS_ROOT}/render/figure_rig.png`);
+    if (spec.requirements !== undefined || sidecar) {
+      return pending(`${sidecar?.path ?? config} indicates requirements-dependent assembly; preserve the existing evidence and obtain the requirements arguments before rebuilding.`);
+    }
+    if (manifest.alternates?.length || asArray(spec.assemble.alternates).length) {
+      return pending(`${receipt} does not bind alternate assemble arguments; obtain them before rebuilding Parts with alternates.`);
+    }
+    const install = locateParts(root);
+    const installed: Json = install === null ? null : JSON.parse(readFileSync(join(install, 'package.json'), 'utf8'));
+    if (!isObject(run.package) || run.package.version !== partsPackage.version
+      || !isObject(installed) || installed.version !== partsPackage.version) {
+      return pending(`${receipt} was produced by a different Parts version; verify the assemble options with that producer before rebuilding.`);
+    }
+    const changed = withExternalCheckRead(() => assemblyConfigChanges(file, manifest));
+    if (changed.length > 0) {
+      return pending(`${config} does not match the recorded assembly reading (${changed.join(', ')}); confirm any config edits or CLI overrides before rebuilding Parts.`);
+    }
+
+    const problems: Finding[] = [];
+    if (node.ledger !== undefined || liveRows(ledgerRows(project, problems, now) ?? [], now).length || problems.length) {
+      return pending('Obtain the fix-ledger report for the new build and bind it with record parts --ledger-report.');
+    }
+    const occupied = freshPartsStage(root);
+    if (occupied) return pending(occupied);
+    const assemble = ['rig-parts', 'assemble', ...args, '--config', assemblePathArg(config), '--out', PARTS_STAGE].map(quote).join(' ');
+    const check = `rig-parts check-parts --parts ${PARTS_STAGE}/rig --out ${PARTS_STAGE}/check`;
+    const prepare = inDirectory(join(root, dirname(PARTS_STAGE)),
+      `test -w .. && test -x .. && test -w . && test -x . && mkdir -- ${quote(basename(PARTS_STAGE))}`, quote);
+    const produce = inDirectory(root, `${assemble} && ${check}`, quote);
+    const record = currentOutputMove(root, 'parts', quote, assemblePathArg(config)).command;
+    return { role: 'producer', field, awaits: field, command: `${prepare} && ${produce} && ${record}`,
+      act: `${act} Rebuild from the recorded assemble inputs and config, check ${PARTS_STAGE}/rig, then record the green Parts. Recover any separately supplied requirements before attempting to repeat their gates.` };
+  } catch (error) {
+    const why = error instanceof RunRecordError ? `${error.path}: ${error.why}` : error instanceof Error ? error.message : String(error);
+    return pending(`${why}. Restore the bound inputs or obtain the assemble arguments from the operator.`);
+  }
+}
+
 function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Finding, quote: ShellWord): NextMove {
   const target = `${PARTS_ROOT}.next`;
   const replacement = node.replacement as JsonObject;
@@ -559,7 +700,7 @@ function forwardOutput(move: NextMove, next: NextReport): CurrentKind | undefine
 
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
   missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
-  project: JsonObject, deferAmendedMotion: boolean): NextReport {
+  project: JsonObject, deferAmendedMotion: boolean, now: number): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
   const amendment = amendedRigConfigBinding(dir, project, rigNode);
@@ -571,6 +712,10 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     if (kind === 'motion' && waitForRig) return [];
     const finding = staleFinding(kind);
     const node = current[kind];
+    if (finding && kind === 'parts' && isObject(node) && node.replacement === undefined) {
+      const assemble = canonicalAssembleMove(dir, project, node, finding, quote, now);
+      if (assemble) return [[kind, assemble]] as const;
+    }
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {
       const replaced = supersededByPartsReplacement(current.parts, kind, node);
       const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings);

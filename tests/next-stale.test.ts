@@ -10,7 +10,7 @@ import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
-import { nextCommand, nextProject } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { resolveAdoptSource } from '../src/record-adopt.ts';
 import { recordCommand } from '../src/record.ts';
 import { PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
@@ -359,7 +359,7 @@ test('#1270 next verifies the amended config and the replacement Parts inventory
 
 test('rig replay uses fresh sibling and nested directories, unchanged argv and producer-before-writer order', () => {
   const dir = staleFixture();
-  const nested = 'outputs/rig/a idle/render-run.json';
+  const nested = "outputs/rig/actor's idle/render-run.json";
   const renderArgs = ['--candidate', '../check/build', '--animation', "idle's take", '--out=.'];
   put(dir, nested, { ...readObject(dir, MOTION_RUN), argv: renderArgs });
   replaceRig(dir, RIG_RUN, { recorded: true, runs: [
@@ -371,22 +371,43 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   put(dir, 'project.json', project);
   put(dir, CONFIG, { synthetic: 'updated config' });
 
-  const bin = join(dir, 'stub-bin');
+  const bin = join(dir, 'node_modules/.bin');
   const trace = join(dir, 'replay.txt');
-  mkdirSync(bin);
+  mkdirSync(bin, { recursive: true });
   for (const executable of ['rig-parts', 'rigc', 'rig-create']) {
     writeFileSync(join(bin, executable), '#!/bin/sh\nprintf "%s\\n" "${0##*/}" "$PWD" "$@" >> "$REPLAY_TRACE"\n', { mode: 0o755 });
   }
-  const command = next(dir).moves.find(move => move.field === 'current.rig')?.command;
+  const report = next(dir);
+  const command = report.moves.find(move => move.field === 'current.rig')?.command;
   expect(command).toBeString();
-  const versionWarnings = next(dir).warnings?.filter(warning => warning.code === 'REBUILD_PRODUCER_VERSION_MISMATCH');
+  const versionWarnings = report.warnings?.filter(warning => warning.code === 'REBUILD_PRODUCER_VERSION_MISMATCH');
   expect(versionWarnings).toEqual(expect.arrayContaining([
     expect.objectContaining({ path: 'current.rig.rebuild', message: expect.stringContaining(`${RIG_RUN} recorded @rig-c/parts ${partsPackage.version}`) }),
     expect.objectContaining({ path: 'current.rig.rebuild', message: expect.stringContaining(`${nested} recorded @rig-c/core ${corePackage.version}`) }),
   ]));
-  expect(nextCommand([dir], testClock.now()).stdout).toContain('WARN [REBUILD_PRODUCER_VERSION_MISMATCH]');
-  const run = () => Bun.spawnSync(['/bin/sh', '-c', command!], { cwd: dir,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, REPLAY_TRACE: trace }, stderr: 'pipe' });
+  const text = nextCommand([dir], testClock.now()).stdout;
+  expect(text).toContain('WARN [REBUILD_PRODUCER_VERSION_MISMATCH]');
+  const json = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
+  const move = json.moves.find(move => move.field === 'current.rig');
+  expect(move?.command).toBe(command);
+  const runnable = move!.runnable_command!;
+  expect(runnable).toBe(command!
+    .replace(' && rig-parts build ', ' && bun x --no-install rig-parts build ')
+    .replace(' && rigc render ', ' && bun x --no-install rigc render ')
+    .replace(' && rig-create record ', ' && bun x --no-install rig-create record '));
+  expect(runnable).toContain(`test "$PWD" = ${shellWord(join(realpathSync(dir), 'outputs/rig.next'))}`);
+  expect(runnable).not.toMatch(/export PATH=|node_modules\/\.bin/);
+  expect(text).not.toMatch(/export PATH=|node_modules\/\.bin/);
+  expect(text.split('\n').filter(line => line.endsWith(runnable))).toHaveLength(1);
+  renameSync(join(bin, 'rigc'), join(bin, 'missing-rigc'));
+  const partial = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
+  const partialCommand = partial.moves.find(entry => entry.field === 'current.rig')?.runnable_command;
+  expect(partialCommand).toContain(' && rigc render ');
+  expect(partialCommand).toContain(' && bun x --no-install rig-parts build ');
+  expect(partialCommand).not.toContain('bun x --no-install rigc');
+  renameSync(join(bin, 'missing-rigc'), join(bin, 'rigc'));
+  const run = () => Bun.spawnSync(['/bin/sh', '-c', runnable], { cwd: dir,
+    env: { ...process.env, PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`, REPLAY_TRACE: trace }, stderr: 'pipe' });
   const output = join(dir, 'outputs');
   const redirected = join(dir, 'redirected-outputs');
   // Replace the parent after next has validated the run bytes, then try the printed command.
@@ -403,11 +424,11 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   const lines = readFileSync(trace, 'utf8').trimEnd().split('\n');
   const root = realpathSync(dir);
   expect(lines).toEqual(['rig-parts', `${root}/outputs/rig.next`, ...BUILD_ARGS,
-    'rigc', `${root}/outputs/rig.next/a idle`, 'render', ...renderArgs,
+    'rigc', `${root}/outputs/rig.next/actor's idle`, 'render', ...renderArgs,
     'rig-create', root, 'record', 'rig', dir, '--from', 'outputs/rig.next', '--config', CONFIG]);
   expect(run().exitCode).not.toBe(0);
   expect(readFileSync(trace, 'utf8').trimEnd().split('\n')).toEqual(lines);
-});
+}, 30_000);
 
 test('editing only animations_from stales current.rig and next replays the recorded rig-run/3 build', () => {
   const dir = staleFixture();

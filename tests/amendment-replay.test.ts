@@ -102,7 +102,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
       const advisory = report.moves.find(move => move.field === 'current.parts');
       expect(advisory, printed).toMatchObject({
         awaits: 'current.parts', command: null,
-        act: expect.stringContaining('Obtain the assemble and parts-check arguments from the operator and prepare green output in a fresh outputs/parts.next.'),
+        act: expect.stringContaining(`Preserve the occupied ${PARTS_STAGE} at an unused path before rebuilding.`),
       });
       expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
     }
@@ -188,7 +188,7 @@ function expectCleanAccepted(dir: string, now: number) {
   });
 }
 
-test('#1288 next walks a changed bound layer to the Parts rebuild advisory', () => {
+test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', () => {
   const dir = publicExample();
   expectCleanAccepted(dir, START);
   expect(handoff(dir, null, START).ok).toBe(true);
@@ -233,6 +233,8 @@ test('#1288 next walks a changed bound layer to the Parts rebuild advisory', () 
   expect(arr(obj(amended.plan).steps).map(obj).filter(row => row.status === 'pending').map(row => row.id))
     .toEqual(replayCases.part.resets);
 
+  // Preserve this advisory case now that an unoccupied path admits a config-driven rebuild.
+  mkdirSync(join(dir, PARTS_STAGE));
   const { advances, counts } = walk(dir, START, { stopAtPartsAdvisory: true });
   expect(advances).toEqual([]);
   expect(counts.status).toBeGreaterThan(0);

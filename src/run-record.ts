@@ -292,6 +292,18 @@ export function validateRunRecord(
   return { spec, record: parsed };
 }
 
+/** Candidate manifest or source paths under the two published assemble receipt conventions. */
+export function assembleInputPaths(out: string, raw: string, role: string): {
+  outRelative: string; projectRelative: string; legacyManifest?: string;
+} {
+  const projectRelative = posix.normalize(raw);
+  return {
+    outRelative: posix.join(out, raw),
+    projectRelative,
+    ...(role === 'full' || role === 'head' ? { legacyManifest: posix.join(projectRelative, 'layers.json') } : {}),
+  };
+}
+
 /** The producer already selected the files. Only rebase their paths and collapse identical bindings. */
 export function assembleWrapperPngBindings(
   run: JsonObject, at: string, inputs: ReadonlyMap<string, string>, outputRoots: readonly string[],

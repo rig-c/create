@@ -36,7 +36,7 @@
   },
   {
     "file": "tests/amendment-replay.test.ts",
-    "name": "#1288 next walks a changed bound layer to the Parts rebuild advisory",
+    "name": "#1288 next walks a changed bound layer to the occupied Parts staging advisory",
     "reason": "Replays a producer-bound layer edit through the offered commands and checks transitive staleness and the operator rebuild boundary"
   },
   {

@@ -437,9 +437,10 @@ it means they look again.
 Record the current rig and inspect it at a fixed view before discussing
 direction. Share the recorded rig's Review link once in chat at the
 rig handoff. After recording fresh motion and advancing to `direction`, offer `post_composition`
-options in chat. Each option describes the framing, background and what
+options in chat (`rig-create next` lists the concrete options and **Other**, leaving `auto` out of what it shows the owner). Each option describes the framing, background and what
 plays, including the camera and exact take length. Retain the option file
 and record its raw hash, the selected option ID and the owner's words. If
+the owner answers “you decide”, relay that delegation with `--pick post_composition=<auto-option-id>` and `--owner-chat`: the writer resolves the pick at record time to the set's `recommended` option, storing the concrete recommended `option_id` (and its `shown`, `verbatim`, `asks` and `value`) alongside `owner_delegated: true` (`POST_DELEGATION_NO_RECOMMENDED` refuses if the set has no `recommended` option). If
 the owner selects **Other**, use their words to draft concrete options,
 register a fresh set and relay the resulting pick. Keep reading `next`
 through the direction work. Option sets keep the `post-interview` stage
@@ -873,8 +874,14 @@ whose ask id is its question id. A waypoint uses exactly its applicable
 `WAYPOINT_ASKS` in table order. Motion's game-state asks depend on rig_type;
 assemble includes ground if any offered projection is visible. Sets offering
 both core and visible must make the ground combinations explicit. Other and
-auto are required entries in the file format. For `post_composition` and
-retained reserved post questions, relay a concrete owner choice. The writer refuses an auto pick with
+auto are required entries in the file format (`next` hides `auto` when listing
+`post_composition` options for the owner). If the owner delegates `post_composition`
+in chat, relay `--pick post_composition=<auto-option-id>` with `--owner-chat`;
+`interview-answer` resolves it to the set's `recommended` option at record time
+and sets `owner_delegated: true` on the answer (refusing with
+`POST_DELEGATION_NO_RECOMMENDED` when the set has no `recommended` option).
+`interview-decision` on post questions and an auto pick on retained
+`camera_depth` or `post_timing` questions refuse with
 `POST_OWNER_CHOICE_REQUIRED`. Each ask has at least two value options and
 exactly one recommended value option with a nonempty reason.
 
@@ -1004,6 +1011,7 @@ a recommendation. Unadopted projects keep the earlier derived-answer rules.
 
 | Answer field | Writer and meaning |
 | --- | --- |
+| `owner_delegated` | Set to `true` by `interview-answer post_composition` when the owner delegates (`--pick post_composition=<auto-option-id>` with `--owner-chat --said-at --relayed-by`; without owner-chat evidence the writer refuses `POST_OWNER_CHOICE_REQUIRED`). The writer resolves `choice.picks[0]` (its `option_id` and `shown`), `verbatim`, `asks` and `value` to the set's `recommended` value option (`delegated` stays `false`), so downstream readers read only the concrete option id. `check` accepts `owner_delegated` only as `true` on `post_composition` together with relayed owner-chat fields (`owner_words`, `said_at`, `relayed_by`) and a concrete `option_id` equal to the retained set's `recommended` option id. Omitted on direct picks. |
 | `refusal_baseline` | The answer writer records the pre-pending refusal multiset as `{code, path, count}[]` when auto or unresolved Other is selected. Entries have nonempty strings and positive integer counts. The record is retained when decided and in history. Each new pending answer gets a fresh baseline. Older pending answers without it keep the strict current-state comparison. |
 
 ### Public writers and review ingestion

@@ -717,6 +717,21 @@ function validateAnsweredContext(dir: string, project: JsonObject, set: JsonObje
   validateContextReopens(reopens, set, drafted, at);
 }
 
+export function recommendedValueOption(options: readonly JsonObject[]): JsonObject | undefined {
+  return options.find(o => o.kind === 'value' && o.recommended === true);
+}
+
+export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
+  if (!('owner_delegated' in answer)) return true;
+  const ask = objects(set.asks)[0];
+  const recommended = recommendedValueOption(objects(ask?.options));
+  const pick = isObject(answer.choice) ? objects(answer.choice.picks)[0] : undefined;
+  return itemId === 'post_composition' && answer.owner_delegated === true && !projected.delegated && projected.pending.length === 0
+    && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
+    && !ownerChatAuthorityFinding(answer, 'interview.post.items[post_composition].guide', answer.owner_words)
+    && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id;
+}
+
 export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): JsonObject {
   if (!isObject(answer.choice)) badChoice('choice must be an object');
   refusalBaseline(answer);
@@ -727,6 +742,9 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   const projected = selection(set, choice);
   if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || answer.verbatim !== choiceVerbatim(objects(choice.picks), choice.note)
     || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
+  if (!ownerDelegationValid(item.id, set, answer, projected)) {
+    badChoice("owner_delegated requires true on post_composition with relayed owner chat and the set's recommended value option");
+  }
   if (projected.pending.length && item.path !== 'intake.choice.answer') {
     const stage = approvalStageOfGuide(item.id,item.kind === 'post',true);
     const reopens = collectReopens(project,[]).filter(r => r.at <= date(answer.at));
@@ -918,8 +936,15 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
     }
     const answers: { answer: JsonObject; path: string; current: boolean }[] = objects(item.record.history).map((answer,i) => ({ answer, path: `${item.path}.history[${i}]`, current: false }));
     if (item.state.state === 'user' || item.state.state === 'delegated') answers.push({ answer: item.state.answer, path: item.path, current: true });
+    else if (isObject(item.raw) && 'owner_delegated' in item.raw) {
+      ctx.refusals.push(finding(new ChoiceError('INTERVIEW_CHOICE_INVALID', 'owner_delegated requires a post_composition choice'), item.path));
+    }
     let picked: JsonObject | undefined;
     for (const { answer, path, current } of answers) {
+      if (answer.choice === undefined && 'owner_delegated' in answer) {
+        ctx.refusals.push(finding(new ChoiceError('INTERVIEW_CHOICE_INVALID', 'owner_delegated requires a post_composition choice'), path));
+        continue;
+      }
       if (answer.choice !== undefined) {
         try {
           const set = validateChoice(ctx.dir, ctx.project, item, answer, legacyScene(ctx, path));

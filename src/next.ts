@@ -2391,9 +2391,9 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     code: r.code,
     field: r.path,
     message: r.message,
-    fix: r.code === 'INTERVIEW_OPTIONS_STALE' && r.path.startsWith('interview.post.') && isObject(project.current)
+    fix: r.remedy ?? (r.code === 'INTERVIEW_OPTIONS_STALE' && r.path.startsWith('interview.post.') && isObject(project.current)
       ? `restore the named bindings and redraft against the live ${postContextKind} context (from rig-create next) with interview-options`
-      : remedyForFinding(r.code, r.message),
+      : remedyForFinding(r.code, r.message)),
   }));
 
   const riggingDraft = effectiveStage === 'rigging' ? asArray(project.drafts).filter(isObject).at(-1) : undefined;

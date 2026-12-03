@@ -8,6 +8,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, collectItems, collectSignoffs, collectionQuestion, loadCollection, isDecision, isObject, type Ctx, type Finding, type Item } from './check.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, currentRigFileBinding, isRunRecordFile, outputSetHash } from './current.ts';
 import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { DirectionError, directionJson } from './direction.ts';
@@ -836,10 +837,8 @@ function unavailableWind(path: string, invalidMotion?: ReturnType<typeof readCom
   const why = invalidMotion
     ? `Parts rejected the bound motion ${invalidMotion.path}: ${invalidMotion.diagnostic}`
     : 'Parts physics-only clips are unavailable for the bound rig motion';
-  return {
-    code: 'INTERVIEW_OPTIONS_STALE', path,
-    message: `${path}: ${why}; restore the recorded motion and use the pinned Parts producer before registering composition options`,
-  };
+  return withProjectRestore('INTERVIEW_OPTIONS_STALE', path, why,
+    'If rebuilding, use the pinned Parts producer and rig-create record rig before redrafting composition options.');
 }
 
 export function postCompositionWindFindings(dir: string, project: JsonObject, set: JsonObject, path: string,

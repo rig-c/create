@@ -133,8 +133,15 @@ test('#1122 reopen lapse remedies name surviving routes or read-only status with
     expect(warning.message).not.toContain('--from-review');
     expect(warning.message).not.toContain('--draft');
     expect(warning.message).not.toContain('--version');
-    if (warning.code === 'REOPEN_SIGNOFF_LAPSED') expect(warning.message).toContain('--owner-chat');
-    else expect(warning.message).toContain('read-only');
+    expect(warning.message).not.toContain('--checkpoint');
+    if (warning.code === 'REOPEN_SIGNOFF_LAPSED') {
+      const remedy = warning.path === 'signoffs[0]'
+        ? 'retain the lapsed signature and use step-status to continue progress'
+        : '--owner-chat';
+      expect(warning.message).toContain(remedy);
+    } else {
+      expect(warning.message).toContain('read-only');
+    }
   }
 });
 

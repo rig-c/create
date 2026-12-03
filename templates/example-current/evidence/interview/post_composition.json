@@ -4,12 +4,12 @@
   "question": "post_composition",
   "stage": "post-interview",
   "drafted_by": "agent",
-  "drafted_at": "2026-12-03T00:00:37.000Z",
+  "drafted_at": "2026-12-03T00:00:38.000Z",
   "context": {
     "kind": "current-rig",
     "target": {
       "subject": "current.rig",
-      "record_sha256": "01c8327b959223ab177a29aa0026e3ebaa96e897a1d1bbc4ffed85c0ef72dcd9",
+      "record_sha256": "a7713ee9083d98445f381fa4148948167901f45801cf8eeae172377f035ae29b",
       "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
     },
     "signoff_at": "2026-12-03T00:00:33.000Z",

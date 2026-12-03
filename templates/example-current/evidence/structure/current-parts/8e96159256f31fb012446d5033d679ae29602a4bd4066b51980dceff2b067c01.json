@@ -2,7 +2,7 @@
   "schema": "rig-create/structure-decisions@0",
   "target": {
     "subject": "current.parts",
-    "record_sha256": "a5826b793e6bccbd0ad50fe7e2754ebe3c53d8b1341ac3aa3991478920af52f8",
+    "record_sha256": "8e96159256f31fb012446d5033d679ae29602a4bd4066b51980dceff2b067c01",
     "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
   },
   "run": {

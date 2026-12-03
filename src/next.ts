@@ -13,7 +13,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import { accessSync, constants, type Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
@@ -35,6 +35,8 @@ import {
   isCurrentPathProject,
   isObject,
   loadCollection,
+  PLANNED_MOTION_RENDER_MISSING,
+  PLANNED_SEETHROUGH_LAYERS_MISSING,
   postNotPassed,
   type CheckReport,
   type Finding,
@@ -944,6 +946,22 @@ function candidateStepStatus(
   const checked = checkProject(dir, clone, { now, forwardWrite: false, readOnly: true });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
   return `rig-create step-status ${shellWord(stepId)} ${nextStatus} ${shellWord(dir)} --by agent`;
+}
+
+function layersOutputMove(dir: string, project: JsonObject): NextMove {
+  const field = 'plan.steps[seethrough]';
+  const retained = 'inputs/layers';
+  const source = shellWord(typeof project.painting === 'string' ? project.painting : '<registered-painting>');
+  const runs = asArray(project.derived).filter(isObject).flatMap(entry =>
+    entry.kind === 'run' && typeof entry.path === 'string' ? [entry.path] : []);
+  const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
+  const register = (path: string) => `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(path)}`;
+  if (folder && !runs.includes(folder)) return { role: 'agent', field, awaits: field, command: register(folder),
+    act: 'Bind the prepared layers for the registered painting before marking seethrough done.' };
+  const target = existsSync(join(dir, retained)) || runs.includes(retained) ? '<new-layer-folder>' : retained;
+  return { role: 'producer', field, awaits: field,
+    command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
+    act: `Prepare the See-through output or export an authored PSD. Restore any missing previously bound files first. Then bind the run with ${register(target)}.` };
 }
 
 function nextStageInOrder(project: JsonObject, currentStage: string, noPost = false): string | null {
@@ -2097,8 +2115,12 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         && (replaceLapsedDirection || (adoptedInputs && needsDirection) || reviseTiledDirection
           || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
-      const motionAtBoundary = needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
-        || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item)));
+      const repairMotion = [...report.refusals, ...report.warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
+      const motionRepairCheck = { warnings: report.warnings,
+        refusals: report.refusals.filter(finding => finding.path !== 'current.motion' && !finding.path.startsWith('current.motion.')) };
+      const motionWork = currentPath && project.stage === 'motion' && steps.some(step => step.id === 'motion' && step.phase === 'rig');
+      const motionAtBoundary = motionWork || (needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
+        || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item))));
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
         if (awaitingAmendedMotion && kind === 'direction') return [];
@@ -2115,12 +2137,20 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const adoption = reviseDirection || rebuild || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
+        if (kind === 'motion' && repairMotion && !stale('rig')
+          && currentAdvanceOutputFinding(dir, project, 'rig-review', motionRepairCheck) === undefined) {
+          const producer = currentPostOutputMove(dir, project, kind);
+          if (producer) return [[kind, { producer, usesAdoptedInputs: adoptedRig }]] as const;
+        }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
         let producer: NextMove | undefined;
-        if (kind === 'motion' && (reviseDirection || motionAtBoundary)) {
+        if (kind === 'motion' && (reviseDirection || motionAtBoundary)
+          && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined) {
           producer = currentPostOutputMove(dir, project, kind);
         } else if (kind === 'parts' || kind === 'rig') {
-          if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')) {
+          if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')
+            && !(kind === 'parts' && derived.moves.some(move => move.field === 'plan.steps[seethrough]'))
+            && !(kind === 'rig' && derived.moves.some(move => move.command?.endsWith(' --physics-required')))) {
             producer = currentBuildMove(dir, project, kind, now);
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
@@ -2262,7 +2292,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     awaits: [...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
     moves: [...repairs, ...next.moves, ...commentMoves],
   };
-  const finished = combined.accepted && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
+  const finished = combined.accepted && combined.refusals.length === 0
+    && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
   const directionComments = report.feedback.flatMap(feedback => feedback.open_direction_comment ?? []);
   let result = withCurrentComments(dir, project, {
     ...combined, accepted: finished,
@@ -2363,7 +2394,9 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
     || w.code === PLANNED_RIG_PHYSICS_MISSING
+    || w.code === PLANNED_RIG_PHYSICS_UNAVAILABLE
     || w.code === PLANNED_RIG_PHYSICS_UNDECLARED
+    || w.code === PLANNED_MOTION_RENDER_MISSING
     || w.code === RIG_PARTS_MEMBERSHIP_CHANGED
     || isCurrentInputCoverageWarning(w)
     || (!numberedReadOnly && ['FEEDBACK_OPEN', 'REOPEN_SIGNOFF_LAPSED', 'REOPEN_VERDICT_LAPSED'].includes(w.code)));
@@ -2516,8 +2549,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, project, item));
   const carryOverValueMoves = allUnansweredValueMoves.filter(move => !openInterviewPaths?.has(move.field));
   const openPartsFields = needsPartsInterview ? new Set(partsItems.map(item => item.path)) : undefined;
+  const outputRefusals = new Set<string>([PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING,
+    PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED]);
+  const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
-    : !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+    : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+      && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const physicsMoves: NextMove[] = [];
   if (currentPath && stage !== PAUSED_STAGE) {
@@ -2525,17 +2562,23 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     const physicsFindings = workingOnRig ? [...report.refusals, ...warnings] : report.refusals;
     const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
+    const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
     const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
       || (workingOnRig && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
     if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise));
-    if (missing) {
-      physicsMoves.push({ ...revise, command: null, act: 'If the plan still calls for physics, build, check and record a rig with physics constraints.' },
+    if (missing || unavailable) {
+      const build = currentBuildMove(dir, project, 'rig', now);
+      physicsMoves.push({ ...build, act: `If the plan requires physics, build and check a rig with physics constraints and record its packed report. ${build.act}` },
         ...physicsChoiceMoves({ ...revise, act: 'Use this only if the plan changes.' }, [false]));
     }
   }
+  const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
+    && ['in-progress', 'at-checkpoint'].includes(String(step.status)));
+  const layersMoves = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
+    || (layersStep && candidateStepStatus(dir, project, 'seethrough', 'done', now) === null)) ? [layersOutputMove(dir, project)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
   const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);
@@ -2563,7 +2606,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const interviewCanContinue = holes.length === 0
       && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
-    const moves = [...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
+    const moves = [...layersMoves, ...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
     if (currentPath && stage !== PAUSED_STAGE && stageIndex(effectiveStage) >= stageIndex('post')
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
@@ -2623,7 +2666,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const addAwait = (target: string): void => {
     if (!awaitsList.includes(target)) awaitsList.push(target);
   };
-  const moves: NextMove[] = [...physicsMoves, ...carryOverValueMoves, ...depthMoves, ...registrations];
+  const moves: NextMove[] = [...layersMoves, ...physicsMoves, ...carryOverValueMoves, ...depthMoves, ...registrations];
   moves.forEach(move => addAwait(move.awaits));
   if (effectiveStage === 'parts-review') {
     const draftState = partsDraftEvidenceMoves(dir, project, effectiveStage, now);

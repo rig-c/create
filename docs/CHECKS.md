@@ -521,6 +521,12 @@ the project record. Relative `--config` paths resolve beside that record.
 
 Exit `1`. Each names its object in `path`.
 
+The current writer checks the planned Layers, motion and physics outputs
+before recording `done`. Stage advance rechecks completed rows. Older stage
+names on a current project still show the same findings. On mixed records,
+numbered status history retains its existing checks. A new step-status
+completion puts that row under the current output checks.
+
 | Code | Fires when | Clear it by |
 | --- | --- | --- |
 | `PROJECT_JSON_MISSING` | no `project.json` in the folder | run in a project folder, or name one |
@@ -560,8 +566,11 @@ Exit `1`. Each names its object in `path`.
 | `STEP_BASIS_SILENT` | `rests_on` names an item that has no answer | answer the item (it is also reported on its own) |
 | `PLAN_STEP_PREDATES_ANSWER` | a rigging-interview or post-interview step predates its recorded basis. On the current path the first recorded answer establishes answer-before-draft chronology whether or not the stage was signed. Numbered steps retain the latest-answer check when no live stage signoff covers them. For an unstamped rigging step, an earlier `rigging_drafted_at` also proves staleness. An answer dated before `PLAN_STEP_ANSWER_SINCE` warns | record the answer, then use `plan revise <id>`. For completed work, use `plan replace <id>` and retain the prior definition in history. A numbered project may need an owner amendment first |
 | `PLAN_STEP_DRAFT_DATE_UNKNOWN` | WARN for a step without a live covering stage signoff when neither the step nor its latest same-id revision dates the current definition and the shared rigging plan date cannot prove it precedes the answer. Post steps have no shared draft date | review the recorded answer. Use `plan revise <id>` for unfinished work or the completed-step replacement procedure above |
-| `PLANNED_RIG_PHYSICS_UNDECLARED` | a completed current `plan.steps[constraints]` lacks a boolean `physics_required`. WARN at `motion`, refusal at the `motion` to `direction` boundary and after that advance | use `rig-create plan revise constraints --by agent` with `--physics-required` or `--no-physics-required` to match the plan |
-| `PLANNED_RIG_PHYSICS_MISSING` | `plan.steps[constraints].physics_required` is `true` and the packed gate of the bound, successful Core `check/build-report.json` (`build-report/1`) reports exactly zero `physicsConstraints`. A completed current row refuses at the `motion` to `direction` boundary and after that advance. Other occurrences WARN | build and record the rig with physics constraints, or use `rig-create plan revise constraints --by agent --no-physics-required` if the plan changes |
+| `PLANNED_SEETHROUGH_LAYERS_MISSING` | a done current `plan.steps[seethrough]` has no verified `derived` run for the registered painting with a readable `layers.json` manifest | restore the bound run, or export the prepared layers and use `rig-create derived add --source <painting> --file <run folder>` |
+| `PLANNED_MOTION_RENDER_MISSING` | a done current `plan.steps[motion]` has no verified `current.motion` inventory with a bound `rigc-frames/1` report | restore the recorded files, or render and use `rig-create record motion --from <render out>` |
+| `PLANNED_RIG_PHYSICS_UNDECLARED` | a done current `plan.steps[constraints]` lacks a boolean `physics_required` | use `rig-create plan revise constraints --by agent` with `--physics-required` or `--no-physics-required` to match the plan |
+| `PLANNED_RIG_PHYSICS_MISSING` | `plan.steps[constraints].physics_required` is `true` and the packed gate of the bound, successful Core `check/build-report.json` (`build-report/1`) reports exactly zero `physicsConstraints`. A done current row refuses. Other occurrences WARN | build and record the rig with physics constraints, or use `rig-create plan revise constraints --by agent --no-physics-required` if the plan changes |
+| `PLANNED_RIG_PHYSICS_UNAVAILABLE` | a done current `plan.steps[constraints]` requires physics but the bound, successful packed Core report supplies no readable nonnegative integer `physicsConstraints` | check and record the rig with the producer report that attests the count |
 | `STEP_NOT_A_WAYPOINT` | a `rig` step's `id` is not a waypoint id | one step per waypoint, named after it |
 | `STEP_MISSING_FOR_WAYPOINT` | the plan is signed, a waypoint has a guide or a delegation, and no rig step has its id | add the step, or answer the waypoint not applicable if the plan does not pass it |
 | `GUIDE_PARTIAL_UNMARKED` | a user guide has `agent_decision` without nonempty `covers` | name the delegated remainder in `agent_decision.covers` and write its value and reasoning before plan approval |

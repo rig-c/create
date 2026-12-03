@@ -11,7 +11,7 @@ import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from 
 import { checkCommentClosures, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
-import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause } from './stage-progress.ts';
+import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
 import { checkPartsChecks } from './parts-check.ts';
 import { pendingPublicationHoles } from './job-outbox.ts';
 import { checkSignoffAnswers } from './signoff-answers.ts';
@@ -69,7 +69,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, isCurrentProject, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
@@ -495,6 +495,9 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
       || ((item.state.state === 'user' || item.state.state === 'delegated') && !stepPlanValue(project, item, item.state.answer))));
   return !usesLegacyRigInterview;
 }
+
+export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISSING';
+export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
 
 function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[]): string {
   const current = isObject(project.current) ? project.current : {};
@@ -1086,7 +1089,24 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkAnswers(ctx, currentPath);
   checkOverrides(project, collection, refusals, warnings);
   checkAskCoverage(ctx);
-  if (!options.recordPublication) checkPreparedInputs(ctx);
+  const needsStepOutputs = currentPath && (isCurrentProject(project) || matchesStageValues(project.stage_values, STAGE_VALUES));
+  const numberedOutputs = hasNumberedOutputs(project);
+  const done = (id: string): boolean => needsStepOutputs && steps.some(step => {
+    if (step.id !== id || step.phase !== 'rig' || step.record.status !== 'done') return false;
+    const transition = asArray(step.record.status_history).at(-1);
+    // Adopting or rebuilding a numbered output does not rewrite its old step history.
+    return !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA && transition.status === 'done');
+  });
+  const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
+  const layersDone = done('seethrough');
+  if (!options.recordPublication) {
+    const boundLayers = checkPreparedInputs(ctx, layersDone);
+    if (layersDone && !boundLayers) {
+      const path = 'plan.steps[seethrough]';
+      refusals.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
+        message: `${path}: the completed step needs the See-through run with a bound layers.json for the project painting. Restore the recorded run or record it with rig-create derived add --source <painting> --file <run-folder>.` });
+    }
+  }
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);
   checkCheckpointEvidence(dir, project, refusals);
@@ -1106,14 +1126,20 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const currentInfo: { motionProvenance?: JsonObject } = {};
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    const motionDone = done('motion');
+    const current = isObject(project.current) ? project.current : {};
+    const recordedMotionNeedsCheck = rigWork && current.motion !== undefined
+      && steps.some(step => step.id === 'motion' && step.phase === 'rig');
+    if ((motionDone || recordedMotionNeedsCheck) && !hasRecordedMotionRender(dir, project)) {
+      const path = 'plan.steps[motion]';
+      (motionDone ? refusals : warnings).push({ code: PLANNED_MOTION_RENDER_MISSING, path,
+        message: `${path}: the step needs the verified frame inventory bound by current.motion before done. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` });
+    }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     if (constraints) {
-      const crossed = currentPath && (effectiveCursor === 'direction' || effectiveCursor === 'accepted')
-        && asArray(project.advances).some(move => isObject(move) && move.order === PROJECT_STAGE_ORDER
-          && move.from_stage === 'motion' && move.stage === 'direction');
-      const requireDeclaration = currentPath && constraints.record.status === 'done' && (crossed || effectiveCursor === 'motion');
-      const finding = plannedRigPhysicsFinding(dir, project, constraints, requireDeclaration);
-      if (finding) (crossed && requireDeclaration ? refusals : warnings).push(finding);
+      const requireDeclaration = done(PHYSICS_PLAN_STEP);
+      const finding = plannedRigPhysicsFinding(dir, project, constraints, requireDeclaration || (rigWork && current.rig !== undefined));
+      if (finding) (requireDeclaration ? refusals : warnings).push(finding);
     }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {

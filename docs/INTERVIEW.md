@@ -45,14 +45,22 @@ No check reads the sections.
 | `motion` | `motion` |
 | `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
-Before building the rig, declare whether the current executable `constraints`
-row calls for physics. Use `plan add`, `plan revise` or `plan replace` with
-`--physics-required` to store `true` or `--no-physics-required` to store `false`.
-The move from `motion` to `direction` requires the declaration on a completed
-row. When the declaration is `true` and the successful, bound packed Core
-build report counts zero physics constraints, build and record the rig with
-physics constraints. If the plan changes, revise the row with the matching
-flag. An unreadable count does not establish a zero count.
+Record the output before marking each of these current plan rows done. The
+stage advance checks the done rows again, including a direct advance from
+`motion` to `accepted` when no direction work applies.
+
+- `seethrough` needs its See-through run and `layers.json` bound to the registered
+  painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
+  Use `rig-create derived add --source <painting> --file <folder>` for either
+  input route. Keep the folder under `inputs/` when a clone must carry it.
+- `motion` needs the recorded render. Render the recorded rig and run
+  `rig-create record motion --from <render out>` before `step-status motion done`.
+- `constraints` needs an explicit physics declaration. Before the rig build,
+  use `plan add`, `plan revise` or `plan replace` with `--physics-required` to
+  store `true` or `--no-physics-required` to store `false`. A `true` declaration
+  needs a positive count from the bound, successful packed Core build report.
+  Zero and unreadable counts have distinct findings. Use `plan revise` if the
+  plan changes.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...

@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync } from './check-reads.ts';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
+import { literalFile } from './choices.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { sourceSha256, type FileBinding } from './parts-verdict.ts';
 import { checkDerivedReceipt, checkPlateRegistrations, derivedReceiptExtraBindings, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
@@ -216,11 +217,38 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
 }
 
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
-export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>): void {
+export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers = false): boolean {
+  let boundLayers = false;
   asArray(ctx.project.derived).forEach((entry, i) => {
-    if (isObject(entry)) checkPreparedInput(ctx, entry, `derived[${i}]`);
+    if (!isObject(entry)) return;
+    const before = ctx.refusals.length + ctx.warnings.length;
+    checkPreparedInput(ctx, entry, `derived[${i}]`);
+    if (!readLayers || boundLayers || entry.kind !== 'run' || before !== ctx.refusals.length + ctx.warnings.length) return;
+    const painting = ctx.project.painting;
+    const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+    if (typeof painting !== 'string' || !sources.some(source => isObject(source) && typeof source.path === 'string'
+      && resolve(ctx.dir, source.path) === resolve(ctx.dir, painting)) || typeof entry.path !== 'string') return;
+    // The existing run check binds every member, including this report. Read its
+    // wrapper shape only; Parts owns interpretation of layers and measurements.
+    const members = new Map(asArray(entry.members).filter(isObject).map(member => [member.path, member.sha256]));
+    const digest = members.get('layers.json');
+    if (typeof digest !== 'string') return;
+    try {
+      const file = relative(ctx.dir, resolve(ctx.dir, entry.path, 'layers.json')).split(sep).join('/');
+      const bytes = readFileSync(literalFile(ctx.dir, file));
+      if (hash(bytes) !== digest.toLowerCase()) return;
+      const report = JSON.parse(bytes.toString('utf8')) as Json;
+      if (!isObject(report)) return;
+      const { width, height, layers } = report;
+      boundLayers = typeof width === 'number' && Number.isSafeInteger(width) && width > 0
+        && typeof height === 'number' && Number.isSafeInteger(height) && height > 0
+        && Array.isArray(layers) && layers.length > 0 && layers.every(layer => isObject(layer)
+          && nonempty(layer.name) && memberPath(layer.filename)
+          && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)));
+    } catch { /* The done row needs a readable, bound report. */ }
   });
   checkPlateRegistrations(ctx);
+  return boundLayers;
 }
 
 export const DERIVED_HELP = `derived add [<project dir>] --source <file> [--source <file> …] --file <file> [--operation <text>] [--receipt <path>] [--json]

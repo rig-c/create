@@ -153,6 +153,8 @@ export function generateExampleCurrent(
   status(partsSteps, 'in-progress');
   copy(join(producer, 'config.json'), assembleConfig);
   copy(join(producer, 'layers'), layers);
+  parts('layers', layers);
+  write(['derived', 'add', dir, '--source', painting, '--file', layers], ['derived', 'add']);
   parts('assemble', '--source', painting, '--full', layers, '--config', assembleConfig, '--out', 'outputs/parts.next');
   parts('check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
   status(partsSteps, 'done');
@@ -180,12 +182,13 @@ export function generateExampleCurrent(
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
   replay?.recordedRig(dir);
-  status(rigSteps, 'done');
+  status(rigSteps.filter(step => step !== 'motion'), 'done');
   sign('rig-review');
   put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
   produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
     '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
   record('motion', []);
+  status(['motion'], 'done');
   advance('direction');
   propose('direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.\n');
   const plate = 'inputs/background.png';

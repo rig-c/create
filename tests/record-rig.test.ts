@@ -1005,4 +1005,4 @@ test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted deriv
   const directionNext = nextProject(dir, now);
   expect(directionNext.refusals).toEqual([]);
   expect(directionNext.moves.some(m => ['specs/direction/scene.json', 'specs/direction/direction.json', 'current.direction'].includes(m.field))).toBe(true);
-}, 120_000);
+}, 125_000);

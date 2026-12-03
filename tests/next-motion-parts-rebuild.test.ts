@@ -38,9 +38,14 @@ test.each([
     writeFileSync(path, `${JSON.stringify({ ...readJson(path), motion_seams: seams })}\n`);
   }
 
+  const node = Bun.which('node');
+  const env = {
+    PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(delimiter),
+    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+  };
   if (issue === '#1390') {
     const rig = run([join(import.meta.dir, '../node_modules/.bin/rig-parts'), 'rig',
-      '--config', 'specs/rig/config.json', '--parts', 'outputs/parts/rig', '--out', 'outputs/rig.next'], dir, {});
+      '--config', 'specs/rig/config.json', '--parts', 'outputs/parts/rig', '--out', 'outputs/rig.next'], dir, env);
     expect(rig.code).not.toBe(0);
     expect(`${rig.stdout}\n${rig.stderr}`).toContain('ASSEMBLY_CONFIG_STALE');
   }
@@ -76,11 +81,7 @@ test.each([
   expect(human.exit, human.stderr).toBe(0);
   expect(human.stdout).toContain(command);
 
-  const node = Bun.which('node');
-  const replay = run(['/bin/sh', '-c', command], dir, {
-    PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(delimiter),
-    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
-  });
+  const replay = run(['/bin/sh', '-c', command], dir, env);
   expect(replay.code, `${replay.stdout}\n${replay.stderr}`).toBe(0);
   expect(readJson(join(dir, 'outputs/parts/rig/parts.json')).motion_seams).toEqual(seams);
 

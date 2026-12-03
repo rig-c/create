@@ -16,8 +16,9 @@ an optional signoff. Work proceeds through the checks and writers.
    and the page updates in place.
 3. List or wait for finalized comment acts. Ingest each comment-only
    `act@10` through `comment --from-review <actId>`. It retains the
-   comment and the files seen by content hash. If you address it, use
-   `comment --close` to record the changed files and their hashes.
+   comment and the files seen by content hash. Use `comment --close` to
+   record the changed files and their hashes or explain why the output
+   was kept as is.
 4. If the host stops, restart it with the same project, reviewer and role,
    then reconcile before further bound writes. Close when finished. See
    [Job retirement](JOB-RETIREMENT.md) for recovery across pin changes.
@@ -29,6 +30,7 @@ rig-create job open [<dir>] --reviewer <id> --role owner|delegate --current <par
 rig-create job acts [<dir>] [--json] [--wait [--timeout-ms <ms>]]
 rig-create comment --from-review <actId> [<dir>]
 rig-create comment --close <index> [<dir>] --act-sha256 <hash> --after <path>=<hash>
+rig-create comment --close <index> [<dir>] --act-sha256 <hash> --no-change --reason <text>
 rig-create job reconcile [<dir>]
 rig-create job withdraw-act <actId> [<dir>] --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
 rig-create job close [<dir>] [--retire-refused]

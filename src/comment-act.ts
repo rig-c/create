@@ -27,6 +27,10 @@ import { readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
+const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256>';
+const CHANGED_FILES_USAGE = `${CLOSE_USAGE} --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]`;
+const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) [--by agent] [--json]`;
+
 export const COMMENT_HELP = `comment:
   rig-create comment --from-review <actId> [<dir>] [--config <path> | --candidate-job <id>] [--json]
     Records a Review comment-only act (rig-review/act@10) as one comments[] entry: the words and pins,
@@ -36,9 +40,11 @@ export const COMMENT_HELP = `comment:
     A numbered rig carrier requires a project-relative working --config on first application. Both return two Parts commands. A comment pins
     nothing. WARN COMMENT_COMMIT_MISMATCH when the declared commit does not hold the declared record;
     the comment is kept with record.commit null.
-  rig-create comment --close <index> [<dir>] --act-sha256 <sha256> --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]
+  ${CHANGED_FILES_USAGE}
     Records a comment_closures[] entry binding comments[<index>], its retained act sha256, and the
-    content hashes of the files changed in response.`;
+    content hashes of the files changed in response.
+  ${NO_CHANGE_USAGE}
+    Records a no-change closure with the reason for keeping the output as is.`;
 
 export interface CommentHooks {
   /** Test adapter for the finalized act fetch; decoding and identity checks still apply. */
@@ -89,11 +95,12 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
   let reason: string | undefined;
   let reasonFile: string | undefined;
   let json = false;
+  let noChange = false;
   const afterSpecs: string[] = [];
   const positional: string[] = [];
   const usage = (): never => refuse(
     'COMMENT_OPTION_INVALID',
-    'project.json.comment_closures: usage: rig-create comment --close <index> [<dir>] --act-sha256 <sha256> --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]',
+    `project.json.comment_closures: usage: ${CHANGED_FILES_USAGE} or ${NO_CHANGE_USAGE}`,
     USAGE_EXIT,
   );
   for (let i = 0; i < args.length; i++) {
@@ -102,6 +109,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     else if (arg === '--close') { if (closeRaw !== undefined) usage(); closeRaw = args[++i]; if (!closeRaw || closeRaw.startsWith('--')) usage(); }
     else if (arg === '--act-sha256') { if (actSha256 !== undefined) usage(); actSha256 = args[++i]; if (!actSha256 || actSha256.startsWith('-')) usage(); }
     else if (arg === '--after') { const val = args[++i]; if (!val || val.startsWith('-')) usage(); afterSpecs.push(val); }
+    else if (arg === '--no-change') { if (noChange) usage(); noChange = true; }
     else if (arg === '--by') { if (by !== undefined) usage(); by = args[++i]; if (!by || by.startsWith('-')) usage(); }
     else if (arg === '--reason') { if (reason !== undefined || reasonFile !== undefined) usage(); reason = args[++i]; if (reason === undefined) usage(); }
     else if (arg === '--reason-file') { if (reason !== undefined || reasonFile !== undefined) usage(); reasonFile = args[++i]; if (!reasonFile || reasonFile.startsWith('-')) usage(); }
@@ -123,6 +131,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       actSha256: actSha256 ?? '',
       by: by ?? 'agent',
       afterSpecs,
+      noChange,
       ...(resolvedReason === undefined ? {} : { reason: resolvedReason }),
     });
     if (replay) {
@@ -136,7 +145,8 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     next.comment_closures = [...asArray(next.comment_closures), row as unknown as Json];
     const problem = newRefusals(root, project, next, { now, verifyingCommentClosure: index })[0];
     if (problem) refuse(problem.code, problem.message);
-    const assets = eligibleBoundPaths(row.after.map(entry => entry.path));
+    const changedPaths = row.after.map(entry => entry.path);
+    const assets = eligibleBoundPaths(changedPaths);
     assertCleanProjectStep(root, ['project.json']);
     assertCleanProjectStep(root, assets, true);
     const fd = openSync(temporary, 'wx', 0o600);
@@ -145,12 +155,13 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during comment closure validation; retry against the current record');
     }
     renameSync(temporary, file);
-    const closeSubject = toolListSubject('comment close', `comments[${row.comment}] (`, row.after.map(entry => entry.path), ')');
+    const closeSubject = row.no_change ? toolSubject('comment close', `comments[${row.comment}] (no change)`)
+      : toolListSubject('comment close', `comments[${row.comment}] (`, changedPaths, ')');
     commitToolWrite(root, 'comment close', ['project.json', ...assets], original, closeSubject);
     const result = { closure: `comment_closures[${index}]`, comment: `comments[${row.comment}]`, entry: row };
     return {
       stdout: json ? JSON.stringify(result, null, 2)
-        : `comment: closed comments[${row.comment}] at ${result.closure} (${row.after.length} file hash(es))`,
+        : `comment: closed comments[${row.comment}] at ${result.closure} (${row.no_change ? 'no change' : `${row.after.length} file hash(es)`})`,
       exit: 0,
     };
   } finally {

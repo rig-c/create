@@ -37,7 +37,8 @@ test.skipIf(process.env.RIG_CREATE_NETWORK !== '1')('next text and JSON commands
   const init = run([process.execPath, CLI, 'init', dir, '--owner-language', 'en'], root, env);
   expect(init.code, init.stdout + init.stderr).toBe(0);
   expect(init.stdout).toContain('bun.lock written');
-  expect(shell('command -v rig-create', root).code).toBe(1);
+  // dash (Linux /bin/sh) returns 127 and bash returns 1 for a missing command.
+  expect(shell('command -v rig-create', root).code).not.toBe(0);
 
   const executable = join(dir, 'node_modules', '.bin', 'rig-create');
   const next = (tail: string[]) => run([executable, 'next', dir, ...tail], root, pureShellEnv());

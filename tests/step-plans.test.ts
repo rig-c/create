@@ -396,9 +396,15 @@ test('#1054 a fresh project records current parts and advances with a retained c
   const config = 'inputs/source/config.json';
   const staged = 'outputs/parts.next';
   const partsBin = join(REPO, 'node_modules/@rig-c/parts/bin/rig-parts.cjs');
+  const assembleAt = testClock.iso();
   const assembled = run([process.execPath, partsBin, 'assemble', '--source', 'inputs/source/painting.png',
-    '--full', 'inputs/source/layers', '--config', config, '--out', staged], dir, env);
+    '--full', 'inputs/source/layers', '--config', config, '--out', staged], dir, {
+    ...env, SOURCE_DATE_EPOCH: String(Math.trunc(testClock.now() / 1000)),
+  });
   expect(assembled).toMatchObject({ code: 0, stderr: '' });
+  expect(JSON.parse(readFileSync(join(dir, staged, 'run.json'), 'utf8'))).toMatchObject({
+    started_at: assembleAt, finished_at: assembleAt,
+  });
   expect(next().moves.find(move => move.field === 'current.parts')).toMatchObject({
     role: 'producer', command: expect.stringContaining('rig-parts check-parts '),
   });

@@ -17,13 +17,14 @@ import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { fixture } from './fixtures.ts';
 import { gitEnv, stagedCreateRegistry, tempDir } from './helpers.ts';
-import { runChild, runChildSync } from './child-deadline.ts';
+import { runChild, runChildSync, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
 
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
-const CHILD_TIMEOUT_MS = 25_000;
+// Hosted job 144444037599 exhausted 120.825 s with this install pending.
+const STAGED_INSTALL_TIMEOUT_MS = 250_000;
 
 function run(cmd: string[], cwd: string, env: Record<string, string>) {
-  return runChildSync(cmd, { cwd, env, timeoutMs: CHILD_TIMEOUT_MS });
+  return runChildSync(cmd, { cwd, env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS });
 }
 
 type Repo = { dir: string; env: Record<string, string>; repoRoot?: string };
@@ -308,7 +309,9 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   (pkgManifest.dependencies as JsonObject)['@rig-c/create'] = runningCreateVersion();
   delete (pkgManifest.dependencies as JsonObject)['@rig-c/review'];
   writeFileSync(join(pkgDir, 'package.json'), `${JSON.stringify(pkgManifest, null, 2)}\n`);
-  expect(run([process.execPath, 'install', '--ignore-scripts'], pkgDir, pkgRepo.env).code).toBe(0);
+  expect(runChildSync([process.execPath, 'install', '--ignore-scripts'], {
+    cwd: pkgDir, env: pkgRepo.env, timeoutMs: STAGED_INSTALL_TIMEOUT_MS,
+  }).code).toBe(0);
   git(pkgRepo, 'init', '-q');
   git(pkgRepo, 'add', '--', '.');
   seedCommit(pkgRepo, 'Seed legacy package pin');
@@ -581,7 +584,7 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   await exercise('job open', jobOpenRepo, async () => {
     const { stdout: out } = await runChild(
       [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'job', 'open', jobOpenDir, '--reviewer', 'owner', '--role', 'owner', '--current', 'parts'],
-      { cwd: jobOpenDir, env, timeoutMs: CHILD_TIMEOUT_MS, stopOnStdout: stdout => stdout.includes('published (publication ') },
+      { cwd: jobOpenDir, env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS, stopOnStdout: stdout => stdout.includes('published (publication ') },
     );
     expect(out).toContain('published (publication ');
   })();
@@ -674,4 +677,4 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
     for (const entry of entries) expect(entry.subject).not.toContain('update project.json');
   }
   expect({ ...process.env }).toEqual(callerEnv);
-}, 120_000);
+}, testTimeoutWithChild(120_000, STAGED_INSTALL_TIMEOUT_MS));

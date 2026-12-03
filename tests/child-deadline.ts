@@ -1,5 +1,14 @@
 import { constants } from 'node:os';
 
+// The hosted mesh comment test completed in 28.67 s in the slowest green
+// sample. Its 20 s child deadline cut off a later run under load.
+export const TEST_CLI_CHILD_TIMEOUT_MS = 60_000;
+
+/** Preserve the test's ordinary work allowance before a slow child and reap. */
+export function testTimeoutWithChild(existingMs: number, childMs = TEST_CLI_CHILD_TIMEOUT_MS): number {
+  return existingMs + childMs + 5_000;
+}
+
 type ChildOptions = {
   cwd: string;
   env?: Record<string, string | undefined>;

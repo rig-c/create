@@ -25,13 +25,13 @@ import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredInterview
 import type { Json, JsonObject } from '../src/templates.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { clockedCli } from './helpers.ts';
-import { runChild } from './child-deadline.ts';
+import { runChild, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
 import { directionPin, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
 import { seedRetainedDraft, seedRetainedScene } from './numbered-seed.ts';
 const receipt = (row: object) => { if (process.env.JOB_ACTS_RECEIPT) appendFileSync(process.env.JOB_ACTS_RECEIPT, JSON.stringify(row) + '\n'); };
 const scrub = (text: string, root: string) => text.replaceAll(root, '<synthetic>').replaceAll(join(import.meta.dir, '..'), '<create-checkout>').replace(/http:\/\/127\.0\.0\.1:\d+[^\s]*/g, '<owner-url>');
 const WORDS = '  Synthetic owner review words.\r\n';
-const CHILD_TIMEOUT_MS = 20_000;
+const UNINGESTED_BONES_OPEN_TIMEOUT_MS = 125_000;
 const OUTPUT_TAIL_LENGTH = 4_096;
 const roots: string[] = [];
 const opened: { proc?: Bun.Subprocess; root: string }[] = [];
@@ -57,7 +57,7 @@ afterEach(async () => {
   }
   for (const bin of printedBins.splice(0)) rmSync(bin, { recursive: true, force: true });
   testClock.reset();
-});
+}, testTimeoutWithChild(60_000));
 
 const read = (root: string): JsonObject => JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
 const write = (root: string, project: JsonObject): void => writeFileSync(join(root, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
@@ -77,10 +77,10 @@ function copy(checkpoint: string, edit?: (project: JsonObject) => void): string 
   return root;
 }
 
-async function cli(root: string, args: string[]): Promise<{ stdout: string; stderr: string; exit: number }> {
+async function cli(root: string, args: string[], timeoutMs = TEST_CLI_CHILD_TIMEOUT_MS): Promise<{ stdout: string; stderr: string; exit: number }> {
   const before = jobHash(readFileSync(join(root, 'project.json')));
   const { code: exit, stdout, stderr } = await runChild([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), ...args], {
-    cwd: root, timeoutMs: CHILD_TIMEOUT_MS,
+    cwd: root, timeoutMs,
   });
   receipt({ command: ['rig-create', ...args.map(arg => scrub(arg, root))], exit, before, after: jobHash(readFileSync(join(root, 'project.json'))), stdout: scrub(stdout, root), stderr: scrub(stderr, root) });
   return { stdout, stderr, exit };
@@ -131,7 +131,7 @@ async function open(root: string, options: string[] = [], printed?: string) {
           text += decoder.decode(chunk.value, { stream: true });
         }
       })(),
-      new Promise<void>(resolve => { timer = setTimeout(resolve, CHILD_TIMEOUT_MS); }),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, TEST_CLI_CHILD_TIMEOUT_MS); }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -322,7 +322,7 @@ async function executePrinted(root: string, command: string) {
     writeFileSync(join(bin, 'rig-create'), '#!/bin/sh\nexec ' + [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli()].map(quote).join(' ') + ' "$@"\n', { mode: 0o700 });
     const before = jobHash(readFileSync(join(root, 'project.json')));
     const { code: exit, stdout, stderr } = await runChild(['sh', '-c', command], {
-      cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeoutMs: CHILD_TIMEOUT_MS,
+      cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS,
     });
     receipt({ command: scrub(command, root), exit, before, after: jobHash(readFileSync(join(root, 'project.json'))), stdout: scrub(stdout, root), stderr: scrub(stderr, root) });
     expectExit0({ exit, stderr, stdout });
@@ -374,7 +374,7 @@ test('job acts lists a retained rig verdict with adoption guidance and no writer
     expect(listedText.stdout).toContain('correction --adopt');
     expect(snapshot(root)).toEqual(before);
   } finally { host.stop(); }
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#756 job acts shows a pending act verdict and comments byte-equal to the host act value after the displayed record changes', async () => {
   // The verdict is asked where it can be asked (rig-review, #754), and the owner acted on it. An owner-chat
@@ -417,7 +417,7 @@ test('#756 job acts shows a pending act verdict and comments byte-equal to the h
     expect(text.stdout).toContain('NUMBERED_ACT_RETIRED');
     expect(readFileSync(join(root, 'project.json'))).toEqual(projectBefore);
   } finally { host.stop(); }
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 async function serveStoredRecordAct(
   root: string,
@@ -597,7 +597,7 @@ test('#789 job acts preserves checkpoint and signoff words and interview comment
     `  SIGNOFF_FROM_REVIEW_REMOVED: ${picksParsed.acts[0]!.unavailable!.message}`,
   ].join('\n'));
   seedStoredInterviewPicks(picksRoot, picksAct, { now: testClock.now(), checkProjectHash: true });
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#760 a rig verdict ask and its un-ingested act on a rig the amendment superseded no longer hold a new ask', () => {
   testClock.set(EXAMPLE_NOW);
@@ -631,7 +631,7 @@ test('missing and stopped hosts refuse without bootstrapping or changing produce
   const stopped = snapshot(root);
   const dead = await cli(root, ['job', 'acts', root]);
   expect(dead.exit).toBe(1); expect(dead.stderr).toContain('JOB_HOST_ATTACH_REFUSED'); expect(snapshot(root)).toEqual(stopped);
-}, 20_000);
+}, testTimeoutWithChild(20_000));
 
 test('routing preserves exact replay identities, retires numbered acts and keeps other writer routes', () => {
   const act = (actId: string, kind: string, source: object, value: object) => ({ jobId: 'job', actId, kind, source, value, at: '2026-11-01T00:00:00Z' } as unknown as ActV3);
@@ -1090,7 +1090,7 @@ test.each(['proposed answer', 'pending pick', 'unresolved Other'] as const)(
       expect(target.answer.asks).toContainEqual(expect.objectContaining({ state: 'other-pending' }));
     }
     refuses('motion');
-  },
+  }, testTimeoutWithChild(30_000),
 );
 
 test('#856 enforces source, resolving answer and closure time order', async () => {
@@ -1115,7 +1115,7 @@ test('#856 enforces source, resolving answer and closure time order', async () =
   expect(findingPaths(check().refusals)).toEqual(stale);
   expect(findingPaths(check({ ...recorded, interview_comment_closures: [{ ...closure, at: source.at }] }).refusals))
     .toEqual([...stale, { code: COMMENT_CLOSURE_INVALID, path: 'interview_comment_closures[0]' }]);
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 refuses duplicate retained closures for the same comment', async () => {
   const { root, close, refuses, check } = await commentClosureFixture();
@@ -1131,7 +1131,7 @@ test('#856 refuses duplicate retained closures for the same comment', async () =
     { code: COMMENT_CLOSURE_INVALID, path: 'interview_comment_closures[1]' },
   ]);
   refuses();
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 refuses a conflicting closure and preserves project bytes', async () => {
   const { root, reasonPath, close, refuses } = await commentClosureFixture();
@@ -1141,7 +1141,7 @@ test('#856 refuses a conflicting closure and preserves project bytes', async () 
   refuses();
   writeFileSync(reasonPath, 'A conflicting explanation.\n');
   refuses('motion');
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 exact closure replay preserves the original project bytes', async () => {
   const { root, file, close } = await commentClosureFixture();
@@ -1151,7 +1151,7 @@ test('#856 exact closure replay preserves the original project bytes', async () 
   testClock.set(testClock.now() + 1000);
   expect(close('motion')).toEqual(original);
   expect(readFileSync(file)).toEqual(saved);
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 refuses an ambiguous resolving question with two eligible Review answers', async () => {
   const { root, file, close, refuses } = await commentClosureFixture();
@@ -1165,7 +1165,7 @@ test('#856 refuses an ambiguous resolving question with two eligible Review answ
   expect(Date.parse(second.at)).toBeGreaterThan(Date.parse(first.at));
   expect(reviewActFindings(read(root))).toEqual([]);
   refuses('motion');
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 accepts a later owner-chat answer and binds its exact record', async () => {
   const { root, source, close, check } = await commentClosureFixture();
@@ -1182,7 +1182,7 @@ test('#856 accepts a later owner-chat answer and binds its exact record', async 
   });
   expect(recorded.review_acts).toEqual(receipts);
   expect(findingPaths(check().refusals)).toEqual([...STALE_BONES_PLAN, stalePlanStep('motion')]);
-});
+}, testTimeoutWithChild(30_000));
 
 test('#856 refuses tampered retained owner-chat evidence and preserves project bytes', async () => {
   const { root, close, refuses, check } = await commentClosureFixture();
@@ -1197,7 +1197,7 @@ test('#856 refuses tampered retained owner-chat evidence and preserves project b
 
   expect(findingPaths(check().refusals)).toEqual([...stale, { code: COMMENT_CLOSURE_INVALID, path: 'interview_comment_closures[0]' }]);
   refuses('motion');
-});
+}, testTimeoutWithChild(30_000));
 
 test('#846 single ingest routes exact comments and preserves survey, receipt and replay bytes', async () => {
   const { root, view, value } = await openMotionQuestion();
@@ -1258,7 +1258,7 @@ test('#846 single ingest routes exact comments and preserves survey, receipt and
     return { code: 'REVIEW_ANSWER_COMMENT_ROUTED', path,
       message: `project.json.${path}: interview answer motion, owner comment ${i + 1}\n${text}${anchor === undefined ? '' : `\nAnchor: ${JSON.stringify(anchor)}`}` };
   }));
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#846 the ledger refuses tampered routes and warns for missing routes at any act date', async () => {
   const { root, view, value } = await openMotionQuestion();
@@ -1319,7 +1319,7 @@ test('#846 the ledger refuses tampered routes and warns for missing routes at an
       message: expect.stringContaining('2 owner comments on interview answer motion retained, not routed') });
     expect(routed).toEqual([]);
   }
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#860 act@6 interview feedback preserves a rig point and check refuses an edited anchor', async () => {
   const { root, view, value } = await openMotionQuestion();
@@ -1369,7 +1369,7 @@ test('#860 act@6 interview feedback preserves a rig point and check refuses an e
     stalePlanStep('motion'),
     { code: 'REVIEW_FEEDBACK_ROUTE_INVALID', path: `review_acts[${arr(project.review_acts).length - 1}]` },
   ]);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#846 batch ingest routes comments atomically and omits the route for an empty act', async () => {
   const root = riggingInterviewRoot();
@@ -1420,7 +1420,7 @@ test('#846 batch ingest routes comments atomically and omits the route for an em
   expect(routed.map(finding => finding.path)).toEqual([`review_acts[${arr(project.review_acts).length - 2}].feedback_route.comments[0]`]);
   bonesEntry.feedback_route = { question: 'bones', comments: [] };
   expect(reviewActFindings(project).map(finding => finding.code)).toEqual(['REVIEW_FEEDBACK_ROUTE_INVALID']);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('job acts asks for a working config only in the numbered chest comment command', () => {
   const root = '/synthetic project';
@@ -1469,7 +1469,7 @@ test('merged record-mode host lists finalized picks and its printed writer comma
   expectExit0(await cli(root, ['plan', 'revise', 'motion', root, '--by', 'agent',
     '--reason', 'The motion definition still covers the recorded synthetic choices.']));
   expectExit0(await cli(root, ['interview', '--check', root]));
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#737 a second --question preserves a finalized historical answer and publishes after ingest', async () => {
   const root = riggingInterviewRoot();
@@ -1485,7 +1485,10 @@ test('#737 a second --question preserves a finalized historical answer and publi
   const view = seedLegacyPicksPage(root);
   const before = snapshot(root);
   const act = await view.act('interview-picks', 'interview-picks', value);
-  const unIngested = await cli(root, ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'bones']);
+  const unIngested = await cli(root,
+    ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'bones'],
+    UNINGESTED_BONES_OPEN_TIMEOUT_MS,
+  );
   expect(unIngested.exit).toBe(1);
   expect(unIngested.stderr).toMatch(/^JOB_ASK_PENDING: /);
   expect(snapshot(root)).toEqual(before);
@@ -1502,7 +1505,7 @@ test('#737 a second --question preserves a finalized historical answer and publi
   const after = JSON.parse((await cli(root, ['job', 'acts', root, '--json'])).stdout) as { acts: PendingJobAct[]; asked: number };
   expect(after.acts).toEqual([]);
   expect(after.asked).toBe(0);
-}, 60_000);
+}, testTimeoutWithChild(60_000, UNINGESTED_BONES_OPEN_TIMEOUT_MS));
 
 function ownerChatAnswerArgs(root: string, value: { questionId: string; selections: { itemId: Json; optionId: Json }[] }) {
   const binding = obj(collectItems(read(root), { collection: null }).find(item => item.id === value.questionId)!.record.pending_options);
@@ -1549,7 +1552,7 @@ test('#826 record-only writers preserve a finalized historical interview answer'
   expect(arr(read(root).review_acts).at(-1)).toMatchObject({ kind: 'interview-picks', actId: act.actId });
   expectExit0(await cli(root, add));
   expect(arr(read(root).inputs)).toContainEqual(expect.objectContaining({ path }));
-}, 60_000);
+}, testTimeoutWithChild(60_000));
 
 test('#833 draft and owner-language writers refuse until the finalized Review answer is ingested', async () => {
   const { root, view, value } = await openMotionQuestion([], project => {
@@ -1586,7 +1589,7 @@ test('#833 draft and owner-language writers refuse until the finalized Review an
   expect(obj(project.owner).language).toBe('ko');
   expect(arr(project.inputs)).toContainEqual(expect.objectContaining({ path: `${base}/config.json` }));
   expect(arr(project.review_acts).at(-1)).toMatchObject({ kind: 'interview-picks', actId: act.actId });
-}, 60_000);
+}, testTimeoutWithChild(60_000));
 
 test.each(['matching', 'different'])('#737 a %s owner-chat answer can be written regardless of the retired ask binding', async binding => {
   const { root, value, view } = await openMotionQuestion();
@@ -1608,7 +1611,7 @@ test.each(['matching', 'different'])('#737 a %s owner-chat answer can be written
   expectExit0(await cli(root, ownerChatAnswerArgs(root, value)));
   const pending = pendingJobAsksForTarget(read(root), [ask!], [], root, { kind: 'record-only' });
   expect(pending).toEqual([]);
-}, 60_000);
+}, testTimeoutWithChild(60_000));
 
 test('#558 next at the rigging interview groups the question loop and prints one batch ingest', async () => {
   const root = riggingInterviewRoot();
@@ -1629,7 +1632,7 @@ test('#558 next at the rigging interview groups the question loop and prints one
     `rig-create job open ${shellWord(root)} --questions --reviewer '<reviewer>' --role owner`,
   ]);
   expect(workflow[0]!.act).toContain('optional: publish the pending sets for bones, motion on one Review page');
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test.each([
   { label: '--draft', selector: ['--draft', 'chain'], expected: /\njob: draft chain published \(publication [A-Za-z0-9][A-Za-z0-9._-]{0,127}\)\n/ },
@@ -1669,7 +1672,7 @@ test.each([
   const published = await cli(root, ['job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...selector]);
   expectExit0(published);
   expect(published.stdout).toMatch(expected);
-}, 60_000);
+}, testTimeoutWithChild(60_000));
 
 test('#740 a retained unanswered draft ask yields to another draft, while its finalized verdict still holds the target', () => {
   const root = "synthetic project's root";
@@ -1739,7 +1742,7 @@ test('#698 wait wakes on a finalized retained verdict and reuses the strict atta
     await waiting.catch(() => {});
     host.stop();
   }
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#698 timeout options require a bounded integer and --wait', async () => {
   const root = copy('0b-plan-pending');
@@ -1751,7 +1754,7 @@ test('#698 timeout options require a bounded integer and --wait', async () => {
     expect(result.exit).toBe(2);
     expect(result.stderr).toContain('JOB_BINDING_INVALID');
   }
-});
+}, testTimeoutWithChild(30_000));
 
 test('#633 post composition Other leads to a cited scene through two Review picks', async () => {
   testClock.set(Date.now());
@@ -1879,7 +1882,7 @@ test('#633 post composition Other leads to a cited scene through two Review pick
   expect(seedRetainedScene(sceneArgs, testClock.now()).exit).toBe(0);
   expect(obj((read(root).scenes as JsonObject[]).at(-1)).by).toBe('agent');
   expectExit0(await cli(root, ['interview', '--check', root]));
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 
 test.each([
@@ -1920,7 +1923,7 @@ test.each([
   await opening.proc.exited;
   const answered = collectItems(read(root), { collection: null }).find(item => item.id === question)!;
   expect(answered.state.state).toBe('user');
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 function unsignedRiggingInterview(): string {
   return copy('3-rig-review', project => {
@@ -2040,7 +2043,7 @@ test('#711 relayed rigging-interview signoff and draft publication share the hos
     ).get(binding.jobId, legacyAskId);
     expect(row?.status).toBe('superseded');
   } finally { db.close(); }
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#502 all post-interview picks and plan signoff execute next host and exported-act ingest commands', async () => {
   testClock.set(Date.now());
@@ -2098,7 +2101,7 @@ test('#502 all post-interview picks and plan signoff execute next host and expor
     '--owner-chat', postWords, '--said-at', testClock.iso(), '--relayed-by', 'synthetic-operator']));
   expect(arr(read(root).signoffs).map(obj).some(row => row.stage === 'post-interview')).toBe(true);
   // Measured 19.3 s green in CI (#994); 60 s gives ~3x headroom on slow runners.
-}, 60_000);
+}, testTimeoutWithChild(60_000));
 
 test('#502 direction signoff writer is retired and a retained signoff still supports acceptance', async () => {
   testClock.set(Date.now());
@@ -2127,7 +2130,7 @@ test('#502 direction signoff writer is retired and a retained signoff still supp
   const advance = nextProject(root, testClock.now()).moves.find(move => move.command?.startsWith('rig-create advance accepted'))!;
   await executePrinted(root, advance.command!);
   expect(nextProject(root, testClock.now()).accepted).toBe(true);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#556 job close refuses un-ingested acts byte-identically, closes after ingest, and records discarded acts with a reason', async () => {
   testClock.set(EXAMPLE_NOW);
@@ -2275,7 +2278,7 @@ test('#556 job close refuses un-ingested acts byte-identically, closes after ing
     jobId: freshAct.jobId, actId: freshAct.actId, by: 'agent', reason: 'Synthetic agent reason',
   }));
   await thirdOpen.proc.exited;
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#1136 job acts --json preserves a direction pin anchor as Review wrote it', async () => {
   testClock.set(Date.parse('2026-11-08T00:00:00Z'));
@@ -2310,4 +2313,4 @@ test('#1136 job acts --json preserves a direction pin anchor as Review wrote it'
     expect(row).toMatchObject({ args: null, command: null, unavailable: { code: 'NUMBERED_ACT_RETIRED' } });
     expect(obj(arr(obj(row.value as unknown as JsonObject).comments)[0]).anchor).toEqual(anchor);
   } finally { host.stop(); }
-}, 30_000);
+}, testTimeoutWithChild(30_000));

@@ -12,7 +12,7 @@ import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../s
 import { tempDir } from './helpers.ts';
 import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
-import { runChildSync } from './child-deadline.ts';
+import { runChildSync, testTimeoutWithChild } from './child-deadline.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
@@ -21,6 +21,9 @@ const roots: string[] = [];
 let packedCreate: string | undefined;
 const newPackedCreateDir = lazySuiteTempDir('rig-create-packed-');
 const FIXTURE_INSTALL_TIMEOUT_MS = 15_000;
+// Hosted job 144470497106 exhausted 30.035 s with the older install pending.
+const LEGACY_INSTALL_TIMEOUT_MS = 65_000;
+const PUBLISH_READINESS_TIMEOUT_MS = 25_000;
 function createOverrides(): Record<string, string> {
   if (!packedCreate) {
     const packedCreateDir = newPackedCreateDir();
@@ -92,7 +95,7 @@ test('an older synthetic project upgrades all release pins and changes only the 
   const manifest = `${JSON.stringify({ name: 'synthetic-project', private: true, type: 'module', dependencies: { ...pins, '@rig-c/parts': '2.23.4', '@rig-c/review': '4.7.0' }, overrides: createOverrides() }, null, 2)}\n`;
   writeFileSync(join(dir, 'package.json'), manifest);
   rmSync(join(dir, 'bun.lock'));
-  const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS });
+  const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: LEGACY_INSTALL_TIMEOUT_MS });
   expect(install.code).toBe(0);
   expect(JSON.parse(readFileSync(join(dir, 'node_modules/@rig-c/parts/package.json'), 'utf8')).version).toBe('2.23.4');
   const result = packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
@@ -114,7 +117,7 @@ test('an older synthetic project upgrades all release pins and changes only the 
   expect(project.package_upgrades[0]).toMatchObject({ by: 'operator', at: new Date(EXAMPLE_NOW).toISOString(), packages: [{ name: '@rig-c/core', from: pins['@rig-c/core'], to: pins['@rig-c/core'] }, { name: CREATE_PACKAGE, from: pins[CREATE_PACKAGE], to: pins[CREATE_PACKAGE] }, { name: '@rig-c/parts', from: '2.23.4', to: pins['@rig-c/parts'] }, { name: '@rig-c/review', from: '4.7.0', to: pins['@rig-c/review'] }] });
   expect(packageUpgradeFindings(project)).toEqual([]);
   expect(existsSync(join(dir, 'node_modules/sentinel'))).toBe(false);
-}, 30000);
+}, testTimeoutWithChild(30_000, LEGACY_INSTALL_TIMEOUT_MS));
 
 
 test('a newly derived waypoint refusal restores record, lock, manifest and the original install', () => {
@@ -142,7 +145,6 @@ test('a newly derived waypoint refusal restores record, lock, manifest and the o
 }, 30000);
 
 test('job open --question publishes after upgrading an actual older synthetic install', async () => {
-  const publishDeadline = performance.now() + 25_000;
   const { fixture: example, retainSignoffs, arr, obj } = await import('./fixtures.ts');
   const { stageIndex } = await import('../src/stages.ts');
   const { collectItems } = await import('../src/check.ts');
@@ -205,7 +207,7 @@ test('job open --question publishes after upgrading an actual older synthetic in
             output += decoder.decode(chunk.value, { stream: true });
           }
         })(),
-        new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(1, publishDeadline - performance.now())); }),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, PUBLISH_READINESS_TIMEOUT_MS); }),
       ]);
     } finally {
       clearTimeout(timer);
@@ -236,7 +238,7 @@ test('job open --question publishes after upgrading an actual older synthetic in
     rmSync(jobPrivateRoot(dir), { recursive: true, force: true });
     rmSync(jobHostStateRoot(dir), { recursive: true, force: true });
   }
-}, 30000);
+}, testTimeoutWithChild(30_000, PUBLISH_READINESS_TIMEOUT_MS));
 
 test('install failure preserves every original byte and install, and names an unpublished running Create version', () => {
   const { dir } = fixture({ ...pins, '@rig-c/parts': '2.23.4', 'invalid package name': '1.0.0' });

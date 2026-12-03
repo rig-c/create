@@ -39,16 +39,15 @@ import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
 import { fixture } from './fixtures.ts';
 import { gitEnv, tempDir, type Run } from './helpers.ts';
-import { runChild, runChildSync } from './child-deadline.ts';
+import { runChild, runChildSync, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
 
 const PROJECT = 'project.json';
 const UNRELATED = 'unrelated-notes.txt';
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
-const CHILD_TIMEOUT_MS = 60_000;
 
 function run(cmd: string[], cwd: string, env: Record<string, string>): Run {
-  return runChildSync(cmd, { cwd, env, timeoutMs: CHILD_TIMEOUT_MS });
+  return runChildSync(cmd, { cwd, env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS });
 }
 
 export type Repo = { dir: string; env: Record<string, string> };
@@ -234,7 +233,7 @@ test('#1168 group 1: input add, input painting, and owner-language set commit ex
   const beforeRetry = fullState(repo);
   success(cli(repo, 'owner-language', 'set', 'ko', repo.dir));
   expect(fullState(repo)).toEqual(beforeRetry);
-});
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 2: interview-answer and interview-decision commit exact paths and leave unrelated/refused states untouched', () => {
   const repo = makeRepo();
@@ -333,7 +332,7 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
     '--value-file', 'scratch/assemble-val.json', '--plan-quote-file', 'scratch/assemble-quote.txt',
   ));
   assertCommittedStep(repo, parent, 'interview-decision', [PROJECT], unrelated);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 3: plan feedback and all plan step writers commit project.json with exact prefixes and preserve refused/replay states', () => {
   const repo = makeRepo();
@@ -462,7 +461,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
     '--reason-file', 'scratch/cp-reason.txt', '--quote-file', 'scratch/cp-quote.txt',
   ];
   assertRefusedUnchanged(cpRepo, withdrawArgs, 'PLAN_OPTION_INVALID');
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 4: comment ingest and comment close commit exact paths, list in history, and leave unrelated/refused/replay states intact', async () => {
   const repo = makeRepo();
@@ -688,7 +687,7 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
 
     const { stdout: meshStdout, stderr: meshStderr, code: meshExit } = await runChild(
       [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, new Date(meshAt).toISOString(), 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
-      { cwd: meshDir, env: meshRepo.env, timeoutMs: CHILD_TIMEOUT_MS },
+      { cwd: meshDir, env: meshRepo.env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS },
     );
     expect({ exit: meshExit, stderr: meshStderr, ok: meshStdout.length > 0 }).toEqual({ exit: 0, stderr: '', ok: true });
 
@@ -809,7 +808,7 @@ test('#1168 group 5: ledger, correction, and diff-classes commit exact paths and
   // Valid diff-classes commits project.json and the bound diff report.
   success(cli(diffRepo, 'diff-classes', diffRepo.dir, '--diff-report', reportRel, '--triage-file', 'scratch/triage.json', '--by', 'agent'));
   assertCommittedStep(diffRepo, diffParent, 'diff-classes', [PROJECT, reportRel], diffUnrelated);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, signoff, amend, and collection-binding commit exact paths and preserve refused/replay invariants', () => {
   // 1) restart, derived add, intake-report, signoff, and amend on a seeded numbered fixture
@@ -1036,7 +1035,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
   success(cli(memberRepo, 'collection-binding', memberDir, '--out', 'evidence/custom-binding.json'));
   expect(fullState(memberRepo)).toEqual(beforeBindingRetry);
   expect(head(colRepo)).toBe(colParent);
-}, 30_000);
+}, testTimeoutWithChild(30_000));
 
 test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, record --adopt, job withdraw-act, and job close commit exact paths and preserve refused/no-op invariants', async () => {
   // 1) pause, resume, step-status, advance, and direction --adopt on a current-path fixture
@@ -1449,7 +1448,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
     stepHost.stop();
     rmSync(jobHostStateRoot(stepJobDir), { recursive: true, force: true });
   }
-}, 35_000);
+}, testTimeoutWithChild(35_000));
 
 
 

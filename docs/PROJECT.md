@@ -2819,8 +2819,10 @@ the project's next moves and whose they are from `project.json`:
   `bust_landmark_runnable_commands` when present.
   Run them with the project's declared Create release. The pin in
   `package.json` describes the install and scoped tool commits record the
-  tool's version. Previously published binaries may still write a project
-  with a newer pin. If one leaves an uncommitted change, `next` can offer
+  tool's version. Record writers refuse with `CREATE_WRITER_OLDER_THAN_PIN`
+  if the exact declared release is newer than the running Create. `next`
+  and `interview --check` still report this as a pin warning. Previously
+  published binaries may still write a project with a newer pin. If one leaves an uncommitted change, `next` can offer
   `history baseline` to preserve the reviewed bytes, and a writer whose
   paths overlap the edits reports `PROJECT_COMMIT_DIRTY`. Recognized legacy
   `stage_values` lists still pass the check. An unrecognized list gives

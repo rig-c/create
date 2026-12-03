@@ -2307,6 +2307,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
   }
+  const pinMismatch = report.warnings.find(warning => warning.code === 'CREATE_PIN_MISMATCH');
+  if (pinMismatch) result = { ...result, warnings: [...(result.warnings ?? []), pinMismatch] };
   result = { ...result, ...reportStages };
   if (result.accepted || result.moves.length || result.awaits.length || result.refusals.length) {
     if (currentPath && result.accepted && result.refusals.length === 0

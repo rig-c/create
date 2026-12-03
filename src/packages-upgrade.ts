@@ -9,7 +9,7 @@ import { isObject, type CheckReport } from './check.ts';
 import { spawnCommandSync } from './git-spawn.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite, jobRuntimeExecArgv } from './job-writer.ts';
-import { PACKAGE_NAMES, compareVersions, exactVersion, isCollectionMemberDir, packageUpgradeFindings } from './package-upgrades.ts';
+import { PACKAGE_NAMES, assertProjectWriterVersion, compareVersions, exactVersion, isCollectionMemberDir, packageUpgradeFindings } from './package-upgrades.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from './pins.ts';
 import { toolListSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite, readProjectHeadCommit } from './project-step-commit.ts';
@@ -239,7 +239,7 @@ export function packagesCommand(args: string[], now: number, options?: { running
   if (rehearsal) {
     return upgradePackages(dir, by ?? '', true, json, now, options?.runningCreateVersion ?? runningCreateVersion());
   }
-  const release = acquireBoundJobWrite(dir, undefined, true);
+  const release = acquireBoundJobWrite(dir, undefined, true, 'packages upgrade');
   let releasePackages: (() => void) | null = null;
   try {
     releasePackages = tryJobDirectoryLock(join(dir, '.rig-create-packages.lock'));
@@ -255,7 +255,10 @@ function upgradeMemberGuides(dir: string, rehearsal: boolean, json: boolean, now
   const originals = new Map<string, Buffer | null>();
   let wroteGuides = false; let saved = false;
   try {
-    if (!rehearsal) assertCleanProjectStep(dir, GUIDE_FILES, false, 'packages upgrade');
+    if (!rehearsal) {
+      assertProjectWriterVersion(dir);
+      assertCleanProjectStep(dir, GUIDE_FILES, false, 'packages upgrade');
+    }
     for (const path of memberPaths) {
       const stat = lstatSync(join(dir, path), { throwIfNoEntry: false });
       if (stat === undefined) originals.set(path, null);

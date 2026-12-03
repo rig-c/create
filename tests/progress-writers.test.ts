@@ -11,7 +11,7 @@ import { PROGRESS_HISTORY_SINCE, signoffIdentity } from '../src/stage-progress.t
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
-import { clockedCli, tempDir } from './helpers.ts';
+import { cli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { directionFixture } from './direction-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
@@ -232,6 +232,34 @@ test.each([false, true])('signoff then advance uses the public CLI and reconcile
   expect(JSON.parse(result.stdout.toString()).signoff).toEqual(signoffIdentity(obj(arr(read(dir).signoffs)[1])));
   expect(codes(dir)).toEqual([]); expect(checkProject(dir).warnings.map(f => f.code)).not.toContain('STAGE_VALUES_STALE');
   for (const stage of ['parts-review', 'post', 'direction-review']) refused(dir, 'STAGE_UNKNOWN', () => advance(dir, stage));
+});
+
+test('a reviewed baseline preserves a dirty legacy stage list before step-status reconciles it', () => {
+  const dir = partsProject('parts');
+  const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
+  for (const command of [
+    ['git', 'init', '-q'], ['git', 'add', 'project.json'], ['git', 'commit', '-qm', 'Seed synthetic record'],
+  ]) {
+    const git = run(command, dir, env);
+    expect(git.code, git.stderr).toBe(0);
+  }
+  const record = read(dir);
+  record.stage_values = ['interview'];
+  save(dir, record);
+  const file = join(dir, 'project.json');
+  const dirty = readFileSync(file, 'utf8');
+  const args = ['step-status', 'assemble', 'in-progress', dir, '--by', 'agent'];
+  const blocked = cli(args, dir, env);
+  expect(blocked.code).toBe(1);
+  expect(blocked.stderr).toContain('PROJECT_COMMIT_DIRTY:');
+  expect(readFileSync(file, 'utf8')).toBe(dirty);
+
+  const baseline = cli(['history', 'baseline', dir, '--by', 'operator'], dir, env);
+  expect(baseline.code, baseline.stderr).toBe(0);
+  expect(run(['git', 'show', 'HEAD:project.json'], dir, env).stdout).toBe(dirty);
+  const written = cli(args, dir, env);
+  expect(written.code, written.stderr).toBe(0);
+  expect(read(dir).stage_values).toEqual([...STAGE_VALUES]);
 });
 
 test('step-status records the sequence and preserves signed content', () => {

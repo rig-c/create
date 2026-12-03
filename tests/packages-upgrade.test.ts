@@ -277,7 +277,7 @@ test('adds absent create and review pins while preserving earlier 3-pin history 
   expect(afterWarnings).not.toContain('CREATE_PIN_MISMATCH');
 }, 30000);
 
-test('moves an older @rig-c/create pin and refuses a newer @rig-c/create pin byte-identically', () => {
+test('moves an older @rig-c/create pin', () => {
   const { dir } = fixture({ ...pins, [CREATE_PACKAGE]: '1.24.0' });
   const result = packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
   expect(result).toContain(`${CREATE_PACKAGE} 1.24.0 → ${pins[CREATE_PACKAGE]}`);
@@ -285,11 +285,6 @@ test('moves an older @rig-c/create pin and refuses a newer @rig-c/create pin byt
   expect(project.package_upgrades[0].packages[1]).toEqual({ name: CREATE_PACKAGE, from: '1.24.0', to: pins[CREATE_PACKAGE] });
   expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')).dependencies[CREATE_PACKAGE]).toBe(pins[CREATE_PACKAGE]);
   expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.map(f => f.code)).not.toContain('CREATE_PIN_MISMATCH');
-
-  const newer = fixture({ ...pins, [CREATE_PACKAGE]: '999.0.0' });
-  const before = snapshot(newer.dir);
-  refusal(() => packagesCommand(['upgrade', newer.dir, '--by', 'operator'], EXAMPLE_NOW), 'PACKAGE_UPGRADE_DOWNGRADE');
-  expect(snapshot(newer.dir)).toEqual(before);
 }, 30000);
 
 test('an upgrade that moves parts also moves interview.question_set and records the move', () => {
@@ -572,19 +567,31 @@ test('check warns by name when @rig-c/create is undeclared or differs from the r
 
 const newerCreatePin = '999.0.0';
 
-function declareNewerCreatePin(dir: string): void {
+function declareCreatePin(dir: string, version = newerCreatePin): void {
   const path = join(dir, 'package.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8')) as { dependencies: Record<string, string> };
-  manifest.dependencies[CREATE_PACKAGE] = newerCreatePin;
+  manifest.dependencies[CREATE_PACKAGE] = version;
   writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-test('Create pin CLI check exits 0 and names the newer declared release', async () => {
+test('Create pin CLI packages upgrade keeps its downgrade refusal on a newer pin', async () => {
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  declareCreatePin(dir);
+  const before = treeDigest(dir);
+  const refused = cli(['packages', 'upgrade', dir, '--by', 'operator'], dir, gitEnv());
+  expect(refused.code, refused.stderr).toBe(1);
+  expect(refused.stderr).toContain(`PACKAGE_UPGRADE_DOWNGRADE: package.json.dependencies[${CREATE_PACKAGE}]`);
+  expect(treeDigest(dir)).toEqual(before);
+});
+
+test('Create pin CLI check exits 0 and names the newer declared release and local executable', async () => {
   const { fixture: materialize } = await import('./fixtures.ts');
   const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
   const dir = materialize(() => {}, 'example-current/project.json');
   const env = gitEnv();
-  declareNewerCreatePin(dir);
+  declareCreatePin(dir);
   const before = treeDigest(dir);
 
   const checked = cli(['interview', '--check', dir, '--json'], dir, env);
@@ -595,9 +602,19 @@ test('Create pin CLI check exits 0 and names the newer declared release', async 
   expect(warning?.path).toBe(`package.json.dependencies[${CREATE_PACKAGE}]`);
   expect(warning?.message).toContain(`while the running ${CREATE_PACKAGE} is ${runningCreateVersion()}`);
   expect(warning?.message).toContain(`run the project's declared ${CREATE_PACKAGE}@${newerCreatePin}`);
+  expect(warning?.message).toContain('node_modules/.bin/rig-create');
   expect(warning?.message).not.toContain('packages upgrade');
+
+  const next = cli(['next', dir, '--json'], dir, env);
+  expect(next.code, next.stderr).toBe(0);
+  const nextReport = JSON.parse(next.stdout) as CheckReport;
+  expect(nextReport.refusals).toEqual([]);
+  expect(nextReport.warnings).toContainEqual(warning);
+  const text = cli(['next', dir], dir, env);
+  expect(text.code, text.stderr).toBe(0);
+  expect(text.stdout).toContain('CREATE_PIN_MISMATCH');
   expect(treeDigest(dir)).toEqual(before);
-});
+}, 15000);
 
 test.each([
   ['canonical', STAGE_VALUES, []],
@@ -609,7 +626,7 @@ test.each([
   const { cli, gitEnv } = await import('./helpers.ts');
   const dir = materialize(project => { project.stage_values = [...values]; }, 'example-current/project.json');
   const env = gitEnv();
-  declareNewerCreatePin(dir);
+  declareCreatePin(dir);
   const record = join(dir, 'project.json');
   const before = readFileSync(record);
 
@@ -623,13 +640,52 @@ test.each([
   expect(readFileSync(record)).toEqual(before);
 });
 
-test('Create pin CLI record refuses dirty shared bytes and records with the newer pin on a clean tree', async () => {
+test('Create pin CLI writers refuse a newer pin before changing project or staged bytes without Git', async () => {
+  const { cpSync } = await import('node:fs');
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  const env = gitEnv();
+  declareCreatePin(dir);
+  cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+  const before = treeDigest(dir);
+
+  for (const args of [
+    ['record', 'motion', dir, '--from', 'outputs/motion.next', '--by', 'synthetic-operator'],
+    ['plan', 'revise', 'assemble', dir, '--by', 'synthetic-operator', '--does', 'Revise assembly.'],
+    ['owner-language', 'set', 'fr', dir],
+    ['scene', 'write', dir, '--compose-scene', 'specs/direction/compose-scene.json'],
+    ['direction', 'write', dir, '--file', 'specs/direction/intent.json'],
+  ]) {
+    const refused = cli(args, dir, env);
+    expect(refused.code, refused.stderr).toBe(1);
+    expect(refused.stderr).toContain(`CREATE_WRITER_OLDER_THAN_PIN: package.json.dependencies[${CREATE_PACKAGE}]`);
+    expect(refused.stderr).toContain(`${CREATE_PACKAGE}@${newerCreatePin}`);
+    expect(refused.stderr).toContain('node_modules/.bin/rig-create');
+    expect(treeDigest(dir)).toEqual(before);
+  }
+}, 15000);
+
+test.each([
+  runningCreateVersion(), '0.0.1', '^999.0.0', 'file:../create', 'link:../create',
+  'file:../create-999.0.0.tgz', 'https://example.test/create-999.0.0.tgz',
+])('Create pin CLI allows the owner-language writer with dependency %s', async (declared) => {
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  declareCreatePin(dir, declared);
+  const written = cli(['owner-language', 'set', 'fr', dir], dir, gitEnv());
+  expect(written.code, written.stderr).toBe(0);
+  expect(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')).owner.language).toBe('fr');
+});
+
+test('Create pin CLI record refuses dirty shared bytes and writes with a compatible pin on a clean tree', async () => {
   const { cpSync } = await import('node:fs');
   const { fixture: materialize } = await import('./fixtures.ts');
   const { cli, gitEnv, run, treeDigest } = await import('./helpers.ts');
   const dir = materialize(() => {}, 'example-current/project.json');
   const env = gitEnv({ name: 'Synthetic Operator', email: 'operator@example.test' });
-  declareNewerCreatePin(dir);
+  declareCreatePin(dir, runningCreateVersion());
   expect(run(['git', 'init', '-q'], dir, env).code).toBe(0);
   expect(run(['git', 'add', '--', '.'], dir, env).code).toBe(0);
   expect(run(['git', 'commit', '-qm', 'Seed synthetic project'], dir, env).code).toBe(0);
@@ -659,7 +715,25 @@ test('Create pin CLI record refuses dirty shared bytes and records with the newe
   expect(JSON.parse(readFileSync(record, 'utf8')).current.motion).toEqual(JSON.parse(written.stdout));
   expect(existsSync(staged)).toBe(false);
   expect(readFileSync(join(dir, 'package.json'))).toEqual(manifest);
-});
+
+  const writtenHead = run(['git', 'rev-parse', 'HEAD'], dir, env).stdout;
+  expect(writtenHead).not.toBe(head);
+  const trailer = `create: ${CREATE_PACKAGE} ${runningCreateVersion()}`;
+  expect(run(['git', 'log', '-1', '--format=%B'], dir, env).stdout).toContain(trailer);
+  declareCreatePin(dir);
+  expect(run(['git', 'add', '--', 'package.json'], dir, env).code).toBe(0);
+  expect(run(['git', 'commit', '-qm', 'Advance the synthetic Create pin'], dir, env).code).toBe(0);
+  const pinnedTree = treeDigest(dir);
+  const blocked = cli(['owner-language', 'set', 'fr', dir], dir, env);
+  expect(blocked.code, blocked.stderr).toBe(1);
+  expect(blocked.stderr).toContain('CREATE_WRITER_OLDER_THAN_PIN');
+  expect(treeDigest(dir)).toEqual(pinnedTree);
+  const history = cli(['history', dir, '--json'], dir, env);
+  expect(history.code, history.stderr).toBe(0);
+  expect(JSON.parse(history.stdout)).toContainEqual(expect.objectContaining({
+    sha: writtenHead.trim(), command: 'record motion',
+  }));
+}, 15000);
 
 test('a standalone project without package.json (or with a dangling symlink) warns CREATE_PIN_MISSING, while a collection member without its own manifest does not', async () => {
   const { initCollection, initMember } = await import('../src/collection.ts');
@@ -706,6 +780,29 @@ test('a standalone project without package.json (or with a dangling symlink) war
   const memberReport = checkProject(member.dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(memberReport.warnings).toEqual([]);
 });
+
+test('Create pin CLI reads and guards a member using the collection installation', async () => {
+  const { freshProjectRecord } = await import('../src/init.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const collection = tempDir('rig create collection ');
+  const dir = join(collection, 'members', 'synthetic-member');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(collection, 'collection.json'), JSON.stringify(readTemplate('collection.json')));
+  writeFileSync(join(collection, 'package.json'), JSON.stringify({ dependencies: { [CREATE_PACKAGE]: newerCreatePin } }));
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('synthetic-member', EXAMPLE_NOW)));
+  const before = treeDigest(collection);
+  const localBin = join(realpathSync(collection), 'node_modules/.bin/rig-create');
+  const env = gitEnv();
+  const checked = cli(['interview', '--check', dir, '--json'], dir, env);
+  expect((JSON.parse(checked.stdout) as CheckReport).warnings).toContainEqual(expect.objectContaining({
+    code: 'CREATE_PIN_MISMATCH', message: expect.stringContaining(localBin),
+  }));
+  const refused = cli(['owner-language', 'set', 'fr', dir], dir, env);
+  expect(refused.code, refused.stderr).toBe(1);
+  expect(refused.stderr).toContain('CREATE_WRITER_OLDER_THAN_PIN');
+  expect(refused.stderr).toContain(localBin);
+  expect(treeDigest(collection)).toEqual(before);
+}, 15000);
 
 test('#1158 numbered projects pinned at or below LAST_NUMBERED_CREATE_RELEASE warn the two retired-writer routes on 2.x, while current, adopted and 1.x runs keep packages upgrade', async () => {
   const { cpSync } = await import('node:fs');

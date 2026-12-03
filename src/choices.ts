@@ -727,6 +727,8 @@ export function ownerDelegationValid(itemId: string, set: JsonObject, answer: Js
   const recommended = recommendedValueOption(objects(ask?.options));
   const pick = isObject(answer.choice) ? objects(answer.choice.picks)[0] : undefined;
   return itemId === 'post_composition' && answer.owner_delegated === true && !projected.delegated && projected.pending.length === 0
+    && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
+    && !ownerChatAuthorityFinding(answer, 'interview.post.items[post_composition].guide', answer.owner_words)
     && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id;
 }
 
@@ -741,7 +743,7 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || answer.verbatim !== choiceVerbatim(objects(choice.picks), choice.note)
     || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
   if (!ownerDelegationValid(item.id, set, answer, projected)) {
-    badChoice("owner_delegated requires true on post_composition with the set's recommended value option");
+    badChoice("owner_delegated requires true on post_composition with relayed owner chat and the set's recommended value option");
   }
   if (projected.pending.length && item.path !== 'intake.choice.answer') {
     const stage = approvalStageOfGuide(item.id,item.kind === 'post',true);

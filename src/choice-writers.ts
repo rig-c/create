@@ -302,8 +302,14 @@ function prepareInterviewAnswer(
     const postAsk = asArray(set.asks).filter(isObject).find(a => a.id === CURRENT_POST_QUESTION);
     const postOptions = postAsk ? asArray(postAsk.options).filter(isObject) : [];
     const pickedPostOption = selectedId !== undefined ? postOptions.find(o => o.id === selectedId) : undefined;
-    if (pickedPostOption?.kind === 'auto' && !recommendedValueOption(postOptions)) {
-      refusePostDelegationNoRecommended(item, set, binding, selectedId!, postOptions);
+    if (pickedPostOption?.kind === 'auto') {
+      if (!recommendedValueOption(postOptions)) {
+        refusePostDelegationNoRecommended(item, set, binding, selectedId!, postOptions);
+      }
+      if (!chat) {
+        const relay = ownerChatRelayCommand(item.id, `${item.id}=${selectedId!}`, binding);
+        refuse('POST_OWNER_CHOICE_REQUIRED', `${item.path}: option ${JSON.stringify(selectedId!)} delegates ${item.id}, and a delegated pick must be relayed with the owner's words; pass --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator> (${relay})`);
+      }
     }
   }
   validateSet(project,item,set,loadCollection(dir)); validateContext(dir,project,set,now,true);

@@ -243,12 +243,22 @@ test('#1324 hides auto in next, resolves delegated post_composition picks to rec
   expect(readFileSync(recordPath, 'utf8')).toBe(beforeNoRec);
   writeFileSync(recordPath, savedProjectBytes);
 
-  // 3. interview-decision on post_composition still refuses with POST_OWNER_CHOICE_REQUIRED without repeating interview-decision.
+  // 3. interview-decision on post_composition and an unrelayed auto pick both refuse with POST_OWNER_CHOICE_REQUIRED, leaving project.json unchanged.
   expect(() => interviewDecisionCommand(['post_composition', dir, '--by', 'agent', '--reasoning-file', words, '--fragment', `post_composition=${join(dir, path)}`], now + 5))
     .toThrow(expect.objectContaining({
       code: 'POST_OWNER_CHOICE_REQUIRED',
       message: expect.stringContaining('interview-decision cannot decide post_composition'),
     }));
+  expect(readFileSync(recordPath)).toEqual(savedProjectBytes);
+
+  let noChatFailure: unknown;
+  try {
+    interviewAnswerCommand(['post_composition', dir, '--set', path, '--sha256', setSha, '--pick', 'post_composition=auto', '--by', 'owner'], now + 5);
+  } catch (error) {
+    noChatFailure = error;
+  }
+  expect(noChatFailure).toMatchObject({ code: 'POST_OWNER_CHOICE_REQUIRED' });
+  expect((noChatFailure as Error).message).toContain("a delegated pick must be relayed with the owner's words");
   expect(readFileSync(recordPath)).toEqual(savedProjectBytes);
 
   // 4. Relaying the set's auto option id resolves to the recommended option id, stores owner_delegated: true, and checks clean.
@@ -289,6 +299,22 @@ test('#1324 hides auto in next, resolves delegated post_composition picks to rec
   obj(arr(obj(wrongItemCandidate.interview).framing).map(obj).find(i => i.id === 'rig_type')!.answer).owner_delegated = true;
   expect(checkProject(dir, wrongItemCandidate, { now: now + 5, readOnly: true }).refusals)
     .toContainEqual(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: 'interview.framing[rig_type].answer' }));
+
+  const missingOwnerWordsCandidate = structuredClone(afterDelegated);
+  const strippedGuide = obj(arr(obj(obj(missingOwnerWordsCandidate.interview).post).items).map(obj).find(i => i.id === 'post_composition')!.guide);
+  delete strippedGuide.owner_words;
+  delete strippedGuide.said_at;
+  delete strippedGuide.relayed_by;
+  strippedGuide.source = 'review questionnaire';
+  expect(checkProject(dir, missingOwnerWordsCandidate, { now: now + 5, readOnly: true }).refusals)
+    .toContainEqual(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: 'interview.post.items[post_composition].guide' }));
+
+  for (const field of ['owner_words', 'said_at', 'relayed_by'] as const) {
+    const partialChatCandidate = structuredClone(afterDelegated);
+    delete obj(arr(obj(obj(partialChatCandidate.interview).post).items).map(obj).find(i => i.id === 'post_composition')!.guide)[field];
+    expect(checkProject(dir, partialChatCandidate, { now: now + 5, readOnly: true }).refusals)
+      .toContainEqual(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: 'interview.post.items[post_composition].guide' }));
+  }
 
   // Custom auto option ids (kind: 'auto' with id !== 'auto') also stay hidden in next and resolve to recommended.
   const customAutoPath = 'evidence/interview/post_composition-delegate.json';

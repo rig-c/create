@@ -455,11 +455,7 @@ test('#1054 a fresh project records current parts and advances with a retained c
     ...env, TEST_BUN: process.execPath, TEST_CLI: clockedEntry!, TEST_TIME: at!,
     PATH: [root, join(REPO, 'node_modules/.bin'), env.PATH].join(':'),
   });
-  const retainCheck = next().moves.find(move => move.field === 'advances[].parts_check');
-  expect(retainCheck?.role).toBe('producer');
-  const retainCommand = retainCheck?.command;
-  expect(retainCommand).toContain('rig-parts check-parts --parts outputs/parts/rig --out evidence');
-  expect(runOffered(retainCommand!)).toMatchObject({ code: 0, stderr: '' });
+  expect(next().moves.some(move => move.command?.includes('rig-parts check-parts '))).toBe(false);
 
   const snapshot = next().moves.find(move => move.command?.startsWith('rig-create structure-snapshot '));
   expect(snapshot?.role).toBe('agent');
@@ -468,6 +464,7 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(next().moves.some(move => move.command?.startsWith('rig-create signoff parts-review '))).toBe(false);
   const advance = next().moves.find(move => move.field === 'stage')?.command;
   expect(advance).toContain('rig-create advance rigging ');
+  expect(advance).toEndWith(' --retain-parts-check evidence/parts-check.json');
   expect(checkProject(dir, undefined, { now: testClock.now() }).refusals).toEqual([]);
   expect(runOffered(advance!)).toMatchObject({ code: 0, stderr: '' });
   const project = JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;

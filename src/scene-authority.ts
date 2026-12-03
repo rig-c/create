@@ -1,7 +1,7 @@
 /** Agent scene authority: every agent-authored scene derives from a recorded post_composition choice or decided delegation. */
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
-import { CHOICE_SPEC, OPTIONS_SPEC, choiceVerbatim, assembleFragments, optionFile, sameChoiceValue, selection } from './choices.ts';
+import { CHOICE_SPEC, OPTIONS_SPEC, choiceVerbatim, assembleFragments, optionFile, ownerDelegationValid, sameChoiceValue, selection } from './choices.ts';
 import { closed } from './direction.ts';
 import { checkPlateReceipt } from './plate-receipt.ts';
 import { answersOf } from './provenance.ts';
@@ -152,13 +152,7 @@ export function resolveAnswerValue(
     selected = selection(set, answer.choice);
     if (answer.delegated !== selected.delegated || !equal(answer.asks, selected.asks)
       || answer.verbatim !== choiceVerbatim(asArray(answer.choice.picks).filter(isObject), answer.choice.note)) throw Error('choice projection differs');
-    if ('owner_delegated' in answer) {
-      const ask = asArray(set.asks).filter(isObject)[0];
-      const recommended = asArray(ask?.options).filter(isObject).find(o => o.kind === 'value' && o.recommended === true);
-      const pick = asArray(answer.choice.picks).filter(isObject)[0];
-      if (answer.owner_delegated !== true || selected.delegated || selected.pending.length > 0
-        || !recommended || !pick || pick.option_id !== recommended.id) throw Error('invalid owner_delegated');
-    }
+    if (!ownerDelegationValid('post_composition', set, answer, selected)) throw Error('invalid owner_delegated');
   } catch {
     return sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.choice`, 'post_composition choice does not match its retained option set', MISSING_REMEDY);
   }

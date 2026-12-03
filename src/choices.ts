@@ -717,6 +717,19 @@ function validateAnsweredContext(dir: string, project: JsonObject, set: JsonObje
   validateContextReopens(reopens, set, drafted, at);
 }
 
+export function recommendedValueOption(options: readonly JsonObject[]): JsonObject | undefined {
+  return options.find(o => o.kind === 'value' && o.recommended === true);
+}
+
+export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
+  if (!('owner_delegated' in answer)) return true;
+  const ask = objects(set.asks)[0];
+  const recommended = recommendedValueOption(objects(ask?.options));
+  const pick = isObject(answer.choice) ? objects(answer.choice.picks)[0] : undefined;
+  return itemId === 'post_composition' && answer.owner_delegated === true && !projected.delegated && projected.pending.length === 0
+    && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id;
+}
+
 export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): JsonObject {
   if (!isObject(answer.choice)) badChoice('choice must be an object');
   refusalBaseline(answer);
@@ -727,14 +740,8 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   const projected = selection(set, choice);
   if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || answer.verbatim !== choiceVerbatim(objects(choice.picks), choice.note)
     || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
-  if ('owner_delegated' in answer) {
-    const ask = objects(set.asks)[0];
-    const recommended = objects(ask?.options).find(o => o.kind === 'value' && o.recommended === true);
-    const pick = objects(choice.picks)[0];
-    if (item.id !== 'post_composition' || answer.owner_delegated !== true || projected.delegated || projected.pending.length > 0
-      || !recommended || !pick || pick.option_id !== recommended.id) {
-      badChoice("owner_delegated requires true on post_composition with the set's recommended value option");
-    }
+  if (!ownerDelegationValid(item.id, set, answer, projected)) {
+    badChoice("owner_delegated requires true on post_composition with the set's recommended value option");
   }
   if (projected.pending.length && item.path !== 'intake.choice.answer') {
     const stage = approvalStageOfGuide(item.id,item.kind === 'post',true);

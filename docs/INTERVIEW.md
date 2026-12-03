@@ -114,7 +114,12 @@ question (or replaces an earlier step-plan value) and needs a current plan for
 its step. `next` offers this move for each such question still silent. The
 check warns `STEP_PLAN_VALUE_UNSAID` when `plan_quote` does not appear in the
 current plan file of that step; the rule is a plain substring match after
-collapsing runs of whitespace to one space. Other covered questions stay
+collapsing runs of whitespace to one space. For `turn`, the accepted values are
+`{ "mode": "fixed" }`, `{ "mode": "depth" }` and `{ "mode": "depth", "body": true }`
+(`TURN_VALUE_UNKNOWN` otherwise). For `meshes`, the value must be an object whose
+only read key is `bust` (`{}` for the default bust, `"bust": "default"`, or
+`"bust": { "excluded": true, "reason": "…" }`; any non-object value or other key
+is refused with `MESHES_KEY_UNKNOWN`). Other covered questions stay
 unanswered. A config section may cite a covered silent question as delegated,
 or by a quote of its plan's text.
 
@@ -396,10 +401,15 @@ answer):
   `standard` (limbs and garments at joints), `fine`, or a part list.
 - `split_emphasis`: a list of `{ "part", "want": "detail" | "untouched" | <text> }`,
   or `"none"`.
-- `x_deform`: `{ "meshes": [<part>], "rigid": [<part>], "bust": … }`, where
-  `bust` is `"default"` (meshed with its own regions; also what no `bust` means)
-  or `{ "excluded": true, "reason": "<the user's reason>" }`. A blank reason is
-  refused (`BUST_EXCLUSION_UNREASONED`); [CRAFT.md M2](CRAFT.md#m2-the-bust-is-meshed-unless-there-is-a-reason).
+- `x_deform`: Create's code reads only `bust` from a `meshes` value (`{}` when
+  omitted, `"bust": "default"` for a meshed bust with its own regions, or
+  `"bust": { "excluded": true, "reason": "<the user's reason>" }`). A blank
+  reason is refused (`BUST_EXCLUSION_UNREASONED`); a step-plan `--value-file`
+  that is not an object or carries any key other than `bust` is refused
+  (`MESHES_KEY_UNKNOWN`). Option-set fragments (`bend`, `rigid`, `density`) and
+  legacy sentence fields (`meshes`, `rigid`) are descriptive guidance carried to
+  the producer, not keys that Create reads;
+  [CRAFT.md M2](CRAFT.md#m2-the-bust-is-meshed-unless-there-is-a-reason).
 - `split_effects`: a list of `{ "part", "effect", "extent" }` — effect from
   `physics`, `wind`, `jiggle`, `rigid`, `still`, or free text; extent as said
   ("down to the knee").
@@ -442,8 +452,12 @@ composition citation. Keep the original answers in the record as evidence.
 
 Ask `turn` in `rigging`, against the recorded parts: “Should this rig
 keep the painted view, or turn its head with depth?” Offer **Fixed view**,
-**Head turn**, **Other** and **Let the agent decide**. Fixed view adds no depth
-step. Head turn records only `{ "mode": "depth" }`; the agent records the chosen
+**Head turn**, **Head and body turn** (when the body also turns), **Other** and
+**Let the agent decide**. Fixed view records `{ "mode": "fixed" }` and adds no
+depth step. Head turn records `{ "mode": "depth" }`, and head-and-body turn
+records `{ "mode": "depth", "body": true }`; any value outside those three is
+refused (`TURN_VALUE_UNKNOWN`, and invalid `body` combinations as
+`TURN_BODY_VALUE_INVALID`). The agent records the chosen
 route and reason in the `turn` plan step text. Draft that step in phase `rig`,
 resting on `turn`, before the steps that run rig. Its bar reads the retained
 producer reports. The default per-part sequence runs `depth-prepare`, a

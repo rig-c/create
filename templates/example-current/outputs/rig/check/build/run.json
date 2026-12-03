@@ -5,8 +5,8 @@
     "version": "3.12.0"
   },
   "command": "build",
-  "started_at": "2026-11-30T05:00:00.000Z",
-  "finished_at": "2026-11-30T05:00:00.000Z",
+  "started_at": "2026-12-03T00:00:00.000Z",
+  "finished_at": "2026-12-03T00:00:00.000Z",
   "inputs": [
     {
       "role": "rig",

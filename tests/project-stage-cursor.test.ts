@@ -8,9 +8,10 @@ import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
 import { pauseCommand, resumeCommand } from '../src/pause.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 
-const now = Date.parse('2026-12-02T00:00:00Z');
+const now = EXAMPLE_NOW;
 const roots: string[] = [];
 const records = (value: unknown): JsonObject[] => Array.isArray(value) ? value.filter(isObject) : [];
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;

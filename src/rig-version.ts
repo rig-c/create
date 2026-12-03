@@ -5,6 +5,8 @@ import { BODY_YAW_DIAL_BONE } from '@rig-c/parts/src/turn.ts';
 import { dirname, isAbsolute, join, posix, win32 } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectItems, isObject, itemFor, type Ctx, type Finding } from './check.ts';
+import { answerValueCandidates, INTERVIEW_DECISION_VALUE_SINCE, pushDatedValueFindings } from './answer-value-candidates.ts';
+export { INTERVIEW_DECISION_VALUE_SINCE };
 import { literalFile } from './choices.ts';
 import { configInputReferences } from './config-inputs.ts';
 import { refuse } from './refusal.ts';
@@ -871,19 +873,38 @@ function depthAnswer(project: JsonObject, collection: JsonObject | null = null):
 /** Records dated from this day refuse an invalid turn `body`; earlier records WARN (#1000, #1003). */
 export const TURN_BODY_SINCE = '2026-11-25T00:00:00Z';
 
+/** Every `turn` value that Create's readers accept (`depthAnswer`, `turnBodyFindings`, `TURN_OPTIONS`). */
+export const ACCEPTED_TURN_VALUES = [
+  { mode: 'fixed' },
+  { mode: 'depth' },
+  { mode: 'depth', body: true },
+] as const;
+
+export function isAcceptedTurnValue(value: Json | undefined): boolean {
+  if (!isObject(value)) return false;
+  const keys = Object.keys(value);
+  if (keys.length === 1 && keys[0] === 'mode') return value.mode === 'fixed' || value.mode === 'depth';
+  return keys.length === 2 && Object.hasOwn(value, 'mode') && Object.hasOwn(value, 'body')
+    && value.mode === 'depth' && value.body === true;
+}
+
+function turnValueCandidates(answer: JsonObject, itemPath: string) {
+  const pendingOther = answer.value === null && isObject(answer.choice)
+    && asArray(answer.asks).some(ask => isObject(ask) && ask.state === 'other-pending');
+  return answerValueCandidates(answer, itemPath).filter(candidate => !(pendingOther && candidate.kind === 'value'));
+}
+
+function isBodyOnlyMismatch(value: Json | undefined): boolean {
+  return isObject(value) && Object.hasOwn(value, 'body') && !(value.body === true && value.mode === 'depth')
+    && Object.keys(value).every(key => key === 'mode' || key === 'body')
+    && (!Object.hasOwn(value, 'mode') || value.mode === 'fixed' || value.mode === 'depth');
+}
+
 /** Invalid `body` findings on one `turn` answer, each with the `at` of the record that carries it. */
 export function turnBodyFindings(answer: JsonObject, itemPath: string): { finding: Finding; at: Json | undefined }[] {
-  const candidates: { value: Json | undefined; path: string; at: Json | undefined }[] = [];
-  if ('value' in answer) candidates.push({ value: answer.value, path: `${itemPath}.value`, at: answer.at });
-  if (isObject(answer.agent_decision) && 'value' in answer.agent_decision) {
-    candidates.push({ value: answer.agent_decision.value, path: `${itemPath}.agent_decision.value`, at: answer.agent_decision.at });
-  }
-  asArray(answer.additions).forEach((add, i) => {
-    if (isObject(add) && 'value' in add) candidates.push({ value: add.value, path: `${itemPath}.additions[${i}].value`, at: 'at' in add ? add.at : answer.at });
-  });
   const findings: { finding: Finding; at: Json | undefined }[] = [];
-  for (const { value, path, at } of candidates) {
-    if (!isObject(value) || !('body' in value)) continue;
+  for (const { value, path, at } of turnValueCandidates(answer, itemPath)) {
+    if (!isObject(value) || !Object.hasOwn(value, 'body')) continue;
     if (value.body === true && value.mode === 'depth') continue;
     const bodyPath = `${path}.body`;
     findings.push({ at, finding: {
@@ -895,17 +916,32 @@ export function turnBodyFindings(answer: JsonObject, itemPath: string): { findin
   return findings;
 }
 
-/** Writers refuse an invalid turn `body` they are about to record, whatever the clock: a new write is always current. */
+/** Unknown `turn` value findings on one `turn` answer, each with the `at` of the record that carries it. */
+export function turnUnknownValueFindings(answer: JsonObject, itemPath: string): { finding: Finding; at: Json | undefined }[] {
+  const accepted = ACCEPTED_TURN_VALUES.map(entry => JSON.stringify(entry)).join(', ');
+  const findings: { finding: Finding; at: Json | undefined }[] = [];
+  for (const { value, path, at } of turnValueCandidates(answer, itemPath)) {
+    if (isAcceptedTurnValue(value) || isBodyOnlyMismatch(value)) continue;
+    findings.push({ at, finding: {
+      code: 'TURN_VALUE_UNKNOWN',
+      path,
+      message: `${path}: value ${JSON.stringify(value ?? null)} is none of ${accepted}; record { "mode": "fixed" } for a fixed view, { "mode": "depth" } for a head-only turn, or { "mode": "depth", "body": true } for a head-and-body turn`,
+    } });
+  }
+  return findings;
+}
+
+/** Writers refuse an invalid or unknown `turn` value they are about to record, whatever the clock: a new write is always current. */
 export function assertTurnBody(itemId: string, answer: JsonObject, itemPath: string): void {
   if (itemId !== 'turn') return;
-  const first = turnBodyFindings(answer, itemPath)[0];
+  const first = [...turnUnknownValueFindings(answer, itemPath), ...turnBodyFindings(answer, itemPath)][0];
   if (first) refuse(first.finding.code, first.finding.message);
 }
 
 /**
- * Validate `body` on the `turn` guide value, delegated decision, and additions: only `body: true` with `mode: "depth"` is valid.
+ * Validate the `turn` guide value, delegated decision, and additions against the accepted values and `body` rule.
  * Each value is dated by its own record (`at` of the answer, the agent decision, or the addition, falling back to the answer's).
- * From TURN_BODY_SINCE, or with no readable date, the finding refuses; earlier records WARN with the same code.
+ * From the corresponding `*_SINCE` date, or with no readable date, the finding refuses; earlier records WARN with the same code.
  */
 export function checkTurnValue(ctx: Ctx): void {
   const item = itemFor(ctx, 'turn');
@@ -914,12 +950,9 @@ export function checkTurnValue(ctx: Ctx): void {
     ? item.state.answer
     : isObject(item.raw) ? item.raw : null;
   if (answer === null) return;
-  for (const { finding, at } of turnBodyFindings(answer, item.path)) {
-    const time = typeof at === 'string' ? Date.parse(at) : NaN;
-    if (Number.isFinite(time) && time < Date.parse(TURN_BODY_SINCE)) {
-      ctx.warnings.push({ ...finding, message: `${finding.message}; record dated ${String(at)} predates ${TURN_BODY_SINCE}, so preserve it and record a valid turn value with the next answer or decision` });
-    } else ctx.refusals.push(finding);
-  }
+  const remedy = 'record a valid turn value with the next answer or decision';
+  pushDatedValueFindings(ctx, turnBodyFindings(answer, item.path), remedy, TURN_BODY_SINCE);
+  pushDatedValueFindings(ctx, turnUnknownValueFindings(answer, item.path), remedy);
 }
 
 /** The optional depth step is drafted before its rigging-interview approval, just like the other rig steps. */

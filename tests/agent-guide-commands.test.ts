@@ -20,6 +20,7 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
   { args: ['job', 'close', '.'], code: 'JOB_BINDING_INVALID' },
   { args: ['comment', '--from-review', 'act@10', 'project'], code: 'JOB_BINDING_INVALID', needsProject: true },
   { args: ['next', '.'], code: missingProject },
+  { args: ['next', '.', '--json'], code: missingProject },
   { args: ['interview', '--check', '.'], code: missingProject },
   { args: ['history', '.'], code: 'PROJECT_NOT_IN_GIT', exit: 0 },
   { args: ['plan', 'propose', 'parts', '.', '--file', 'plan.md', '--by', 'agent'], code: missingProject },

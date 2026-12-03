@@ -151,6 +151,12 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
+  const draftText = nextCommand([dir], now + 4).stdout;
+  expect(draftText).toContain(`rig-create next ${dir} --json`);
+  expect(draftText).not.toContain(JSON.stringify(ready.post_option_context));
+  const draftJson = JSON.parse(nextCommand([dir, '--json'], now + 4).stdout) as NextReport;
+  expect(draftJson.post_option_context).toEqual(optionContext(read(), 'post-interview', now + 4, dir));
+
   const path = 'evidence/interview/post_composition.json';
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   set.drafted_at = new Date(now + 4).toISOString();
@@ -161,6 +167,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(readFileSync(join(dir, path), 'utf8')).toBe(bytes);
 
   const pending = nextProject(dir, now + 5);
+  expect(nextCommand([dir], now + 5).stdout).not.toContain('post_option_context');
   const preview = pending.moves.findIndex(move => move.command?.startsWith('rig-create candidate open '));
   const chat = pending.moves.findIndex(move => move.role === 'human' && move.act.includes('ask the owner in chat'));
   expect(preview).toBeGreaterThanOrEqual(0);

@@ -281,7 +281,9 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
   expect(afterClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
   expect(afterClose.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
   expect(afterClose.moves).toEqual(baselineMoves);
-  expect(nextCommand([dir], testClock.now()).stdout).toContain('comment comments[0] [current, closed]: 1 comment(s)');
+  const closeJson = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
+  expect(closeJson.comments).toEqual(afterClose.comments);
+  expect(nextCommand([dir], testClock.now()).stdout).not.toContain('comment comments[0]');
 
   // Idempotent replay leaves project.json byte-identical.
   const bytesAfterFirstClose = readFileSync(join(dir, 'project.json'));

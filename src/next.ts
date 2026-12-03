@@ -294,6 +294,7 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string, openPaths
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
+const POST_CONTEXT_REMEDY_SOURCE = ' (from rig-create next)';
 
 function delegatedAsks(dir: string, item: Item): string[] {
   const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
@@ -2617,7 +2618,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     field: r.path,
     message: r.message,
     fix: r.remedy ?? (r.code === 'INTERVIEW_OPTIONS_STALE' && r.path.startsWith('interview.post.') && isObject(project.current)
-      ? `restore the named bindings and redraft against the live ${postContextKind} context (from rig-create next) with interview-options`
+      ? `restore the named bindings and redraft against the live ${postContextKind} context${POST_CONTEXT_REMEDY_SOURCE} with interview-options`
       : remedyForFinding(r.code, r.message)),
   }));
 
@@ -3646,7 +3647,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   };
 }
 
-export function formatNext(report: NextReport | NextCollectionReport, renderCommand?: (command: string) => string): string {
+export function formatNext(report: NextReport | NextCollectionReport, renderCommand?: (command: string) => string, projectDir?: string): string {
   if ('kind' in report) {
     const lines: string[] = [
       `next (collection): ${report.collection_dir} — stage: ${report.stage ?? '(unknown)'}${
@@ -3682,12 +3683,9 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
   );
   for (const w of report.warnings ?? []) lines.push(`  WARN [${w.code}]: ${w.message}`);
   for (const c of report.comments ?? []) {
-    lines.push(`  comment comments[${c.comment}] [${c.status}${c.closed ? ', closed' : ''}]: ${c.comments.length} comment(s)`);
+    if (!c.closed) lines.push(`  comment comments[${c.comment}] [${c.status}]: ${c.comments.length} comment(s)`);
   }
   for (const command of report.bust_landmark_runnable_commands ?? report.bust_landmark_commands ?? []) lines.push(command);
-  if (report.post_option_context) {
-    lines.push(`  post_option_context: ${JSON.stringify(report.post_option_context)}`);
-  }
   if (report.post_composition_physics_clips?.length) {
     const clips = report.post_composition_physics_clips.map(clip =>
       `${JSON.stringify(clip.name)} (${clip.duration} s, constraints ${JSON.stringify(clip.constraints)})`).join(', ');
@@ -3695,12 +3693,20 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     if (report.post_composition_physics_guidance) lines.push(`  ${report.post_composition_physics_guidance}`);
   }
   if (report.post_timing_guidance) lines.push(`  ${report.post_timing_guidance}`);
+  let needsPostContext = report.post_option_context !== undefined && report.moves.some(move =>
+    move.command?.startsWith(`rig-create interview-options ${CURRENT_POST_QUESTION} `));
   if (report.refusals.length > 0) {
     lines.push(`refusals (${report.refusals.length}):`);
     for (const r of report.refusals) {
       lines.push(`  [${r.code}] ${r.field}: ${r.message}`);
-      lines.push(`    fix: ${r.fix}`);
+      const postContextRepair = r.code === 'INTERVIEW_OPTIONS_STALE' && r.fix.includes(POST_CONTEXT_REMEDY_SOURCE);
+      if (postContextRepair) needsPostContext = true;
+      lines.push(`    fix: ${postContextRepair ? r.fix.replace(POST_CONTEXT_REMEDY_SOURCE, '') : r.fix}`);
     }
+  }
+  if (needsPostContext) {
+    const command = `rig-create next${projectDir === undefined ? '' : ` ${shellWord(projectDir)}`} --json`;
+    lines.push('  For the new option set, copy post_option_context from the JSON report into context.', `    ${renderCommand?.(command) ?? command}`);
   }
   if (report.accepted && report.moves.length === 0 && report.refusals.length === 0 && !report.direction_intent_follow_up) {
     lines.push('no remaining move (project is accepted)');
@@ -3815,7 +3821,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const gitWarning = json && 'warnings' in report
     ? report.warnings?.find(warning => warning.code === 'PROJECT_COMMIT_FAILED') : undefined;
   return {
-    stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render),
+    stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render, dir),
     ...(gitWarning ? { stderr: `rig-create: WARN ${gitWarning.code}: ${gitWarning.message}` } : {}),
     exit: 0,
   };

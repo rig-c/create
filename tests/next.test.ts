@@ -19,7 +19,7 @@ import { agentCall, partsStructureSnapshot, pendingJobActs } from '../src/job-ac
 import { freshProjectRecord } from '../src/init.ts';
 import { renderAgentGuide } from '../src/agent-guide.ts';
 import { optionContext } from '../src/choices.ts';
-import { NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
+import { formatNext, NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { INPUT_PAINTING_BORDER_SINCE } from '../src/painting-opacity.ts';
@@ -67,6 +67,23 @@ test('#1371 next adds one value shape for each step-plan decision and preserves 
     expect(plain).not.toContain(move!.act);
   }
   expect(json.moves.filter(move => move.value_shape !== undefined)).toEqual(decisions);
+});
+
+test('#1374 next text omits closed comments and option context on repeated reads of an accepted project', () => {
+  const dir = join(REPO, 'templates/example-current');
+  const report = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout) as NextReport;
+  expect(report.accepted).toBe(true);
+  expect(report.post_option_context?.kind).toBe('current-rig');
+  const open = { comment: 0, act_sha256: null, source: null, at: null, by: null,
+    status: 'current' as const, closed: false, saw: [], comments: [{ text: 'Open comment' }] };
+  const input = { ...report, comments: [open, { ...open, comment: 1, closed: true }] };
+  const before = JSON.stringify(input);
+  const first = formatNext(input);
+  expect(formatNext(input)).toBe(first);
+  expect(first).toContain('comment comments[0] [current]: 1 comment(s)');
+  expect(first).not.toContain('comments[1]');
+  expect(first).not.toContain('post_option_context');
+  expect(JSON.stringify(input)).toBe(before);
 });
 
 function historicalAdvance(dir: string, stage: string, now: number, partsRoot = 'derived/drafts/chain/input'): void {

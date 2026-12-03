@@ -46,6 +46,27 @@ const CHAIN_NOW = EXAMPLE_NOW;
 
 afterEach(() => testClock.reset());
 
+test('#1371 next adds one value shape for each step-plan decision and preserves its act', () => {
+  const dir = join(tempDir(), 'decision-values');
+  const at = Date.parse('2026-12-04T01:00:00Z');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('decision-values', at)));
+  writeFileSync(join(dir, 'parts.md'), 'Use a standing character with core projection.\n');
+  expect(runMainCapture(['plan', 'propose', 'parts', dir, '--file', 'parts.md', '--by', 'agent'], at + 1000).code).toBe(0);
+  const plain = nextCommand([dir], at + 2000).stdout;
+  const json = JSON.parse(nextCommand([dir, '--json'], at + 2000).stdout) as NextReport;
+  const decisions = json.moves.filter(move => move.command?.startsWith('rig-create interview-decision '));
+  expect(decisions).toHaveLength(2);
+  for (const [question, example] of [['rig_type', '"character.idle"'], ['assemble', '"project" set to "core" or "visible"']] as const) {
+    const move = decisions.find(move => move.command?.startsWith(`rig-create interview-decision ${question} `));
+    expect(move?.act).toBe(`record the ${question} value the parts plan states in plain words; the quote file holds that sentence of the plan`);
+    expect(move?.value_shape).toContain(example);
+    expect(plain.split('\n').filter(line => line === `    Accepted value for <value.json> — ${move?.value_shape}.`)).toHaveLength(1);
+    expect(plain).not.toContain(move!.act);
+  }
+  expect(json.moves.filter(move => move.value_shape !== undefined)).toEqual(decisions);
+});
+
 function historicalAdvance(dir: string, stage: string, now: number, partsRoot = 'derived/drafts/chain/input'): void {
   const file = join(dir, 'project.json');
   const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;

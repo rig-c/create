@@ -87,11 +87,12 @@ test('clean current next and handoff keep their output shapes', () => {
     '',
   ].join('\n') });
 
-  const { current: { rig } } = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as {
+  const { current: { rig }, advances } = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as {
     current: { rig: { at: string; files: { path: string; sha256: string }[] } };
+    advances: { unmeasured?: unknown }[];
   };
   const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
-  const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files };
+  const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, unmeasured: advances.at(-1)!.unmeasured };
   expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
 });
 

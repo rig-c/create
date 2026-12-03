@@ -500,7 +500,10 @@ test('#1279 stale Parts inputs block rig handoff through the recorded dependency
 
 test('#1279 a hash-clean rigging motion-track amendment retains the direct rig handoff', () => {
   const dir = publicExample();
-  const handoffBefore = handoff(dir, null, START);
+  const accepted = handoff(dir, null, START);
+  if (accepted.record !== 'current.rig') throw new Error('expected the current rig handoff');
+  const { unmeasured, ...handoffBefore } = accepted;
+  expect(unmeasured).toEqual(obj(arr(readProject(dir).advances).at(-1)).unmeasured);
   amend(dir, 'motion-track', START);
   const path = join(dir, 'project.json');
   const amended = readFileSync(path);

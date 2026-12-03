@@ -57,7 +57,8 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
       return { path, sha256: expected };
     });
     expect(files.some(file => file.sha256 === historicHash)).toBe(false);
-    expect(handoff(dir, null, now)).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files });
+    const { unmeasured } = obj(arr(project.advances).at(-1));
+    expect(handoff(dir, null, now)).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, unmeasured });
     expect(() => handoff(dir, 1, now)).toThrow(expect.objectContaining({ code: 'HANDOFF_RIG_INVALID' }));
 
     project.stage = 'rig-review';

@@ -35,8 +35,9 @@ import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget
 import { checkPreInterview } from './pre-interview.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
-import { RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
+import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { isUnmeasuredRow, type UnmeasuredRow } from './unmeasured.ts';
 
 /** The part of `interview --check`'s context this module reads and writes. */
 export interface ReviewCtx {
@@ -257,10 +258,20 @@ interface CurrentHandoff {
   readonly at: string;
   readonly files: readonly { readonly path: string; readonly sha256: string }[];
   readonly warnings?: readonly Finding[];
+  readonly unmeasured?: readonly UnmeasuredRow[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
   (CurrentHandoff & { readonly rig_version?: undefined });
+
+function activeAcceptanceUnmeasured(project: JsonObject): UnmeasuredRow[] | undefined {
+  if (project.stage !== 'accepted') return;
+  const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
+  if (!isObject(move) || move.order !== PROJECT_STAGE_ORDER || typeof move.at !== 'string') return;
+  const at = Date.parse(move.at);
+  if (!Number.isFinite(at) || !liveSignoff(collectReopens(project, []), 'accepted', at)) return;
+  if (Array.isArray(move.unmeasured) && move.unmeasured.every(isUnmeasuredRow)) return move.unmeasured;
+}
 
 /** Current rig readiness from live bindings and recorded step resets. */
 function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport, 'warnings'>): (Finding & { fix: string }) | undefined {
@@ -306,8 +317,9 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
     return { path, sha256: file.sha256 as string };
   });
   const warnings = includeInputCoverageWarnings ? checked.warnings.filter(isCurrentInputCoverageWarning) : [];
+  const unmeasured = activeAcceptanceUnmeasured(project);
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
-    ...(warnings.length ? { warnings } : {}) };
+    ...(warnings.length ? { warnings } : {}), ...(unmeasured === undefined ? {} : { unmeasured }) };
 }
 
 /**
@@ -406,7 +418,8 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0 };
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
-      ...h.files.map(file => `  ${file.path} (sha256 ${file.sha256})`)].join('\n'),
+      ...h.files.map(file => `  ${file.path} (sha256 ${file.sha256})`),
+      ...(h.unmeasured ?? []).map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
     exit: 0,
   };
   const still = h.still;

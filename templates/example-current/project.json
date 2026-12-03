@@ -2155,6 +2155,304 @@
           "phase": "post",
           "status": "done"
         }
+      ],
+      "unmeasured": [
+        {
+          "name": "PARTS_PLATE_GHOST",
+          "status": "HOLE",
+          "reason": "no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[0]"
+        },
+        {
+          "name": "PARTS_PLATE_STRUCTURE",
+          "status": "HOLE",
+          "reason": "no adopted background-structure continuation measure or reference",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[1]"
+        },
+        {
+          "name": "PARTS_PLATE_SMEAR",
+          "status": "HOLE",
+          "reason": "no adopted plate-smear discriminator",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[2]"
+        },
+        {
+          "name": "PARTS_PLATE_STEPS",
+          "status": "HOLE",
+          "reason": "no adopted plate-fill continuity measure",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[3]"
+        },
+        {
+          "name": "PARTS_INVENTED_MATERIAL",
+          "status": "HOLE",
+          "reason": "no validated producer-bound per-pixel painted-versus-invented record",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[4]"
+        },
+        {
+          "name": "PARTS_INVENTED_EXPOSURE",
+          "status": "HOLE",
+          "reason": "invented-material identity and posed-frame observations are unavailable at the parts stage",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[5]"
+        },
+        {
+          "name": "PARTS_PAINTING_ALLOCATION",
+          "status": "HOLE",
+          "reason": "painting_allocation.json is absent; painting-edge transfer membership is unavailable",
+          "report": "outputs/parts/check/parts-check.json",
+          "report_sha256": "70e6ac16afb822b42d3d178e3002a67fd478c144b741c6fc27c1e6912329177c",
+          "field": "holes[6]"
+        },
+        {
+          "name": "BLINK_NO_HOLE",
+          "status": "SKIP",
+          "reason": "no-blink-track",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.BLINK_NO_HOLE"
+        },
+        {
+          "name": "CHAIN_LAG",
+          "status": "SKIP",
+          "reason": "no-comparable-tracks",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.CHAIN_LAG"
+        },
+        {
+          "name": "TIP_OVER_ROOT",
+          "status": "SKIP",
+          "reason": "no-swing-parts",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.TIP_OVER_ROOT"
+        },
+        {
+          "name": "TEXTURE_STRETCH",
+          "status": "SKIP",
+          "reason": "no-meshes",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.TEXTURE_STRETCH"
+        },
+        {
+          "name": "FEET_STAY_LEVEL",
+          "status": "SKIP",
+          "reason": "no-hanging-footwear",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.FEET_STAY_LEVEL"
+        },
+        {
+          "name": "STRESS_OFF_CHAIN",
+          "status": "SKIP",
+          "reason": "no-handwear",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.STRESS_OFF_CHAIN"
+        },
+        {
+          "name": "LIMB_ONE_BONE",
+          "status": "SKIP",
+          "reason": "no-limb-segments",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.LIMB_ONE_BONE"
+        },
+        {
+          "name": "SEAM_OVER_RANGE",
+          "status": "SKIP",
+          "reason": "no-joint-range",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.SEAM_OVER_RANGE"
+        },
+        {
+          "name": "ART_JOINT_DISTANCE",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.ART_JOINT_DISTANCE"
+        },
+        {
+          "name": "CUT_JOINT_MATERIAL",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.CUT_JOINT_MATERIAL"
+        },
+        {
+          "name": "BOUNDARY_COLOUR_STEP",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.BOUNDARY_COLOUR_STEP"
+        },
+        {
+          "name": "BEHIND_PART_SEAMS",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.BEHIND_PART_SEAMS"
+        },
+        {
+          "name": "SEAM_OVER_MOTION",
+          "status": "SKIP",
+          "reason": "no-root-gate",
+          "report": "outputs/rig/check/check.json",
+          "report_sha256": "2194ed28bfdafea6f4f4baf958b0bfc413754e87b3a49e4e12120db749641a72",
+          "field": "bar_outcomes.SEAM_OVER_MOTION"
+        },
+        {
+          "name": "seam",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.seam"
+        },
+        {
+          "name": "BREATH_VISIBLE",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.BREATH_VISIBLE"
+        },
+        {
+          "name": "BLINK_NO_HOLE",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.BLINK_NO_HOLE"
+        },
+        {
+          "name": "CHAIN_LAG",
+          "status": "SKIP",
+          "reason": "no-comparable-tracks",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.CHAIN_LAG"
+        },
+        {
+          "name": "TIP_OVER_ROOT",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.TIP_OVER_ROOT"
+        },
+        {
+          "name": "STILL_REGIONS_DARK",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.STILL_REGIONS_DARK"
+        },
+        {
+          "name": "TEXTURE_STRETCH",
+          "status": "SKIP",
+          "reason": "no-meshes",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.TEXTURE_STRETCH"
+        },
+        {
+          "name": "FEET_STAY_LEVEL",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.FEET_STAY_LEVEL"
+        },
+        {
+          "name": "STRESS_OFF_CHAIN",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.STRESS_OFF_CHAIN"
+        },
+        {
+          "name": "LIMB_ONE_BONE",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.LIMB_ONE_BONE"
+        },
+        {
+          "name": "SEAM_OVER_RANGE",
+          "status": "SKIP",
+          "reason": "no-parts",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.SEAM_OVER_RANGE"
+        },
+        {
+          "name": "ART_JOINT_DISTANCE",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.ART_JOINT_DISTANCE"
+        },
+        {
+          "name": "CUT_JOINT_MATERIAL",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.CUT_JOINT_MATERIAL"
+        },
+        {
+          "name": "SETUP_MATCHES_PAINTING",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.SETUP_MATCHES_PAINTING"
+        },
+        {
+          "name": "BOUNDARY_COLOUR_STEP",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.BOUNDARY_COLOUR_STEP"
+        },
+        {
+          "name": "BEHIND_PART_SEAMS",
+          "status": "SKIP",
+          "reason": "undeclared",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.BEHIND_PART_SEAMS"
+        },
+        {
+          "name": "SEAM_OVER_MOTION",
+          "status": "SKIP",
+          "reason": "no-root-gate",
+          "report": "outputs/direction/check/check.json",
+          "report_sha256": "ee6257ace81d9d5aba582e2a070b40b4a954264c38560a65f78668ea2208ec6c",
+          "field": "bar_outcomes.SEAM_OVER_MOTION"
+        }
       ]
     }
   ]

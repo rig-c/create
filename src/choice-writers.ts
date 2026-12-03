@@ -16,6 +16,7 @@ import { SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
 import { readProject } from './feedback.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
+import { assertStepPlanMeshesValue } from './meshes-bust.ts';
 import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -504,6 +505,8 @@ function stepPlanDecision(opts: Args, now: number): string {
     const at = new Date(now).toISOString(); const by = opts.one['--by'] as string; const asks = stepPlanAsks(dir,next,item,value);
     const answer: JsonObject = { delegated: true, by, at, source: STEP_PLAN_SOURCE, step_plan: { step, sha256: plan.sha256 as string }, plan_quote: quote,
       ...(asks ? { asks } : {}), agent_decision: { by, at, reasoning, value } };
+    assertTurnBody(item.id, answer, item.path);
+    assertStepPlanMeshesValue(item.id, answer, item.path);
     if (prior) item.record.history = [...asArray(item.record.history), prior];
     item.record[item.kind === 'framing' ? 'answer' : 'guide'] = answer;
     // Like every other answer writer: steps resting on the new value are marked for revision, not refused.

@@ -1,6 +1,12 @@
 import { expect, test } from 'bun:test';
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
-import { depthPlanMoves, TURN_BODY_SINCE } from '../src/rig-version.ts';
+import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
+import { optionContext, OPTIONS_SPEC } from '../src/choices.ts';
+import { freshProjectRecord } from '../src/init.ts';
+import { planCommand } from '../src/plan-writers.ts';
+import { ACCEPTED_TURN_VALUES, depthPlanMoves, INTERVIEW_DECISION_VALUE_SINCE, isAcceptedTurnValue, TURN_BODY_SINCE } from '../src/rig-version.ts';
 import { deriveWaypoints, TURN_OPTIONS, TURN_QUESTION } from '../src/waypoints.ts';
 import { interviewStageOfGuide } from '../src/stages.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
@@ -143,4 +149,181 @@ test('#514 depth precedes every rigging-phase step, including a custom step id',
   const p = project({ mode: 'depth' }); p.stage = 'rigging';
   p.plan = { steps: [{ id: 'custom-rig', phase: 'rig', order: 1 }, { id: 'turn', phase: 'rig', rests_on: ['turn'], order: 2 }] };
   expect(depthPlanFindings(p, []).map(f => f.code)).toEqual(['RIG_DEPTH_PLAN_MISSING']);
+});
+
+test('#1322 interview-decision turn refuses unknown values before writing and records every accepted value', () => {
+  const dir = join(tempDir(), 'synthetic-turn-decision');
+  const now = Date.parse(INTERVIEW_DECISION_VALUE_SINCE) + 60_000;
+  mkdirSync(join(dir, 'inputs'), { recursive: true });
+  mkdirSync(join(dir, 'plans'), { recursive: true });
+  const record = freshProjectRecord('synthetic-turn-decision', now);
+  record.stage = 'rigging';
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(record, null, 2)}\n`);
+  cpSync(join(import.meta.dir, '../templates/example-chain/inputs/painting.png'), join(dir, 'inputs/painting.png'));
+  const planText = '# Rigging\nKeep the painted view, turn the head with depth, or turn the head and body.\n';
+  writeFileSync(join(dir, 'plans/rigging.md'), planText);
+  expect(planCommand(['propose', 'rigging', dir, '--file', 'plans/rigging.md', '--by', 'agent'], now).exit).toBe(0);
+
+  const scratch = tempDir();
+  const whyFile = join(scratch, 'why.md');
+  const quoteFile = join(scratch, 'quote.txt');
+  const valueFile = join(scratch, 'value.json');
+  writeFileSync(whyFile, 'Follow the rigging plan.\n');
+  writeFileSync(quoteFile, 'Keep the painted view');
+
+  const projectPath = join(dir, 'project.json');
+  const before = readFileSync(projectPath);
+  for (const invalid of [
+    { mode: 'banana' },
+    { mode: 'head_turn' },
+    { mode: 'fixed', extra: true },
+    { mode: 'banana', body: true },
+    {},
+    'fixed',
+    null,
+    ['fixed'],
+  ] as Json[]) {
+    writeFileSync(valueFile, JSON.stringify(invalid));
+    for (const clock of [now, Date.parse(INTERVIEW_DECISION_VALUE_SINCE) - 60_000]) {
+      let caught: unknown;
+      try {
+        interviewDecisionCommand(['turn', dir, '--by', 'agent', '--reasoning-file', whyFile,
+          '--value-file', valueFile, '--plan-quote-file', quoteFile], clock);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toMatchObject({ code: 'TURN_VALUE_UNKNOWN' });
+      const message = String((caught as { message?: string }).message ?? '');
+      expect(message).toContain('interview.waypoints[turn].guide.agent_decision.value');
+      for (const accepted of ACCEPTED_TURN_VALUES) {
+        expect(message).toContain(JSON.stringify(accepted));
+      }
+      expect(readFileSync(projectPath).equals(before)).toBe(true);
+    }
+  }
+
+  let tick = now;
+  for (const accepted of ACCEPTED_TURN_VALUES) {
+    tick += 1_000;
+    writeFileSync(valueFile, JSON.stringify(accepted));
+    const stored = JSON.parse(interviewDecisionCommand(['turn', dir, '--by', 'agent', '--reasoning-file', whyFile,
+      '--value-file', valueFile, '--plan-quote-file', quoteFile], tick)) as JsonObject;
+    expect(obj(stored.agent_decision).value).toEqual(accepted);
+    const report = checkProject(dir, undefined, { now: tick });
+    expect(report.refusals.filter(f => f.code === 'TURN_VALUE_UNKNOWN' || f.code === 'TURN_BODY_VALUE_INVALID')).toEqual([]);
+    expect(report.warnings.filter(f => f.code === 'TURN_VALUE_UNKNOWN' || f.code === 'TURN_BODY_VALUE_INVALID')).toEqual([]);
+  }
+});
+
+test('#1322 option-set Other/auto writers also refuse unknown turn values while allowing pending Other', () => {
+  const dir = join(tempDir(), 'synthetic-turn-choice');
+  const now = Date.parse(INTERVIEW_DECISION_VALUE_SINCE) + 60_000;
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  mkdirSync(join(dir, 'evidence/interview'), { recursive: true });
+  const base = readTemplate('example-current/project.json');
+  base.stage = 'rigging';
+  delete obj(base.interview).step_plans;
+  const turn = arr(obj(base.interview).waypoints).map(obj).find(w => w.id === 'turn')!;
+  turn.guide = null;
+  turn.history = [];
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(base, null, 2)}\n`);
+
+  const setPath = 'evidence/interview/turn-choice-test.json';
+  const set: JsonObject = {
+    schema: OPTIONS_SPEC,
+    id: 'turn-choice-test',
+    question: 'turn',
+    stage: 'rigging-interview',
+    drafted_by: 'agent',
+    drafted_at: new Date(now).toISOString(),
+    context: optionContext(base, 'rigging-interview', now, dir),
+    asks: [{
+      id: 'view',
+      prompt: TURN_QUESTION,
+      options: TURN_OPTIONS.map(option => ({
+        ...structuredClone(option),
+        recommended: option.id === 'fixed',
+        ...(option.id === 'fixed' ? { reason: 'Synthetic baseline.' } : {}),
+      })) as unknown as JsonObject[],
+    }],
+    assembly: { rule: 'merge' },
+  };
+  writeFileSync(join(dir, setPath), `${JSON.stringify(set, null, 2)}\n`);
+  const reg = JSON.parse(interviewOptionsCommand(['turn', dir, '--file', setPath], now + 1_000)) as JsonObject;
+
+  const scratch = tempDir();
+  const words = join(scratch, 'words.txt');
+  const otherWords = join(scratch, 'other.txt');
+  const badFrag = join(scratch, 'bad.json');
+  writeFileSync(words, 'Choose custom view.\n');
+  writeFileSync(otherWords, 'Custom view description.\n');
+  writeFileSync(badFrag, JSON.stringify({ mode: 'banana' }));
+
+  const beforeOther = readFileSync(join(dir, 'project.json'));
+  expect(() => interviewAnswerCommand([
+    'turn', dir, '--set', setPath, '--sha256', String(reg.sha256),
+    '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now + 1_500).toISOString(), '--relayed-by', 'agent',
+    '--pick', 'view=other', '--other', `view=${otherWords}`, '--other-fragment', `view=${badFrag}`,
+  ], now + 2_000)).toThrow(expect.objectContaining({ code: 'TURN_VALUE_UNKNOWN' }));
+  expect(readFileSync(join(dir, 'project.json')).equals(beforeOther)).toBe(true);
+
+  // Pending Other (without --other-fragment) stores value: null and is not refused as TURN_VALUE_UNKNOWN.
+  const pending = JSON.parse(interviewAnswerCommand([
+    'turn', dir, '--set', setPath, '--sha256', String(reg.sha256),
+    '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now + 1_500).toISOString(), '--relayed-by', 'agent',
+    '--pick', 'view=other', '--other', `view=${otherWords}`,
+  ], now + 2_000)) as JsonObject;
+  expect(pending.value).toBeNull();
+  expect(checkProject(dir, undefined, { now: now + 2_000 }).refusals.filter(f => f.code === 'TURN_VALUE_UNKNOWN')).toEqual([]);
+});
+
+test('#1322 check refuses unknown turn values from INTERVIEW_DECISION_VALUE_SINCE and WARNs earlier ones', () => {
+  const dir = tempDir();
+  const base = readTemplate('example-numbered/example-project.json');
+  const now = Date.parse(INTERVIEW_DECISION_VALUE_SINCE) + 24 * 60 * 60 * 1000;
+  const beforeAt = new Date(Date.parse(INTERVIEW_DECISION_VALUE_SINCE) - 1_000).toISOString();
+
+  const withTurn = (guide: JsonObject): JsonObject => {
+    const candidate = structuredClone(base);
+    const turn = arr(obj(candidate.interview).waypoints).map(obj).find(w => w.id === 'turn')!;
+    turn.guide = guide;
+    return candidate;
+  };
+
+  for (const [label, build, expectedPath] of [
+    ['user value', (at?: string) => ({
+      delegated: false, by: 'user', ...(at ? { at } : {}), verbatim: 'Banana turn.', value: { mode: 'banana' }, source: 'interview, chat',
+    }), 'interview.waypoints[turn].guide.value'],
+    ['delegated decision', (at?: string) => ({
+      delegated: true, by: 'user', at: beforeAt, verbatim: 'Let the agent decide',
+      agent_decision: { by: 'agent', ...(at ? { at } : {}), reasoning: 'Guessed mode', covers: 'view', value: { mode: 'head_turn' } },
+    }), 'interview.waypoints[turn].guide.agent_decision.value'],
+    ['addition value', (at?: string) => ({
+      delegated: false, by: 'user', at: beforeAt, verbatim: 'Fixed view.', value: { mode: 'fixed' }, source: 'interview, chat',
+      additions: [{ by: 'user', ...(at ? { at } : {}), verbatim: 'Try route.', source: 'polish feedback, v1', value: { mode: 'depth', route: 'per-layer' } }],
+    }), 'interview.waypoints[turn].guide.additions[0].value'],
+  ] as const) {
+    const pre = checkProject(dir, withTurn(build(beforeAt)), { now, recordPublication: true });
+    expect(pre.refusals.filter(f => f.code === 'TURN_VALUE_UNKNOWN'), `${label} pre-SINCE refusals`).toEqual([]);
+    expect(pre.warnings.filter(f => f.code === 'TURN_VALUE_UNKNOWN').map(f => f.path), `${label} pre-SINCE warnings`).toEqual([expectedPath]);
+
+    const post = checkProject(dir, withTurn(build(INTERVIEW_DECISION_VALUE_SINCE)), { now, recordPublication: true });
+    expect(post.refusals.filter(f => f.code === 'TURN_VALUE_UNKNOWN').map(f => f.path), `${label} post-SINCE refusals`).toEqual([expectedPath]);
+    expect(post.warnings.filter(f => f.code === 'TURN_VALUE_UNKNOWN'), `${label} post-SINCE warnings`).toEqual([]);
+
+    if (label !== 'addition value') {
+      const undated = checkProject(dir, withTurn(build(undefined)), { now, recordPublication: true });
+      expect(undated.refusals.filter(f => f.code === 'TURN_VALUE_UNKNOWN').map(f => f.path), `${label} undated refusals`).toEqual([expectedPath]);
+    }
+  }
+});
+
+test('#1322 docs/INTERVIEW.md documents exactly the accepted turn values', () => {
+  const doc = readFileSync(join(import.meta.dir, '../docs/INTERVIEW.md'), 'utf8');
+  const turnParagraph = doc.split('\n\n').find(block => block.startsWith('Ask `turn` in `rigging`'));
+  expect(turnParagraph).toBeDefined();
+  const spans = [...turnParagraph!.matchAll(/`(\{[^`]+\})`/g)].map(match => JSON.parse(match[1]!) as Json);
+  expect(spans).toEqual([...ACCEPTED_TURN_VALUES]);
+  for (const span of spans) expect(isAcceptedTurnValue(span)).toBe(true);
+  expect(TURN_OPTIONS.filter(o => o.kind === 'value').map(o => o.fragment)).toEqual([...ACCEPTED_TURN_VALUES]);
 });

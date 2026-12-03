@@ -14,7 +14,7 @@ import { shellWord } from '../src/job-acts.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoff } from '../src/review.ts';
 import { Refusal } from '../src/refusal.ts';
@@ -708,25 +708,31 @@ if (process.argv[2] === '--render-picked-candidate') {
         stage: 'accepted', effective_stage: 'accepted', refusals: [],
       });
       const next = () => nextProject(dir, t);
-      expect(next().accepted).toBe(false);
       const direction = 'specs/direction/direction.json';
       const compose = `(cd ${dir} && rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`;
-      expect(next().moves.some(move => move.command === compose)).toBe(true);
-      const startComposition = `rig-create step-status composition in-progress ${dir} --by agent`;
-      const finishComposition = `rig-create step-status composition done ${dir} --by agent`;
-      expect(next().moves.some(move => move.command === startComposition)).toBe(true);
-      expect(stepStatusCommand(['composition', 'in-progress', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
-      expect(next().moves.some(move => move.command === finishComposition)).toBe(false);
+      const pending = next();
+      expect(pending.accepted).toBe(false);
+      expect(pending.moves).toContainEqual(expect.objectContaining({ role: 'producer', field: 'current.direction', command: compose }));
+      expect(commands(pending, 'rig-create record direction')).toEqual([]);
+      expect(commands(pending, 'rig-create step-status')).toEqual([]);
+      const amended = read();
+      // This amendment leaves the producer inputs intact. Stage the retained take for the recorder to verify.
       cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
-      expect(next().moves.some(move => move.command === `rig-create record direction ${dir} --from outputs/direction.next --direction ${direction}`)).toBe(true);
+      const staged = next();
+      expect(staged.accepted).toBe(false);
+      expect(commands(staged, 'rig-create record direction')).toEqual([
+        `rig-create record direction ${dir} --from outputs/direction.next --direction ${direction}`,
+      ]);
+      expect(commands(staged, 'rig-create step-status')).toEqual([]);
       expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', direction], t += 1000).exit).toBe(0);
-      expect(next().moves.some(move => move.command === finishComposition)).toBe(true);
-      expect(stepStatusCommand(['composition', 'done', dir, '--by', 'agent'], t += 1000).exit).toBe(0);
       expect(next()).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, awaits: [],
         moves: [{ command: `rig-create handoff ${dir} --json` }], refusals: [] });
       expect(handoff(dir, null, t)).toMatchObject({ ok: true, record: 'current.rig' });
-      expect(read().advances).toEqual(walkedRecord.advances!);
-      expect(asArray(read().signoffs)).toEqual([]);
+      const repaired = read();
+      expect(obj(obj(repaired.current).direction).at).toBe(new Date(t).toISOString());
+      expect(repaired.plan).toEqual(amended.plan!);
+      expect(repaired.advances).toEqual(walkedRecord.advances!);
+      expect(asArray(repaired.signoffs)).toEqual([]);
     }
   }, 120_000);
 }
@@ -798,15 +804,11 @@ function assertCompositionRepick(withSignoff: boolean): void {
     '--relayed-by', 'agent'], now += 1000)) as JsonObject;
 
   const next = nextProject(dir, now);
-  const replace = commands(next, 'rig-create plan replace composition')[0];
-  const revise = commands(next, 'rig-create plan revise framing')[0];
-  expect({ replace, revise }).toEqual({
-    replace: expect.stringContaining(`--rests-on ${question}`),
-    revise: expect.stringContaining(`--rests-on ${question}`),
-  });
-  for (const staleText of [String(completed.does), String(completed.produces), String(completed.bar)]) {
-    expect(replace).not.toContain(staleText);
-  }
+  const reviseComposition = `rig-create plan revise composition ${dir} --by agent --reason '<why this step fits the recorded answer>'`;
+  const reviseFraming = `rig-create plan revise framing ${dir} --by agent --rests-on ${question} --reason '<why the revised row fits the current answer>'`;
+  expect(commands(next, 'rig-create plan revise composition')).toEqual([reviseComposition]);
+  expect(commands(next, 'rig-create plan replace composition')).toEqual([]);
+  expect(commands(next, 'rig-create plan revise framing')).toEqual([reviseFraming]);
   const parseShellWords = (command: string): string[] => {
     const out: string[] = [];
     let current = '', quote = '', started = false;
@@ -825,7 +827,7 @@ function assertCompositionRepick(withSignoff: boolean): void {
     return out;
   };
   const beforePaste = treeDigest(dir);
-  for (const offered of [replace!, revise!]) {
+  for (const offered of [reviseComposition, reviseFraming]) {
     expect(() => planCommand(parseShellWords(offered).slice(2), now + 500)).toThrow(
       expect.objectContaining({ code: 'PLAN_OPTION_INVALID' }),
     );
@@ -846,21 +848,22 @@ function assertCompositionRepick(withSignoff: boolean): void {
   const write = () => directionCommand(['write', dir, '--file', intentPath], now += 1000);
   const priorBytes = treeDigest(dir);
   const refusal = 'DIRECTION_PLAN_ANSWER_SUPERSEDED';
-  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(replace!) }));
-  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(revise!) }));
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(reviseComposition) }));
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(reviseFraming) }));
   expect(treeDigest(dir)).toEqual(priorBytes);
 
-  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', '9',
-    '--does', 'Prepare the wider composition', '--produces', String(completed.produces), ...restsOn,
-    '--bar', 'Use the wider canvas'], now += 1000).exit).toBe(0);
-  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(revise!) }));
-  expect(planCommand(['revise', 'framing', dir, '--by', 'agent', '--does', 'Check the wider frame', ...restsOn],
+  const reason = 'The composition step still records a valid take on the wider canvas.';
+  expect(planCommand(parseShellWords(reviseComposition.replace('<why this step fits the recorded answer>', reason)).slice(2),
     now += 1000).exit).toBe(0);
+  const revisedAt = new Date(now).toISOString();
+  expect(write).toThrow(expect.objectContaining({ code: refusal, message: expect.stringContaining(reviseFraming) }));
+  const framing = parseShellWords(reviseFraming.replace('<why the revised row fits the current answer>', 'Check the wider canvas.')).slice(2);
+  expect(planCommand([...framing, '--does', 'Check the wider frame'], now += 1000).exit).toBe(0);
   const repaired = read('project.json');
-  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: completed, action: 'removed' }));
-  expect(step(repaired, 'composition').status).toBe('pending');
+  expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: completed, action: 'revised', reason, at: revisedAt }));
+  expect(step(repaired, 'composition')).toEqual({ ...completed, drafted_at: revisedAt });
   const fresh = nextProject(dir, now);
-  expect(commands(fresh, 'rig-create plan replace composition')).toEqual([]);
+  expect(commands(fresh, 'rig-create plan revise composition')).toEqual([]);
   expect(commands(fresh, 'rig-create plan revise framing')).toEqual([]);
   expect(commands(fresh, 'rig-create direction write')).toHaveLength(1);
   expect(write().exit).toBe(0);

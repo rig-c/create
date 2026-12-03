@@ -14,6 +14,7 @@ import { JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY } from './job-outbox.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
 import { paintingRegistrationNotice } from './painting-opacity.ts';
 import { OUTPUTS_IGNORE } from './writer-commit-paths.ts';
+import { recordCreationTime } from './derived-plan.ts';
 
 export const INTERVIEW_DOC_URL = 'https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md';
 
@@ -140,6 +141,7 @@ export function freshProjectRecord(name: string, now: number): JsonObject {
   const record = readTemplate('project.json');
   record.name = name;
   const at = new Date(now).toISOString();
+  recordCreationTime(record, at);
   record.corrections_contract = { schema: 'rig-create/corrections@1', adopted_at: at };
   record.corrections = [];
   const interview = record.interview as JsonObject;

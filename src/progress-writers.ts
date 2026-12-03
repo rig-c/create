@@ -3,6 +3,7 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
+import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance } from './job-advance.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -134,12 +135,11 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const history: Finding[] = [];
     const reopens = collectReopens(project, history);
     const latest = furthestStageSignoff(collectSignoffs(project, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)));
-    const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
     // The entry records the signoff it rests on and no person's words: the authority is that signature.
     const entry: JsonObject = { stage: target, from_stage: from, at: new Date(now).toISOString(),
       post_not_passed: postNotPassed({ items: collectItems(project, { collection: loadCollection(dir) }) }),
       order: PROJECT_STAGE_ORDER, signoffs_before: asArray(project.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity), signoff: latest === undefined ? null : signoffIdentity(latest.record),
-      steps_before: steps.map(s => ({ id: s.id ?? null, phase: s.phase ?? null, ...(s.status === undefined ? {} : { status: s.status }) })) };
+      steps_before: advanceStepSnapshot(dir, project, now, target === 'accepted') };
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
     if (project.advances !== undefined && !Array.isArray(project.advances)) refuse('ADVANCE_MALFORMED', 'advances: must be a list; preserve existing history');
     const checkPath = `advances[${asArray(project.advances).length}].parts_check`;
@@ -204,6 +204,10 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     const matches = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter((s): s is JsonObject => isObject(s) && s.id === positional[0]);
     const step = matches[0];
     if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: no unique executable step; restore the plan before step-status`);
+    const kind = derivedStepKind(project, step);
+    if (kind && (step.id !== 'turn' || opts['--note-file'] === undefined)) {
+      refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: routine status comes from record ${kind}; use step-status turn with --note-file for a turn exception`);
+    }
     const entry = stepStatusEntry(step, positional[1]!, opts['--by']!, now);
     if (opts['--note-file'] !== undefined) {
       const notePath = opts['--note-file'];

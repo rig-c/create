@@ -3,8 +3,10 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'nod
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
+import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
-import { nextProject, type NextReport } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { interviewCommand as interviewRead } from '../src/interview.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
 import { INTERVIEW_VALUE_UNANSWERED_SINCE } from '../src/step-plans.ts';
@@ -13,6 +15,7 @@ import { optionContext } from '../src/choices.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { main } from '../src/cli.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
 import { advanceCommand, interviewCommand, planCommand, testClock } from './clock.ts';
 import { arr, obj } from './fixtures.ts';
 import { cli as spawnCli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
@@ -349,6 +352,61 @@ function preparePartsPlan(dir: string): void {
       '--rests-on', id, '--bar', 'the parts check passes']).code).toBe(0);
   }
 }
+
+test('#1373 next offers a compact plan row and an explicit progress write is refused for that row', () => {
+  testClock.set(Date.parse(DERIVED_PLAN_SINCE) + 1000);
+  const dir = freshProject();
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1000);
+  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
+  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  const move = nextProject(dir, testClock.now()).moves.find(row => row.command?.startsWith('rig-create plan add seethrough '));
+  expect(move?.command).toBe(`rig-create plan add seethrough ${dir} --by agent`);
+  expect(planCommand(['add', 'seethrough', dir, '--by', 'agent']).exit).toBe(0);
+  const path = join(dir, 'project.json');
+  const bytes = readFileSync(path);
+  expect(obj(arr(obj(JSON.parse(bytes.toString()).plan).steps)[0])).toMatchObject({
+    id: 'seethrough', phase: 'rig', order: 1, rests_on: ['seethrough'],
+  });
+  expect(refusalOf(() => stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent'], testClock.now())).code)
+    .toBe('STEP_STATUS_TRANSITION');
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
+test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {
+  // Golden output from be28fe3f, with only the temporary project path and name normalized.
+  testClock.set(Date.parse('2026-12-03T19:00:00Z'));
+  const dir = freshProject();
+  expect(quiet(() => main(['owner-language', 'set', 'en', dir], testClock.now()))).toBe(0);
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1000);
+  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
+  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  const at = Date.parse('2026-12-04T00:00:00Z');
+  const normalize = (value: string) => value.replaceAll(dir, '<project>').replaceAll('synthetic-fresh', 'synthetic');
+  const next = nextCommand([dir], at);
+  expect(next.exit).toBe(0);
+  expect(normalize(next.stderr ?? '')).toBe('');
+  expect(normalize(next.stdout)).toBe([
+    'next: synthetic — stage: parts',
+    'awaits: plan.steps',
+    'moves (2):',
+    "  [agent] (plan.steps -> plan.steps) rig-create plan add seethrough <project> --by agent --phase rig --order 1 --does '<work>' --produces '<result>' --rests-on seethrough --bar '<acceptance bar>'",
+    '    unanswered by record: plan.steps',
+    "  [agent] (plan.steps -> plan.steps) rig-create plan add assemble <project> --by agent --phase rig --order 2 --does '<work>' --produces '<result>' --rests-on assemble --bar '<acceptance bar>'",
+    '    unanswered by record: plan.steps',
+  ].join('\n'));
+  const check = interviewRead(['--check', dir], at);
+  expect(check.exit).toBe(0);
+  expect(normalize(check.stderr ?? '')).toBe('');
+  expect(normalize(check.stdout)).toBe([
+    'interview --check: <project>',
+    '  @rig-c/parts 2.72.0 (CONFIG_SECTIONS): 7 waypoints (seethrough, assemble, bones, meshes, constraints, turn, motion), 1 post items',
+    '  stage parts',
+    'clean: 0 warnings; the record is complete for stage parts',
+    'invariants: 0 entries, 12 gaps (translated from the guide; not a rig check)',
+  ].join('\n'));
+});
 
 function approvePartsPlan(dir: string): void {
   preparePartsPlan(dir);

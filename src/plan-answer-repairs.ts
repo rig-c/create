@@ -2,6 +2,7 @@ import { asArray, isCurrentPathProject, isObject, priorPlanAnswerDates, type Ite
 import { hasPendingOther } from './choices.ts';
 import { shellWord } from './job-acts.ts';
 import { planStepCompleted } from './plan-history.ts';
+import { derivedPlanFields, derivedStepKind } from './derived-plan.ts';
 import type { JsonObject } from './templates.ts';
 
 export const PLAN_REPLACE_PLACEHOLDERS = {
@@ -56,6 +57,10 @@ export function supersededPlanAnswerRepairs(dir: string, project: JsonObject, it
     if (stale.length === 0) return [];
 
     const path = `plan.steps[${step.id}]`;
+    if (derivedPlanFields(project, step.id) && derivedStepKind(project, step)) {
+      return [{ path, command: `rig-create plan revise ${shellWord(step.id)} ${shellWord(dir)} --by agent --reason '<why this step fits the recorded answer>'`,
+        message: `Review ${path} against the current answer for ${stale.join(', ')}, record the reason and rebuild the affected output.` }];
+    }
     const completed = planStepCompleted(project, step);
     const command = completed ? completedPlanRepairCommand(step, dir, { placeholderText: true })
       : `rig-create plan revise ${shellWord(step.id)} ${shellWord(dir)} --by agent --rests-on ${shellWord(basis.join(','))} --reason '<why the revised row fits the current answer>'`;

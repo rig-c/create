@@ -8,6 +8,7 @@ import { composableOptions, type ComposeValueSpec } from './compose-value.ts';
 import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
+import { advanceStepSnapshot, derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
@@ -754,9 +755,11 @@ function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[]
     if (!item || (item.state.state === 'silent' && !coveredByStepPlan(project, item)) || hasPendingOther(item) || isUndecidedDelegation(item)) continue;
     if (currentPath && phase === 'post' && (!answered(item.state) || pendingInterviewOptions(item))) continue;
     const order = lastOrder + index + 1;
+    const command = `rig-create plan add ${id} ${shellWord(dir)} --by agent`;
+    const derived = derivedPlanFields(project, id);
     const move: NextMove = { role: 'agent', field: 'plan.steps', awaits: 'plan.steps',
-      command: `rig-create plan add ${id} ${shellWord(dir)} --by agent --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>'`,
-      act: postRecovery
+      command: derived ? command : `${command} --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>'`,
+      act: derived ? `Record the ${id} row from the ${guideId} basis.` : postRecovery
         ? `Record the ${id} plan step from the recorded ${guideId} answer; replace the work, result and acceptance bar placeholders.`
         : `author the ${id} plan step at ${stage}; replace the work, result and acceptance bar placeholders`,
       unanswered_by_record: 'plan.steps' };
@@ -907,7 +910,6 @@ function candidateAdvance(
   const latest = furthestStageSignoff(
     collectSignoffs(clone, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)),
   );
-  const steps = asArray(isObject(clone.plan) ? clone.plan.steps : undefined).filter(isObject);
   const entry: JsonObject = {
     stage: target,
     from_stage: from,
@@ -916,11 +918,7 @@ function candidateAdvance(
     order: PROJECT_STAGE_ORDER,
     signoffs_before: asArray(clone.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity),
     signoff: latest === undefined ? null : signoffIdentity(latest.record),
-    steps_before: steps.map(s => ({
-      id: s.id ?? null,
-      phase: s.phase ?? null,
-      ...(s.status === undefined ? {} : { status: s.status }),
-    })),
+    steps_before: advanceStepSnapshot(dir, clone, now, target === 'accepted'),
   };
   if (clone.advances !== undefined && !Array.isArray(clone.advances)) return null;
   const checkPath = `advances[${asArray(clone.advances).length}].parts_check`;
@@ -970,6 +968,7 @@ function candidateStepStatus(
   );
   const step = matches[0];
   if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) return null;
+  if (derivedStepKind(project, step)) return null;
   const entry = stepStatusEntry(step, nextStatus, 'agent', now);
   if (statusTransitionFinding(entry, `project.json.plan.steps[${stepId}].status_history`)) return null;
   if (step.status_history !== undefined && !Array.isArray(step.status_history)) return null;
@@ -2191,18 +2190,31 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   });
   const collection = loadCollection(dir);
   const items = collectItems(project, { collection });
+  const statusOf = usesDerivedPlan(project) ? derivedStatusReader(dir, project, now, { items, checked: report }) : undefined;
   const projectStage = canonicalProjectStage(project.stage)!;
   const pause = asArray(project.pauses).at(-1);
   const pauseOrigin = projectStage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
     && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
   const reportStages = {
     stage: projectStage,
-    effective_stage: pauseOrigin ?? (report.effective_stage === interpretProjectStage(project, items) ? projectStage
+    effective_stage: pauseOrigin ?? (report.effective_stage === interpretProjectStage(project, items, statusOf) ? projectStage
       : canonicalProjectStage(report.effective_stage) ?? projectStage),
   };
   const currentPath = isCurrentPathProject(project, items);
   const needsPost = !postNotPassed({ items });
-  const stale = (kind: CurrentKind) => report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
+  const progressWarnings: Finding[] = [];
+  const incompleteOutputs = new Set<CurrentKind>();
+  if (statusOf && isObject(project.current)) for (const kind of CURRENT_KINDS) {
+    // A routine turn shares the bones output. A manual turn event cannot make that output stale.
+    if (!isObject(project.current[kind]) || !steps.some(step => step.id !== 'turn' && derivedStepKind(project, step) === kind && statusOf(step) === 'pending')) continue;
+    incompleteOutputs.add(kind);
+    const path = `current.${kind}`;
+    if (!report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === path)) {
+      progressWarnings.push({ code: 'OUTPUT_STALE', path, message: `${path}: does not complete the current plan; rebuild and record ${kind}` });
+    }
+  }
+  const outputFindings = [...report.warnings, ...progressWarnings];
+  const stale = (kind: CurrentKind) => outputFindings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === `current.${kind}`);
   const motionAmendment = currentPath && report.stage !== PAUSED_STAGE
     && (project.stage === 'motion' || stageIndex(report.effective_stage ?? '') >= stageIndex('post-interview')) && needsPost
     ? latestPostMotionAmendment(project, now) : undefined;
@@ -2348,13 +2360,15 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       }));
       const deferDirectionReplay = prepareDirection || awaitingAmendedMotion;
       const outputWarnings = deferDirectionReplay
-        ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
-        : report.warnings;
+        ? outputFindings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
+        : outputFindings;
       const physicsRepair = [...report.refusals, ...report.warnings].some(finding =>
         finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)
         ? derived.moves.find(move => move.field === 'current.rig') : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
         currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair });
+      if (incompleteOutputs.size > 0) next = { ...next, accepted: false,
+        ...(progressWarnings.length ? { warnings: [...(next.warnings ?? []), ...progressWarnings] } : {}) };
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
@@ -2753,9 +2767,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   if (currentPath && stage !== PAUSED_STAGE) {
     const workingOnRig = stage === 'rigging' || stage === 'motion';
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
+    const derivedConstraints = constraints !== undefined && derivedStepKind(project, constraints) === 'rig';
     const transition = asArray(constraints?.status_history).at(-1);
-    const reopened = constraints?.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
-    const physicsFindings = workingOnRig || reopened ? [...report.refusals, ...warnings] : report.refusals;
+    const reopened = !derivedConstraints && constraints?.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+    const physicsFindings = workingOnRig || reopened || derivedConstraints ? [...report.refusals, ...warnings] : report.refusals;
     const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
     const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
     const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
@@ -2763,7 +2778,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
-    if (undeclared && constraints?.status === 'done') {
+    if (undeclared && !derivedConstraints && constraints?.status === 'done') {
       const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'in-progress', now);
       if (command) physicsMoves.push({ ...revise, command,
         act: 'If the plan calls for physics, reopen the completed constraints step. Run next to declare physics, build and record the rig, then mark the step done.' });
@@ -2780,10 +2795,11 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
   }
   const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
-    && ['in-progress', 'at-checkpoint'].includes(String(step.status)));
+    && (derivedStepKind(project, step) === 'parts' || ['in-progress', 'at-checkpoint'].includes(String(step.status))));
+  const derivedLayers = steps.some(step => step.id === 'seethrough' && derivedStepKind(project, step) === 'parts');
   const restoreLayers = currentPath && stage !== PAUSED_STAGE ? restoreRecordedLayersMove(dir, project, report.refusals, flattenedPainting) : undefined;
   const layersMoves = restoreLayers ? [restoreLayers] : stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
-    || (stage === 'parts' && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
+    || ((stage === 'parts' || derivedLayers) && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
     || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project, flattenedPainting)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
@@ -3157,7 +3173,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   if (currentPath && stage !== PAUSED_STAGE && report.amendments?.length) {
     const amendments = collectAmendments(project, []);
     for (const step of steps) {
-      if (step.status === 'done') continue;
+      if (step.status === 'done' || derivedStepKind(project, step)) continue;
       const resets = historicalStepAmendments(project, step, amendments);
       const reset = resets[0];
       if (!reset) continue;
@@ -3432,7 +3448,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const partsSteps = steps.filter(
       s => (s.phase === 'rig' || s.phase === 'post') && stageOfStep(s.phase, String(s.id)) === 'parts',
     );
-    const openPartsSteps = partsSteps.filter(s => s.status !== 'done');
+    const openPartsSteps = partsSteps.filter(s => s.status !== 'done' && !derivedStepKind(project, s));
 
     if (numberedReadOnly && effectiveStage === 'parts' && asArray(project.drafts).length === 0) {
       addAwait('drafts');
@@ -3523,7 +3539,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const rigSteps = steps.filter(
       s => (s.phase === 'rig' || s.phase === 'post') && stageOfStep(s.phase, String(s.id)) === 'rigging',
     );
-    const openRigSteps = rigSteps.filter(s => s.status !== 'done');
+    const openRigSteps = rigSteps.filter(s => s.status !== 'done' && !derivedStepKind(project, s));
     const hasOpenRigSteps = effectiveStage === 'rigging' && openRigSteps.length > 0;
     const hasHistoryRig = parsedVersions.rigs.some(r => !r.live) || !liveSignoff(reopens, 'rig-review', -Infinity);
 
@@ -3624,7 +3640,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const postSteps = steps.filter(
       s => (s.phase === 'rig' || s.phase === 'post') && stageOfStep(s.phase, String(s.id)) === 'post',
     );
-    const openPostSteps = postSteps.filter(s => s.status !== 'done');
+    const openPostSteps = postSteps.filter(s => s.status !== 'done' && !derivedStepKind(project, s));
     if (numberedReadOnly && (effectiveStage === 'post' || !hasLiveStageSignoff('direction-review'))) {
       addAwait('versions');
       moves.push(numberedAuthoringUnavailable('versions', 'Numbered scenes and posts are read-only.'));

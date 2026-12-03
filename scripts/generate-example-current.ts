@@ -115,13 +115,8 @@ export function generateExampleCurrent(
   const decide = (question: string, value: Json, quote: string) =>
     write(['interview-decision', question, dir, '--by', 'agent', '--reasoning-file', put('scratch/reason.txt', 'Follow the proposed synthetic plan.\n'),
       '--value-file', put('scratch/value.json', jsonBytes(value)), '--plan-quote-file', put('scratch/quote.txt', quote)], ['interview-decision', question]);
-  const plan = (step: string, guide: string, phase: string, order: number) =>
-    write(['plan', 'add', step, dir, '--by', 'agent', '--phase', phase, '--order', String(order), '--does', `Prepare synthetic ${step}.`,
-      '--produces', `Synthetic ${step} evidence.`, '--rests-on', guide, '--bar', 'Retain the proposed synthetic result.',
-      ...(step === 'constraints' ? ['--no-physics-required'] : [])], ['plan', 'add', step]);
-  const status = (steps: readonly string[], value: string) => {
-    for (const step of steps) write(['step-status', step, value, dir, '--by', 'agent'], ['step-status', step, value]);
-  };
+  const plan = (step: string) => write(['plan', 'add', step, dir, '--by', 'agent',
+    ...(step === 'constraints' ? ['--no-physics-required'] : [])], ['plan', 'add', step]);
   const record = (kind: string, flags: string[], gap = false) =>
     write(['record', kind, dir, '--from', `outputs/${kind}.next`, ...flags], ['record', kind], gap);
   const produce = (bin: string, ...args: string[]) => {
@@ -150,8 +145,7 @@ export function generateExampleCurrent(
   propose('parts', 'Build a standing idle character. Use core projection and keep the synthetic painted outlines.\n');
   decide('rig_type', 'character.idle', 'Build a standing idle character.');
   decide('assemble', { project: 'core' }, 'Use core projection and keep the synthetic painted outlines.');
-  partsSteps.forEach((step, i) => plan(step, step, 'rig', i + 1));
-  status(partsSteps, 'in-progress');
+  partsSteps.forEach(plan);
   copy(join(producer, 'config.json'), assembleConfig);
   copy(join(producer, 'layers'), layersEvidence);
   parts('layers', layersEvidence);
@@ -159,7 +153,6 @@ export function generateExampleCurrent(
   copy(join(dir, layersEvidence), layers);
   parts('assemble', '--source', painting, '--full', layers, '--config', assembleConfig, '--out', 'outputs/parts.next');
   parts('check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
-  status(partsSteps, 'done');
   record('parts', ['--config', assembleConfig]);
   write(['structure-snapshot', dir], ['structure-snapshot']);
   sign('parts-review');
@@ -168,9 +161,8 @@ export function generateExampleCurrent(
   propose('motion', 'Give the body a four-second breathing loop.\n');
   decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
   decide('meshes', {}, 'Keep the torso rigid.');
-  rigSteps.forEach((step, i) => plan(step, step, 'rig', i + 3));
+  rigSteps.forEach(plan);
   advance('motion');
-  status(rigSteps, 'in-progress');
   const manifest = JSON.parse(readFileSync(join(dir, partsRoot, 'parts.json'), 'utf8')) as { parts: { name: string }[] };
   const assembly = JSON.parse(readFileSync(join(dir, assembleConfig), 'utf8')) as JsonObject;
   put(rigConfig, jsonBytes({ ...assembly, key: 'synthetic', requirements: 'interview-requirements.json',
@@ -183,13 +175,11 @@ export function generateExampleCurrent(
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
   replay?.recordedRig(dir);
-  status(rigSteps.filter(step => step !== 'motion'), 'done');
   sign('rig-review');
   put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
   produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
     '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', ...seamFlags);
   record('motion', []);
-  status(['motion'], 'done');
   advance('direction');
   propose('direction', 'Keep the camera fixed on the synthetic backdrop for one four-second loop.\n');
   const plate = 'inputs/background.png';
@@ -224,9 +214,7 @@ export function generateExampleCurrent(
     write(['interview-answer', id, dir, '--set', path, '--sha256', sha256(readFileSync(join(dir, path))), '--pick', `${id}=keep`, ...relay,
       '--owner-chat', put('scratch/owner-words.txt', words), '--said-at', new Date(now).toISOString()], ['interview-answer', id]);
   }
-  plan('composition', compositionQuestion, 'post', 7);
-  const postIds = ['composition'];
-  status(postIds, 'in-progress');
+  plan('composition');
   const characterBuild = 'derived/compose-character';
   copy(join(dir, partsRoot), characterBuild);
   for (const path of ['rig.json', 'motion.json', 'images']) copy(join(dir, 'outputs/rig', path), `${characterBuild}/rig/${path}`);
@@ -247,7 +235,6 @@ export function generateExampleCurrent(
   write(['direction', 'write', dir, '--file', intent], ['direction', 'write'], true);
   parts('compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags);
   record('direction', ['--direction', 'specs/direction/direction.json']);
-  status(postIds, 'done');
   sign('direction-review');
   advance('accepted');
   const atAcceptance = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;

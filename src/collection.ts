@@ -19,6 +19,7 @@ import { basename, join, resolve } from 'node:path';
 
 import { CREATE_DOCS, DERIVED_LINK, PACKAGE_DOCS, READ_FIRST, createDocUrl, packageDocPath, writeAgentGuide } from './agent-guide.ts';
 import { COLLECTION_SCHEMA, collectionAnswer, readJsonObject } from './check.ts';
+import { recordCreationTime } from './derived-plan.ts';
 import {
   checkTarget,
   FALLBACK_IDENTITY,
@@ -233,6 +234,7 @@ export function initMember(collectionArg: string, name: string, now: Date, owner
   const template = readTemplate('project.json');
   const project = ownerLanguage === undefined ? template : withOwnerLanguage(template, parseOwnerLanguage(ownerLanguage));
   project.name = name;
+  recordCreationTime(project, at);
   project.corrections_contract = { schema: 'rig-create/corrections@1', adopted_at: at };
   project.corrections = [];
   const inherited: string[] = [];

@@ -23,7 +23,7 @@ import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
 import { latestRigDraftVerdict } from './rig-draft-verdict.ts';
-import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
 import {
   answered,
   activeCurrentSignoffTargetPath,
@@ -1417,12 +1417,18 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
       spec = candidate;
       return true;
     });
-    const full = existsSync(join(dir, 'derived/layers/layers.json')) ? 'derived/layers' : '<full-layers>';
+    const retainedLayers = 'inputs/layers';
+    const full = [retainedLayers, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
     const plan = spec?.assemble;
     const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head');
     const headArg = head ? ` --head ${shellWord('<head-layers>')}` : '';
-    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full)}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`,
-      assemblePreparation(project, full === '<full-layers>', head, spec).join('\n') || 'Assemble the prepared layers before checking and recording the parts.');
+    let act = assemblePreparation(project, full === undefined, head, spec).join('\n') || 'Assemble the prepared layers before checking and recording the parts.';
+    if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
+      && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
+      const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
+      act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.\nrig-create derived add ${shellWord(dir)} --source ${source} --file ${retainedLayers}`;
+    }
+    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`, act);
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {

@@ -1488,6 +1488,23 @@ writer metadata is `INPUT_WRITER_MISSING`, dated by `inputs[].at` from
 `INPUT_WRITER_SINCE`. Earlier or unreadably dated entries WARN and retain their
 original history.
 
+`input add` accepts regular files. Passing a folder returns
+`INPUT_FILE_UNREADABLE`. For full layers that are already prepared and cannot
+be regenerated, keep the entire folder, including `layers.json`, at
+`inputs/layers/` so a fresh clone carries it. Record the folder with the source
+painting that produced it.
+
+```sh
+rig-create derived add [<project dir>] --source inputs/source.png --file inputs/layers [--operation <words>]
+```
+
+The writer records a `derived[]` entry of `kind: "run"` with the source hash,
+each member's path and hash, and the folder digest. `interview --check` reports
+changed bound bytes as `DERIVED_FILE_CHANGED`. A missing run folder produces the
+`DERIVED_RESULT_MISSING` warning. Regenerable runs can stay under `derived/`,
+which a fresh clone omits. Before assembly, `next` looks for `layers.json` in
+`inputs/layers/` first, then in `derived/layers/`.
+
 ## Prepared inputs and agent-found bounces
 
 `rig-create derived add [<project dir>] --source inputs/source.svg --file derived/prepared.svg --operation "external scale and white composite"`

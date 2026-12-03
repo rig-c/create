@@ -53,6 +53,7 @@ import { nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
+import { interruptWriterCommit } from './history-recovery-fixture.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
@@ -1052,7 +1053,10 @@ test.each(['missing', 'changed'] as const)('#1049 current rig warns on stderr an
   expect(view.head.chestLandmarks).toBeUndefined();
 }, 90_000);
 
-test('#1049 applies a current rig chest comment and records the rebuilt rig', async () => {
+test.each([
+  { name: '#1049 applies a current rig chest comment and records the rebuilt rig', recover: false },
+  { name: '#1367 history baseline recovers the current rig chest act in a fresh clone', recover: true },
+])('$name', async ({ recover }) => {
   const root = cloneExampleCurrent({ git: true });
   const initialRig = await prepareChestRig(root);
   const bin = join(root, 'node_modules/.bin');
@@ -1098,6 +1102,32 @@ test('#1049 applies a current rig chest comment and records the rebuilt rig', as
     actId, command: `rig-create comment ${root} --from-review ${actId}`,
   })] });
   const comment = ['comment', root, '--from-review', actId, '--json'];
+  if (recover) {
+    const env = isolatedGitEnv();
+    const git = (...args: string[]) => {
+      const result = run(['git', ...args], root, env);
+      expect(result.code, result.stderr).toBe(0);
+      return result.stdout.trim();
+    };
+    const before = git('rev-parse', 'HEAD');
+    const fault = interruptWriterCommit('comment ingest');
+    const interrupted = await runCli(root, comment, fault.env, 30_000);
+    expect(interrupted.exit, interrupted.stderr).toBe(137);
+    expect(existsSync(fault.marker)).toBe(true);
+    expect(git('rev-parse', 'HEAD')).toBe(before);
+    const receipt = (readJson(root, 'project.json').review_acts as JsonObject[]).find(entry => entry.actId === actId)!;
+    const retained = `evidence/current-rig/${String(receipt.sha256)}.act.json`;
+    const bytes = Buffer.from(String(receipt.bytes));
+    expect(readFileSync(join(root, retained))).toEqual(bytes);
+    const baseline = await runCli(root, ['history', 'baseline', root, '--by', 'synthetic-operator']);
+    expect(baseline.exit, baseline.stderr).toBe(0);
+    const clone = realpathSync(mkdtempSync(join(tmpdir(), 'create-chest-recovery-')));
+    roots.push(clone);
+    git('clone', '-q', root, clone);
+    expect(readFileSync(join(clone, 'project.json'))).toEqual(readFileSync(join(root, 'project.json')));
+    expect(readFileSync(join(clone, retained))).toEqual(bytes);
+    return;
+  }
   async function expectConfigRefusal(flags: string[]): Promise<void> {
     const before = treeDigest(root);
     const refused = await runCli(root, [...comment, ...flags]);

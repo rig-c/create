@@ -16,9 +16,15 @@ import type { JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { fixture } from './fixtures.ts';
-import { gitEnv, run, stagedCreateRegistry, tempDir } from './helpers.ts';
+import { gitEnv, stagedCreateRegistry, tempDir } from './helpers.ts';
+import { runChild, runChildSync } from './child-deadline.ts';
 
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
+const CHILD_TIMEOUT_MS = 25_000;
+
+function run(cmd: string[], cwd: string, env: Record<string, string>) {
+  return runChildSync(cmd, { cwd, env, timeoutMs: CHILD_TIMEOUT_MS });
+}
 
 type Repo = { dir: string; env: Record<string, string>; repoRoot?: string };
 
@@ -573,24 +579,10 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   seedCommit(jobOpenRepo, 'Seed job open repo');
 
   await exercise('job open', jobOpenRepo, async () => {
-    const child = Bun.spawn(
+    const { stdout: out } = await runChild(
       [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, nextIso(), 'job', 'open', jobOpenDir, '--reviewer', 'owner', '--role', 'owner', '--current', 'parts'],
-      { cwd: jobOpenDir, env, stdout: 'pipe', stderr: 'pipe' },
+      { cwd: jobOpenDir, env, timeoutMs: CHILD_TIMEOUT_MS, stopOnStdout: stdout => stdout.includes('published (publication ') },
     );
-    const reader = child.stdout.getReader();
-    const decoder = new TextDecoder();
-    let out = '';
-    try {
-      while (!out.includes('published (publication ')) {
-        const chunk = await reader.read();
-        if (chunk.done) break;
-        out += decoder.decode(chunk.value, { stream: true });
-      }
-    } finally {
-      reader.releaseLock();
-      child.kill('SIGTERM');
-      await child.exited;
-    }
     expect(out).toContain('published (publication ');
   })();
 

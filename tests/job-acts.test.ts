@@ -25,22 +25,28 @@ import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredInterview
 import type { Json, JsonObject } from '../src/templates.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { clockedCli } from './helpers.ts';
+import { runChild } from './child-deadline.ts';
 import { directionPin, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
 import { seedRetainedDraft, seedRetainedScene } from './numbered-seed.ts';
 const receipt = (row: object) => { if (process.env.JOB_ACTS_RECEIPT) appendFileSync(process.env.JOB_ACTS_RECEIPT, JSON.stringify(row) + '\n'); };
 const scrub = (text: string, root: string) => text.replaceAll(root, '<synthetic>').replaceAll(join(import.meta.dir, '..'), '<create-checkout>').replace(/http:\/\/127\.0\.0\.1:\d+[^\s]*/g, '<owner-url>');
 const WORDS = '  Synthetic owner review words.\r\n';
+const CHILD_TIMEOUT_MS = 20_000;
+const OUTPUT_TAIL_LENGTH = 4_096;
 const roots: string[] = [];
-const opened: { proc: Bun.Subprocess; root: string }[] = [];
+const opened: { proc?: Bun.Subprocess; root: string }[] = [];
 const printedBins: string[] = [];
 
 afterEach(async () => {
   for (const { proc, root } of opened.splice(0)) {
-    if (existsSync(root) && readWriterBinding(root) && pendingPublications(root).length === 0) {
-      await cli(root, ['job', 'close', root]);
+    try {
+      if (existsSync(root) && readWriterBinding(root) && pendingPublications(root).length === 0) {
+        await cli(root, ['job', 'close', root]);
+      }
+    } finally {
+      if (proc?.exitCode === null) proc.kill();
+      await proc?.exited;
     }
-    if (proc.exitCode === null) proc.kill();
-    await proc.exited;
   }
   for (const root of roots.splice(0)) {
     if (existsSync(root)) {
@@ -73,8 +79,9 @@ function copy(checkpoint: string, edit?: (project: JsonObject) => void): string 
 
 async function cli(root: string, args: string[]): Promise<{ stdout: string; stderr: string; exit: number }> {
   const before = jobHash(readFileSync(join(root, 'project.json')));
-  const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
-  const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  const { code: exit, stdout, stderr } = await runChild([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), ...args], {
+    cwd: root, timeoutMs: CHILD_TIMEOUT_MS,
+  });
   receipt({ command: ['rig-create', ...args.map(arg => scrub(arg, root))], exit, before, after: jobHash(readFileSync(join(root, 'project.json'))), stdout: scrub(stdout, root), stderr: scrub(stderr, root) });
   return { stdout, stderr, exit };
 }
@@ -87,20 +94,66 @@ async function open(root: string, options: string[] = [], printed?: string) {
     writeFileSync(join(bin, 'rig-create'), '#!/bin/sh\nexec ' + [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli()].map(quote).join(' ') + ' "$@"\n', { mode: 0o700 });
     env = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
   }
-  const proc = Bun.spawn(printed ? ['sh', '-c', printed] : [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), 'job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...options], {
+  const cmd = printed ? ['sh', '-c', printed]
+    : [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), 'job', 'open', root, '--reviewer', 'synthetic-owner', '--role', 'owner', ...options];
+  const started = performance.now();
+  const proc = Bun.spawn(cmd, {
     env,
     cwd: root,
+    stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  opened.push({ proc, root });
+  const opening: (typeof opened)[number] = { proc, root };
+  opened.push(opening);
+  const stderrAbort = new AbortController();
+  let stderrTail = '';
+  const stderrDone = proc.stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream<string>({
+    write(chunk) { stderrTail = (stderrTail + chunk).slice(-OUTPUT_TAIL_LENGTH); },
+  }), { signal: stderrAbort.signal });
+  // The stderr drain also runs after startup and can outlive this call.
+  void stderrDone.catch(() => {});
   const reader = proc.stdout.getReader();
   const decoder = new TextDecoder();
+  const ready = /\njob: .*\n$/;
   let text = '';
-  while (!/\njob: .*\n$/.test(text)) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    text += decoder.decode(chunk.value);
+  let missing: { exit: string | number; reaped: boolean } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        while (!ready.test(text)) {
+          const chunk = await reader.read();
+          if (chunk.done) {
+            await Promise.all([proc.exited, stderrDone]);
+            return;
+          }
+          text += decoder.decode(chunk.value, { stream: true });
+        }
+      })(),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, CHILD_TIMEOUT_MS); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    if (!ready.test(text)) {
+      const exit = proc.exitCode ?? proc.signalCode;
+      proc.kill('SIGKILL');
+      // Descendants can hold the pipes open after the direct child exits.
+      void reader.cancel().catch(() => {}).finally(() => reader.releaseLock());
+      stderrAbort.abort();
+      const grace = Promise.withResolvers<boolean>();
+      const reapTimer = setTimeout(() => grace.resolve(false), 1_000);
+      const reaped = await Promise.race([proc.exited.then(() => true, () => false), grace.promise]);
+      clearTimeout(reapTimer);
+      if (!reaped) proc.unref();
+      opening.proc = undefined;
+      missing = { exit: exit ?? proc.exitCode ?? proc.signalCode ?? 'pending', reaped };
+    }
+  }
+  if (missing) {
+    const reap = missing.reaped ? 'reaped' : 'reap grace expired after SIGKILL';
+    throw new Error(`job open readiness missing after ${Math.round(performance.now() - started)}ms (exit=${missing.exit}, direct child=${reap}, stdin=ignore)\n`
+      + `argv=${JSON.stringify(cmd)}\ncwd=${root}\nstdout tail:\n${text.slice(-OUTPUT_TAIL_LENGTH)}\nstderr tail:\n${stderrTail}`);
   }
   // Continue with the same reader: Response cannot wrap a disturbed stream.
   const remainingOutput = (async () => {
@@ -108,8 +161,8 @@ async function open(root: string, options: string[] = [], printed?: string) {
     try {
       while (true) {
         const chunk = await reader.read();
-        if (chunk.done) return rest;
-        rest += decoder.decode(chunk.value);
+        if (chunk.done) return rest + decoder.decode();
+        rest += decoder.decode(chunk.value, { stream: true });
       }
     } finally { reader.releaseLock(); }
   })();
@@ -268,8 +321,9 @@ async function executePrinted(root: string, command: string) {
   try {
     writeFileSync(join(bin, 'rig-create'), '#!/bin/sh\nexec ' + [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli()].map(quote).join(' ') + ' "$@"\n', { mode: 0o700 });
     const before = jobHash(readFileSync(join(root, 'project.json')));
-    const proc = Bun.spawn(['sh', '-c', command], { cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdout: 'pipe', stderr: 'pipe' });
-    const [stdout, stderr, exit] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    const { code: exit, stdout, stderr } = await runChild(['sh', '-c', command], {
+      cwd: root, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeoutMs: CHILD_TIMEOUT_MS,
+    });
     receipt({ command: scrub(command, root), exit, before, after: jobHash(readFileSync(join(root, 'project.json'))), stdout: scrub(stdout, root), stderr: scrub(stderr, root) });
     expectExit0({ exit, stderr, stdout });
     return { stdout, stderr, exit };

@@ -38,12 +38,18 @@ import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
 import { fixture } from './fixtures.ts';
-import { gitEnv, run, tempDir, type Run } from './helpers.ts';
+import { gitEnv, tempDir, type Run } from './helpers.ts';
+import { runChild, runChildSync } from './child-deadline.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
 
 const PROJECT = 'project.json';
 const UNRELATED = 'unrelated-notes.txt';
 const CLOCKED_CLI = join(import.meta.dir, 'cli-at.ts');
+const CHILD_TIMEOUT_MS = 20_000;
+
+function run(cmd: string[], cwd: string, env: Record<string, string>): Run {
+  return runChildSync(cmd, { cwd, env, timeoutMs: CHILD_TIMEOUT_MS });
+}
 
 export type Repo = { dir: string; env: Record<string, string> };
 export type HistoryRow = { sha: string; subject: string; command?: string; attribution?: string };
@@ -680,15 +686,10 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
     const meshParent = head(meshRepo);
     const beforeCorrections = asArray((JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject).corrections).length;
 
-    const meshChild = Bun.spawn(
+    const { stdout: meshStdout, stderr: meshStderr, code: meshExit } = await runChild(
       [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, new Date(meshAt).toISOString(), 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
-      { cwd: meshDir, env: meshRepo.env, stdout: 'pipe', stderr: 'pipe' },
+      { cwd: meshDir, env: meshRepo.env, timeoutMs: CHILD_TIMEOUT_MS },
     );
-    const [meshStdout, meshStderr, meshExit] = await Promise.all([
-      new Response(meshChild.stdout).text(),
-      new Response(meshChild.stderr).text(),
-      meshChild.exited,
-    ]);
     expect({ exit: meshExit, stderr: meshStderr, ok: meshStdout.length > 0 }).toEqual({ exit: 0, stderr: '', ok: true });
 
     const afterMeshProject = JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject;

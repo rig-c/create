@@ -12,6 +12,7 @@ import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../s
 import { tempDir } from './helpers.ts';
 import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
+import { runChildSync } from './child-deadline.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
@@ -19,6 +20,7 @@ const roots: string[] = [];
 // the registry until it is published, so fixtures resolve it from a tarball packed from the tree under test.
 let packedCreate: string | undefined;
 const newPackedCreateDir = lazySuiteTempDir('rig-create-packed-');
+const FIXTURE_INSTALL_TIMEOUT_MS = 15_000;
 function createOverrides(): Record<string, string> {
   if (!packedCreate) {
     const packedCreateDir = newPackedCreateDir();
@@ -90,8 +92,8 @@ test('an older synthetic project upgrades all release pins and changes only the 
   const manifest = `${JSON.stringify({ name: 'synthetic-project', private: true, type: 'module', dependencies: { ...pins, '@rig-c/parts': '2.23.4', '@rig-c/review': '4.7.0' }, overrides: createOverrides() }, null, 2)}\n`;
   writeFileSync(join(dir, 'package.json'), manifest);
   rmSync(join(dir, 'bun.lock'));
-  const install = Bun.spawnSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-  expect(install.exitCode).toBe(0);
+  const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS });
+  expect(install.code).toBe(0);
   expect(JSON.parse(readFileSync(join(dir, 'node_modules/@rig-c/parts/package.json'), 'utf8')).version).toBe('2.23.4');
   const result = packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
   expect(result).toContain('package_upgrades[0]');
@@ -140,6 +142,7 @@ test('a newly derived waypoint refusal restores record, lock, manifest and the o
 }, 30000);
 
 test('job open --question publishes after upgrading an actual older synthetic install', async () => {
+  const publishDeadline = performance.now() + 25_000;
   const { fixture: example, retainSignoffs, arr, obj } = await import('./fixtures.ts');
   const { stageIndex } = await import('../src/stages.ts');
   const { collectItems } = await import('../src/check.ts');
@@ -157,6 +160,7 @@ test('job open --question publishes after upgrading an actual older synthetic in
   }, 'example-numbered/example-project.json'));
   roots.push(dir);
   let opening: Bun.Subprocess | undefined;
+  let startupStopped = false;
   try {
     const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
     const item = collectItems(project, { collection: null }).find(item => item.id === 'motion')!;
@@ -171,25 +175,64 @@ test('job open --question publishes after upgrading an actual older synthetic in
     writeFileSync(join(dir, path), JSON.stringify(set, null, 2) + '\n');
     interviewOptionsCommand(['motion', dir, '--file', path], EXAMPLE_NOW);
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'synthetic-record-project', private: true, dependencies: { ...pins, '@rig-c/parts': '2.23.4' }, overrides: createOverrides() }));
-    const install = Bun.spawnSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-    expect(install.exitCode).toBe(0);
+    const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS });
+    expect(install.code).toBe(0);
     packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
     const { clockedCli } = await import('./helpers.ts');
-    opening = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), 'job', 'open', dir, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'motion'], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-    const reader = (opening.stdout as ReadableStream<Uint8Array>).getReader();
+    const cmd = [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), 'job', 'open', dir, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'motion'];
+    const started = performance.now();
+    const proc = opening = Bun.spawn(cmd, { cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    const stderrAbort = new AbortController();
+    let stderrTail = '';
+    const stderrDone = proc.stderr.pipeThrough(new TextDecoderStream()).pipeTo(new WritableStream<string>({
+      write(chunk) { stderrTail = (stderrTail + chunk).slice(-4_096); },
+    }), { signal: stderrAbort.signal });
+    void stderrDone.catch(() => {});
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
     let output = '';
     const published = /\njob: option-set motion\/upgrade-motion published \(publication [A-Za-z0-9][A-Za-z0-9._-]{0,127}\)\n/;
-    while (!published.test(output)) {
-      const chunk = await reader.read(); if (chunk.done) break;
-      output += new TextDecoder().decode(chunk.value);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        (async () => {
+          while (!published.test(output)) {
+            const chunk = await reader.read();
+            if (chunk.done) {
+              await Promise.all([proc.exited, stderrDone]);
+              return;
+            }
+            output += decoder.decode(chunk.value, { stream: true });
+          }
+        })(),
+        new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(1, publishDeadline - performance.now())); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (published.test(output)) reader.releaseLock();
+      else {
+        const exit = proc.exitCode ?? proc.signalCode;
+        proc.kill('SIGKILL');
+        // Descendants can hold the pipes open after the direct child exits.
+        void reader.cancel().catch(() => {}).finally(() => reader.releaseLock());
+        stderrAbort.abort();
+        const grace = Promise.withResolvers<boolean>();
+        const reapTimer = setTimeout(() => grace.resolve(false), 1_000);
+        const reaped = await Promise.race([proc.exited.then(() => true, () => false), grace.promise]);
+        clearTimeout(reapTimer);
+        if (!reaped) proc.unref();
+        startupStopped = true;
+        const reap = reaped ? 'reaped' : 'reap grace expired after SIGKILL';
+        console.error(`job open publish readiness missing after ${Math.round(performance.now() - started)}ms (exit=${exit ?? proc.exitCode ?? proc.signalCode ?? 'pending'}, direct child=${reap}, stdin=ignore)\n`
+          + `argv=${JSON.stringify(cmd)}\ncwd=${dir}\nstdout tail:\n${output.slice(-4_096)}\nstderr tail:\n${stderrTail}`);
+      }
     }
-    reader.releaseLock();
     expect(output).toMatch(published);
     await closeCreateJob(dir);
     expect(await opening.exited).toBe(0);
   } finally {
     await closeCreateJob(dir).catch(() => {});
-    if (opening && opening.exitCode === null) { opening.kill(); await opening.exited; }
+    if (!startupStopped && opening && opening.exitCode === null) { opening.kill(); await opening.exited; }
     rmSync(jobPrivateRoot(dir), { recursive: true, force: true });
     rmSync(jobHostStateRoot(dir), { recursive: true, force: true });
   }

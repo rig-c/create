@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
+import { runChildSyncBytes } from '../tests/child-deadline.ts';
 
 const repo = join(import.meta.dir, '..');
 const fixture = join(repo, 'tests/fixtures/historical-review/bust');
@@ -169,10 +170,10 @@ export async function generateHistoricalReviewBustFixtures(out: string, scratch:
   equal(sha256(bytes), lock.sha256, 'historical bust lock bytes');
   writeFileSync(join(installation, 'package-lock.json'), bytes);
   writeFileSync(join(installation, 'package.json'), json({ private: true, dependencies: { '@rig-c/create': '1.19.0' } }));
-  const install = Bun.spawnSync(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], {
-    cwd: installation, stdout: 'pipe', stderr: 'pipe', timeout: 90_000,
+  const install = runChildSyncBytes(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], {
+    cwd: installation, timeoutMs: 90_000,
   });
-  equal(install.exitCode, 0, `historical bust pinned install: ${install.stderr}`);
+  equal(install.code, 0, `historical bust pinned install: ${install.stderr}`);
   const modules = join(installation, 'node_modules');
   const create = join(modules, '@rig-c/create');
   const review = join(modules, '@rig-c/review');

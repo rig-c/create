@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { consumerOnlyTest } from './consumer-only.ts';
+import { runChildSyncBytes } from './child-deadline.ts';
 import { gitEnv, tempDir } from './helpers.ts';
 
 const REPO = join(import.meta.dir, '..');
@@ -198,15 +199,13 @@ describe('AGENTS.md generator and fixture check table', () => {
       const env = gitEnv();
       const tokens = tokenizeCommand(command);
       const args = tokens.slice(2).map(token => (token === FRESH_DIR_TOKEN ? freshDir : token));
-      const result = Bun.spawnSync([process.execPath, join(REPO, script), ...args], {
+      const result = runChildSyncBytes([process.execPath, join(REPO, script), ...args], {
         cwd: scratch,
         env,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        timeout: timeoutMs,
+        timeoutMs,
       });
       expect(
-        { command, exitCode: result.exitCode },
+        { command, exitCode: result.code },
         `${command}\nstdout:\n${result.stdout.toString()}\nstderr:\n${result.stderr.toString()}`,
       ).toEqual({ command, exitCode: 0 });
     };

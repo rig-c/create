@@ -411,6 +411,7 @@ test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as 
     row('conflicting', 'no-reading'),
     row('nonString', 'no-reading'),
     row('otherSkip', 'no-swing-parts'),
+    expectedBoundSkip(dir, project),
   ];
   expect(accept(dir).unmeasured).toEqual(expected);
   expect(handoffJson(dir).unmeasured).toEqual(expected);

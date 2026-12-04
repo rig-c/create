@@ -1858,18 +1858,7 @@ function partsSupportsComposeMotionSeams(): boolean {
   return existsSync(new URL('src/compose-seams.ts', pkg));
 }
 
-function boundComposeRequirements(dir: string, project: JsonObject): string | undefined {
-  const config = currentRigConfigBinding(dir, project);
-  const rig = isObject(project.current) ? project.current.rig : undefined;
-  if (!config || !isObject(rig)) return;
-  const bytes = sceneBytes(dir, config.path, 'DIRECTION_MOTION_SEAMS_BINDING');
-  if (sha256(bytes) !== config.sha256) return;
-  const { requirements } = directionJson(bytes, config.path);
-  if (typeof requirements !== 'string' || !requirements || posix.isAbsolute(requirements)) return;
-  const path = posix.join(posix.dirname(config.path), requirements);
-  const binding = asArray(rig.built_from).find(row => isObject(row) && row.path === path);
-  if (isObject(binding) && sha256(sceneBytes(dir, path, 'DIRECTION_MOTION_SEAMS_BINDING')) === binding.sha256) return path;
-}
+const COMPOSE_MOTION_SEAMS_REQUIREMENTS = 'specs/direction/requirements.json';
 
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
   adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild): NextMove | undefined {
@@ -2101,7 +2090,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   if (partsSupportsComposeMotionSeams()) {
     try {
       const fps = boundComposeSeamFps(dir, frames, snapshots);
-      const requirements = boundComposeRequirements(dir, project);
+      const requirements = retouchPathExists(dir, COMPOSE_MOTION_SEAMS_REQUIREMENTS) ? COMPOSE_MOTION_SEAMS_REQUIREMENTS : undefined;
+      if (requirements) sceneBytes(dir, requirements, 'DIRECTION_MOTION_SEAMS_BINDING');
       const request = shellWord(`${from}.motion-seams-request.json`);
       const json = JSON.stringify({ spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps });
       const requirementFlag = requirements ? ` --requirements ${shellWord(requirements)}` : '';

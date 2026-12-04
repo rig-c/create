@@ -2229,6 +2229,10 @@ Create checks the bindings and reads the producer verdict. A bound PASS
 judges only the composed PNG inventory. It supplies no verdict for the
 separate Core motion render. With a Parts build that supports the bundle,
 `next` prints the compose and verify commands using the recorded motion fps.
+For composition-specific requirements, prepare
+`specs/direction/requirements.json` with composed slot names. `next`
+passes this file to Parts when present. The rig-stage requirements can
+depend on the source painting and the uncomposed slot names.
 
 | Code | Outcome | Remedy |
 | --- | --- | --- |

@@ -224,9 +224,16 @@ test('the v3 check report must remain hash-bound before and during replay', () =
   // Keep valid JSON while changing the producer report bytes after next.
   const report = join(dir, CHECK_REPORT);
   writeFileSync(report, readFileSync(report, 'utf8') + '\n');
+  const projectPath = join(dir, 'project.json');
+  const projectBefore = readFileSync(projectPath);
   const replay = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 5_000 });
   expect(replay.exitCode).toBe(1);
   expect(replay.stderr.toString()).toContain(`${CHECK_REPORT} changed since next`);
   expect(existsSync(join(dir, STAGE))).toBe(false);
-  expectBlocked(dir, 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', 'the check report differs from its bound SHA-256');
+  expect(readFileSync(projectPath)).toEqual(projectBefore);
+
+  const after = next(dir);
+  expect(after.warnings).toContainEqual(expect.objectContaining({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path: FIELD }));
+  expect(after.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+  expect(after.moves.some(move => move.field === FIELD)).toBe(false);
 });

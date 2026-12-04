@@ -556,3 +556,29 @@ test('a revise that lost its carry is refused in check and handoff; a version-on
   expect(barCodes(JSON.parse(handoff(legacy).stdout).refusals ?? [])).toEqual([]);
   expect(effectiveBar(project(legacy), motionStep(legacy), EXAMPLE_NOW)).toBe(String(motionStep(legacy).bar));
 });
+
+test('replaying any recorded bar-amend command appends nothing, names the entry and what withdrew it, and keeps the active rule', () => {
+  const dir = copy();
+  failingRule(dir);
+  const ruleA = activeReference(dir);
+  const withdrawA = barAmend(dir, 'Drop the sway bar.', ['--supersedes', ruleA, '--withdraw']);
+  expect(planCommand(withdrawA, LATER).exit).toBe(0);
+  const withdrawal = activeReference(dir);
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  expect(planCommand(barAmend(dir, 'Use three output pixels.', ['--rule-file', join(dir, 'rule.json')]), LATER + 1000).exit).toBe(0);
+  const fresh = activeReference(dir);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  const text = (args: string[]) => args.filter(arg => arg !== '--json');
+  // The withdrawal's own command, replayed.
+  const replayedWithdrawal = planCommand(text(barAmend(dir, 'Drop the sway bar.', ['--supersedes', ruleA, '--withdraw'])), LATER + 2000);
+  expect(replayedWithdrawal).toMatchObject({ exit: 0, stdout: `plan: bar motion already recorded as ${withdrawal}` });
+  // The first rule's command, replayed after the owner withdrew it.
+  write(dir, 'rule.json', rule);
+  writeFileSync(join(dir, 'reason'), 'Use a numeric producer bar.');
+  writeFileSync(join(dir, 'quote'), 'Use two output pixels.');
+  const replayedRule = planCommand(['bar-amend', 'motion', dir, '--by', 'operator', '--reason-file', join(dir, 'reason'),
+    '--quote-file', join(dir, 'quote'), '--bar-file', join(dir, 'bar'), '--rule-file', join(dir, 'rule.json')], LATER + 3000);
+  expect(replayedRule).toMatchObject({ exit: 0, stdout: `plan: bar motion already recorded as ${ruleA}; withdrawn by ${withdrawal}` });
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  expect(referenceArgument(entryReference(activeOwnerRule(project(dir), motionStep(dir), LATER + 3000)!))).toBe(fresh);
+});

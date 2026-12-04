@@ -3667,7 +3667,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
       const candidate = revised.length > 0 && !amendedSinceAcceptance ? previewAdvance(dir, project, 'accepted', now) : null;
       const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
-        ? currentOpenMove(dir, project, report, 'direction', true)
+        ? currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now)
         : candidate ? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: candidate,
           act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }
           : undefined;

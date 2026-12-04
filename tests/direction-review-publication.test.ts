@@ -68,7 +68,7 @@ async function publishPost(host: JobOwnerHost, { record, result }: ReturnType<ty
 }
 
 type PostPublication = Awaited<ReturnType<typeof publishPost>>;
-function publicationContent({ publicationId: _, generation: __, previousPublicationId: ___, interview, ...rest }: PostPublication) {
+function publicationContent({ publicationId: _, generation: __, previousPublicationId: ___, publishedAt: ____, interview, ...rest }: PostPublication) {
   return JSON.stringify({ ...rest, interview: interview && { ...interview, evaluatedAt: '' } });
 }
 

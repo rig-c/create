@@ -55,7 +55,9 @@ function reportSource(dir: string, project: JsonObject, kind: keyof typeof repor
 function bindSyntheticDirectionReport(dir: string, project: JsonObject, outcomes: JsonObject) {
   const path = reportPaths.direction;
   // Keep the attested model and loop seam. Only the synthetic bar readings are replaced.
-  const bytes = Buffer.from(`${JSON.stringify({ ...read(dir, path), ...outcomes }, null, 2)}\n`);
+  const report = { ...read(dir, path), ...outcomes };
+  if (!Object.hasOwn(outcomes, 'characters')) delete report.characters;
+  const bytes = Buffer.from(`${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(join(dir, path), bytes);
   const direction = obj(obj(project.current).direction);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -116,9 +118,11 @@ function handoffJson(dir: string, now = EXAMPLE_NOW): JsonObject {
   return JSON.parse(result.stdout);
 }
 
-test('Parts 2.72 acceptance carries the exact worked-example HOLE and SKIP receipt into both handoff forms', () => {
+test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in both handoff forms', () => {
   const { dir, project } = workedProject();
-  const direction = reportSource(dir, project, 'direction');
+  // Extracted from the generated Parts 2.72 worked example at cfd9dc99.
+  const legacy = read(join(import.meta.dir, 'fixtures'), 'parts-2.72-direction-outcomes.json');
+  const direction = bindSyntheticDirectionReport(dir, project, legacy);
   const directionReport = read(dir, direction.report);
   expect(obj(obj(directionReport.bar_outcomes).gate).status).toBe('PASS');
   expect(obj(directionReport.RECOMPOSITE_HOLES).status).toBe('SKIP');

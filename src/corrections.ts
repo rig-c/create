@@ -1,6 +1,7 @@
 import { declaredPartImages, type PartImageIdentity } from './edited-part-inputs.ts';
 import { retainedReviewRead, reviewReadLegacy, reviewSessionSource, selectedReviewFeedback, ReviewReadError } from './review-read.ts';
 import { configInputBindings, configInputsLegacy } from './config-inputs.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE, legacyViewSince } from './correction-legacy-view.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { currentShapeFindings, sha256 } from './current.ts';
 import { DIRECTION_CORRECTION_SPEC, DirectionError, directionPatchLegacyFinding, directionPath, validateDirectionIdentity } from './direction.ts';
@@ -23,7 +24,7 @@ import { reviewConfigInputs, reviewHandoffInputs } from './review-package.ts';
 export const CORRECTIONS_SPEC = 'rig-create/corrections@1';
 export const CORRECTION_SPEC = 'rig-create/correction@1';
 export const DESCRIBED_DIRECTION_SINCE = '2026-11-06T00:00:00Z';
-export const CORRECTION_LEGACY_VIEW_SINCE = '2026-12-04T01:00:00Z';
+export { CORRECTION_LEGACY_VIEW_SINCE } from './correction-legacy-view.ts';
 export const CORRECTION_STAGES = ['parts-review', 'rig-review', 'direction-review'];
 // @rig-c/parts 2.16.0, src/check.ts:3094 (CheckStatus), read from the installed producer.
 const PRODUCER_CHECK_STATUSES = new Set(['PASS', 'FAIL', 'SKIP', 'WARN', 'CLEAR', 'REPORTED', 'UNCLASSIFIED']);
@@ -45,7 +46,6 @@ const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v);
 const date = (v: unknown): number => typeof v === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
-const legacyViewSince = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
 const closed = (v: JsonObject, required: string[], optional: string[] = []): boolean => required.every(k => k in v) && Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 export class CorrectionError extends Error {
   constructor(readonly code: string, why: string) { super(why); }

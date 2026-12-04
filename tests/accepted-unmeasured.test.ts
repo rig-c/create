@@ -253,6 +253,8 @@ test('a /2 layered-file acceptance records four bound exclusions apart from HOLE
   currentParts.files_sha256 = outputSetHash(files.map(row => ({ path: String(row.path), sha256: String(row.sha256) })));
   const rigParts = arr(obj(current.rig).built_from).map(obj).find(row => row.path === 'outputs/parts')!;
   rigParts.sha256 = currentParts.files_sha256;
+  const rigSignoff = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  obj(rigSignoff.target).record_sha256 = currentRecordHash(obj(current.rig));
   const partsSignoff = arr(project.signoffs).map(obj).find(row => row.stage === 'parts-review')!;
   const record_sha256 = currentRecordHash(currentParts);
   Object.assign(obj(partsSignoff.target), { record_sha256, files_sha256: currentParts.files_sha256 });

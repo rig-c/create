@@ -168,15 +168,23 @@ export function validateRunRecord(
   const spec = parsed.spec;
   const assembleInputs = options.allowAssembleInputs && spec === 'rig-run/1' && parsed.command === 'assemble' && Object.hasOwn(parsed, 'inputs');
   const wrapperPngs = Object.hasOwn(parsed, 'wrapper_pngs');
-  const keys = assembleInputs
+  const baseKeys = assembleInputs
     ? (wrapperPngs ? ASSEMBLE_WRAPPER_KEYS : ASSEMBLE_RUN_KEYS)
     : spec === 'rig-run/2'
       ? (parsed.command === 'build' || (parsed.command !== 'check' && Object.hasOwn(parsed, 'config')) ? RIG_RUN_2_BUILD_KEYS : RIG_RUN_2_CHECK_KEYS)
       : spec === 'rig-run/3' && wrapperPngs ? RIG_RUN_3_WRAPPER_KEYS : TOP_KEYS[spec];
+  const hasRoute = (spec === 'rig-run/1' || spec === 'rig-run/3') && Object.hasOwn(parsed, 'route');
+  // The route describes the producer command, so its slot follows command in both specs.
+  const keys = hasRoute ? [...baseKeys.slice(0, 3), 'route', ...baseKeys.slice(3)] : baseKeys;
   const partsInput = (spec === 'rig-run/1' && parsed.command === 'rig' || spec === 'rig-run/2' && parsed.command === 'check')
     && Object.hasOwn(parsed, 'parts_input');
-  if (!isDeepStrictEqual(Object.keys(parsed).filter(key => !partsInput || key !== 'parts_input'), [...keys])) {
+  const actualKeys = Object.keys(parsed);
+  if ((hasRoute && actualKeys[actualKeys.indexOf('command') + 1] !== 'route')
+    || !isDeepStrictEqual(actualKeys.filter(key => !partsInput || key !== 'parts_input'), [...keys])) {
     fail('RUN_RECORD_MALFORMED', path, `keys must be in published ${spec} order (${keys.join(', ')})`);
+  }
+  if (hasRoute && parsed.route !== 'see-through' && parsed.route !== 'layered-file') {
+    fail('RUN_RECORD_MALFORMED', `${path}.route`, 'expected see-through or layered-file');
   }
   if (partsInput) {
     const input = parsed.parts_input;

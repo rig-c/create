@@ -358,6 +358,57 @@ function partsBuildRunV3() {
   };
 }
 
+describe('optional Parts run route', () => {
+  const { outputs, ...assemble } = partsRunRecord({ command: 'assemble' });
+  const build = partsBuildRunV3();
+  const inputs = build.inputs;
+  const wrapper_pngs = [{ role: 'full', path: 'detail/torso.png', sha256: '4'.repeat(64) }];
+  const { outputs: buildOutputs, argv, ...buildInputs } = build;
+  const cases = [
+    ['run.json', { ...assemble, outputs }],
+    ['run.json', { ...assemble, inputs, wrapper_pngs, outputs }],
+    ['build-run.json', build],
+    ['build-run.json', { ...buildInputs, wrapper_pngs, outputs: buildOutputs, argv }],
+  ] as const;
+  const read = (path: string, body: object) =>
+    validateRunRecord(Buffer.from(JSON.stringify(body)), path, { allowAssembleInputs: true });
+
+  for (const [index, [path, body]] of cases.entries()) {
+    const { spec, package: pkg, command, ...rest } = body;
+    test(`${path} shape ${index} keeps the old record and preserves both route declarations`, () => {
+      expect(read(path, body)).toEqual({ spec, record: body });
+      for (const route of ['see-through', 'layered-file']) {
+        const stamped = { spec, package: pkg, command, route, ...rest };
+        expect(read(path, stamped)).toEqual({ spec, record: stamped });
+      }
+    });
+    test(`${path} shape ${index} refuses a misplaced or invalid route`, () => {
+      expect(() => read(path, { ...body, route: 'layered-file' }))
+        .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path }));
+      for (const route of ['unknown', '', null, 42]) {
+        expect(() => read(path, { spec, package: pkg, command, route, ...rest }))
+          .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path: `${path}.route` }));
+      }
+    });
+  }
+
+  test('other supported run specs refuse route even in the expected Parts position', () => {
+    const { spec, package: pkg, command, ...rest } = partsBuildRunRecord();
+    expect(read('run-2.json', { spec, package: pkg, command, ...rest }).spec).toBe('rig-run/2');
+    expect(() => read('run-2.json', { spec, package: pkg, command, route: 'see-through', ...rest }))
+      .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path: 'run-2.json' }));
+  });
+
+  test('rig-run/1 parts_input does not separate route from command', () => {
+    const { spec, package: pkg, command, ...rest } = partsRunRecord();
+    const parts_input = { path: '../parts/parts.json', sha256: '6'.repeat(64) };
+    const route = 'layered-file';
+    expect(read('run.json', { spec, package: pkg, command, route, parts_input, ...rest }).record.route).toBe(route);
+    expect(() => read('run.json', { spec, package: pkg, command, parts_input, route, ...rest }))
+      .toThrow(expect.objectContaining({ code: 'RUN_RECORD_MALFORMED', path: 'run.json' }));
+  });
+});
+
 function coreRenderRunRecord(overrides: Partial<Record<string, unknown>> = {}): JsonObject {
   return {
     spec: 'rigc-run/2',

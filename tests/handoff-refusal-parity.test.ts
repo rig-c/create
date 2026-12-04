@@ -1016,6 +1016,20 @@ test.each([
   expect(JSON.parse(cli(dir, ...close, '--replaces', '0', ...repairArgs, '--json').stdout).replayed).toBe(true);
   expect(readFileSync(file)).toEqual(repairedBytes);
 
+  // A superseded closure cannot be replaced a second time: no fork from the same index.
+  const forkArgs = noChange
+    ? ['--no-change', '--reason', 'A second owner reply.', ...authority.slice(3)]
+    : ['--after', after, '--reason', 'A second response.'];
+  const fork = cli(dir, ...close, '--replaces', '0', ...forkArgs);
+  expect(fork.code, fork.stderr).toBe(1);
+  expect(fork.stderr).toContain('COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(repairedBytes);
+  const forked = load(file);
+  arr(forked.comment_closures).push({ ...obj(arr(forked.comment_closures)[1]), reason: 'A second response.' });
+  save(file, forked);
+  expectParity(dir, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[2]' }]);
+  writeFileSync(file, repairedBytes);
+
   const brokenLink = load(file);
   obj(arr(brokenLink.comment_closures)[1]).replaces = 1;
   save(file, brokenLink);

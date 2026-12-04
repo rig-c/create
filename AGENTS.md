@@ -120,6 +120,10 @@ that comment exists. Codex's own review of it does not count.
    No old release version string remains in current pin declarations.
    `source-linked` runs typecheck, lint and the full suite with isolated
    source links, retaining exact-name coverage and child-resolution checks.
+   Temporarily (#1461), on pull requests both jobs skip the full suite and
+   `source-linked` runs the generator table and the census tests instead; the
+   full suite runs on main pushes and manual dispatches, and a red main run
+   stops merges until it is fixed or reverted.
    Main branch protection requires only `source-linked`. Registry `check`
    runs on main pushes, manual dispatches and PRs labelled `release` (the
    explicit Create release trigger), so a PR that breaks consumer-entry

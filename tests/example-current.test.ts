@@ -67,7 +67,9 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     if (!Array.isArray(unmeasured) || !unmeasured.every(isUnmeasuredRow)) {
       throw new Error('expected valid unmeasured rows on the fixture acceptance');
     }
-    expect(handoff(dir, null, now)).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, unmeasured });
+    expect(handoff(dir, null, now)).toEqual({
+      ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, unmeasured, measured: expect.any(Array),
+    });
     expect(() => handoff(dir, 1, now)).toThrow(expect.objectContaining({ code: 'HANDOFF_RIG_INVALID' }));
 
     project.stage = 'rig-review';
@@ -197,7 +199,7 @@ test('handoff uses the writer-built replacement of an adopted numbered rig', () 
       expect(model.sha256).not.toBe(numberedModel!.sha256);
     }
     expect(handoff(dir, null, now + 1000)).toEqual({
-      ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files,
+      ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, measured: expect.any(Array),
     });
     for (const file of files) expect(sha256(readFileSync(join(dir, file.path)))).toBe(file.sha256);
 

@@ -720,6 +720,8 @@ test('#467 source-linked direction verdict then record sign-off ingests and adva
       review: 'direction-review', verdict: 'provisional', verbatim: `${index}: ${historyWords}`, source: 'synthetic history', on_items: [] }));
   });
   const opening = await openLegacyNumberedVerdict(root, 2, 'direction-review');
+  const printedOwnerUrl = new URL(opening.url);
+  printedOwnerUrl.search = '?lang=en';
 
   const firstView = await page(root, opening.url, 1);
   expect((firstView.head.source as JsonObject).selector).toEqual({ kind: 'post', version: 2, rigVersion: 1 });
@@ -733,7 +735,7 @@ test('#467 source-linked direction verdict then record sign-off ingests and adva
   expectExit0(refreshed);
   const refreshedView = await page(root, opening.url, 0);
   expect(refreshed.stdout.trim().split('\n')).toEqual([
-    opening.url.href,
+    printedOwnerUrl.href,
     `job: post v2 published (publication ${refreshedView.head.publicationId})`,
   ]);
   expect(refreshedView.asks.map(ask => ask.subject)).toEqual([]);
@@ -749,7 +751,7 @@ test('#467 source-linked direction verdict then record sign-off ingests and adva
   const record = await runRetainedPlan(root, 'synthetic-owner', testClock.now());
   expectExit0(record);
   const recordView = await page(root, opening.url, 0);
-  expect(record.stdout.trim().split('\n')).toEqual([opening.url.href, `job: plan published (publication ${recordView.head.publicationId})`]);
+  expect(record.stdout.trim().split('\n')).toEqual([printedOwnerUrl.href, `job: plan published (publication ${recordView.head.publicationId})`]);
   expect((recordView.head.source as JsonObject).subject).toBe('plan');
   expect((recordView.head.source as JsonObject).selector).toBeUndefined();
   expect((recordView.head.source as JsonObject).subjects).toEqual([]);

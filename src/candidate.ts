@@ -139,7 +139,7 @@ export function verifyCandidateOutput(root: string, project: JsonObject, from: s
   input: ReturnType<typeof prepareCandidateScene>, snapshots: Map<string, Buffer>) {
   const inventory = treeFiles(root, from);
   const files = new Map(inventory.map(({ path, sha256 }) => [path, sha256]));
-  const take = readComposedTake(root, project, from, from, input, input.modelSha256, files, snapshots);
+  const take = readComposedTake(root, project, from, from, input, input.modelSha256, files, snapshots, 'no-extremes');
   if (input.keyed !== (take.sceneReport.spec === COMPOSE_CAMERA_REPORT_SPEC)) {
     directionFail('DIRECTION_COMPOSE_RUN_SCENE', take.run.binding.path, 'compose the exact candidate scene into a fresh output directory');
   }
@@ -170,7 +170,8 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
     let evidenceError: unknown;
     try { windScene = readCandidateWindAttempt(root, input, attempt); }
     catch (error) { evidenceError = error; }
-    const child = Bun.spawn([process.execPath, partsCli, 'compose', '--scene', input.source.path, '--out', from], {
+    // The candidate package retains the take and producer receipts, with no extremes diagnostics.
+    const child = Bun.spawn([process.execPath, partsCli, 'compose', '--scene', input.source.path, '--out', from, '--no-extremes'], {
       cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
     });
     const stdout = Buffer.from(await new Response(child.stdout).arrayBuffer());

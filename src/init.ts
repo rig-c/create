@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 import { writeAgentGuide } from './agent-guide.ts';
 import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
-import { initDependencies } from './pins.ts';
+import { CREATE_PACKAGE, initDependencies } from './pins.ts';
 import { readVerbatim } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';
@@ -15,6 +15,7 @@ import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
 import { paintingRegistrationNotice } from './painting-opacity.ts';
 import { OUTPUTS_IGNORE } from './writer-commit-paths.ts';
 import { recordCreationTime } from './derived-plan.ts';
+import { shellWord } from './shell-word.ts';
 
 export const INTERVIEW_DOC_URL = 'https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md';
 
@@ -272,7 +273,12 @@ export function describeInit(result: InitResult): string {
   lines.push('', 'Next:');
   let step = 1;
   if (!result.installed) {
-    lines.push(`  ${step++}. cd ${result.dir} && bun install, then commit bun.lock`);
+    lines.push(
+      `  ${step++}. Install from this project's package.json.`,
+      `     To reuse a local Create tarball, declare ${CREATE_PACKAGE} there as file:<absolute path to the .tgz> before installing.`,
+      `     cd ${shellWord(result.dir)} && bun install`,
+      '     Commit bun.lock with any package.json changes.',
+    );
   }
   const painting = result.committed.find(path => path.startsWith('inputs/') && !path.endsWith('.gitkeep'));
   lines.push(painting === undefined

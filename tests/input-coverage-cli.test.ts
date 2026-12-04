@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test';
-import { cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
@@ -97,8 +97,28 @@ test('clean current next and handoff keep their output shapes', () => {
     advances: { unmeasured?: unknown }[];
   };
   const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
-  const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, unmeasured: advances.at(-1)!.unmeasured };
-  expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
+  const result = run('handoff', dir, '--json');
+  expect(result).toMatchObject({ exit: 0, stderr: '' });
+  const { measured, ...handoff } = JSON.parse(result.stdout);
+  expect(handoff).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, unmeasured: advances.at(-1)!.unmeasured });
+  expect(measured).toContainEqual({
+    name: 'BREATH_VISIBLE', status: 'PASS', report: 'outputs/rig/check/check.json',
+    report_sha256: files.find(file => file.path === 'outputs/rig/check/check.json')!.sha256, field: 'bar_outcomes.BREATH_VISIBLE',
+  });
+  expect(measured).toContainEqual(expect.objectContaining({
+    name: 'BREATH_VISIBLE', status: 'PASS', report: 'outputs/direction/check/check.json', field: 'characters.actor.bar_outcomes.BREATH_VISIBLE',
+  }));
+  const text = run('handoff', dir);
+  expect(text).toMatchObject({ exit: 0, stderr: '' });
+  expect(text.stdout).toContain('BREATH_VISIBLE: PASS (outputs/rig/check/check.json#bar_outcomes.BREATH_VISIBLE)');
+  expect(text.stdout).toContain('BLINK_NO_HOLE: SKIP');
+  expect(text.stdout).toContain('PARTS_PLATE_GHOST: HOLE');
+
+  appendFileSync(join(dir, 'outputs/direction/check/check.json'), '\n');
+  const drifted = run('handoff', dir);
+  expect(drifted.exit).toBe(0);
+  expect(drifted.stdout).toContain('BREATH_VISIBLE: PASS (outputs/rig/check/check.json#bar_outcomes.BREATH_VISIBLE)');
+  expect(drifted.stdout).not.toMatch(/: PASS[^\n]*outputs\/direction\//);
 });
 
 test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', () => {

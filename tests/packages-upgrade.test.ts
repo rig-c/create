@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { packagesCommand } from '../src/packages-upgrade.ts';
 import { packageUpgradeFindings, packageUpgradeWarnings } from '../src/package-upgrades.ts';
@@ -729,10 +729,23 @@ test.each(['absolute', 'relative'] as const)('Create pin compares live bytes of 
     reads: [{ path: 'pin.tgz', sha256: createHash('sha256').update(original).digest('hex') }],
   });
 
+  const integrity = (bytes: Buffer) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  const npmLock = join(installRoot, 'package-lock.json');
+  writeFileSync(npmLock, JSON.stringify({
+    lockfileVersion: 3,
+    packages: { [`node_modules/${CREATE_PACKAGE}`]: { version: runningCreateVersion(), integrity: integrity(Buffer.from('older archive')) } },
+  }));
+  const bunTag = join(installedSource, '..', '.bun-tag');
+  const savedTag = join(root, '.bun-tag');
+  renameSync(bunTag, savedTag);
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('running-unreadable');
+  renameSync(npmLock, join(root, 'package-lock.json'));
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('equal');
+  renameSync(savedTag, bunTag);
+
   // The replacement keeps the exact package.json, changes only README, and reuses the pin path.
   await Bun.Archive.write(pinnedTarball, { ...files, 'package/README.md': 'B\n' }, { compress: 'gzip' });
   expect(compareCreateTarballPin(projectRoot, spec)).toBe('different');
-  const integrity = (bytes: Buffer) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
   const lock = join(installRoot, 'bun.lock');
   const originalLock = readFileSync(lock, 'utf8');
   expect(originalLock).toContain(integrity(original));
@@ -763,6 +776,7 @@ test.each(['absolute', 'relative'] as const)('Create pin CLI check and next warn
   expect(warning?.path).toBe(`package.json.dependencies[${CREATE_PACKAGE}]`);
   const quotedRoot = "'" + dir.replaceAll("'", "'\\''") + "'";
   const quotedBin = "'" + join(dir, 'node_modules', '.bin', 'rig-create').replaceAll("'", "'\\''") + "'";
+  expect(warning?.message).toContain('If a stale package-lock.json is present alongside bun.lock in the manifest root, move package-lock.json out of that directory before reinstalling with Bun.');
   expect(warning?.message).toContain(`(cd ${quotedRoot} && bun install --force)`);
   expect(warning?.message).toContain(quotedBin);
   expect(warning?.message).toContain('archive identity of the running @rig-c/create install could not be verified');

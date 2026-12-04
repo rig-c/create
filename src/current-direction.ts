@@ -296,7 +296,8 @@ type ComposedTakeInput = ReturnType<typeof readComposeSceneInputs> & {
 
 /** Verify producer evidence against the bound scene, rig and resolved composition. */
 export function readComposedTake(dir: string, project: JsonObject, from: string, destination: string,
-  input: ComposedTakeInput, modelSha256: string, inventory: Map<string, string>, snapshots: Map<string, Buffer>) {
+  input: ComposedTakeInput, modelSha256: string, inventory: Map<string, string>, snapshots: Map<string, Buffer>,
+  allowedOutputProfile?: 'no-extremes') {
   const output = (rel: string, code: string): { bytes: Buffer; binding: Binding } => {
     const path = `${destination}/${rel}`;
     const raw = sceneBytes(dir, `${from}/${rel}`, code, snapshots);
@@ -305,7 +306,7 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
     return { bytes: raw, binding: { path, sha256: sha } };
   };
   const run = output(COMPOSE_RUN_PATH, 'DIRECTION_COMPOSE_RUN');
-  const consumed = readComposeRun(run.bytes, `${from}/${COMPOSE_RUN_PATH}`, input.scene);
+  const consumed = readComposeRun(run.bytes, `${from}/${COMPOSE_RUN_PATH}`, input.scene, allowedOutputProfile);
   if (resolve(dir, consumed.scene.path) !== resolve(dir, input.source.path)) {
     directionFail('DIRECTION_COMPOSE_RUN_SCENE', `${from}/${COMPOSE_RUN_PATH}.scene`, 'run Parts compose from the project root with the scene named by scene write');
   }

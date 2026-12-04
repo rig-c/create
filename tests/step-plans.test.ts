@@ -384,7 +384,25 @@ test('#983 under a step plan next offers each value question and interview-decis
   expect(nextProject(dir, testClock.now()).moves.filter(move => move.command?.includes('--plan-quote-file'))).toEqual([]);
 });
 
-test('#983 a value the plan does not say warns STEP_PLAN_VALUE_UNSAID; the writer refuses by code', () => {
+test.each([
+  ['matching substring', 'is a standing character', false],
+  ['different whitespace', 'is a standing\n\tcharacter', false],
+  ['lowercase initial', 'this is a standing character', true],
+  ['uppercase substring', 'IS A STANDING CHARACTER', true],
+  ['different punctuation', 'This is a standing character with an idle loop!', true],
+] as const)('#1450 step-plan quote with %s checks against the current plan', (_label, quote, warns) => {
+  const dir = freshProject();
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1000);
+  expect(JSON.parse(decide(dir, 'rig_type', 'character.idle', quote)).plan_quote).toBe(quote);
+  const report = checkProject(dir, undefined, { now: testClock.now() });
+  expect(report.refusals.map(r => r.code)).not.toContain('STEP_PLAN_VALUE_UNSAID');
+  const warnings = report.warnings.filter(w => w.code === 'STEP_PLAN_VALUE_UNSAID');
+  expect(warnings.map(w => w.path)).toEqual(warns ? ['interview.framing[rig_type].answer'] : []);
+  if (warns) expect(warnings[0]?.message).toContain('same case and punctuation');
+});
+
+test('#983 an absent plan quote warns and re-recording a matching quote clears it', () => {
   const dir = freshProject();
   const unplanned = refusalOf(() => decide(dir, 'rig_type', 'character.idle', 'anything'));
   expect(unplanned.code).toBe('STEP_PLAN_MISSING');

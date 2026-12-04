@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { FALLBACK_IDENTITY, GITIGNORE, IGNORED_DIRS, TRACKED_EMPTY_DIRS, packageNameFor } from '../src/init.ts';
+import { FALLBACK_IDENTITY, GITIGNORE, IGNORED_DIRS, TRACKED_EMPTY_DIRS, describeInit, packageNameFor } from '../src/init.ts';
 import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies, runningCreateVersion } from '../src/pins.ts';
 import { checkProject } from '../src/check.ts';
@@ -55,6 +55,8 @@ describe('init --no-install into an empty folder', () => {
     expect(result.stdout).toContain('put the painting in inputs/, then start the parts stage');
     expect(result.stdout).not.toContain('start the interview');
     expect(result.stdout).toContain('https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md');
+    expect(result.stdout).toContain("Install from this project's package.json.");
+    expect(result.stdout).toContain('declare @rig-c/create there as file:<absolute path to the .tgz> before installing');
     expect(result.stdout).toContain('bun install');
   });
 
@@ -137,6 +139,41 @@ describe('init --no-install into an empty folder', () => {
       'project.json',
     ]);
   });
+});
+
+test('#1450 the init install hint honors a local tarball pin from a shell-quoted project path', () => {
+  const root = tempDir();
+  const source = join(root, 'tarball-source');
+  const dir = join(root, "owner's project");
+  mkdirSync(source);
+  mkdirSync(dir);
+  const tarball = join(root, 'create.tgz');
+  const env = {
+    ...gitEnv(),
+    PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ''}`,
+    BUN_CONFIG_REGISTRY: 'http://127.0.0.1:9/',
+    BUN_INSTALL_CACHE_DIR: join(root, 'cache'),
+  };
+  writeFileSync(join(source, 'package.json'), JSON.stringify({ name: CREATE_PACKAGE, version: '0.0.0' }));
+  writeFileSync(join(source, 'local-build.txt'), 'local tarball build\n');
+  const pack = run([process.execPath, 'pm', 'pack', '--ignore-scripts', '--filename', tarball], source, env);
+  expect(pack).toMatchObject({ code: 0 });
+
+  const manifest = JSON.stringify({ private: true, dependencies: { [CREATE_PACKAGE]: `file:${tarball}` } });
+  const manifestPath = join(dir, 'package.json');
+  writeFileSync(manifestPath, manifest);
+  const hint = describeInit({
+    dir, name: "owner's project", installed: false, installError: null,
+    committed: ['package.json'], commit: 'abc123', fallbackIdentity: false,
+  });
+  const command = hint.match(/^ +(?:1\. )?(cd .+)$/m)?.[1];
+  expect(command).toBeDefined();
+  const install = run(['/bin/sh', '-c', command!], root, env);
+  expect(install).toMatchObject({ code: 0 });
+  expect(readFileSync(manifestPath, 'utf8')).toBe(manifest);
+  expect(readFileSync(join(dir, 'node_modules', CREATE_PACKAGE, 'local-build.txt'), 'utf8')).toBe('local tarball build\n');
+  const lock = Bun.JSONC.parse(readFileSync(join(dir, 'bun.lock'), 'utf8')) as { packages: Record<string, string[]> };
+  expect(lock.packages[CREATE_PACKAGE]?.[0]).toBe(`${CREATE_PACKAGE}@${tarball}`);
 });
 
 test('init uses the configured git identity when there is one', () => {

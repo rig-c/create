@@ -3,6 +3,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, isCurrentPathProject, isObject } from '../src/check.ts';
 import { applicableAsks, optionContext, sha256 } from '../src/choices.ts';
+import { derivedStatusReader } from '../src/derived-plan.ts';
+import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
 import { renderAgentGuide } from '../src/agent-guide.ts';
 import { advanceArrivalInterviewStage, HISTORICAL_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_ORDER_SPEC, STAGE_VALUES } from '../src/stages.ts';
@@ -618,6 +620,53 @@ test('a skipped or finished step status names the next writer call', () => {
   status(dir, 'seethrough', 'in-progress'); status(dir, 'seethrough', 'done');
   // #981: a done step runs again through in-progress, with no amendment.
   expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('use step-status to record in-progress');
+});
+
+test('#1450 a derived Parts step directs the operator to record the output', () => {
+  testClock.reset();
+  const dir = fixture(project => {
+    project.stage = 'parts';
+    project.current = {};
+    project.advances = [];
+    project.signoffs = [];
+    obj(project.plan).steps = [step(project, 'seethrough'), step(project, 'assemble')];
+  }, 'example-current/project.json');
+  const before = read(dir);
+  const row = step(before, 'seethrough');
+  expect(derivedStatusReader(dir, before, testClock.now())(row)).toBe('pending');
+
+  const message = refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'in-progress'));
+  expect(message).toContain('plan.steps[seethrough]');
+  expect(message).toContain('rig-create record parts');
+  expect(message).not.toContain('step-status turn');
+
+  expect(recordCommand(['parts', dir, '--from', 'outputs/parts', '--config', 'specs/rig/assemble.json'], testClock.now()).exit).toBe(0);
+  const after = read(dir);
+  expect(step(after, 'seethrough')).toEqual(row);
+  expect(derivedStatusReader(dir, after, testClock.now())(step(after, 'seethrough'))).toBe('done');
+});
+
+test('#1450 a derived turn step offers the note-based exception and accepts it', () => {
+  testClock.reset();
+  const dir = fixture(project => {
+    project.stage = 'rigging';
+    project.current = { parts: obj(project.current).parts };
+    project.advances = arr(project.advances).slice(0, 1);
+    project.signoffs = [];
+    obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
+  }, 'example-current/project.json');
+  expect(planCommand(['add', 'turn', dir, '--by', 'agent', '--phase', 'rig', '--order', '8',
+    '--does', 'Inspect the synthetic turn.', '--produces', 'A turn note.', '--rests-on', 'turn', '--bar', 'Record the exception.']).exit).toBe(0);
+
+  const message = refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'turn', 'in-progress'));
+  expect(message).toContain('rig-create record rig');
+  expect(message).toContain('rig-create step-status turn <next status> --by <operator> --note-file <file>');
+  const note = join(dir, 'turn-note.txt');
+  writeFileSync(note, 'Inspect the synthetic turn separately.');
+  expect(stepStatusCommand(['turn', 'in-progress', dir, '--by', 'agent', '--note-file', note]).exit).toBe(0);
+  expect(step(read(dir), 'turn')).toMatchObject({ status: 'in-progress', status_history: [
+    expect.objectContaining({ note: 'Inspect the synthetic turn separately.' }),
+  ] });
 });
 
 test('#681 a stored checkpoint-required event must still include the historical hop', () => {

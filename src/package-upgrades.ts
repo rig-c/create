@@ -67,7 +67,7 @@ export function createPinWarning(
     const reason = {
       different: `The archive bytes differ from the running ${CREATE_PACKAGE} install. If the archive is damaged, restore it at the declared path.`,
       'tarball-unreadable': 'The declared tarball could not be read. Restore it at the declared path.',
-      'running-unreadable': `The archive identity of the running ${CREATE_PACKAGE} install could not be verified.`,
+      'running-unreadable': `The archive identity of the running ${CREATE_PACKAGE} install could not be verified. If a stale package-lock.json is present alongside bun.lock in the manifest root, move package-lock.json out of that directory before reinstalling with Bun.`,
     }[comparison];
     const install = `(cd ${shellWord(root)} && bun install --force)`;
     const bin = shellWord(join(root, 'node_modules', '.bin', 'rig-create'));

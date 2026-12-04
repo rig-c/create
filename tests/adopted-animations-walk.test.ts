@@ -373,7 +373,7 @@ test.each([
       expect(fixed).toMatchObject({ generated: true, keyed: false, takeDuration });
       expect(read('derived/fixed-preview/character/parts.json')).toEqual(read(`${partsRoot}/parts.json`));
       const preview = 'outputs/retimed-preview';
-      parts('compose', '--scene', candidate.source.path, '--out', preview);
+      parts('compose', '--scene', candidate.source.path, '--out', preview, '--no-extremes');
       expect(verifyCandidateOutput(dir, snapshot, preview, candidate, snapshots)).toMatchObject({ duration: takeDuration, loop: true });
       expect(sha256(read(fresh.path))).toBe(fresh.sha256);
       rmSync(join(dir, characterBuild), { recursive: true });

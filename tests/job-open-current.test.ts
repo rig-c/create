@@ -50,6 +50,7 @@ import {
 import { gitSpawnError, SPAWN_MAX_BUFFER, spawnGitSync } from '../src/git-spawn.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
+import { ownerLanguageCommand } from '../src/owner-language-writer.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import { reviewedPartsAct } from '../src/review-act.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -339,6 +340,17 @@ test('CLI validates --current options before writes or host startup', () => {
   expect(readWriterBinding(root)).toBeNull();
   expect(existsSync(jobHostStateRoot(root))).toBe(false);
 });
+
+test('#1437 job open prints the supported owner language before the capability fragment', async () => {
+  const root = cloneExampleCurrent();
+  ownerLanguageCommand(['set', 'ko', root]);
+  const { url } = await openBackground(root, ['--current', 'parts']);
+  expect(url.search).toBe('?lang=ko');
+  expect(url.hash).toMatch(/^#cap=.+$/);
+  const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+  expect(response.status).toBe(200);
+  await response.body?.cancel();
+}, 15_000);
 
 test('job open --current refuses missing, malformed, or drifted current outputs before writes or host startup', async () => {
   const missingRoot = cloneExampleCurrent();

@@ -91,7 +91,8 @@ test('#1171 candidate unkeyed Parts compose seals the private scene and publishe
   expect(scene.source).toEqual(source);
   expect(input.source).toEqual(source);
   expect(proof.scene).toEqual(source);
-  expect(f.read(proof.run.path)).toMatchObject({ spec: 'rig-compose-run/1', scene: source });
+  expect(f.read(proof.run.path)).toMatchObject({ spec: 'rig-compose-run/1', scene: source, output_profile: 'no-extremes' });
+  expect(existsSync(join(rowPath, 'compose/check/extremes'))).toBe(false);
   expect(output.sceneReport.spec).toBe('spine-parts-scene-report/1');
   expect(proof.selector).toMatchObject({ kind: 'candidate', ...identity });
   expect(f.read(`${row}/package/candidate.json`)).toMatchObject({ ...identity, camera: 'unkeyed', sceneReport: null });

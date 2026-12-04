@@ -36,6 +36,7 @@ export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
 export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
+export const OUTPUT_CONFIG_UNAFFECTED = 'OUTPUT_CONFIG_UNAFFECTED';
 const CURRENT_INPUT_COVERAGE_CODES = new Set([
   'RIG_PARTS_INPUT_UNSTAMPED',
   'RIG_BUILD_INPUTS_UNATTESTED',
@@ -1084,15 +1085,8 @@ function rigInputCoverageWarnings(
  * and disambiguates any hash tie by excluding the assemble `run.inputs[]` paths.
  */
 export function partsConfigPath(dir: string, node: JsonObject): string | undefined {
-  const runPath = isObject(node.run) && typeof node.run.path === 'string' ? node.run.path : undefined;
-  if (!runPath) return undefined;
-  let run: Json;
-  try {
-    const file = regularProjectFile(dir, runPath);
-    if (!file) return undefined;
-    run = JSON.parse(readFileSync(file, 'utf8')) as Json;
-  } catch { return undefined; }
-  if (!isObject(run) || !isObject(run.config) || typeof run.config.sha256 !== 'string') return undefined;
+  const run = currentPartsRun(dir, node)?.record;
+  if (!isObject(run?.config) || typeof run.config.sha256 !== 'string') return undefined;
   const configSha = run.config.sha256;
   const matches = asArray(node.built_from)
     .filter((entry): entry is JsonObject => isObject(entry) && entry.sha256 === configSha && typeof entry.path === 'string');
@@ -1262,6 +1256,10 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   const partsRoot = partsChain?.[0];
   const replacedParts = partsChain !== undefined && partsChain.length > 1;
   const partsInputs = replacedParts ? partsUpstreamBindings(partsChain) : asArray(parts?.built_from);
+  const partsConfig = parts && (isObject(parts.replacement) && isObject(parts.replacement.assembly_config)
+    ? parts.replacement.assembly_config.path : partsConfigPath(dir, parts));
+  const assembly = parts && typeof partsConfig === 'string' ? partsAssemblyManifest(dir, parts) : undefined;
+  const inputsOf = (kind: CurrentKind) => (kind === 'parts' ? partsInputs : asArray(nodes.get(kind)?.built_from)).filter(isObject);
   const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
   if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals, info);
@@ -1308,15 +1306,10 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       }
       adoptedRigDependents.add(kind);
     }
-    const configPath = kind !== 'parts' ? undefined
-      : isObject(node.replacement) && isObject(node.replacement.assembly_config)
-        ? node.replacement.assembly_config.path : partsConfigPath(dir, node);
-    const manifest = configPath === undefined ? undefined : partsAssemblyManifest(dir, node);
-    for (const entry of kind === 'parts' ? partsInputs : asArray(node.built_from)) {
-      const binding = entry as JsonObject;
+    for (const binding of inputsOf(kind)) {
       const path = String(binding.path);
-      const why = configPath !== undefined && path === configPath
-        ? partsConfigStaleWhy(dir, binding, manifest)
+      const why = kind === 'parts' && path === partsConfig
+        ? partsConfigStaleWhy(dir, binding, assembly)
         : hashStaleWhy(dir, binding) ?? numberedInputStaleWhy(path, binding, nodes);
       if (why !== undefined) {
         changed.set(kind, why);
@@ -1325,16 +1318,16 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   // Transitive staleness: a bound output path or matching adopted rig is stale upstream.
+  const upstreamOf = (kind: CurrentKind) => [
+    ...inputsOf(kind).map(({ path }) => upstreamKind(String(path)) ?? numberedUpstream(String(path))?.kind),
+    ...(adoptedRigDependents.has(kind) ? ['rig' as const] : []),
+  ];
   const stale = new Map(changed);
   for (let grew = true; grew;) {
     grew = false;
-    for (const [kind, node] of nodes) {
+    for (const kind of nodes.keys()) {
       if (stale.has(kind)) continue;
-      const upstream = (kind === 'parts' ? partsInputs : asArray(node.built_from)).map(entry => {
-        const path = String((entry as JsonObject).path);
-        return upstreamKind(path) ?? numberedUpstream(path)?.kind;
-      }).find(up => up !== undefined && stale.has(up))
-        ?? (adoptedRigDependents.has(kind) && stale.has('rig') ? 'rig' : undefined);
+      const upstream = upstreamOf(kind).find(up => up !== undefined && stale.has(up));
       if (upstream) { stale.set(kind, `upstream ${upstream} is stale`); grew = true; }
     }
   }
@@ -1349,6 +1342,33 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     if (why === undefined) continue;
     warnings.push({ code: 'OUTPUT_STALE', path: `current.${kind}`,
       message: `current.${kind}: stale, ${why}; rebuild it upstream-first and record it with rig-create record ${kind}` });
+  }
+  // A digest mismatch is evidence of an edit only at the recorded path.
+  const editedConfigs = new Set<string>();
+  const partsConfigBinding = inputsOf('parts').find(binding => binding.path === partsConfig);
+  for (const binding of [partsConfigBinding, rig && currentRigConfigBinding(dir, project)]) {
+    if (!binding || typeof binding.path !== 'string' || !regularProjectFile(dir, binding.path)) continue;
+    const digest = currentHash(dir, binding.path);
+    if (digest !== undefined && digest !== binding.sha256) editedConfigs.add(binding.path);
+  }
+  for (const config of editedConfigs) {
+    const unchangedAssembly = config === partsConfig && assembly !== undefined && !stale.has('parts');
+    const usesConfig = (kind: CurrentKind, seen: Set<CurrentKind>): boolean => {
+      if (seen.has(kind)) return false;
+      seen.add(kind);
+      const directlyBound = inputsOf(kind).some(binding => binding.path === config);
+      return (directlyBound && !(kind === 'parts' && unchangedAssembly))
+        || upstreamOf(kind).some(upstream => upstream !== undefined && usesConfig(upstream, seen));
+    };
+    for (const [kind, node] of nodes) {
+      if (stale.has(kind) || node.adopted !== undefined || usesConfig(kind, new Set())) continue;
+      const path = `current.${kind}`;
+      const reason = kind === 'parts' && unchangedAssembly
+        ? 'its producer-stamped assembly inputs are unchanged'
+        : 'the edit is outside its recorded inputs';
+      warnings.push({ code: OUTPUT_CONFIG_UNAFFECTED, path,
+        message: `${path}: ${config} differs from its recorded SHA-256 but does not affect this output because ${reason}. Keep the recorded output for this edit.` });
+    }
   }
   return refusals;
 }

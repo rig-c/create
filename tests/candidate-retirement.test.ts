@@ -642,6 +642,15 @@ test('#1171 candidate open reuses the same links and a partial publish failure e
     const fresh = await startBatch(root, trace);
     batches.push(fresh);
     expect(traceRows(trace).filter(row => row.event === 'publish').map(row => row.code)).toEqual(['ok', 'ok']);
+    const urls = fresh.stdout.trim().split('\n').map(line => new URL(line.split(' ').at(-1)!));
+    expect(urls).toHaveLength(2);
+    for (const url of urls) {
+      expect(url.search).toBe('?lang=en');
+      expect(url.hash).toMatch(/^#cap=.+$/);
+      const response = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      expect(response.status).toBe(200);
+      await response.body?.cancel();
+    }
     const publicationRows = candidateBatchPaths(storage(root)).find(path => path !== retainedBatch)!;
     const digest = treeDigest(publicationRows);
     const replayTrace = join(root, 'replay-trace');

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -8,6 +8,7 @@ import { shellWord } from '../src/job-acts.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { TEMPLATES_DIR, type Json, type JsonObject } from '../src/templates.ts';
+import { createFixtureStore } from './fixture-cache.ts';
 import { tempDir, unstampPartsInput } from './helpers.ts';
 
 function obj(value: Json | undefined): JsonObject {
@@ -23,6 +24,10 @@ const rig = 'outputs/rig';
 const checkRun = 'check/check-run.json';
 const unstamped = { code: 'RIG_PARTS_INPUT_UNSTAMPED', path: 'current.rig.run' };
 const ambiguous = { code: 'CURRENT_RIG_CONFIG_AMBIGUOUS', path: 'current.rig.built_from' };
+const splitFixtures = createFixtureStore();
+afterAll(() => splitFixtures.cleanup());
+const fixturePins = ['bun.lock', 'scripts/source-ci-pins.json']
+  .map(path => sha256(readFileSync(join(import.meta.dir, '..', path))));
 
 const json = (dir: string, path = 'project.json') => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
 const write = (dir: string, path: string, value: JsonObject) =>
@@ -81,12 +86,28 @@ function execute(dir: string, args: string[]) {
   expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
 }
 
-function produce(dir: string, configPath: string, partsPath: string) {
+async function produce(dir: string, configPath: string, partsPath: string) {
   const producer = join(import.meta.dir, '../node_modules/.bin/rig-parts');
-  execute(dir, [producer, 'rig', '--config', configPath, '--parts', partsPath, '--out', stage]);
-  execute(dir, [producer, 'check', '--rig', stage, '--out', `${stage}/check`, '--parts', partsPath,
-    '--source', 'inputs/painting.png', '--page-edges', 'free', '--pack-shape', 'polygon',
-    '--requirements', requirements, '--no-extremes']);
+  const source = 'inputs/painting.png';
+  const commands = [
+    [producer, 'rig', '--config', configPath, '--parts', partsPath, '--out', stage],
+    [producer, 'check', '--rig', stage, '--out', `${stage}/check`, '--parts', partsPath,
+      '--source', source, '--page-edges', 'free', '--pack-shape', 'polygon',
+      '--requirements', requirements, '--no-extremes'],
+  ];
+  const digest = sha256(JSON.stringify({ commands, fixturePins, bun: Bun.version, epoch: EXAMPLE_SOURCE_DATE_EPOCH,
+    configs: treeFiles(dir, dirname(configPath)), parts: treeFiles(dir, partsPath),
+    painting: sha256(readFileSync(join(dir, source))) }));
+  let built = false;
+  await splitFixtures.withFixture(digest, dir, stageOutput => stageOutput([stage], () => {
+    built = true;
+    for (const command of commands) execute(dir, command);
+  }));
+  if (!built) {
+    // Cache entries are published after both green exits. Verify the copied receipts before recording.
+    expect(json(join(dir, stage), 'run.json').command).toBe('rig');
+    expect(json(join(dir, stage), checkRun).command).toBe('check');
+  }
 }
 
 function editMotion(dir: string, amp: number) {
@@ -200,12 +221,12 @@ function follow(dir: string, report: NextReport, finding: typeof unstamped) {
   return repaired;
 }
 
-test.each(['accepted', 'direction'] as const)('next repairs a bound canonical unstamped split rig at %s', stageName => {
+test.each(['accepted', 'direction'] as const)('next repairs a bound canonical unstamped split rig at %s', async stageName => {
   const dir = fixture(stageName);
   const original = next(dir);
   // Registry and source-linked Core can write different reports for the same rig.
   // Seed the baseline with the producer that will also run the printed repair.
-  produce(dir, config, parts);
+  await produce(dir, config, parts);
   const exactCheck = recordUnstampedRig(dir);
   expect(readFileSync(join(dir, rig, checkRun))).toEqual(exactCheck);
   expect(json(dir, `${rig}/run.json`).parts_input).toBeUndefined();
@@ -239,12 +260,12 @@ test('canonical check argv alone cannot identify the unstamped Parts bytes', () 
   expectBlocked(warnOnly(dir, unstamped), unstamped, 'has no Parts digest');
 });
 
-test('an external Parts path stays blocked even for a byte-identical tree', () => {
+test('an external Parts path stays blocked even for a byte-identical tree', async () => {
   const dir = fixture();
   const external = 'inputs/retained-parts';
   cpSync(join(dir, parts), join(dir, external), { recursive: true });
   expect(treeFiles(dir, external, parts)).toEqual(treeFiles(dir, parts));
-  produce(dir, config, external);
+  await produce(dir, config, external);
   unstampPartsInput(join(dir, stage));
   record(dir);
   expectBlocked(warnOnly(dir, unstamped), unstamped, '--parts must name outputs/parts/rig');
@@ -285,7 +306,7 @@ test('next refuses duplicate check flags even if the receipt bytes are bound', (
   expectBlocked(warnOnly(dir, unstamped), unstamped, 'duplicate check flag --no-extremes');
 });
 
-test('re-recording the same tied producer inputs keeps the config ambiguity', () => {
+test('re-recording the same tied producer inputs keeps the config ambiguity', async () => {
   const dir = fixture();
   const working = 'specs/rig/working config.json';
   const alias = 'specs/rig/working-requirements.json';
@@ -293,20 +314,20 @@ test('re-recording the same tied producer inputs keeps the config ambiguity', ()
   value.requirements = 'working-requirements.json';
   write(dir, working, value);
   cpSync(join(dir, working), join(dir, alias));
-  produce(dir, working, parts);
+  await produce(dir, working, parts);
   record(dir, working);
   const report = warnOnly(dir, ambiguous);
   const warning = expectBlocked(report, ambiguous, 'tied across');
   expect(warning?.message).toContain(working);
   expect(warning?.message).toContain(alias);
-  produce(dir, working, parts);
+  await produce(dir, working, parts);
   record(dir, working);
   expectBlocked(warnOnly(dir, ambiguous), ambiguous, 'tied across');
 }, 60_000);
 
-test('next clears an old repeated config row where the writer can deduplicate the same exact path', () => {
+test('next clears an old repeated config row where the writer can deduplicate the same exact path', async () => {
   const dir = fixture();
-  produce(dir, config, parts);
+  await produce(dir, config, parts);
   record(dir);
   const project = json(dir);
   const node = obj(obj(project.current).rig);

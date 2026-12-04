@@ -216,6 +216,24 @@ test('with no Parts publication a 23 → 28 rig refuses advance and next prints 
   expect(advanced.exitCode, advanced.stderr.toString()).toBe(0);
 });
 
+test('a clone without the job folder keeps the owner-saw remedy when a signoff names a Parts publication', () => {
+  const dir = seed();
+  expect(existsSync(join(dir, '.rig-create-review'))).toBe(false);
+  const project = read(dir, 'project.json');
+  // The owner's relayed words on a Parts publication are kept in project.json; the private job folder is not cloned.
+  const signoff = (project.signoffs as JsonObject[]).find(row => row.stage === 'parts-review')!;
+  signoff.parts_publication = { job_id: 'synthetic-parts-review', publication_id: 'part-display-1', source_sha256: sha256('part-display-1'),
+    observed_at: OBSERVED_AT };
+  write(dir, 'project.json', project);
+  const result = invokeAt(dir, AT, 'next');
+  const next = JSON.parse(result.stdout.toString()) as NextReport;
+  const [finding] = membership(next);
+  expect(finding?.message).not.toContain('No Parts publication exists');
+  expect(finding?.message).toContain('rig-create signoff parts-review --parts-publication');
+  expect(next.moves.map(move => move.field)).toContain('signoffs.parts-review.parts_publication');
+  expect(next.moves.find(move => move.field === 'current.parts')?.act).not.toContain('No Parts publication exists');
+});
+
 test('equal membership with different bytes is silent, and same-count substitutions identify removals', () => {
   expect(membership(invoke<NextReport>(seed([...BASE_NAMES].reverse()), 'next'))).toEqual([]);
   const changed = membership(invoke<NextReport>(seed([...BASE_NAMES.slice(1), 'replacement']), 'next'));

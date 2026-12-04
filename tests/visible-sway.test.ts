@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { nextCommand } from '../src/next.ts';
-import { activeOwnerRule, effectiveBar, entryReference, producerBarFinding, referenceArgument } from '../src/plan-bar-amendments.ts';
+import { activeOwnerRule, effectiveBar, entryReference, ownerRuleRows, producerBarFinding, referenceArgument } from '../src/plan-bar-amendments.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -444,4 +444,65 @@ test('a second entry naming A after B replaced it is refused, and replaying the 
   expect(replayed.exit).toBe(0);
   expect(replayed.stdout).toBe(`plan: bar motion already recorded as ${b}`);
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+/** A motion step under a passing owner rule whose output is recorded: the step is finished. */
+function finishedMotion(dir: string): void {
+  ruledMotion(dir);
+  stageReport(dir, { ...samples, status: 'PASS', excursion_px: 2 });
+  expect(record(dir).exit).toBe(0);
+  cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+  expect(recordMotionAt(dir, EXAMPLE_NOW).exit).toBe(0);
+}
+
+const findingCodes = (dir: string, now: number) => {
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  return [...checked.refusals, ...checked.warnings].map(finding => `${finding.code} ${finding.path}`);
+};
+
+test('a finished step takes the owner\'s withdrawal: the acceptance row is withdrawn with the words and check is otherwise unchanged', () => {
+  const dir = copy();
+  finishedMotion(dir);
+  const before = findingCodes(dir, LATER);
+  const ruleEntry = entryReference(activeOwnerRule(project(dir), motionStep(dir), LATER)!);
+  const result = planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', activeReference(dir), '--withdraw']), LATER);
+  expect(result.exit).toBe(0);
+  const withdrawal = obj(arr(obj(project(dir).plan).bar_amendments).at(-1));
+  expect(withdrawal).toMatchObject({ rule: null, verbatim: 'Drop the sway bar.' });
+  expect(activeOwnerRule(project(dir), motionStep(dir), LATER)).toBeUndefined();
+  const rows = ownerRuleRows(dir, project(dir), LATER);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]!.entry).toEqual(ruleEntry);
+  expect(rows[0]).toMatchObject({ state: 'withdrawn', withdrawn_by: entryReference(withdrawal), words: 'Drop the sway bar.' });
+  expect(findingCodes(dir, LATER)).toEqual(before);
+});
+
+test('a new rule on a finished step is refused by scope naming the reopen command, and applies once that command reopens it', () => {
+  const dir = copy();
+  finishedMotion(dir);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const replace = () => barAmend(dir, 'Use three output pixels.', ['--rule-file', join(dir, 'rule.json'), '--supersedes', activeReference(dir)]);
+  const reopen = `rig-create plan revise motion ${dir} --by <operator> --reason <text>`;
+  expect(() => planCommand(replace(), LATER)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SCOPE',
+    message: expect.stringContaining(`a finished step takes a withdrawal of the owner's rule but not a new rule. Reopen it with ${reopen}`) }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  expect(planCommand(['revise', 'motion', dir, '--by', 'operator', '--reason', 'Reopen the step for the owner\'s new rule.'], LATER).exit).toBe(0);
+  const active = activeReference(dir);
+  expect(planCommand(barAmend(dir, 'Use three output pixels.', ['--rule-file', join(dir, 'rule.json'), '--supersedes', active]), LATER + 1000).exit).toBe(0);
+  expect(obj(activeOwnerRule(project(dir), motionStep(dir), LATER + 1000)!.rule).threshold_px).toBe(3);
+  expect(producerBarFinding(dir, project(dir), motionStep(dir), LATER + 1000)?.code).toBe('VISIBLE_SWAY_THRESHOLD_MISMATCH');
+});
+
+test('plan remove names the exact withdraw command while the owner rule is active, and removes the step after the withdrawal', () => {
+  const dir = copy();
+  failingRule(dir);
+  const reference = activeReference(dir);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(() => planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SUBJECT_GONE',
+    message: expect.stringContaining(`Withdraw first with the owner's words: rig-create plan bar-amend motion ${dir} --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> --supersedes ${reference} --withdraw`) }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  expect(planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', reference, '--withdraw']), LATER).exit).toBe(0);
+  expect(planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER + 1000).exit).toBe(0);
+  expect(arr(obj(project(dir).plan).steps).map(obj).some(row => row.id === 'motion')).toBe(false);
 });

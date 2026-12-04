@@ -211,9 +211,19 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         const current = entryReference(active);
         refuse(BAR_AMENDMENT_CONFLICT, `plan.bar_amendments: ${id} has an active owner rule; replace or withdraw it with plan bar-amend ${id} --supersedes ${referenceArgument(current)} and the owner's words`);
       }
-      if (!previous || !['rig', 'post'].includes(String(previous.phase))
-        || planStepCompleted(project, previous) || derivedStatusReader(dir, project, now)(previous) === 'done'
-        || typeof previous.bar !== 'string' || !previous.bar.trim()) {
+      const authoredDone = !!previous && planStepCompleted(project, previous);
+      const finished = authoredDone || (!!previous && derivedStatusReader(dir, project, now)(previous) === 'done');
+      if (!previous || !['rig', 'post'].includes(String(previous.phase)) || typeof previous.bar !== 'string' || !previous.bar.trim()) {
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
+      }
+      // A finished step takes the owner's withdrawal; a new rule waits until the step is reopened.
+      if (finished && typed && !withdraw) {
+        const reopen = authoredDone
+          ? `rig-create plan replace ${id} ${dir} --by <drafter> with every step field`
+          : `rig-create plan revise ${id} ${dir} --by <operator> --reason <text>`;
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: the step is finished; a finished step takes a withdrawal of the owner's rule but not a new rule. Reopen it with ${reopen}, then record the rule`);
+      }
+      if (finished && !typed) {
         refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
       }
       if (typed && (!hasStageOrder(project) || !barRuleOutput(previous))) {
@@ -225,12 +235,14 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     } else {
       // An owner rule stays with the step id: revise and replace carry it, and nothing here may drop its subject.
       const ownerRule = previous && activeOwnerRule(project, previous, now);
-      const subjectGone = (detail: string): never => {
+      const subjectGone = (detail: string, remedy?: string): never => {
         const reference = entryReference(ownerRule!);
         const subject = Object.values((ownerRule!.rule as JsonObject).subject as JsonObject).join('/');
-        return refuse(BAR_AMENDMENT_SUBJECT_GONE, `plan.steps[${id}]: the owner's rule names ${subject} on the ${String(barRuleOutput(ownerRule!.step as JsonObject))} output; ${detail}. Replace or withdraw it first with plan bar-amend ${id} --supersedes ${referenceArgument(reference)} and the owner's words`);
+        return refuse(BAR_AMENDMENT_SUBJECT_GONE, `plan.steps[${id}]: the owner's rule names ${subject} on the ${String(barRuleOutput(ownerRule!.step as JsonObject))} output; ${detail}. ${remedy ?? `Replace or withdraw it first with plan bar-amend ${id} --supersedes ${referenceArgument(reference)} and the owner's words`}`);
       };
-      if (ownerRule && action === 'remove') subjectGone('removing the step drops it');
+      if (ownerRule && action === 'remove') {
+        subjectGone('removing the step drops it', `Withdraw first with the owner's words: rig-create plan bar-amend ${id} ${dir} --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> --supersedes ${referenceArgument(entryReference(ownerRule))} --withdraw`);
+      }
       if (previous !== undefined) {
         if (previous.phase !== 'rig' && previous.phase !== 'post') refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: restore rig or post before drafting`);
         if (action === 'replace' && patch.phase !== previous.phase) refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: replace keeps the phase ${String(previous.phase)}; use the same phase`);

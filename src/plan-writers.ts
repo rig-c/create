@@ -8,7 +8,7 @@ import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.t
 import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
-import { asArray, checkProject, isObject } from './check.ts';
+import { asArray, checkProject, collectItems, isCurrentPathProject, isObject, loadCollection } from './check.ts';
 import { PHYSICS_PLAN_STEP } from './current.ts';
 import { readProject } from './feedback.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
@@ -17,6 +17,7 @@ import { approvalStageOfStep, hasStageOrder } from './stages.ts';
 import { stepHash } from './step-hash.ts';
 import type { JsonObject } from './templates.ts';
 import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
+import { CURRENT_POST_QUESTION } from './waypoints.ts';
 
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
@@ -214,6 +215,16 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     // Refusals the record already carries stay; a new code/path pair, or one more copy of a carried one, refuses.
     const fresh = newFindings(baselineOf(checkProject(dir, project, { now })), checkProject(dir, next, { now }).refusals)[0];
     if (fresh !== undefined) refuse(fresh.code, fresh.message);
+    let stderr: string | undefined;
+    if (action === 'add' && id === 'composition' && patch.phase === 'post' && asArray(patch.rests_on).includes(CURRENT_POST_QUESTION)) {
+      const items = collectItems(project, { collection: loadCollection(dir, project) });
+      const basis = items.find(item => item.kind === 'post' && item.id === CURRENT_POST_QUESTION);
+      if (basis?.state.state === 'silent' && isCurrentPathProject(project, items)) {
+        stderr = `rig-create: WARN PLAN_STEP_ANSWER_PENDING: plan.steps[composition]: ${basis.path} is unanswered. `
+          + `Record the owner's answer with rig-create interview-answer ${CURRENT_POST_QUESTION}, then review the row and run `
+          + 'rig-create plan revise composition --by <drafter> --reason <text> before direction work.';
+      }
+    }
     assertCleanProjectStep(dir, ['project.json']);
     const temporary = join(dirname(file), `.plan-${process.pid}-${crypto.randomUUID()}.tmp`);
     try {
@@ -223,7 +234,8 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       renameSync(temporary, file);
     } finally { rmSync(temporary, { force: true }); }
     commitToolWrite(dir, `plan ${action}`, ['project.json'], original, toolSubject(`plan ${action}`, `row ${id!}`));
-    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`, exit: 0 };
+    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`,
+      exit: 0, ...(stderr === undefined ? {} : { stderr }) };
   } finally {
     closeSync(descriptor);
     rmSync(lock);

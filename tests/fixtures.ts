@@ -1,6 +1,6 @@
 import { DIRECTION_SCENE_SINCE } from '../src/direction.ts';
 import { DIFF_MAP_AGENT_SINCE } from '../src/diff-map.ts';
-import { furthestStageSignoff, isSignoffIdentity, matchesSignoff, signoffIdentity } from '../src/stage-progress.ts';
+import { furthestStageSignoff, isSignoffIdentity, matchesSignoff, signoffIdentity, STEP_STATUS_SCHEMA } from '../src/stage-progress.ts';
 import { approvalStageOfStep, hasStageOrder, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, LEGACY_STAGES, PARTS_REVIEW_SINCE, STAGES, stageIndex, stageOfStep } from '../src/stages.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { asArray, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type CheckReport } from '../src/check.ts';
@@ -41,6 +41,21 @@ export function copyLegacyCurrentExample(dir: string): void {
   rmSync(join(dir, 'outputs/direction/motion-seams'), { recursive: true, force: true });
   cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });
   unlinkSync(join(dir, 'plans/direction.md'));
+}
+
+/**
+ * Store a See-through completion as Create 3.0.0's step-status writer stored it:
+ * the plain status entry, with no `bound_layers_required` stamp. Setup for tests
+ * that build an earlier-release project state; it does not exercise the writer.
+ */
+export function completeSeethroughAsEarlierRelease(dir: string, now: number, by = 'agent'): void {
+  const file = join(dir, 'project.json');
+  const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+  const row = step(project, 'seethrough');
+  const entry = { schema: STEP_STATUS_SCHEMA, from_status: row.status ?? 'pending', status: 'done', by, at: new Date(now).toISOString() };
+  row.status_history = [...asArray(row.status_history), entry];
+  row.status = 'done';
+  writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
 }
 
 /** Change the stamp in a scratch current example and rebind its synthetic rig signoff and displayed options. */

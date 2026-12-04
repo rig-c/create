@@ -12,7 +12,7 @@ import { checkpointRequired } from '../src/plan-history.ts';
 import { PROGRESS_HISTORY_SINCE, signoffIdentity } from '../src/stage-progress.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, completeSeethroughAsEarlierRelease, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
 import { cli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { directionFixture } from './direction-fixture.ts';
@@ -279,10 +279,10 @@ test('step-status records the sequence and preserves signed content', () => {
 
 test('steps complete and then permit the bar-stage exit', () => {
   const dir = partsProject('parts');
-  for (const id of ['seethrough', 'assemble']) {
-    status(dir, id, 'in-progress');
-    status(dir, id, 'done');
-  }
+  status(dir, 'seethrough', 'in-progress');
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  status(dir, 'assemble', 'in-progress');
+  status(dir, 'assemble', 'done');
   advanceCommand(['rigging', dir, ...withPartsCheck(dir)]); expect(codes(dir)).toEqual([]);
   expect(obj(arr(read(dir).advances).at(-1)).signoff).toEqual(signoffIdentity(obj(arr(read(dir).signoffs)[1])));
 });
@@ -808,10 +808,10 @@ test('#1327 advance text prints the recorded legacy stage on the left while cano
 
   const canonicalDir = partsProject('parts');
   expect(advanceCommand(['parts', canonicalDir])).toEqual({ stdout: 'advance: parts -> parts', exit: 0 });
-  for (const id of ['seethrough', 'assemble']) {
-    status(canonicalDir, id, 'in-progress');
-    status(canonicalDir, id, 'done');
-  }
+  status(canonicalDir, 'seethrough', 'in-progress');
+  completeSeethroughAsEarlierRelease(canonicalDir, testClock.now());
+  status(canonicalDir, 'assemble', 'in-progress');
+  status(canonicalDir, 'assemble', 'done');
   const canonicalExit = advanceCommand(['rigging', canonicalDir, ...withPartsCheck(canonicalDir)]);
   expect(canonicalExit.exit).toBe(0);
   expect(canonicalExit.stdout.split('\n')[0]).toBe('advance: parts -> rigging');

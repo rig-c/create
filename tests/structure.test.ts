@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 import { HISTORICAL_STAGE_VALUES, STAGE_ORDER_SPEC } from '../src/stages.ts';
 import { STRUCTURE_SCHEMA, latestPartsApproval, previousPartsApproval, acceptsStructureDelta, structureDelta } from '../src/structure.ts';
 import { Refusal } from '../src/refusal.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, step, waypoint, rehashSignoffs, supersede } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, completeSeethroughAsEarlierRelease, fixture, obj, step, waypoint, rehashSignoffs, supersede } from './fixtures.ts';
 import { partsPackage, writeReviewedInput } from './parts-package.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
@@ -80,9 +80,9 @@ function setup(density?: number, reopen = true, productionParts = false): string
   return dir;
 }
 function completeParts(dir: string): void {
-  for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-  }
+  stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent']);
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  for (const status of ['in-progress', 'done']) stepStatusCommand(['assemble', status, dir, '--by', 'agent']);
 }
 function partsSign(dir: string, draft = 'shape', snapshot?: string): void {
   seedStoredPartsSignoff(dir, draft, {

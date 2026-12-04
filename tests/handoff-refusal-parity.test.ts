@@ -970,8 +970,8 @@ describe('#1490 recorded Review comment closure', () => {
 });
 
 type Reader = 'check' | 'handoff' | 'next';
-type FindingKey = { code: string; path?: string };
-type Baseline = { exit: number; refusals: FindingKey[]; warnings: FindingKey[] };
+type FrozenFindingKey = { code: string; path?: string };
+type Baseline = { exit: number; refusals: FrozenFindingKey[]; warnings: FrozenFindingKey[] };
 type Snapshot = { files: Record<string, string>; released: Record<Reader, Baseline> };
 type Manifest = {
   clock: string;
@@ -1025,8 +1025,8 @@ for (const reader of Object.keys(readers) as Reader[]) {
       cpSync(join(frozen, name), dir, { recursive: true });
       const { code: exit, stdout, stderr } = cliAt(dir, manifest.readerClock, {}, ...readers[reader], '--json');
       expect(stdout, stderr).not.toBe('');
-      const report = JSON.parse(stdout) as { refusals?: FindingKey[]; warnings?: FindingKey[] };
-      const keys = (rows: FindingKey[] = []) => rows.map(({ code, path }) => ({ code, ...(path === undefined ? {} : { path }) }));
+      const report = JSON.parse(stdout) as { refusals?: FrozenFindingKey[]; warnings?: FrozenFindingKey[] };
+      const keys = (rows: FrozenFindingKey[] = []) => rows.map(({ code, path }) => ({ code, ...(path === undefined ? {} : { path }) }));
       const activated = reader === 'check' ? [
         'PLANNED_SEETHROUGH_LAYERS_MISSING', 'PLANNED_RIG_PHYSICS_UNDECLARED', 'COMMENT_CLOSURE_RESPONSE_UNATTESTED',
         'RIG_PARTS_MEMBERSHIP_CHANGED', ...(name === 'motion-open' ? ['OUTPUT_COMMENT_OPEN'] : []),

@@ -1,6 +1,6 @@
 {
  "spec": "rig-parts-motion-seams/1",
- "core": "3.12.0",
+ "core": "3.13.0",
  "animation": "idle",
  "fps": 1,
  "frame_count": 5,
@@ -30,5 +30,5 @@
   "warning_frames": 0,
   "failing_frames": 0
  },
- "binding_sha256": "d4060f61f04330e14dc46f9ebf087999bae6cff3ba35fd60eb4722f5e58ad2d0"
+ "binding_sha256": "a773984fdf313536b341fa9b327907094d438a1a7c7165b04b6d6b39148cc6d5"
 }

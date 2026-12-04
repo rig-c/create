@@ -914,6 +914,12 @@ function postCompositionSceneRepairMoves(
 
 const NEEDS_DIRECTION_PUBLICATION = Symbol('needs direction publication');
 
+/** Whether the active acceptance carries the direction publication citation its writer stamps. */
+function stampedAcceptance(project: JsonObject): boolean {
+  const accepted = asArray(project.advances).filter(isObject).findLast(entry => entry.stage === 'accepted');
+  return isObject(accepted?.direction_publication);
+}
+
 function candidateAdvance(
   dir: string,
   project: JsonObject,
@@ -3193,8 +3199,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (command) moves.push({ role: 'agent', field: 'stage', awaits: 'project.stage', command,
         act: 'Record the accepted boundary again with the verified direction publication.' });
       else if (!acknowledgedDirectionCitation(dir, project)) {
-        const publish = currentOpenMove(dir, project, report, 'direction', true);
-        if (publish) moves.push(publish);
+        const publish = currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now);
+        if (publish) {
+          moves.push(publish, { role: 'agent', field: 'stage', awaits: 'project.stage',
+            command: `rig-create advance accepted ${shellWord(dir)}`,
+            act: 'After the recorded direction is published, record the accepted boundary again. No owner words are needed.' });
+        }
       }
     }
     if (currentPath && stage !== PAUSED_STAGE && (stage === 'motion' || stageIndex(effectiveStage) >= stageIndex('post'))
@@ -3210,11 +3220,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (!repairKinds.includes(undefined) && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE'
         && (finding.path === 'current.rig' || (kind === 'direction' && finding.path === 'current.motion')))) {
         const repair = currentPostOutputMove(dir, project, kind, now);
+        // A stamped acceptance covers only the direction it cites; a repaired direction is accepted again.
+        const reaccept = stage === 'accepted' && kind === 'direction' && stampedAcceptance(project)
+          ? ' The project then needs the new direction published with rig-create job open --current direction and rig-create advance accepted again.' : '';
         if (repair) moves.push(repair.command?.startsWith(`rig-create record ${kind} `) ? {
           ...repair,
           command: null,
-          act: `Copy the existing ${outputRoot(kind)} tree to an unused backup path before replacing it. Then run ${repair.command}.`,
-        } : repair);
+          act: `Copy the existing ${outputRoot(kind)} tree to an unused backup path before replacing it. Then run ${repair.command}.${reaccept}`,
+        } : { ...repair, act: `${repair.act}${reaccept}` });
       }
     }
     for (const [stage, ready] of readyToResign) {

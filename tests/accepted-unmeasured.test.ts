@@ -16,10 +16,11 @@ import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
+import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, obj } from './fixtures.ts';
 
 const reportPaths = {
@@ -621,17 +622,19 @@ test.each([
     ? { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: frame }
     : { code: missingSeams, path: 'current.direction.motion_seams' };
   const warnings = outcome === 'warn' ? [finding] : [];
-  // Changing the recorded direction in place also invalidates the acceptance's direction publication citation.
-  const refusals = outcome === 'refuse' ? [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }, finding] : [];
+  // The worked acceptance cites its direction. Any other recorded direction, including one dated after
+  // the acceptance, is not accepted until it is published and accepted again.
+  const unaccepted = evidence === 'intact' ? [] : [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }];
+  const refusals = [...unaccepted, ...(outcome === 'refuse' ? [finding] : [])];
   const now = Date.parse('2026-12-05T00:01:00.000Z');
   const checked = checkProject(dir, undefined, { now, readOnly: true });
-  expect(checked.ok).toBe(outcome !== 'refuse');
+  expect(checked.ok).toBe(refusals.length === 0);
   expect(checked.stage).toBe('accepted');
   expect(checked.warnings.map(({ code, path }) => ({ code, path }))).toEqual(warnings);
   expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual(refusals);
 
   const handoff = handoffCommand([dir, '--json'], now);
-  expect(handoff.exit).toBe(outcome === 'refuse' ? 1 : 0);
+  expect(handoff.exit).toBe(refusals.length === 0 ? 0 : 1);
   const report = obj(JSON.parse(handoff.stdout));
   expect(report.ok).toBe(checked.ok);
   expect<unknown>(report.warnings ?? []).toEqual(checked.warnings);
@@ -643,6 +646,73 @@ test.each([
   expect(output.split('\n').filter(line => line.startsWith('  WARN '))).toEqual(
     checked.warnings.map(({ code, message }) => `  WARN ${code}: ${message}`),
   );
+});
+
+const UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
+const UNPUBLISHED_MESSAGE = 'current.direction: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.';
+const STALE_MESSAGE = "current.direction: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.";
+
+/** Record a newly composed direction through the writer while the project stays at accepted. */
+function rerecordAcceptedDirection(dir: string): void {
+  const before = obj(obj(read(dir).current).direction);
+  syntheticMotionSeams(dir, 'PASS', 1);
+  expect(recordComposedDirection(dir).exit).toBe(0);
+  const project = read(dir);
+  expect(project.stage).toBe('accepted');
+  expect(obj(obj(project.current).direction)).not.toEqual(before);
+}
+
+/** Check and handoff (JSON and text) give the same findings; returns the check report. */
+function expectReaderParity(dir: string, refusals: JsonObject[], warnings: JsonObject[]) {
+  const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(checked.stage).toBe('accepted');
+  expect(checked.refusals.map(({ code, path, message }) => ({ code, path, message }))).toEqual(refusals);
+  expect(checked.warnings.map(({ code, path, message }) => ({ code, path, message }))).toEqual(warnings);
+  const handoff = handoffCommand([dir, '--json'], EXAMPLE_NOW);
+  expect(handoff.exit).toBe(refusals.length === 0 ? 0 : 1);
+  const report = obj(JSON.parse(handoff.stdout));
+  expect(report.ok).toBe(checked.ok);
+  expect<unknown>(report.refusals ?? []).toEqual(checked.refusals);
+  expect<unknown>(report.warnings ?? []).toEqual(checked.warnings);
+  const text = handoffCommand([dir], EXAMPLE_NOW);
+  expect(text.exit).toBe(handoff.exit);
+  const lines = (checked.ok ? text.stdout : text.stderr ?? '').split('\n');
+  for (const { code, message } of checked.refusals) expect(lines.some(line => line.includes(`${code}: ${message}`))).toBe(true);
+  return checked;
+}
+
+const nextCommands = (dir: string) => nextProject(dir, EXAMPLE_NOW).moves.map(move => move.command);
+
+test('#1506 a direction recorded after a stamped acceptance refuses until it is published and accepted again', async () => {
+  const { dir } = workedProject();
+  expect(obj(arr(read(dir).advances).at(-1)).direction_publication).toMatchObject({ seeded: true });
+  rerecordAcceptedDirection(dir);
+  const stale = [{ code: UNPUBLISHED, path: 'current.direction', message: STALE_MESSAGE }];
+  expectReaderParity(dir, stale, []);
+  const advance = `rig-create advance accepted ${shellWord(dir)}`;
+  // Unpublished: publish first, then accept again.
+  expect(nextCommands(dir)).toEqual([directionPublicationMove(dir), advance]);
+
+  await withPublishedCurrentDirection(dir, EXAMPLE_NOW, () => {
+    // Published but not accepted again: the acceptance still cites the earlier direction.
+    expectReaderParity(dir, stale, []);
+    expect(nextCommands(dir)).toEqual([advance]);
+    expect(advanceCommand(['accepted', dir], EXAMPLE_NOW).exit).toBe(0);
+  });
+  const project = read(dir);
+  expect(project.stage).toBe('accepted');
+  expect(arr(project.advances).map(obj).filter(move => move.stage === 'accepted')).toHaveLength(2);
+  expectReaderParity(dir, [], []);
+}, 70_000);
+
+test('#1506 a direction recorded after an unstamped earlier-release acceptance keeps the WARN', () => {
+  const { dir, project } = workedProject();
+  delete obj(arr(project.advances).at(-1)).direction_publication;
+  save(dir, project);
+  const warning = { code: UNPUBLISHED, path: 'current.direction', message: UNPUBLISHED_MESSAGE };
+  expectReaderParity(dir, [], [warning]);
+  rerecordAcceptedDirection(dir);
+  expectReaderParity(dir, [], [warning]);
 });
 
 test('record direction refuses a missing bundle at the cutoff and preserves the project bytes', () => {

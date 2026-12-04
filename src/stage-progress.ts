@@ -391,19 +391,21 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
         message: `${path}: a seeded direction receipt requires the worked example’s generator provenance bound to its registered painting. Publish current direction with a live Review job, or regenerate the worked example.` });
       return;
     }
-    const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
     if (forwardWrite) {
       const verified = acknowledgedDirectionCitation(ctx.dir, ctx.project, citation.publication_id);
       if (isDeepStrictEqual(citation, verified)) return;
-    } else if (isObject(direction) && (Date.parse(String(direction.at)) > at
-      || citation.version_sha256 === currentDirectionPublicationVersion(ctx.project))) {
-      // A newer direction does not replace the version the writer verified at acceptance.
+    } else if (citation.version_sha256 === currentDirectionPublicationVersion(ctx.project)) {
       return;
     }
   }
   const path = 'current.direction';
+  // A stamped acceptance names the direction it accepted. Any other recorded direction, including one
+  // recorded after acceptance, is not accepted until it is published and accepted again.
+  const stale = !forwardWrite && isDirectionPublicationCitation(citation);
   const finding = { code: ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, path,
-    message: `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.` };
+    message: stale
+      ? `${path}: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.`
+      : `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.` };
   if (forwardWrite || citation !== undefined) ctx.refusals.push(finding);
   else ctx.warnings.push(finding);
 }

@@ -36,6 +36,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { bindRigKeypointsReceipt } from './rig-keypoints-receipt.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
@@ -1059,7 +1060,11 @@ export function recordCommand(args: string[], now: number): CommandResult {
       }
       // Review can publish only a recorded Parts set. Leave its publication
       // finding in the shared report while allowing this writer to install it.
-      const refusals = kind === 'parts' ? report.refusals.filter(finding => !pendingPartsPublication(finding)) : report.refusals;
+      // Likewise a direction recorded at accepted is not yet the accepted one: the acceptance refuses
+      // until the new direction is published and accepted again, which this writer must not block.
+      const refusals = kind === 'parts' ? report.refusals.filter(finding => !pendingPartsPublication(finding))
+        : kind === 'direction' ? report.refusals.filter(finding => !(finding.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED && finding.path === 'current.direction'))
+          : report.refusals;
       const [fresh, ...more] = newFindings(baseline, refusals);
       if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
       return report;

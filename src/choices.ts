@@ -805,7 +805,11 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
   }
   const invalidStamp = !Number.isFinite(registeredAt) || registeredAt > answerAt || registeredAt < date(set.drafted_at);
   const field = problems.length ? `${path}.said_at` : `${path}.choice.registered_at`;
-  if (invalidStamp) problems.push('missing or invalid option registration time from interview-options');
+  if (invalidStamp) {
+    problems.push(choice.registered_at === undefined
+      ? 'the option set was registered by an earlier release, which did not record its registration time'
+      : 'invalid option registration time from interview-options');
+  }
   if (problems.length) return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
     message: `${field}: ${problems.join('. ')}. Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.` };
 }

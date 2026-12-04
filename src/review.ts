@@ -329,6 +329,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
     || warning.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED
+    || warning.code === 'POST_COMPOSITION_PICK_CHRONOLOGY'
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;

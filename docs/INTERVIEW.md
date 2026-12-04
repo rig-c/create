@@ -506,7 +506,9 @@ options in chat (`rig-create next` lists the concrete options and **Other**, lea
 plays, including the camera and exact take length. Register the inputs and
 options and retain the direction plan before showing the set. The pick's
 `said_at` must be at or after those records, including the tool's
-`interview-options` registration time. Retain the option file, its raw hash
+`interview-options` registration time. A set registered by an earlier
+release has no registration time: the pick is written with a WARN while its
+bytes are unchanged, and re-registering the set records the time. Retain the option file, its raw hash
 and the selected option ID. The writer stores the owner's words verbatim.
 If the owner answers “you decide”, relay that delegation with
 `--pick post_composition=<auto-option-id>` and `--owner-chat`. The writer

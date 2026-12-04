@@ -291,6 +291,7 @@ interface AnswerDraft {
   correction: boolean;
   assets: string[];
   validateTiming: () => void;
+  warning?: { code: string; message: string };
 }
 
 function prepareInterviewAnswer(
@@ -303,6 +304,14 @@ function prepareInterviewAnswer(
   const registered = item.record.pending_options;
   if (isObject(registered) && binding.sha256 !== registered.sha256) refuse('INTERVIEW_OPTIONS_STALE',`${item.path}: displayed set sha differs from the registered set; refresh the questionnaire`);
   if (!equal(registered,binding)) refuse('INTERVIEW_CHOICE_INVALID',`${item.path}: displayed set is not the registered pending set; register/refresh the shown options`);
+  if (item.id === CURRENT_POST_QUESTION && item.record.pending_options_registered_at === undefined) {
+    // Without a registration time, only the earlier release's unchanged bytes identify what the owner saw.
+    let unchanged = false;
+    try { unchanged = sha256(readFileSync(literalFile(dir, binding.path))) === binding.sha256; } catch { /* Refused below. */ }
+    if (!unchanged) {
+      refuse('INTERVIEW_OPTIONS_FILE', `${item.path}.pending_options: ${binding.path} changed after an earlier release registered it without a registration time; restore its original bytes and re-register it with rig-create interview-options ${item.id} <dir> --file ${binding.path}, which records the registration time, or register a fresh set`);
+    }
+  }
   const {set} = optionFile(dir,binding);
   if (item.id === CURRENT_POST_QUESTION) {
     const selectedId = opts.many['--pick']?.get(CURRENT_POST_QUESTION);
@@ -402,11 +411,15 @@ function prepareInterviewAnswer(
   }
   const checkedSet = validateChoice(dir,project,item,answer);
   const timing = interviewPickTimeFinding(answer, checkedSet, item.path) ?? compositionPickTimeFinding(project, answer, checkedSet, item.path, true);
-  if (timing) refuse(timing.code, timing.message);
+  // An unstamped pending set was registered by an earlier release; its other times still bind the pick.
+  const earlierRegistration = timing?.code === 'POST_COMPOSITION_PICK_CHRONOLOGY' && choice.registered_at === undefined
+    && timing.path === `${item.path}.choice.registered_at`;
+  if (timing && !earlierRegistration) refuse(timing.code, timing.message);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
   const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
   validateTiming();
-  return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)), validateTiming };
+  return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)), validateTiming,
+    ...(timing && earlierRegistration ? { warning: timing } : {}) };
 }
 
 function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft): void {
@@ -547,6 +560,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     const answerSubject = toolListSubject('interview-answer', `${draft.item.id} = `, pickTokens, chat ? ' (relayed)' : '');
     commitToolWrite(dir, 'interview-answer', ['project.json', ...assets], original, answerSubject);
     answeredPostSet = draft.item.kind === 'post';
+    if (draft.warning) process.stderr.write(`rig-create: WARN ${draft.warning.code}: ${draft.warning.message}\n`);
     return JSON.stringify(draft.answer);
   } finally {
     releaseCandidates?.();

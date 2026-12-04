@@ -525,6 +525,9 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([stampFinding]);
   const handedOff = cli(dir, 'handoff', '--json');
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  const handoffWarnings = (JSON.parse(handedOff.stdout) as { warnings?: Finding[] }).warnings ?? [];
+  expect(findingKeys(handoffWarnings)).toEqual([stampFinding]);
+  expect(handoffWarnings[0]!.message).toContain('registered by an earlier release, which did not record its registration time');
 
   // A stamp whose registration evidence does not hold refuses at any date.
   const controls: [string, FindingKey][] = [

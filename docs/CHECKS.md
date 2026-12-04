@@ -2015,6 +2015,7 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | --- | --- | --- |
 | `BAR_AMENDMENT_INVALID` | plan.bar_amendments contains malformed, duplicate, future, hash-mismatched, out-of-order or generation-unbound entries; the entire journal grants no effective bar | Restore the original journal and use plan bar-amend. |
 | `BAR_AMENDMENT_RULE_INVALID` | The typed rule file is malformed or uses an unsupported producer metric, selector, comparator or threshold | Supply a `rig-parts-visible-sway/1` rule through `plan bar-amend --rule-file`. |
+| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
 | `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
 | `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
 | `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |

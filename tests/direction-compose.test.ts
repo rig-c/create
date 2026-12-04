@@ -556,6 +556,15 @@ test('composeRunMatchesAcceptedRig compares every character in its binding list'
   objects(second.files).find(row => row.path === 'rig/rig.json')!.sha256 = '0'.repeat(64);
   expect(compare).toThrow(expect.objectContaining({ code: 'DIRECTION_COMPOSE_RUN_RIG' }));
 });
+test('only a candidate reader may accept the no-extremes compose run profile', () => {
+  const f = fixture();
+  const path = 'compose-run.json';
+  const receipt = (profile: string) => Buffer.from(JSON.stringify({ ...f.run, output_profile: profile }));
+  const refusal = expect.objectContaining({ code: 'DIRECTION_COMPOSE_RUN' });
+  expect(readComposeRun(receipt('no-extremes'), path, undefined, 'no-extremes').output_profile).toBe('no-extremes');
+  expect(() => readComposeRun(receipt('no-extremes'), path)).toThrow(refusal);
+  expect(() => readComposeRun(receipt('preview'), path, undefined, 'no-extremes')).toThrow(refusal);
+});
 for (const target of ['missing', 'changed']) test(`DIRECTION_COMPOSE_RUN_RIG reads ${target} frozen bytes at check`, () => {
   const f = fixture(); f.publish();
   if (target === 'missing') rmSync(join(f.dir, 'outputs/v1/out/rig/images/depth.png'));

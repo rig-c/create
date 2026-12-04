@@ -7,6 +7,7 @@ import { optionContext } from '../src/choices.ts';
 import { commentCommand } from '../src/comment-act.ts';
 import { CURRENT_RIG_MODEL, sha256 } from '../src/current.ts';
 import { FALLBACK_IDENTITY, freshProjectRecord, GITIGNORE } from '../src/init.ts';
+import { inputCommand } from '../src/inputs.ts';
 import { closeCreateJob } from '../src/job-close.ts';
 import { JOB_BINDING_FILE, jobHash, jobPrivateRoot, readWriterBinding, writePrivateJson, type AcknowledgedPublication } from '../src/job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST, currentJobIdentity } from '../src/job-publication.ts';
@@ -134,7 +135,10 @@ function planFixture(): Repo {
   putJson(repo, PROJECT, freshProjectRecord('synthetic-history', TEST_NOW));
   const example = join(import.meta.dir, '..', 'templates', 'example-current', PAINTING);
   put(repo, PAINTING, readFileSync(example));
-  success(cli(repo, 'input', 'add', PAINTING, repo.dir, '--origin', 'synthetic source'));
+  // This seeds a project before Git initialization. The scenario writers below
+  // still use the CLI and their isolated Git environment.
+  const input = inputCommand(['add', PAINTING, repo.dir, '--origin', 'synthetic source'], TEST_NOW);
+  success({ code: input.exit, stdout: input.stdout, stderr: input.stderr ?? '' });
   return repo;
 }
 

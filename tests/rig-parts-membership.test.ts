@@ -1,5 +1,5 @@
-import { expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, setSystemTime, test } from 'bun:test';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, posix } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
@@ -7,7 +7,9 @@ import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.
 import type { Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
-import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
+import { closeCreateJob, openCreateJob, openCurrentPublication } from '../src/job-host.ts';
+import { inspectCurrentPublication } from '../src/job-publication.ts';
+import { committedPartsPublication, jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
@@ -15,7 +17,7 @@ import { decodeReviewAct, reviewedPartsAct } from '../src/review-act.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { setRigPartsPublicationStamp } from './fixtures.ts';
-import { tempDir, treeDigest } from './helpers.ts';
+import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 
 const EXAMPLE = join(TEMPLATES_DIR, 'example-current');
 const AT = new Date(EXAMPLE_NOW).toISOString();
@@ -733,3 +735,118 @@ test('a combined rig cannot use an approval of different leaves under the same P
   expectMembershipRefusal(invokeAt(dir, AT, 'advance', 'motion'));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
+
+const FROZEN_CREATE_3 = process.env.CREATE_1513_FROZEN_ROOT
+  ?? join(import.meta.dir, 'fixtures/create-3.0.0/accepted');
+
+test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
+  'a new Review job clears legacy Parts publication drift on a frozen Create 3.0.0 rig (stamped: %s)',
+  async stamped => {
+    const root = realpathSync(tempDir('rig-parts-legacy-'));
+    const dir = join(root, 'project');
+    cpSync(FROZEN_CREATE_3, dir, { recursive: true });
+    const project = read(dir, 'project.json');
+    const current = project.current as Record<string, JsonObject>;
+    expect(current.rig!.parts_publication_required).toBeUndefined();
+    if (stamped) current.rig!.parts_publication_required = true;
+
+    // Isolate the publication-only path. The frozen owner act still supplies
+    // the exact earlier inventory to verify the reconstructed publication commit.
+    const partsAct = decodeReviewAct(String((project.review_acts as JsonObject[])[0]!.bytes), 'comments');
+    delete project.comments;
+    delete project.review_acts;
+    delete project.comment_closures;
+    const gitEnvironment = gitEnv();
+    const git = (...args: string[]) => {
+      const result = run(['git', ...args], dir, gitEnvironment);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    };
+    git('init', '-q');
+    git('config', 'user.name', 'Synthetic Parts owner');
+    git('config', 'user.email', 'parts@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+
+    const partsRoot = join(dir, 'outputs/parts');
+    const frozenParts = join(root, 'retained-parts');
+    renameSync(partsRoot, frozenParts);
+    cpSync(join(EXAMPLE, 'outputs/parts'), partsRoot, { recursive: true });
+    const older = read(EXAMPLE, 'project.json');
+    const olderParts = (older.current as Record<string, JsonObject>).parts!;
+    const record = write(dir, 'project.json', { ...project, current: { ...current, parts: olderParts } });
+    const inspection = inspectCurrentPublication(dir, read(dir, 'project.json'), 'parts', record);
+    expect(inspection.parts?.manifest).toEqual(partsAct.source.parts?.manifest);
+    expect(inspection.parts?.images).toEqual(expect.arrayContaining(partsAct.source.parts!.images));
+    const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record } } as const;
+    writeFileSync(join(dir, result.path), inspection.manifestBytes);
+    git('add', '--', 'project.json', result.path, 'outputs/parts', '.gitignore');
+    git('commit', '-qm', `publish: current parts ${record.slice(0, 12)}`);
+    const legacy = {
+      schema: 'rig-create/job-acknowledged@1' as const, jobId: 'legacy-parts-job',
+      publicationId: 'older-parts', generation: 99, requestId: 'old-request', result,
+      versionHash: publicationVersionHash(readFileSync(join(dir, 'project.json')), result)!,
+    };
+    const ackPath = join(dir, '.rig-create-review/acknowledged-publications',
+      `${jobHash(JSON.stringify([legacy.jobId, legacy.publicationId]))}.json`);
+    writePrivateJson(ackPath, legacy);
+    const oldBytes = readFileSync(ackPath);
+    expect(committedPartsPublication(dir, legacy, inspection.parts!.manifest.path)?.inventory.images.length)
+      .toBe(partsAct.source.parts!.images.length);
+
+    rmSync(partsRoot, { recursive: true });
+    renameSync(frozenParts, partsRoot);
+    write(dir, 'project.json', project);
+    git('add', '--', 'project.json', 'outputs/parts', 'inputs', 'specs', 'evidence', 'package.json');
+    git('commit', '-qm', 'Restore the frozen project with the replacement Parts');
+
+    const publishedAt = '2026-12-04T21:00:00Z';
+    const signAt = '2026-12-04T21:00:01Z';
+    const readFinding = (at: string) => {
+      const checked = invokeAt(dir, at, 'interview', '--check');
+      return JSON.parse(checked.stdout.toString()) as { warnings: Finding[]; refusals: Finding[] };
+    };
+    const before = readFinding(publishedAt);
+    const severity = stamped ? 'refusals' : 'warnings';
+    expect(before[severity]).toContainEqual(expect.objectContaining({ code: CODE, path: 'current.rig',
+      message: expect.stringContaining('the retained Parts publication older-parts') }));
+
+    setSystemTime(new Date(publishedAt));
+    try {
+      const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, Date.now());
+      try {
+        expect(host.session.jobId).not.toBe(legacy.jobId);
+        await openCurrentPublication(dir, host, 'parts', Date.now());
+        const publicationId = host.session.status().publication!.publicationId;
+        await closeCreateJob(dir);
+        expect(readFinding(publishedAt)[severity].some(finding => finding.code === CODE)).toBe(true);
+
+        prepareWords(dir);
+        const signed = signPartsAt(dir, publishedAt, publicationId, signAt);
+        expect(signed.exitCode, signed.stderr.toString()).toBe(0);
+        const after = readFinding(signAt);
+        expect([...after.refusals, ...after.warnings].filter(finding => finding.code === CODE)).toEqual([]);
+      } finally {
+        host.stop();
+      }
+    } finally {
+      setSystemTime();
+    }
+    expect(readFileSync(ackPath)).toEqual(oldBytes);
+
+    const modules = join(import.meta.dir, '../node_modules');
+    const produce = (...args: string[]) => {
+      const result = run([process.execPath, join(modules, '@rig-c/parts/bin/rig-parts.cjs'), ...args], dir,
+        { ...process.env, PATH: `${join(modules, '.bin')}${delimiter}${process.env.PATH ?? ''}`, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH } as Record<string, string>);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    };
+    const config = 'specs/rig/config.json';
+    produce('rig', '--config', config, '--parts', 'outputs/parts/rig', '--out', RIG_STAGE);
+    produce('check', '--rig', RIG_STAGE, '--parts', 'outputs/parts/rig', '--source', 'inputs/painting.png',
+      '--requirements', 'specs/rig/interview-requirements.json', '--out', `${RIG_STAGE}/check`,
+      '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+    const recorded = recordRigAt(dir, signAt);
+    expect(recorded.exitCode, recorded.stderr.toString()).toBe(0);
+    expect(JSON.parse(recorded.stdout.toString())).toMatchObject({ parts_publication_required: true });
+    const final = readFinding(signAt);
+    expect([...final.refusals, ...final.warnings].filter(finding => finding.code === CODE)).toEqual([]);
+  }, 30_000,
+);

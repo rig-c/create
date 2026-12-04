@@ -954,13 +954,14 @@ function laterPartsDisplayCoversRig(
     if (!display || receipt.publicationId === reviewed?.publicationId || !isDeepStrictEqual(display.parts.manifest, assembled)
       || !isDeepStrictEqual(displayedPartImages(display.parts), consumed)) return [];
     const publication: PartsPublication = { ...receipt, partsDisplay: display };
-    // Generations order one job. Otherwise use Review's time or a verified
-    // observation known to precede a fresh publication.
+    // Generations order one job. Across jobs, require a fresh publication.
+    // A legacy acknowledgment can recover its display from the publication
+    // commit, but carries no clock that can order it against the new display.
     const freshAt = Date.parse(display.publishedAt ?? display.beforePublishAt ?? '');
     const later = reviewed
       ? freshAt >= Date.parse(reviewed.at) && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation)
       : !served || (receipt.jobId === served.jobId ? receipt.generation > served.generation
-        : served.partsDisplay !== undefined && freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt));
+        : Number.isFinite(freshAt) && (!served.partsDisplay || freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt)));
     return later ? [publication] : [];
   }).sort((a, b) => Date.parse(partsPublicationTime(b)) - Date.parse(partsPublicationTime(a)));
 }

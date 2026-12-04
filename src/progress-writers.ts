@@ -15,7 +15,7 @@ import { advanceArrivalInterviewStage, canonicalProjectStage, hasStageOrder, int
 import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, partsCheckLines, partsCheckRecord, recordedPartsCheck, type PendingPartsCheck } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
-import { collectUnmeasured } from './unmeasured.ts';
+import { collectAcceptanceOutcomes } from './unmeasured.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const PROGRESS_HELP = `advance:
@@ -173,8 +173,9 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       entry.parts_check = read.record;
     }
     if (target === 'accepted') {
-      const unmeasured = collectUnmeasured(dir, project, entry.post_not_passed === true);
+      const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
+      if (notApplicable.length > 0) entry.not_applicable = notApplicable;
     }
     project.advances = [...asArray(project.advances), entry];
     project.stage = target;

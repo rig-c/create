@@ -212,6 +212,7 @@ test('Parts 2.75 acceptance keeps character readings and the bound direction SKI
   expect(obj(arr(project.advances).at(-1)).unmeasured).toEqual(expected);
   beforeAcceptance(dir, project, 'direction');
   expect(accept(dir).unmeasured).toEqual(expected);
+  expect(obj(arr(read(dir).advances).at(-1))).not.toHaveProperty('not_applicable');
   const handoff = handoffJson(dir);
   expect(handoff.unmeasured).toEqual(expected);
   expect(arr(handoff.measured).map(obj).filter(row => row.report === source.report)).toEqual([
@@ -219,6 +220,48 @@ test('Parts 2.75 acceptance keeps character readings and the bound direction SKI
     ...rows(scene, 'bar_outcomes', 'PASS'),
   ]);
   expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain(MOTION_SEAMS_UNMEASURED);
+});
+
+test('a /2 layered-file acceptance records four bound exclusions apart from HOLEs', () => {
+  const { dir, project } = workedProject();
+  const path = reportPaths.parts;
+  const { stage, inputs, parts, refusals, reported, holes, exit_code } = read(dir, path);
+  const routePath = 'rig/route-run.json';
+  const routeBytes = '{"route":"layered-file"}\n';
+  writeFileSync(join(dir, 'outputs/parts', routePath), routeBytes);
+  const plate = ['PARTS_PLATE_GHOST', 'PARTS_PLATE_STRUCTURE', 'PARTS_PLATE_SMEAR', 'PARTS_PLATE_STEPS'];
+  const reason = 'the route has no model-inpainted plate';
+  const remaining = arr(holes).map(obj).filter(row => !plate.includes(String(row.code)));
+  const body: JsonObject = {
+    spec: 'rig-parts-parts-check/2', stage: stage!,
+    inputs: [...arr(inputs), { path: 'route-run.json', status: 'read', sha256: sha(routeBytes) }],
+    parts: parts!, route: { value: 'layered-file', source: 'route-run.json' }, refusals: refusals!, reported: reported!,
+    holes: remaining, not_applicable: plate.map(code => ({ code, object: 'parts', reason, line: `${code}: NOT APPLICABLE` })),
+    exit_code: exit_code!,
+  };
+  const bytes = JSON.stringify(body);
+  writeFileSync(join(dir, path), bytes);
+  const report_sha256 = sha(bytes);
+  const current = obj(project.current);
+  const currentParts = obj(current.parts);
+  currentParts.report = { path, sha256: report_sha256 };
+  const files = arr(currentParts.files).map(obj);
+  Object.assign(files.find(row => row.path === path)!, { sha256: report_sha256, bytes: bytes.length });
+  files.push({ path: `outputs/parts/${routePath}`, sha256: sha(routeBytes), bytes: routeBytes.length });
+  currentParts.files = files.sort((a, b) => String(a.path).localeCompare(String(b.path)));
+  currentParts.files_sha256 = outputSetHash(files.map(row => ({ path: String(row.path), sha256: String(row.sha256) })));
+  const rigParts = arr(obj(current.rig).built_from).map(obj).find(row => row.path === 'outputs/parts')!;
+  rigParts.sha256 = currentParts.files_sha256;
+  const target = obj(arr(project.signoffs).map(obj).find(row => row.stage === 'parts-review')!.target);
+  Object.assign(target, { record_sha256: currentRecordHash(currentParts), files_sha256: currentParts.files_sha256 });
+  beforeAcceptance(dir, project, 'direction');
+  const acceptance = accept(dir);
+  expect(acceptance.not_applicable).toEqual(plate.map((name, index) => ({
+    name, reason, report: path, report_sha256, field: `not_applicable[${index}]`,
+  })));
+  const holesAt = (row: JsonObject): boolean => row.status === 'HOLE';
+  expect(arr(acceptance.unmeasured).map(obj).filter(holesAt).map(row => row.name)).toEqual(remaining.map(row => row.code));
+  expect(arr(handoffJson(dir).unmeasured).map(obj).filter(holesAt).map(row => row.name)).toEqual(remaining.map(row => row.code));
 });
 
 test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside the bound verdict', () => {

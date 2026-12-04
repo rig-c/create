@@ -50,6 +50,38 @@ function planted(edit: (report: JsonObject) => void): string {
   return bytesOf(value);
 }
 
+const plateCodes = ['PARTS_PLATE_GHOST', 'PARTS_PLATE_STRUCTURE', 'PARTS_PLATE_SMEAR', 'PARTS_PLATE_STEPS'];
+
+function v2Report(dir: string, routeValue: string): JsonObject {
+  const { stage, inputs, parts, refusals, reported, holes, exit_code } = report();
+  const source = routeValue === 'unknown' ? null : 'run.json';
+  if (source !== null) {
+    const bytes = Buffer.from('{}\n');
+    writeFileSync(join(dir, PARTS_CHECK_ROOT, source), bytes);
+    (inputs as JsonObject[]).push({ path: source, status: 'read', sha256: sha256(bytes) });
+  }
+  const layered = routeValue === 'layered-file';
+  const holeRows = arr(holes).map(obj);
+  const isPlate = (row: JsonObject): boolean => plateCodes.includes(String(row.code));
+  const reason = 'the route has no model-inpainted plate';
+  return {
+    spec: 'rig-parts-parts-check/2', stage: stage!, inputs: inputs!, parts: parts!,
+    route: { value: routeValue, source }, refusals: refusals!, reported: reported!,
+    holes: layered ? holeRows.filter(row => !isPlate(row)) : holeRows,
+    not_applicable: layered ? plateCodes.map(code => ({ code, object: 'parts', reason, line: `${code}: NOT APPLICABLE (${reason})` })) : [],
+    exit_code: exit_code!,
+  };
+}
+
+function withV2Report(dir: string, route: string, edit?: (value: JsonObject) => void): { flags: string[]; value: JsonObject } {
+  // The existing fixture installs the assembled inputs before adding the synthetic declaring run.
+  const flags = withPartsCheck(dir);
+  const value = v2Report(dir, route);
+  edit?.(value);
+  writeFileSync(join(dir, flags[1]!), bytesOf(value));
+  return { flags, value };
+}
+
 beforeEach(() => testClock.set(new Date('2026-11-20T00:00:00Z')));
 afterEach(() => testClock.reset());
 
@@ -167,6 +199,41 @@ test('--json prints the entry with its HOLE rows', () => {
   const dir = partsDone();
   const entry = JSON.parse(advance(dir, withPartsCheck(dir), 'rigging', true)) as JsonObject;
   expect(obj(entry.parts_check).holes).toEqual(report().holes as Json);
+});
+
+test.each(['layered-file', 'see-through', 'unknown'])('advancing retains a /2 %s report with its HOLE rows only', route => {
+  const dir = partsDone();
+  const { flags, value } = withV2Report(dir, route);
+  const entry = JSON.parse(advance(dir, flags, 'rigging', true)) as JsonObject;
+  const receipt = obj(entry.parts_check);
+  expect(receipt).toEqual({
+    path: flags[1], sha256: sha256(Buffer.from(bytesOf(value))), spec: value.spec, parts: flags[3],
+    exit_code: 0, holes: value.holes, reported: value.reported,
+  });
+  expect(arr(receipt.holes)).toHaveLength(arr(report().holes).length - (route === 'layered-file' ? 4 : 0));
+  expect(readFileSync(join(dir, flags[1]!), 'utf8')).toBe(bytesOf(value));
+  expect(codes(dir)).toEqual([]);
+});
+
+test.each([
+  ['a foreign row', 'layered-file', (r: JsonObject) => { obj(arr(r.not_applicable)[0]).code = 'PARTS_INVENTED_MATERIAL'; }],
+  ['four exclusions on See-through', 'see-through', (r: JsonObject) => { r.not_applicable = arr(report().holes).slice(0, 4); }],
+  ['an exclusion also in holes', 'layered-file', (r: JsonObject) => { arr(r.holes).push(arr(report().holes)[0]!); }],
+  ['an unbound route source', 'layered-file', (r: JsonObject) => { obj(r.route).source = 'unbound.json'; }],
+  ['an extra top-level key', 'unknown', (r: JsonObject) => { r.extra = null; }],
+] as const)('a /2 report with %s refuses by code before writing', (_description, route, edit) => {
+  const dir = partsDone();
+  const { flags } = withV2Report(dir, route, edit);
+  refused(dir, 'PARTS_CHECK_INVALID', () => advance(dir, flags));
+});
+
+test('a /2 producer route refusal remains PARTS_CHECK_FAILED', () => {
+  const dir = partsDone();
+  const { flags } = withV2Report(dir, 'unknown', r => {
+    r.refusals = [{ code: 'PARTS_ROUTE_DECLARED', object: 'run.json', found: false, required: 'a declared route', detail: 'malformed' }];
+    r.exit_code = 1;
+  });
+  refused(dir, 'PARTS_CHECK_FAILED', () => advance(dir, flags));
 });
 
 test('missing flags, a lone flag and flags on another move are refused, bytes identical', () => {

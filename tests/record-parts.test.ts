@@ -177,6 +177,21 @@ test('#1374 record parts --json returns the complete record with input paths and
   ].sort().map(path => binding(dir, path)));
 });
 
+test('record parts accepts a synthetic /2 unknown-route report and binds its exact bytes', () => {
+  const dir = project({ withLedger: false });
+  const path = 'check/parts-check.json';
+  const { stage, inputs, parts: summary, refusals, reported, holes, exit_code } =
+    JSON.parse(readFileSync(join(dir, NEXT, path), 'utf8'));
+  const bytes = JSON.stringify({
+    spec: 'rig-parts-parts-check/2', stage, inputs, parts: summary, route: { value: 'unknown', source: null },
+    refusals, reported, holes, not_applicable: [], exit_code,
+  });
+  write(dir, `${NEXT}/${path}`, bytes);
+  expect(record(dir).exit).toBe(0);
+  expect(parts(dir).report).toEqual({ path: `outputs/parts/${path}`, sha256: sha(bytes) });
+  expect(readFileSync(join(dir, 'outputs/parts', path), 'utf8')).toBe(bytes);
+});
+
 test('the signed example with live row T1 refuses a missing ledger report without changing either parts tree or the record', () => {
   const dir = project();
   const file = join(dir, 'project.json');

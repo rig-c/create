@@ -25,7 +25,7 @@ import type { CommandResult } from './interview.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanForRecording, type MotionPlanReference } from './motion-plan.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
-import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitProjectStep, commitToolWrite, GITIGNORE_MIGRATION_LINE, migrateProjectGitignore, trackedProjectStepPaths } from './project-step-commit.ts';
 import { adoptedOutputBindings, adoptedRigConfigBinding, resolveAdoptSource, wasNumberedRigAccepted } from './record-adopt.ts';
@@ -44,7 +44,7 @@ export const RECORD_HELP = `record:
                  record the producer's parts output as current.parts and rename it into outputs/parts/ (the old tree is
                  deleted after). <producer out> must be a folder beside outputs/parts/ (normally outputs/parts.next) or
                  outputs/parts itself, holding the parts assemble output with run.json (rig-run/1) and check/parts-check.json
-                 (rig-parts-parts-check/1). --config must be the config the run names by sha256. Supply a retained,
+                 (rig-parts-parts-check/1 or /2). --config must be the config the run names by sha256. Supply a retained,
                  project-relative --ledger-report when the fix ledger has a live row or the current parts bind a report.
                  --by defaults to agent.
   rig-create record parts [<dir>] --from <producer out> --replacement-record <receipt> [--ledger-report <file>] [--by <who>] [--json]
@@ -331,8 +331,8 @@ function readPartsCheck(dir: string, from: string): string {
   try { reportBytes = readFileSync(literalFile(dir, reportPath)); }
   catch (error) { return refuse('RECORD_REPORT_INVALID', `${reportPath}: ${error instanceof Error ? error.message : String(error)}; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`); }
   const checked = partsCheckRecord(dir, reportPath, `${from}/rig`, reportPath, () => reportBytes);
-  if ('refusal' in checked || checked.record.spec !== PARTS_CHECK_SPEC) {
-    refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a ${PARTS_CHECK_SPEC} report; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`);
+  if ('refusal' in checked || (checked.record.spec !== PARTS_CHECK_SPEC && checked.record.spec !== PARTS_CHECK_SPEC_V2)) {
+    refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a ${PARTS_CHECK_SPEC} or ${PARTS_CHECK_SPEC_V2} report; run rig-parts check-parts --parts ${from}/rig --out ${from}/${CHECK_DIR} and record again`);
   }
   const outcome = partsCheckFindings(dir, checked.record, reportPath, true, () => reportBytes)[0];
   if (outcome) refuse(outcome.code, `${outcome.message}; record parts records a green check only`);

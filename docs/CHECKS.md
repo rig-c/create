@@ -1476,8 +1476,11 @@ change status in any stage, and a checkpointed step may be done without a
 checkpoint signature. Dependency, not stage, decides what is rebuilt.
 
 `advance accepted` records `advances[i].unmeasured` from the bound current
-producer reports. It copies every `holes[]` row from the `rig-parts-parts-check/1`
-report bound to `current.parts`. It then copies every canonical `bar_outcomes`
+producer reports. It copies every `holes[]` row from the
+`rig-parts-parts-check/1` or `rig-parts-parts-check/2` report bound to
+`current.parts`. When that report has `not_applicable` rows, acceptance
+stores them separately in `advances[i].not_applicable` as `name`, `reason`,
+`report`, `report_sha256` and `field`. It then copies every canonical `bar_outcomes`
 SKIP from the `rig-parts-check/1` report bound to `current.rig` and, when post
 work applies, from the report of the same spec bound to `current.direction`.
 For direction reports with `characters`, rows follow the character and bar
@@ -1538,7 +1541,7 @@ snapshot. Current stage checks use current post applicability.
 ### Parts-stage check at the parts → rigging move
 
 The move from `parts` to `rigging` binds the report of `rig-parts
-check-parts`, spec `rig-parts-parts-check/1` (`@rig-c/parts`
+check-parts`, spec `rig-parts-parts-check/1` or `rig-parts-parts-check/2` (`@rig-c/parts`
 docs/STABILITY.md § Parts-stage integrity report). `advance rigging
 --parts-check <report> --parts <assembled dir>` takes both paths
 project-relative; retain the report under the project and point to the assembled root it was run on.
@@ -1556,6 +1559,12 @@ checks keep the shape and the retained bytes; parts change on purpose after
 the move, so staleness is judged only at it. Each HOLE row is printed as its
 own named line in the `advance` output and stored on the entry; a HOLE neither
 passes nor blocks. `reported` rows are printed and stored, never refused.
+Version 2 declares `route` as `{ value, source }`. A declared route's source
+must name a SHA-256-bound `inputs` row. An unknown route has a null source.
+On `layered-file`, the four plate rows belong in `not_applicable` and leave
+`holes`. Other routes have an empty `not_applicable` list. Version 1 supplies
+no route or exclusion evidence. The retained report's hash binds both fields
+without adding them to the move receipt.
 `PARTS_CHECK_SINCE = 2026-11-08T00:00:00Z` dates a missing report by the
 advance's `at`: from the date it refuses, earlier it WARNs. The move being
 written always needs the report. Retained `parts` → `parts-review` moves
@@ -1565,7 +1574,7 @@ keep their original receipt requirements.
 | --- | --- | --- |
 | `PARTS_CHECK_MISSING` | a `parts` → `rigging` advance or historical `parts` → `parts-review` advance has no `advances[].parts_check`. New moves refuse. Historical moves refuse from `PARTS_CHECK_SINCE` and warn before it | run `rig-parts check-parts --parts <assembled dir> --out <dir>`, retain `parts-check.json` under the project and advance with `--parts-check` and `--parts`; preserve an earlier move |
 | `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object, or the recorded current Parts check cannot be read or retained | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
-| `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows are not `rig-parts-parts-check/1`, the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `rigging` or the historical `parts` → `parts-review` move | record the report through advance |
+| `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows violate the `rig-parts-parts-check/1` or `rig-parts-parts-check/2` shape (including v2 `route` and `not_applicable`), the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `rigging` or the historical `parts` → `parts-review` move | record the report through advance |
 | `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` or the recorded current Parts check no longer hashes to `current.parts.report.sha256` | restore the bound report bytes; a new check is recorded by a new move |
 | `PARTS_CHECK_FAILED` | the bound report records a non-zero `exit_code` or any `refusals` row | fix the refused parts, rerun `rig-parts check-parts` and advance with the passing report |
 | `PARTS_CHECK_STALE` | at the move, the report's `inputs` do not match the files under `advances[].parts_check.parts` | rerun `rig-parts check-parts` on the parts as they are now and advance with that report |
@@ -2498,7 +2507,7 @@ has its own checks. A mixed record retains the numbered-era stale-signature chec
 | `CURRENT_RIG_CONFIG_AMBIGUOUS` | WARN: multiple rows in `current.rig.built_from` match the bound rig run's config SHA-256, so the recorded working config path is ambiguous. Review publishes the rig view without its optional chest landmark seeds. For a split rig, `rig-create next` can offer optional rig/check/record replay when the tied rows repeat the exact same path and the rest of the recipe is verified. | If tied paths are distinct, the operator must identify the producer config. After disambiguation, a separate `OUTPUT_STALE` finding can offer a replay command. To publish the seeds, rebuild and run `rig-create record rig` with a uniquely identifiable producer config binding. |
 | `RECORD_INPUT_CHANGED` | a producer run input (`inputs[]` or `wrapper_pngs[]` for `rig-run/1` `assemble` and `rig-run/3` `build`, or `inputs[]` for `rigc-run/1` or `rigc-run/2`) is missing, resolves outside the project, or now differs from the sha256 the producer read (inside the folder, a mixed tree across runs). `record rig` also refuses when a config-named input cannot be bound to a literal project file or producer receipt, or stamped rig/check Parts inputs disagree with each other or the recorded set | restore the recorded inputs, rerun the producer from current project files and record again |
 | `RECORD_BUILT_FROM_INVALID` | a producer input is a run record (`run.json` or any `*-run.json`), the compose check report, or lies inside `outputs/<kind>/`. The actual staging tree and reserved `outputs/parts.next/` or `outputs/rig.next/` are also forbidden for wrapper PNGs or rig build and config inputs, respectively. Rig config inputs under `scratch/` refuse too. A wrapper PNG needs a bound manifest for its role. Conflicting digests for the same input path refuse | retain the inputs outside output, staging and scratch trees and record the build again |
-| `RECORD_REPORT_INVALID` | `check/parts-check.json` (`parts`) or `check/check.json` (`rig`) is missing, unreadable, has the wrong spec, or (for `rig`) its `build.model_sha256` differs from `check/build/skeleton.model.json` | run `rig-parts check-parts --parts <folder>/rig --out <folder>/check` or `rig-parts check --out <folder>/check` and record again |
+| `RECORD_REPORT_INVALID` | `check/parts-check.json` (`parts`, spec `rig-parts-parts-check/1` or `rig-parts-parts-check/2`) or `check/check.json` (`rig`) is missing, unreadable, has the wrong spec, or (for `rig`) its `build.model_sha256` differs from `check/build/skeleton.model.json` | run `rig-parts check-parts --parts <folder>/rig --out <folder>/check` or `rig-parts check --out <folder>/check` and record again |
 | `RECORD_DESTINATION_INVALID` | `outputs/<kind>` exists and is not a folder | move that file away and record again |
 | `RECORD_SOURCE_CHANGED` | the folder, a producer run receipt, a bound parts ledger report or `project.json` changed while the writer was validating. Any output renames are undone | let the producer finish and record again |
 | `RECORD_WRITE_FAILED` | a rename or the record write failed for another reason; the renames are undone | fix the project storage and record again |

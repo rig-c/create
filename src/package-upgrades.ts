@@ -82,6 +82,8 @@ export function createPinWarning(
       message: `${path}: ${CREATE_PACKAGE} is not declared (running ${CREATE_PACKAGE} ${running}); run rig-create packages upgrade --by <operator> to pin it`,
     };
   }
+  // An explicit local tarball pin does not declare a release version to compare.
+  if (typeof declared === 'string' && declared.startsWith('file:') && declared.endsWith('.tgz')) return undefined;
   if (declared !== running) {
     const mismatch = `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}`;
     let remedy = `; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`;

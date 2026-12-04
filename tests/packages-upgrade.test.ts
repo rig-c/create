@@ -7,6 +7,7 @@ import { packageUpgradeFindings, packageUpgradeWarnings } from '../src/package-u
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
 import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
+import type { NextReport } from '../src/next.ts';
 import { Refusal } from '../src/refusal.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
@@ -616,6 +617,8 @@ test('check warns by name when @rig-c/create is undeclared or differs from the r
     ['0.0.1', 'rig-create packages upgrade --by <operator>'],
     ['999.0.0', "run the project's declared @rig-c/create@999.0.0"],
     [`^${running}`, 'rig-create packages upgrade --by <operator>'],
+    ['file:../create', 'rig-create packages upgrade --by <operator>'],
+    ['https://example.test/create.tgz', 'rig-create packages upgrade --by <operator>'],
   ] as const) {
     const mismatched = fixture({ ...pins, [CREATE_PACKAGE]: declared });
     const mismatchReport = checkProject(mismatched.dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
@@ -681,6 +684,30 @@ test('Create pin CLI check exits 0 and names the newer declared release and loca
   const text = cli(['next', dir], dir, env);
   expect(text.code, text.stderr).toBe(0);
   expect(text.stdout).toContain('CREATE_PIN_MISMATCH');
+  expect(treeDigest(dir)).toEqual(before);
+}, 15000);
+
+test.each(['absolute', 'relative'] as const)('Create pin CLI check and next stay quiet for an intentional %s file tarball pin', async (pathKind) => {
+  const { fixture: materialize } = await import('./fixtures.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const dir = materialize(() => {}, 'example-current/project.json');
+  const tarball = createOverrides()[CREATE_PACKAGE]!.slice('file:'.length);
+  declareCreatePin(dir, `file:${pathKind === 'absolute' ? tarball : relative(dir, tarball)}`);
+  const env = gitEnv();
+  const before = treeDigest(dir);
+
+  const checked = cli(['interview', '--check', dir, '--json'], dir, env);
+  expect(checked.code, checked.stderr).toBe(0);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings.map(finding => finding.code)).not.toContain('CREATE_PIN_MISMATCH');
+
+  const next = cli(['next', dir, '--json'], dir, env);
+  expect(next.code, next.stderr).toBe(0);
+  const nextReport = JSON.parse(next.stdout) as NextReport;
+  expect(nextReport.refusals).toEqual([]);
+  expect(nextReport.accepted).toBe(true);
+  expect(nextReport.warnings?.map(finding => finding.code) ?? []).not.toContain('CREATE_PIN_MISMATCH');
   expect(treeDigest(dir)).toEqual(before);
 }, 15000);
 

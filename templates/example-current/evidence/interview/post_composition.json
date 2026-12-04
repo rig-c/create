@@ -4,18 +4,18 @@
   "question": "post_composition",
   "stage": "post-interview",
   "drafted_by": "agent",
-  "drafted_at": "2026-12-04T01:00:38.000Z",
+  "drafted_at": "2026-12-04T01:00:26.000Z",
   "context": {
     "kind": "current-rig",
     "target": {
       "subject": "current.rig",
-      "record_sha256": "3e9ac4f7ec54f535a0aee5286204684681a3ebc39e1e76e964130c620df60d8f",
+      "record_sha256": "20055d7cc02dc18de830c88ff36847522e24745d04724f5af41c7548ec57aab4",
       "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
     },
-    "signoff_at": "2026-12-04T01:00:33.000Z",
+    "signoff_at": "2026-12-04T01:00:22.000Z",
     "run": {
       "path": "outputs/rig/run.json",
-      "sha256": "839e1517b79325ee75bdbe21ebe3d30250eb701a2b19db77abea3ec0712ca01d"
+      "sha256": "af35798851f0ae96a7caf38f4558f09f0fd80f14d1d61a8a64053b636f4467f0"
     },
     "config": {
       "path": "specs/rig/config.json",

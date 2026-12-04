@@ -34,7 +34,8 @@
       "structure": {
         "path": "evidence/structure/current-parts/4b4a884b9dedf13e60fb8d2a70c32b8483e1fce71755dae94ac1f73144185113.json",
         "sha256": "9a41d68d527d7caad78338b29dc33ff8f586746de9c27c92226a9c68bb194a95"
-      }
+      },
+      "relay_chronology_checked": true
     },
     {
       "stage": "rig-review",
@@ -47,9 +48,10 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "4b77b57dca440b8ca21e892e19d7e17d2c13bf559219cd9b383f52f4c85e9c25",
+        "record_sha256": "305cd49a019f84b94da52eb6e20a983671ffc06b5bbee18ddab7c71613e81d64",
         "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
-      }
+      },
+      "relay_chronology_checked": true
     },
     {
       "stage": "direction-review",
@@ -64,7 +66,8 @@
         "subject": "current.direction",
         "record_sha256": "3b2313b885a9e0c236984bf257b059d1ae9d4502324360bd70ac9875f77aeea2",
         "files_sha256": "42dda71d5a9dabd14d491283679c8510d4ff4ee07fc607fa8f4b344cce087b6a"
-      }
+      },
+      "relay_chronology_checked": true
     }
   ],
   "interview": {
@@ -387,7 +390,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "41afd0fcf78f6b3f6bb6e1eecccdb5742a5c26b1ca2c3c28c8f3e9bcdc6d29ce"
+                "sha256": "07f4eef3d68c8d8fb34e0963ab8b2c9aac4b42e5738838e2d71249ed7a4fe041"
               },
               "picks": [
                 {
@@ -410,6 +413,7 @@
             "owner_words": "Choose the centered synthetic take.",
             "said_at": "2026-12-04T12:00:27.000Z",
             "relayed_by": "example-agent",
+            "relay_chronology_checked": true,
             "value": {
               "compose": {
                 "canvas": {
@@ -1200,6 +1204,7 @@
           "sha256": "9cbae4e4804fc055aa598852dd7cb2957483b566b764a96a095bb066758f819f"
         }
       ],
+      "parts_publication_required": true,
       "run": {
         "path": "outputs/rig/run.json",
         "sha256": "8a71bcfa87ab7c8c1ca856da2aa0c5fb925b99a71dbac317af2ee1ff7e447dac"
@@ -2127,10 +2132,10 @@
       "direction_publication": {
         "subject": "current.direction",
         "job_id": "b192e699-1c54-86f2-af1b-7137af896a41",
-        "publication_id": "d7847126-a6a3-8be1-bda7-5c989bcbe8cc",
+        "publication_id": "a9ac46b2-de6f-8b9c-8678-d5defc61ddbd",
         "generation": 1,
-        "request_sha256": "cd72a3b9e7c1ef9d76a7bf7a3f57cdbe2a0b0c91ce89aa44c1ab1c6bc6f183a1",
-        "record_sha256": "d4fc3eed66403bb93c1795f8eb667e7c81da02b67bcfd8c76afafa8c795208ac",
+        "request_sha256": "70b6e1da3ab637ee136c81e42a2a9924c5c9301c87f1b2e9b97fac4901d32e45",
+        "record_sha256": "5056e26dfda0c8a6120278f7a0ae28f8aefd03b16dfaba8bb836e82cc8b8005c",
         "version_sha256": "92d9f8c63b9bbc11054316299e8f607d4dc44b1fafe6b24101df9921ad37062b",
         "seeded": true
       },
@@ -2408,7 +2413,8 @@
           "field": "verdict",
           "code": "DIRECTION_MOTION_SEAMS_UNMEASURED"
         }
-      ]
+      ],
+      "comment_dispositions": []
     }
   ]
 }

@@ -364,7 +364,8 @@ test('public next commands seal the pick, stage and compose with Parts, then rec
   };
   const next = () => {
     const result = f.cli('next', f.dir, '--json');
-    expect({ exit: result.code, stderr: result.stderr }).toEqual({ exit: 0, stderr: '' });
+    // The walk runs on the generated worked example, so next names its seeded publications.
+    expect({ exit: result.code, stderr: result.stderr }).toEqual({ exit: 0, stderr: 'generated example: publications are seeded\n' });
     return (JSON.parse(result.stdout) as { moves: { field: string; act: string; command: string | null; runnable_command?: string }[] }).moves;
   };
   const execute = (fragment: string, expectedSkip = false) => {

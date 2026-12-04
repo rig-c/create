@@ -739,12 +739,18 @@ test('a combined rig cannot use an approval of different leaves under the same P
 const FROZEN_CREATE_3 = process.env.CREATE_1513_FROZEN_ROOT
   ?? join(import.meta.dir, 'fixtures/create-3.0.0/accepted');
 
-test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
-  'a new Review job clears legacy Parts publication drift on a frozen Create 3.0.0 rig (stamped: %s)',
-  async stamped => {
+interface FrozenWalkHooks {
+  /** Runs on the restored frozen project, before the new Parts publication. */
+  readonly beforePublication?: (dir: string, at: string) => void;
+  /** Runs after the owner relay and the rig re-record. */
+  readonly afterRecord?: (dir: string, at: string) => void;
+}
+
+/** Publish the replacement Parts in a new job, relay the owner's words and re-record the rig on a frozen 3.0.0 snapshot. */
+async function walkLegacyPartsDrift(frozen: string, stamped: boolean, hooks: FrozenWalkHooks = {}): Promise<void> {
     const root = realpathSync(tempDir('rig-parts-legacy-'));
     const dir = join(root, 'project');
-    cpSync(FROZEN_CREATE_3, dir, { recursive: true });
+    cpSync(frozen, dir, { recursive: true });
     const project = read(dir, 'project.json');
     const current = project.current as Record<string, JsonObject>;
     expect(current.rig!.parts_publication_required).toBeUndefined();
@@ -800,6 +806,7 @@ test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
 
     const publishedAt = '2026-12-04T21:00:00Z';
     const signAt = '2026-12-04T21:00:01Z';
+    hooks.beforePublication?.(dir, publishedAt);
     const readFinding = (at: string) => {
       const checked = invokeAt(dir, at, 'interview', '--check');
       return JSON.parse(checked.stdout.toString()) as { warnings: Finding[]; refusals: Finding[] };
@@ -848,5 +855,33 @@ test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
     expect(JSON.parse(recorded.stdout.toString())).toMatchObject({ parts_publication_required: true });
     const final = readFinding(signAt);
     expect([...final.refusals, ...final.warnings].filter(finding => finding.code === CODE)).toEqual([]);
-  }, 30_000,
+    hooks.afterRecord?.(dir, signAt);
+}
+
+test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
+  'a new Review job clears legacy Parts publication drift on a frozen Create 3.0.0 rig (stamped: %s)',
+  stamped => walkLegacyPartsDrift(FROZEN_CREATE_3, stamped), 30_000,
+);
+
+const FROZEN_CREATE_3_MOTION = join(dirname(FROZEN_CREATE_3), 'motion-open');
+
+test.skipIf(!existsSync(FROZEN_CREATE_3_MOTION))(
+  'a frozen Create 3.0.0 motion project advances to direction only after the changed Parts are published and relayed',
+  () => walkLegacyPartsDrift(FROZEN_CREATE_3_MOTION, false, {
+    beforePublication: (dir, at) => {
+      const project = readFileSync(join(dir, 'project.json'));
+      const refused = invokeAt(dir, at, 'advance', 'direction');
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain(`${CODE}: current.rig:`);
+      expect(refused.stderr.toString()).toContain('Changed pixels (1): ["lantern"]');
+      expect(readFileSync(join(dir, 'project.json'))).toEqual(project);
+      const next = invoke<NextReport>(dir, 'next');
+      expect(next.moves.slice(0, 2).map(move => move.field)).toEqual(['current.parts', 'signoffs.parts-review.parts_publication']);
+      expect(next.moves.some(move => move.command?.startsWith('rig-create advance '))).toBe(false);
+    },
+    afterRecord: (dir, at) => {
+      const advanced = invokeAt(dir, at, 'advance', 'direction');
+      expect(advanced.exitCode, advanced.stderr.toString()).toBe(0);
+    },
+  }), 30_000,
 );

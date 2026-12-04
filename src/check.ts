@@ -1514,10 +1514,13 @@ export function formatReport(report: CheckReport): string {
   const n = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
   const gradedStage = report.effective_stage ?? report.stage;
   const storedStage = gradedStage !== report.stage ? ` (recorded stage ${report.stage})` : '';
-  lines.push(
-    report.ok
-      ? `clean: ${n(report.warnings.length, 'warning')}; the record is complete for stage ${gradedStage}${storedStage}`
-      : `not clear: ${n(report.refusals.length, 'refusal')}, ${n(report.warnings.length, 'warning')}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`,
-  );
+  const warningCount = n(report.warnings.length, 'warning');
+  if (!report.ok) {
+    lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
+  } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {
+    lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
+  } else {
+    lines.push(`clean: ${warningCount}; the record is complete for stage ${gradedStage}${storedStage}`);
+  }
   return lines.join('\n');
 }

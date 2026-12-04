@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from 'bun:test';
-import { cpSync, readFileSync } from 'node:fs';
+import { cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { checkProject } from '../src/check.ts';
+import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
+import { checkProject, type CheckReport } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import type { NextReport } from '../src/next.ts';
 import { gitEnv, run as runProcess, tempDir } from './helpers.ts';
@@ -99,6 +100,39 @@ test('clean current next and handoff keep their output shapes', () => {
   const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, unmeasured: advances.at(-1)!.unmeasured };
   expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
 });
+
+test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', () => {
+  const dir = generateExampleCurrent(join(realpathSync(tempDir()), 'generated'), undefined, undefined, false);
+  const record = readFileSync(join(dir, 'project.json'));
+  expect(JSON.parse(record.toString())).toMatchObject({ stage: 'accepted', signoffs: [] });
+  expect(run('interview', '--check', dir).stdout).toContain('clean: 0 warnings; the record is complete for stage accepted');
+  expect(run('handoff', dir, '--json').exit).toBe(0);
+
+  const part = join(dir, 'outputs/parts/rig/parts/eye_l.png');
+  const original = readFileSync(part);
+  const changed = Buffer.from(original);
+  changed[changed.length - 1] = original[original.length - 1]! ^ 1;
+  writeFileSync(part, changed);
+  try {
+    const checked = run('interview', '--check', dir, '--json');
+    expect(checked.exit).toBe(0);
+    const report = JSON.parse(checked.stdout) as CheckReport;
+    const finding = report.warnings.find(({ code, path }) => code === 'OUTPUT_STALE' && path === 'current.rig');
+    expect(finding).toMatchObject({ code: 'OUTPUT_STALE', path: 'current.rig' });
+    const human = run('interview', '--check', dir);
+    expect(human.exit).toBe(0);
+    expect(human.stdout).toContain(`warning OUTPUT_STALE: ${finding!.message}`);
+    expect(human.stdout).toContain('stale outputs: 3 warnings; recorded stage accepted');
+    expect(human.stdout).not.toContain('the record is complete');
+
+    const refused = run('handoff', dir, '--json');
+    expect(refused.exit).toBe(1);
+    expect(refused.stderr.trim()).toBe(`rig-create: OUTPUT_STALE: ${finding!.message}`);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(record);
+  } finally {
+    writeFileSync(part, original);
+  }
+}, 120_000);
 
 test('an adopted rig with no run shows its coverage warning once and keeps the accepted-stage moves', () => {
   const dir = copyExample('example-chain');

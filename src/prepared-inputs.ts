@@ -239,6 +239,26 @@ interface PreparedInputs {
   layerInputPaths?: readonly string[];
 }
 
+/** A PSD export has one declared source. Parts' wrapper has no source receipt. */
+export function authoredLayersSource(entry: JsonObject): FileBinding | undefined {
+  if (entry.kind !== 'run' || (entry.source !== undefined && entry.sources !== undefined)) return;
+  const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+  const source = sources[0];
+  if (sources.length === 1 && isObject(source) && nonempty(source.path) && /\.psd$/i.test(source.path) && hex(source.sha256)) {
+    return { path: source.path, sha256: source.sha256.toLowerCase() };
+  }
+}
+
+export function registeredLayersPsdPath(dir: string, project: JsonObject, source: FileBinding): string | undefined {
+  const path = relative(dir, resolve(dir, source.path)).split(sep).join('/');
+  if (asArray(project.inputs).some(input => isObject(input) && input.path === path
+    && hex(input.sha256) && input.sha256.toLowerCase() === source.sha256)) return path;
+}
+
+function hasPsdHeader(bytes: Buffer): boolean {
+  return bytes.length >= 26 && bytes.toString('ascii', 0, 4) === '8BPS' && bytes.readUInt16BE(4) === 1;
+}
+
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
 export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers: boolean,
   transparent?: CanvasSize & { sha256: string }, readLayerInputs = false): PreparedInputs {
@@ -270,14 +290,21 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
     const isLayerInputFolder = readLayerInputs && folder === 'inputs/layers';
     if (!readLayers && !isLayerInputFolder) continue;
     const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
-    if (!sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
-      && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase())) continue;
+    const fromPainting = sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
+      && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase());
+    const psd = authoredLayersSource(entry);
+    const psdPath = psd && registeredLayersPsdPath(ctx.dir, ctx.project, psd);
+    if (!fromPainting && psdPath === undefined) continue;
     // The existing run check binds every member, including this report. Read its
     // wrapper shape only; Parts owns interpretation of layers and measurements.
     const members = new Map(asArray(entry.members).filter(isObject).map(member => [member.path, member.sha256]));
     const digest = members.get('layers.json');
     if (typeof digest !== 'string') continue;
     try {
+      if (!fromPainting && psd && psdPath) {
+        const bytes = readFileSync(literalFile(ctx.dir, psdPath));
+        if (!hasPsdHeader(bytes) || hash(bytes) !== psd.sha256) continue;
+      }
       const file = joinMember(folder, 'layers.json');
       const bytes = readFileSync(literalFile(ctx.dir, file));
       if (hash(bytes) !== digest.toLowerCase()) continue;
@@ -290,7 +317,10 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
           && nonempty(layer.name) && memberPath(layer.filename)
           && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)))) {
         if (readLayers) boundLayers = folder;
-        if (isLayerInputFolder) layerInputPaths = [...members.keys()].filter(memberPath).map(path => joinMember(folder, path));
+        if (isLayerInputFolder) {
+          const paths = [...members.keys()].filter(memberPath).map(path => joinMember(folder, path));
+          layerInputPaths = psdPath === undefined ? paths : [...paths, psdPath];
+        }
       }
     } catch { /* The done row needs a readable, bound report. */ }
   }
@@ -395,10 +425,15 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const instant = new Date(now);
     entry.at = Number.isFinite(instant.getTime()) ? instant.toISOString() : null;
     const entries = asArray(project.derived);
+    const path = `derived[${entries.length}]`;
     const ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'> = { dir, refusals: [], warnings: [] };
-    checkPreparedInput(ctx, entry, `derived[${entries.length}]`);
+    checkPreparedInput(ctx, entry, path);
     const finding = ctx.refusals[0];
     if (finding) refuse(finding.code, finding.message);
+    const psd = authoredLayersSource(entry);
+    if (psd && registeredLayersPsdPath(dir, project, psd) === undefined) {
+      refuse('DERIVED_PSD_SOURCE_UNREGISTERED', `${path}.source.path: '${psd.path}' does not match a registered inputs path and sha256. Register the PSD with rig-create input add or restore the registered bytes before retrying.`);
+    }
     project.derived = [...entries, entry];
     const extraReceiptFiles = derivedReceiptExtraBindings(entry, receiptReport);
     const relSources = sources.map(toRel);

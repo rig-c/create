@@ -549,7 +549,7 @@ export function readBoundFileBytes(dir: string, path: string, digest: Json | und
 }
 
 /** Physics count attested by the bound Core report for the recorded rig's packed artifact. */
-function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): number | undefined {
+export function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): number | undefined {
   const binding = currentRigFileBinding(project, 'check/build-report.json');
   const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
   if (!bytes) return;

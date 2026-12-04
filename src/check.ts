@@ -558,7 +558,7 @@ export function declaredStepOutputFinding(dir: string, project: JsonObject, outp
       if (output.boundLayers) return;
       const path = 'plan.steps[seethrough]';
       return { code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
-        message: `${path}: the completed step needs a bound layers.json made from the registered painting or its verified opaque working copy. Restore the recorded folder or prepare layers, including an authored PSD via rig-parts layers --export <run-folder> <PSD>. Bind the folder with rig-create derived add --source <actual-layer-source> --file <run-folder>.` };
+        message: `${path}: the completed step needs a bound layers.json from the registered painting, its verified opaque working copy, or the registered PSD used for export. Restore the recorded folder, prepare See-through layers, or register an authored PSD with rig-create input add <PSD> --origin <origin> and export it with rig-parts layers --export <run-folder> <PSD>. Bind the folder with rig-create derived add --source <actual-layer-source> --file <run-folder>.` };
     }
     case 'motion': {
       if (!output.stale && hasRecordedMotionRender(dir, project)) return;

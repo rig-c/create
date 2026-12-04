@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { renderAgentGuide } from '../src/agent-guide.ts';
+import { main } from '../src/cli.ts';
+import { testClock } from './clock.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
 
 const ownerChat = ['--by', 'owner', '--owner-chat', 'words.txt', '--said-at', '2026-11-27T00:00:00Z', '--relayed-by', 'agent'];
 const missingProject = 'PROJECT_JSON_MISSING';
 
-// These probes run outside a project so the real CLI parses the complete
+// These probes run outside a project so the CLI dispatcher parses the complete
 // invocation without building, publishing or writing a project record.
 const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number; needsProject?: boolean }> = [
   {
@@ -76,16 +78,36 @@ const guideCommands: ReadonlyArray<{ args: string[]; code: string; exit?: number
   },
 ];
 
+function dispatchGuideCommand(args: string[], dir: string): { code: number; stdout: string; stderr: string } {
+  const previousDir = process.cwd();
+  const writeStdout = process.stdout.write;
+  const writeStderr = process.stderr.write;
+  let stdout = '';
+  let stderr = '';
+  process.chdir(dir);
+  try {
+    process.stdout.write = ((chunk: string) => { stdout += chunk; return true; }) as typeof writeStdout;
+    process.stderr.write = ((chunk: string) => { stderr += chunk; return true; }) as typeof writeStderr;
+    return { code: main(args, testClock.now()), stdout, stderr };
+  } finally {
+    process.stdout.write = writeStdout;
+    process.stderr.write = writeStderr;
+    process.chdir(previousDir);
+  }
+}
+
 describe('current agent-guide command forms reach their project or input checks', () => {
   for (const { args, code, exit = 1, needsProject } of guideCommands) {
     test(`rig-create ${args.join(' ')}`, () => {
       const dir = tempDir();
-      const env = gitEnv();
       if (needsProject) {
-        const init = cli(['init', 'project', '--no-install'], dir, env);
+        const init = cli(['init', 'project', '--no-install'], dir, gitEnv());
         expect(init.code, init.stderr).toBe(0);
       }
-      const result = cli(args, dir, env);
+      // Keep real process exit handling for job actions, isolated Git discovery
+      // for history, and a real CLI entry probe for init and the seeded project.
+      const needsProcess = needsProject || ['job', 'history', 'init'].includes(args[0]!);
+      const result = needsProcess ? cli(args, dir, gitEnv()) : dispatchGuideCommand(args, dir);
       const output = result.stdout + result.stderr;
       expect(result.code, output).toBe(exit);
       expect(output).toMatch(new RegExp(`\\b${code}\\b`));

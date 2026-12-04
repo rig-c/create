@@ -1,4 +1,7 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
+import { readPartsManifest, type PartsFile } from '@rig-c/parts/src/parts.ts';
+import { readRequirements } from '@rig-c/parts/src/requirements.ts';
+import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
@@ -17,8 +20,8 @@ import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
@@ -63,6 +66,7 @@ import {
 import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
+import { authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
@@ -987,12 +991,41 @@ function candidateStepStatus(
   return `rig-create step-status ${shellWord(stepId)} ${nextStatus} ${shellWord(dir)} --by agent`;
 }
 
-function layersBinding(dir: string, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
+function layersBindingCommand(dir: string, folder: string, source: string): string {
+  return `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`;
+}
+
+/** The presence of a PSD means the operator needs to confirm the source. */
+function hasLayerPsdCandidate(dir: string, project: JsonObject): boolean {
+  const paths = new Set(asArray(project.inputs).filter(isObject).flatMap(input =>
+    typeof input.path === 'string' ? [input.path] : []));
+  try {
+    for (const input of readdirSync(join(dir, 'inputs'), { withFileTypes: true })) {
+      if (input.isFile()) paths.add(`inputs/${input.name}`);
+    }
+  } catch { /* A project may have no inputs folder yet. */ }
+  return [...paths].some(path => {
+    if (!/\.psd$/i.test(path)) return false;
+    try { literalFile(dir, path); return true; } catch { return false; }
+  });
+}
+
+function paintingLayersBinding(dir: string, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
   const source = flattenedPainting === undefined ? original : shellWord('<layer-source>');
   const act = flattenedPainting === undefined
     ? `Use this command only if ${original} was the PNG used to prepare these layers.`
     : `Replace ${source} with the PNG actually used to prepare the layers, either ${original} or ${shellWord(flattenedPainting)}.`;
-  return { command: `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`, act };
+  return { command: layersBindingCommand(dir, folder, source), act };
+}
+
+function layersBinding(dir: string, project: JsonObject, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
+  if (!hasLayerPsdCandidate(dir, project)) {
+    const painting = paintingLayersBinding(dir, folder, original, flattenedPainting);
+    return { ...painting, act: `${painting.act} For a PSD export, register the actual PSD with rig-create input add and use its path for --source.` };
+  }
+  const source = shellWord('<actual-layer-source>');
+  return { command: layersBindingCommand(dir, folder, source),
+    act: `The Layers export does not record its source. Replace ${source} with the PSD path from the actual export invocation or the PNG actually used by See-through. Register a PSD with rig-create input add before binding.` };
 }
 
 function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string, partsVersion?: string): NextMove {
@@ -1003,33 +1036,38 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     entry.kind === 'run' && typeof entry.path === 'string' && !isAbsolute(entry.path) ? [resolve(dir, entry.path)] : []));
   const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
   if (folder && !runs.has(join(dir, folder))) {
-    const binding = layersBinding(dir, folder, original, flattenedPainting);
+    const binding = layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
       act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
   }
   const target = existsSync(join(dir, retained)) || runs.has(join(dir, retained)) ? '<new-layer-folder>' : retained;
   const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
-  const binding = layersBinding(dir, target, original, flattenedPainting);
+  const binding = layersBinding(dir, project, target, original, flattenedPainting);
   const authored = authoredLayerConfigHint(partsVersion);
   return { role: 'producer', field, awaits: field,
     command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
     act: [
-      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. ${binding.act}`,
-      ...(authored ? [authored] : []), binding.command,
+      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. For an authored PSD, use its path as the layered input above.`,
+      ...(authored ? [authored] : []),
+      binding.act,
+      binding.command,
     ].join('\n') };
 }
 
-function restoreRecordedLayersMove(dir: string, project: JsonObject, refusals: readonly Finding[], flattenedPainting?: string): NextMove | undefined {
+function restoreRecordedLayersMove(dir: string, project: JsonObject, findings: readonly Finding[], flattenedPainting?: string): NextMove | undefined {
   const painting = project.painting;
   if (typeof painting !== 'string') return;
   const allowed = new Set([resolve(dir, painting)]);
   if (flattenedPainting !== undefined) allowed.add(resolve(dir, flattenedPainting));
   const entries = asArray(project.derived);
-  const problems = refusals.filter(finding => {
-    if (finding.code !== 'DERIVED_FILE_CHANGED' && finding.code !== 'DERIVED_FILE_UNREADABLE') return false;
+  const problems = findings.filter(finding => {
+    if (finding.code !== 'DERIVED_FILE_CHANGED' && finding.code !== 'DERIVED_FILE_UNREADABLE' && finding.code !== 'DERIVED_RESULT_MISSING') return false;
     const match = /^derived\[(\d+)\]\./.exec(finding.path);
     const entry = match ? entries[Number(match[1])] : undefined;
     if (!isObject(entry) || entry.kind !== 'run') return false;
+    const psd = authoredLayersSource(entry);
+    if (finding.code === 'DERIVED_RESULT_MISSING') return psd !== undefined && registeredLayersPsdPath(dir, project, psd) !== undefined;
+    if (psd !== undefined) return true;
     const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
     return sources.some(source => isObject(source) && typeof source.path === 'string' && allowed.has(resolve(dir, source.path)));
   });
@@ -1523,8 +1561,37 @@ function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): st
   return amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
 }
 
+function buildRequirements(dir: string, config: string, spec: JsonObject): BuildRequirements | undefined {
+  const name = spec.requirements;
+  if (name === undefined) return {};
+  if (typeof name !== 'string' || !name.trim() || posix.isAbsolute(name)) return;
+  const path = posix.join(posix.dirname(config), name);
+  if (path === '.' || path === '..' || path.startsWith('../')) return;
+  if (!retouchPathExists(dir, path)) return { path };
+  try {
+    const file = literalFile(dir, path);
+    readFileSync(file);
+    return { path, value: withExternalCheckRead(() => readRequirements(file)) };
+  } catch { /* A bound file that cannot be read does not establish a missing declaration. */ }
+}
+
+function rigRequirementsParts(dir: string, project: JsonObject): PartsFile | undefined {
+  const path = `${outputRoot('parts')}/rig/parts.json`;
+  const binding = currentFileBinding(project, 'parts', path);
+  if (!binding || !producerHashMatches(dir, path, binding.sha256)) return;
+  try {
+    const file = literalFile(dir, path);
+    const manifest = withExternalCheckRead(() => readPartsManifest(file));
+    if (producerHashMatches(dir, path, binding.sha256)) return manifest;
+  } catch { /* Only the recorded producer manifest can establish Parts subjects. */ }
+}
+
+// Keep advice with its producer move until upstream and staging selection is done.
+const BUILD_ADVICE = Symbol('build requirements advice');
+type BuildMove = NextMove & { [BUILD_ADVICE]?: NextMove[] };
+
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
-  { flattenedPainting, splitOnly = false, partsVersion }: { flattenedPainting?: string; splitOnly?: boolean; partsVersion?: string } = {}): NextMove {
+  { flattenedPainting, splitOnly = false, partsVersion }: { flattenedPainting?: string; splitOnly?: boolean; partsVersion?: string } = {}): BuildMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1535,10 +1602,23 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     role: 'producer', field, awaits: field, command: null,
     act: `Preserve the combined build in ${from} at an unused path before staging a split rig from outputs/parts/rig.`,
   };
-  if (staged && hasStagedBuildCheck(dir, kind, from, now)) return {
-    ...currentOutputMove(dir, kind, shellWord, staged.config),
-    act: `Record the checked ${kind} in ${from} using its bound config.`,
+  const withAdvice = (move: NextMove, config: string, spec: JsonObject, requirements = buildRequirements(dir, config, spec)): BuildMove => {
+    const painting = asArray(project.inputs).filter(isObject).find(input => input.path === project.painting);
+    const recordedPainting = typeof project.painting === 'string' && producerHashMatches(dir, project.painting, painting?.sha256)
+      ? project.painting : undefined;
+    const parts = kind === 'rig' && isObject(project.current) && isObject(project.current.parts) ? project.current.parts : undefined;
+    const manifest = parts && rigRequirementsParts(dir, project);
+    const assembleConfig = manifest && parts && partsConfigPath(dir, parts);
+    const advice = requirementsDeclarationMoves({ kind, config, assembleConfig, spec, requirements, manifest,
+      painting: recordedPainting, staged: staged !== undefined });
+    return advice.length === 0 ? move : { ...move, [BUILD_ADVICE]: advice };
   };
+  if (staged && hasStagedBuildCheck(dir, kind, from, now)) {
+    const move = { ...currentOutputMove(dir, kind, shellWord, staged.config),
+      act: `Record the checked ${kind} in ${from} using its bound config.` };
+    const spec = staged.packed ? undefined : projectConfig(dir, staged.config);
+    return spec ? withAdvice(move, staged.config, spec) : move;
+  }
   if ((!staged && retouchPathExists(dir, from)) || staged?.packed) return {
     role: 'producer', field, awaits: field, command: null,
     act: `Inspect and preserve the incomplete or changed output in ${from}. Restore its matching run, config and green check or set it aside before building a fresh staging tree.`,
@@ -1564,11 +1644,14 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const binding = layersBinding(dir, retainedLayers, original, flattenedPainting);
+      const binding = layersBinding(dir, project, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;
     }
-    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`, act);
+    const requirements = spec && config ? buildRequirements(dir, config, spec) : undefined;
+    const material = requirements?.value?.cut_material && requirements.path ? ` --requirements ${shellWord(requirements.path)}` : '';
+    const move = producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')}${material} --out ${from}`, act);
+    return spec && config ? withAdvice(move, config, spec, requirements) : move;
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
@@ -1577,24 +1660,27 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
     const spec = compatible ? projectConfig(dir, candidate) : undefined;
     const config = spec ? candidate : '<rig-config.json>';
-    return producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
+    const move = producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       splitOnly && config !== candidate
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
         : rigPreparation(spec).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
+    return spec ? withAdvice(move, candidate, spec) : move;
   }
   const spec = projectConfig(dir, staged.config);
   const requirements = spec?.requirements;
   const requirementsPath = typeof requirements === 'string' && !posix.isAbsolute(requirements)
     ? posix.join(posix.dirname(staged.config), requirements) : '<requirements-file>';
   const flag = requirements === undefined ? '' : ` --requirements ${shellWord(requirementsPath.startsWith('../') ? '<requirements-file>' : requirementsPath)}`;
-  return producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
+  const move = producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
     `Check the staged rig against ${flattenedPainting === undefined ? 'the recorded painting' : 'the opaque working copy of the recorded painting'} and the requirements named by its spec. Supply any requested check options that the spec leaves open.`);
+  return spec ? withAdvice(move, staged.config, spec) : move;
 }
 
 function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string): NextMove[] {
   const partsField = 'current.parts';
   const partsStaging = `${outputRoot('parts')}.next`;
-  const staged = retouchPathExists(dir, partsStaging) ? currentBuildMove(dir, project, 'parts', now, { flattenedPainting }) : undefined;
+  const staged = retouchPathExists(dir, partsStaging)
+    ? currentBuildMove(dir, project, 'parts', now, { flattenedPainting, partsVersion: report.parts?.version }) : undefined;
   const publish = currentOpenCommand(dir, 'parts');
   const source = flattenedPainting === undefined ? '' : ` with --source ${shellWord(flattenedPainting)}`;
   const prepare = staged?.act ?? `Assemble the intended set into ${partsStaging}${source} and check it with rig-parts check-parts.`;
@@ -1771,7 +1857,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const root = outputRoot(kind);
   const from = kind === 'direction' && rebuild ? rebuild.from : `${root}.next`;
   const field = `current.${kind}`;
-  const { policy: seam } = readMotionLoopSeamPolicy(dir);
+  const { policy: seam, finding: seamProblem } = readMotionLoopSeamPolicy(dir);
   const flags = seam ? ` --loop-seam-bar ${seam.channel_delta},${seam.pixels_above} --loop-seam-cap ${seam.warmup_cap}` : '';
   const preserveStaging = (reason: string, followUp = ''): NextMove => ({
     role: 'producer', field, awaits: field, command: null,
@@ -1978,11 +2064,18 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
+  // currentDirectionSource has already validated that the take loops.
+  const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0
+    ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics.'
+      + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
+      + ' A positive warmup_cap lets compose try lead-in periods.'
+      + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
+    : '';
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
       ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}` };
+      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}${seamGuidance}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -2653,6 +2746,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
   const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
   if (planChat) result = { ...result, moves: [...result.moves, planChat] };
+  result.moves = result.moves.flatMap(({ [BUILD_ADVICE]: advice, ...move }: BuildMove) => advice ? [...advice, move] : [move]);
   if (hasForwardRoute) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
@@ -2903,10 +2997,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
     && (derivedStepKind(project, step) === 'parts' || ['in-progress', 'at-checkpoint'].includes(String(step.status))));
   const derivedLayers = steps.some(step => step.id === 'seethrough' && derivedStepKind(project, step) === 'parts');
-  const restoreLayers = currentPath && stage !== PAUSED_STAGE ? restoreRecordedLayersMove(dir, project, report.refusals, flattenedPainting) : undefined;
-  const layersMoves = restoreLayers ? [restoreLayers] : stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
+  const needsLayerOutput = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
     || ((stage === 'parts' || derivedLayers) && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
-    || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project, flattenedPainting, report.parts?.version)] : [];
+    || (layersStep && !report.bound_layers));
+  const missingLayerRuns = needsLayerOutput ? report.warnings.filter(finding => finding.code === 'DERIVED_RESULT_MISSING') : [];
+  const restoreLayers = currentPath && stage !== PAUSED_STAGE
+    ? restoreRecordedLayersMove(dir, project, [...report.refusals, ...missingLayerRuns], flattenedPainting) : undefined;
+  const layersMoves = restoreLayers ? [restoreLayers]
+    : needsLayerOutput ? [layersOutputMove(dir, project, flattenedPainting, report.parts?.version)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
   const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);

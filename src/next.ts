@@ -1791,7 +1791,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   return spec ? withAdvice(move, staged.config, spec) : move;
 }
 
-function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string): NextMove[] {
+function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string, agentOnly = false): NextMove[] {
   const partsField = 'current.parts';
   const partsStaging = `${outputRoot('parts')}.next`;
   const staged = retouchPathExists(dir, partsStaging)
@@ -1803,7 +1803,9 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
     : ' After a passing check, record it with rig-create record parts using the assemble config.';
   const partsMove: NextMove = {
     role: staged?.role ?? 'agent', field: partsField, awaits: partsField, command: staged?.command ?? null,
-    act: `Use this route if the new membership is intended. ${prepare}${record} Build and check a split rig from outputs/parts/rig. Verify its Parts bindings, publish the matching set with ${publish}, then relay the owner's exact words against that publication before recording the rig.`,
+    act: agentOnly
+      ? `No Parts publication exists, so no owner words are needed. To keep the rig's Parts, record the set the rig was built from: ${prepare}${record}`
+      : `Use this route if the new membership is intended. ${prepare}${record} Build and check a split rig from outputs/parts/rig. Verify its Parts bindings, publish the matching set with ${publish}, then relay the owner's exact words against that publication before recording the rig.`,
   };
   const rigField = 'current.rig';
   const partsStale = report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === partsField);
@@ -2867,8 +2869,10 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   }
   const pendingMembership = stagedMembership ?? partsMembership;
   if (result.stage !== PAUSED_STAGE && pendingMembership) {
-    const actions = partsPublicationMoves(dir, pendingMembership);
-    const repairs = pendingMembership.canPublish ? [] : rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
+    // Without any Parts publication the two records disagree only with each other: no publish or relay move.
+    const actions = pendingMembership.agentOnly ? [] : partsPublicationMoves(dir, pendingMembership);
+    const repairs = pendingMembership.canPublish && !pendingMembership.agentOnly ? []
+      : rigPartsMembershipMoves(dir, project, report, now, flattenedPainting, pendingMembership.agentOnly);
     const commands = new Set([...actions, ...repairs].flatMap(move => move.command ?? []));
     // The publication action owns this command even when its evidence is pending.
     commands.add(currentOpenCommand(dir, 'parts'));

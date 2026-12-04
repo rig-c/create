@@ -747,6 +747,8 @@ export interface RigPartsMembership {
   canPublish: boolean;
   imageEvidenceUnavailable?: true;
   publication?: PartsPublication;
+  /** No Parts display or publication exists, so the agent repairs the two records without owner words. */
+  agentOnly?: true;
 }
 
 function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
@@ -1022,13 +1024,15 @@ function reviewedPartImages(
       const file = currentFileBinding(project, 'parts', path);
       return file?.sha256 === digest && !!readBoundFileBytes(dir, path, digest);
     });
-    const guidance = publication ? partsPublicationRelayRemedy(publication) : RIG_PARTS_MEMBERSHIP_REMEDY;
+    const agentOnly = !publication && !reviewed && !served && retainedPartsPublications(dir).length === 0;
+    const guidance = publication ? partsPublicationRelayRemedy(publication)
+      : agentOnly ? RIG_PARTS_MEMBERSHIP_AGENT_REMEDY : RIG_PARTS_MEMBERSHIP_REMEDY;
     const count = reviewed ? `Reviewed ${shown.size} parts` : served ? `Published ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
     const finding: Finding = {
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
       message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
     };
-    if (info) info.partsMembership = { finding, canPublish, publication };
+    if (info) info.partsMembership = { finding, canPublish, publication, ...(agentOnly ? { agentOnly } : {}) };
     return finding;
   }
   if (legacyClearance || manifestSha === built.sha256) return;
@@ -1046,6 +1050,8 @@ function reviewedPartImages(
 function partsPublicationRelayRemedy(publication: PartsPublication): string {
   return `Review acknowledged publication ${publication.publicationId}. Run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId}. Use words spoken at or after ${partsPublicationTime(publication)}.`;
 }
+
+const RIG_PARTS_MEMBERSHIP_AGENT_REMEDY = 'No Parts publication exists, so the agent repairs this without owner words: record the Parts the rig was built from with rig-create record parts, or rebuild the rig from the recorded Parts and record it with rig-create record rig.';
 
 const RIG_PARTS_MEMBERSHIP_REMEDY = "To keep the earlier Parts, rebuild from that set. To use changed Parts, verify the rig's bound images, record matching Parts, publish with rig-create job open --current parts, run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication before recording or advancing.";
 
@@ -1097,12 +1103,13 @@ function rigPartsMembershipWarning(
   if (!before || !after) return;
   const { added, removed } = membershipDiff(before, after);
   if (added.length === 0 && removed.length === 0) return;
+  const agentOnly = retainedPartsPublications(dir).length === 0;
   const finding: Finding = {
     code: RIG_PARTS_MEMBERSHIP_CHANGED,
     path: 'current.rig',
-    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
+    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${agentOnly ? RIG_PARTS_MEMBERSHIP_AGENT_REMEDY : RIG_PARTS_MEMBERSHIP_REMEDY}`,
   };
-  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true };
+  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true, ...(agentOnly ? { agentOnly } : {}) };
   return finding;
 }
 

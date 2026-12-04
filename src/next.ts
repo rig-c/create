@@ -12,7 +12,7 @@ import { advanceStepSnapshot, derivedPlanFields, derivedStatusReader, derivedSte
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
-import { ChoiceError, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, recommendedValueOption, selection } from './choices.ts';
+import { ChoiceError, FRAMING_DECISION_MISSING, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, recommendedValueOption, selection } from './choices.ts';
 import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
@@ -2543,6 +2543,15 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   }
   const pinMismatch = report.warnings.find(warning => warning.code === 'CREATE_PIN_MISMATCH');
   if (pinMismatch) result = { ...result, warnings: [...(result.warnings ?? []), pinMismatch] };
+  const framingDecisions = report.warnings.filter(finding => finding.code === FRAMING_DECISION_MISSING);
+  if (framingDecisions.length > 0) {
+    // A recorded Auto pick can be completed while another refusal blocks the interview moves.
+    const itemsAwaitingDecision = allItems.filter(item => framingDecisions.some(finding => finding.path === `${item.path}.agent_decision`));
+    const moves = result.stage === PAUSED_STAGE ? [] : interviewQuestionMoves(dir, itemsAwaitingDecision, 'interview')
+      .filter(move => !result.moves.some(existing => existing.command === move.command));
+    result = { ...result, warnings: [...(result.warnings ?? []), ...framingDecisions],
+      moves: [...moves, ...result.moves], awaits: [...new Set([...moves.map(move => move.awaits), ...result.awaits])] };
+  }
   result = { ...result, ...reportStages };
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;

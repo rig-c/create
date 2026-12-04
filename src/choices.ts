@@ -28,6 +28,7 @@ import { afterWriteTime } from './write-time.ts';
 
 export const OPTIONS_SPEC = 'rig-create/interview-options@1';
 export const CHOICE_SPEC = 'rig-create/interview-choice@1';
+export const FRAMING_DECISION_MISSING = 'FRAMING_DECISION_MISSING';
 export { CHOICE_ORDER_SPEC } from './stages.ts';
 /** Labels legacy warnings; dates alone never adopt choices. Correct at landing. */
 export const CHOICE_ANSWERS_SINCE = '2026-11-06T00:00:00Z';
@@ -952,6 +953,12 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
       if (answer.choice !== undefined) {
         try {
           const set = validateChoice(ctx.dir, ctx.project, item, answer, legacyScene(ctx, path));
+          if (current && item.kind === 'framing' && itemAdopted !== null && answer === item.raw
+            && isUndecidedDelegation(item) && !pendingInterviewOptions(item)) {
+            const decisionPath = `${path}.agent_decision`;
+            ctx.warnings.push({ code: FRAMING_DECISION_MISSING, path: decisionPath,
+              message: `${decisionPath}: the owner picked Auto; record the fragment and reasoning with rig-create interview-decision ${item.id} --by agent --reasoning-file <file> --fragment ${item.id}=<json>` });
+          }
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

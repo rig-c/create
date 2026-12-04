@@ -13,6 +13,7 @@ import { derivedPlanFields } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
 import { nextProject } from '../src/next.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
@@ -209,7 +210,7 @@ test('derived See-through status points to next and layer binding without writin
 
 test('Parts 2.75 acceptance keeps character readings and the bound direction SKIP in handoff', async () => {
   const { dir, project } = workedProject();
-  expect(obj(obj(obj(project.current).rig).built_with)['@rig-c/parts']).toBe('2.75.0');
+  expect(obj(obj(obj(project.current).rig).built_with)['@rig-c/parts']).toBe(PINNED_PACKAGES['@rig-c/parts']);
   const source = reportSource(dir, project, 'direction');
   const report = read(dir, source.report);
   const character = obj(obj(obj(report.characters).actor).bar_outcomes);
@@ -620,7 +621,8 @@ test.each([
     ? { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: frame }
     : { code: missingSeams, path: 'current.direction.motion_seams' };
   const warnings = outcome === 'warn' ? [finding] : [];
-  const refusals = outcome === 'refuse' ? [finding] : [];
+  // Changing the recorded direction in place also invalidates the acceptance's direction publication citation.
+  const refusals = outcome === 'refuse' ? [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }, finding] : [];
   const now = Date.parse('2026-12-05T00:01:00.000Z');
   const checked = checkProject(dir, undefined, { now, readOnly: true });
   expect(checked.ok).toBe(outcome !== 'refuse');

@@ -1,11 +1,12 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { resolveCandidateSet } from '../src/candidate.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
+import { COMPOSE_REFUSAL_PATH } from '../src/compose-refusal.ts';
 import { hasNumberedOutputs, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { COMPOSE_RUN_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
@@ -295,7 +296,8 @@ test('after a real Parts preview refusal, a fresh composition pick supersedes th
   expect(sealed.exit, sealed.stderr).toBe(0);
   expect(read(directionPath).citations).toEqual(citations);
   expect(recordsDirection(reanswered)).toBe(false);
-  expect(existsSync(join(dir, from))).toBe(false);
+  // Parts 2.76 keeps its scene-bound refusal report in the refused staging directory, with no receipt.
+  expect(readdirSync(join(dir, from))).toEqual([COMPOSE_REFUSAL_PATH]);
 }, 25_000);
 
 test.each([['removed', 'extra ["wind"]'], ['added', 'missing ["gust"]']] as const)(

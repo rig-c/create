@@ -378,7 +378,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
             const json = JSON.stringify(readJson(join(dir, generatorRequest)));
             expect(printedCompose).toContain(`printf '%s\\n' ${shellWord(json)} > ${offeredRequest}`);
             expect(printedCompose).toEndWith(` --motion-seams ${offeredRequest}`
-              + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${output} --motion-seams ${offeredRequest}; status=$?; printf .; exit "$status") || status=$?; `
+              + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${output} --motion-seams ${offeredRequest} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
               + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
               + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
             return Reflect.apply(target, receiver, args);
@@ -819,7 +819,7 @@ if (process.argv[2] === '--render-picked-candidate') {
       const request = 'outputs/direction.next.motion-seams-request.json';
       const json = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
       const compose = `(cd ${dir} && printf '%s\\n' '${json}' > ${request} && rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12 --motion-seams ${request}`
-        + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request}; status=$?; printf .; exit "$status") || status=$?; `
+        + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
         + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
         + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`;
       const pending = next();

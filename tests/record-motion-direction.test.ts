@@ -887,7 +887,7 @@ describe('#992 real compose from next in two folders', () => {
     const composeCommand = producerMove!.command!;
     const request = `${directionFrom}.motion-seams-request.json`;
     expect(composeCommand).toContain(` --motion-seams ${request}`);
-    expect(composeCommand).toContain(`receipt=$(rig-parts compose --verify-motion-seams ${directionFrom} --motion-seams ${request};`);
+    expect(composeCommand).toContain(`receipt=$(rig-parts compose --verify-motion-seams ${directionFrom} --motion-seams ${request} || {`);
     const composed = run(['sh', '-ec', composeCommand], repo, env);
     expect(composed.code, `${composed.stdout}\n${composed.stderr}`).toBe(0);
     const rawVerification = run(['rig-parts', 'compose', '--verify-motion-seams', directionFrom, '--motion-seams', request], targetDir, env);

@@ -57,7 +57,7 @@ test('next offers the staging writer before compose and the writer copies the ex
   const request = 'outputs/direction.next.motion-seams-request.json';
   const compose = moves()[0]?.command;
   expect(compose).toEndWith(` --motion-seams ${request}`
-    + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request}; status=$?; printf .; exit "$status") || status=$?; `
+    + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
     + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
     + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
   const bin = join(dir, 'node_modules/.bin');

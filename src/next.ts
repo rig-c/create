@@ -2150,8 +2150,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       const verify = `rig-parts compose --verify-motion-seams ${shellWord(from)} --motion-seams ${request}`;
       const verifiedSkip = '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$';
       // Leave stderr live. The sentinel keeps command substitution from stripping stdout's trailing newlines.
+      // Catch verifier failures inside the substitution so sh -e cannot skip the sentinel.
       // Leave the assignment unquoted so the project command renderer can qualify the nested Parts tool.
-      const verifyCommand = `(status=0; receipt=$(${verify}; status=$?; printf .; exit "$status") || status=$?; `
+      const verifyCommand = `(status=0; receipt=$(${verify} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
         + 'receipt=${receipt%.}; printf \'%s\' "$receipt"; '
         + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '${verifiedSkip}'; printf .)" ]; then exit 0; fi; exit "$status")`;
       compose = `printf '%s\\n' ${shellWord(json)} > ${request} && ${compose}${requirementFlag} --motion-seams ${request} && ${verifyCommand}`;

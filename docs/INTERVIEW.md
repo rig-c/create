@@ -51,10 +51,22 @@ on `check`. Advances from the cutoff check completion and evidence at the
 relevant stage boundary, including after a row was reopened or replaced and
 when `motion` advances directly to `accepted`.
 
-- `seethrough` needs its See-through run and `layers.json` bound to the registered
-  painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
-  Use `rig-create derived add --source <painting> --file <folder>` for either
-  input route. Keep the folder under `inputs/` when a clone must carry it.
+- A planned `seethrough` row needs a verified run folder with a readable
+  `layers.json`. Create accepts only the registered painting or its selected,
+  verified opaque working copy as the run source. For layers cut from either,
+  use `rig-create derived add --source <actual-layer-source> --file <folder>`
+  with the file that produced the layers.
+
+  For authored layers, run `rig-parts layers --export <folder> <PSD>` and record
+  the export with `rig-create derived add --source <PSD> --file <folder>`.
+  For an existing export, bind the actual source file identified by its export
+  provenance. The flattened painting passed to Parts `assemble --source` is
+  the assembly reference. See Parts 2.73.0's
+  [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.73.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  and [The correction loop](https://github.com/rig-c/parts/blob/v2.73.0/docs/AUTHORING.md#the-correction-loop-issue-359).
+  A PSD-bound export records the authored-layer run. A planned `seethrough`
+  row still requires a run from one of the two painting sources above.
+  Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
   `rig-create record motion --from <render out>` before `step-status motion done`.
 - `constraints` needs an explicit physics declaration. Before the rig build,

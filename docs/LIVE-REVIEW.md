@@ -32,13 +32,20 @@ rig-create job open [<dir>] --reviewer <id> --role owner|delegate --current <par
 rig-create job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms <ms>]]
 rig-create comment --from-review <actId> [<dir>]
 rig-create comment --close <index> [<dir>] --act-sha256 <hash> --after <path>=<hash>
-rig-create comment --close <index> [<dir>] --act-sha256 <hash> --no-change --reason <text>
+rig-create comment --close <index> [<dir>] --act-sha256 <hash> --no-change --reason <text> \
+  --answers-comment <hash> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
 rig-create job reconcile [<dir>]
 rig-create job withdraw-act <actId> [<dir>] --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
 rig-create job close [<dir>] [--retire-refused]
 rig-create job close [<dir>] --discard-acts <reason> --by agent
 rig-create job close [<dir>] --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
 ```
+
+To keep an output as it is, relay the owner’s exact reply to that comment.
+Give the reply’s comment receipt hash as `--answers-comment` and its time as
+`--said-at`. The reply must follow the comment. New acceptances with closed
+comments carry `comment_dispositions`, listing each comment, its retained
+act SHA-256, the closure index and its disposition.
 
 The current selector publishes `review-live.json` with `subjects: []`.
 A missing or invalid recorded output refuses before publishing. `record`

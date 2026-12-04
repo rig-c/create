@@ -181,6 +181,12 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
+      // The candidate check below validates these closures before acceptance can be written.
+      const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)
+        ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
+          disposition: closure.no_change === true ? 'no-change' : 'changed' }]
+        : []);
+      if (dispositions.length !== 0) entry.comment_dispositions = dispositions;
     }
     project.advances = [...asArray(project.advances), entry];
     project.stage = target;

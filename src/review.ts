@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
-import { isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
+import { COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
 import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
@@ -327,6 +327,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
+    || warning.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;

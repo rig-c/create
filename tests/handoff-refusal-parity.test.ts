@@ -7,6 +7,7 @@ import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
+import { COMMENT_NO_CHANGE_OWNER_REPLY_SINCE } from '../src/comment-closures.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
@@ -143,7 +144,10 @@ function plantPartsMembership(dir: string, project: JsonObject): void {
     enumeratorVersion: obj(partsOutput.built_with)['@rig-c/parts']!,
     manifest: { path: PARTS_MANIFEST, sha256: olderManifestSha }, images,
   });
-  project.comment_closures = [keepComment(actSha)];
+  project.comment_closures = [{
+    ...keepComment(actSha), by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
+    owner_words: 'Keep the displayed synthetic Parts.', said_at: NOW, relayed_by: 'operator',
+  }];
 }
 
 function plantPartsPublicationTime(dir: string, project: JsonObject, beforeCutoff: boolean, clock: 'published_at' | 'observed_at'): FindingKey {
@@ -424,6 +428,26 @@ test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as 
   expect(later.code, later.stderr).toBe(0);
   expect(expectParity(dir, [PARTS_PUBLICATION]).refusals[0]?.message).toContain(`signed Parts publication ${publication}`);
 }, 30_000);
+
+test('#1486 handoff and check date an unapproved no-change closure alike', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const cutoff = Date.parse(COMMENT_NO_CHANGE_OWNER_REPLY_SINCE);
+  const actSha = retainComment(dir, project, 'rig', new Date(cutoff - 2_000).toISOString());
+  const legacy = { ...keepComment(actSha), at: new Date(cutoff - 1).toISOString() };
+  const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
+  project.comment_closures = [legacy];
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
+
+  project.comment_closures = [{ ...legacy, at: new Date(cutoff).toISOString() }];
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+}, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');

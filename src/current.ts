@@ -891,8 +891,9 @@ function laterPartsPublication(receipt: PartsPublication, previous: PartsPublica
 function currentPartsPublicationFinding(dir: string, project: JsonObject, parts: JsonObject, now?: number): Finding | undefined {
   if (parts.adopted !== undefined) return;
   const recordedAt = Date.parse(String(parts.at));
-  let receipts: PartsPublication[] | undefined;
-  const acknowledgments = (): PartsPublication[] => receipts ??= retainedPartsPublications(dir).flatMap(receipt =>
+  type PartsAcknowledgment = AcknowledgedPublication & { partsDisplay: AcknowledgedPartsDisplay };
+  let receipts: PartsAcknowledgment[] | undefined;
+  const acknowledgments = (): PartsAcknowledgment[] => receipts ??= retainedPartsPublications(dir).flatMap(receipt =>
     receipt.partsDisplay ? [{ ...receipt, partsDisplay: receipt.partsDisplay }] : []);
   let prior: PartsPublication | undefined;
   for (const signoff of asArray(project.signoffs).filter(isObject)) {

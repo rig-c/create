@@ -265,8 +265,8 @@ test('#1168 census: every CLI command in COMMANDS and JOB_SUBCOMMANDS is account
   writeFileSync(join(initDir, 'scratch/assemble.json'), '{"project":"core"}\n');
   writeFileSync(join(initDir, 'scratch/assemble-quote.txt'), 'Use core projection.');
 
-  const saidAt = new Date(TEST_NOW).toISOString();
   runCli(initRepo, 'plan', 'propose', 'parts', initDir, '--file', 'plans/parts.md', '--by', 'agent');
+  const saidAt = new Date(clockTick).toISOString();
   assertCleanSharedPaths(initRepo, 'plan propose', true);
 
   await exercise('interview-decision', initRepo, () => {

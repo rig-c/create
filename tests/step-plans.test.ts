@@ -10,7 +10,7 @@ import { PINNED_PACKAGES } from '../src/pins.ts';
 import { interviewCommand as interviewRead } from '../src/interview.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
-import { INTERVIEW_VALUE_UNANSWERED_SINCE } from '../src/step-plans.ts';
+import { INTERVIEW_VALUE_UNANSWERED_SINCE, PLAN_FEEDBACK_TIME_SINCE } from '../src/step-plans.ts';
 import { interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
@@ -147,6 +147,71 @@ test('plan feedback attaches relayed chat and Review comments to the plan it was
   expect(refusalOf(() => planCommand(['feedback', 'parts', dir, '--words-file', words, '--by', 'owner',
     '--said-at', new Date(testClock.now() + 3_600_000).toISOString(), '--relayed-by', 'synthetic-relay', '--comment-id', 'comment-2'])).code).toBe('STEP_PLAN_FEEDBACK_INVALID');
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('plan feedback enforces owner chat chronology against the selected plan from the writer cutoff', () => {
+  const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
+  testClock.set(since - 30 * 60_000);
+  const dir = freshProject();
+  proposeParts(dir, PLAN_TEXT);
+  const firstSha = String(stepPlans(dir)[0]!.sha256);
+  const beforeFirst = new Date(testClock.now() - 1).toISOString();
+
+  testClock.set(since - 60_000);
+  proposeParts(dir, `${PLAN_TEXT}Keep the sleeves separate from the arms.\n`);
+  const currentAt = testClock.iso();
+  const early = new Date(testClock.now() - 15 * 60_000).toISOString();
+  const words = join(dir, 'evidence/words.txt');
+  writeFileSync(words, 'Keep the joints visible.');
+  const feedback = ['feedback', 'parts', dir, '--words-file', words, '--by', 'owner', '--relayed-by', 'operator'];
+
+  testClock.set(since);
+  const file = join(dir, 'project.json');
+  const bytes = readFileSync(file);
+  expect(refusalOf(() => planCommand([...feedback, '--said-at', early])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+  expect(readFileSync(file)).toEqual(bytes);
+  expect(refusalOf(() => planCommand([...feedback, '--said-at', beforeFirst, '--sha256', firstSha])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+  expect(readFileSync(file)).toEqual(bytes);
+
+  expect(planCommand([...feedback, '--said-at', early, '--sha256', firstSha]).exit).toBe(0);
+  expect(planCommand([...feedback, '--said-at', currentAt]).exit).toBe(0);
+  expect(planCommand([...feedback, '--said-at', testClock.iso()]).exit).toBe(0);
+  expect(planCommand([...feedback, '--said-at', early, '--comment-id', 'comment-1']).exit).toBe(0);
+  const [first, current] = stepPlans(dir);
+  expect(first!.feedback).toMatchObject([{ said_at: early }]);
+  expect(current!.feedback).toMatchObject([
+    { said_at: currentAt }, { said_at: testClock.iso() }, { said_at: early, comment_id: 'comment-1' },
+  ]);
+  expect(checkProject(dir, undefined, { now: testClock.now() }).warnings.map(w => w.code)).not.toContain('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+});
+
+test('check warns about stored owner chat predating its plan regardless of feedback write time', () => {
+  const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
+  testClock.set(since - 1);
+  const dir = freshProject();
+  proposeParts(dir, PLAN_TEXT);
+  const words = join(dir, 'evidence/words.txt');
+  writeFileSync(words, 'Keep the joints visible.');
+  const saidAt = new Date(testClock.now() - 15 * 60_000).toISOString();
+  expect(planCommand(['feedback', 'parts', dir, '--words-file', words, '--by', 'owner',
+    '--said-at', saidAt, '--relayed-by', 'operator']).exit).toBe(0);
+  const file = join(dir, 'project.json');
+  const bytes = readFileSync(file);
+  const code = 'STEP_PLAN_FEEDBACK_PREDATES_PLAN';
+  const path = 'interview.step_plans[0].feedback[0]';
+  testClock.set(since + 1_000);
+  const legacy = checkProject(dir, undefined, { now: testClock.now() });
+  expect(legacy.warnings.filter(w => w.code === code)).toMatchObject([{ code, path }]);
+  expect(legacy.refusals.map(r => r.code)).not.toContain(code);
+  expect(readFileSync(file)).toEqual(bytes);
+
+  // An imported record can already contain later evidence that the current writer would refuse.
+  const imported = obj(JSON.parse(bytes.toString('utf8')));
+  const plan = obj(arr(obj(imported.interview).step_plans)[0]);
+  obj(arr(plan.feedback)[0]).at = PLAN_FEEDBACK_TIME_SINCE;
+  const report = checkProject(dir, imported, { now: testClock.now() });
+  expect(report.warnings.filter(w => w.code === code)).toMatchObject([{ code, path }]);
+  expect(report.refusals.map(r => r.code)).not.toContain(code);
 });
 
 test('check refuses a malformed step plan by code', () => {

@@ -24,6 +24,7 @@ import type { JsonObject } from './templates.ts';
 
 export const REVIEW_COMMENT_SOURCE = 'review comment';
 export const INTERVIEW_VALUE_UNANSWERED_SINCE = '2026-12-03T00:00:00Z';
+export const PLAN_FEEDBACK_TIME_SINCE = '2026-12-04T04:00:00Z';
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
 const HEX = /^[a-f0-9]{64}$/;
 const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
@@ -51,7 +52,17 @@ function feedbackFinding(entry: JsonObject, path: string): Finding | undefined {
   }
 }
 
-/** Shape refusals for every entry; staleness of the current plan per step is a WARN. */
+function feedbackChronologyFinding(entry: JsonObject, planAt: unknown, path: string): Finding | undefined {
+  const saidAt = entry.said_at;
+  if (entry.source === OWNER_CHAT_SOURCE && iso(saidAt) && iso(planAt) && Date.parse(saidAt) < Date.parse(planAt)) {
+    return {
+      code: 'STEP_PLAN_FEEDBACK_PREDATES_PLAN', path,
+      message: `${path}: owner chat said_at ${saidAt} predates the selected plan's at ${planAt}. Relay the actual --said-at against the plan the owner answered. Use --sha256 to select an earlier plan when those words answer it.`,
+    };
+  }
+}
+
+/** Invalid shapes refuse; stored feedback chronology and stale current plans warn. */
 export function checkStepPlans(
   dir: string,
   project: JsonObject,
@@ -77,11 +88,19 @@ export function checkStepPlans(
       refusals.push({ code: 'STEP_PLAN_INVALID', path, message: `${path}: a step plan is {schema: "${STEP_PLAN_SCHEMA}", step (${PLAN_STEPS.join(', ')}), path inside the project, sha256, bytes, inputs [{path, sha256}], by, at, feedback []}; restore the writer's record or propose the plan again with plan propose` });
       return;
     }
-    asArray(entry.feedback).forEach((feedback, at) => {
-      const feedbackPath = `${path}.feedback[${at}]`;
-      const finding = isObject(feedback) ? feedbackFinding(feedback, feedbackPath)
-        : { code: 'STEP_PLAN_FEEDBACK_INVALID', path: feedbackPath, message: `${feedbackPath}: feedback is an object; record it with plan feedback` };
-      if (finding) refusals.push(finding);
+    entry.feedback.forEach((feedback, index) => {
+      const feedbackPath = `${path}.feedback[${index}]`;
+      if (!isObject(feedback)) {
+        refusals.push({ code: 'STEP_PLAN_FEEDBACK_INVALID', path: feedbackPath, message: `${feedbackPath}: feedback is an object; record it with plan feedback` });
+        return;
+      }
+      const invalid = feedbackFinding(feedback, feedbackPath);
+      if (invalid) {
+        refusals.push(invalid);
+        return;
+      }
+      const chronology = feedbackChronologyFinding(feedback, entry.at, feedbackPath);
+      if (chronology) warnings.push(chronology);
     });
   });
   for (const step of PLAN_STEPS) {
@@ -222,9 +241,15 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
         ? { source: OWNER_CHAT_SOURCE, owner_words: words, by: opts['--by']!, said_at: opts['--said-at']!, relayed_by: opts['--relayed-by']!, at }
         : { source: REVIEW_COMMENT_SOURCE, words, comment_id: opts['--comment-id']!, by: opts['--by']!, said_at: opts['--said-at']!, relayed_by: opts['--relayed-by']!, at };
       const index = plans.indexOf(target!);
-      const finding = feedbackFinding(written, `interview.step_plans[${index}].feedback[${asArray(target!.feedback).length}]`);
+      const feedback = asArray(target!.feedback);
+      const feedbackPath = `interview.step_plans[${index}].feedback[${feedback.length}]`;
+      const finding = feedbackFinding(written, feedbackPath);
       if (finding) refuse(finding.code, finding.message);
-      target!.feedback = [...asArray(target!.feedback), written];
+      if (now >= Date.parse(PLAN_FEEDBACK_TIME_SINCE)) {
+        const chronology = feedbackChronologyFinding(written, target!.at, feedbackPath);
+        if (chronology) refuse(chronology.code, chronology.message);
+      }
+      target!.feedback = [...feedback, written];
     }
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.
     // A revised plan is a new revision of the questions it covers: like an answer correction, it may leave

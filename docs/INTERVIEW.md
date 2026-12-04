@@ -115,8 +115,10 @@ the one named by `--sha256`. Without `--comment-id` the entry is relayed owner
 chat (`source: "owner chat, relayed"`, `owner_words`, `by`, `said_at`,
 `relayed_by`, `at`); with it the entry is a Review comment (`source: "review
 comment"`, `words`, `comment_id`, `by`, `said_at`, `relayed_by`, `at`).
-`said_at` is when the words were said; `at` is the write. Words from `agent`
-are refused: feedback is what a person said.
+`said_at` is when the words were said; `at` is the write. Relayed owner
+feedback must be at or after the cited plan's recorded proposal time. Check
+warns about earlier words already stored. Words from `agent` are refused:
+feedback is what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
 plan values and executable work rows separately. If the proposed plan says

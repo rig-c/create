@@ -348,7 +348,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
 
   const planPath = 'plans/parts.md';
   put(repo, planPath, 'Build a standing idle character. Use core projection.\n');
-  success(cli(repo, 'plan', 'propose', 'parts', repo.dir, '--file', planPath, '--by', 'agent'));
+  const proposal = JSON.parse(success(cli(repo, 'plan', 'propose', 'parts', repo.dir, '--file', planPath, '--by', 'agent', '--json'))) as { at: string };
   parent = assertCommittedStep(repo, parent, 'plan propose', [PROJECT, planPath], unrelated);
 
   // Refused plan feedback (missing plan for motion) leaves HEAD, index and tree unchanged.
@@ -360,7 +360,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
 
   success(cli(repo,
     'plan', 'feedback', 'parts', repo.dir, '--words-file', 'scratch/feedback.txt',
-    '--by', 'synthetic-owner', '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
+    '--by', 'synthetic-owner', '--said-at', proposal.at, '--relayed-by', 'agent',
   ));
   parent = assertCommittedStep(repo, parent, 'plan feedback', [PROJECT], unrelated);
 

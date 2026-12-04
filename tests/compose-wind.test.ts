@@ -162,7 +162,11 @@ test('a pick on the cutoff refuses an undeclared clip even when the option set p
   item.guide = answer;
   const ctx = compositionCheck(f);
   checkChoices(ctx);
-  expect(ctx.refusals).toEqual([expect.objectContaining({ code: 'COMPOSE_WIND_DECLARATION', path: expect.stringContaining('.guide.value.') })]);
+  // The stored pick keeps the retained registration time, which is after the moved answer time (#1487).
+  expect(ctx.refusals).toEqual([
+    expect.objectContaining({ code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: `interview.post.items[${CANDIDATE_QUESTION}].guide.choice.registered_at` }),
+    expect.objectContaining({ code: 'COMPOSE_WIND_DECLARATION', path: expect.stringContaining('.guide.value.') }),
+  ]);
   expect(ctx.warnings).toContainEqual(expect.objectContaining({ code: 'COMPOSE_WIND_DECLARATION', path: expect.stringContaining('.options[') }));
 });
 

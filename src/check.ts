@@ -979,8 +979,9 @@ function checkPartsReviewEvidence(ctx: Ctx): void {
   const reviewIdx = stageIndex(PARTS_REVIEW);
   const riggingStarted =
     cur > reviewIdx || ctx.steps.some((s) => stageOfStep(s.phase, s.id) === 'rigging' && (asString(s.record.status) ?? 'pending') !== 'pending');
-  // The parts gate rigging until a rig version is accepted at rig-review; after that a part change is a new rig
-  // version, which RIG_VERSION_UNACCEPTED refuses (src/review.ts), and derived/ need not survive a clone.
+  // The parts gate rigging until a rig version is accepted at rig-review; after that a numbered part change is a new
+  // rig version, which RIG_VERSION_UNACCEPTED refuses (src/review.ts), and derived/ need not survive a clone. On the
+  // current path, handoff refuses a missing or changed recorded rig file with CURRENT_RIG_FILES_CHANGED.
   const gating = cur <= stageIndex('rigging') || latestAccepted(readVersions(ctx.project)) === null;
   if (!riggingStarted || !gating) return;
   const latest = latestSignoff(ctx, PARTS_REVIEW);

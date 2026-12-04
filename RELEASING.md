@@ -153,7 +153,11 @@ For every release dependency bump, check all of these:
   verify that exact test executes and passes with registry dependencies.
 
 `source-linked` runs typecheck, lint and the full suite with isolated source
-links, retaining exact-name coverage and child-resolution checks. Registry
+links, retaining exact-name coverage and child-resolution checks. Temporarily
+(#1461), pull requests skip the full suite in both jobs and run the generator
+table and the census tests; the full suite runs on main pushes and manual
+dispatches, so a release PR needs the full suite run on its head by hand
+(manual dispatch on the branch) before it merges. Registry
 `check` continues on every PR until main branch protection requires only
 `source-linked`; only then does a one-line follow-up remove its general PR
 condition. Registry checks remain on main pushes, manual dispatches and PRs

@@ -1153,8 +1153,8 @@ play it. The map keys must match the clips on the recorded rig.
 Offer a playing option when Parts can compose it. If every offered value
 leaves a clip off, run `candidate open` on the attempted playing option.
 When Parts reports no exact pair within its search limit or refuses to play
-the clip at the chosen scale, Create retains the exact scene and Parts
-stdout under `evidence/wind/`. Copy the printed `{scene, compose}` binding
+the clip at the chosen scale, Create retains the exact scene and the Parts
+`compose-refusal.json` report under `evidence/wind/`. Copy the printed `{scene, compose}` binding
 under that clip's key in the off option's
 `fragment.compose.character.with_idle_refused`. Keep both evidence files.
 Without a matching binding for the current rig, `interview-options` refuses

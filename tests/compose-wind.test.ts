@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { readCandidateWindAttempt, retainWindRefusal } from '../src/candidate-wind-refusal.ts';
-import { prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
+import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
 import { collectItems, type Ctx } from '../src/check.ts';
 import { checkChoices, currentRigOptionContext, postCompositionWindFindings } from '../src/choices.ts';
 import { COMPOSE_WIND_SINCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, readComposeWind, undeclaredComposeWind } from '../src/compose-wind.ts';
@@ -210,7 +210,16 @@ const scaleRefusal = (field = scaleField) => `[compose]   FAIL  SCENE_SCALE_EXAC
 const noPair = durationRefusal('No pair within 10,000 copies');
 const modelPath = 'outputs/rig/check/build/skeleton.model.json';
 
-function offOptions({ sceneSpec = 'spine-parts-scene/1', play: count = 1 as number | false, scale = 1, diagnostics = noPair } = {}) {
+function structuredRefusal(scene: JsonObject, finding: JsonObject): JsonObject {
+  return { spec: 'rig-compose-refusal/1', parts_version: '2.76.0', scene, stage: 'compose', count: 1, findings: [finding] };
+}
+
+const durationData = { idle_period: 4, clip_period: 6, search: { limit: 10000, result: { none: 'limit' } } };
+function durationFinding(data: JsonObject = durationData, object = clipField): JsonObject {
+  return { code: 'SCENE_WITH_IDLE_DURATION', object, detail: 'Producer prose may change.', data };
+}
+
+function offOptions({ sceneSpec = 'spine-parts-scene/1', play: count = 1 as number | false, scale = 1, diagnostics = noPair, report }: { sceneSpec?: string; play?: number | false; scale?: number; diagnostics?: string; report?: (source: JsonObject) => JsonObject } = {}) {
   const f = candidateFixture();
   const set = f.read(optionPath);
   const options = arr(obj(arr(set.asks)[0]).options).map(obj).filter(option => option.kind === 'value');
@@ -221,12 +230,13 @@ function offOptions({ sceneSpec = 'spine-parts-scene/1', play: count = 1 as numb
   const modelSha = literalDigest(readFileSync(join(f.root, modelPath)));
   const base = `evidence/wind/${modelSha}/${literalDigest(sceneBytes)}/scratch/candidates/preview.scene.json`;
   const scenePath = `${base}.scene.json`;
-  const diagnosticsPath = `${base}.compose.txt`;
+  const diagnosticsPath = report ? `${base}.compose-refusal.json` : `${base}.compose.txt`;
+  const bytes = report ? JSON.stringify(report({ path: 'scratch/candidates/preview.scene.json', sha256: literalDigest(sceneBytes) })) : diagnostics;
   mkdirSync(dirname(join(f.root, scenePath)), { recursive: true });
   writeFileSync(join(f.root, scenePath), sceneBytes);
-  writeFileSync(join(f.root, diagnosticsPath), diagnostics);
+  writeFileSync(join(f.root, diagnosticsPath), bytes);
   const evidence = { scene: { path: scenePath, sha256: literalDigest(sceneBytes) },
-    compose: { path: diagnosticsPath, sha256: literalDigest(diagnostics) } };
+    compose: { path: diagnosticsPath, sha256: literalDigest(bytes) } };
   characters[0]!.with_idle_refused = { wind: evidence };
   return { ...f, options, characters, set, evidence };
 }
@@ -293,6 +303,35 @@ test.each([
   expect(findings(offOptions(args))).toContainEqual(expect.objectContaining({ code: 'COMPOSE_WIND_DEFAULTED' }));
 });
 
+test('a structured refusal authorizes wind off using the exact finding, regardless of prose', () => {
+  const duration = offOptions({ report: source => structuredRefusal(source, durationFinding()) });
+  expect(findings(duration)).toEqual([]);
+  const scale = offOptions({ scale: 1.5, report: source => structuredRefusal(source,
+    { code: 'SCENE_SCALE_EXACT', object: scaleField, detail: '', data: null }) });
+  expect(findings(scale)).toEqual([]);
+});
+
+test.each([
+  ['wrong report spec', { spec: 'rig-compose-refusal/2' }],
+  ['wrong scene hash', { scene: { path: 'scratch/candidates/preview.scene.json', sha256: '0'.repeat(64) } }],
+  ['wrong scene path', { scene: { path: 'other.json' } }],
+  ['wrong stage', { stage: 'check' }],
+  ['unknown stage', { stage: 'other' }],
+  ['incomplete finding count', { count: 2 }],
+  ['wrong clip', { findings: [durationFinding(durationData, 'scene.characters[0].with_idle["gust"]')] }],
+  ['unknown code with familiar prose', { findings: [{ code: 'FUTURE_REFUSAL', object: clipField, detail: noPair, data: null }] }],
+  ['missing data with familiar prose', { findings: [{ ...durationFinding(), detail: noPair, data: null }] }],
+  ['a found pair', { findings: [durationFinding({ ...durationData, search: { limit: 10000, result: { found: { idle_repeats: 3, with_idle: 2 } } } })] }],
+  ['a non-finite search', { findings: [durationFinding({ ...durationData, search: { limit: 10000, result: { none: 'non_finite' } } })] }],
+  ['a different limit', { findings: [durationFinding({ ...durationData, search: { limit: 10, result: { none: 'limit' } } })] }],
+] as const)('COMPOSE_WIND_DEFAULTED refuses structured evidence with %s', (_label, patch) => {
+  const f = offOptions({ report: source => ({
+    ...structuredRefusal(source, durationFinding()), ...patch,
+    ...('scene' in patch ? { scene: { ...source, ...patch.scene } } : {}),
+  }) as JsonObject });
+  expect(findings(f)).toContainEqual(expect.objectContaining({ code: 'COMPOSE_WIND_DEFAULTED' }));
+});
+
 test.each(['scene', 'compose'] as const)('COMPOSE_WIND_DEFAULTED refuses altered %s bytes', key => {
   const f = offOptions();
   writeFileSync(join(f.root, f.evidence[key].path), 'changed bytes');
@@ -348,7 +387,7 @@ test('interview-options refuses a wrong tiling reason without rewriting the reco
   expect(JSON.parse(register()).path).toBe(path);
 });
 
-test('candidate wind evidence retains exact scene and stdout bytes and reuses the binding', () => {
+test('candidate wind evidence retains exact scene and report bytes and reuses the binding', () => {
   const f = candidateFixture();
   obj(obj(obj(f.options[0]!.fragment).compose).character).with_idle = { wind: 1 };
   f.save();
@@ -357,13 +396,48 @@ test('candidate wind evidence retains exact scene and stdout bytes and reuses th
   const sourcePath = 'scratch/candidates/wind-attempt/preview.scene.json';
   const attempt = prepareCandidateScene(f.root, f.project, options[0]!, sourcePath, snapshots);
   const scene = readCandidateWindAttempt(f.root, attempt, snapshots)!;
-  const stdout = Buffer.from(noPair);
+  const report = Buffer.from(JSON.stringify(structuredRefusal(attempt.source, durationFinding())) + '\n');
   expect(scene).toEqual(readFileSync(join(f.root, sourcePath)));
-  const binding = retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, stdout);
+  const binding = retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, report);
   expect(binding.scene.path).toBe(`evidence/wind/${attempt.modelSha256}/${attempt.source.sha256}/${sourcePath}.scene.json`);
+  expect(binding.compose.path).toBe(`evidence/wind/${attempt.modelSha256}/${attempt.source.sha256}/${sourcePath}.compose-refusal.json`);
   expect(readFileSync(join(f.root, binding.scene.path)).equals(scene)).toBe(true);
-  expect(readFileSync(join(f.root, binding.compose.path))).toEqual(stdout);
-  expect(retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, stdout)).toEqual(binding);
-  expect(() => retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, Buffer.from('different stdout'))).toThrow();
-  expect(readFileSync(join(f.root, binding.compose.path))).toEqual(stdout);
+  expect(readFileSync(join(f.root, binding.compose.path))).toEqual(report);
+  expect(retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, report)).toEqual(binding);
+  expect(() => retainWindRefusal(f.root, attempt.modelSha256, attempt.source, scene, Buffer.from('different report'))).toThrow();
+  expect(readFileSync(join(f.root, binding.compose.path))).toEqual(report);
+});
+
+
+test('#1268 candidate retains the actual Parts scale refusal bound to the attempted scene', async () => {
+  const f = candidateFixture();
+  addWindClip(f);
+  const character = obj(obj(obj(f.options[0]!.fragment).compose).character);
+  character.with_idle = { wind: 1 };
+  character.scale = 1.5;
+  f.save();
+  const set = f.read(optionPath);
+  set.context = currentRigOptionContext(f.project, CANDIDATE_NOW, f.root);
+  const post = obj(obj(f.project.interview).post);
+  const item = arr(post.items).map(obj).find(row => row.id === CANDIDATE_QUESTION)!;
+  item.pending_options = f.write(optionPath, set);
+  f.write('project.json', f.project);
+  const { options } = resolveCandidateSet(f.root, f.project, CANDIDATE_QUESTION, CANDIDATE_SET, CANDIDATE_NOW);
+  const snapshots = new Map<string, Buffer>();
+  const row = 'scratch/candidates/scale-refusal';
+  const from = `${row}/compose`;
+  const scenePath = `${row}/preview.scene.json`;
+  const attempt = prepareCandidateScene(f.root, f.project, options[0]!, scenePath, snapshots);
+  const before = readFileSync(join(f.root, 'project.json'));
+  await expect(composeCandidate(f.root, f.project, from, attempt, snapshots))
+    .rejects.toMatchObject({ code: 'DIRECTION_COMPOSE_GREEN' });
+  const report = readFileSync(join(f.root, from, 'compose-refusal.json'));
+  const retained = `evidence/wind/${attempt.modelSha256}/${attempt.source.sha256}/${scenePath}`;
+  expect(f.read(`${retained}.compose-refusal.json`)).toMatchObject({
+    spec: 'rig-compose-refusal/1', stage: 'compose', scene: attempt.source,
+    findings: expect.arrayContaining([expect.objectContaining({ code: 'SCENE_SCALE_EXACT', object: scaleField })]),
+  });
+  expect(readFileSync(join(f.root, `${retained}.compose-refusal.json`))).toEqual(report);
+  expect(literalDigest(readFileSync(join(f.root, `${retained}.scene.json`)))).toBe(attempt.source.sha256);
+  expect(readFileSync(join(f.root, 'project.json'))).toEqual(before);
 });

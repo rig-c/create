@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
 import { adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { isObject } from './check.ts';
+import { RETAINED_COMPOSE_REFUSAL_SUFFIX } from './compose-refusal.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { directionFail, directionJson, hex } from './direction.ts';
@@ -26,7 +27,7 @@ type WindAttempt = {
   character: JsonObject;
 };
 
-/** Bind what Parts was about to read. A refused compose does not write a run receipt. */
+/** Bind what Parts was about to read. A refused compose has no green run receipt. */
 export function readCandidateWindAttempt(root: string, input: WindAttempt, snapshots: Map<string, Buffer>): Buffer | undefined {
   if (!numericClips(input.character).length) return;
   const fail = (path: string): never => directionFail(RIG_MISMATCH, path,
@@ -108,13 +109,13 @@ function sameFileOrMissing(path: string, bytes: Buffer): boolean {
   return true;
 }
 
-export function retainWindRefusal(root: string, modelSha: string, source: Binding, scene: Buffer, stdout: Buffer) {
+export function retainWindRefusal(root: string, modelSha: string, source: Binding, scene: Buffer, report: Buffer) {
   if (!hex(modelSha) || !sceneBinding(source) || sha256(scene) !== source.sha256) {
     throw Error('refusal evidence needs the bound model and literal scene bytes');
   }
   const stem = `evidence/wind/${modelSha}/${source.sha256}/${source.path}`;
   const bindings = { scene: { path: `${stem}.scene.json`, sha256: source.sha256 },
-    compose: { path: `${stem}.compose.txt`, sha256: sha256(stdout) } };
+    compose: { path: `${stem}${RETAINED_COMPOSE_REFUSAL_SUFFIX}`, sha256: sha256(report) } };
   // Check every ancestor before creating anything through it.
   const rootPath = realpathSync(root);
   let parent = rootPath;
@@ -125,7 +126,7 @@ export function retainWindRefusal(root: string, modelSha: string, source: Bindin
     if (!lstatSync(parent).isDirectory()) throw Error(`${parent} is not a literal evidence directory`);
   }
   const targets = Object.entries(bindings).map(([name, binding]) => ({ name, path: join(rootPath, binding.path),
-    bytes: name === 'scene' ? scene : stdout })).filter(file => !sameFileOrMissing(file.path, file.bytes));
+    bytes: name === 'scene' ? scene : report })).filter(file => !sameFileOrMissing(file.path, file.bytes));
   if (targets.length) {
     const staging = mkdtempSync(join(parent, '.wind-refusal-'));
     try {

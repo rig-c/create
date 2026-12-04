@@ -881,7 +881,7 @@ reason as unmeasured.
 The owner's rule stays with the step id until the owner's words replace or
 withdraw it. `plan revise` and `plan replace` carry it to the step's new
 generation and print the rule they carried. To replace it, run
-`plan bar-amend <id> --supersedes <step>:<sha256>:<generation> --rule-file <json>`
+`plan bar-amend <id> --supersedes <step>:<sha256>:<generation>:<at> --rule-file <json>`
 with the owner's words. To withdraw it, use `--withdraw` in place of
 `--rule-file`. A revise or replace that leaves the step on an output whose
 Parts check does not read the rule's subject is refused, and so is a

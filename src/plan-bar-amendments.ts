@@ -15,24 +15,39 @@ export const BAR_AMENDMENT_SUBJECT_GONE = 'BAR_AMENDMENT_SUBJECT_GONE';
 
 const V1_KEYS = 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim';
 const V2_KEYS = 'amended_bar,at,by,generation,reason,rule,schema,sha256,step,verbatim';
-/** `supersedes` always follows `rule` in a typed entry; both name a stored entry in this key order. */
-export const ENTRY_REFERENCE_KEYS = ['step', 'sha256', 'generation'] as const;
+/**
+ * `supersedes` always follows `rule` in a typed entry. It and a carry name one stored entry by its step, hash,
+ * generation and recorded time: entries replaced within one generation share the first three.
+ */
+export const ENTRY_REFERENCE_KEYS = ['step', 'sha256', 'generation', 'at'] as const;
 const CARRY_KEYS = ['step', 'sha256', 'generation', 'carries'] as const;
 
-export type EntryReference = { step: string; sha256: string; generation: number };
+export type EntryReference = { step: string; sha256: string; generation: number; at: string };
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
 export function entryReference(entry: JsonObject): EntryReference {
-  return { step: String(isObject(entry.step) ? entry.step.id : ''), sha256: String(entry.sha256), generation: Number(entry.generation) };
+  return { step: String(isObject(entry.step) ? entry.step.id : ''), sha256: String(entry.sha256), generation: Number(entry.generation), at: String(entry.at) };
+}
+
+/** The command-line form of a reference: `<step>:<sha256>:<generation>:<at>`. */
+export function referenceArgument(reference: EntryReference): string {
+  return `${reference.step}:${reference.sha256}:${reference.generation}:${reference.at}`;
+}
+
+export function parseReferenceArgument(value: string): EntryReference | undefined {
+  const named = /^(.+):([a-f0-9]{64}):(0|[1-9]\d*):(\d{4}-\d{2}-\d{2}T.+)$/.exec(value);
+  if (!named || !Number.isSafeInteger(Number(named[3])) || !ISO_TIME.test(named[4]!)) return;
+  return { step: named[1]!, sha256: named[2]!, generation: Number(named[3]), at: named[4]! };
 }
 
 function sameReference(a: Json | undefined, b: EntryReference): boolean {
-  return isObject(a) && a.step === b.step && a.sha256 === b.sha256 && a.generation === b.generation;
+  return isObject(a) && a.step === b.step && a.sha256 === b.sha256 && a.generation === b.generation && a.at === b.at;
 }
 
 function referenceShape(value: Json | undefined): value is JsonObject {
   return isObject(value) && Object.keys(value).join(',') === ENTRY_REFERENCE_KEYS.join(',')
     && typeof value.step === 'string' && !!value.step.trim() && typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256)
-    && Number.isSafeInteger(value.generation) && Number(value.generation) >= 0;
+    && Number.isSafeInteger(value.generation) && Number(value.generation) >= 0 && typeof value.at === 'string' && ISO_TIME.test(value.at);
 }
 
 /** The step a step id had at one replacement generation: a retained earlier version, or the current row. */
@@ -64,7 +79,8 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
   if (plan.bar_amendments === undefined && plan.bar_carries === undefined) return EMPTY;
   const start = refusals.length;
   const entries: JsonObject[] = [];
-  const identities = new Set<string>();
+  const identities = new Map<string, JsonObject>();
+  const references = new Set<string>();
   let previousAt = -Infinity;
   const fail = (path: string): void => {
     refusals.push({ code: 'BAR_AMENDMENT_INVALID', path,
@@ -85,7 +101,7 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
       || !Number.isSafeInteger(raw.generation) || Number(raw.generation) < 0
       || Number(raw.generation) > checkpointGeneration(project, raw.step.id)
       || ['amended_bar', 'by', 'reason', 'verbatim'].some(key => typeof raw[key] !== 'string' || !String(raw[key]).trim())
-      || typeof raw.at !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(raw.at)
+      || typeof raw.at !== 'string' || !ISO_TIME.test(raw.at)
       || !Number.isFinite(Date.parse(raw.at)) || Date.parse(raw.at) > now) {
       fail(path); continue;
     }
@@ -96,13 +112,18 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
     }
     const id = raw.step.id;
     const identity = JSON.stringify([id, raw.sha256, raw.generation]);
+    const reference = JSON.stringify([id, raw.sha256, raw.generation, raw.at]);
     const at = Date.parse(raw.at);
+    const shared = identities.get(identity);
+    // One generation holds one amendment, except a chain of entries naming what they supersede.
+    const sharing = shared === undefined || superseding;
     if (stepHash(stepAtGeneration(project, id, Number(raw.generation)) ?? {}) !== raw.sha256 || at < previousAt
-      || (identities.has(identity) && !superseding)) {
+      || !sharing || references.has(reference)) {
       fail(path); continue;
     }
     previousAt = at;
-    identities.add(identity);
+    identities.set(identity, raw);
+    references.add(reference);
     entries.push(raw);
   }
   const carries: JsonObject[] = [];
@@ -135,7 +156,7 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
     const active = head !== undefined && boundAt(head, generation) ? head : undefined;
     if (entry.supersedes !== undefined) {
       if (!active || !sameReference(entry.supersedes, entryReference(active))) {
-        named(BAR_AMENDMENT_SUPERSEDES_INVALID, `${path}.supersedes`, `names ${JSON.stringify(entry.supersedes)}, which is not the active owner rule of step ${id}; name the active rule's step, sha256 and generation`);
+        named(BAR_AMENDMENT_SUPERSEDES_INVALID, `${path}.supersedes`, `names ${JSON.stringify(entry.supersedes)}, which is not the active owner rule of step ${id}; name the active rule's step, sha256, generation and at`);
         continue;
       }
       if (Date.parse(String(entry.at)) <= Date.parse(String(active.at))) {
@@ -150,7 +171,6 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
   }
   for (const carry of carries) {
     // The carried rule was active when the revise left the previous generation.
-    // Entries replaced within one generation share its reference; the carry names the one still active then.
     const before = Number(carry.generation) - 1;
     const activeThen = entries.some(row => sameReference(carry.carries, entryReference(row)) && row.schema === BAR_AMENDMENT_V2
       && row.rule !== null && boundAt(row, before)

@@ -2017,7 +2017,7 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | `BAR_AMENDMENT_RULE_INVALID` | The typed rule file is malformed or uses an unsupported producer metric, selector, comparator or threshold | Supply a `rig-parts-visible-sway/1` rule through `plan bar-amend --rule-file`. |
 | `BAR_AMENDMENT_SCOPE` | the selected step is finished or lacks an original bar | Select one unfinished step with a bar. |
 | `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words, amended bar or typed rule for the same step hash and generation; a different rule for the same step and generation conflicts like different words. A stored or new entry that does not name an owner rule active for its step also conflicts | Preserve the original entry and replay its original input files. |
-| `BAR_AMENDMENT_SUPERSEDES_INVALID` | a typed entry's `supersedes` does not name the owner rule active for its step at its generation: the entry is missing, belongs to another step, or was already replaced or withdrawn | Name the active rule's `step`, `sha256` and `generation`, or restore the original journal. |
+| `BAR_AMENDMENT_SUPERSEDES_INVALID` | a typed entry's `supersedes` does not name the owner rule active for its step at its generation: the entry is missing, belongs to another step, or was already replaced or withdrawn | Name the active rule's `step`, `sha256`, `generation` and `at`, or restore the original journal. |
 | `BAR_AMENDMENT_CHRONOLOGY` | a typed entry that replaces or withdraws an owner rule was recorded at or before that rule | Record the owner's words with `plan bar-amend` after the rule they replace or withdraw. |
 | `BAR_AMENDMENT_CARRY_INVALID` | a `plan.bar_carries` reference is malformed, duplicates a step generation, does not match the step at that generation, or names a rule that was not active when the step was revised | Restore the references `plan revise` wrote. |
 | `BAR_AMENDMENT_SUBJECT_GONE` | `plan revise` or `plan replace` would move a step with an active owner rule to an output whose Parts check does not read the rule's subject, or `plan remove` would drop the step; the message names the subject; `project.json` is unchanged | Replace or withdraw the rule with `plan bar-amend --supersedes` and the owner's words, then revise the step. |
@@ -2032,14 +2032,19 @@ A typed (`rig-create/bar-amendment@2`) entry is written in the key order
 `schema`, `step`, `rule`, `supersedes`, `sha256`, `generation`,
 `amended_bar`, `by`, `at`, `reason`, `verbatim`. `supersedes` is optional
 and, when present, follows `rule`. It names the step's active owner rule
-by `step`, `sha256` and `generation`, in that key order. With a rule the
+by `step`, `sha256`, `generation` and `at`, in that key order; entries
+replaced within one generation share the first three, and no two entries
+share all four. With a rule the
 entry replaces that rule; with `rule: null` it withdraws it. A null rule
 without `supersedes` is `BAR_AMENDMENT_INVALID`, and a version-one entry
 never carries `supersedes`. The active rule of a step id is the latest
 rule in its chain that no later entry superseded. It binds the generation
 it was written at, and each later generation that `plan revise` or
 `plan replace` carried it to with a `plan.bar_carries` reference (`step`,
-`sha256`, `generation`, `carries`). A carry copies nothing; the rule, the
+`sha256`, `generation`, `carries`), where `carries` names the entry in the
+same four keys. Replaying a recorded `plan bar-amend` command appends
+nothing and names the entry that holds it and any entry that replaced or
+withdrew it. A carry copies nothing; the rule, the
 owner's words, the reason and the time stay in the original entry. A typed
 entry without `supersedes`, and a journal without carries, read as before:
 the rule binds only its own step hash and generation. `advance accepted`

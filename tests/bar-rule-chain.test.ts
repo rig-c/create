@@ -51,7 +51,7 @@ function codes(p: JsonObject): Finding[] {
 test('a replacing entry names the active owner rule and becomes the active rule', () => {
   const p = project();
   amend(p, '2026-11-18T00:00:00Z', { rule });
-  const replacement = amend(p, '2026-11-19T00:00:00Z', { rule: { ...rule, threshold_px: 3 }, supersedes: { step: 'geometry', sha256: stepHash(current(p)), generation: 0 } });
+  const replacement = amend(p, '2026-11-19T00:00:00Z', { rule: { ...rule, threshold_px: 3 }, supersedes: { step: 'geometry', sha256: stepHash(current(p)), generation: 0, at: '2026-11-18T00:00:00Z' } });
   expect(codes(p)).toEqual([]);
   expect(activeOwnerRule(p, current(p), NOW)).toBe(replacement);
   expect(effectiveBar(p, current(p), NOW)).toBe('Bar at 2026-11-19T00:00:00Z.');
@@ -83,7 +83,7 @@ test('a carry binds the active rule to the revised generation; a typed entry wit
 });
 
 test.each([
-  ['a non-existent entry', (_p: JsonObject) => ({ step: 'geometry', sha256: '0'.repeat(64), generation: 0 })],
+  ['a non-existent entry', (_p: JsonObject) => ({ step: 'geometry', sha256: '0'.repeat(64), generation: 0, at: '2026-11-18T00:00:00Z' })],
   ['another step\'s entry', (p: JsonObject) => entryReference(amend(p, '2026-11-17T12:00:00Z', { rule }, 'other'))],
 ] as const)('supersedes naming %s is refused by name', (_name, target) => {
   const p = project();
@@ -108,6 +108,8 @@ test('a second entry superseding an already superseded rule is refused', () => {
 test('owner words recorded no later than the superseded rule are a named finding at rest', () => {
   const p = project();
   const first = amend(p, '2026-11-18T00:00:00Z', { rule });
+  // Within one generation the same time is the same entry (see the invalid entries below); a carried rule is not.
+  revise(p, '2026-11-17T12:00:00Z', first);
   amend(p, '2026-11-18T00:00:00Z', { rule: null, supersedes: entryReference(first) });
   expect(codes(p)).toEqual([expect.objectContaining({ code: 'BAR_AMENDMENT_CHRONOLOGY', path: 'plan.bar_amendments[1].at' })]);
 });
@@ -128,6 +130,15 @@ test.each([
     const { supersedes, ...rest } = second;
     arr(obj(p.plan).bar_amendments)[1] = { ...rest, supersedes };
   }, 'plan.bar_amendments[1]'],
+  ['a supersedes reference without the entry\'s at', (p: JsonObject) => {
+    const first = amend(p, '2026-11-17T00:00:00Z', { rule });
+    const { at: _at, ...partial } = entryReference(first);
+    amend(p, '2026-11-18T00:00:00Z', { rule: null, supersedes: partial });
+  }, 'plan.bar_amendments[1].supersedes'],
+  ['two entries sharing step, sha256, generation and at', (p: JsonObject) => {
+    const first = amend(p, '2026-11-17T00:00:00Z', { rule });
+    amend(p, '2026-11-17T00:00:00Z', { rule: { ...rule, threshold_px: 3 }, supersedes: entryReference(first) });
+  }, 'plan.bar_amendments[1]'],
   ['a superseding typed entry that is version one', (p: JsonObject) => {
     const first = amend(p, '2026-11-17T00:00:00Z', { rule });
     const second = amend(p, '2026-11-18T00:00:00Z', { rule: null, supersedes: entryReference(first) });
@@ -140,7 +151,7 @@ test.each([
 });
 
 test.each([
-  ['a missing rule', (p: JsonObject) => ({ step: 'geometry', sha256: stepHash(current(p)), generation: 1, carries: { step: 'geometry', sha256: '0'.repeat(64), generation: 0 } })],
+  ['a missing rule', (p: JsonObject) => ({ step: 'geometry', sha256: stepHash(current(p)), generation: 1, carries: { step: 'geometry', sha256: '0'.repeat(64), generation: 0, at: '2026-11-17T00:00:00Z' } })],
   ['a rule superseded before the revise', (p: JsonObject) => {
     const first = obj(arr(obj(p.plan).bar_amendments)[0]);
     revise(p, '2026-11-17T12:00:00Z', first);

@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { nextCommand } from '../src/next.ts';
-import { effectiveBar, entryReference, producerBarFinding } from '../src/plan-bar-amendments.ts';
+import { activeOwnerRule, effectiveBar, entryReference, producerBarFinding, referenceArgument } from '../src/plan-bar-amendments.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -181,7 +181,7 @@ test('typed bar replay is idempotent, conflicting replay refuses, and a revise c
   const carried = project(dir);
   const carriedPlan = obj(carried.plan);
   expect(arr(carriedPlan.bar_carries)).toEqual([{ step: 'motion', sha256: stepHash(step), generation: 1,
-    carries: { step: 'motion', sha256: stepHash(step), generation: 0 } }]);
+    carries: { step: 'motion', sha256: stepHash(step), generation: 0, at: new Date(EXAMPLE_NOW).toISOString() } }]);
   const revisedStep = arr(carriedPlan.steps).map(obj).find(row => row.id === 'motion')!;
   expect(producerBarFinding(dir, carried, revisedStep, EXAMPLE_NOW)).toBeUndefined();
   obj(obj(obj(arr(carriedPlan.bar_amendments)[0]).rule).subject).slot = 'other';
@@ -275,8 +275,7 @@ function barAmend(dir: string, words: string, extra: string[]): string[] {
 }
 
 function activeReference(dir: string): string {
-  const { step, sha256, generation } = entryReference(obj(arr(obj(project(dir).plan).bar_amendments).at(-1)));
-  return `${step}:${sha256}:${generation}`;
+  return referenceArgument(entryReference(obj(arr(obj(project(dir).plan).bar_amendments).at(-1))));
 }
 
 function failingRule(dir: string): void {
@@ -330,7 +329,7 @@ test('replacing the owner rule with the owner\'s words applies the new rule', ()
 });
 
 test.each([
-  ['a non-existent entry', () => `motion:${'0'.repeat(64)}:0`, 'BAR_AMENDMENT_SUPERSEDES_INVALID'],
+  ['a non-existent entry', () => `motion:${'0'.repeat(64)}:0:${new Date(EXAMPLE_NOW).toISOString()}`, 'BAR_AMENDMENT_SUPERSEDES_INVALID'],
   ['another step', (dir: string) => activeReference(dir).replace(/^motion:/, 'bones:'), 'BAR_AMENDMENT_SUPERSEDES_INVALID'],
 ] as const)('bar-amend --supersedes naming %s is refused before writing', (_name, reference, code) => {
   const dir = copy();
@@ -395,5 +394,54 @@ test('a second entry superseding an already superseded owner rule is refused at 
   write(dir, 'rule.json', { ...rule, threshold_px: 4 });
   expect(() => planCommand(barAmend(dir, 'Use four output pixels.', ['--rule-file', join(dir, 'rule.json')]), LATER + 2000))
     .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CONFLICT' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('A, then B superseding A, then C superseding B in one generation: replaying B appends nothing and C stays active', () => {
+  const dir = copy();
+  failingRule(dir);
+  const a = activeReference(dir);
+  const ruleFile = join(dir, 'rule.json');
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const commandB = barAmend(dir, 'Use three output pixels.', ['--rule-file', ruleFile, '--supersedes', a]);
+  expect(planCommand(commandB, LATER).exit).toBe(0);
+  const b = activeReference(dir);
+  write(dir, 'rule.json', { ...rule, threshold_px: 4 });
+  const commandC = barAmend(dir, 'Use four output pixels.', ['--rule-file', ruleFile, '--supersedes', b]);
+  expect(planCommand(commandC, LATER + 1000).exit).toBe(0);
+  const c = activeReference(dir);
+  const entries = arr(obj(project(dir).plan).bar_amendments).map(obj);
+  expect(entries.map(entry => entry.generation)).toEqual([0, 0, 0]);
+  expect(new Set(entries.map(entry => referenceArgument(entryReference(entry)))).size).toBe(3);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  // B's command, replayed byte for byte: its rule file and owner words again.
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const replayB = barAmend(dir, 'Use three output pixels.', ['--rule-file', ruleFile, '--supersedes', a]).filter(arg => arg !== '--json');
+  const replayed = planCommand(replayB, LATER + 2000);
+  expect(replayed.exit).toBe(0);
+  expect(replayed.stdout).toBe(`plan: bar motion already recorded as ${b}; replaced by ${c}`);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  expect(referenceArgument(entryReference(activeOwnerRule(project(dir), motionStep(dir), LATER + 2000)!))).toBe(c);
+  expect(obj(activeOwnerRule(project(dir), motionStep(dir), LATER + 2000)!.rule).threshold_px).toBe(4);
+});
+
+test('a second entry naming A after B replaced it is refused, and replaying the active rule\'s own command is a no-op', () => {
+  const dir = copy();
+  failingRule(dir);
+  const a = activeReference(dir);
+  const ruleFile = join(dir, 'rule.json');
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const commandB = barAmend(dir, 'Use three output pixels.', ['--rule-file', ruleFile, '--supersedes', a]);
+  expect(planCommand(commandB, LATER).exit).toBe(0);
+  const b = activeReference(dir);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  write(dir, 'rule.json', { ...rule, threshold_px: 4 });
+  expect(() => planCommand(barAmend(dir, 'Use four output pixels.', ['--rule-file', ruleFile, '--supersedes', a]), LATER + 1000))
+    .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SUPERSEDES_INVALID', message: expect.stringContaining(`name ${b}`) }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const replayed = planCommand(barAmend(dir, 'Use three output pixels.', ['--rule-file', ruleFile, '--supersedes', a]).filter(arg => arg !== '--json'), LATER + 2000);
+  expect(replayed.exit).toBe(0);
+  expect(replayed.stdout).toBe(`plan: bar motion already recorded as ${b}`);
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
 });

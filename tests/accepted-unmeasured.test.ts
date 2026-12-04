@@ -896,7 +896,7 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
       amended_bar: 'Measure the tip sway.', by: 'operator', at: new Date(EXAMPLE_NOW - seconds * 1000).toISOString(),
       reason: 'Relay the owner.', verbatim: `Owner words ${seconds}.` };
   };
-  const reference = (row: JsonObject) => ({ step: obj(row.step).id as string, sha256: row.sha256 as string, generation: 0 });
+  const reference = (row: JsonObject) => ({ step: obj(row.step).id as string, sha256: row.sha256 as string, generation: 0, at: row.at });
   const first = entry('motion', 40, { rule: rule(3) });
   const bones = entry('bones', 30, { rule: rule(2) });
   const replacement = entry('motion', 20, { rule: rule(2), supersedes: reference(first) });
@@ -910,7 +910,7 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
     plan.bar_carries = [{ step: 'motion', sha256: stepHash(motion), generation: 1, carries: reference(replacement) }];
   }
   save(dir, project);
-  const cite = (row: JsonObject) => ({ ...reference(row), at: row.at });
+  const cite = reference;
   const expected: JsonObject[] = [
     { step: 'motion', rule: rule(3), entry: cite(first), verbatim: 'Owner words 40.', state: 'replaced', replaced_by: cite(replacement) },
     { step: 'bones', rule: rule(2), entry: cite(bones), verbatim: 'Owner words 30.', state: 'withdrawn', withdrawn_by: cite(withdrawal), words: 'Owner words 10.' },

@@ -11,6 +11,7 @@ import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINC
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
 import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkStandingReviewComments } from './check-review-comments.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
@@ -1038,6 +1039,8 @@ interface CheckOptions {
   /** Report bytes to publish with the final advance after candidate validation. */
   pendingPartsCheck?: PendingPartsCheck;
   readOnly?: boolean;
+  /** Reader entry points can check pending comments on the accepted project's bound Review job. */
+  includeLiveReviewComments?: boolean;
   recordReads?: boolean;
   recordPublication?: boolean;
   /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
@@ -1431,6 +1434,9 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       else warnings.push(open);
     } else warnings.push(open);
   }
+  if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {
+    checkStandingReviewComments(dir, project, options.now, refusals, warnings);
+  }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {
     if (!isObject(raw) || raw.stage !== PARTS_REVIEW || isCurrentPartsSignoff(raw) || typeof raw.draft_id !== 'string') continue;
@@ -1563,7 +1569,7 @@ export function formatReport(report: CheckReport): string {
   const warningCount = n(report.warnings.length, 'warning');
   if (!report.ok) {
     lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
-  } else if (report.warnings.some(isOpenOutputCommentFinding)) {
+  } else if (report.warnings.some(warning => isOpenOutputCommentFinding(warning) || warning.code === 'OUTPUT_COMMENT_UNINGESTED')) {
     lines.push(`open output comments: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {
     lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);

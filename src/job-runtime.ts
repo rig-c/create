@@ -47,7 +47,7 @@ export function candidateAttachFailure(error: unknown, root: string): Refusal | 
 }
 
 async function run(): Promise<void> {
-  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; includeImages?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate };
+  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; includeImages?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate; projectHash?: string };
   const root = resolve(input.root);
   switch (process.argv[2]) {
     case 'progress': {
@@ -91,8 +91,10 @@ async function run(): Promise<void> {
       break;
     }
     case 'standing-acts': {
-      const { acts } = await listCreateJobActs(root);
-      console.log(JSON.stringify(acts.filter(act => act.kind === 'comments')));
+      const { acts } = await listCreateJobActs(root, undefined, undefined, { projectHash: input.projectHash });
+      console.log(JSON.stringify(acts.map(({ actId, at, command, runnable_command, recordedOutput }) => ({
+        actId, at, command, runnable_command, recordedOutput,
+      }))));
       break;
     }
     case 'acts': {

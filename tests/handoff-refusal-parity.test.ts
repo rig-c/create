@@ -1,19 +1,24 @@
-import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, setSystemTime, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
-import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
+import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
 import { COMMENT_NO_CHANGE_OWNER_REPLY_SINCE } from '../src/comment-closures.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { openCreateJob, openCurrentPublication } from '../src/job-host.ts';
 import { currentPartsPublicationVersion, jobHash, jobPrivateRoot, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import { inspectCurrentPublication } from '../src/job-publication.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
+import type { NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
@@ -75,8 +80,10 @@ function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[]
 }
 
 function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
-  const checked = check(dir);
-  const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
+  return expectParityResults(check(dir), cli(dir, 'handoff', '--json', ...rigArgs), expected);
+}
+
+function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnType<typeof run>, expected: FindingKey[]): CheckReport {
   expect(checked.code, checked.stderr || checked.stdout).toBe(1);
   const report = JSON.parse(checked.stdout) as CheckReport;
   expect(report.ok).toBe(false);
@@ -570,3 +577,136 @@ test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an inter
   checkedWithoutRefusals(dir);
   expectHandoffOnlyRefusal(dir, 'HANDOFF_RIG_STEP_PENDING', 'plan.steps[bones].status');
 }, 15_000);
+
+const LIVE_REVIEW_CUTOFF = Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE);
+const LIVE_NOW = LIVE_REVIEW_CUTOFF + 60_000;
+const LIVE_CLI = join(import.meta.dir, 'cli-at.ts');
+const RENDER_RUN = 'check/idle_frames/render-run.json';
+
+async function liveCommand(cwd: string, command: string[], env = process.env) {
+  const child = Bun.spawn(command, { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
+function liveCli(dir: string, args: string[], at = LIVE_NOW) {
+  return liveCommand(dir, [process.execPath, ...jobRuntimeExecArgv(), LIVE_CLI, new Date(at).toISOString(), ...args, dir, '--json']);
+}
+
+async function submitDirectionComment(host: JobOwnerHost, at: number): Promise<string> {
+  const { publication, generation } = host.session.status();
+  if (!publication) throw new Error('Review did not publish the direction output');
+  const { publicationId, source } = publication;
+  expect(source.selector).toMatchObject({ kind: 'current', output: 'direction' });
+  const url = `${host.origin}/jobs/${host.session.jobId}/ui`;
+  const headers = { origin: host.origin, 'X-Review-Capability': host.session.hostCredentials().ui, 'content-type': 'application/json' };
+  const post = async (route: string, body: object): Promise<JsonObject> =>
+    (await fetch(`${url}/${route}`, { method: 'POST', headers, body: JSON.stringify(body) })).json() as Promise<JsonObject>;
+  const pageId = randomUUID();
+  const displayed = await post('displayed', { publicationId, pageId, sourceHash: source.sourceHash });
+  expect(displayed.ok).toBe(true);
+  setSystemTime(new Date(at));
+  try {
+    const reply = await post('acts', {
+      publicationId, pageId, displayedNonce: obj(displayed.value).displayedNonce,
+      expectedGeneration: generation, submissionId: randomUUID(), kind: 'comments',
+      value: { comments: [{ text: 'Please rerender the synthetic direction frames from the retained build.' }] },
+    });
+    expect(reply).toMatchObject({ ok: true, value: { kind: 'comments', at: new Date(at).toISOString() } });
+    return String(obj(reply.value).actId);
+  } finally { setSystemTime(); }
+}
+
+async function expectReviewAwait(dir: string, actId: string): Promise<void> {
+  const next = await liveCli(dir, ['next']);
+  expect(next.code, next.stderr || next.stdout).toBe(0);
+  const report = JSON.parse(next.stdout) as NextReport;
+  expect(report).toMatchObject({ stage: 'accepted', accepted: false });
+  expect(report.awaits).toContain(`review_comments[${actId}]`);
+  expect(report.moves.some(move => move.command?.includes(`--from-review ${actId}`))).toBe(true);
+  expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+}
+
+test.each([['before', -1], ['at', 0]] as const)(
+  '#1490 shares live Review findings %s the cutoff and withholds the handoff move', async (_label, offset) => {
+    const dir = join(realpathSync(tempDir()), 'project');
+    cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+    const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, LIVE_REVIEW_CUTOFF - 2);
+    const projectFile = join(dir, 'project.json');
+    const finding = { code: 'OUTPUT_COMMENT_UNINGESTED', path: 'review_acts' };
+    try {
+      await openCurrentPublication(dir, host, 'direction', LIVE_REVIEW_CUTOFF - 2);
+      const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF + offset);
+      const before = readFileSync(projectFile);
+      const checked = await liveCli(dir, ['interview', '--check']);
+      const handedOff = await liveCli(dir, ['handoff']);
+      const severity = offset < 0 ? 'warnings' : 'refusals';
+      const { [severity]: findings } = JSON.parse(checked.stdout) as CheckReport;
+      expect(findings).toEqual([expect.objectContaining({
+        ...finding, message: expect.stringContaining(`comment --from-review ${actId}`),
+      })]);
+      if (offset < 0) {
+        expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+        expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+        expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, warnings: findings });
+      } else {
+        expectParityResults(checked, handedOff, [finding]);
+      }
+      await expectReviewAwait(dir, actId);
+      expect(readFileSync(projectFile)).toEqual(before);
+
+      if (offset === 0) {
+        const ingested = await liveCli(dir, ['comment', '--from-review', actId]);
+        expect(ingested.code, ingested.stderr || ingested.stdout).toBe(0);
+        const receipt = obj(arr(load(projectFile).review_acts).at(-1));
+        expect(receipt).toMatchObject({ actId, kind: 'comments', comment: 0 });
+        expectParityResults(
+          await liveCli(dir, ['interview', '--check']),
+          await liveCli(dir, ['handoff']),
+          [OPEN_COMMENT],
+        );
+
+        const current = join(dir, 'outputs/direction');
+        const staged = join(dir, 'outputs/direction.next');
+        cpSync(current, staged, { recursive: true });
+        const frames = join(staged, 'check/idle_frames');
+        rmSync(frames, { recursive: true });
+        mkdirSync(frames);
+        const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
+        const rendered = await liveCommand(frames, [process.execPath, core, 'render', '--candidate', '../build', '--animation', 'idle',
+          '--fps', '12', '--max', '640', '--geometry', '--out', '.', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
+        { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(LIVE_REVIEW_CUTOFF / 1000)) });
+        expect(rendered.code, rendered.stderr || rendered.stdout).toBe(0);
+        expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
+        const recorded = await liveCli(dir, ['record', 'direction', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json']);
+        expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+        const after = binding(dir, `outputs/direction/${RENDER_RUN}`);
+        const closed = await liveCli(dir, ['comment', '--close', '0', '--act-sha256', String(receipt.sha256),
+          '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
+        expect(closed.code, closed.stderr || closed.stdout).toBe(0);
+        expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
+        const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+        expect(clear.code, clear.stderr || clear.stdout).toBe(0);
+        expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
+        const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
+        expect(ready.code, ready.stderr || ready.stdout).toBe(0);
+        expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+      }
+    } finally { host.stop(); }
+
+    const unavailable = { code: 'JOB_ACTS_READ_REFUSED', path: 'project.json' };
+    const offlineAt = offset < 0 ? LIVE_REVIEW_CUTOFF - 1 : LIVE_NOW + 1;
+    const checked = await liveCli(dir, ['interview', '--check'], offlineAt);
+    const handedOff = await liveCli(dir, ['handoff'], offlineAt);
+    if (offset < 0) {
+      expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+      expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+      expect(JSON.parse(checked.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
+      expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
+    } else {
+      expectParityResults(checked, handedOff, [unavailable]);
+    }
+  },
+);

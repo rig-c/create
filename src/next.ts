@@ -64,13 +64,14 @@ import {
   resolveDiffMapPartsFile,
   validateDiffMapRecord,
 } from './diff-map.ts';
-import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
+import { partsStructureSnapshot, shellWord } from './job-acts.ts';
+import { OUTPUT_COMMENT_UNINGESTED_SINCE, readStandingReviewComments } from './check-review-comments.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { isScratchBindingPath } from './scratch-bindings.ts';
-import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
-import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
+import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
+import { beginJobProgress } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
@@ -2850,7 +2851,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
       try {
-        handoff(dir, null, now);
+        handoff(dir, null, now, { includeLiveReviewComments: false });
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         if (error.code === 'OUTPUT_STALE') return result;
@@ -4186,22 +4187,17 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   };
 }
 
-function withStandingReviewComments(dir: string, report: NextReport): NextReport {
-  let acts: PendingJobAct[];
+function withStandingReviewComments(dir: string, report: NextReport, now: number): NextReport {
+  const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
-  try {
-    if (!readWriterBinding(dir)) return report;
-    const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
-      stdin: Buffer.from(JSON.stringify({ root: dir })), stdout: 'pipe', stderr: 'ignore', timeout: 4_000,
-    });
-    if (!child.success) throw new Error('Review act listing failed');
-    acts = JSON.parse(child.stdout.toString()) as PendingJobAct[];
-  } catch {
-    const warning: Finding = {
-      code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
-      message: `project.json: could not read pending comments from the bound Review host; restore the host and run ${readCommand}`,
-    };
-    return { ...report, warnings: [...(report.warnings ?? []), warning] };
+  const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
+  const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
+    || (unavailable !== undefined && now >= Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE) && report.moves.some(isHandoff)));
+  if (blocked) {
+    report = { ...report, accepted: false, moves: report.moves.filter(move => !isHandoff(move)) };
+  }
+  if (unavailable) {
+    return { ...report, warnings: [...(report.warnings ?? []), unavailable] };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {
@@ -4224,7 +4220,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now));
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now), now);
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

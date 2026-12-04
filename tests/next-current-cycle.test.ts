@@ -24,7 +24,7 @@ import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import { stepPlanCommand } from '../src/step-plans.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { arr, obj, step } from './fixtures.ts';
-import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+import { gitEnv, run, tempDir, treeDigest, type Run } from './helpers.ts';
 
 const requireCore = createRequire(import.meta.url);
 const { decodePng } = requireCore('@rig-c/core/plate') as { decodePng: (bytes: Uint8Array) => { width: number; height: number; data: Uint8Array } };
@@ -485,6 +485,21 @@ if (process.argv[2] === '--render-picked-candidate') {
 } else if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
 } else {
+  // Register suite cleanup before running either test so the second can copy the seed.
+  const unsignedRoot = tempDir('rig-create-current-unsigned-', { scope: 'suite' });
+  let unsignedReplay: Readonly<{ dir: string; result: Readonly<Run> }> | undefined;
+
+  function getUnsignedReplay(): NonNullable<typeof unsignedReplay> {
+    if (unsignedReplay) return unsignedReplay;
+
+    const walkRoot = join(unsignedRoot, 'walk');
+    const result = run([process.execPath, import.meta.path, '--replay-current-example', walkRoot, '--skip-signoffs'], unsignedRoot, gitEnv());
+    const seed = { dir: join(walkRoot, 'example-current'), result };
+    // Keep the accepted tree as a copy source. Each amendment writes to its own project.
+    if (result.code === 0 && result.stderr === '') unsignedReplay = seed;
+    return seed;
+  }
+
   test('#1375 next withholds --retain-parts-check on stale Parts with explicit status rows', () => {
     const { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove, part } = partsBoundary(true);
     const before = retainMove(next());
@@ -569,8 +584,7 @@ if (process.argv[2] === '--render-picked-candidate') {
   }, 120_000);
 
   test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs', () => {
-    const root = tempDir();
-    const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay-nosign'), '--skip-signoffs'], root, gitEnv());
+    const { result } = getUnsignedReplay();
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
     expect(result.stderr).toBe('');
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
@@ -752,10 +766,8 @@ if (process.argv[2] === '--render-picked-candidate') {
 
   test('#1062 an unsigned current project walked to accepted recovers from amendments without signoff stops', () => {
     const root = tempDir();
-    const walkRoot = join(root, 'walk');
-    const walkResult = run([process.execPath, import.meta.path, '--replay-current-example', walkRoot, '--skip-signoffs'], root, gitEnv());
+    const { dir: walkedDir, result: walkResult } = getUnsignedReplay();
     expect(walkResult.code, `${walkResult.stdout}\n${walkResult.stderr}`).toBe(0);
-    const walkedDir = join(walkRoot, 'example-current');
     const walkedRecord = JSON.parse(readFileSync(join(walkedDir, 'project.json'), 'utf8')) as JsonObject;
     expect(walkedRecord.stage).toBe('accepted');
     expect(asArray(walkedRecord.signoffs)).toEqual([]);

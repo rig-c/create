@@ -575,7 +575,9 @@ test('#1485 an older rig comment cannot close on an unsealed config and can stil
   const { dir, path, closeArgs, closeAfter } = rigConfigComment(false);
   const after = writeDiskFile(dir, path, '{"pose":"after"}\n');
   expectRefusedByteIdentical(dir, () => closeAfter(path, after), 'COMMENT_CLOSURE_AFTER_UNRELATED');
-  expect(commentCommand([...closeArgs, '--no-change', '--reason', 'Keep the reviewed rig as is.'], testClock.now()).exit).toBe(0);
+  testClock.set(testClock.now() + 1_000);
+  const reason = 'Keep the reviewed rig as is.';
+  expect(commentCommand([...closeArgs, '--no-change', '--reason', reason, ...noChangeReply(dir, closeArgs[4]!, reason)], testClock.now()).exit).toBe(0);
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ status: 'current', closed: true })]);
 });
 
@@ -1053,8 +1055,10 @@ test('#1354 no-change CLI closure checks clean and replays exactly', () => {
 
   const check = cli(['interview', '--check', dir, '--json'], dir, {});
   expect(check.code, check.stderr || check.stdout).toBe(0);
+  // The synthetic Review binding has no live host to list pending comments.
   expect(JSON.parse(check.stdout)).toMatchObject({
-    ok: true, refusals: [], warnings: [], comments: [expect.objectContaining(closed)],
+    ok: true, refusals: [], warnings: [expect.objectContaining({ code: 'JOB_ACTS_READ_REFUSED', path: 'project.json' })],
+    comments: [expect.objectContaining(closed)],
   });
 });
 

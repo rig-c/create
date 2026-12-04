@@ -2014,6 +2014,15 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | Code | Refuses when | Remedy |
 | --- | --- | --- |
 | `BAR_AMENDMENT_INVALID` | plan.bar_amendments contains malformed, duplicate, future, hash-mismatched, out-of-order or generation-unbound entries; the entire journal grants no effective bar | Restore the original journal and use plan bar-amend. |
+| `BAR_AMENDMENT_RULE_INVALID` | The typed rule file is malformed or uses an unsupported producer metric, selector, comparator or threshold | Supply a `rig-parts-visible-sway/1` rule through `plan bar-amend --rule-file`. |
+| `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
+| `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
+| `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |
+| `VISIBLE_SWAY_STALE` | The reading cannot be tied to its recorded report and model SHA-256 | Restore the exact report and model or produce and record fresh evidence. |
+| `VISIBLE_SWAY_SUBJECT_MISMATCH` | The producer selected a different character, part, slot or attachment than the owner rule | Correct the Parts requirement selector and record a fresh report. |
+| `VISIBLE_SWAY_THRESHOLD_MISMATCH` | The producer used a different threshold than the owner rule | Use the threshold from the owner rule and record a fresh report. |
+| `VISIBLE_SWAY_UNMEASURED` | The required reading is a producer SKIP | Resolve the producer's reason and record a measured result. |
+| `VISIBLE_SWAY_FAILED` | The producer measured visible sway and issued FAIL on the active owner rule | Correct the output and record a passing Parts check. |
 | `BAR_AMENDMENT_SCOPE` | the selected step is finished or lacks an original bar | Select one unfinished step with a bar. |
 | `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words or amended bar for the same step hash and generation | Preserve the original entry and replay its original input files. |
 | `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and its exact recorded inputs. |

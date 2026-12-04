@@ -831,3 +831,36 @@ test('a changed bound direction report cannot mint an acceptance receipt', () =>
   expect(() => advanceCommand(['accepted', dir], EXAMPLE_NOW)).toThrow(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_INCOMPLETE' }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
+
+test.each([
+  { status: 'FAIL', excursion_px: 0, frames_measured: 2, frames_excluded: 0,
+    sampling: { start_s: 0, end_s: 1, fps: 2, physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64),
+      viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 } } },
+  { status: 'SKIP', reason: 'missing_idle', frames_measured: 0, frames_excluded: 0, sampling: null },
+] as JsonObject[])('acceptance and handoff retain the producer visible-sway outcome %j', reading => {
+  const { dir, project } = workedProject();
+  const path = reportPaths.rig;
+  const report = read(dir, path);
+  report.visible_sway = { spec: 'rig-parts-visible-sway/1', clip: 'idle', metric: 'peak_to_peak_tip_minus_root_x',
+    unit: 'output_px', comparator: 'gte', threshold_px: 2, model_sha256: obj(report.build).model_sha256!,
+    subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, ...reading };
+  const bytes = Buffer.from(partsJson(report));
+  const report_sha256 = sha(bytes);
+  writeFileSync(join(dir, path), bytes);
+  const rig = obj(obj(project.current).rig);
+  rig.report = { path, sha256: report_sha256 };
+  const files = arr(rig.files).map(obj);
+  Object.assign(files.find(file => file.path === path)!, { sha256: report_sha256, bytes: bytes.length });
+  rig.files_sha256 = outputSetHash(files.map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
+  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(rig), files_sha256: rig.files_sha256 });
+  beforeAcceptanceWithoutPost(dir, project);
+  const accepted = accept(dir);
+  const handoff = handoffJson(dir);
+  const common = { name: 'VISIBLE_SWAY', status: reading.status, report: path, report_sha256, field: 'visible_sway' };
+  const field = reading.status === 'SKIP' ? 'unmeasured' : 'measured';
+  const expected = reading.status === 'SKIP' ? { ...common, reason: reading.reason }
+    : { ...common, excursion_px: 0, threshold_px: 2, unit: 'output_px' };
+  expect(arr(accepted[field])).toContainEqual(expected);
+  expect(arr(handoff[field])).toContainEqual(expected);
+});

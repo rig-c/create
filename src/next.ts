@@ -2477,6 +2477,10 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 }
 
 export function nextProject(projectDirArg: string, now: number = Date.now(), onGeneratorProvenance?: (notice: string) => void): NextReport {
+  return withVisibleSwayRemedies(projectNext(projectDirArg, now, onGeneratorProvenance));
+}
+
+function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?: (notice: string) => void): NextReport {
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
   let layerInputPaths: readonly string[] = [];
@@ -4333,6 +4337,16 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
     ];
   });
   return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
+}
+
+function withVisibleSwayRemedies(report: NextReport): NextReport {
+  const findings = [...report.refusals, ...(report.warnings ?? [])].filter(finding => finding.code.startsWith('VISIBLE_SWAY_'));
+  if (!findings.length) return report;
+  const moves: NextMove[] = findings.map(finding => {
+    const field = 'path' in finding ? finding.path : finding.field;
+    return { role: 'agent', command: null, field, awaits: field, act: finding.message };
+  });
+  return { ...report, moves: [...moves, ...report.moves] };
 }
 
 /**

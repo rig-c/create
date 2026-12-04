@@ -1,6 +1,8 @@
 import { asArray, isObject, type Finding } from './check.ts';
 import { checkpointGeneration } from './plan-history.ts';
 import { stepHash } from './step-hash.ts';
+import { stageOfStep } from './stages.ts';
+import { currentVisibleSway, evaluateVisibleSway, readVisibleSwayRule, type SwayOutput } from './visible-sway.ts';
 import type { JsonObject } from './templates.ts';
 
 /** Policy amendments never change the authored step or its approval hash. */
@@ -18,8 +20,11 @@ export function collectBarAmendments(project: JsonObject, refusals: Finding[], n
   if (!Array.isArray(plan.bar_amendments)) { fail('plan.bar_amendments'); return []; }
   for (const [index, raw] of plan.bar_amendments.entries()) {
     const path = `plan.bar_amendments[${index}]`;
-    if (!isObject(raw) || Object.keys(raw).sort().join(',') !== 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim'
-      || raw.schema !== 'rig-create/bar-amendment@1' || !isObject(raw.step)
+    const typed = isObject(raw) && raw.schema === 'rig-create/bar-amendment@2';
+    if (!isObject(raw) || Object.keys(raw).sort().join(',') !== (typed
+      ? 'amended_bar,at,by,generation,reason,rule,schema,sha256,step,verbatim'
+      : 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim')
+      || (!typed && raw.schema !== 'rig-create/bar-amendment@1') || !isObject(raw.step)
       || typeof raw.step.id !== 'string' || !raw.step.id.trim() || !['rig', 'post'].includes(String(raw.step.phase))
       || typeof raw.step.bar !== 'string' || !raw.step.bar.trim() || raw.sha256 !== stepHash(raw.step)
       || !Number.isSafeInteger(raw.generation) || Number(raw.generation) < 0
@@ -29,6 +34,7 @@ export function collectBarAmendments(project: JsonObject, refusals: Finding[], n
       || !Number.isFinite(Date.parse(raw.at)) || Date.parse(raw.at) > now) {
       fail(path); continue;
     }
+    if (typed && (!readVisibleSwayRule(raw.rule) || !barRuleOutput(raw.step))) { fail(`${path}.rule`); continue; }
     const id = raw.step.id;
     const versions = asArray(plan.replaced).filter(entry => isObject(entry) && isObject(entry.step) && entry.step.id === id);
     const historical = versions[Number(raw.generation)];
@@ -47,8 +53,26 @@ export function collectBarAmendments(project: JsonObject, refusals: Finding[], n
 
 /** A later revision, even one restoring identical text, does not inherit policy. */
 export function effectiveBar(project: JsonObject, step: JsonObject, now = Date.now()): string {
-  const entry = collectBarAmendments(project, [], now).find(entry => isObject(entry.step)
+  const entry = activeBarAmendment(project, step, now);
+  return entry ? String(entry.amended_bar) : String(step.bar ?? '');
+}
+
+function activeBarAmendment(project: JsonObject, step: JsonObject, now: number): JsonObject | undefined {
+  return collectBarAmendments(project, [], now).find(entry => isObject(entry.step)
     && entry.step.id === step.id && entry.sha256 === stepHash(step)
     && entry.generation === checkpointGeneration(project, String(step.id)));
-  return entry ? String(entry.amended_bar) : String(step.bar ?? '');
+}
+
+export function barRuleOutput(step: JsonObject): SwayOutput | undefined {
+  if (step.phase === 'post') return 'direction';
+  if (step.phase === 'rig' && stageOfStep('rig', String(step.id)) !== 'parts') return 'rig';
+}
+
+export function producerBarFinding(dir: string, project: JsonObject, step: JsonObject, now: number): Finding | undefined {
+  const entry = activeBarAmendment(project, step, now);
+  const kind = barRuleOutput(step);
+  const rule = readVisibleSwayRule(entry?.rule);
+  if (!rule || !kind) return;
+  const { reading, finding } = currentVisibleSway(dir, project, kind);
+  return finding ?? evaluateVisibleSway(rule, reading, `plan.steps[${String(step.id)}].rule`);
 }

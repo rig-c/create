@@ -27,6 +27,7 @@ import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.
 import { withProjectRestore } from './project-carry.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
+import { currentVisibleSway } from './visible-sway.ts';
 import { rigKeypointsReceiptFinding } from './rig-keypoints-receipt.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
 import { sorted } from './step-hash.ts';
@@ -1387,6 +1388,11 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       const { findings } = compareMotionPlanFacts(dir, project, facts, { path, sha256: frames?.sha256 }, comparePeriod);
       findingsForDate.push(...findings);
     }
+  }
+  for (const kind of ['rig', 'direction'] as const) {
+    if (!nodes.has(kind)) continue;
+    const { finding } = currentVisibleSway(dir, project, kind);
+    if (finding) refusals.push(finding);
   }
   const parts = nodes.get('parts');
   if (parts) {

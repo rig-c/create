@@ -18,7 +18,8 @@ import { advanceArrivalInterviewStage, canonicalProjectStage, hasStageOrder, int
 import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, partsCheckLines, partsCheckRecord, recordedPartsCheck, type PendingPartsCheck } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
-import { collectAcceptanceOutcomes } from './unmeasured.ts';
+import { collectAcceptanceOutcomes, measuredVisibleSway } from './unmeasured.ts';
+import { producerBarFinding } from './plan-bar-amendments.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const PROGRESS_HELP = `advance:
@@ -184,6 +185,8 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       retainAdvanceDirectionPublication(dir, project, entry);
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
+      const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true);
+      if (sway.length > 0) entry.measured = sway;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
       // The candidate check below validates these closures before acceptance can be written.
       const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)
@@ -253,6 +256,10 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     const invalid = statusTransitionFinding(entry, `plan.steps[${positional[0]}].status_history`);
     if (invalid !== null) refuse(invalid.code, invalid.message);
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);
+    if (entry.status === 'done') {
+      const policy = producerBarFinding(dir, project, step, now);
+      if (policy) refuse(policy.code, policy.message);
+    }
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;
     const subject = toolSubject('step-status', `${positional[0]!} ${String(entry.from_status)} -> ${String(entry.status)}`);

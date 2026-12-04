@@ -867,6 +867,18 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
+An unfinished current-path rig, motion or direction step can opt in to a
+typed Parts visible-sway bar with `plan bar-amend --rule-file <json>` alongside
+the operator, reason, owner quote and bar wording. The rule is bound to the
+step's current digest and generation. Its fields are `spec`
+(`rig-parts-visible-sway/1`), `metric` (`peak_to_peak_tip_minus_root_x`),
+`unit` (`output_px`), `comparator` (`gte`), `threshold_px` (strictly above
+0.5), and `subject` with `part`, `slot`, `attachment` and optional
+`character`. Parts check must supply a PASS on that exact subject and
+threshold in the bound report. A measured reading appears with its value
+and threshold in acceptance and handoff. A SKIP carries the producer's
+reason as unmeasured.
+
 [parts-compose]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 

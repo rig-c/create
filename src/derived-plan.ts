@@ -93,7 +93,7 @@ export function derivedStatusReader(dir: string, project: JsonObject, now: numbe
       checked = { warnings, refusals: currentFindings(dir, project, warnings) };
     }
     const result = fresh && checked !== undefined
-      && !declaredStepOutputFinding(dir, project, { id: 'current', kind, steps: group, checked });
+      && !declaredStepOutputFinding(dir, project, { id: 'current', kind, steps: group, checked, now });
     completed.set(kind, result);
     return result;
   };

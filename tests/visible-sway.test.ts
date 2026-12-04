@@ -1,0 +1,148 @@
+import { expect, test } from 'bun:test';
+import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { checkProject } from '../src/check.ts';
+import { sha256 } from '../src/current.ts';
+import { nextCommand } from '../src/next.ts';
+import { producerBarFinding } from '../src/plan-bar-amendments.ts';
+import { planCommand } from '../src/plan-writers.ts';
+import { recordCommand } from '../src/record.ts';
+import { handoffCommand } from '../src/review.ts';
+import { stepHash } from '../src/step-hash.ts';
+import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { collectAcceptanceOutcomes, measuredVisibleSway } from '../src/unmeasured.ts';
+import { VISIBLE_SWAY_SPEC } from '../src/visible-sway.ts';
+import { arr, obj } from './fixtures.ts';
+import { tempDir } from './helpers.ts';
+
+const RIG = 'outputs/rig';
+const STAGED = 'outputs/rig.next';
+const REPORT = 'check/check.json';
+const RUN = 'check/check-run.json';
+const CONFIG = 'specs/rig/config.json';
+const rule = {
+  spec: VISIBLE_SWAY_SPEC, metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px', comparator: 'gte',
+  subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
+};
+const reasons = { status: 'SKIP', reason: 'missing_idle', frames_measured: 0, frames_excluded: 0, sampling: null };
+const samples = {
+  frames_measured: 2, frames_excluded: 0,
+  sampling: { start_s: 0, end_s: 1, fps: 2, physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64),
+    viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 } },
+};
+const project = (dir: string): JsonObject => read(dir, 'project.json');
+const read = (dir: string, path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
+const write = (dir: string, path: string, data: JsonObject): void => writeFileSync(join(dir, path), JSON.stringify(data));
+const check = (dir: string) => checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+const handoff = (dir: string) => handoffCommand([dir, '--json'], EXAMPLE_NOW);
+const record = (dir: string) => recordCommand(['rig', dir, '--from', STAGED, '--config', CONFIG, '--json'], EXAMPLE_NOW);
+
+function copy(): string {
+  const dir = join(tempDir(), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  return dir;
+}
+
+/** Plant an internally bound Parts shape without reimplementing the instrument. */
+function stageReport(dir: string, reading: JsonObject) {
+  cpSync(join(dir, RIG), join(dir, STAGED), { recursive: true });
+  const reportPath = `${STAGED}/${REPORT}`;
+  const report = read(dir, reportPath);
+  report.visible_sway = { ...rule, clip: 'idle', model_sha256: obj(report.build).model_sha256!, ...reading };
+  write(dir, reportPath, report);
+  const runPath = `${STAGED}/${RUN}`;
+  const run = read(dir, runPath);
+  const row = arr(run.outputs).map(obj).find(row => row.path === 'check.json')!;
+  row.sha256 = sha256(readFileSync(join(dir, reportPath)));
+  write(dir, runPath, run);
+}
+
+test.each([{ status: 'PASS', excursion_px: 2 }, { status: 'FAIL', excursion_px: 0 }])(
+  'record and handoff carry a numeric visible sway %j without deriving a measurement', reading => {
+    const dir = copy();
+    stageReport(dir, { ...samples, ...reading });
+    expect(JSON.parse(record(dir).stdout).visible_sway_required).toBe(true);
+    expect(check(dir).refusals).toEqual([]);
+    const expected = { name: 'VISIBLE_SWAY', field: 'visible_sway', unit: 'output_px', threshold_px: 2,
+      report: `${RIG}/${REPORT}`, ...reading };
+    expect(measuredVisibleSway(dir, project(dir), true)).toEqual([expect.objectContaining(expected)]);
+    const result = handoff(dir);
+    expect(result.exit, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout).measured).toContainEqual(expect.objectContaining(expected));
+  });
+
+test('SKIP is unmeasured, and a missing stamped report is refused by check and handoff', () => {
+  const dir = copy();
+  stageReport(dir, reasons);
+  expect(record(dir).exit).toBe(0);
+  const expected = expect.objectContaining({ name: 'VISIBLE_SWAY', status: 'SKIP', reason: 'missing_idle', field: 'visible_sway' });
+  expect(collectAcceptanceOutcomes(dir, project(dir), true).unmeasured).toContainEqual(expected);
+  expect(JSON.parse(handoff(dir).stdout).unmeasured).toContainEqual(expected);
+  const reportPath = `${RIG}/${REPORT}`;
+  const report = read(dir, reportPath);
+  delete report.visible_sway;
+  write(dir, reportPath, report);
+  const refusal = expect.objectContaining({ code: 'VISIBLE_SWAY_STALE', path: 'current.rig.report.visible_sway' });
+  expect(check(dir).refusals).toContainEqual(refusal);
+  const handedOff = handoff(dir);
+  expect(handedOff.exit).toBe(1);
+  expect(JSON.parse(handedOff.stdout).refusals).toContainEqual(refusal);
+  expect(JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout).moves.length).toBeGreaterThan(0);
+});
+
+test.each([
+  [{ ...reasons, spec: 'rig-parts-visible-sway/99' }, 'VISIBLE_SWAY_SPEC_UNSUPPORTED'],
+  [{ ...reasons, model_sha256: '0'.repeat(64) }, 'VISIBLE_SWAY_STALE'],
+  [{ ...reasons, reason: 'other' }, 'VISIBLE_SWAY_INVALID'],
+] as const)('record refuses malformed, stale or unknown readings before writing project bytes', (reading, code) => {
+  const dir = copy();
+  stageReport(dir, reading);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(() => record(dir)).toThrow(expect.objectContaining({ code }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('typed bar replay is idempotent, conflicting replay refuses, and a new generation clears the bar', () => {
+  const dir = copy();
+  const recordPath = 'project.json';
+  const draft = project(dir);
+  draft.stage = 'motion';
+  delete obj(draft.current).motion;
+  delete obj(draft.current).direction;
+  draft.advances = arr(draft.advances).filter(row => ['rigging', 'motion'].includes(String(obj(row).stage)));
+  write(dir, recordPath, draft);
+  for (const [name, text] of [['reason', 'Use a numeric producer bar.'], ['quote', 'Use two output pixels.'], ['bar', 'Measure the tip sway.']]) {
+    writeFileSync(join(dir, name!), text!);
+  }
+  write(dir, 'rule.json', rule);
+  const args = ['bar-amend', 'motion', dir, '--by', 'operator', '--reason-file', join(dir, 'reason'),
+    '--quote-file', join(dir, 'quote'), '--bar-file', join(dir, 'bar'), '--rule-file', join(dir, 'rule.json'), '--json'];
+  const result = planCommand(args, EXAMPLE_NOW);
+  expect(result.exit).toBe(0);
+  expect(JSON.parse(result.stdout).bar_amendments[0]).toMatchObject({ schema: 'rig-create/bar-amendment@2', rule, verbatim: 'Use two output pixels.' });
+  const bytes = readFileSync(join(dir, recordPath));
+  expect(planCommand(args, EXAMPLE_NOW).exit).toBe(0);
+  expect(readFileSync(join(dir, recordPath))).toEqual(bytes);
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  expect(() => planCommand(args, EXAMPLE_NOW)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CONFLICT' }));
+  expect(readFileSync(join(dir, recordPath))).toEqual(bytes);
+  cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+  const recordMotion = () => recordCommand(['motion', dir, '--from', 'outputs/motion.next'], EXAMPLE_NOW);
+  expect(recordMotion).toThrow(expect.objectContaining({ code: 'VISIBLE_SWAY_REQUIRED' }));
+  expect(readFileSync(join(dir, recordPath))).toEqual(bytes);
+  stageReport(dir, { ...samples, status: 'PASS', excursion_px: 2 });
+  expect(record(dir).exit).toBe(0);
+  expect(recordMotion().exit).toBe(0);
+  const p = project(dir);
+  const plan = obj(p.plan);
+  const step = arr(plan.steps).map(obj).find(row => row.id === 'motion')!;
+  expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)).toBeUndefined();
+  const amendment = obj(arr(plan.bar_amendments)[0]);
+  obj(obj(amendment.rule).subject).slot = 'other';
+  expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)?.code).toBe('VISIBLE_SWAY_SUBJECT_MISMATCH');
+  plan.replaced = [...(Array.isArray(plan.replaced) ? plan.replaced : []), {
+    step: structuredClone(step), sha256: stepHash(step), action: 'revised', at: new Date(EXAMPLE_NOW).toISOString(), by: 'operator',
+  }];
+  expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)).toBeUndefined();
+});

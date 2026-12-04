@@ -6,7 +6,7 @@ import { ownerLanguageFinding } from './owner-language.ts';
 import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
 import { checkScratchBindings } from './scratch-bindings.ts';
 import { checkPublicationGenerations } from './job-publication.ts';
-import { collectBarAmendments, effectiveBar } from './plan-bar-amendments.ts';
+import { collectBarAmendments, effectiveBar, producerBarFinding } from './plan-bar-amendments.ts';
 import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
@@ -545,7 +545,7 @@ type DeclaredStepOutput =
   | { id: 'seethrough'; boundLayers: string | undefined }
   | { id: 'motion'; stale: boolean }
   | { id: typeof PHYSICS_PLAN_STEP; step: Pick<Step, 'record'>; requireDeclaration: boolean }
-  | { id: 'current'; kind: CurrentKind; steps: readonly JsonObject[];
+  | { id: 'current'; kind: CurrentKind; steps: readonly JsonObject[]; now: number;
       checked: Pick<CheckReport, 'refusals' | 'warnings' | 'bound_layers'> };
 
 /**
@@ -584,6 +584,10 @@ export function declaredStepOutputFinding(dir: string, project: JsonObject, outp
       if (invalid) return invalid;
       const binding = boundAdvanceOutputFinding(dir, project, kind, 'complete plan work', checked);
       if (binding) return binding;
+      for (const step of steps) {
+        const policy = producerBarFinding(dir, project, step, output.now);
+        if (policy) return policy;
+      }
       if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {
         const inputs = { dir, project, refusals: [], warnings: [] };
         const boundLayers = checked.bound_layers ?? checkPreparedInputs(inputs, true, checkInputs(inputs, true)).boundLayers;
@@ -1328,6 +1332,14 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   };
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    for (const step of steps) {
+      const finding = producerBarFinding(dir, project, step.record, options.now);
+      if (!finding) continue;
+      const stageBound = step.phase === 'post' ? 'direction' : step.id === 'motion' ? 'motion' : 'rigging';
+      const crossed = cursor !== undefined && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) > STAGE_VALUES.indexOf(stageBound);
+      if (step.record.status === 'done' || crossed) refusals.push(finding);
+      else warnings.push(finding);
+    }
     if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
     if (membership >= 0) {

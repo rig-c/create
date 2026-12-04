@@ -1,4 +1,4 @@
-import { collectBarAmendments } from './plan-bar-amendments.ts';
+import { barRuleOutput, collectBarAmendments } from './plan-bar-amendments.ts';
 import { derivedPlanFields, derivedStatusReader, isCompactPlanStep } from './derived-plan.ts';
 import { checkpointGeneration, planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
@@ -17,14 +17,15 @@ import { approvalStageOfStep, hasStageOrder } from './stages.ts';
 import { stepHash } from './step-hash.ts';
 import type { JsonObject } from './templates.ts';
 import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
+import { readVisibleSwayRule } from './visible-sway.ts';
 import { CURRENT_POST_QUESTION } from './waypoints.ts';
 
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
   --rests-on <id,id,...> --bar <text>
   --physics-required | --no-physics-required (declare true or false on the rig constraints row)
-  bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
-  Amend one execution bar without changing the signed step.
+  bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> [--rule-file <json>]
+  Amend one execution bar without changing the signed step. An optional rule cites a bound Parts reading.
   For routine rows in newly created projects use plan add or replace <id> [<dir>] --by <drafter>.
   Routine rows omit status. For authored rows, add and replace require the phase, order, does, produces, rests-on and bar fields.
   Revise preserves the id and can update individual authored fields, including --bar on authored rows.
@@ -55,7 +56,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `plan.steps: ${why}; see plan help`, USAGE_EXIT);
   if (action === 'checkpoint-withdraw') usage('checkpoint-withdraw was removed; continue the step with step-status');
   if (!['add', 'revise', 'remove', 'replace', 'bar-amend'].includes(action ?? '')) usage('expected propose, feedback, add, revise, remove, replace or bar-amend');
-  const flags = ['--by', '--reason', '--reason-file', '--quote-file', '--bar-file', ...FIELDS.map(field => `--${field.replaceAll('_', '-')}`)];
+  const flags = ['--by', '--reason', '--reason-file', '--quote-file', '--bar-file', '--rule-file', ...FIELDS.map(field => `--${field.replaceAll('_', '-')}`)];
   for (let index = 1; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === '--checkpoint-proposed' || arg.startsWith('--checkpoint-proposed=')) {
@@ -90,14 +91,19 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   if (opts['--reason'] && action !== 'revise') usage('--reason belongs only to revise');
   if (amendingBar && (Object.keys(patch).length || !opts['--reason-file'] || !opts['--quote-file'])) usage('bar-amend needs reason-file and quote-file and takes no authored step fields');
   if (amendingBar !== (opts['--bar-file'] !== undefined)) usage('bar-amend requires bar-file; other actions do not accept it');
-  if (!amendingBar && (opts['--reason-file'] || opts['--quote-file'])) usage('reason-file and quote-file belong only to bar-amend');
-  const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file'] : [];
+  if (!amendingBar && (opts['--reason-file'] || opts['--quote-file'] || opts['--rule-file'])) usage('reason-file and quote-file belong only to bar-amend');
+  const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file', ...(opts['--rule-file'] ? ['--rule-file'] : [])] : [];
   if (inputFlags.some(flag => opts[flag] === '-')) usage('bar-amend needs retained files, not shared stdin');
   const inputs = inputFlags.map(flag => ({ file: opts[flag]!, text: readVerbatim(opts[flag]!) }));
   if (inputs.some(input => !input.text.trim())) usage('journal input files must contain nonempty text');
   const reason = inputs[0]?.text ?? '';
   const verbatim = inputs[1]?.text ?? '';
   const amendedBar = inputs[2]?.text ?? '';
+  let rule: ReturnType<typeof readVisibleSwayRule>;
+  if (inputs[3]) {
+    try { rule = readVisibleSwayRule(JSON.parse(inputs[3].text)); } catch { /* Refuse with the same named remedy. */ }
+    if (!rule) refuse('BAR_AMENDMENT_RULE_INVALID', 'plan.bar_amendments.rule: supply a supported Parts visible sway rule with an exact subject and threshold via --rule-file');
+  }
   if (action === 'remove' && Object.keys(patch).length) usage('remove takes no step fields');
   const completeRow = action === 'add' || action === 'replace';
   const authoredRow = ['does', 'produces', 'bar'].some(field => patch[field] !== undefined);
@@ -162,7 +168,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       const replay = journal.find(entry => isObject(entry.step) && entry.step.id === id
         && entry.sha256 === stepHash(previous!) && entry.generation === generation);
       if (replay) {
-        if (replay.by !== opts['--by'] || replay.reason !== reason || replay.verbatim !== verbatim || replay.amended_bar !== amendedBar) refuse('BAR_AMENDMENT_CONFLICT', `plan.bar_amendments: ${id} already has a different amendment; retain its original policy entry`);
+        if (replay.by !== opts['--by'] || replay.reason !== reason || replay.verbatim !== verbatim || replay.amended_bar !== amendedBar || JSON.stringify(readVisibleSwayRule(replay.rule)) !== JSON.stringify(rule)) refuse('BAR_AMENDMENT_CONFLICT', `plan.bar_amendments: ${id} already has a different amendment; retain its original policy entry`);
         return { stdout: json ? JSON.stringify(replay, null, 2) : `plan: bar ${id} already amended`, exit: 0 };
       }
       if (!previous || !['rig', 'post'].includes(String(previous.phase))
@@ -170,7 +176,11 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         || typeof previous.bar !== 'string' || !previous.bar.trim()) {
         refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
       }
-      plan.bar_amendments = [...journal, { schema: 'rig-create/bar-amendment@1', step: structuredClone(previous),
+      if (rule && (!hasStageOrder(project) || !barRuleOutput(previous))) {
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: choose a current-path unfinished rig, motion or post step with a bound-check producer`);
+      }
+      plan.bar_amendments = [...journal, { schema: rule ? 'rig-create/bar-amendment@2' : 'rig-create/bar-amendment@1', step: structuredClone(previous),
+        ...(rule ? { rule } : {}),
         sha256: stepHash(previous), generation, amended_bar: amendedBar, by: opts['--by']!, at, reason, verbatim }];
     } else {
       if (previous !== undefined) {

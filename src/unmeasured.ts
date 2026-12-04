@@ -5,6 +5,7 @@ import { currentFileBinding, outputRoot, sha256, type CurrentKind } from './curr
 import { MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from './direction-motion-seams.ts';
 import { PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2, partsCheckV2Report } from './parts-check.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
+import { currentVisibleSway, type SwayOutput } from './visible-sway.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 type ProducerRow<Status extends string> = {
@@ -20,6 +21,28 @@ type ProducerRow<Status extends string> = {
 // Stored rows can carry extra fields. Handoff renders detail when it is a string.
 export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'> & { detail?: Json };
 export type PassingBar = ProducerRow<'PASS'>;
+export type MeasuredSway = ProducerRow<'PASS' | 'FAIL'> & { excursion_px: number; threshold_px: number; unit: 'output_px' };
+const VISIBLE_SWAY_ROW = 'VISIBLE_SWAY';
+
+export function measuredVisibleSway(dir: string, project: JsonObject, includeDirection: boolean): MeasuredSway[] {
+  return (includeDirection ? ['rig', 'direction'] as const : ['rig'] as const).flatMap(kind => {
+    const { reading, source } = currentVisibleSway(dir, project, kind);
+    if (!source || !reading || reading.status === 'SKIP') return [];
+    return [{ name: VISIBLE_SWAY_ROW, status: reading.status, field: 'visible_sway', ...source,
+      excursion_px: reading.excursion_px, threshold_px: reading.threshold_px, unit: 'output_px' }];
+  });
+}
+
+function unmeasuredVisibleSway(dir: string, project: JsonObject, kind: SwayOutput): UnmeasuredRow[] {
+  const { reading, source } = currentVisibleSway(dir, project, kind);
+  return reading?.status === 'SKIP' && source
+    ? [{ name: VISIBLE_SWAY_ROW, status: 'SKIP', field: 'visible_sway', ...source, reason: reading.reason }] : [];
+}
+
+export function liveUnmeasuredSway(dir: string, project: JsonObject, includeDirection: boolean): UnmeasuredRow[] {
+  return (includeDirection ? ['rig', 'direction'] as const : ['rig'] as const)
+    .flatMap(kind => unmeasuredVisibleSway(dir, project, kind));
+}
 export type NotApplicableRow = Pick<UnmeasuredRow, 'name' | 'report' | 'report_sha256' | 'field'> & { reason: string };
 
 function hasProducerRowIdentity(row: JsonObject): boolean {
@@ -139,7 +162,7 @@ export function collectAcceptanceOutcomes(dir: string, project: JsonObject, noPo
     if (!bound) { complete = false; continue; }
     const skips = barRows(bound, kind === 'direction', 'SKIP');
     const seam = kind === 'direction' ? recordedDirectionMotionSeam(dir, project) : undefined;
-    rows.push(...skips.rows.filter(row => seam === undefined || row.name !== 'SEAM_OVER_MOTION'));
+    rows.push(...skips.rows.filter(row => seam === undefined || row.name !== 'SEAM_OVER_MOTION'), ...unmeasuredVisibleSway(dir, project, kind));
     complete &&= skips.complete && seam !== null;
     if (seam?.status === 'SKIP') rows.push({ ...seam, status: 'SKIP', code: MOTION_SEAMS_UNMEASURED });
   }

@@ -58,6 +58,8 @@ export interface WriterBinding {
   origin: string;
   fetchCapability: string;
   listenerIncarnation: string;
+  /** First installation time for this job, absent on legacy bindings. */
+  createdAt?: string;
 }
 
 export type PublicationResult = PackagePublicationResult | (RecordResult & { readonly selector?: never; readonly path?: never });

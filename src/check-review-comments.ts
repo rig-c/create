@@ -1,6 +1,6 @@
 import type { Finding } from './check.ts';
 import type { PendingJobAct } from './job-acts.ts';
-import { jobHash, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
+import { isPublicationTime, jobHash, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { jobRuntimeCommand } from './job-writer.ts';
 import { shellWord } from './shell-word.ts';
 import type { JsonObject } from './templates.ts';
@@ -17,10 +17,13 @@ export type StandingReviewComment = Pick<PendingJobAct, 'actId' | 'at' | 'comman
 
 export function readStandingReviewComments(dir: string, project?: JsonObject): {
   acts: StandingReviewComment[];
-  unavailable?: Finding;
+  unavailable?: { finding: Finding; bindingCreatedAt?: string };
 } {
+  let bindingCreatedAt: string | undefined;
   try {
-    if (!readWriterBinding(dir)) return { acts: [] };
+    const binding = readWriterBinding(dir);
+    if (!binding) return { acts: [] };
+    bindingCreatedAt = binding.createdAt;
     const projectHash = project === undefined ? undefined : jobHash(JSON.stringify(project));
     const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
       stdin: Buffer.from(JSON.stringify({ root: dir, projectHash })), stdout: 'pipe', stderr: 'ignore', timeout: 4_000,
@@ -31,16 +34,23 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
     }
   } catch { /* Report the read failure without exposing private host state. */ }
   return { acts: [], unavailable: {
-    code: unreadableCode, path: 'project.json',
-    message: `project.json: could not read pending comments from the bound Review host; restore the host and run rig-create job acts ${shellWord(dir)}`,
+    bindingCreatedAt,
+    finding: {
+      code: unreadableCode, path: 'project.json',
+      message: `project.json: could not read pending comments from the bound Review host; restore the host and run rig-create job acts ${shellWord(dir)}`,
+    },
   } };
 }
 
 export function checkStandingReviewComments(
-  dir: string, project: JsonObject, now: number, refusals: Finding[], warnings: Finding[],
+  dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[],
 ): void {
   const { acts, unavailable } = readStandingReviewComments(dir, project);
-  if (unavailable) (now < cutoff ? warnings : refusals).push(unavailable);
+  if (unavailable) {
+    const { bindingCreatedAt, finding } = unavailable;
+    const enforce = isPublicationTime(bindingCreatedAt) && Date.parse(bindingCreatedAt) >= cutoff;
+    (enforce ? refusals : warnings).push(finding);
+  }
   for (const act of acts) {
     if (act.recordedOutput === undefined) continue;
     (Date.parse(act.at) < cutoff ? warnings : refusals).push({

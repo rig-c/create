@@ -14,7 +14,7 @@ import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { openCreateJob, openCurrentPublication } from '../src/job-host.ts';
-import { currentPartsPublicationVersion, jobHash, jobPrivateRoot, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
+import { currentPartsPublicationVersion, JOB_BINDING_FILE, jobHash, jobPrivateRoot, publicationVersionHash, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
 import { inspectCurrentPublication } from '../src/job-publication.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
@@ -581,6 +581,7 @@ test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an inter
 const LIVE_REVIEW_CUTOFF = Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE);
 const LIVE_NOW = LIVE_REVIEW_CUTOFF + 60_000;
 const LIVE_CLI = join(import.meta.dir, 'cli-at.ts');
+const LIVE_REVIEWER = { id: 'synthetic-owner', role: 'owner' } as const;
 const RENDER_RUN = 'check/idle_frames/render-run.json';
 
 async function liveCommand(cwd: string, command: string[], env = process.env) {
@@ -635,10 +636,10 @@ function copyAcceptedProject(root: string): string {
   return dir;
 }
 
-async function publishDirectionForReview(dir: string): Promise<JobOwnerHost> {
-  const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, LIVE_REVIEW_CUTOFF - 2);
+async function publishDirectionForReview(dir: string, at = LIVE_REVIEW_CUTOFF - 2): Promise<JobOwnerHost> {
+  const host = await openCreateJob(dir, LIVE_REVIEWER, at);
   try {
-    await openCurrentPublication(dir, host, 'direction', LIVE_REVIEW_CUTOFF - 2);
+    await openCurrentPublication(dir, host, 'direction', at);
     return host;
   } catch (error) {
     host.stop();
@@ -675,26 +676,52 @@ test.each([['before', -1], ['at', 0]] as const)(
   },
 );
 
-test.each([['before', LIVE_REVIEW_CUTOFF - 1], ['after', LIVE_NOW + 1]] as const)(
-  '#1490 shares the stopped Review host finding %s the cutoff', async (_label, at) => {
+test.each([
+  ['created before the cutoff', LIVE_REVIEW_CUTOFF - 1],
+  ['created at the cutoff', LIVE_REVIEW_CUTOFF],
+  ['with no stored time', null],
+] as const)(
+  '#1490 dates a stopped Review host by its writer binding %s', async (_label, at) => {
     const dir = copyAcceptedProject(tempDir());
-    const host = await publishDirectionForReview(dir);
+    const openedAt = at ?? LIVE_REVIEW_CUTOFF;
+    const host = await publishDirectionForReview(dir, openedAt);
+    host.stop();
+
+    const stored = readWriterBinding(dir)!;
+    expect(stored.createdAt).toBe(new Date(openedAt).toISOString());
+    if (at === null) {
+      const { createdAt: _createdAt, ...legacyBinding } = stored;
+      writePrivateJson(join(dir, JOB_BINDING_FILE), legacyBinding, true);
+    }
+
+    const restarted = await openCreateJob(dir, LIVE_REVIEWER, LIVE_NOW);
     try {
-      if (at < LIVE_REVIEW_CUTOFF) await submitDirectionComment(host, at);
-    } finally { host.stop(); }
+      const rebound = readWriterBinding(dir)!;
+      expect(rebound.jobId).toBe(stored.jobId);
+      expect(rebound.listenerIncarnation).not.toBe(stored.listenerIncarnation);
+      expect(rebound.createdAt).toBe(at === null ? undefined : stored.createdAt);
+    } finally { restarted.stop(); }
 
     const unavailable = { code: 'JOB_ACTS_READ_REFUSED', path: 'project.json' };
-    const checked = await liveCli(dir, ['interview', '--check'], at);
-    const handedOff = await liveCli(dir, ['handoff'], at);
-    if (at < LIVE_REVIEW_CUTOFF) {
+    const checked = await liveCli(dir, ['interview', '--check']);
+    const handedOff = await liveCli(dir, ['handoff']);
+    if (at === LIVE_REVIEW_CUTOFF) {
+      expectParityResults(checked, handedOff, [unavailable]);
+    } else {
       expect(checked.code, checked.stderr || checked.stdout).toBe(0);
       expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
       expect(JSON.parse(checked.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
       expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
-    } else {
-      expectParityResults(checked, handedOff, [unavailable]);
     }
+
+    const next = await liveCli(dir, ['next']);
+    expect(next.code, next.stderr || next.stdout).toBe(0);
+    const report = JSON.parse(next.stdout) as NextReport;
+    expect(report).toMatchObject({ stage: 'accepted', accepted: false });
+    expect(report.warnings).toContainEqual(expect.objectContaining(unavailable));
+    expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
   },
+  15_000,
 );
 
 describe('#1490 recorded Review comment closure', () => {

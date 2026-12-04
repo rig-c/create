@@ -178,11 +178,16 @@ export async function openCreateJob(
       // before the binding commit, then recheck the manifest under its own lock.
       if (changed && git.current && !git.warning) inspectCurrentManifestGit(root, git);
       if (host.attachment && writerGrant) {
+        // A new listener for the same job keeps the original clock, including its absence.
+        const createdAt = existing?.jobId === host.session.jobId
+          ? existing.createdAt
+          : host.reused ? undefined : new Date(now).toISOString();
         installBinding(identity.root, {
           schema: 'rig-create/job-binding@1',
           identity,
           ...writerGrant,
           listenerIncarnation: host.attachment.listenerIncarnation,
+          ...(createdAt === undefined ? {} : { createdAt }),
         }, git);
       } else if (changed) {
         checkOpenPrivateIgnores(root, git);

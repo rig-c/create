@@ -65,7 +65,7 @@ import {
   validateDiffMapRecord,
 } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
-import { OUTPUT_COMMENT_UNINGESTED_SINCE, readStandingReviewComments } from './check-review-comments.ts';
+import { readStandingReviewComments } from './check-review-comments.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
@@ -4187,17 +4187,17 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   };
 }
 
-function withStandingReviewComments(dir: string, report: NextReport, now: number): NextReport {
+function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
   const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
   const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
-    || (unavailable !== undefined && now >= Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE) && report.moves.some(isHandoff)));
+    || (unavailable !== undefined && report.moves.some(isHandoff)));
   if (blocked) {
     report = { ...report, accepted: false, moves: report.moves.filter(move => !isHandoff(move)) };
   }
   if (unavailable) {
-    return { ...report, warnings: [...(report.warnings ?? []), unavailable] };
+    return { ...report, warnings: [...(report.warnings ?? []), unavailable.finding] };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {
@@ -4220,7 +4220,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now), now);
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

@@ -1435,7 +1435,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     } else warnings.push(open);
   }
   if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {
-    checkStandingReviewComments(dir, project, options.now, refusals, warnings);
+    checkStandingReviewComments(dir, project, refusals, warnings);
   }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {

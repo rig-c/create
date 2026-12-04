@@ -20,9 +20,9 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, posix } from 'node:path';
 import { shellWord } from '../src/shell-word.ts';
-import { asArray, isObject } from '../src/check.ts';
+import { asArray, checkProject, isObject } from '../src/check.ts';
 import { main } from '../src/cli.ts';
-import { outputSetHash, treeFiles } from '../src/current.ts';
+import { currentFileBinding, outputSetHash, RIG_PARTS_MEMBERSHIP_CHANGED, treeFiles } from '../src/current.ts';
 import {
   enqueuePublication,
   JOB_BINDING_FILE,
@@ -51,6 +51,7 @@ import { gitSpawnError, SPAWN_MAX_BUFFER, spawnGitSync } from '../src/git-spawn.
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
+import { reviewedPartsAct } from '../src/review-act.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { run, treeDigest } from './helpers.ts';
 import { interruptWriterCommit } from './history-recovery-fixture.ts';
@@ -231,7 +232,7 @@ async function buildAndRecordChestRig(root: string): Promise<JsonObject> {
   return rig;
 }
 
-async function prepareChestRig(root: string): Promise<JsonObject> {
+async function stageChestRigInputs(root: string): Promise<void> {
   const layers = 'derived/chest-layers';
   cpSync(join(root, 'derived/layers'), join(root, layers), {
     recursive: true, filter: path => basename(path) !== 'layers.json',
@@ -260,6 +261,10 @@ async function prepareChestRig(root: string): Promise<JsonObject> {
   const points = 'specs/rig/chest-landmarks.json';
   writeFileSync(join(root, points), `${JSON.stringify(CHEST_BUST)}\n`);
   await runChestParts(root, `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out scratch/chest-proposal --write-config ${CHEST_CONFIG} --bust-landmarks ${points}`);
+}
+
+async function prepareChestRig(root: string): Promise<JsonObject> {
+  await stageChestRigInputs(root);
   return buildAndRecordChestRig(root);
 }
 
@@ -1013,6 +1018,26 @@ test(
   },
   25_000,
 );
+
+test('record rig accepts the chest Parts replacement before any owner Parts display', async () => {
+  const root = cloneExampleCurrent();
+  await stageChestRigInputs(root);
+  const project = readJson(root, 'project.json');
+  const manifestPath = `${CHEST_PARTS}/parts.json`;
+  const handoff = asArray(project.advances).filter(isObject).map(move => move.parts_check).find(isObject)!;
+  const reportPath = String(handoff.path);
+  expect(jobHash(readFileSync(join(root, reportPath)))).toBe(handoff.sha256);
+  const earlierNames = (readJson(root, reportPath).parts as JsonObject).primary as string[];
+  const currentNames = asArray(readJson(root, manifestPath).parts).filter(isObject).map(part => part.name);
+  expect(currentFileBinding(project, 'parts', manifestPath)?.sha256).toBe(jobHash(readFileSync(join(root, manifestPath))));
+  expect(currentNames.toSorted()).toEqual([...earlierNames, 'skirt'].toSorted());
+  expect(reviewedPartsAct(project, manifestPath)).toBeUndefined();
+  expect(asArray(project.signoffs).filter(isObject).some(signoff => signoff.parts_publication !== undefined)).toBe(false);
+
+  await buildAndRecordChestRig(root);
+  const checked = checkProject(root, undefined, { now: NOW, readOnly: true });
+  expect(checked.refusals.map(finding => finding.code)).not.toContain(RIG_PARTS_MEMBERSHIP_CHANGED);
+}, 90_000);
 
 test('#1049 current rig publication binds chest seeds to its recorded non-default config', async () => {
   const root = cloneExampleCurrent();

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { JOB_CHEST_LANDMARKS_ACT_SCHEMA, JOB_COMMENT_ONLY_ACT_SCHEMA, JOB_COMMENTS_ACT_SCHEMA, parseCommentsAct, projectComments, startJobHost, type JobComment, type JobOwnerHost, type JobVerdict } from '@rig-c/review/job-host';
 import { collectItems, type Finding } from '../src/check.ts';
-import { main } from '../src/cli.ts';
 import { optionContext } from '../src/choices.ts';
 import { directionHash, objects } from '../src/direction.ts';
 import { acknowledgePublication, enqueuePublication, jobHash, JOB_BINDING_FILE, jobHostStateRoot, readAcknowledgedPublication, readWriterBinding, writePrivateJson, type WriterBinding } from '../src/job-outbox.ts';
@@ -35,6 +34,7 @@ import { clockedCli, staleRecordPlant, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
 import { retainRigPublicationGeneration } from './publication-generation-fixture.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 import { historicalVerdictCommandPath, startHistoricalVerdictWorker } from './review-host-fixture.ts';
 import { EXAMPLE_NOW, EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 
@@ -57,19 +57,6 @@ function temporary(prefix: string): string {
   directories.push(root);
   return root;
 }
-function invokeCli(args: string[]) {
-  const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
-  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
-  try {
-    const exit = main(args, testClock.now());
-    return { exit, stdout: stdout.mock.calls.map(call => String(call[0])).join(''),
-      stderr: stderr.mock.calls.map(call => String(call[0])).join('') };
-  } finally {
-    stdout.mockRestore();
-    stderr.mockRestore();
-  }
-}
-
 function projectAt(root: string): JsonObject { return JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')); }
 function putProject(root: string, value: JsonObject): void { writeFileSync(join(root, 'project.json'), `${JSON.stringify(value, null, 2)}\n`); }
 
@@ -250,7 +237,8 @@ test('#888 signoff rig-review and handoff require acceptance of the latest live 
   const cli = (dir: string, args: string[]) => {
     const file = join(dir, 'project.json');
     const before = readFileSync(file);
-    return { ...invokeCli(args), before, after: readFileSync(file) };
+    const { code: exit, stdout, stderr } = dispatchCli(args, dir);
+    return { exit, stdout, stderr, before, after: readFileSync(file) };
   };
   const success = (dir: string, args: string[]) => {
     const result = cli(dir, args);
@@ -600,7 +588,7 @@ test('competing human-value flags refuse before fetching or writing', async () =
   const before = readFileSync(join(root, 'project.json'));
   for (const flag of ['--by', '--verdict', '--review', '--verbatim', '--verbatim-file', '--at', '--source', '--item', '--answers-feedback', '--ask', '--quote', '--value']) {
     const value = flag === '--answers-feedback' ? '1:0' : flag === '--ask' || flag === '--quote' ? 'a=b' : flag === '--value' ? 'a=null' : 'synthetic';
-    const { stderr, exit } = invokeCli(['review', '1', root, '--from-review', act.actId, flag, value]);
+    const { stderr, code: exit } = dispatchCli(['review', '1', root, '--from-review', act.actId, flag, value], root);
     expect(exit).toBe(USAGE_EXIT);
     expect(stderr).toContain('NUMBERED_WRITER_REMOVED:');
     expect(readFileSync(join(root, 'project.json'))).toEqual(before);
@@ -738,6 +726,34 @@ test('concurrent consumers keep one verdict and retry reports the same receipt',
   expect((await command(root, act.actId)).exit).toBe(0);
   expect(readFileSync(join(root, 'project.json'))).toEqual(before);
   expect(reviewVerdictReceipts(projectAt(root)).length).toBe(1);
+});
+
+test('historical verdict worker returns stderr from a successful writer call without leaking it to replay', async () => {
+  const { root, act } = await published();
+  const preload = join(temporary('create-act-worker-probe-'), 'stderr-probe.ts');
+  const warning = 'WARN SYNTHETIC_WORKER_PROBE: verdict fetch began.\n';
+  writeFileSync(preload, `
+    const spawnSync = Bun.spawnSync;
+    let printed = false;
+    Bun.spawnSync = (argv, options) => {
+      if (!printed && Array.isArray(argv) && argv.some(arg => arg.endsWith('/review-act-runtime.ts'))) {
+        printed = true;
+        process.stderr.write(${JSON.stringify(warning)});
+      }
+      return spawnSync(argv, options);
+    };
+  `);
+  const worker = startHistoricalVerdictWorker(preload);
+  try {
+    const request = { root, actId: act.actId, version: 1, now: testClock.now(), flags: ['--json'] };
+    const first = await worker.run(request);
+    expect({ exit: first.exit, stderr: first.stderr }).toEqual({ exit: 0, stderr: warning });
+    expect(JSON.parse(first.stdout)).toHaveProperty('verdict');
+    const replay = await worker.run(request);
+    expect({ exit: replay.exit, stderr: replay.stderr }).toEqual({ exit: 0, stderr: '' });
+  } finally {
+    await worker.stop();
+  }
 });
 
 test('host-attested delegate and blank-note omission survive the public writer', async () => {
@@ -1457,7 +1473,7 @@ test('removed file route refuses by name before opening a file and preserves pro
   const { root } = await published();
   const before = readFileSync(join(root, 'project.json'));
   for (const flags of [['--from-review-file', join(root, 'missing-act.json')], ['--from-review-file'], ['--from-review-file=missing-act.json']]) {
-    const { stderr, exit } = invokeCli(['review', '1', root, ...flags]);
+    const { stderr, code: exit } = dispatchCli(['review', '1', root, ...flags], root);
     expect(exit).toBe(USAGE_EXIT);
     expect(stderr).toContain('NUMBERED_WRITER_REMOVED:');
     expect(readFileSync(join(root, 'project.json'))).toEqual(before);

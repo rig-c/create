@@ -7,6 +7,7 @@ import { packageUpgradeFindings, packageUpgradeWarnings } from '../src/package-u
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from '../src/pins.ts';
 import { readTemplate } from '../src/templates.ts';
 import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
+import type { NextReport } from '../src/next.ts';
 import { Refusal } from '../src/refusal.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
@@ -616,6 +617,8 @@ test('check warns by name when @rig-c/create is undeclared or differs from the r
     ['0.0.1', 'rig-create packages upgrade --by <operator>'],
     ['999.0.0', "run the project's declared @rig-c/create@999.0.0"],
     [`^${running}`, 'rig-create packages upgrade --by <operator>'],
+    ['file:../create', 'rig-create packages upgrade --by <operator>'],
+    ['https://example.test/create.tgz', 'rig-create packages upgrade --by <operator>'],
   ] as const) {
     const mismatched = fixture({ ...pins, [CREATE_PACKAGE]: declared });
     const mismatchReport = checkProject(mismatched.dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
@@ -682,6 +685,97 @@ test('Create pin CLI check exits 0 and names the newer declared release and loca
   expect(text.code, text.stderr).toBe(0);
   expect(text.stdout).toContain('CREATE_PIN_MISMATCH');
   expect(treeDigest(dir)).toEqual(before);
+}, 15000);
+
+test.each(['absolute', 'relative'] as const)('Create pin compares live bytes of the %s file tarball pin against a foreign install', async (pathKind) => {
+  const root = tempDir();
+  const installRoot = join(root, 'toolchain');
+  const projectRoot = join(root, 'project');
+  mkdirSync(installRoot);
+  mkdirSync(projectRoot);
+  const files: Record<string, string | Buffer> = {
+    'package/package.json': JSON.stringify({ name: CREATE_PACKAGE, version: runningCreateVersion() }),
+  };
+  // Exercise the production reader in an actual Bun install with no registry dependencies.
+  for (const file of ['create-tarball-identity.ts', 'toolchain-lock.ts', 'pins.ts', 'check-reads.ts']) {
+    files[`package/src/${file}`] = readFileSync(join(import.meta.dir, '..', 'src', file));
+  }
+  const installedTarball = join(root, 'toolchain.tgz');
+  const pinnedTarball = join(projectRoot, 'pin.tgz');
+  await Bun.Archive.write(installedTarball, { ...files, 'package/README.md': 'A\n' }, { compress: 'gzip' });
+  const original = readFileSync(installedTarball);
+  writeFileSync(pinnedTarball, original);
+  const installSpec = 'file:../toolchain.tgz';
+  writeFileSync(join(installRoot, 'package.json'), JSON.stringify({ dependencies: { [CREATE_PACKAGE]: installSpec } }));
+  const install = runChildSync([
+    process.execPath, 'install', '--ignore-scripts', '--offline', '--linker', pathKind === 'absolute' ? 'hoisted' : 'isolated',
+  ], {
+    cwd: installRoot,
+    env: { ...process.env, BUN_INSTALL_CACHE_DIR: join(root, 'cache') },
+    timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS,
+  });
+  expect(install.code, install.stderr).toBe(0);
+  const installedSource = join(installRoot, 'node_modules', CREATE_PACKAGE, 'src');
+  const { compareCreateTarballPin } = await import(join(installedSource, 'create-tarball-identity.ts')) as typeof import('../src/create-tarball-identity.ts');
+  const { recordCheckReads } = await import(join(installedSource, 'check-reads.ts')) as typeof import('../src/check-reads.ts');
+  const spec = `file:${pathKind === 'absolute' ? pinnedTarball : './pin.tgz'}`;
+  const recorded = recordCheckReads(projectRoot, () => compareCreateTarballPin(projectRoot, spec));
+  expect(recorded).toEqual({
+    value: 'equal',
+    reads: [{ path: 'pin.tgz', sha256: createHash('sha256').update(original).digest('hex') }],
+  });
+
+  // The replacement keeps the exact package.json, changes only README, and reuses the pin path.
+  await Bun.Archive.write(pinnedTarball, { ...files, 'package/README.md': 'B\n' }, { compress: 'gzip' });
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('different');
+  const integrity = (bytes: Buffer) => `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+  const lock = join(installRoot, 'bun.lock');
+  const originalLock = readFileSync(lock, 'utf8');
+  expect(originalLock).toContain(integrity(original));
+  writeFileSync(lock, originalLock.replace(integrity(original), integrity(readFileSync(pinnedTarball))));
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('running-unreadable');
+  writeFileSync(lock, originalLock);
+
+  writeFileSync(pinnedTarball, 'broken archive');
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('different');
+  rmSync(pinnedTarball);
+  expect(compareCreateTarballPin(projectRoot, spec)).toBe('tarball-unreadable');
+});
+
+test.each(['absolute', 'relative'] as const)('Create pin CLI check and next warn when a source checkout cannot identify its install for the %s file tarball pin', async (pathKind) => {
+  const { materializeFixture } = await import('./fixtures.ts');
+  const { cli, gitEnv, treeDigest } = await import('./helpers.ts');
+  const dir = materializeFixture(join(realpathSync(tempDir()), "project's install"));
+  const tarball = createOverrides()[CREATE_PACKAGE]!.slice('file:'.length);
+  declareCreatePin(dir, `file:${pathKind === 'absolute' ? tarball : relative(dir, tarball)}`);
+  const env = gitEnv();
+  const before = treeDigest(dir);
+
+  const checked = cli(['interview', '--check', dir, '--json'], dir, env);
+  expect(checked.code, checked.stderr).toBe(0);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report.refusals).toEqual([]);
+  const warning = report.warnings.find(finding => finding.code === 'CREATE_PIN_MISMATCH');
+  expect(warning?.path).toBe(`package.json.dependencies[${CREATE_PACKAGE}]`);
+  const quotedRoot = "'" + dir.replaceAll("'", "'\\''") + "'";
+  const quotedBin = "'" + join(dir, 'node_modules', '.bin', 'rig-create').replaceAll("'", "'\\''") + "'";
+  expect(warning?.message).toContain(`(cd ${quotedRoot} && bun install --force)`);
+  expect(warning?.message).toContain(quotedBin);
+  expect(warning?.message).toContain('archive identity of the running @rig-c/create install could not be verified');
+  expect(warning?.message).not.toContain('packages upgrade');
+
+  const next = cli(['next', dir, '--json'], dir, env);
+  expect(next.code, next.stderr).toBe(0);
+  const nextReport = JSON.parse(next.stdout) as NextReport;
+  expect(nextReport.refusals).toEqual([]);
+  expect(nextReport.accepted).toBe(true);
+  expect(nextReport.warnings?.find(finding => finding.code === 'CREATE_PIN_MISMATCH')).toEqual(warning);
+  expect(treeDigest(dir)).toEqual(before);
+
+  declareCreatePin(dir, `file:${pathKind === 'absolute' ? join(dir, 'missing.tgz') : './missing.tgz'}`);
+  const missing = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).warnings.find(finding => finding.code === 'CREATE_PIN_MISMATCH');
+  expect(missing?.message).toContain('Restore it at the declared path');
+  expect(missing?.message).not.toContain('packages upgrade');
 }, 15000);
 
 test.each([

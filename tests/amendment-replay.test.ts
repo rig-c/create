@@ -547,7 +547,10 @@ test('#1279 a hash-clean rigging motion-track amendment retains the direct rig h
   const dir = publicExample();
   const accepted = handoff(dir, null, START);
   if (accepted.record !== 'current.rig') throw new Error('expected the current rig handoff');
-  const { unmeasured, ...handoffBefore } = accepted;
+  const { measured, unmeasured, ...handoffBefore } = accepted;
+  expect(measured).toContainEqual(expect.objectContaining({ report: 'outputs/direction/check/check.json', status: 'PASS' }));
+  const rigPasses = measured?.filter(row => row.report === 'outputs/rig/check/check.json');
+  expect(rigPasses).toContainEqual(expect.objectContaining({ name: 'BREATH_VISIBLE', status: 'PASS' }));
   const { unmeasured: fixtureRows } = obj(arr(readProject(dir).advances).at(-1));
   if (!Array.isArray(fixtureRows) || !fixtureRows.every(isUnmeasuredRow)) {
     throw new Error('expected valid unmeasured rows on the fixture acceptance');
@@ -558,6 +561,6 @@ test('#1279 a hash-clean rigging motion-track amendment retains the direct rig h
   const amended = readFileSync(path);
   const pending = expectReplayPending(dir, START, replayCases['motion-track'].outputs);
   expect(pending.moves).toContainEqual(expect.objectContaining({ field: 'current.motion', command: expect.stringContaining('rigc render') }));
-  expect(handoff(dir, null, START)).toEqual(handoffBefore);
+  expect(handoff(dir, null, START)).toEqual({ ...handoffBefore, measured: rigPasses });
   expect(readFileSync(path)).toEqual(amended);
 });

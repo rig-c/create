@@ -13,7 +13,7 @@ import { nextCommand, type NextReport } from '../src/next.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
-import { withExampleReviewJob } from './example-current-review.ts';
+import { withExampleReviewJob, withSeededExampleDirection } from './example-current-review.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from './example-time.ts';
 import { EXAMPLE_BREATH_AMP } from './generate-example-draft.ts';
 import { generateExampleParts } from './generate-example-parts.ts';
@@ -73,11 +73,11 @@ export function generateExampleCurrent(
 
 function* walkExampleCurrent(
   destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay, withSignoffs = true,
-  liveReview = false,
+  review: false | 'live' | 'seeded' = false,
 ): Generator<ReviewPublication, string> {
   const scratch = resolve(destination);
   if (existsSync(scratch)) throw new Error('current example needs a fresh directory');
-  if (liveReview) {
+  if (review) {
     mkdirSync(dirname(scratch), { recursive: true });
     mkdirSync(scratch, { mode: 0o700 });
   }
@@ -213,7 +213,7 @@ function* walkExampleCurrent(
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
   replay?.recordedRig?.(dir);
-  if (liveReview) yield reviewPublication('rig');
+  if (review === 'live') yield reviewPublication('rig');
   sign('rig-review');
   put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
   produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
@@ -290,7 +290,7 @@ function* walkExampleCurrent(
   }
   rmSync(requestPath);
   record('direction', ['--direction', 'specs/direction/direction.json']);
-  if (liveReview) yield reviewPublication('direction');
+  if (review) yield reviewPublication('direction');
   sign('direction-review');
   advance('accepted');
   const atAcceptance = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
@@ -298,11 +298,10 @@ function* walkExampleCurrent(
     throw new Error('unexpected pending baseline move at acceptance');
   }
   const final = checkProject(dir, undefined, { now });
-  if (liveReview && !final.ok && final.holes?.length) {
+  if (review && !final.ok && final.holes?.length) {
     throw new Error(`check at accepted: ${JSON.stringify(final.holes.map(({ code, path }) => ({ code, path })))}`);
   }
   if (final.refusals.length || final.warnings.length) throw new Error(jsonBytes({ refusals: final.refusals, warnings: final.warnings } as unknown as Json));
-  if (!liveReview) console.log('current example: accepted; 0 refusals, 0 warnings');
   return dir;
 }
 
@@ -311,7 +310,7 @@ export async function generateExampleCurrentLive(
   destination: string, { withSignoffs = true, replay }: { withSignoffs?: boolean; replay?: ExampleReplay } = {},
 ): Promise<string> {
   const dir = join(resolve(destination), 'example-current');
-  const walk = walkExampleCurrent(destination, undefined, replay, withSignoffs, true);
+  const walk = walkExampleCurrent(destination, undefined, replay, withSignoffs, 'live');
   let hostState: string | undefined;
   try {
     await withExampleReviewJob(dir, async publish => {
@@ -336,10 +335,18 @@ export async function verifyExampleCurrentLive(): Promise<void> {
   }
 }
 
-function installOrCheckExample(args: string[]): void {
+async function installOrCheckExample(args: string[]): Promise<void> {
   const usage = 'usage: generate-example-current.ts <fresh dir> [--check] | generate-example-current.ts --verify-live';
   const { destination, check } = generatorArgs(import.meta.file, usage, args);
-  const tree = files(generateExampleCurrent(destination));
+  const dir = join(resolve(destination), 'example-current');
+  const walk = walkExampleCurrent(destination, undefined, undefined, true, 'seeded');
+  const publication = walk.next();
+  if (publication.done || publication.value.output !== 'direction') throw new Error('the example did not reach direction publication');
+  await withSeededExampleDirection(dir, publication.value.now, () => {
+    if (!walk.next().done) throw new Error('the seeded example did not finish at acceptance');
+  });
+  console.log('current example: accepted; 0 refusals, 0 warnings');
+  const tree = files(dir);
   if (check) {
     const retained = files(installedExample);
     for (const [path, bytes] of tree) if (!retained.get(path)?.equals(bytes)) throw new Error(`${path}: current example differs`);
@@ -361,6 +368,6 @@ if (import.meta.main) {
     await verifyExampleCurrentLive();
     console.log('current example live: rig and direction published; accepted; 0 refusals, 0 warnings');
   } else {
-    installOrCheckExample(args);
+    await installOrCheckExample(args);
   }
 }

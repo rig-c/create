@@ -477,6 +477,7 @@ export interface AcknowledgedPublication {
   /** Exact set bindings and optional producer clock returned by Review. */
   interview?: InterviewPublication;
   partsDisplay?: AcknowledgedPartsDisplay;
+  seeded?: true;
 }
 
 export interface AcknowledgedPartsDisplay {
@@ -515,10 +516,14 @@ function acknowledgedPath(root: string, jobId: string, publicationId: string): s
 
 /** Persist the version identity before the pending publication is removed. */
 export function acknowledgePublication(entry: PendingPublication, publicationId: string, generation: number, requestId: string, subjects?: readonly PublicationSubject[], draftSource?: AcknowledgedPublication['draftSource'], draftReview?: AcknowledgedPublication['draftReview'],
-  { interview, partsDisplay }: Pick<AcknowledgedPublication, 'interview' | 'partsDisplay'> = {},
+  evidence: Pick<AcknowledgedPublication, 'interview' | 'partsDisplay' | 'seeded'> = {},
 ): void {
+  const { interview, partsDisplay, seeded } = evidence;
   if (!publicationIdentifier(publicationId) || !Number.isSafeInteger(generation) || generation < 0 || !entry.versionHash) {
     refuse('JOB_OUTBOX_INVALID', 'project.json: publication acknowledgment lacks its identity; reconcile the original pending publication');
+  }
+  if (Object.hasOwn(evidence, 'seeded') && seeded !== true) {
+    refuse('JOB_OUTBOX_INVALID', 'project.json: publication acknowledgment has an invalid seeded marker; reconcile the original pending publication');
   }
   if (partsDisplay !== undefined && (entry.result.selector?.kind !== 'current' || entry.result.selector.output !== 'parts' || !validPartsDisplay(partsDisplay))) {
     refuse('JOB_OUTBOX_INVALID', 'project.json: Review acknowledgment lacks a sealed current Parts display; publish current Parts again');
@@ -527,7 +532,7 @@ export function acknowledgePublication(entry: PendingPublication, publicationId:
     publicationId, generation, requestId, result: entry.result, versionHash: entry.versionHash,
     ...(subjects === undefined ? {} : { subjects }), ...(draftSource === undefined ? {} : { draftSource }),
     ...(draftReview === undefined ? {} : { draftReview }), ...(interview === undefined ? {} : { interview }),
-    ...(partsDisplay === undefined ? {} : { partsDisplay }) };
+    ...(partsDisplay === undefined ? {} : { partsDisplay }), ...(seeded === true ? { seeded } : {}) };
   const path = acknowledgedPath(entry.root, entry.jobId, publicationId);
   let existing: unknown;
   try { existing = privateJson(path); }
@@ -549,6 +554,7 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
   if (value?.schema !== 'rig-create/job-acknowledged@1' || value.jobId !== jobId || value.publicationId !== publicationId
     || !/^[a-f0-9]{64}$/.test(value.versionHash) || !Number.isSafeInteger(value.generation) || value.generation < 0
     || typeof value.requestId !== 'string' || !value.result || (!isRecordResult(value.result) && !value.result.selector)
+    || Object.hasOwn(value, 'seeded') && value.seeded !== true
     || value.interview !== undefined && (!isRecordResult(value.result) || value.result.kind !== 'option-set' || !isInterviewPublication(value.interview))
     || value.subjects !== undefined && (!Array.isArray(value.subjects) || value.subjects.some(subject => subject === null || typeof subject !== 'object' || typeof subject.kind !== 'string'))
     || value.partsDisplay !== undefined && (value.result.selector?.kind !== 'current' || value.result.selector.output !== 'parts' || !validPartsDisplay(value.partsDisplay))
@@ -599,10 +605,11 @@ function isSha256(value: unknown): value is string {
   return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 }
 
-type DirectionPublicationCitation = JsonObject & { publication_id: string; generation: number; version_sha256: string };
+type DirectionPublicationCitation = JsonObject & { publication_id: string; generation: number; version_sha256: string; seeded?: true };
 
 export function isDirectionPublicationCitation(value: Json | undefined): value is DirectionPublicationCitation {
-  return isJsonObject(value) && Object.keys(value).length === 7 && value.subject === 'current.direction'
+  return isJsonObject(value) && value.subject === 'current.direction'
+    && (Object.hasOwn(value, 'seeded') ? Object.keys(value).length === 8 && value.seeded === true : Object.keys(value).length === 7)
     && publicationIdentifier(value.job_id) && publicationIdentifier(value.publication_id)
     && typeof value.generation === 'number' && Number.isSafeInteger(value.generation) && value.generation >= 0
     && isSha256(value.request_sha256) && isSha256(value.record_sha256) && isSha256(value.version_sha256);
@@ -630,7 +637,8 @@ export function acknowledgedDirectionCitation(root: string, project: JsonObject,
         || receipt.versionHash !== version) return;
       const citation = { subject: 'current.direction', job_id: jobId, publication_id: id,
         generation: receipt.generation, request_sha256: receipt.requestId,
-        record_sha256: selector.record, version_sha256: receipt.versionHash };
+        record_sha256: selector.record, version_sha256: receipt.versionHash,
+        ...(receipt.seeded === true ? { seeded: receipt.seeded } : {}) };
       return isDirectionPublicationCitation(citation) ? citation : undefined;
     };
     if (publicationId !== undefined) return publicationIdentifier(publicationId) ? citationFor(publicationId) : undefined;

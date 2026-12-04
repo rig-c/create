@@ -29,6 +29,8 @@ import type { StandingReviewComment } from './check-review-comments.ts';
 /** Shared for the binding and publication phases of one job open. */
 export interface JobOpenGitState {
   current?: CurrentPublicationOutput;
+  /** Internal seeded-example mode: keep the locator and source commit out of the publication. */
+  privateBindingOnly?: true;
   warning?: Finding;
   privateIgnoresChecked?: true;
   bindingCommitFailed?: true;
@@ -53,6 +55,7 @@ function inspectCurrentManifestGit(root: string, git: JobOpenGitState): boolean 
 function checkOpenPrivateIgnores(root: string, git: JobOpenGitState): void {
   if (git.privateIgnoresChecked) return;
   const warning = ensureJobPrivateIgnores(root);
+  if (git.privateBindingOnly && warning) refuse(warning.code, warning.message);
   git.privateIgnoresChecked = true;
   git.warning ??= warning;
 }
@@ -164,16 +167,18 @@ export async function openCreateJob(
     const temporary = join(root, '.rig-create-job-record.tmp');
     try {
       const project = JSON.parse(readFileSync(file, 'utf8'));
-      const next = { ...project, review_job: { jobId: host.session.jobId, origin: host.origin } };
-      const changed = !isDeepStrictEqual(project.review_job, next.review_job);
+      const next = git.privateBindingOnly ? project : { ...project, review_job: { jobId: host.session.jobId, origin: host.origin } };
+      const changed = !git.privateBindingOnly && !isDeepStrictEqual(project.review_job, next.review_job);
       const nextBytes = changed ? Buffer.from(`${JSON.stringify(next, null, 2)}\n`) : undefined;
       // The first open can change the exact project bytes Review will retain.
       if (nextBytes && git.current === 'direction') {
         inspectCurrentPublication(root, next, 'direction', jobHash(nextBytes), [], nextBytes.length);
       }
       if (changed) inspectJobGit(git, 'project.json', () => assertCleanProjectStep(root, ['project.json']));
-      const failure = newFindings(baselineOf(checkProject(root, project, { now })), checkProject(root, next, { now }).refusals);
-      if (failure[0]) refuse(failure[0].code, failure[0].message);
+      if (!git.privateBindingOnly) {
+        const failure = newFindings(baselineOf(checkProject(root, project, { now })), checkProject(root, next, { now }).refusals);
+        if (failure[0]) refuse(failure[0].code, failure[0].message);
+      }
       // The first current publication can write two commits. Inspect both scopes
       // before the binding commit, then recheck the manifest under its own lock.
       if (changed && git.current && !git.warning) inspectCurrentManifestGit(root, git);
@@ -189,6 +194,8 @@ export async function openCreateJob(
           listenerIncarnation: host.attachment.listenerIncarnation,
           ...(createdAt === undefined ? {} : { createdAt }),
         }, git);
+      } else if (git.privateBindingOnly) {
+        refuse('JOB_BINDING_INVALID', 'project.json: seeded example host did not supply its private writer binding; open it with the seeded Review host');
       } else if (changed) {
         checkOpenPrivateIgnores(root, git);
       }
@@ -212,7 +219,7 @@ export async function openCreateJob(
       if (git.warning) printJobGitWarning(git.warning);
       return host;
     } catch (error) { host.stop(); throw error; }
-    finally { rmSync(temporary, { force: true }); }
+    finally { if (!git.privateBindingOnly) rmSync(temporary, { force: true }); }
   } finally { release(); }
 }
 
@@ -341,6 +348,7 @@ export async function publishPending(
       publicationId: string; generation: number;
       publishedAt?: JobPublicationV3['publishedAt'];
       source?: JobPublicationV3['source'];
+      seeded?: unknown;
     } };
     if (result.schema !== request.schema || !result.ok) {
       const code = result.error?.code ?? 'JOB_PUBLICATION_INVALID';
@@ -351,7 +359,9 @@ export async function publishPending(
       const reason = typeof result.error?.message === 'string' && result.error.message.trim() ? `: ${result.error.message}` : '';
       refuse(code, `project.json: publication of record ${entry.recordHash} was refused by review (${code})${reason}; run rig-create job reconcile after restoring the bound sources`);
     }
-    if (!result.value) refuse('JOB_OUTBOX_INVALID', 'project.json: publication response lacks its identity; reconcile the pending publication');
+    if (!result.value || typeof result.value !== 'object' || Array.isArray(result.value)) {
+      refuse('JOB_OUTBOX_INVALID', 'project.json: publication response lacks its identity; reconcile the pending publication');
+    }
     const draftIdentity = selector?.kind === 'draft' ? draftPackageIdentity(selector.id, true) : undefined;
     let draftSource;
     if (draftIdentity && entry.result.path === draftIdentity.path) {
@@ -363,7 +373,10 @@ export async function publishPending(
       }
       draftSource = { sourceHash: source.sourceHash, projectHash: source.projectHash };
     }
-    const { publicationId, generation } = result.value;
+    const { publicationId, generation, seeded } = result.value;
+    if (seeded !== undefined && seeded !== true) {
+      refuse('JOB_OUTBOX_INVALID', 'project.json: Review publication acknowledgment has an invalid seeded marker; reconcile the original pending publication');
+    }
     const prior = readAcknowledgedPublication(entry.root, entry.jobId, publicationId);
     // An exact replay keeps the old receipt's authority for historical act decoders.
     const replay = prior?.requestId === attempt ? prior : undefined;
@@ -392,7 +405,8 @@ export async function publishPending(
       interview = evidence;
     }
     acknowledgePublication(entry, publicationId, generation, attempt, acknowledgedSubjects,
-      replay ? replay.draftSource : draftSource, replay?.draftReview, { interview, partsDisplay });
+      replay ? replay.draftSource : draftSource, replay?.draftReview,
+      { interview, partsDisplay, ...(seeded === true ? { seeded } : {}) });
     onPublished?.({ publicationId: result.value.publicationId, replaced: Boolean(status.publication && status.publication.publicationId !== result.value.publicationId) });
   } finally { host.stop(); }
 }
@@ -533,10 +547,12 @@ async function reconcileLocked(
 }
 
 /** Keep the requested publication's ID even if reconciliation advances the page head. */
-async function reconcileOpenPublication(root: string, target: string, now: number, last?: string) {
+async function reconcileOpenPublication(
+  root: string, target: string, now: number, last?: string, startHost?: typeof startJobHost,
+) {
   let publicationId: string | undefined;
   const { published } = await reconcileLocked(root, entry =>
-    publishPending(entry, undefined, undefined, undefined, publication => {
+    publishPending(entry, undefined, undefined, startHost, publication => {
       if (entry.id === target) publicationId = publication.publicationId;
     }, now), now, last);
   if (publicationId === undefined) {
@@ -872,6 +888,7 @@ export async function openCurrentPublication(
   output: CurrentPublicationOutput,
   now: number,
   git: JobOpenGitState = {},
+  startHost: typeof startJobHost = startJobHost,
 ): Promise<string[]> {
   root = realpathSync(root);
   const release = acquireJobLock(root)!;
@@ -916,8 +933,10 @@ export async function openCurrentPublication(
       const committed = manifestWasDirty === undefined ? undefined
         : commitCurrentPublication(root, output, recordHash, closurePaths, !manifestWasDirty);
       if (committed?.warning) warnings.push(committed.warning);
-      const pending = enqueuePublication(root, binding, { path: CURRENT_LIVE_MANIFEST, selector: candidateSelector }, undefined, committed?.commit, { privateIgnoresChecked: true });
-      ({ publicationId, others } = await reconcileOpenPublication(root, pending.id, now, pending.id));
+      // The current reader only declares a commit from the matching pending entry.
+      const commit = git.privateBindingOnly ? undefined : committed?.commit;
+      const pending = enqueuePublication(root, binding, { path: CURRENT_LIVE_MANIFEST, selector: candidateSelector }, undefined, commit, { privateIgnoresChecked: true });
+      ({ publicationId, others } = await reconcileOpenPublication(root, pending.id, now, pending.id, startHost));
       published = true;
     }
   } finally { release(); }

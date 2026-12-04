@@ -1,9 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { startJobHost, type JobHostOptions } from '@rig-c/review/job-host';
 import { main } from '../src/cli.ts';
-import { JOB_BINDING_FILE } from '../src/job-outbox.ts';
+import { closeCreateJob } from '../src/job-close.ts';
+import { openCreateJob, openCurrentPublication, type JobOpenGitState } from '../src/job-host.ts';
+import { JOB_BINDING_FILE, jobHostStateRoot, jobPrivateRoot, readAcknowledgedPublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 
 type Publish = (output: 'rig' | 'direction', now: number) => Promise<void>;
@@ -110,6 +113,29 @@ export async function withExampleReviewJob(dir: string, run: (publish: Publish) 
   } finally {
     process.off('SIGINT', onSignal);
     process.off('SIGTERM', onSignal);
+  }
+}
+
+/** Publish from the generator's clock while keeping the listener and receipts private. */
+export async function withSeededExampleDirection(dir: string, now: number, accept: () => void): Promise<void> {
+  const seeded = { seed: 'rig-create/example-current/direction@1', at: new Date(now).toISOString() };
+  const startHost = (options: JobHostOptions) => startJobHost({ ...options, seeded });
+  const git: JobOpenGitState = { current: 'direction', privateBindingOnly: true };
+  const host = await openCreateJob(dir, { id: 'owner', role: 'owner' }, now, startHost, false, git);
+  try {
+    await openCurrentPublication(dir, host, 'direction', now, git, startHost);
+    const publication = host.session.status().publication;
+    if (publication?.seeded !== true || publication.publishedAt !== seeded.at
+      || readAcknowledgedPublication(dir, host.session.jobId, publication.publicationId)?.seeded !== true) {
+      throw new Error('the example direction did not retain Review’s seeded acknowledgment');
+    }
+    accept();
+    await closeCreateJob(dir, startHost, false, undefined, now);
+  } finally {
+    host.stop();
+    rmSync(join(dir, JOB_BINDING_FILE), { force: true });
+    rmSync(jobPrivateRoot(dir), { recursive: true, force: true });
+    rmSync(jobHostStateRoot(dir), { recursive: true, force: true });
   }
 }
 

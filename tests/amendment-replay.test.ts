@@ -487,7 +487,7 @@ function historicalReplay(completed: boolean) {
   return dir;
 }
 
-function historicalReplayWarnings(dir: string, project: JsonObject) {
+function historicalReplayWarnings(dir: string, project: JsonObject, accepted = false) {
   const questionSet = obj(project.interview).question_set;
   expect(questionSet).toBe('rig-create/interview@2 (waypoints read from @rig-c/parts 2.71.0)');
   const warnings = [{ code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' }];
@@ -497,6 +497,7 @@ function historicalReplayWarnings(dir: string, project: JsonObject) {
     ...warnings,
     { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
     { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+    ...(accepted ? [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }] : []),
     // The replayed pick was stored by an earlier release without a registration time.
     { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: 'interview.post.items[post_composition].guide.choice.registered_at' },
     { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
@@ -510,10 +511,7 @@ test('#1279 a completed old replay still checks and detects a broken historical 
   expect(arr(project.advances).slice(-4)).toEqual(oldReplay.advances);
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
     ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
-    warnings: [
-      ...historicalReplayWarnings(dir, project),
-      { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
-    ],
+    warnings: historicalReplayWarnings(dir, project, true),
   });
   expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
   expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });

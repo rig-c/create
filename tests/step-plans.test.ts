@@ -150,7 +150,7 @@ test('plan feedback attaches relayed chat and Review comments to the plan it was
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
 });
 
-test('plan feedback enforces owner chat chronology against the selected plan from the writer cutoff', () => {
+test('plan feedback always enforces owner chat chronology against the selected plan', () => {
   const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
   testClock.set(since - 30 * 60_000);
   const dir = freshProject();
@@ -166,13 +166,15 @@ test('plan feedback enforces owner chat chronology against the selected plan fro
   writeFileSync(words, 'Keep the joints visible.');
   const feedback = ['feedback', 'parts', dir, '--words-file', words, '--by', 'owner', '--relayed-by', 'operator'];
 
-  testClock.set(since);
   const file = join(dir, 'project.json');
   const bytes = readFileSync(file);
-  expect(refusalOf(() => planCommand([...feedback, '--said-at', early])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
-  expect(readFileSync(file)).toEqual(bytes);
-  expect(refusalOf(() => planCommand([...feedback, '--said-at', beforeFirst, '--sha256', firstSha])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
-  expect(readFileSync(file)).toEqual(bytes);
+  for (const recordedAt of [since - 1, since]) {
+    testClock.set(recordedAt);
+    expect(refusalOf(() => planCommand([...feedback, '--said-at', early])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+    expect(readFileSync(file)).toEqual(bytes);
+    expect(refusalOf(() => planCommand([...feedback, '--said-at', beforeFirst, '--sha256', firstSha])).code).toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+    expect(readFileSync(file)).toEqual(bytes);
+  }
 
   expect(planCommand([...feedback, '--said-at', early, '--sha256', firstSha]).exit).toBe(0);
   expect(planCommand([...feedback, '--said-at', currentAt]).exit).toBe(0);
@@ -186,7 +188,7 @@ test('plan feedback enforces owner chat chronology against the selected plan fro
   expect(checkProject(dir, undefined, { now: testClock.now() }).warnings.map(w => w.code)).not.toContain('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
 });
 
-test('check warns about stored owner chat predating its plan regardless of feedback write time', () => {
+test('check dates plan feedback chronology by its recorded time', () => {
   const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
   testClock.set(since - 1);
   const dir = freshProject();
@@ -195,24 +197,25 @@ test('check warns about stored owner chat predating its plan regardless of feedb
   writeFileSync(words, 'Keep the joints visible.');
   const saidAt = new Date(testClock.now() - 15 * 60_000).toISOString();
   expect(planCommand(['feedback', 'parts', dir, '--words-file', words, '--by', 'owner',
-    '--said-at', saidAt, '--relayed-by', 'operator']).exit).toBe(0);
+    '--said-at', testClock.iso(), '--relayed-by', 'operator']).exit).toBe(0);
   const file = join(dir, 'project.json');
   const bytes = readFileSync(file);
   const code = 'STEP_PLAN_FEEDBACK_PREDATES_PLAN';
   const path = 'interview.step_plans[0].feedback[0]';
   testClock.set(since + 1_000);
-  const legacy = checkProject(dir, undefined, { now: testClock.now() });
+  const imported = obj(JSON.parse(bytes.toString('utf8')));
+  const plan = obj(arr(obj(imported.interview).step_plans)[0]);
+  const feedback = obj(arr(plan.feedback)[0]);
+  feedback.said_at = saidAt;
+  const legacy = checkProject(dir, imported, { now: testClock.now() });
   expect(legacy.warnings.filter(w => w.code === code)).toMatchObject([{ code, path }]);
   expect(legacy.refusals.map(r => r.code)).not.toContain(code);
   expect(readFileSync(file)).toEqual(bytes);
 
-  // An imported record can already contain later evidence that the current writer would refuse.
-  const imported = obj(JSON.parse(bytes.toString('utf8')));
-  const plan = obj(arr(obj(imported.interview).step_plans)[0]);
-  obj(arr(plan.feedback)[0]).at = PLAN_FEEDBACK_TIME_SINCE;
+  feedback.at = PLAN_FEEDBACK_TIME_SINCE;
   const report = checkProject(dir, imported, { now: testClock.now() });
-  expect(report.warnings.filter(w => w.code === code)).toMatchObject([{ code, path }]);
-  expect(report.refusals.map(r => r.code)).not.toContain(code);
+  expect(report.refusals.filter(r => r.code === code)).toMatchObject([{ code, path }]);
+  expect(report.warnings.map(w => w.code)).not.toContain(code);
 });
 
 test('check refuses a malformed step plan by code', () => {

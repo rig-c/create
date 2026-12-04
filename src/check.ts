@@ -1483,7 +1483,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkScenes(ctx);
   if (!options.recordPublication) checkDirections(ctx, options.now);
   if (!options.recordPublication) checkCurrentDirectionCamera(dir, project, refusals, warnings);
-  if (!options.recordPublication) warnings.push(...intakeWarnings(dir, project));
+  if (!options.recordPublication) warnings.push(...intakeWarnings(dir, project, refusals));
   warnings.push(...reopenLapseWarnings(project));
   const language = ownerLanguageFinding(project);
   if (language) warnings.push(language);

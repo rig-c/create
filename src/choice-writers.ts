@@ -23,7 +23,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, INTERVIEW_PICK_TIME_SINCE, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
@@ -393,10 +393,8 @@ function prepareInterviewAnswer(
     });
   }
   const checkedSet = validateChoice(dir,project,item,answer);
-  if (now >= Date.parse(INTERVIEW_PICK_TIME_SINCE)) {
-    const timing = interviewPickTimeFinding(answer, checkedSet, item.path);
-    if (timing) refuse(timing.code, timing.message);
-  }
+  const timing = interviewPickTimeFinding(answer, checkedSet, item.path);
+  if (timing) refuse(timing.code, timing.message);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
   const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
   validateTiming();

@@ -64,7 +64,7 @@ function feedbackChronologyFinding(entry: JsonObject, planAt: unknown, path: str
   }
 }
 
-/** Invalid shapes refuse; stored feedback chronology and stale current plans warn. */
+/** Invalid shapes and new chronology violations refuse; legacy chronology and stale plans warn. */
 export function checkStepPlans(
   dir: string,
   project: JsonObject,
@@ -108,7 +108,10 @@ export function checkStepPlans(
         return;
       }
       const chronology = feedbackChronologyFinding(feedback, entry.at, feedbackPath);
-      if (chronology) warnings.push(chronology);
+      if (chronology) {
+        const recordedAt = feedback.at;
+        (iso(recordedAt) && Date.parse(recordedAt) >= Date.parse(PLAN_FEEDBACK_TIME_SINCE) ? refusals : warnings).push(chronology);
+      }
     });
   });
   for (const step of PLAN_STEPS) {
@@ -312,10 +315,8 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       const feedbackPath = `interview.step_plans[${index}].feedback[${feedback.length}]`;
       const finding = feedbackFinding(written, feedbackPath);
       if (finding) refuse(finding.code, finding.message);
-      if (now >= Date.parse(PLAN_FEEDBACK_TIME_SINCE)) {
-        const chronology = feedbackChronologyFinding(written, target!.at, feedbackPath);
-        if (chronology) refuse(chronology.code, chronology.message);
-      }
+      const chronology = feedbackChronologyFinding(written, target!.at, feedbackPath);
+      if (chronology) refuse(chronology.code, chronology.message);
       target!.feedback = [...feedback, written];
     }
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.

@@ -120,8 +120,9 @@ chat (`source: "owner chat, relayed"`, `owner_words`, `by`, `said_at`,
 comment"`, `words`, `comment_id`, `by`, `said_at`, `relayed_by`, `at`).
 `said_at` is when the words were said; `at` is the write. Relayed owner
 feedback must be at or after the cited plan's recorded proposal time. Check
-warns about earlier words already stored. Words from `agent` are refused:
-feedback is what a person said.
+refuses a stored chronology violation from `PLAN_FEEDBACK_TIME_SINCE` by the
+feedback entry's `at` and warns for earlier entries. Words from `agent` are
+refused because feedback records what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
 plan values and executable work rows separately. If the proposed plan says
@@ -1230,7 +1231,8 @@ writer retains generated pick text in `verbatim`, exact UTF-8 chat in
 source `owner chat, relayed`. `at` remains the write time; no review act id is
 created. Empty or whitespace words, missing clocks or relay identity, and agent
 owners are refused. The owner's `said_at` must be at or after the retained option
-set's `drafted_at`. Check warns about an already stored pick with earlier words.
+set's `drafted_at`. For stored chronology violations, check refuses from
+`INTERVIEW_PICK_TIME_SINCE` by the answer's `at` and warns for earlier entries.
 
 When the owner answers a Review publication, cite the job ID from its Review
 link and the publication ID reported by `job open --question` with

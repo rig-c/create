@@ -741,6 +741,12 @@ export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, pa
     message: `${field}: ${String(answer.said_at)} precedes ${String(publication.published_at)} of cited Review publication ${String(publication.publication_id)}. Relay the owner's pick for that publication with the actual --said-at.` };
 }
 
+/** The cutoff dates the recorded relay, independently of when the owner spoke. */
+export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path: string, warnings: Finding[], refusals?: Finding[]): void {
+  const finding = interviewPickTimeFinding(answer, set, path);
+  if (finding) (refusals && date(answer.at) >= Date.parse(INTERVIEW_PICK_TIME_SINCE) ? refusals : warnings).push(finding);
+}
+
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
   if (!('owner_delegated' in answer)) return true;
   const ask = objects(set.asks)[0];
@@ -975,8 +981,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
             ctx.warnings.push({ code: FRAMING_DECISION_MISSING, path: decisionPath,
               message: `${decisionPath}: the owner picked Auto; record the fragment and reasoning with rig-create interview-decision ${item.id} --by agent --reasoning-file <file> --fragment ${item.id}=<json>` });
           }
-          const timing = interviewPickTimeFinding(answer, set, path);
-          if (timing) ctx.warnings.push(timing);
+          checkInterviewPickTime(answer, set, path, ctx.warnings, ctx.refusals);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

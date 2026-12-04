@@ -805,8 +805,14 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
   }
   const invalidStamp = !Number.isFinite(registeredAt) || registeredAt > answerAt || registeredAt < date(set.drafted_at);
   const field = problems.length ? `${path}.said_at` : `${path}.choice.registered_at`;
+  const earlierRelease = invalidStamp && choice.registered_at === undefined;
+  if (earlierRelease && problems.length === 0) {
+    // Nothing is wrong with the pick itself: say so instead of asking for it again.
+    return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
+      message: `${field}: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.` };
+  }
   if (invalidStamp) {
-    problems.push(choice.registered_at === undefined
+    problems.push(earlierRelease
       ? 'the option set was registered by an earlier release, which did not record its registration time'
       : 'invalid option registration time from interview-options');
   }

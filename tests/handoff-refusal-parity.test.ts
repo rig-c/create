@@ -542,7 +542,8 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
   const handoffWarnings = (JSON.parse(handedOff.stdout) as { warnings?: Finding[] }).warnings ?? [];
   expect(findingKeys(handoffWarnings)).toEqual([stampFinding]);
-  expect(handoffWarnings[0]!.message).toContain('registered by an earlier release, which did not record its registration time');
+  // The stored honest pick needs nothing: the warning says so and carries no remedy.
+  expect(handoffWarnings[0]!.message).toBe(`${stampFinding.path}: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.`);
 
   // A stamp whose registration evidence does not hold refuses at any date.
   const controls: [string, FindingKey][] = [
@@ -552,7 +553,9 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   for (const [registeredAt, expected] of controls) {
     item.guide = { ...stamped, choice: { ...choice, registered_at: registeredAt } };
     save(file, project);
-    expectParity(dir, [expected]);
+    const refused = expectParity(dir, [expected]);
+    // Only a stamped set's refusal carries the remedy.
+    expect(refused.refusals[0]!.message).toContain("Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.");
   }
 }, 15_000);
 

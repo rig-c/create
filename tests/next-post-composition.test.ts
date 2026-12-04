@@ -497,7 +497,7 @@ test('#1487 a set registered by an earlier release takes a relayed pick with a W
   expect(report.refusals).toEqual([]);
   const warning = report.warnings.find(finding => finding.code === PICK_CHRONOLOGY);
   expect(warning).toMatchObject({ path: `${COMPOSITION_ANSWER}.choice.registered_at`,
-    message: expect.stringContaining('registered by an earlier release, which did not record its registration time') });
+    message: `${COMPOSITION_ANSWER}.choice.registered_at: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.` });
 }, 15_000);
 
 test('#1487 an earlier release set whose bytes changed refuses the pick until it is re-registered with a stamp', () => {

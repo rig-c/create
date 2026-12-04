@@ -1,0 +1,15 @@
+{
+  "take": {
+    "duration": 4,
+    "loop": true
+  },
+  "citations": {
+    "composition": {
+      "guide": "post_composition",
+      "asks": [
+        "post_composition"
+      ],
+      "quote": "Keep the proposed post_composition\nUse the proposed value."
+    }
+  }
+}

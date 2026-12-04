@@ -1,0 +1,10 @@
+{
+  "name": "example-current",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@rig-c/core": "3.12.0",
+    "@rig-c/create": "3.0.0",
+    "@rig-c/parts": "2.72.0"
+  }
+}

@@ -1,0 +1,278 @@
+{
+ "spec": "rig-run/2",
+ "package": {
+  "name": "@rig-c/parts",
+  "version": "2.72.0"
+ },
+ "command": "check",
+ "started_at": "2026-12-04T20:00:00.000Z",
+ "finished_at": "2026-12-04T20:00:00.000Z",
+ "parts_input": {
+  "path": "../../parts/rig",
+  "sha256": "f5ce1374bfd56af843187310ed704ce7dcf296af4648aa595f16ef7a42d90d7f"
+ },
+ "outputs": [
+  {
+   "path": "build-report.json",
+   "sha256": "6594a7c153f90c7ea0fee74554c05fbba1b532da45bb50d71402048cca671a4b"
+  },
+  {
+   "path": "build/skeleton.atlas",
+   "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+  },
+  {
+   "path": "build/skeleton.json",
+   "sha256": "ddf366446f30bdda13dea626976e719b8ebc6018322c38c64cfdd6e16cc4a47c"
+  },
+  {
+   "path": "build/skeleton.model.json",
+   "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e"
+  },
+  {
+   "path": "build/skeleton.png",
+   "sha256": "953e78c7281babc1bc4dd69751731c1bdf3039a0a40e9e9570a892c310ac27c0"
+  },
+  {
+   "path": "check.json",
+   "sha256": "14c90c77521a75ca98dddb6ca442caff35554cad194d66775247ff661086eaf8"
+  },
+  {
+   "path": "contact.png",
+   "sha256": "d7048719189d9b6097871f83763e1d7e819296e72cf9ebbaa210eee821b24e92"
+  },
+  {
+   "path": "gate_spine-html.txt",
+   "sha256": "5256f3b928cd1a3a6386378c7a9c2df3823475011c9f748b27685300b41e3d7a"
+  },
+  {
+   "path": "idle_frames/frames.json",
+   "sha256": "b9ba2112bbd82a867e0686d43f04b30c8430f83c81c3268352ceee79e726403d"
+  },
+  {
+   "path": "idle_frames/idle/contact.png",
+   "sha256": "d7048719189d9b6097871f83763e1d7e819296e72cf9ebbaa210eee821b24e92"
+  },
+  {
+   "path": "idle_frames/idle/f0000.png",
+   "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174"
+  },
+  {
+   "path": "idle_frames/idle/f0001.png",
+   "sha256": "27cfccc55f80128d2521aecafd2b6dd36c10668c81bdf079395cf45572455e6c"
+  },
+  {
+   "path": "idle_frames/idle/f0002.png",
+   "sha256": "6da827bcdc88a8ae4a8d6b87df0c7e2c204dae900dbf901cef5a3a15177dbf11"
+  },
+  {
+   "path": "idle_frames/idle/f0003.png",
+   "sha256": "56b0b07561d5d61d642591484982ab197a6abafd62f25f1355642b404a9f5e3d"
+  },
+  {
+   "path": "idle_frames/idle/f0004.png",
+   "sha256": "daed6c8a4c9b02978e13c454b5070fcd7ce2ba985e193b6f2223c9fb4ceec363"
+  },
+  {
+   "path": "idle_frames/idle/f0005.png",
+   "sha256": "83ae3714db2d3b0b58ab93542a5b5a00e5e90e28d8d605343046aa37c02d60eb"
+  },
+  {
+   "path": "idle_frames/idle/f0006.png",
+   "sha256": "da0cb81a2f744308e94dff141c174d62a496d10008566023aab0da2d734fe13f"
+  },
+  {
+   "path": "idle_frames/idle/f0007.png",
+   "sha256": "424d30e67133a3f8e97c8951f6c18cf0cdf4871d5611cee5c77265d9d03c2d8e"
+  },
+  {
+   "path": "idle_frames/idle/f0008.png",
+   "sha256": "82f4f70c6deb79805084dbfe7f38b78ace775a8660b84e015a96e0fe53d372bd"
+  },
+  {
+   "path": "idle_frames/idle/f0009.png",
+   "sha256": "acbd6309b22db487f42267d6c72696b5fe97e05016eb9f5715b8723273eac59e"
+  },
+  {
+   "path": "idle_frames/idle/f0010.png",
+   "sha256": "7d9550ebfb7e41e8e82617f5ba9e4d1811a84f02f1accab2646e2bb9bd81b4e1"
+  },
+  {
+   "path": "idle_frames/idle/f0011.png",
+   "sha256": "4f63e3e4d6864776a3df1e02498784af340fafd7fd9e622513fd2ce185918554"
+  },
+  {
+   "path": "idle_frames/idle/f0012.png",
+   "sha256": "07cd3cdc40ad20f7f3538a7278ce611082cd32cf294ec655d74c5030707e09ab"
+  },
+  {
+   "path": "idle_frames/idle/f0013.png",
+   "sha256": "4f63e3e4d6864776a3df1e02498784af340fafd7fd9e622513fd2ce185918554"
+  },
+  {
+   "path": "idle_frames/idle/f0014.png",
+   "sha256": "7d9550ebfb7e41e8e82617f5ba9e4d1811a84f02f1accab2646e2bb9bd81b4e1"
+  },
+  {
+   "path": "idle_frames/idle/f0015.png",
+   "sha256": "acbd6309b22db487f42267d6c72696b5fe97e05016eb9f5715b8723273eac59e"
+  },
+  {
+   "path": "idle_frames/idle/f0016.png",
+   "sha256": "82f4f70c6deb79805084dbfe7f38b78ace775a8660b84e015a96e0fe53d372bd"
+  },
+  {
+   "path": "idle_frames/idle/f0017.png",
+   "sha256": "424d30e67133a3f8e97c8951f6c18cf0cdf4871d5611cee5c77265d9d03c2d8e"
+  },
+  {
+   "path": "idle_frames/idle/f0018.png",
+   "sha256": "da0cb81a2f744308e94dff141c174d62a496d10008566023aab0da2d734fe13f"
+  },
+  {
+   "path": "idle_frames/idle/f0019.png",
+   "sha256": "83ae3714db2d3b0b58ab93542a5b5a00e5e90e28d8d605343046aa37c02d60eb"
+  },
+  {
+   "path": "idle_frames/idle/f0020.png",
+   "sha256": "daed6c8a4c9b02978e13c454b5070fcd7ce2ba985e193b6f2223c9fb4ceec363"
+  },
+  {
+   "path": "idle_frames/idle/f0021.png",
+   "sha256": "56b0b07561d5d61d642591484982ab197a6abafd62f25f1355642b404a9f5e3d"
+  },
+  {
+   "path": "idle_frames/idle/f0022.png",
+   "sha256": "6da827bcdc88a8ae4a8d6b87df0c7e2c204dae900dbf901cef5a3a15177dbf11"
+  },
+  {
+   "path": "idle_frames/idle/f0023.png",
+   "sha256": "27cfccc55f80128d2521aecafd2b6dd36c10668c81bdf079395cf45572455e6c"
+  },
+  {
+   "path": "idle_frames/idle/f0024.png",
+   "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174"
+  },
+  {
+   "path": "idle_frames/idle/f0025.png",
+   "sha256": "d745a450639904d834fd42a34be9fdfdf945cbbfc62085554f2c28f7da62c7f3"
+  },
+  {
+   "path": "idle_frames/idle/f0026.png",
+   "sha256": "7d1a9184127ef3ca3b4aa26c07899dfe3f821171a723c5a082c08acd81959da1"
+  },
+  {
+   "path": "idle_frames/idle/f0027.png",
+   "sha256": "da5214961a38facfa7a3c30362eb9c65fe2238e6e59f64a40efc64d9f268b527"
+  },
+  {
+   "path": "idle_frames/idle/f0028.png",
+   "sha256": "4d494a791494ee967b1d33b3ea524627b39ea6f7a3f140c3f29fef193c2922f5"
+  },
+  {
+   "path": "idle_frames/idle/f0029.png",
+   "sha256": "1e1cd99058aa058fd6e7a1952942be075875341ec004fc7b9c4368b666c5d223"
+  },
+  {
+   "path": "idle_frames/idle/f0030.png",
+   "sha256": "b2cc3058f706894dce1a62cf6583dc8b9a8f46be2cd46cfc07b33b8ee84eaac6"
+  },
+  {
+   "path": "idle_frames/idle/f0031.png",
+   "sha256": "c47b439135206b2c38aabe61f56ef7717881b9663a3212736ceb7a897f1ec732"
+  },
+  {
+   "path": "idle_frames/idle/f0032.png",
+   "sha256": "3a14dc4cb97b2fbcdddc44e911e1df1ec35e4e357d3c2a6fdb3c783d8dd1510e"
+  },
+  {
+   "path": "idle_frames/idle/f0033.png",
+   "sha256": "e178535b6b2e1cfda4056dde96119787ed69f5fa893bed64c1c50472dfdcf87d"
+  },
+  {
+   "path": "idle_frames/idle/f0034.png",
+   "sha256": "c6b5d6c9a4e63c73cbc67e659de37700a050d2e98c6791b95d1888999892d83f"
+  },
+  {
+   "path": "idle_frames/idle/f0035.png",
+   "sha256": "01ae3194a7a590deac70dc7d62cc24897f148a4457fde63e45df3b0024bc7772"
+  },
+  {
+   "path": "idle_frames/idle/f0036.png",
+   "sha256": "a252c1780fd329f622c57bb8db079cb028453edabfd0f3c7aa9a44a7419c4d73"
+  },
+  {
+   "path": "idle_frames/idle/f0037.png",
+   "sha256": "01ae3194a7a590deac70dc7d62cc24897f148a4457fde63e45df3b0024bc7772"
+  },
+  {
+   "path": "idle_frames/idle/f0038.png",
+   "sha256": "c6b5d6c9a4e63c73cbc67e659de37700a050d2e98c6791b95d1888999892d83f"
+  },
+  {
+   "path": "idle_frames/idle/f0039.png",
+   "sha256": "e178535b6b2e1cfda4056dde96119787ed69f5fa893bed64c1c50472dfdcf87d"
+  },
+  {
+   "path": "idle_frames/idle/f0040.png",
+   "sha256": "3a14dc4cb97b2fbcdddc44e911e1df1ec35e4e357d3c2a6fdb3c783d8dd1510e"
+  },
+  {
+   "path": "idle_frames/idle/f0041.png",
+   "sha256": "c47b439135206b2c38aabe61f56ef7717881b9663a3212736ceb7a897f1ec732"
+  },
+  {
+   "path": "idle_frames/idle/f0042.png",
+   "sha256": "b2cc3058f706894dce1a62cf6583dc8b9a8f46be2cd46cfc07b33b8ee84eaac6"
+  },
+  {
+   "path": "idle_frames/idle/f0043.png",
+   "sha256": "1e1cd99058aa058fd6e7a1952942be075875341ec004fc7b9c4368b666c5d223"
+  },
+  {
+   "path": "idle_frames/idle/f0044.png",
+   "sha256": "4d494a791494ee967b1d33b3ea524627b39ea6f7a3f140c3f29fef193c2922f5"
+  },
+  {
+   "path": "idle_frames/idle/f0045.png",
+   "sha256": "da5214961a38facfa7a3c30362eb9c65fe2238e6e59f64a40efc64d9f268b527"
+  },
+  {
+   "path": "idle_frames/idle/f0046.png",
+   "sha256": "7d1a9184127ef3ca3b4aa26c07899dfe3f821171a723c5a082c08acd81959da1"
+  },
+  {
+   "path": "idle_frames/idle/f0047.png",
+   "sha256": "d745a450639904d834fd42a34be9fdfdf945cbbfc62085554f2c28f7da62c7f3"
+  },
+  {
+   "path": "idle_frames/idle/f0048.png",
+   "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174"
+  },
+  {
+   "path": "idle_frames/idle/geometry.json",
+   "sha256": "eb2ece21fe4dd13ba9bcd5afce1f4e7d3ba9520a2bc19f8a228695f1abde3b83"
+  },
+  {
+   "path": "motion_heat.png",
+   "sha256": "463295750a0191acb9934ff8292420ebab7adb79951958606555e497afca7391"
+  }
+ ],
+ "argv": [
+  "check",
+  "--rig",
+  "..",
+  "--out",
+  ".",
+  "--parts",
+  "../../parts/rig",
+  "--source",
+  "../../../inputs/painting.png",
+  "--page-edges",
+  "free",
+  "--pack-shape",
+  "polygon",
+  "--requirements",
+  "../../../specs/rig/interview-requirements.json",
+  "--no-extremes"
+ ]
+}

@@ -1,0 +1,124 @@
+{
+  "schema": "rig-create/interview-options@1",
+  "id": "current-post-composition",
+  "question": "post_composition",
+  "stage": "post-interview",
+  "drafted_by": "agent",
+  "drafted_at": "2026-12-04T20:00:41.000Z",
+  "context": {
+    "kind": "current-rig",
+    "target": {
+      "subject": "current.rig",
+      "record_sha256": "1c5c980146d77147585da9b07de286ac0cfddd4ee79922df2b6b3cacfee52d0a",
+      "files_sha256": "93e0c9aaae543651ec3564731f6e16a7b7692641372ac6bc25cd4f93f726d9f2"
+    },
+    "run": {
+      "path": "outputs/rig/run.json",
+      "sha256": "3cef6ad533332eeb1f2906d74265614a7c81889c40c560c1ad7b4dba37772100"
+    },
+    "config": {
+      "path": "specs/rig/config.json",
+      "sha256": "03bcce31341844dc3cffff836caa947720748dc8741be404be90af07b0090290"
+    }
+  },
+  "assembly": {
+    "rule": "single"
+  },
+  "asks": [
+    {
+      "id": "post_composition",
+      "prompt": "Choose the synthetic post_composition.",
+      "options": [
+        {
+          "id": "keep",
+          "kind": "value",
+          "label": "Keep the proposed post_composition",
+          "effect": "Use the proposed value.",
+          "fragment": {
+            "compose": {
+              "canvas": {
+                "width": 128,
+                "height": 128
+              },
+              "plates": [
+                {
+                  "name": "backdrop",
+                  "image": "inputs/background.png",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "opaque_backdrop": true
+                }
+              ],
+              "order": [
+                "backdrop",
+                "actor"
+              ],
+              "character": {
+                "offset": [
+                  0,
+                  0
+                ]
+              },
+              "idle_tracks": []
+            }
+          },
+          "recommended": true,
+          "reason": "Matches the synthetic rig."
+        },
+        {
+          "id": "alternative",
+          "kind": "value",
+          "label": "Change the proposed post_composition",
+          "effect": "Use a different value.",
+          "fragment": {
+            "compose": {
+              "canvas": {
+                "width": 128,
+                "height": 128
+              },
+              "plates": [
+                {
+                  "name": "backdrop",
+                  "image": "inputs/background.png",
+                  "at": [
+                    0,
+                    0
+                  ],
+                  "opaque_backdrop": true
+                }
+              ],
+              "order": [
+                "backdrop",
+                "actor"
+              ],
+              "character": {
+                "offset": [
+                  4,
+                  0
+                ]
+              },
+              "idle_tracks": []
+            }
+          },
+          "recommended": false
+        },
+        {
+          "id": "other",
+          "kind": "other",
+          "label": "Other",
+          "effect": "Supply different words.",
+          "recommended": false
+        },
+        {
+          "id": "auto",
+          "kind": "auto",
+          "label": "Delegate",
+          "effect": "Ask the agent to decide.",
+          "recommended": false
+        }
+      ]
+    }
+  ]
+}

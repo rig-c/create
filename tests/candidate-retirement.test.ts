@@ -128,7 +128,7 @@ function expectOrdinaryComment(root: string, evidence: { act: JobCommentOnlyAct;
     { path: 'review.json', sha256: expect.stringMatching(digest) },
     playback[1],
   ]);
-  const [, atlasSeal, , reviewSeal] = actSource.files;
+  const [, atlasSeal, , reviewSeal] = actSource.files.map(({ path, sha256 }) => ({ path, sha256 }));
   expect(comments[0]?.saw).toEqual([...playback, atlasSeal, receiptSeal, reviewSeal]);
 }
 

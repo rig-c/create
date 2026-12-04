@@ -5,7 +5,9 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { nextProject } from '../src/next.ts';
+import { currentTargetFor } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { arr, byId, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
 const policy = { channel_delta: 9, pixels_above: 2, warmup_cap: 6 };
@@ -123,6 +125,61 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   expect(outputMove(dir, 'direction')).toMatchObject({ command: null, act: expect.stringContaining('DIRECTION_LOOP_SEAM_UNJUDGED') });
   put(dir, checkPath, { ...report, loop_seam: { ...seam, status: 'met', bar: { channelDelta: 8, pixelsAbove: 0 }, cap: 12, pixelsAbove: 0 } });
   expect(outputMove(dir, 'direction').command).toContain('rig-create record direction ');
+});
+
+test('#1449 next offers optional physics-on seam guidance for an unbudgeted current compose', () => {
+  const dir = postFixture('direction', true);
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const leadIn = 'rig-parts build --loop --lead-in <periods>';
+  const withoutPhysics = outputMove(dir, 'direction');
+  expect(withoutPhysics.command).toContain('rig-parts compose --scene ');
+  expect(withoutPhysics.command).not.toContain('--loop-seam');
+  expect(withoutPhysics.act).not.toContain(leadIn);
+  expect(withoutPhysics.act).not.toContain(budgetPath);
+
+  // Synthesize only the count in the copied packed report. Rebind its receipt and the rig inventory.
+  const reportPath = 'outputs/rig/check/build-report.json';
+  const receiptPath = 'outputs/rig/check/check-run.json';
+  const report = read(reportPath);
+  const packed = arr(report.gates).map(obj).find(gate => gate.atlas === 'packed');
+  obj(obj(packed).stats).physicsConstraints = 1;
+  put(dir, reportPath, report);
+  const receipt = read(receiptPath);
+  const output = arr(receipt.outputs).map(obj).find(file => file.path === 'build-report.json')!;
+  output.sha256 = sha256(readFileSync(join(dir, reportPath)));
+  put(dir, receiptPath, receipt);
+  const project = read('project.json');
+  const rig = obj(obj(project.current).rig);
+  const files = treeFiles(dir, 'outputs/rig');
+  rig.files = files;
+  rig.files_sha256 = outputSetHash(files);
+  obj(arr(obj(rig.rebuild).runs)[0]).sha256 = files.find(file => file.path === receiptPath)!.sha256;
+
+  // Keep the synthetic signoff and displayed choice bound to the same rig.
+  const target = currentTargetFor(dir, project, 'rig');
+  arr(project.signoffs).map(obj).find(signoff => signoff.stage === 'rig-review')!.target = target;
+  const post = obj(obj(project.interview).post);
+  const guide = obj(byId(arr(post.items), 'post_composition').guide);
+  const choice = obj(guide.choice);
+  const options = read(String(obj(choice.set).path));
+  obj(options.context).target = target;
+  const optionsPath = 'specs/direction/synthetic-post-composition.json';
+  put(dir, optionsPath, options);
+  choice.set = { path: optionsPath, sha256: sha256(readFileSync(join(dir, optionsPath))) };
+  put(dir, 'project.json', project);
+
+  const unbudgeted = outputMove(dir, 'direction');
+  expect(unbudgeted).toMatchObject({ role: 'producer', command: withoutPhysics.command });
+  expect(unbudgeted.act).toContain(`For standalone rig loop images, use ${leadIn}`);
+  expect(unbudgeted.act).toContain(`To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${budgetPath}`);
+  expect(unbudgeted.act).toContain('A positive warmup_cap lets compose try lead-in periods.');
+  expect(unbudgeted.act).toContain('compose command with --loop-seam-bar and --loop-seam-cap');
+
+  put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
+  const budgeted = outputMove(dir, 'direction');
+  expect(budgeted.command).toEndWith(' --loop-seam-bar 8,0 --loop-seam-cap 12)');
+  expect(budgeted.act).not.toContain(leadIn);
+  expect(budgeted.act).not.toContain(budgetPath);
 });
 
 test('#1073 next offers a replacement render when recorded motion is refused for a missing seam report', () => {

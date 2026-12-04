@@ -71,13 +71,10 @@ function refreshDirectionTarget(project: JsonObject) {
   if (signoff) Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(direction), files_sha256: direction.files_sha256 });
 }
 
-function removeRecordedMotionSeams(dir: string, project: JsonObject, at: number) {
-  const direction = obj(obj(project.current).direction);
+function removeRecordedMotionSeams(dir: string, direction: JsonObject) {
   delete direction.motion_seams;
   direction.files = arr(direction.files).filter(file => !String(obj(file).path).startsWith(`${directionRoot}/${bundle}/`));
-  direction.at = new Date(at).toISOString();
   rmSync(join(dir, directionRoot, bundle), { recursive: true });
-  refreshDirectionTarget(project);
 }
 
 function bindSyntheticDirectionReport(dir: string, project: JsonObject, outcomes: JsonObject) {
@@ -280,11 +277,11 @@ test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside th
   appendFileSync(join(dir, direction.report), '\n');
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(checked.ok).toBe(false);
-  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual(expect.arrayContaining([
+  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual([
     { code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' },
     { code: 'DIRECTION_LOOP_SEAM_INVALID', path: direction.report },
-    { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'check/check.json' },
-  ]));
+    { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: direction.report },
+  ]);
 
   const refusedJson = handoffCommand([dir, '--json'], EXAMPLE_NOW);
   expect(refusedJson.exit).toBe(1);
@@ -503,21 +500,53 @@ function syntheticMotionSeams(dir: string, status: 'PASS' | 'SKIP' | 'FAIL', fps
 const recordComposedDirection = (dir: string, now = EXAMPLE_NOW) =>
   recordCommand(['direction', dir, '--from', composeFrom, '--direction', 'specs/direction/direction.json'], now);
 
-test('check dates missing composed motion seams by the recorded direction, even with a later check clock', () => {
+test.each([
+  ['unstamped later record without evidence', false, 'missing', 'warn'],
+  ['stamped record without evidence', true, 'missing', 'refuse'],
+  ['stamped record with intact evidence', true, 'intact', 'clean'],
+  ['unstamped record with tampered evidence', false, 'tampered', 'refuse'],
+] as const)('check and handoff agree on motion seams (%s)', (_name, stamped, evidence, outcome) => {
   const { dir, project } = workedProject();
-  const finding = expect.objectContaining({ code: missingSeams, path: 'current.direction.motion_seams' });
-  removeRecordedMotionSeams(dir, project, seamCutoff - 1);
-  beforeAcceptance(dir, project, 'direction');
-  const historical = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
-  expect(historical.refusals).toEqual([]);
-  expect(historical.warnings).toContainEqual(finding);
-
-  obj(obj(project.current).direction).at = new Date(seamCutoff).toISOString();
+  const direction = obj(obj(project.current).direction);
+  const frame = `${directionRoot}/${bundle}/frames/f0000.png`;
+  if (stamped) direction.motion_seams_required = true;
+  else delete direction.motion_seams_required;
+  if (evidence === 'missing') removeRecordedMotionSeams(dir, direction);
+  if (outcome === 'warn') direction.at = '2026-12-05T00:00:00.000Z';
+  if (evidence === 'tampered') {
+    appendFileSync(join(dir, frame), 'changed frame');
+    const bytes = readFileSync(join(dir, frame));
+    // Rebind the output inventory while keeping the producer's frame attestation intact.
+    Object.assign(arr(direction.files).map(obj).find(file => file.path === frame)!, { bytes: bytes.length, sha256: sha(bytes) });
+  }
   refreshDirectionTarget(project);
   save(dir, project);
-  const current = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
-  expect(current.refusals).toContainEqual(finding);
-  expect(current.warnings).not.toContainEqual(finding);
+
+  const finding = evidence === 'tampered'
+    ? { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: frame }
+    : { code: missingSeams, path: 'current.direction.motion_seams' };
+  const warnings = outcome === 'warn' ? [finding] : [];
+  const refusals = outcome === 'refuse' ? [finding] : [];
+  const now = Date.parse('2026-12-05T00:01:00.000Z');
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  expect(checked.ok).toBe(outcome !== 'refuse');
+  expect(checked.stage).toBe('accepted');
+  expect(checked.warnings.map(({ code, path }) => ({ code, path }))).toEqual(warnings);
+  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual(refusals);
+
+  const handoff = handoffCommand([dir, '--json'], now);
+  expect(handoff.exit).toBe(outcome === 'refuse' ? 1 : 0);
+  const report = obj(JSON.parse(handoff.stdout));
+  expect(report.ok).toBe(checked.ok);
+  expect(report.warnings ?? []).toEqual(checked.warnings);
+  expect(report.refusals ?? []).toEqual(checked.refusals);
+
+  const text = handoffCommand([dir], now);
+  expect(text.exit).toBe(handoff.exit);
+  const output = checked.ok ? text.stdout : text.stderr ?? '';
+  expect(output.split('\n').filter(line => line.startsWith('  WARN '))).toEqual(
+    checked.warnings.map(({ code, message }) => `  WARN ${code}: ${message}`),
+  );
 });
 
 test('record direction refuses a missing bundle at the cutoff and preserves the project bytes', () => {
@@ -539,9 +568,7 @@ test('record direction refuses a missing bundle at the cutoff and preserves the 
   const direction = obj(obj(read(dir).current).direction);
   expect(direction.at).toBe(new Date(seamCutoff - 1).toISOString());
   expect(direction).not.toHaveProperty('motion_seams');
-  const historical = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
-  expect(historical.refusals).toEqual([]);
-  expect(historical.warnings).toContainEqual(expect.objectContaining({ code: missingSeams }));
+  expect(direction).not.toHaveProperty('motion_seams_required');
 });
 
 test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound composed motion-seams %s', status => {
@@ -551,6 +578,7 @@ test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound compos
   expect(recordComposedDirection(dir).exit).toBe(0);
   const report = `${directionRoot}/${MOTION_SEAMS_REPORT}`;
   const recorded = obj(obj(read(dir).current).direction);
+  expect(recorded.motion_seams_required).toBe(true);
   expect(recorded.motion_seams).toEqual({
     report: { path: report, spec: 'rig-parts-motion-seams/1', sha256: report_sha256 },
     inventory: { path: `${directionRoot}/${MOTION_SEAMS_INVENTORY}`, spec: 'rig-parts-motion-seams-frames/1', sha256: inventory_sha256 },
@@ -572,17 +600,20 @@ test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound compos
 });
 
 test.each([
-  ['wrong fps', 'PASS', 2, 'DIRECTION_MOTION_SEAMS_BINDING'],
-  ['changed frame', 'PASS', 1, 'DIRECTION_MOTION_SEAMS_BINDING'],
-  ['bound red', 'FAIL', 1, 'DIRECTION_MOTION_SEAMS_FAILED'],
-] as const)('refused compose motion seams leave the record byte-identical (%s)', (control, status, fps, code) => {
+  ['wrong fps', 'PASS', 2, 'DIRECTION_MOTION_SEAMS_BINDING', MOTION_SEAMS_REPORT],
+  ['changed frame', 'PASS', 1, 'DIRECTION_MOTION_SEAMS_BINDING', `${bundle}/frames/f0000.png`],
+  ['bound red', 'FAIL', 1, 'DIRECTION_MOTION_SEAMS_FAILED', `${MOTION_SEAMS_REPORT}.verdict`],
+] as const)('refused compose motion seams leave the record byte-identical (%s)', (control, status, fps, code, findingPath) => {
   const { dir, project } = workedProject();
   beforeAcceptance(dir, project, 'direction');
   syntheticMotionSeams(dir, status, fps);
   if (control === 'changed frame') appendFileSync(join(dir, composeFrom, bundle, 'frames/f0000.png'), 'changed frame');
   const path = join(dir, 'project.json');
   const original = readFileSync(path);
-  expect(() => recordComposedDirection(dir)).toThrow(expect.objectContaining({ code }));
+  expect(() => recordComposedDirection(dir)).toThrow(expect.objectContaining({
+    code,
+    message: expect.stringContaining(`${composeFrom}/${findingPath}:`),
+  }));
   expect(readFileSync(path)).toEqual(original);
 });
 

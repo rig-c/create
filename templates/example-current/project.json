@@ -62,7 +62,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "ca059009f50b408e0912a82191185175dabc01df9135cb61df5223eeab80388c",
+        "record_sha256": "3c7b43f05794e5d529c8654a44abd7d6ed03c33bc4400b8730bf88d2d70b9aaf",
         "files_sha256": "9480e96d7ed8eb1f565128d32095397684a05e6eacbc3f021ad8ef4caf02c8e5"
       }
     }
@@ -1843,6 +1843,7 @@
         "path": "outputs/direction/check/check.json",
         "sha256": "b780eff5f177da482dad65ca12480d209abb289ad2e53ad8e85f5d74e73e6599"
       },
+      "motion_seams_required": true,
       "motion_seams": {
         "report": {
           "spec": "rig-parts-motion-seams/1",

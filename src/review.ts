@@ -332,6 +332,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     return { path, sha256: file.sha256 as string };
   });
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
+    || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;

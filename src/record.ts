@@ -960,7 +960,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       built_from: details.built_from.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
-      ...(details.motion_seams ? { motion_seams: details.motion_seams } : {}),
+      ...(details.motion_seams ? { motion_seams_required: true, motion_seams: details.motion_seams } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
       ...(details.motion_plan ? { motion_plan: details.motion_plan } : {}),
       ...(replacement ? { replacement: replacement.replacement } : {}),

@@ -459,14 +459,15 @@ export function readComposedMotionSeams(dir: string, from: string, destination: 
   }
   if (!present(MOTION_SEAMS_REPORT) && !present(MOTION_SEAMS_INVENTORY)) return;
   const bound = readDirectionMotionSeams({
+    outputPath: from,
     fps: boundComposeSeamFps(dir, frames, snapshots), duration, animation: 'idle',
     framePaths: inventory === undefined ? undefined : [...inventory.keys()]
       .filter(path => path.startsWith(`${destination}/${MOTION_SEAMS_FRAMES}`)).map(path => path.slice(destination.length + 1)),
     read: relative => {
-      const path = `${destination}/${relative}`;
       if (!present(relative)) return;
-      const bytes = sceneBytes(dir, `${from}/${relative}`, MOTION_SEAMS_BINDING, snapshots);
-      if (inventory && sha256(bytes) !== inventory.get(path)) {
+      const path = `${from}/${relative}`;
+      const bytes = sceneBytes(dir, path, MOTION_SEAMS_BINDING, snapshots);
+      if (inventory && sha256(bytes) !== inventory.get(`${destination}/${relative}`)) {
         directionFail(MOTION_SEAMS_BINDING, path, 'restore the bound output bytes or recompose with --motion-seams and record direction again');
       }
       return bytes;
@@ -509,8 +510,7 @@ export function checkCurrentDirectionMotionSeams(dir: string, project: JsonObjec
     const spec = sealed(specBinding);
     if (!hasEvidence) {
       if (spec.schema !== CURRENT_DIRECTION_SPEC) return;
-      const at = Date.parse(String(node.at));
-      const target = at < Date.parse(DIRECTION_MOTION_SEAMS_SINCE) ? warnings : refusals;
+      const target = Object.hasOwn(node, 'motion_seams_required') ? refusals : warnings;
       target.push(directionFinding(missingDirectionMotionSeamsError()));
       return;
     }

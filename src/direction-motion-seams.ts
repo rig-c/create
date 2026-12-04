@@ -25,7 +25,7 @@ export type DirectionMotionSeams = {
 
 type Read = (relative: string) => Buffer | undefined;
 
-const bad = (path: string, why: string): never =>
+const bindingFailure = (path: string, why: string): never =>
   directionFail('DIRECTION_MOTION_SEAMS_BINDING', path, why);
 const finite = (value: Json | undefined): value is number =>
   typeof value === 'number' && Number.isFinite(value);
@@ -35,8 +35,8 @@ const whole = (value: Json | undefined): boolean =>
 function readJson(bytes: Buffer, path: string): JsonObject {
   let value: Json;
   try { value = JSON.parse(bytes.toString('utf8')) as Json; }
-  catch { return bad(path, 'expected valid JSON'); }
-  if (!isObject(value)) return bad(path, 'expected a JSON object');
+  catch { return bindingFailure(path, 'expected valid JSON'); }
+  if (!isObject(value)) return bindingFailure(path, 'expected a JSON object');
   return value;
 }
 
@@ -46,20 +46,23 @@ export function motionSeamsIdleFps(bytes: Buffer, path: string): number {
   const idle = asArray(manifest.sets).filter(set => isObject(set) && set.animation === 'idle');
   const fps = isObject(idle[0]) ? idle[0].fps : undefined;
   if (manifest.spec !== 'rigc-frames/1' || idle.length !== 1 || !finite(fps) || fps < 1) {
-    return bad(path, 'expected a bound rigc-frames/1 manifest with one idle set at a finite fps of at least 1');
+    return bindingFailure(path, 'expected a bound rigc-frames/1 manifest with one idle set at a finite fps of at least 1');
   }
   return fps;
 }
 
 /** Bind the producer's verdict to its composed outputs and sample inventory. */
 export function readDirectionMotionSeams(input: {
+  outputPath: string;
   read: Read;
   framePaths?: readonly string[];
   fps: number;
   duration: number;
   animation: string;
 }): DirectionMotionSeams | undefined {
-  const { fps, duration, animation } = input;
+  const { outputPath, fps, duration, animation } = input;
+  const projectPath = (relative: string): string => `${outputPath}/${relative}`;
+  const bad = (relative: string, why: string): never => bindingFailure(projectPath(relative), why);
   function read(path: string): Buffer | undefined {
     try { return input.read(path); }
     catch (error) { return bad(path, `cannot read bound bytes (${error instanceof Error ? error.message : String(error)})`); }
@@ -80,7 +83,7 @@ export function readDirectionMotionSeams(input: {
     return bad(reportBytes === undefined ? reportPath : inventoryPath, 'retain the report and frame inventory from the same compose run');
   }
 
-  const { binding_sha256, ...body } = readJson(reportBytes, reportPath);
+  const { binding_sha256, ...body } = readJson(reportBytes, projectPath(reportPath));
   // Parts hashes its one-space JSON with a trailing newline and preserves key order.
   const bodyHash = directionHash(Buffer.from(`${JSON.stringify(body, null, 1)}\n`));
   if (body.spec !== reportSpec || typeof body.core !== 'string' || body.core.trim() === ''
@@ -91,7 +94,7 @@ export function readDirectionMotionSeams(input: {
   const inventorySha256 = directionHash(inventoryBytes);
   if (body.inventory_sha256 !== inventorySha256) return bad(inventoryPath, 'inventory bytes differ from the report SHA-256 digest');
 
-  const inventory = readJson(inventoryBytes, inventoryPath);
+  const inventory = readJson(inventoryBytes, projectPath(inventoryPath));
   const count = Math.round(duration * fps) + 1;
   if (!Number.isFinite(fps) || fps < 1 || !Number.isFinite(duration) || duration < 0 || count >= 0xffffffff
     || animation.trim() === '' || body.fps !== fps || body.animation !== animation) {
@@ -122,8 +125,8 @@ export function readDirectionMotionSeams(input: {
   const sources = body.sources;
   if (!closed(sources, ['model_sha256', 'skeleton_sha256', 'atlas_sha256', 'pages', 'check_sha256', 'scene_sha256'])
     || !Array.isArray(sources.pages)) return bad(`${reportPath}.sources`, 'expected the composed build, check and scene bindings');
-  const check = readJson(bound(COMPOSE_CHECK_PATH, sources.check_sha256), COMPOSE_CHECK_PATH);
-  const model = readJson(bound(COMPOSE_MODEL_PATH, sources.model_sha256), COMPOSE_MODEL_PATH);
+  const check = readJson(bound(COMPOSE_CHECK_PATH, sources.check_sha256), projectPath(COMPOSE_CHECK_PATH));
+  const model = readJson(bound(COMPOSE_MODEL_PATH, sources.model_sha256), projectPath(COMPOSE_MODEL_PATH));
   if (check.spec !== 'rig-parts-check/1' || check.gate_spine_html_green !== true
     || !isObject(check.build) || check.build.model_sha256 !== sources.model_sha256) {
     return bad(COMPOSE_CHECK_PATH, 'expected the green rig-parts-check/1 gate for the reported packed model');
@@ -154,7 +157,7 @@ export function readDirectionMotionSeams(input: {
   const { status, reason } = verdict;
   const incomplete = reason === 'NO_DECLARED_PAIRS' || reason === 'INCOMPLETE';
   if (status === 'FAIL' && (reason === 'OPENING' || incomplete)) {
-    return directionFail('DIRECTION_MOTION_SEAMS_FAILED', `${reportPath}.verdict`, `Parts attests FAIL (${reason}); correct the composed motion seams and compose again`);
+    return directionFail('DIRECTION_MOTION_SEAMS_FAILED', projectPath(`${reportPath}.verdict`), `Parts attests FAIL (${reason}); correct the composed motion seams and compose again`);
   }
   if (!(status === 'PASS' && reason === 'COMPLETE') && !(status === 'SKIP' && incomplete)) {
     return bad(`${reportPath}.verdict`, 'expected a recognized producer status and reason');

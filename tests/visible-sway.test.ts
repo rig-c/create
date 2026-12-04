@@ -5,8 +5,9 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { nextCommand } from '../src/next.ts';
-import { entryReference, producerBarFinding } from '../src/plan-bar-amendments.ts';
+import { effectiveBar, entryReference, producerBarFinding } from '../src/plan-bar-amendments.ts';
 import { planCommand } from '../src/plan-writers.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import { stepHash } from '../src/step-hash.ts';
@@ -136,7 +137,7 @@ test('a reading written by the installed Parts check is accepted in the order Pa
   expect(resolved.reading).toMatchObject({ subject: { part: 'lantern', slot: 'lantern', attachment: 'lantern' }, threshold_px: 1, status: raw.status });
 }, 120_000);
 
-test('typed bar replay is idempotent, conflicting replay refuses, and a new generation clears the bar', () => {
+test('typed bar replay is idempotent, conflicting replay refuses, and a revise carries the owner rule to the new generation', () => {
   const dir = copy();
   const recordPath = 'project.json';
   const draft = project(dir);
@@ -174,20 +175,51 @@ test('typed bar replay is idempotent, conflicting replay refuses, and a new gene
   const amendment = obj(arr(plan.bar_amendments)[0]);
   obj(obj(amendment.rule).subject).slot = 'other';
   expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)?.code).toBe('VISIBLE_SWAY_SUBJECT_MISMATCH');
-  plan.replaced = [...(Array.isArray(plan.replaced) ? plan.replaced : []), {
-    step: structuredClone(step), sha256: stepHash(step), action: 'revised', at: new Date(EXAMPLE_NOW).toISOString(), by: 'operator',
-  }];
-  expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)).toBeUndefined();
+  const revised = planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], EXAMPLE_NOW);
+  expect(revised.exit).toBe(0);
+  expect(revised.stdout.split('\n')[1]).toStartWith("plan: carried the owner's rule on tip/tip/tip (threshold 2 output px");
+  const carried = project(dir);
+  const carriedPlan = obj(carried.plan);
+  expect(arr(carriedPlan.bar_carries)).toEqual([{ step: 'motion', sha256: stepHash(step), generation: 1,
+    carries: { step: 'motion', sha256: stepHash(step), generation: 0 } }]);
+  const revisedStep = arr(carriedPlan.steps).map(obj).find(row => row.id === 'motion')!;
+  expect(producerBarFinding(dir, carried, revisedStep, EXAMPLE_NOW)).toBeUndefined();
+  obj(obj(obj(arr(carriedPlan.bar_amendments)[0]).rule).subject).slot = 'other';
+  expect(producerBarFinding(dir, carried, revisedStep, EXAMPLE_NOW)?.code).toBe('VISIBLE_SWAY_SUBJECT_MISMATCH');
 });
 
-/** A motion-stage project whose motion step carries a typed owner rule; returns the bar-amend arguments. */
-function ruledMotion(dir: string): string[] {
+test('a version-one bar amendment is not carried by a revise and its bytes stay as they were', () => {
+  const dir = copy();
+  motionStage(dir);
+  const args = barAmend(dir, 'Use the sway wording.', []);
+  expect(planCommand(args, EXAMPLE_NOW).exit).toBe(0);
+  const before = project(dir);
+  const entry = obj(arr(obj(before.plan).bar_amendments)[0]);
+  expect(entry.schema).toBe('rig-create/bar-amendment@1');
+  expect(effectiveBar(before, motionStep(dir), EXAMPLE_NOW)).toBe('Measure the tip sway.');
+  const revised = planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], EXAMPLE_NOW);
+  expect(revised.exit).toBe(0);
+  expect(revised.stdout.split('\n')).toHaveLength(1);
+  const after = project(dir);
+  expect(JSON.stringify(obj(after.plan).bar_amendments)).toBe(JSON.stringify(obj(before.plan).bar_amendments));
+  expect(obj(after.plan).bar_carries).toBeUndefined();
+  expect(effectiveBar(after, motionStep(dir), EXAMPLE_NOW)).toBe(String(motionStep(dir).bar));
+});
+
+/** The worked example moved back to its motion stage, without motion or direction outputs. */
+function motionStage(dir: string): void {
   const draft = project(dir);
   draft.stage = 'motion';
   delete obj(draft.current).motion;
   delete obj(draft.current).direction;
   draft.advances = arr(draft.advances).filter(row => ['rigging', 'motion'].includes(String(obj(row).stage)));
+  draft.signoffs = arr(draft.signoffs).filter(row => obj(row).stage !== 'direction-review');
   write(dir, 'project.json', draft);
+}
+
+/** A motion-stage project whose motion step carries a typed owner rule; returns the bar-amend arguments. */
+function ruledMotion(dir: string): string[] {
+  motionStage(dir);
   for (const [name, text] of [['reason', 'Use a numeric producer bar.'], ['quote', 'Use two output pixels.'], ['bar', 'Measure the tip sway.']]) {
     writeFileSync(join(dir, name!), text!);
   }
@@ -315,5 +347,53 @@ test('owner words recorded no later than the rule they withdraw are refused at t
   const bytes = readFileSync(join(dir, 'project.json'));
   expect(() => planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', activeReference(dir), '--withdraw']), EXAMPLE_NOW))
     .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CHRONOLOGY' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('an agent revise keeps a failing owner rule: the output stays refused with the same code and next keeps the remedy', () => {
+  const dir = copy();
+  failingRule(dir);
+  const field = 'plan.steps[motion].rule';
+  const remedies = () => arr(JSON.parse(nextCommand([dir, '--json'], LATER).stdout).moves).map(obj);
+  expect(remedies().filter(move => move.field === field)).toHaveLength(1);
+  expect(() => recordMotionAt(dir, LATER)).toThrow(expect.objectContaining({ code: 'VISIBLE_SWAY_FAILED' }));
+  // A routine row's status is its recorded output, so step-status refuses it the same way before and after.
+  const done = () => stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], LATER);
+  expect(done).toThrow(expect.objectContaining({ code: 'STEP_STATUS_TRANSITION' }));
+  const revised = planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], LATER);
+  expect(revised.exit).toBe(0);
+  expect(revised.stdout).toContain("withdrawing or replacing it takes plan bar-amend motion --supersedes motion:");
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(producerBarFinding(dir, project(dir), motionStep(dir), LATER)?.code).toBe('VISIBLE_SWAY_FAILED');
+  expect(() => recordMotionAt(dir, LATER)).toThrow(expect.objectContaining({ code: 'VISIBLE_SWAY_FAILED' }));
+  expect(done).toThrow(expect.objectContaining({ code: 'STEP_STATUS_TRANSITION' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  const moves = remedies();
+  expect(moves.length).toBeGreaterThan(0);
+  expect(moves.filter(move => move.field === field)).toHaveLength(1);
+});
+
+test('a plan remove that drops a step with an active owner rule is refused before writing', () => {
+  const dir = copy();
+  failingRule(dir);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(() => planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SUBJECT_GONE',
+    message: expect.stringContaining("the owner's rule names tip/tip/tip on the rig output") }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('a second entry superseding an already superseded owner rule is refused at the writer', () => {
+  const dir = copy();
+  failingRule(dir);
+  const first = activeReference(dir);
+  expect(planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], LATER).exit).toBe(0);
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  expect(planCommand(barAmend(dir, 'Use three output pixels.', ['--rule-file', join(dir, 'rule.json'), '--supersedes', first]), LATER + 1000).exit).toBe(0);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(() => planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', first, '--withdraw']), LATER + 2000))
+    .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SUPERSEDES_INVALID' }));
+  write(dir, 'rule.json', { ...rule, threshold_px: 4 });
+  expect(() => planCommand(barAmend(dir, 'Use four output pixels.', ['--rule-file', join(dir, 'rule.json')]), LATER + 2000))
+    .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CONFLICT' }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
 });

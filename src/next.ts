@@ -2477,10 +2477,13 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 }
 
 export function nextProject(projectDirArg: string, now: number = Date.now(), onGeneratorProvenance?: (notice: string) => void): NextReport {
-  return withVisibleSwayRemedies(projectNext(projectDirArg, now, onGeneratorProvenance));
+  let checked: Finding[] = [];
+  const report = projectNext(projectDirArg, now, onGeneratorProvenance, findings => { checked = findings; });
+  return withVisibleSwayRemedies(report, checked);
 }
 
-function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?: (notice: string) => void): NextReport {
+function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?: (notice: string) => void,
+  onVisibleSway?: (findings: Finding[]) => void): NextReport {
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
   let layerInputPaths: readonly string[] = [];
@@ -2496,6 +2499,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   });
   const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
   if (fatal !== undefined) refuse(fatal.code, fatal.message);
+  onVisibleSway?.(report.warnings.filter(warning => warning.code.startsWith('VISIBLE_SWAY_')));
 
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
   const stagedRig = `${outputRoot('rig')}.next`;
@@ -4339,7 +4343,12 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
   return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
 }
 
-function withVisibleSwayRemedies(report: NextReport): NextReport {
+/** An unmet producer bar is a check warning until the step finishes; next names it and its remedy either way. */
+function withVisibleSwayRemedies(next: NextReport, checked: Finding[]): NextReport {
+  const shown = [...next.refusals, ...(next.warnings ?? [])];
+  const missing = checked.filter(finding => !shown.some(seen => seen.code === finding.code
+    && ('path' in seen ? seen.path : seen.field) === finding.path));
+  const report = missing.length ? { ...next, warnings: [...(next.warnings ?? []), ...missing] } : next;
   const findings = [...report.refusals, ...(report.warnings ?? [])].filter(finding => finding.code.startsWith('VISIBLE_SWAY_'));
   if (!findings.length) return report;
   const moves: NextMove[] = findings.map(finding => {

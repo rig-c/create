@@ -11,6 +11,7 @@ export const BAR_AMENDMENT_SUPERSEDES_INVALID = 'BAR_AMENDMENT_SUPERSEDES_INVALI
 export const BAR_AMENDMENT_CHRONOLOGY = 'BAR_AMENDMENT_CHRONOLOGY';
 export const BAR_AMENDMENT_CARRY_INVALID = 'BAR_AMENDMENT_CARRY_INVALID';
 export const BAR_AMENDMENT_CONFLICT = 'BAR_AMENDMENT_CONFLICT';
+export const BAR_AMENDMENT_SUBJECT_GONE = 'BAR_AMENDMENT_SUBJECT_GONE';
 
 const V1_KEYS = 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim';
 const V2_KEYS = 'amended_bar,at,by,generation,reason,rule,schema,sha256,step,verbatim';

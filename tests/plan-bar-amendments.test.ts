@@ -137,6 +137,20 @@ test.each(['--reason-file', '--quote-file', '--rule-file'])('%s on another plan 
     .toThrow(`${flag.slice(2)} belongs only to bar-amend`);
 });
 
+test('a revise that moves a step with an active owner rule to another output is refused before writing', () => {
+  const dir = project(); const p = read(dir); const bones = step(p, 'bones');
+  obj(p.plan).bar_amendments = [{ schema: 'rig-create/bar-amendment@2', step: structuredClone(bones),
+    rule: { spec: 'rig-parts-visible-sway/1', metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px', comparator: 'gte',
+      subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2 },
+    sha256: stepHash(bones), generation: checkpointGeneration(p, 'bones'), amended_bar: 'Measure the tip sway.', by: 'operator',
+    at: '2026-11-19T00:00:00Z', reason: 'Relay the owner.', verbatim: 'Use two output pixels.' }];
+  fs.writeFileSync(join(dir, 'project.json'), JSON.stringify(p));
+  unchanged(dir, 'BAR_AMENDMENT_SUBJECT_GONE', () => planCommand(['revise', 'bones', dir, '--by', 'agent', '--phase', 'post']));
+  let message = '';
+  try { planCommand(['revise', 'bones', dir, '--by', 'agent', '--phase', 'post']); } catch (error) { message = (error as Refusal).message; }
+  expect(message).toContain("the owner's rule names tip/tip/tip on the rig output; the revised step reads direction instead");
+});
+
 test('input drift while acquiring the plan lock refuses and releases only its owned lock', () => {
   const dir = project(); const command = args(dir); const originalOpen = fs.openSync;
   const intercept = spyOn(fs, 'openSync').mockImplementation((...parameters: Parameters<typeof fs.openSync>) => {

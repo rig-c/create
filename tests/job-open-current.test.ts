@@ -1226,16 +1226,34 @@ test.each([
 
   const rebuilt = await buildAndRecordChestRig(root);
   expect(rebuilt.files_sha256).not.toBe(initialRig.files_sha256);
-  expect(rebuilt.files).toContainEqual(expect.objectContaining({
-    path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))),
-  }));
-  expect(jobHash(readFileSync(join(root, CHEST_MODEL)))).not.toBe(initialModel.sha256);
+  const rebuiltModel = { path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))) };
+  expect(rebuilt.files).toContainEqual(expect.objectContaining(rebuiltModel));
+  expect(rebuiltModel.sha256).not.toBe(initialModel.sha256);
   expect(readFileSync(join(root, DEFAULT_RIG_CONFIG))).toEqual(defaultConfigBytes);
+
+  const commentIndex = Number(receipt.comment);
+  expect(result.comment).toBe(`comments[${commentIndex}]`);
+  const closed = await runCli(root, [
+    'comment', '--close', String(commentIndex), root, '--act-sha256', actHash,
+    '--after', `${rebuiltModel.path}=${rebuiltModel.sha256}`, '--json',
+  ]);
+  expect(closed.exit, closed.stdout + closed.stderr).toBe(0);
+  expect(JSON.parse(closed.stdout)).toMatchObject({
+    comment: result.comment,
+    entry: { comment: commentIndex, act_sha256: actHash, by: 'agent', after: [rebuiltModel] },
+  });
   expect(readJson(root, 'project.json').review_acts).toEqual(project.review_acts);
+
   const checked = await runCli(root, ['interview', '--check', root, '--json']);
   expect(checked.exit, checked.stdout + checked.stderr).toBe(0);
-  const checkedProject = JSON.parse(checked.stdout) as { refusals: JsonObject[]; warnings: JsonObject[] };
+  const checkedProject = JSON.parse(checked.stdout) as {
+    comments?: JsonObject[]; refusals: JsonObject[]; warnings: JsonObject[];
+  };
   expect(checkedProject.refusals).toEqual([]);
+  expect(checkedProject.comments).toContainEqual(expect.objectContaining({
+    comment: commentIndex, act_sha256: actHash, status: 'earlier', closed: true,
+  }));
+  expect(checkedProject.warnings.map(finding => finding.code)).not.toContain('OUTPUT_COMMENT_OPEN');
   expect(checkedProject.warnings).not.toContainEqual(expect.objectContaining({
     code: 'OUTPUT_STALE', path: 'current.rig',
   }));

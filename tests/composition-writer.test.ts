@@ -121,6 +121,29 @@ test('composition writer quotes exact recorded chat and retains manual and prior
   for (const [path, hash] of before) expect(treeDigest(join(f.dir, 'specs/direction')).get(path)).toBe(hash);
 });
 
+test('next keeps a separate stage-compose move for a hand-written scene citing a registered relay', () => {
+  const f = fixture();
+  expect(obj(f.answer.choice).registered_at).toBeDefined();
+  const intent = f.read(manualIntent);
+  intent.citations = { composition: { guide: 'post_composition', asks: ['post_composition'], quote: words } };
+  f.put(manualIntent, intent);
+  expect(sceneCommand(['write', f.dir, '--compose-scene', manualScene], f.now).exit).toBe(0);
+  expect(directionCommand(['write', f.dir, '--file', manualIntent], f.now).exit).toBe(0);
+  rmSync(join(f.dir, 'derived/compose-character'), { recursive: true });
+  const move = f.next().moves.find(entry => entry.field === 'current.direction');
+  expect(move?.command, JSON.stringify(move)).toStartWith('rig-create scene stage-compose ');
+  expect(move?.command).not.toContain('rig-parts compose');
+});
+
+test('next folds staging into compose for a scene derived from a registered relay', () => {
+  const f = fixture();
+  expect(obj(f.answer.choice).registered_at).toBeDefined();
+  expect(f.seal().exit).toBe(0);
+  const move = f.next().moves.find(entry => entry.field === 'current.direction');
+  expect(move?.command, JSON.stringify(move)).toContain('rig-create scene stage-compose ');
+  expect(move?.command).toContain(' && rig-parts compose ');
+});
+
 test('next withholds automatic authoring for a hand-edited scene resealed after deriving the pick', () => {
   const f = fixture();
   expect(f.seal().exit).toBe(0);

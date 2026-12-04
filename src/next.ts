@@ -2049,7 +2049,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
     input = currentDirectionSource(dir, project, document, snapshots, now);
     const citation = isObject(document.citations) ? document.citations.composition : undefined;
-    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
+    // A registered relay stores the owner's words as its verbatim, so a hand-written
+    // direction quotes them too. Writer output is a scene derived from the pick without
+    // a hand-written intent beside it, as for fromComposition.
+    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words
+      && sceneVariant() !== 'diverged'
+      && (!manualIntent || (sealedComposePath !== undefined && isGeneratedCompositionScene(sealedComposePath)));
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
     const variant = sceneVariant();

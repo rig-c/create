@@ -283,10 +283,12 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
   const after = hash(modelPath);
   expect(after).not.toBe(before);
 
-  const next = () => nextProject(dir, testClock.now() + 3000);
-  const rebuilt = next();
+  const now = testClock.now() + 3000;
+  const check = () => checkProject(dir, undefined, { now });
+  const rebuilt = nextProject(dir, now);
   expect(rebuilt.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: false }]);
-  expect(rebuilt.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' }));
+  expect(check().warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' }));
+  expect(rebuilt.refusals).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN' }));
   expect(rebuilt.awaits).toContain('current.motion');
   expect(rebuilt.awaits.filter(field => field === 'comments[0]')).toEqual(['comments[0]']);
   expect(rebuilt.moves.filter(move => move.field === 'comments[0]').map(move => move.command)).toEqual([
@@ -295,9 +297,9 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
   ]);
   expect(commentCommand(['--close', '0', dir, '--act-sha256', jobHash(bytes), '--after', `${modelPath}=${after}`],
     testClock.now() + 2000).exit).toBe(0);
-  const closed = next();
+  const closed = nextProject(dir, now);
   expect(closed.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: true }]);
-  expect(closed.warnings).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN' }));
+  expect(check().warnings).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN' }));
   expect(closed.awaits).toEqual(rebuilt.awaits.filter(field => field !== 'comments[0]'));
   expect(closed.moves.some(move => move.field === 'comments[0]')).toBe(false);
 }, 120_000);

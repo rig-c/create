@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { CLI_COMMAND_NAMES, JOB_SUBCOMMANDS } from '../src/cli.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
+
+const childHelpCommands = new Set(['init', 'candidate open', 'candidate close', 'job', 'job acts']);
 
 const helpCases = [
   ...CLI_COMMAND_NAMES.map(name => ({ command: [name], flag: '--help' })),
@@ -16,7 +19,8 @@ for (const { command, flag } of helpCases) {
   const name = command.join(' ');
   test(`${name} ${flag} prints usage without writing into the working directory`, () => {
     const dir = tempDir();
-    const result = cli([...command, flag], dir, gitEnv());
+    const args = [...command, flag];
+    const result = childHelpCommands.has(name) ? cli(args, dir, gitEnv()) : dispatchCli(args, dir);
 
     expect(result.code).toBe(0);
     expect(result.stdout).toMatch(new RegExp(`^ *(?:rig-create )?${name}(?:[:\\s]|$)`, 'm'));

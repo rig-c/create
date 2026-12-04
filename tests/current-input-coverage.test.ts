@@ -89,7 +89,8 @@ test('split rig warning names a verified check argv path and survives loss of th
   expect(warning?.message).toContain('outputs/parts/rig');
   expect(warning?.message).toContain('rig-create record rig');
   expect(warning?.message).toContain('rig-parts rig with input stamping and rig-parts check against the same recorded set');
-  expect(warning?.message).toContain('rig-create next lacks a canonical rig/check/record recipe bound to this record');
+  expect(warning?.message).toContain('check argv and a digest for the canonical Parts set, the exact rig config, and bound input arguments');
+  expect(warning?.message).toContain('An external Parts path or missing Parts digest requires the operator');
   expect(warning?.message).not.toContain(retainedParts);
   write(f.dir, f.run.path, '{}');
   expect(f.warnings()).toEqual([]);
@@ -133,7 +134,7 @@ test.each([false, true])('legacy build argv names input paths with recorded rebu
   expect(warning?.message).toContain('rig-run/3');
   expect(warning?.message).toContain('rig-create record rig');
   expect(warning?.message).toContain('Historical payload equality after rebuilding is unverified');
-  expect(warning?.message).toContain('rig-create next lacks concrete build and record moves');
+  expect(warning?.message).toContain('optional build and record moves from the complete bound original receipt and literal current inputs');
 });
 
 test.each(wrapperRoles)('modern build warns for a wrapper manifest in the %s role', role => {
@@ -142,7 +143,8 @@ test.each(wrapperRoles)('modern build warns for a wrapper manifest in the %s rol
     message: expect.stringContaining(`${role} ../../art/${role.replace('alt[0].', 'alt-')}/layers.json`) })]);
   const [warning] = f.warnings();
   expect(warning?.message).toContain('Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig.');
-  expect(warning?.message).toContain('rig-create next lacks concrete wrapper build and record moves');
+  expect(warning?.message).toContain('optional replay with a complete rig-run/3 recipe, matching manifest bindings, and a Parts producer that stamps the leaf PNGs');
+  expect(warning?.message).toContain('The old receipt cannot attest the historical leaf bytes');
   write(f.dir, f.run.path, '{}');
   expect(f.warnings()).toEqual([]);
 });
@@ -180,8 +182,9 @@ test('the bound rig config hash tie lists each path and explains the absent land
     expect(warning?.message).toContain(detail);
   }
   expect(warning?.message).toContain('uniquely identifiable producer config binding');
-  expect(warning?.message).toContain('For this warning, rig-create next lacks an exact-path rig/check/record command');
-  expect(warning?.message).toContain('A separate OUTPUT_STALE finding can offer one');
+  expect(warning?.message).toContain('For a split rig, rig-create next can offer optional rig/check/record replay when the tied rows repeat the exact same path');
+  expect(warning?.message).toContain('Distinct tied paths require the operator to identify the producer config');
+  expect(warning?.message).toContain('After disambiguation, a separate OUTPUT_STALE finding can offer a replay command');
   rmSync(join(f.dir, f.run.path));
   expect(f.warnings()).toEqual([]);
 });
@@ -195,7 +198,8 @@ test.each(['parts', 'accepted'])('motion input coverage stays a warning at %s, s
   expect(warnings.filter(isCurrentInputCoverageWarning)).toHaveLength(1);
   expect(warnings[0]?.message).toContain('rigc render');
   expect(warnings[0]?.message).toContain('rig-create record motion');
-  expect(warnings[0]?.message).toContain('rig-create next lacks executable render and record moves with recoverable arguments');
+  expect(warnings[0]?.message).toContain('optional record move from an independently staged render and receipt that verify against the retained output and recorded rig');
+  expect(warnings[0]?.message).toContain('Missing original render argv cannot be reconstructed');
 
   const argv = ['--skeleton', '../rig/check/build/skeleton.json', '--out', '.'];
   const skeleton = write(dir, 'outputs/rig/check/build/skeleton.json', '{}');
@@ -224,8 +228,10 @@ test('direct adoption reports exactly one coverage warning per kind', () => {
   );
   for (const warning of warnings) {
     expect(warning.message).toContain('A producer rebuild is not guaranteed to be byte-identical');
-    expect(warning.message).toContain('rig-create next lacks concrete rebuild and record moves');
-    expect(warning.message.includes('Measured Parts reassembly and replacement replay')).toBe(warning.path === 'current.parts');
+    expect(warning.message).toContain(warning.path === 'current.parts' || warning.path === 'current.motion'
+      ? 'optional record move from a verified producer stage that preserves the retained payload files'
+      : 'Supply the producer recipe and verified inputs before rebuilding and recording');
+    expect(warning.message.includes('Fresh Parts inventories can differ')).toBe(warning.path === 'current.parts');
   }
 });
 
@@ -244,8 +250,8 @@ test('a canonical Parts replacement inherits one warning from an adopted root', 
       message: expect.stringContaining('the retained Parts replacement root is adopted from the numbered v4') }),
   ]);
   expect(warnings[0]?.message).toContain('rig-create record parts --from <dir>, then reapply any needed replacements in order');
-  expect(warnings[0]?.message).toContain('Measured Parts reassembly and replacement replay differed from the adopted payload');
-  expect(warnings[0]?.message).toContain('lacks concrete rebuild and record moves, including ordered reapplication');
+  expect(warnings[0]?.message).toContain('Fresh Parts inventories can differ, as observed in adopted Parts reassembly and replacement replay');
+  expect(warnings[0]?.message).toContain('Replay requires the replacement recipes and a verified new Parts basis');
   f.project.current = { parts: { ...parts, replacement: { ...replacement, previous: parts } } };
   expect(checkWarnings(f.dir, f.project).filter(isCurrentInputCoverageWarning)).toEqual([]);
 });

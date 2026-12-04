@@ -1,12 +1,12 @@
 /** Generate a synthetic project through the current-path writers from init to acceptance. */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, dirname, join, relative, resolve } from 'node:path';
-import { checkProject, collectItems, isObject } from '../src/check.ts';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { asArray, checkProject, collectItems, isObject } from '../src/check.ts';
 import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { shellWord } from '../src/job-acts.ts';
-import { jobHostStateRoot } from '../src/job-outbox.ts';
+import { isDirectionPublicationCitation, JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY, jobHostStateRoot } from '../src/job-outbox.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
@@ -314,6 +314,102 @@ export async function verifyExampleCurrentLive(): Promise<void> {
   }
 }
 
+const publicRootFiles = new Set(['.gitignore', 'AGENT-REFERENCE.md', 'AGENTS.md', 'CLAUDE.md', 'package.json', 'project.json', 'review-live.json']);
+const publicRootDirs = new Set(['derived', 'evidence', 'inputs', 'outputs', 'plans', 'specs']);
+const privateNames = new Set([
+  '.git', 'scratch', 'node_modules', JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY,
+  'outbox', 'acknowledged-publications', 'retired-publications', 'job-ui',
+]);
+const publicFileType = /\.(?:atlas|json|md|png|txt)$/;
+const capability = /[?#&]cap=|\bBearer[ \t]+[a-f0-9]{64}\b|"(?:capability|agentCapability|fetchCapability|uiCapability|X-Review-Capability)"\s*:/i;
+
+function copyPublicExample(source: string, destination: string, root = source): void {
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    if (privateNames.has(entry.name)) continue;
+    if (source === root) {
+      if (!publicRootFiles.has(entry.name) && !publicRootDirs.has(entry.name)) continue;
+    } else if (entry.name.startsWith('.') && entry.name !== '.gitkeep') {
+      continue;
+    }
+    const from = join(source, entry.name);
+    const path = relative(root, from);
+    if (entry.isDirectory() && (source !== root || publicRootDirs.has(entry.name))) {
+      copyPublicExample(from, destination, root);
+      continue;
+    }
+    if (!entry.isFile() || (source === root && !publicRootFiles.has(entry.name))) {
+      throw new Error(`cannot stage ${path}; expected a regular public fixture file`);
+    }
+    if (source !== root && entry.name !== '.gitkeep' && !publicFileType.test(entry.name)) {
+      throw new Error(`cannot stage ${path}; unknown public fixture file type`);
+    }
+    const bytes = readFileSync(from);
+    if (capability.test(bytes.toString('latin1'))) throw new Error(`cannot stage ${path}; found Review capability material`);
+    const to = join(destination, path);
+    mkdirSync(dirname(to), { recursive: true });
+    writeFileSync(to, bytes, { flag: 'wx' });
+  }
+}
+
+function rejectTemplates(path: string): void {
+  const fromTemplates = relative(realpathSync(join(repository, 'templates')), path);
+  const insideTemplates = fromTemplates === '' || (!isAbsolute(fromTemplates)
+    && fromTemplates !== '..' && !fromTemplates.startsWith(`..${sep}`));
+  if (insideTemplates || path.split(sep).some(component => component.toLowerCase() === 'templates')) {
+    throw new Error('live example staging requires a path outside templates');
+  }
+}
+
+function stagingDestination(destination: string): string {
+  const requested = resolve(destination);
+  rejectTemplates(requested);
+  const dir = join(realpathSync(dirname(requested)), basename(requested));
+  rejectTemplates(dir);
+  if (lstatSync(dir, { throwIfNoEntry: false }) !== undefined) {
+    throw new Error('live example staging requires a fresh destination');
+  }
+  return dir;
+}
+
+function verifyStagedExample(dir: string): void {
+  if (!lstatSync(join(dir, 'review-live.json'), { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('staged example needs the public Review manifest');
+  }
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const acceptance = asArray(project.advances).filter(isObject).findLast(move => move.stage === 'accepted');
+  const now = Date.parse(String(acceptance?.at));
+  if (project.stage !== 'accepted' || !Number.isFinite(now) || !isDirectionPublicationCitation(acceptance?.direction_publication)) {
+    throw new Error('staged example needs the accepted record and its direction publication citation');
+  }
+  const checked = checkProject(dir, undefined, { now, readOnly: true });
+  if (checked.stage !== 'accepted' || !checked.ok || checked.warnings.length > 0) {
+    const findings = [...checked.refusals, ...checked.warnings, ...(checked.holes ?? [])];
+    throw new Error(`staged example check at ${checked.stage}: ${JSON.stringify(findings.map(({ code, path }) => ({ code, path })))}`);
+  }
+}
+
+async function stageExampleCurrentLive(destination: string): Promise<void> {
+  const dir = stagingDestination(destination);
+  const tempRoot = realpathSync(tmpdir());
+  rejectTemplates(tempRoot);
+  const scratch = mkdtempSync(join(tempRoot, 'rig-create-example-stage-'));
+  try {
+    const source = await generateExampleCurrentLive(join(scratch, 'generation'));
+    if (stagingDestination(destination) !== dir) throw new Error('live example staging destination changed during generation');
+    mkdirSync(dir, { mode: 0o700 });
+    try {
+      copyPublicExample(source, dir);
+      verifyStagedExample(dir);
+    } catch (error) {
+      rmSync(dir, { recursive: true, force: true });
+      throw error;
+    }
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+  console.log('staged current example: accepted; 0 refusals, 0 warnings');
+}
+
 function installOrCheckExample(args: string[]): void {
   const usage = 'usage: generate-example-current.ts <fresh dir> [--check] | generate-example-current.ts --verify-live';
   const { destination, check } = generatorArgs(import.meta.file, usage, args);
@@ -338,6 +434,11 @@ if (import.meta.main) {
   if (args.length === 1 && args[0] === '--verify-live') {
     await verifyExampleCurrentLive();
     console.log('current example live: rig and direction published; accepted; 0 refusals, 0 warnings');
+  } else if (args[0] === '--stage-live') {
+    if (args.length !== 2 || !args[1] || args[1].startsWith('-')) {
+      throw new Error('usage: generate-example-current.ts --stage-live <fresh dir>');
+    }
+    await stageExampleCurrentLive(args[1]);
   } else {
     installOrCheckExample(args);
   }

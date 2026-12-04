@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '../src/templates.ts';
-import { correctionHash } from '../src/corrections.ts';
+import { checkCorrections as checkCorrectionsAt, CORRECTION_LEGACY_VIEW_SINCE, correctionHash } from '../src/corrections.ts';
 import { checkAppliedReview } from '../src/applied-review.ts';
 import { readReview, retainedReviewRead, reviewSessionSource, selectedReviewFeedback, type ReviewReadRunner } from '../src/review-read.ts';
 import { parseCommentsSession, parseCommentsCompareSession, projectSelectedCommentsFeedback } from '@rig-c/review/job-host';
@@ -43,12 +43,12 @@ function fixture(change: (applied: JsonObject) => void) {
   writeFileSync(projectFile, JSON.stringify(project, null, 2) + '\n');
   return dir;
 }
-function command(dir: string, action: 'record' | 'resolve', runner: ReviewReadRunner = syntheticReviewRunner, item = 'synthetic-apply') {
+function command(dir: string, action: 'record' | 'resolve', runner: ReviewReadRunner = syntheticReviewRunner, item = 'synthetic-apply', captureAt = TEST_NOW) {
   const args = action === 'record'
     ? ['record', dir, '--id', 'fix', '--path', 'made', '--stage', 'rig-review', '--by', 'user', '--version', '1', '--feedback-file', 'evidence/feedback.json', '--item', item]
     : ['resolve', 'fix', dir, '--by', 'agent', '--reasoning-file', join(dir, 'reasoning.txt'), '--version', '2'];
   // Capture, the corrected build and closure happen one second apart, in that order.
-  testClock.set(TEST_NOW + (action === 'record' ? 0 : 2000));
+  testClock.set(captureAt + (action === 'record' ? 0 : 2000));
   let result: {exitCode:number;stdout:Buffer;stderr:Buffer};
   try {
     const value=correctionCommand(args,runner);
@@ -61,7 +61,7 @@ function command(dir: string, action: 'record' | 'resolve', runner: ReviewReadRu
     // The synthetic corrected build is declared after the request.
     const file = join(dir, 'project.json');
     const project = JSON.parse(readFileSync(file, 'utf8'));
-    testClock.set(TEST_NOW + 1000);
+    testClock.set(captureAt + 1000);
     project.versions[1].at = testClock.iso();
     writeFileSync(file, JSON.stringify(project, null, 2) + '\n');
   }
@@ -215,13 +215,15 @@ test('session/2 full applied frame anchor matches Review 2.12.0 parser/projector
 
 test('session/2 feedback-file writer retains selected applied identity and exact stdout through resolution and checks', () => {
   const f = commentsFixture();
+  const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+  const captureAt = cutoff - 3_000;
   let calls = 0;
   const runner: ReviewReadRunner = (dir, argv) => {
     calls++;
     expect(argv).toEqual(['rig-review', 'feedback', 'evidence/feedback.json', '--format', 'json']);
     return commentsReviewRunner(dir, argv);
   };
-  expect(command(f.dir, 'record', runner, COMMENTS_APPLY_ID).exitCode).toBe(0);
+  expect(command(f.dir, 'record', runner, COMMENTS_APPLY_ID, captureAt).exitCode).toBe(0);
   let project = JSON.parse(readFileSync(join(f.dir, 'project.json'), 'utf8')) as JsonObject;
   const record = (project.corrections as JsonObject[])[0]!;
   const source = (project.versions as JsonObject[])[0]!;
@@ -232,10 +234,15 @@ test('session/2 feedback-file writer retains selected applied identity and exact
   const open = { dir: f.dir, project, refusals: [], warnings: [] };
   checkCorrections(open);
   expect(open).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }] });
-  expect(command(f.dir, 'resolve', runner, COMMENTS_APPLY_ID).exitCode).toBe(0);
+  const openAtCutoff = { dir: f.dir, project, refusals: [], warnings: [] };
+  checkCorrectionsAt(openAtCutoff, cutoff);
+  expect(openAtCutoff).toMatchObject({ refusals: [], warnings: [
+    { code: 'CORRECTION_OPEN' }, { code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]' },
+  ] });
+  expect(command(f.dir, 'resolve', runner, COMMENTS_APPLY_ID, captureAt).exitCode).toBe(0);
   project = JSON.parse(readFileSync(join(f.dir, 'project.json'), 'utf8')) as JsonObject;
   const ctx = { dir: f.dir, project, refusals: [], warnings: [] };
-  checkCorrections(ctx);
+  checkCorrectionsAt(ctx, cutoff);
   checkAppliedReview(ctx);
   expect(ctx).toMatchObject({ refusals: [], warnings: [] });
   expect((project.versions as JsonObject[])[1]!.review_origin).toEqual({ feedback: f.read.file, review_read: f.read.receipt, source_version: 1, feedback_id: COMMENTS_APPLY_ID, applied: f.applied });

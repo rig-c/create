@@ -23,6 +23,7 @@ import { reviewConfigInputs, reviewHandoffInputs } from './review-package.ts';
 export const CORRECTIONS_SPEC = 'rig-create/corrections@1';
 export const CORRECTION_SPEC = 'rig-create/correction@1';
 export const DESCRIBED_DIRECTION_SINCE = '2026-11-06T00:00:00Z';
+export const CORRECTION_LEGACY_VIEW_SINCE = '2026-12-04T01:00:00Z';
 export const CORRECTION_STAGES = ['parts-review', 'rig-review', 'direction-review'];
 // @rig-c/parts 2.16.0, src/check.ts:3094 (CheckStatus), read from the installed producer.
 const PRODUCER_CHECK_STATUSES = new Set(['PASS', 'FAIL', 'SKIP', 'WARN', 'CLEAR', 'REPORTED', 'UNCLASSIFIED']);
@@ -44,6 +45,7 @@ const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const id = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v);
 const date = (v: unknown): number => typeof v === 'string' && /^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
+const legacyViewSince = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
 const closed = (v: JsonObject, required: string[], optional: string[] = []): boolean => required.every(k => k in v) && Object.keys(v).every(k => required.includes(k) || optional.includes(k));
 export class CorrectionError extends Error {
   constructor(readonly code: string, why: string) { super(why); }
@@ -51,6 +53,10 @@ export class CorrectionError extends Error {
 function fail(code: string, why: string): never { throw new CorrectionError(code, why); }
 export function correctionFinding(code: string, path: string, why: string): Finding {
   return { code, path, message: `${path}: ${why}; retain the original correction evidence, resolve its named source/outcome, or record a human amendment at its review stage before recording again` };
+}
+export function isLegacyCorrectionIdentity(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value) || !('kind' in value)) return false;
+  return value.kind === 'draft' || value.kind === 'rig' || value.kind === 'post';
 }
 /** Every ancestor must be a real directory, including under an otherwise contained symlink. */
 export function correctionBytes(dir: string, path: string): Buffer {
@@ -778,6 +784,21 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
   }
   return out;
 }
+
+function checkPendingLegacyView(record: JsonObject, on: JsonObject, path: string, now: number, warnings: Finding[]): void {
+  if (now < legacyViewSince || !isLegacyCorrectionIdentity(on)) return;
+  const view = String(on.kind);
+  if (date(record.at) >= legacyViewSince) {
+    fail('CORRECTION_LEGACY_VIEW_READ_ONLY', `${view} is a retired correction view for new captures from ${CORRECTION_LEGACY_VIEW_SINCE}. Use the current output workflow and preserve the original request`);
+  }
+  const remedy = view === 'post' && record.schema === DIRECTION_CORRECTION_SPEC && record.path === 'described'
+    ? `write the requested revision with rig-create direction write --file <intent.json>, record the compose output with rig-create record direction --from <compose-out> --direction ${CURRENT_DIRECTION_PATH}, then run rig-create correction resolve ${String(record.id)} --by agent --reasoning-file <file>`
+    : `run rig-create next to continue on current outputs, carry forward the exact request, and use a supported correction response or relay an actual owner amendment at ${String(record.stage)}`;
+  const evidence = record.verbatim === null ? 'its evidence' : "its evidence and owner's words";
+  warnings.push({ code: 'CORRECTION_LEGACY_PENDING', path,
+    message: `${path}: correction ${String(record.id)} remains open on a retired ${view} view. Preserve ${evidence} and ${remedy}.` });
+}
+
 export function checkCorrections(
   ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> & Partial<Pick<Ctx, 'items'>>,
   now: number,
@@ -785,8 +806,10 @@ export function checkCorrections(
 ): void {
   const { dir, project, refusals, warnings } = ctx;
   const contract = project.corrections_contract;
+  const validContract = isObject(contract) && closed(contract, ['schema', 'adopted_at']) && contract.schema === CORRECTIONS_SPEC
+    && Number.isFinite(date(contract.adopted_at)) && date(contract.adopted_at) <= now;
   if (contract === undefined) warnings.push(correctionFinding('CORRECTION_PATH_LEGACY', 'corrections_contract', 'correction paths are not adopted; adopt explicitly without rewriting history'));
-  else if (!isObject(contract) || !closed(contract, ['schema', 'adopted_at']) || contract.schema !== CORRECTIONS_SPEC || !Number.isFinite(date(contract.adopted_at)) || date(contract.adopted_at) > now) refusals.push(correctionFinding('CORRECTION_CONTRACT_INVALID', 'corrections_contract', 'invalid explicit adoption'));
+  else if (!validContract) refusals.push(correctionFinding('CORRECTION_CONTRACT_INVALID', 'corrections_contract', 'invalid explicit adoption'));
   if (project.corrections === undefined) { if (contract !== undefined) refusals.push(correctionFinding('CORRECTION_MALFORMED', 'corrections', 'adopted contract needs an explicit list')); return; }
   if (!Array.isArray(project.corrections)) { refusals.push(correctionFinding('CORRECTION_MALFORMED', 'corrections', 'expected list')); return; }
   if (!correctionsAdopted(project) && project.corrections.length) refusals.push(correctionFinding('CORRECTION_CONTRACT_INVALID', 'corrections_contract', 'records require explicit adoption'));
@@ -907,19 +930,20 @@ export function checkCorrections(
           if (!isObject(origin) || origin.source_version !== on.n || !equal(origin.applied, applied) || !isObject(art.feedback) || !equal(origin.feedback, art.feedback.file) || origin.feedback_id !== art.feedback.item_id) fail('CORRECTION_OUTCOME', 'result version must preserve the same review_origin');
         }
       } else if (record.closure !== undefined) fail('CORRECTION_MALFORMED', 'open record cannot carry closure');
+      // Complete stored rows keep normal validation. The writer dates a new closure or first receipt.
+      // checkUnrecordedPartRepaints still checks the use of withdrawn after bytes.
+      if (record.outcome !== null || record.verdict === 'withdrawn' || !correctionIsLive(project, record)) continue;
       const replacement = bindings(project.corrections).some(r => r.resolves === record.id && r.verdict !== 'withdrawn' && (r.outcome !== null || partImageResolvingDraft(project, r) !== null) && correctionIsLive(project, r));
-      if (record.verdict === 'withdrawn') {
-        // Withdrawn corrections impose no open/pending obligations; checkUnrecordedPartRepaints refuses drafts that still bind their after bytes.
-      } else if (partImage) {
-        const resolving = partImageResolvingDraft(project, record);
-        if (!resolving && correctionIsLive(project, record) && !replacement) {
-          const laterDraftExists = bindings(project.drafts).some(d => d.id !== art.draft && Number.isFinite(date(d.at)) && date(d.at) >= date(record.at));
-          if (laterDraftExists) fail('CORRECTION_PENDING', 'open part-image correction has no resolving draft binding its after bytes');
-          warnings.push(correctionFinding('CORRECTION_OPEN', path, 'part-image correction awaits its resolving draft'));
-        }
-      } else if (record.outcome === null && correctionIsLive(project, record) && !replacement) {
+      if (replacement) continue;
+      if (partImage) {
+        if (partImageResolvingDraft(project, record)) continue;
+        const laterDraftExists = bindings(project.drafts).some(d => d.id !== art.draft && Number.isFinite(date(d.at)) && date(d.at) >= date(record.at));
+        if (laterDraftExists) refusals.push(correctionFinding('CORRECTION_PENDING', path, 'open part-image correction has no resolving draft binding its after bytes'));
+        else warnings.push(correctionFinding('CORRECTION_OPEN', path, 'part-image correction awaits its resolving draft'));
+      } else {
         warnings.push(correctionFinding(art.kind === 'unsupported' ? 'CORRECTION_UNSUPPORTED' : 'CORRECTION_OPEN', path, art.kind === 'unsupported' ? 'operation has no checked adapter' : 'correction awaits its outcome'));
       }
+      if (validContract) checkPendingLegacyView(record, on, path, now, warnings);
     } catch (e) {
       if (!(e instanceof CorrectionError)) throw e;
       refusals.push(correctionFinding(e.code, path, e.message));

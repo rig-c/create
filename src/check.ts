@@ -1243,6 +1243,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const kind = derivedKind(step);
     const finish = kind === 'motion'
       ? `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`
+      : kind === 'parts'
+        ? `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`
       : kind ? `Complete the declared evidence and record current.${kind} before advancing.`
       : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
     (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,

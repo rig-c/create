@@ -148,7 +148,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     expect(source.sha256).toBe(hash);
 
     for (const [path, byte, code] of [
-      [join(dir, parts, 'parts/torso.png'), '\0', skipSignoffs ? 'PARTS_CHECK_STALE' : 'SIGNOFF_TARGET_STALE'],
+      [join(dir, parts, 'parts/torso.png'), '\0', skipSignoffs ? 'PLANNED_STEP_INCOMPLETE' : 'SIGNOFF_TARGET_STALE'],
       [reportPath, '\n', 'PARTS_CHECK_CHANGED'],
     ] as const) {
       const original = readFileSync(path);
@@ -465,6 +465,10 @@ if (process.argv[2] === '--render-picked-candidate') {
     const original = readFileSync(part);
     try {
       appendFileSync(part, Buffer.of(0));
+      const damagedTree = treeDigest(dir);
+      expect(() => advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW))
+        .toThrow(expect.objectContaining({ code: 'PARTS_CHECK_STALE' }));
+      expect(treeDigest(dir)).toEqual(damagedTree);
       const stdout = next();
       const stale = JSON.parse(stdout) as NextReport;
       expect(stale.refusals.map(finding => finding.code), stdout).toEqual(['NEXT_NO_FORWARD_MOVE']);
@@ -501,6 +505,13 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(report.refusals, stdout).toEqual([]);
     expect(report.warnings ?? [], stdout).toContainEqual(stale);
     expect(retainMove(stdout)).toBeUndefined();
+    expect(() => advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW))
+      .toThrow(expect.objectContaining({
+        code: 'PLANNED_STEP_INCOMPLETE',
+        message: expect.stringContaining(
+          `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`,
+        ),
+      }));
     const rebuild = report.moves.find(move => move.field === 'current.parts');
     expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
     const command = rebuild?.runnable_command;

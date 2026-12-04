@@ -21,7 +21,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
@@ -1791,7 +1791,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   return spec ? withAdvice(move, staged.config, spec) : move;
 }
 
-function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string): NextMove[] {
+function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string, agentOnly = false): NextMove[] {
   const partsField = 'current.parts';
   const partsStaging = `${outputRoot('parts')}.next`;
   const staged = retouchPathExists(dir, partsStaging)
@@ -1803,7 +1803,9 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
     : ' After a passing check, record it with rig-create record parts using the assemble config.';
   const partsMove: NextMove = {
     role: staged?.role ?? 'agent', field: partsField, awaits: partsField, command: staged?.command ?? null,
-    act: `Use this route if the new membership is intended. ${prepare}${record} Build and check a split rig from outputs/parts/rig. Verify its Parts bindings, publish the matching set with ${publish}, then relay the owner's exact words against that publication before recording the rig.`,
+    act: agentOnly
+      ? `No Parts publication exists, so no owner words are needed. To keep the rig's Parts, record the set the rig was built from: ${prepare}${record}`
+      : `Use this route if the new membership is intended. ${prepare}${record} Build and check a split rig from outputs/parts/rig. Verify its Parts bindings, publish the matching set with ${publish}, then relay the owner's exact words against that publication before recording the rig.`,
   };
   const rigField = 'current.rig';
   const partsStale = report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === partsField);
@@ -2867,15 +2869,16 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   }
   const pendingMembership = stagedMembership ?? partsMembership;
   if (result.stage !== PAUSED_STAGE && pendingMembership) {
-    const actions = partsPublicationMoves(dir, pendingMembership);
-    const repairs = pendingMembership.canPublish ? [] : rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
+    // Without any Parts publication the two records disagree only with each other: no publish or relay move.
+    const actions = pendingMembership.agentOnly ? [] : partsPublicationMoves(dir, pendingMembership);
+    const repairs = pendingMembership.canPublish && !pendingMembership.agentOnly ? []
+      : rigPartsMembershipMoves(dir, project, report, now, flattenedPainting, pendingMembership.agentOnly);
     const commands = new Set([...actions, ...repairs].flatMap(move => move.command ?? []));
     // The publication action owns this command even when its evidence is pending.
     commands.add(currentOpenCommand(dir, 'parts'));
-    const enforcing = now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE);
     const removed = new Set<string>();
     const moves = [...actions, ...repairs, ...result.moves.filter(move => !commands.has(move.command ?? ''))].filter(move => {
-      if (!enforcing || !move.command) return true;
+      if (!move.command) return true;
       const stagedRecord = stagedMembership && move.command.startsWith('rig-create record rig ')
         && move.command.includes(` --from ${stagedRig} `);
       const target = partsMembership && /^rig-create advance (\S+) /.exec(move.command)?.[1];
@@ -3141,8 +3144,9 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const physicsFindings = workingOnRig || reopened || derivedConstraints ? [...report.refusals, ...warnings] : report.refusals;
     const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
     const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
-    const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
-      || ((workingOnRig || reopened) && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
+    const undeclared = report.refusals.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
+      || ((workingOnRig || reopened || derivedConstraints) && constraints !== undefined
+        && (derivedConstraints || constraints.status !== 'done') && typeof constraints.physics_required !== 'boolean');
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
@@ -3166,7 +3170,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     && (derivedStepKind(project, step) === 'parts' || ['in-progress', 'at-checkpoint'].includes(String(step.status))));
   const derivedLayers = steps.some(step => step.id === 'seethrough' && derivedStepKind(project, step) === 'parts');
   const needsLayerOutput = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
-    || ((stage === 'parts' || derivedLayers) && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
+    || (derivedLayers && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
     || (layersStep && !report.bound_layers));
   const missingLayerRuns = needsLayerOutput ? report.warnings.filter(finding => finding.code === 'DERIVED_RESULT_MISSING') : [];
   const restoreLayers = currentPath && stage !== PAUSED_STAGE
@@ -4293,7 +4297,7 @@ function boundJob(dir: string): boolean {
 
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
-  const readCommand = `rig-create job acts ${shellWord(dir)}`;
+  const readCommand = `rig-create job acts ${shellWord(dir)} --json --omit-images`;
   const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
   // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
   const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)

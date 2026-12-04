@@ -41,7 +41,6 @@ export const CURRENT_RIG_FILES_CHANGED = 'CURRENT_RIG_FILES_CHANGED';
 export const CURRENT_RIG_FILES_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
-export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
 export const CURRENT_PARTS_PUBLICATION_CHANGED = 'CURRENT_PARTS_PUBLICATION_CHANGED';
 export const CURRENT_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
@@ -748,7 +747,8 @@ export interface RigPartsMembership {
   canPublish: boolean;
   imageEvidenceUnavailable?: true;
   publication?: PartsPublication;
-  legacyClearance: boolean;
+  /** No Parts display or publication exists, so the agent repairs the two records without owner words. */
+  agentOnly?: true;
 }
 
 function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
@@ -956,13 +956,14 @@ function laterPartsDisplayCoversRig(
     if (!display || receipt.publicationId === reviewed?.publicationId || !isDeepStrictEqual(display.parts.manifest, assembled)
       || !isDeepStrictEqual(displayedPartImages(display.parts), consumed)) return [];
     const publication: PartsPublication = { ...receipt, partsDisplay: display };
-    // Generations order one job. Otherwise use Review's time or a verified
-    // observation known to precede a fresh publication.
+    // Generations order one job. Across jobs, require a fresh publication.
+    // A legacy acknowledgment can recover its display from the publication
+    // commit, but carries no clock that can order it against the new display.
     const freshAt = Date.parse(display.publishedAt ?? display.beforePublishAt ?? '');
     const later = reviewed
       ? freshAt >= Date.parse(reviewed.at) && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation)
       : !served || (receipt.jobId === served.jobId ? receipt.generation > served.generation
-        : served.partsDisplay !== undefined && freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt));
+        : Number.isFinite(freshAt) && (!served.partsDisplay || freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt)));
     return later ? [publication] : [];
   }).sort((a, b) => Date.parse(partsPublicationTime(b)) - Date.parse(partsPublicationTime(a)));
 }
@@ -1023,15 +1024,15 @@ function reviewedPartImages(
       const file = currentFileBinding(project, 'parts', path);
       return file?.sha256 === digest && !!readBoundFileBytes(dir, path, digest);
     });
-    const guidance = publication ? partsPublicationRelayRemedy(publication) : RIG_PARTS_MEMBERSHIP_REMEDY;
+    const agentOnly = !publication && !reviewed && !served && !partsShownToOwner(dir, project);
+    const guidance = publication ? partsPublicationRelayRemedy(publication)
+      : agentOnly ? RIG_PARTS_MEMBERSHIP_AGENT_REMEDY : RIG_PARTS_MEMBERSHIP_REMEDY;
     const count = reviewed ? `Reviewed ${shown.size} parts` : served ? `Published ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
     const finding: Finding = {
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
       message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
     };
-    // Receipt-only comparisons started with the record cutoff. Older consuming
-    // advances keep their warning unless independently covered by an owner act.
-    if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance: legacyClearance || served !== undefined };
+    if (info) info.partsMembership = { finding, canPublish, publication, ...(agentOnly ? { agentOnly } : {}) };
     return finding;
   }
   if (legacyClearance || manifestSha === built.sha256) return;
@@ -1049,6 +1050,18 @@ function reviewedPartImages(
 function partsPublicationRelayRemedy(publication: PartsPublication): string {
   return `Review acknowledged publication ${publication.publicationId}. Run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId}. Use words spoken at or after ${partsPublicationTime(publication)}.`;
 }
+
+/**
+ * Any recorded evidence that the owner was shown Parts: a publication in the job store,
+ * a signoff in project.json bound to a Parts publication, or a reviewed Parts act.
+ */
+function partsShownToOwner(dir: string, project: JsonObject): boolean {
+  return retainedPartsPublications(dir).length > 0
+    || asArray(project.signoffs).some(row => isObject(row) && row.parts_publication !== undefined)
+    || reviewedPartsAct(project, PARTS_MANIFEST) !== undefined;
+}
+
+const RIG_PARTS_MEMBERSHIP_AGENT_REMEDY = 'No Parts publication exists, so the agent repairs this without owner words: record the Parts the rig was built from with rig-create record parts, or rebuild the rig from the recorded Parts and record it with rig-create record rig.';
 
 const RIG_PARTS_MEMBERSHIP_REMEDY = "To keep the earlier Parts, rebuild from that set. To use changed Parts, verify the rig's bound images, record matching Parts, publish with rig-create job open --current parts, run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication before recording or advancing.";
 
@@ -1100,12 +1113,13 @@ function rigPartsMembershipWarning(
   if (!before || !after) return;
   const { added, removed } = membershipDiff(before, after);
   if (added.length === 0 && removed.length === 0) return;
+  const agentOnly = !partsShownToOwner(dir, project);
   const finding: Finding = {
     code: RIG_PARTS_MEMBERSHIP_CHANGED,
     path: 'current.rig',
-    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
+    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${agentOnly ? RIG_PARTS_MEMBERSHIP_AGENT_REMEDY : RIG_PARTS_MEMBERSHIP_REMEDY}`,
   };
-  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true, legacyClearance: false };
+  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true, ...(agentOnly ? { agentOnly } : {}) };
   return finding;
 }
 

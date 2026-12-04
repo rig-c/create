@@ -37,8 +37,6 @@ export const CHOICE_ANSWERS_SINCE = '2026-11-06T00:00:00Z';
 export const SCENE_CONTEXT_SINCE = '2026-11-08T00:00:00Z';
 /** Source option sets drafted earlier keep input record order. */
 export const INTERVIEW_PAINTING_FIRST_SINCE = '2026-11-24T00:00:00Z';
-export const INTERVIEW_PICK_TIME_SINCE = '2026-12-04T04:00:00Z';
-export const POST_COMPOSITION_PICK_SINCE = '2026-12-04T12:00:00Z';
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const date = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -742,10 +740,12 @@ export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, pa
     message: `${field}: ${String(answer.said_at)} precedes ${String(publication.published_at)} of cited Review publication ${String(publication.publication_id)}. Relay the owner's pick for that publication with the actual --said-at.` };
 }
 
-/** The cutoff dates the recorded relay, independently of when the owner spoke. */
 export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path: string, warnings: Finding[], refusals?: Finding[]): void {
   const finding = interviewPickTimeFinding(answer, set, path);
-  if (finding) (refusals && date(answer.at) >= Date.parse(INTERVIEW_PICK_TIME_SINCE) ? refusals : warnings).push(finding);
+  if (!finding) return;
+  if (answer.relay_chronology_checked !== undefined) (refusals ?? warnings).push(finding);
+  else warnings.push({ ...finding,
+    message: `${finding.path}: this pick was relayed by an earlier release without this chronology check. The pick stands; no action is needed.` });
 }
 
 /** Include every offered value and any additional input named by a relayed Other. */
@@ -778,7 +778,6 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
   const answerAt = date(answer.at);
   const saidAt = date(answer.said_at);
   const registeredAt = date(choice.registered_at);
-  const currentContract = writing || answerAt >= Date.parse(POST_COMPOSITION_PICK_SINCE);
   const problems: string[] = [];
   const predates = (target: string, at: Json | undefined) => {
     if (saidAt < date(at)) problems.push(`owner said_at ${String(answer.said_at)} precedes ${target} at ${String(at)}`);
@@ -798,18 +797,16 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
   asArray(project.derived).forEach((entry, index) => {
     if (isObject(entry) && entry.kind === 'prepared-input') checkInput(entry, `derived[${index}]`);
   });
-  if (currentContract) {
-    for (const [input, required] of paths) {
-      if (required) problems.push(`input ${JSON.stringify(input)} has no recorded registration time`);
-    }
+  for (const [input, required] of paths) {
+    if (required) problems.push(`input ${JSON.stringify(input)} has no recorded registration time`);
   }
   const invalidStamp = !Number.isFinite(registeredAt) || registeredAt > answerAt || registeredAt < date(set.drafted_at);
   const field = problems.length ? `${path}.said_at` : `${path}.choice.registered_at`;
   const earlierRelease = invalidStamp && choice.registered_at === undefined;
-  if (earlierRelease && problems.length === 0) {
-    // Nothing is wrong with the pick itself: say so instead of asking for it again.
+  if (earlierRelease && (!writing || problems.length === 0)) {
+    const details = problems.length ? `${problems.join('. ')}. ` : '';
     return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
-      message: `${field}: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.` };
+      message: `${field}: the option set was registered by an earlier release, which did not record its registration time. ${details}The pick stands; no action is needed.` };
   }
   if (invalidStamp) {
     problems.push(earlierRelease
@@ -818,18 +815,6 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
   }
   if (problems.length) return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
     message: `${field}: ${problems.join('. ')}. Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.` };
-}
-
-/**
- * Only the current options writer stamps `choice.registered_at`, so a stored relay
- * without it warns at any date when the stamp is its only problem. A stamped relay
- * refuses; an unstamped one with another chronology problem refuses from the cutoff.
- */
-export function compositionPickTimeRefuses(answer: JsonObject, finding: Finding): boolean {
-  const stamped = isObject(answer.choice) && answer.choice.registered_at !== undefined;
-  if (stamped) return true;
-  const stampOnly = finding.path.endsWith('.choice.registered_at');
-  return !stampOnly && date(answer.at) >= Date.parse(POST_COMPOSITION_PICK_SINCE);
 }
 
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
@@ -1083,7 +1068,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
           }
           checkInterviewPickTime(answer, set, path, ctx.warnings, ctx.refusals);
           const compositionTime = compositionPickTimeFinding(ctx.project, answer, set, path);
-          if (compositionTime) (compositionPickTimeRefuses(answer, compositionTime) ? ctx.refusals : ctx.warnings).push(compositionTime);
+          if (compositionTime) (isObject(answer.choice) && answer.choice.registered_at !== undefined ? ctx.refusals : ctx.warnings).push(compositionTime);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

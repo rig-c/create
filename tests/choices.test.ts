@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { cpSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
-import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, optionContext, validateSet, validateChoice, assembleFragments, checkChoiceConstraints, choiceVerbatim, type ChoiceError } from '../src/choices.ts';
+import { CHOICE_SPEC, CHOICE_ORDER_SPEC, sha256, optionContext, validateSet, validateChoice, assembleFragments, checkChoiceConstraints, choiceVerbatim, type ChoiceError } from '../src/choices.ts';
 import { FRAMING_IDS } from '../src/waypoints.ts';
 import { GUIDE_INTERVIEW, hasStageOrder, stageIndex } from '../src/stages.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPlanContext } from '../src/job-publication.ts';
@@ -841,8 +841,8 @@ test.each([
   expect(code(() => validateChoice(w.dir, stored, item, incomplete))).toBe('INTERVIEW_CHOICE_INVALID');
 });
 
-test('#1422 always refuses a new pick before its draft and dates stored findings by the record clock', () => {
-  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+test('#1514 requires a new pick to follow its draft and keys stored findings on the writer stamp', () => {
+  const boundary = Date.parse('2026-12-04T04:00:00Z');
   const w = working('rig_type', boundary - 2_000);
   const words = join(w.dir, 'owner.txt');
   writeFileSync(words, 'Keep the shown rig type.');
@@ -860,12 +860,16 @@ test('#1422 always refuses a new pick before its draft and dates stored findings
   const imported = load(w.dir);
   const pick = obj(current(imported, 'rig_type').raw);
   pick.said_at = early;
+  expect(pick.relay_chronology_checked).toBe(true);
+  delete pick.relay_chronology_checked;
   testClock.set(boundary);
   const finding = expect.objectContaining({ code: diagnostic, path: 'interview.framing[rig_type].answer.said_at' });
   const legacy = checkProject(w.dir, imported);
   expect(legacy.warnings).toContainEqual(finding);
   expect(legacy.refusals).not.toContainEqual(finding);
   pick.at = new Date(boundary).toISOString();
+  expect(checkProject(w.dir, imported).warnings).toContainEqual(finding);
+  pick.relay_chronology_checked = true;
   const currentReport = checkProject(w.dir, imported);
   expect(currentReport.refusals).toContainEqual(finding);
   expect(currentReport.warnings).not.toContainEqual(finding);
@@ -883,7 +887,7 @@ test.each([0, 500])('#1422 accepts owner words at or after the option draft (+%i
 });
 
 test.each([true, false])('#1422 a cited publication falls back to the draft only when its clock is absent (%s)', timed => {
-  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const boundary = Date.parse('2026-12-04T04:00:00Z');
   const w = working('rig_type', boundary - 3_000);
   const projectPath = join(w.dir, 'project.json');
   const original = readFileSync(projectPath);
@@ -917,10 +921,14 @@ test.each([true, false])('#1422 a cited publication falls back to the draft only
   const imported = load(w.dir);
   const pick = obj(current(imported, 'rig_type').raw);
   pick.said_at = early;
+  expect(pick.relay_chronology_checked).toBe(true);
+  delete pick.relay_chronology_checked;
   const legacy = checkProject(w.dir, imported);
   expect(legacy.refusals.map(finding => finding.code)).not.toContain(diagnostic);
   expect(legacy.warnings.some(finding => finding.code === diagnostic)).toBe(timed);
   pick.at = new Date(boundary).toISOString();
+  expect(checkProject(w.dir, imported).warnings.some(finding => finding.code === diagnostic)).toBe(timed);
+  pick.relay_chronology_checked = true;
   const currentReport = checkProject(w.dir, imported);
   expect(currentReport.refusals.some(finding => finding.code === diagnostic)).toBe(timed);
   expect(currentReport.warnings.map(finding => finding.code)).not.toContain(diagnostic);

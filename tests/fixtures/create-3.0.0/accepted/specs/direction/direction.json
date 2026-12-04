@@ -1,0 +1,26 @@
+{
+  "schema": "rig-create/direction@4",
+  "rig": {
+    "model": {
+      "path": "outputs/rig/check/build/skeleton.model.json",
+      "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e"
+    }
+  },
+  "scene": {
+    "path": "specs/direction/scene.json",
+    "sha256": "878b0f297f031e9726f1fc9592c85b7ce0342268c86448ed222f5cb00d13f071"
+  },
+  "take": {
+    "duration": 4,
+    "loop": true
+  },
+  "citations": {
+    "composition": {
+      "guide": "post_composition",
+      "asks": [
+        "post_composition"
+      ],
+      "quote": "Keep the proposed post_composition\nUse the proposed value."
+    }
+  }
+}

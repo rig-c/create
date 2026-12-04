@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
@@ -9,7 +9,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
-import { choiceVerbatim, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
+import { choiceVerbatim } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
@@ -24,7 +24,7 @@ import { decodeReviewAct } from '../src/review-act.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, setRigPartsPublicationStamp, step } from './fixtures.ts';
 import { gitEnv, run, tempDir } from './helpers.ts';
 
 const RIG_FILES_CUTOFF = Date.parse(CURRENT_RIG_FILES_SINCE);
@@ -36,6 +36,7 @@ const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
 const PARTS_CONFIG = 'specs/rig/assemble.json';
 const PARTS_STAGING = 'outputs/parts.next';
 const PARTS_PUBLICATION = { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts' };
+const PARTS_MEMBERSHIP = { code: 'RIG_PARTS_MEMBERSHIP_CHANGED', path: 'current.rig' };
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
@@ -78,7 +79,7 @@ function findingKeys(findings: FindingKey[]): FindingKey[] {
 
 function checkedWithoutRefusals(dir: string): CheckReport {
   const checked = check(dir);
-  expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+  expect(checked.code, checked.stdout || checked.stderr).toBe(0);
   const report = JSON.parse(checked.stdout) as CheckReport;
   expect(report).toMatchObject({ ok: true, refusals: [] });
   return report;
@@ -110,8 +111,58 @@ function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnT
   return report;
 }
 
+test.each([
+  ['constraints', 'physics_declaration_required', 'PLANNED_RIG_PHYSICS_UNDECLARED', 'plan.steps[constraints].physics_required'],
+  ['seethrough', 'bound_layers_required', 'PLANNED_SEETHROUGH_LAYERS_MISSING', 'plan.steps[seethrough]'],
+] as const)('handoff keeps the shared warning for unstamped %s completed after the old cutoff', (id, stamp, code, path) => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  retainMotionBoundary(project);
+  const row = step(project, id);
+  const current = obj(project.current);
+  const doneAt = id === 'constraints' ? Date.parse(String(obj(current.rig).at)) + 2 : Date.parse(String(obj(current.parts).at)) - 1;
+  expect(doneAt).toBeGreaterThan(Date.parse('2026-12-03T18:00:00Z'));
+  if (id === 'constraints') delete row.physics_required;
+  else project.derived = [];
+  Object.assign(row, {
+    does: `Prepare synthetic ${id}.`,
+    produces: `Synthetic ${id} evidence.`,
+    status: 'done',
+    status_history: [
+      { schema: 'rig-create/step-status@2', from_status: 'pending', status: 'in-progress',
+        by: 'agent', at: new Date(doneAt - 1).toISOString() },
+      { schema: 'rig-create/step-status@2', from_status: 'in-progress', status: 'done',
+        by: 'agent', at: new Date(doneAt).toISOString() },
+    ],
+  });
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const key = { code, path };
+  const warning = checkReport.warnings.find(({ code }) => code === key.code);
+  expect(warning?.path).toBe(path);
+  expect(warning?.message).toContain('The completion stands.');
+  expect(warning?.message).toContain(id === 'constraints'
+    ? 'To record one, run rig-create plan revise constraints --physics-required --by agent'
+    : 'To bind one, use an authored PSD');
+  expect(handoffReport.warnings).toContainEqual(warning);
+
+  obj(arr(row.status_history).at(-1))[stamp] = true;
+  save(file, project);
+  expectParity(dir, [key]);
+
+  if (id !== 'constraints') return;
+  row.physics_required = 'false';
+  save(file, project);
+  expectParity(dir, [key]);
+
+  row.physics_required = true;
+  save(file, project);
+  expectParity(dir, [{ ...key, code: 'PLANNED_RIG_PHYSICS_MISSING' }]);
+});
+
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
-function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null): string {
+function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
   const projectHash = binding(dir, 'project.json').sha256;
   const bytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA, kind: 'comments', at,
@@ -122,6 +173,7 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
       selector: { kind: 'current', output, record: projectHash },
       model: output === 'rig' ? binding(dir, RIG_MODEL) : null,
       direction: null, optionSet: null, appliedResult: null, plan: null, parts,
+      ...(shown ? { files: [shown] } : {}),
     },
     value: { comments: [{ text: 'Keep the displayed synthetic pose.' }] },
   });
@@ -203,7 +255,7 @@ function plantPostPickChronology(dir: string, project: JsonObject, historical: b
   const set = load(join(dir, String(obj(obj(original.choice).set).path)));
   const draftedAt = Date.parse(String(set.drafted_at));
   const registeredAt = Math.max(draftedAt + 1, Date.parse(String(original.said_at)));
-  const at = Math.max(Date.parse(POST_COMPOSITION_PICK_SINCE), Date.parse(String(original.at)) + 1);
+  const at = Date.parse(String(original.at)) + 1;
   const valid = structuredClone(original);
   valid.at = new Date(at + 1).toISOString();
   valid.said_at = new Date(registeredAt).toISOString();
@@ -226,11 +278,12 @@ const currentCases: [string, (dir: string, project: JsonObject) => void, Finding
   ['invalid comment closure', (dir, project) => {
     const actSha = retainComment(dir, project, 'rig', NOW);
     project.comment_closures = [{ ...keepComment(actSha), reason: '' }];
+    obj(arr(project.advances).at(-1)).comment_dispositions = [];
   }, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' }]],
-  ['open output comment after acceptance', (dir, project) => {
-    retainComment(dir, project, 'rig', NOW);
-  }, [OPEN_COMMENT]],
-  ['Parts membership', plantPartsMembership, [{ code: 'RIG_PARTS_MEMBERSHIP_CHANGED', path: 'current.rig' }]],
+  ['Parts membership on a stamped rig', (dir, project) => {
+    plantPartsMembership(dir, project);
+    setRigPartsPublicationStamp(dir, project, true);
+  }, [PARTS_MEMBERSHIP]],
 ];
 
 test.each(currentCases)('handoff refusal report matches interview --check for %s', (_name, plant, expected) => {
@@ -242,6 +295,22 @@ test.each(currentCases)('handoff refusal report matches interview --check for %s
   save(file, project);
   expectParity(dir, expected);
 }, 15_000);
+
+test('handoff and check warn on Parts membership for an unstamped 3.0.0 rig recorded after the former cutoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const rig = obj(obj(project.current).rig);
+  expect(Date.parse(String(rig.at))).toBeGreaterThan(Date.parse('2026-12-04T05:00:00Z'));
+  setRigPartsPublicationStamp(dir, project, false);
+  plantPartsMembership(dir, project);
+  save(file, project);
+
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const warning = { ...PARTS_MEMBERSHIP, message: expect.stringContaining('This rig was written by an earlier release, so check and handoff only warn; advancing the project is refused until the repair above.') };
+  expect(checkReport.warnings.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
+  expect(handoffReport.warnings?.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
+});
 
 const DIRECTION_ROOT = 'outputs/direction';
 const DIRECTION_REPORT = `${DIRECTION_ROOT}/check/check.json`;
@@ -495,6 +564,8 @@ test('#1486 handoff and check key an unapproved no-change closure on its writer,
   expect(handedOff.code, handedOff.stderr).toBe(0);
   expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
 
+  // A stamped acceptance also requires a disposition for the comment.
+  obj(arr(project.advances).at(-1)).comment_dispositions = [];
   // The owner-reply writer's fields without valid authority refuse at any date.
   project.comment_closures = [{
     ...earlier, by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
@@ -533,7 +604,6 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   const stamped = obj(item.guide);
   const choice = obj(stamped.choice);
   expect(choice.registered_at).toBeDefined();
-  expect(Date.parse(String(stamped.at))).toBeGreaterThanOrEqual(Date.parse(POST_COMPOSITION_PICK_SINCE));
   const stampFinding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` };
 
   // An earlier options writer stored no stamp and the displayed contributions as verbatim.
@@ -562,6 +632,116 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
     // Only a stamped set's refusal carries the remedy.
     expect(refused.refusals[0]!.message).toContain("Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.");
   }
+}, 15_000);
+
+test('#1514 a release-era composition pick can name a plate without a registration time', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const background = arr(project.inputs).map(obj).find(row => row.path === 'inputs/background.png')!;
+  delete background.at;
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  expect(Date.parse(String(stamped.at))).toBeGreaterThan(Date.parse('2026-12-04T12:00:00Z'));
+  item.guide = { ...stamped, choice, verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  save(file, project);
+
+  const finding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` };
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings))
+    .toContainEqual(finding);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
+
+  item.guide = stamped;
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 a direction plan revised between the pick and its relay warns on a release-era pick', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  const plans = arr(obj(project.interview).step_plans);
+  const plan = obj(plans.find(row => obj(row).step === 'direction'));
+  plans.push({ ...plan, at: offset(String(stamped.at), -1) });
+  item.guide = { ...stamped, choice, verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  save(file, project);
+
+  const finding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` };
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  for (const warnings of [checkReport.warnings, handoffReport.warnings ?? []]) {
+    expect(warnings).toContainEqual(expect.objectContaining({
+      ...finding, message: expect.stringContaining('precedes the selected direction plan'),
+    }));
+  }
+
+  item.guide = stamped;
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 a release-era coarse pick time warns in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  const set = load(join(dir, String(obj(choice.set).path)));
+  const pick: JsonObject = { ...stamped, choice, said_at: offset(String(set.drafted_at), -1),
+    verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  // Model a pick relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  delete pick.relay_chronology_checked;
+  item.guide = pick;
+  save(file, project);
+
+  const finding = { code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: `${POST_PICK_PATH}.said_at` };
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toContainEqual(finding);
+  expect(findingKeys(handoffReport.warnings ?? [])).toContainEqual(finding);
+
+  item.guide = { ...pick, relay_chronology_checked: true };
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 coarse release-era signoff and plan feedback warn in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const index = arr(project.signoffs).findIndex(row => obj(row).stage === 'parts-review');
+  const signature = obj(arr(project.signoffs)[index]);
+  // Model a signoff relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  delete signature.relay_chronology_checked;
+  const parts = obj(obj(project.current).parts);
+  const run = load(join(dir, String(obj(parts.run).path)));
+  signature.said_at = offset(String(run.finished_at), -1);
+  const plan = obj(arr(obj(project.interview).step_plans)[0]);
+  const feedback: JsonObject = { source: OWNER_CHAT_SOURCE, by: 'owner', relayed_by: 'operator',
+    owner_words: 'Keep the proposed parts.', said_at: offset(String(plan.at), -1), at: offset(String(plan.at), 1) };
+  plan.feedback = [feedback];
+  save(file, project);
+
+  const findings = [
+    { code: 'SIGNOFF_PREDATES_OUTPUT', path: `signoffs[${index}].said_at` },
+    { code: 'STEP_PLAN_FEEDBACK_PREDATES_PLAN', path: 'interview.step_plans[0].feedback[0]' },
+  ];
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toEqual(findingKeys(findings));
+  expect(findingKeys(handoffReport.warnings ?? [])).toEqual(findingKeys(findings));
+
+  signature.relay_chronology_checked = true;
+  feedback.relay_chronology_checked = true;
+  save(file, project);
+  expectParity(dir, findings);
 }, 15_000);
 
 test('stored acceptance uses the publication citation to distinguish older writes from invalid evidence', () => {
@@ -694,7 +874,7 @@ test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check
   expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
 }, 15_000);
 
-test('#1489 an open output comment warns on check and direction advance while handoff refuses', () => {
+test('#1489 #1512 an open output comment warns on check, direction advance and handoff', () => {
   // Keep the answered post choice so check can isolate the open comment after the move.
   const dir = fixture(retainMotionBoundary, 'example-current/project.json');
   expectClean(dir, { record: 'current.rig' });
@@ -710,7 +890,7 @@ test('#1489 an open output comment warns on check and direction advance while ha
   const text = cli(dir, 'interview', '--check');
   expect(text.code, text.stderr || text.stdout).toBe(0);
   expect(text.stdout).toMatch(/^open output comments: /m);
-  expectHandoffOnlyRefusal(dir, OPEN_COMMENT.code, 'project.json.comments[0]:');
+  expect(expectClean(dir, { record: 'current.rig' }).handoffReport.warnings).toContainEqual(expect.objectContaining(OPEN_COMMENT));
 
   const advanced = cli(dir, 'advance', 'direction', '--json');
   expect(advanced.code, advanced.stderr || advanced.stdout).toBe(0);
@@ -724,7 +904,139 @@ test('#1489 an open output comment warns on check and direction advance while ha
   expect(direction.stage).toBe('direction');
   expect(findingKeys(direction.warnings)).toContainEqual(OPEN_COMMENT);
   expect(direction.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+  expect(expectClean(dir, { record: 'current.rig' }).handoffReport.warnings).toContainEqual(expect.objectContaining(OPEN_COMMENT));
 }, 15_000);
+
+test.each([
+  ['open acceptance', '', OPEN_COMMENT],
+  ['unrelated closure', 'response.txt', { code: 'COMMENT_CLOSURE_AFTER_UNRELATED', path: 'comment_closures[0]' }],
+  ['unattested closure', 'evidence/comments/response.txt', { code: 'COMMENT_CLOSURE_RESPONSE_UNATTESTED', path: 'comment_closures[0]' }],
+] as const)('#1512 a 3.0.0 %s warns after the old cutoffs in check and handoff', (_name, path, finding) => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const acceptance = obj(arr(project.advances).at(-1));
+  delete acceptance.comment_dispositions;
+  expect(Date.parse(String(acceptance.at))).toBeGreaterThan(Date.parse('2026-12-04T04:00:00Z'));
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString());
+  if (path) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), 'Synthetic response.\n');
+    project.comment_closures = [{ comment: 0, act_sha256: actSha, by: 'agent', at: NOW, after: [binding(dir, path)] }];
+  }
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const warning = expect.objectContaining({ code: finding.code,
+    path: path ? `${finding.path}.after[0]` : finding.path });
+  expect(checkReport.warnings).toContainEqual(warning);
+  expect(handoffReport.warnings).toContainEqual(warning);
+  expect(checkReport.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: Boolean(path) }));
+  // A closure WARN blocks no forward write; an open comment on an earlier acceptance blocks a new acceptance.
+  expect(checkReport.warnings.find(row => row.code === finding.code)?.message).toContain(path ? 'Nothing needs doing.'
+    : 'an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.');
+
+  acceptance.comment_dispositions = [];
+  if (path) obj(arr(project.comment_closures)[0]).response_scope_required = true;
+  save(file, project);
+  expectParity(dir, path ? [OPEN_COMMENT, finding] : [OPEN_COMMENT]);
+  if (path) {
+    obj(arr(project.comment_closures)[0]).after = [];
+    save(file, project);
+    expectParity(dir, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: finding.path }]);
+  }
+});
+
+test.each([
+  ['removed', '', 'COMMENT_CLOSURE_INVALID', false],
+  ['unrelated', 'response.txt', 'COMMENT_CLOSURE_AFTER_UNRELATED', false],
+  ['unattested', 'evidence/comments/response.txt', 'COMMENT_CLOSURE_RESPONSE_UNATTESTED', true],
+] as const)('#1512 repairs %s evidence using the command printed by check and handoff', (_name, path, code, noChange) => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  obj(arr(project.advances).at(-1)).comment_dispositions = [];
+  const shownPath = 'shown-response.txt';
+  writeFileSync(join(dir, shownPath), 'Shown in the synthetic Review publication.');
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString(), null, binding(dir, shownPath));
+  save(file, project);
+  writeFileSync(join(dir, shownPath), 'Changed in response to the comment.');
+  const after = `${shownPath}=${binding(dir, shownPath).sha256}`;
+  const close = ['comment', '--close', '0', '--act-sha256', actSha];
+  const first = cli(dir, ...close, '--after', after, '--json');
+  expect(first.code, first.stderr).toBe(0);
+  const original = obj(arr(load(file).comment_closures)[0]);
+  expect(original.response_scope_required).toBe(true);
+  expectClean(dir, { record: 'current.rig' });
+  const validBytes = readFileSync(file);
+  const premature = cli(dir, ...close, '--replaces', '0', '--after', after);
+  expect(premature.code, premature.stderr).toBe(1);
+  expect(premature.stderr).toContain('COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(validBytes);
+
+  const damaged = load(file);
+  if (path) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), 'Unrelated evidence.');
+  }
+  const refused = obj(arr(damaged.comment_closures)[0]);
+  refused.after = path ? [binding(dir, path)] : [];
+  save(file, damaged);
+  const finding = { code, path: 'comment_closures[0]' };
+  const checked = expectParity(dir, [OPEN_COMMENT, finding]);
+  const handedOff = JSON.parse(cli(dir, 'handoff', '--json').stdout) as { refusals: Finding[] };
+  const command = `rig-create comment --close 0 ${shellWord(dir)} --act-sha256 ${actSha} --replaces 0`;
+  const printed = noChange
+    ? `${command} --no-change --reason '<reason>' --answers-comment ${actSha} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`
+    : `${command} --after '<path>=<sha256>'`;
+  for (const report of [checked, handedOff]) {
+    expect(report.refusals.find(row => row.code === code)?.message).toContain(printed);
+    expect(report.refusals.find(row => row.code === OPEN_COMMENT.code)?.message).toContain(printed);
+  }
+  const words = 'owner-reply.txt';
+  writeFileSync(join(dir, words), 'Keep the displayed result.');
+  const authority = ['--no-change', '--reason', 'The owner confirmed the result.', '--answers-comment', actSha,
+    '--by', 'owner', '--owner-chat', words, '--said-at', NOW, '--relayed-by', 'operator'];
+  const repairArgs = noChange ? authority : ['--after', after];
+  const bytes = readFileSync(file);
+  const blocked = cli(dir, ...close, ...repairArgs);
+  expect(blocked.code, blocked.stderr).toBe(1);
+  expect(blocked.stderr).toContain(code);
+  const badRepair = noChange ? ['--no-change', '--reason', 'No owner reply.'] : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
+  const rejected = cli(dir, ...close, '--replaces', '0', ...badRepair);
+  expect(rejected.code, rejected.stderr).toBe(1);
+  expect(rejected.stderr).toContain(noChange ? 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' : 'COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(bytes);
+  const repaired = cli(dir, ...close, '--replaces', '0', ...repairArgs, '--json');
+  expect(repaired.code, repaired.stderr).toBe(0);
+  const repairedClosures = arr(load(file).comment_closures);
+  expect(repairedClosures[0]).toEqual(arr((JSON.parse(bytes.toString()) as JsonObject).comment_closures)[0]);
+  expect(repairedClosures[1]).toMatchObject({ comment: 0, act_sha256: actSha, replaces: 0 });
+  const clean = expectClean(dir, { record: 'current.rig' });
+  expect(clean.checkReport.warnings).toEqual([]);
+  expect(clean.handoffReport.warnings).toBeUndefined();
+  const repairedBytes = readFileSync(file);
+  expect(JSON.parse(cli(dir, ...close, '--replaces', '0', ...repairArgs, '--json').stdout).replayed).toBe(true);
+  expect(readFileSync(file)).toEqual(repairedBytes);
+
+  // A superseded closure cannot be replaced a second time: no fork from the same index.
+  const forkArgs = noChange
+    ? ['--no-change', '--reason', 'A second owner reply.', ...authority.slice(3)]
+    : ['--after', after, '--reason', 'A second response.'];
+  const fork = cli(dir, ...close, '--replaces', '0', ...forkArgs);
+  expect(fork.code, fork.stderr).toBe(1);
+  expect(fork.stderr).toContain('COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(repairedBytes);
+  const forked = load(file);
+  arr(forked.comment_closures).push({ ...obj(arr(forked.comment_closures)[1]), reason: 'A second response.' });
+  save(file, forked);
+  expectParity(dir, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[2]' }]);
+  writeFileSync(file, repairedBytes);
+
+  const brokenLink = load(file);
+  obj(arr(brokenLink.comment_closures)[1]).replaces = 1;
+  save(file, brokenLink);
+  expectParity(dir, [OPEN_COMMENT, finding, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[1]' }]);
+}, 30_000);
 
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {
   const dir = join(tempDir(), 'project');
@@ -792,6 +1104,7 @@ async function expectReviewAwait(dir: string, actId: string): Promise<void> {
   const report = JSON.parse(next.stdout) as NextReport;
   expect(report).toMatchObject({ stage: 'accepted', accepted: false });
   expect(report.awaits).toContain(`review_comments[${actId}]`);
+  expect(report.moves.map(move => move.command)).toContain(`rig-create job acts ${shellWord(dir)} --json --omit-images`);
   expect(report.moves.some(move => move.command?.includes(`--from-review ${actId}`))).toBe(true);
   expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
 }
@@ -916,6 +1229,10 @@ describe('#1490 recorded Review comment closure', () => {
 
   beforeAll(async () => {
     dir = copyAcceptedProject(root);
+    const file = join(dir, 'project.json');
+    const project = load(file);
+    obj(arr(project.advances).at(-1)).comment_dispositions = [];
+    save(file, project);
     const current = join(dir, 'outputs/direction');
     const staged = join(dir, 'outputs/direction.next');
     cpSync(current, staged, { recursive: true });
@@ -968,3 +1285,72 @@ describe('#1490 recorded Review comment closure', () => {
     } finally { host.stop(); }
   });
 });
+
+type Reader = 'check' | 'handoff' | 'next';
+type FrozenFindingKey = { code: string; path?: string };
+type Baseline = { exit: number; refusals: FrozenFindingKey[]; warnings: FrozenFindingKey[] };
+type Snapshot = { files: Record<string, string>; released: Record<Reader, Baseline> };
+type Manifest = {
+  clock: string;
+  readerClock: string;
+  producerLockSha256: string;
+  snapshots: Record<'accepted' | 'motion-open', Snapshot>;
+};
+const frozen = join(import.meta.dir, 'fixtures/create-3.0.0');
+const manifest = JSON.parse(readFileSync(join(frozen, 'manifest.json'), 'utf8')) as Manifest;
+const readers = { check: ['interview', '--check'], handoff: ['handoff'], next: ['next'] };
+const fileSha256 = (file: string) => sha256(readFileSync(file));
+
+function frozenFiles(root: string, folder = ''): string[] {
+  return readdirSync(join(root, folder), { withFileTypes: true }).flatMap(entry => {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) return frozenFiles(root, path);
+    if (!entry.isFile()) throw new Error(`unexpected frozen entry: ${path}`);
+    return [path];
+  });
+}
+
+test('#1516 frozen registry snapshots match their SHA-256 seals', () => {
+  expect(fileSha256(join(frozen, 'producer-lock.json'))).toBe(manifest.producerLockSha256);
+  expect(Object.keys(manifest.snapshots).sort()).toEqual(['accepted', 'motion-open']);
+  for (const [name, snapshot] of Object.entries(manifest.snapshots)) {
+    const root = join(frozen, name);
+    const inventory = frozenFiles(root).sort();
+    expect(inventory).toEqual(Object.keys(snapshot.files).sort());
+    expect(Object.fromEntries(inventory.map(path => [path, fileSha256(join(root, path))]))).toEqual(snapshot.files);
+  }
+});
+
+test('#1516 the writer clock follows every *_SINCE in src', () => {
+  const src = join(import.meta.dir, '../src');
+  const anchor = Date.parse(manifest.clock);
+  const declarations = frozenFiles(src).filter(path => path.endsWith('.ts')).flatMap(path =>
+    [...readFileSync(join(src, path), 'utf8').matchAll(/^\s*(?:export\s+)?const\s+(\w+_SINCE)\b[^=\n]*=\s*([^;\n]+)/gm)]
+      .map(([, name, initializer]) => ({ name, path, initializer })));
+  expect(declarations.length).toBeGreaterThan(0);
+  const uncovered = declarations.filter(({ initializer }) => {
+    const date = /^['"]([^'"]+)['"]/.exec(initializer!)?.[1];
+    return date === undefined || !(Date.parse(date) < anchor);
+  });
+  expect(uncovered).toEqual([]);
+});
+
+for (const reader of Object.keys(readers) as Reader[]) {
+  for (const [name, fixture] of Object.entries(manifest.snapshots)) {
+    test(`#1516 ${name} ${reader} keeps the published 3.0.0 result and adds only warnings`, () => {
+      const dir = join(tempDir('rig-create-frozen-3-'), name);
+      cpSync(join(frozen, name), dir, { recursive: true });
+      const { code: exit, stdout, stderr } = cliAt(dir, manifest.readerClock, {}, ...readers[reader], '--json');
+      expect(stdout, stderr).not.toBe('');
+      const report = JSON.parse(stdout) as { refusals?: FrozenFindingKey[]; warnings?: FrozenFindingKey[] };
+      const keys = (rows: FrozenFindingKey[] = []) => rows.map(({ code, path }) => ({ code, ...(path === undefined ? {} : { path }) }));
+      const activated = reader === 'check' ? [
+        'PLANNED_SEETHROUGH_LAYERS_MISSING', 'PLANNED_RIG_PHYSICS_UNDECLARED', 'COMMENT_CLOSURE_RESPONSE_UNATTESTED',
+        'RIG_PARTS_MEMBERSHIP_CHANGED', ...(name === 'motion-open' ? ['OUTPUT_COMMENT_OPEN'] : []),
+      ] : [];
+      expect({ exit, refusals: keys(report.refusals) }).toEqual({ exit: fixture.released[reader].exit, refusals: fixture.released[reader].refusals });
+      for (const warning of fixture.released[reader].warnings) expect(keys(report.warnings)).toContainEqual(warning);
+      for (const code of activated) expect(keys(report.warnings).map(row => row.code)).toContain(code);
+    });
+  }
+}

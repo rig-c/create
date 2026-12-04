@@ -157,7 +157,7 @@ test('current parts requires every owner relay flag, refuses a draft, and signs 
   const result = signoffCommand(chat.args(), signedAt);
   expect(result.exit).toBe(0);
   const signed = { stage, checkpoint: null, by: owner, at: iso(signedAt), verbatim: words,
-    source: 'owner chat, relayed', said_at: chat.saidAt, relayed_by: operator, target, structure };
+    source: 'owner chat, relayed', said_at: chat.saidAt, relayed_by: operator, target, structure, relay_chronology_checked: true };
   expect(JSON.parse(result.stdout)).toEqual(signed);
   expect(project(dir)).toEqual({ ...before, signoffs: [...arr(before.signoffs), signed] });
   expect(check(dir, signedAt)).toEqual({ exit: 0, refusals: [] });

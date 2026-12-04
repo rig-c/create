@@ -10,7 +10,7 @@ import { collectBarAmendments, effectiveBar, producerBarFinding } from './plan-b
 import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkStandingReviewComments } from './check-review-comments.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
@@ -73,7 +73,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
@@ -118,38 +118,6 @@ export const PROJECT_SCHEMA = 'rig-create/project@0';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
-export const RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE = '2026-12-03T19:00:00Z';
-
-function consumingAdvanceTime(
-  project: JsonObject, cursor: ProjectStage, recordedStage: string,
-  reopens: ReturnType<typeof collectReopens>, forwardWrite: boolean,
-): number | undefined {
-  const advances = asArray(project.advances);
-  const current = isObject(project.current) ? project.current : {};
-  const currentParts = isObject(current.parts) ? current.parts : {};
-  const currentRig = isObject(current.rig) ? current.rig : {};
-  const pairAt = Math.max(Date.parse(String(currentParts.at)), Date.parse(String(currentRig.at)));
-  const cursorIndex = STAGE_VALUES.indexOf(cursor);
-  const candidates = forwardWrite ? advances.slice(-1) : advances;
-  for (let index = candidates.length - 1; index >= 0; index--) {
-    const move = candidates[index];
-    if (!isObject(move)) continue;
-    const at = Date.parse(String(move.at));
-    if (move.order === 'split' && !forwardWrite) {
-      const from = stageIndex(String(move.from_stage));
-      const to = stageIndex(String(move.stage));
-      if (from >= 0 && from < to && to >= stageIndex('rig-review') && to <= stageIndex('accepted')
-        && to <= stageIndex(recordedStage) && pairAt <= at && liveSignoff(reopens, 'rig-review', at)) return at;
-      continue;
-    }
-    if (move.order !== PROJECT_STAGE_ORDER) continue;
-    const from = STAGE_VALUES.indexOf(String(move.from_stage));
-    const to = STAGE_VALUES.indexOf(String(move.stage));
-    if (from < 0 || from >= to || to < STAGE_VALUES.indexOf('motion') || to > STAGE_VALUES.indexOf('accepted')) continue;
-    if (forwardWrite ? move.stage === cursor : to <= cursorIndex && pairAt <= at && liveSignoff(reopens, 'rig-review', at)) return at;
-  }
-}
-
 /** Heuristic only: these phrases name appearance calls, not measured step readings. */
 export const APPEARANCE_IN_MOTION_PHRASES = [
   'perceived jiggle',
@@ -1304,7 +1272,12 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
   if (!options.recordPublication && layersOutput) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
-    if (finding) outputFindings(layersOutput.step, layersOutput.at).push(finding);
+    if (finding) {
+      const completion = asArray(layersOutput.step.record.status_history).at(-1);
+      const stamped = isObject(completion) && Object.hasOwn(completion, 'bound_layers_required');
+      if (derivedKind(layersOutput.step) !== undefined || stamped) refusals.push(finding);
+      else warnings.push({ ...finding, message: `${finding.path}: the See-through completion was written by an earlier release, which did not record a Layers binding. The completion stands. To bind one, use an authored PSD registered with rig-create input add <PSD> --origin <origin>, run rig-parts layers --export <run-folder> <PSD>, then run rig-create derived add --source <PSD> --file <run-folder>.` });
+    }
   } else if (!options.recordPublication && cursor === 'parts' && derivedLayers && !boundLayers) {
     const path = 'plan.steps[seethrough]';
     warnings.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
@@ -1344,19 +1317,16 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
     if (membership >= 0) {
-      const forwardWrite = options.forwardWrite === true;
-      const at = consumingAdvanceTime(project, forwardWrite ? cursor : effectiveCursor,
-        stage === PAUSED_STAGE ? effectiveStage : stage, reopens, forwardWrite);
-      const since = Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE);
-      const last = forwardWrite ? asArray(project.advances).at(-1) : undefined;
+      const last = options.forwardWrite ? asArray(project.advances).at(-1) : undefined;
       const from = isObject(last) && isProjectStage(last.from_stage) ? STAGE_VALUES.indexOf(last.from_stage) : -1;
       const advancing = isObject(last) && last.stage === cursor && from >= 0 && STAGE_VALUES.indexOf(cursor) > from;
       const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
-      const recordedUnderContract = isObject(rig) && time(rig.at) >= since;
-      const historicalGate = at !== undefined && (at >= since || !currentInfo.partsMembership?.legacyClearance
-        && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE)));
-      if ((advancing && options.now >= since) || recordedUnderContract || historicalGate) {
+      if (advancing || (rig && Object.hasOwn(rig, 'parts_publication_required'))) {
         refusals.push(...warnings.splice(membership, 1));
+      } else {
+        const finding = warnings[membership]!;
+        warnings[membership] = { ...finding,
+          message: `${finding.message} This rig was written by an earlier release, so check and handoff only warn; advancing the project is refused until the repair above.` };
       }
     }
     const motionOutput = plannedOutput('motion', 'motion');
@@ -1373,12 +1343,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       const constraintsDone = explicitDone(PHYSICS_PLAN_STEP);
       const transition = asArray(constraints.record.status_history).at(-1);
       const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+      const boundDerivedRig = derivedKind(constraints) === 'rig' && isObject(current.rig);
+      const completed = constraintsDone !== undefined || boundDerivedRig;
+      const stamped = isObject(transition) && Object.hasOwn(transition, 'physics_declaration_required');
+      const legacy = constraintsDone !== undefined && !stamped && !Object.hasOwn(constraints.record, 'physics_required');
       const finding = declaredStepOutputFinding(dir, project, {
         id: PHYSICS_PLAN_STEP, step: constraints,
-        requireDeclaration: constraintsDone !== undefined || reopened || (rigWork && current.rig !== undefined)
-          || (derivedKind(constraints) === 'rig' && isObject(current.rig)),
+        requireDeclaration: completed || reopened || (rigWork && current.rig !== undefined),
       });
-      if (finding) outputFindings(constraintsDone).push(finding);
+      if (finding) {
+        if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. To record one, run rig-create plan revise constraints --physics-required --by agent if the plan requires physics and the recorded rig attests to it. If the plan does not call for physics, use rig-create plan revise constraints --no-physics-required --by agent.` });
+        else (completed ? refusals : warnings).push(finding);
+      }
     }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
@@ -1442,14 +1418,13 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
-  const open = openOutputCommentFinding(dir, comments);
+  const open = openOutputCommentFinding(dir, comments, commentClosures.repairable);
   if (open) {
     if (stage === 'accepted') {
       const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-      const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
-      const at = options.forwardWrite ? options.now : acceptedAt;
-      if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
-      else warnings.push(open);
+      if (options.forwardWrite || (isObject(acceptance) && 'comment_dispositions' in acceptance)) refusals.unshift(open);
+      else warnings.push({ ...open,
+        message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.` });
     } else warnings.push(open);
   }
   if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {

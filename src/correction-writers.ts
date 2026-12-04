@@ -7,7 +7,7 @@ import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { lstatSync } from './check-reads.ts';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
 import { legacyViewSince } from './correction-legacy-view.ts';
-import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
+import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { treeFiles } from './current.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -448,7 +448,8 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
     if(!opts['--id']||!stage||!CORRECTION_STAGES.includes(stage)||!['described','made'].includes(path??'')||!by)usage('record requires id/path/stage/by');
     const currentDirection = path === 'described' && stage === 'direction-review';
     const replaced = records.find(row => row.id === opts['--resolves']);
-    if (now >= legacyViewSince && replaced && isLegacyCorrectionIdentity(replaced.on)) {
+    // An earlier release's open request on a retired view can still be replaced on current outputs.
+    if (replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
       refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
     }
     if (currentDirection && opts['--parts-file']) usage('direction description takes no --parts-file');
@@ -473,7 +474,9 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
       if(applied.schema==='rig-review-applied/2' && on.kind!=='post') artifact={kind:'config-patch',state:'preview/pending',feedback:{file:read.file,item_id:opts['--item']},review_read:read.receipt};
       else artifact={kind:'unsupported',operation:applied.schema==='rig-review-applied/3'?'mesh-delta':String(applied.op).includes('retarget')?'retarget':String(applied.op).includes('key')?'keyed-animation':'other',reason:'No checked create adapter for this producer-owned operation',files:[read.file],producer_schema:String(applied.schema),review_read:read.receipt};
     }
-    record={schema:currentDirection?DIRECTION_CORRECTION_SPEC:CORRECTION_SPEC,id:opts['--id'],path:path as string,by,at,verbatim,stage,on,artifact,outcome:null,resolves:opts['--resolves']??null};
+    record={schema:currentDirection?DIRECTION_CORRECTION_SPEC:CORRECTION_SPEC,id:opts['--id'],path:path as string,by,at,verbatim,stage,on,artifact,outcome:null,resolves:opts['--resolves']??null,
+      // This release's writer binds only Parts or current direction; the stamp marks a record that met the retired-view rule.
+      [CORRECTION_VIEW_STAMP]:true};
     if(opts['--source']!==undefined)record.source=opts['--source'];
     next.corrections=[...asArray(next.corrections),record];
   } else {
@@ -492,13 +495,14 @@ function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:str
     if (!directionDescription && isObject(record.on) && (record.on.kind === 'rig' || record.on.kind === 'post')) {
       throw new CorrectionError('CORRECTION_OUTCOME', 'retain the numbered correction and use the current output workflow for new work');
     }
-    if (now >= legacyViewSince) {
+    {
+      // Only a capture this release stamped is held read-only; an earlier release's request still resolves as it did there.
       const migratingDirection = directionDescription && isObject(record.on) && record.on.kind === 'post';
-      if (!migratingDirection && isLegacyCorrectionIdentity(record.on)) {
+      if (!migratingDirection && isLegacyCorrectionIdentity(record.on) && record[CORRECTION_VIEW_STAMP] === true) {
         refuseLegacyViewEdit(`project.json.corrections[${String(record.id)}].on`);
       }
       const replaced = records.find(row => row.id === record.resolves);
-      if (!migratingDirection && replaced && isLegacyCorrectionIdentity(replaced.on)) {
+      if (!migratingDirection && replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
         refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
       }
     }

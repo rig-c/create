@@ -27,11 +27,11 @@ import { assertFigureMaskApproval } from './figure-mask.ts';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { join, resolve } from 'node:path';
 
-import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
+import { checkProject, collectItems, isCurrentPathProject, loadCollection, PLANNED_SEETHROUGH_LAYERS_MISSING, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
-import { COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
+import { isCommentClosureWarning, isOpenOutputCommentFinding } from './comment-closures.ts';
 import { isStandingReviewCommentFinding } from './check-review-comments.ts';
-import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning } from './current.ts';
+import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -319,20 +319,24 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   }
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
-  const open = stage !== 'accepted' && now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)
-    ? checked.warnings.find(isOpenOutputCommentFinding) : undefined;
-  if (open) refuse(open.code, open.message);
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
   const changed = checked.warnings.find(warning => warning.code === CURRENT_RIG_FILES_CHANGED);
   if (changed) refuse(changed.code, changed.message);
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
+    || warning.code === PLANNED_RIG_PHYSICS_UNDECLARED
+    || warning.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || warning.code.startsWith('VISIBLE_SWAY_')
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
+    || warning.code === RIG_PARTS_MEMBERSHIP_CHANGED
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
-    || warning.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED
+    || isCommentClosureWarning(warning)
     || warning.code === 'POST_COMPOSITION_PICK_CHRONOLOGY'
+    || warning.code === 'SIGNOFF_PREDATES_OUTPUT'
+    || warning.code === 'INTERVIEW_PICK_PREDATES_OPTIONS'
+    || warning.code === 'INTERVIEW_PICK_PREDATES_PUBLICATION'
+    || warning.code === 'STEP_PLAN_FEEDBACK_PREDATES_PLAN'
     || warning.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);

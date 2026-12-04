@@ -14,7 +14,7 @@ import type { JsonObject } from '../src/templates.ts';
 import { checkProject, diffClassesCommand, main, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, completeSeethroughAsEarlierRelease, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
 import { EXAMPLE_VERDICT, writeReviewedInput } from './parts-package.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 
@@ -95,9 +95,9 @@ function setup(retouch?: string): string {
   signoffCommand(['plan-approved', dir, '--by', 'owner', '--verbatim-file', words]);
   historicalAdvance(dir, 'parts');
   testClock.set(new Date('2026-11-19T00:00:03Z'));
-  for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-  }
+  stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent']);
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  for (const status of ['in-progress', 'done']) stepStatusCommand(['assemble', status, dir, '--by', 'agent']);
   historicalAdvance(dir, 'parts-review');
   testClock.set(new Date('2026-11-20T00:00:00Z'));
   draft(dir, 'shape', { meshes: MESHES, bones: { root: {} } }, undefined, EXAMPLE_VERDICT, retouch);

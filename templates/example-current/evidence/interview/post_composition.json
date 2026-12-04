@@ -9,7 +9,7 @@
     "kind": "current-rig",
     "target": {
       "subject": "current.rig",
-      "record_sha256": "4b77b57dca440b8ca21e892e19d7e17d2c13bf559219cd9b383f52f4c85e9c25",
+      "record_sha256": "305cd49a019f84b94da52eb6e20a983671ffc06b5bbee18ddab7c71613e81d64",
       "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
     },
     "signoff_at": "2026-12-04T12:00:22.000Z",

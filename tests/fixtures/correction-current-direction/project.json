@@ -430,6 +430,7 @@
         }
       },
       "resolves": null,
+      "legacy_view_checked": true,
       "closure": {
         "by": "agent",
         "at": "2026-11-26T09:05:00.000Z",

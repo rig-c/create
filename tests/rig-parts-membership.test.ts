@@ -1,24 +1,27 @@
-import { expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { expect, setSystemTime, test } from 'bun:test';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join, posix } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { currentRigRun, isRunRecordFile, outputSetHash, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, sha256, treeFiles } from '../src/current.ts';
-import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
+import { currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { closeCreateJob, openCreateJob, openCurrentPublication } from '../src/job-host.ts';
+import { inspectCurrentPublication } from '../src/job-publication.ts';
+import { committedPartsPublication, jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
 import { decodeReviewAct, reviewedPartsAct } from '../src/review-act.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { tempDir, treeDigest } from './helpers.ts';
+import { setRigPartsPublicationStamp } from './fixtures.ts';
+import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
 
 const EXAMPLE = join(TEMPLATES_DIR, 'example-current');
 const AT = new Date(EXAMPLE_NOW).toISOString();
-const PREDATE = new Date(Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE) - 1).toISOString();
+const EARLY_RIG_AT = '2026-12-04T04:59:59.999Z';
 const PUBLISHED_AT = new Date(EXAMPLE_NOW - 120_000).toISOString();
 const OBSERVED_AT = new Date(EXAMPLE_NOW - 60_000).toISOString();
 const CODE = 'RIG_PARTS_MEMBERSHIP_CHANGED';
@@ -114,13 +117,14 @@ function combinedBuildInputs(dir: string) {
   };
 }
 
-function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produced = manifest(builtNames)): string {
+function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produced = manifest(builtNames), stage: 'rigging' | 'motion' = 'motion'): string {
   const dir = tempDir('rig-parts-membership-');
   cpSync(EXAMPLE, dir, { recursive: true });
   const project = read(dir, 'project.json');
-  setPreRenderStage(project, 'motion');
+  setPreRenderStage(project, stage);
   const current = project.current as JsonObject;
   const originalRig = current.rig as JsonObject;
+  delete originalRig.parts_publication_required;
   delete current.rig;
   write(dir, 'project.json', project);
   stageParts(dir, BASE_NAMES);
@@ -142,7 +146,7 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   const nextProject = read(dir, 'project.json');
   const files = treeFiles(dir, 'outputs/rig');
   (nextProject.current as JsonObject).rig = {
-    ...originalRig, at: PREDATE, files, files_sha256: outputSetHash(files.filter(file => !isRunRecordFile(file.path))),
+    ...originalRig, at: EARLY_RIG_AT, files, files_sha256: outputSetHash(files.filter(file => !isRunRecordFile(file.path))),
     built_from: [
       ...bindings,
       ...(originalRig.built_from as JsonObject[]).filter(row => row.path !== 'outputs/parts'),
@@ -163,19 +167,71 @@ test('both CLI readers warn once on 23 → 28 and next offers usable state-depen
   ) }]);
   expect(membership(next)).toEqual(membership(checked));
   expect(membership(next)[0]?.message).toContain('Changed pixels: unavailable because the bound part image inventories cannot be compared.');
-  const [publish, relay] = next.moves;
-  expect(publish).toMatchObject({ field: 'current.parts', command: null, act: expect.stringContaining('Verify the rig input image hashes') });
-  expect(relay).toMatchObject({ field: 'signoffs.parts-review.parts_publication', command: null,
-    act: expect.stringContaining('After the matching publication is acknowledged') });
+  // No Parts publication exists, so the remedy is the agent's alone: no publication and no owner relay.
+  expect(membership(checked)[0]?.message).toContain('No Parts publication exists, so the agent repairs this without owner words');
+  expect(membership(checked)[0]?.message).not.toContain('--parts-publication');
+  expect(next.moves.some(move => move.field === 'signoffs.parts-review.parts_publication')).toBe(false);
   expect(next.moves.some(move => move.command?.includes('--current parts') || move.command?.includes('--parts-publication'))).toBe(false);
   expect(next.moves.find(move => move.field === 'current.rig')?.command).toContain("rig-parts rig --config '<rig-config.json>'");
   expect(next.moves.find(move => move.field === 'current.rig')?.command).toContain('--parts outputs/parts/rig --out outputs/rig.next');
-  const parts = next.moves.slice(2).find(move => move.field === 'current.parts');
+  const parts = next.moves.find(move => move.field === 'current.parts');
   expect(parts?.command).toBeNull();
-  expect(parts?.act).toContain(" --current parts --reviewer '<reviewer>' --role owner");
-  expect(parts?.act).toContain("then relay the owner's exact words against that publication before recording the rig");
+  expect(parts?.act).toContain('No Parts publication exists, so no owner words are needed.');
+  expect(parts?.act).toContain('record it with rig-create record parts using the assemble config');
+  expect(parts?.act).not.toContain('--current parts');
+  expect(parts?.act).not.toContain('relay');
   // The fixture registers replacement Parts after the retained rig, so motion must wait for the rig rebuild.
   expect(next.moves.some(move => move.field === 'current.motion')).toBe(false);
+});
+
+test('with no Parts publication a 23 → 28 rig refuses advance and next prints only the agent repair, which clears it', () => {
+  // Create 3.0.0 shape: the rig carries no parts_publication_required stamp, and no Parts publication exists.
+  const dir = seed(undefined, undefined, undefined, 'rigging');
+  const projectPath = join(dir, 'project.json');
+  expect(Object.hasOwn((read(dir, 'project.json').current as JsonObject).rig as JsonObject, 'parts_publication_required')).toBe(false);
+  const before = readFileSync(projectPath);
+  expectMembershipRefusal(invokeAt(dir, AT, 'advance', 'motion'));
+  expect(readFileSync(projectPath)).toEqual(before);
+
+  stageParts(dir, [...BASE_NAMES, ...ADDED]);
+  const next = invoke<NextReport>(dir, 'next');
+  expect(membership(next)).toHaveLength(1);
+  expect(next.moves.some(move => move.field === 'signoffs.parts-review.parts_publication')).toBe(false);
+  expect(next.moves.some(move => move.command?.includes('--current parts') || move.command?.includes('--parts-publication'))).toBe(false);
+  expect(next.moves.some(move => move.command?.startsWith('rig-create advance '))).toBe(false);
+  const repair = next.moves.find(move => move.field === 'current.parts');
+  expect(repair?.command).toBe(`rig-create record parts ${dir} --from ${PARTS_STAGE} --config ${ASSEMBLE_CONFIG}`);
+  expect(repair?.act).not.toContain('relay');
+
+  // Follow the printed command as written; no owner act is recorded.
+  const signoffs = read(dir, 'project.json').signoffs;
+  const [, ...argv] = repair!.command!.split(' ');
+  const followed = Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli-at.ts'), AT, ...argv],
+    { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
+  expect(followed.exitCode, followed.stderr.toString()).toBe(0);
+  expect(read(dir, 'project.json').signoffs).toEqual(signoffs);
+  expect(membership(invoke<{ warnings: Finding[] }>(dir, 'interview', '--check'))).toEqual([]);
+  expect(membership(invoke<NextReport>(dir, 'next'))).toEqual([]);
+  const advanced = invokeAt(dir, AT, 'advance', 'motion');
+  expect(advanced.exitCode, advanced.stderr.toString()).toBe(0);
+});
+
+test('a clone without the job folder keeps the owner-saw remedy when a signoff names a Parts publication', () => {
+  const dir = seed();
+  expect(existsSync(join(dir, '.rig-create-review'))).toBe(false);
+  const project = read(dir, 'project.json');
+  // The owner's relayed words on a Parts publication are kept in project.json; the private job folder is not cloned.
+  const signoff = (project.signoffs as JsonObject[]).find(row => row.stage === 'parts-review')!;
+  signoff.parts_publication = { job_id: 'synthetic-parts-review', publication_id: 'part-display-1', source_sha256: sha256('part-display-1'),
+    observed_at: OBSERVED_AT };
+  write(dir, 'project.json', project);
+  const result = invokeAt(dir, AT, 'next');
+  const next = JSON.parse(result.stdout.toString()) as NextReport;
+  const [finding] = membership(next);
+  expect(finding?.message).not.toContain('No Parts publication exists');
+  expect(finding?.message).toContain('rig-create signoff parts-review --parts-publication');
+  expect(next.moves.map(move => move.field)).toContain('signoffs.parts-review.parts_publication');
+  expect(next.moves.find(move => move.field === 'current.parts')?.act).not.toContain('No Parts publication exists');
 });
 
 test('equal membership with different bytes is silent, and same-count substitutions identify removals', () => {
@@ -203,7 +259,7 @@ test('record parts moves the warning baseline and preserves the historical advan
   stageParts(dir, [...BASE_NAMES, ...ADDED].reverse());
   const next = invoke<NextReport>(dir, 'next');
   expect(membership(next)).toHaveLength(1);
-  expect(next.moves.slice(2).find(move => move.field === 'current.parts')?.command)
+  expect(next.moves.find(move => move.field === 'current.parts')?.command)
     .toBe(`rig-create record parts ${dir} --from ${PARTS_STAGE} --config ${ASSEMBLE_CONFIG}`);
   recordParts(dir);
   expect(membership(invoke<NextReport>(dir, 'next'))).toEqual([]);
@@ -216,6 +272,7 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
   const dir = tempDir('rig-parts-split-review-');
   cpSync(EXAMPLE, dir, { recursive: true });
   const project = read(dir, 'project.json');
+  setRigPartsPublicationStamp(dir, project, true);
   const path = 'outputs/parts/rig/parts.json';
   const built = sha256(readFileSync(join(dir, path)));
   // A changed PNG can leave the manifest bytes themselves identical.
@@ -364,7 +421,7 @@ test.each([[0, false], [1, true]] as const)('split rig review with %i changed pa
       message: expect.stringContaining(`Added (0): []. Removed (0): []. Changed pixels (1): ${JSON.stringify([changedName])}.`) })]);
     expect(check.refusals.map(finding => finding.code)).toEqual([CODE]);
     expect(next.accepted).toBe(false);
-    expectMembershipRefusal(recordRigAt(dir, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, 'outputs/rig'));
+    expectMembershipRefusal(recordRigAt(dir, AT, 'outputs/rig'));
   } else {
     expect(next.refusals).toEqual([]);
     expect(check.refusals).toEqual([]);
@@ -462,7 +519,10 @@ test('record rig and advance require both the publication and the owner relay', 
   const { dir, project, publicationId, result, acknowledge } = seedSplitReview('pixels');
   // Keep the Parts handoff without an advance that could consume the candidate rig.
   setPreRenderStage(project, 'rigging');
-  delete (project.current as JsonObject).rig;
+  const current = project.current as JsonObject;
+  const legacyRig = current.rig as JsonObject;
+  delete legacyRig.parts_publication_required;
+  delete current.rig;
   write(dir, 'project.json', project);
   const root = join(dir, 'outputs/rig');
   const staged = join(dir, RIG_STAGE);
@@ -476,9 +536,9 @@ test('record rig and advance require both the publication and the owner relay', 
   expect(membership(stagedNext)).toEqual([expect.objectContaining({ path: RIG_STAGE,
     message: expect.stringContaining('the staged rig consumed') })]);
   expect(stagedNext.moves.some(move => move.command?.startsWith('rig-create advance motion '))).toBe(true);
-  const beforeCutoff = recordRigAt(dir, PREDATE);
-  expect(beforeCutoff.exitCode, beforeCutoff.stderr.toString()).toBe(0);
-  expect(JSON.parse(beforeCutoff.stdout.toString()).at).toBe(PREDATE);
+  rmSync(staged, { recursive: true });
+  current.rig = legacyRig;
+  write(dir, 'project.json', project);
   expect(membership(readCheck())).toEqual([expect.objectContaining({ code: CODE, path: 'current.rig' })]);
   const retainedNext = invoke<NextReport>(dir, 'next');
   expect(retainedNext.refusals).toEqual([]);
@@ -494,7 +554,7 @@ test('record rig and advance require both the publication and the owner relay', 
     expect(readFileSync(projectPath)).toEqual(original);
     expect(treeDigest(join(dir, 'outputs'))).toEqual(outputsBefore);
   };
-  expectMembershipRefusal(recordRigAt(dir, RIG_PARTS_MEMBERSHIP_RECORD_SINCE));
+  expectMembershipRefusal(recordRigAt(dir, AT));
   assertUnchanged();
 
   const beforePublish = invoke<NextReport>(dir, 'next');
@@ -514,7 +574,7 @@ test('record rig and advance require both the publication and the owner relay', 
 
   acknowledge(publicationId, 1, sha256('older parts output version'));
   acknowledge('part-display-2', 2, sha256('wrong current parts output version'), 'observed');
-  expectMembershipRefusal(recordRigAt(dir, RIG_PARTS_MEMBERSHIP_RECORD_SINCE));
+  expectMembershipRefusal(recordRigAt(dir, AT));
   assertUnchanged();
 
   acknowledge('part-display-3', 3, publicationVersionHash(original, result), 'observed');
@@ -531,13 +591,22 @@ test('record rig and advance require both the publication and the owner relay', 
     parts_publication: { job_id: 'synthetic-parts-review', publication_id: 'part-display-3', source_sha256: sha256('part-display-3'), observed_at: OBSERVED_AT } });
   const republished = recordRigAt(dir, AT);
   expect(republished.exitCode, republished.stderr.toString()).toBe(0);
-  expect(JSON.parse(republished.stdout.toString()).at).toBe(AT);
+  expect(JSON.parse(republished.stdout.toString())).toMatchObject({ at: AT, parts_publication_required: true });
   expect(membership(readCheck())).toEqual([]);
   expect(read(dir, 'project.json').review_acts).toEqual(project.review_acts);
   rmSync(join(dir, '.rig-create-review/acknowledged-publications'), { recursive: true });
   expect(membership(readCheck())).toEqual([]);
   const advance = invokeAt(dir, AT, 'advance', 'motion');
   expect(advance.exitCode, advance.stderr.toString()).toBe(0);
+
+  const after = read(dir, 'project.json');
+  const ownerRelay = (after.signoffs as JsonObject[]).find(row => row.parts_publication !== undefined)!;
+  expect(ownerRelay).toBeDefined();
+  delete ownerRelay.parts_publication;
+  write(dir, 'project.json', after);
+  const invalid = invokeAt(dir, AT, 'interview', '--check');
+  expect(invalid.exitCode).toBe(1);
+  expect(JSON.parse(invalid.stdout.toString()).refusals).toContainEqual(expect.objectContaining({ code: CODE, path: 'current.rig' }));
 });
 
 test('next withholds recording the mismatched staging rig and leaves the independent physics repair runnable', () => {
@@ -718,3 +787,176 @@ test('a combined rig cannot use an approval of different leaves under the same P
   expectMembershipRefusal(invokeAt(dir, AT, 'advance', 'motion'));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
+
+const FROZEN_CREATE_3 = process.env.CREATE_1513_FROZEN_ROOT
+  ?? join(import.meta.dir, 'fixtures/create-3.0.0/accepted');
+
+interface FrozenWalkHooks {
+  /** Runs on the restored frozen project, before the new Parts publication. */
+  readonly beforePublication?: (dir: string, at: string) => void;
+  /** Runs after the owner relay and the rig re-record. */
+  readonly afterRecord?: (dir: string, at: string) => void;
+}
+
+/** Publish the replacement Parts in a new job, relay the owner's words and re-record the rig on a frozen 3.0.0 snapshot. */
+async function walkLegacyPartsDrift(frozen: string, stamped: boolean, hooks: FrozenWalkHooks = {}): Promise<void> {
+    const root = realpathSync(tempDir('rig-parts-legacy-'));
+    const dir = join(root, 'project');
+    cpSync(frozen, dir, { recursive: true });
+    const project = read(dir, 'project.json');
+    const current = project.current as Record<string, JsonObject>;
+    expect(current.rig!.parts_publication_required).toBeUndefined();
+    if (stamped) current.rig!.parts_publication_required = true;
+
+    // Isolate the publication-only path. The frozen owner act still supplies
+    // the exact earlier inventory to verify the reconstructed publication commit.
+    const partsAct = decodeReviewAct(String((project.review_acts as JsonObject[])[0]!.bytes), 'comments');
+    delete project.comments;
+    delete project.review_acts;
+    delete project.comment_closures;
+    const gitEnvironment = gitEnv();
+    const git = (...args: string[]) => {
+      const result = run(['git', ...args], dir, gitEnvironment);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    };
+    git('init', '-q');
+    git('config', 'user.name', 'Synthetic Parts owner');
+    git('config', 'user.email', 'parts@example.invalid');
+    git('config', 'commit.gpgsign', 'false');
+
+    const partsRoot = join(dir, 'outputs/parts');
+    const frozenParts = join(root, 'retained-parts');
+    renameSync(partsRoot, frozenParts);
+    cpSync(join(EXAMPLE, 'outputs/parts'), partsRoot, { recursive: true });
+    const older = read(EXAMPLE, 'project.json');
+    const olderParts = (older.current as Record<string, JsonObject>).parts!;
+    const record = write(dir, 'project.json', { ...project, current: { ...current, parts: olderParts } });
+    const inspection = inspectCurrentPublication(dir, read(dir, 'project.json'), 'parts', record);
+    expect(inspection.parts?.manifest).toEqual(partsAct.source.parts?.manifest);
+    expect(inspection.parts?.images).toEqual(expect.arrayContaining(partsAct.source.parts!.images));
+    const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record } } as const;
+    writeFileSync(join(dir, result.path), inspection.manifestBytes);
+    git('add', '--', 'project.json', result.path, 'outputs/parts', '.gitignore');
+    git('commit', '-qm', `publish: current parts ${record.slice(0, 12)}`);
+    const legacy = {
+      schema: 'rig-create/job-acknowledged@1' as const, jobId: 'legacy-parts-job',
+      publicationId: 'older-parts', generation: 99, requestId: 'old-request', result,
+      versionHash: publicationVersionHash(readFileSync(join(dir, 'project.json')), result)!,
+    };
+    const ackPath = join(dir, '.rig-create-review/acknowledged-publications',
+      `${jobHash(JSON.stringify([legacy.jobId, legacy.publicationId]))}.json`);
+    writePrivateJson(ackPath, legacy);
+    const oldBytes = readFileSync(ackPath);
+    expect(committedPartsPublication(dir, legacy, inspection.parts!.manifest.path)?.inventory.images.length)
+      .toBe(partsAct.source.parts!.images.length);
+
+    rmSync(partsRoot, { recursive: true });
+    renameSync(frozenParts, partsRoot);
+    write(dir, 'project.json', project);
+    git('add', '--', 'project.json', 'outputs/parts', 'inputs', 'specs', 'evidence', 'package.json');
+    git('commit', '-qm', 'Restore the frozen project with the replacement Parts');
+
+    const publishedAt = '2026-12-04T21:00:00Z';
+    const signAt = '2026-12-04T21:00:01Z';
+    hooks.beforePublication?.(dir, publishedAt);
+    const readFinding = (at: string) => {
+      const checked = invokeAt(dir, at, 'interview', '--check');
+      return JSON.parse(checked.stdout.toString()) as { warnings: Finding[]; refusals: Finding[] };
+    };
+    const before = readFinding(publishedAt);
+    const severity = stamped ? 'refusals' : 'warnings';
+    expect(before[severity]).toContainEqual(expect.objectContaining({ code: CODE, path: 'current.rig',
+      message: expect.stringContaining('the retained Parts publication older-parts') }));
+
+    setSystemTime(new Date(publishedAt));
+    try {
+      const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, Date.now());
+      try {
+        expect(host.session.jobId).not.toBe(legacy.jobId);
+        await openCurrentPublication(dir, host, 'parts', Date.now());
+        const publicationId = host.session.status().publication!.publicationId;
+        await closeCreateJob(dir);
+        expect(readFinding(publishedAt)[severity].some(finding => finding.code === CODE)).toBe(true);
+
+        prepareWords(dir);
+        const signed = signPartsAt(dir, publishedAt, publicationId, signAt);
+        expect(signed.exitCode, signed.stderr.toString()).toBe(0);
+        const after = readFinding(signAt);
+        expect([...after.refusals, ...after.warnings].filter(finding => finding.code === CODE)).toEqual([]);
+      } finally {
+        host.stop();
+      }
+    } finally {
+      setSystemTime();
+    }
+    expect(readFileSync(ackPath)).toEqual(oldBytes);
+
+    const modules = join(import.meta.dir, '../node_modules');
+    const produce = (...args: string[]) => {
+      const result = run([process.execPath, join(modules, '@rig-c/parts/bin/rig-parts.cjs'), ...args], dir,
+        { ...process.env, PATH: `${join(modules, '.bin')}${delimiter}${process.env.PATH ?? ''}`, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH } as Record<string, string>);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    };
+    const config = 'specs/rig/config.json';
+    produce('rig', '--config', config, '--parts', 'outputs/parts/rig', '--out', RIG_STAGE);
+    produce('check', '--rig', RIG_STAGE, '--parts', 'outputs/parts/rig', '--source', 'inputs/painting.png',
+      '--requirements', 'specs/rig/interview-requirements.json', '--out', `${RIG_STAGE}/check`,
+      '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+    const recorded = recordRigAt(dir, signAt);
+    expect(recorded.exitCode, recorded.stderr.toString()).toBe(0);
+    expect(JSON.parse(recorded.stdout.toString())).toMatchObject({ parts_publication_required: true });
+    const final = readFinding(signAt);
+    expect([...final.refusals, ...final.warnings].filter(finding => finding.code === CODE)).toEqual([]);
+    hooks.afterRecord?.(dir, signAt);
+}
+
+test.skipIf(!existsSync(FROZEN_CREATE_3)).each([false, true])(
+  'a new Review job clears legacy Parts publication drift on a frozen Create 3.0.0 rig (stamped: %s)',
+  stamped => walkLegacyPartsDrift(FROZEN_CREATE_3, stamped), 30_000,
+);
+
+const FROZEN_CREATE_3_MOTION = join(dirname(FROZEN_CREATE_3), 'motion-open');
+
+test.skipIf(!existsSync(FROZEN_CREATE_3))(
+  'advance accepted refuses a Parts membership change on a frozen Create 3.0.0 rig and leaves project.json byte-identical',
+  () => {
+    const at = '2026-12-04T20:05:00Z';
+    const dir = join(realpathSync(tempDir('rig-parts-legacy-accepted-')), 'project');
+    cpSync(FROZEN_CREATE_3, dir, { recursive: true });
+    // Step the frozen accepted project back to direction, one advance short of accepted.
+    const project = read(dir, 'project.json');
+    expect(((project.current as JsonObject).rig as JsonObject).parts_publication_required).toBeUndefined();
+    project.stage = 'direction';
+    project.advances = (project.advances as JsonObject[]).filter(move => move.stage !== 'accepted');
+    write(dir, 'project.json', project);
+    const checked = JSON.parse(invokeAt(dir, at, 'interview', '--check').stdout.toString()) as { refusals: Finding[]; warnings: Finding[] };
+    expect(membership(checked)).toEqual([expect.objectContaining({ code: CODE, path: 'current.rig' })]);
+    expect(checked.refusals).not.toContainEqual(expect.objectContaining({ code: CODE }));
+    const before = readFileSync(join(dir, 'project.json'));
+    const refused = invokeAt(dir, at, 'advance', 'accepted');
+    expect(refused.exitCode, refused.stderr.toString()).toBe(1);
+    expect(refused.stderr.toString()).toContain(`${CODE}: current.rig:`);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  }, 30_000,
+);
+
+test.skipIf(!existsSync(FROZEN_CREATE_3_MOTION))(
+  'a frozen Create 3.0.0 motion project advances to direction only after the changed Parts are published and relayed',
+  () => walkLegacyPartsDrift(FROZEN_CREATE_3_MOTION, false, {
+    beforePublication: (dir, at) => {
+      const project = readFileSync(join(dir, 'project.json'));
+      const refused = invokeAt(dir, at, 'advance', 'direction');
+      expect(refused.exitCode).toBe(1);
+      expect(refused.stderr.toString()).toContain(`${CODE}: current.rig:`);
+      expect(refused.stderr.toString()).toContain('Changed pixels (1): ["lantern"]');
+      expect(readFileSync(join(dir, 'project.json'))).toEqual(project);
+      const next = invoke<NextReport>(dir, 'next');
+      expect(next.moves.slice(0, 2).map(move => move.field)).toEqual(['current.parts', 'signoffs.parts-review.parts_publication']);
+      expect(next.moves.some(move => move.command?.startsWith('rig-create advance '))).toBe(false);
+    },
+    afterRecord: (dir, at) => {
+      const advanced = invokeAt(dir, at, 'advance', 'direction');
+      expect(advanced.exitCode, advanced.stderr.toString()).toBe(0);
+    },
+  }), 30_000,
+);

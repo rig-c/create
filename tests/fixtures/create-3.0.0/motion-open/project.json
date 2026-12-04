@@ -1,0 +1,1526 @@
+{
+  "schema": "rig-create/project@0",
+  "corrections_contract": {
+    "schema": "rig-create/corrections@1",
+    "adopted_at": "2026-12-04T20:00:01.000Z"
+  },
+  "corrections": [],
+  "name": "example-current",
+  "title": null,
+  "stage": "motion",
+  "stage_values": [
+    "parts",
+    "rigging",
+    "motion",
+    "direction",
+    "accepted",
+    "paused"
+  ],
+  "signoffs": [],
+  "interview": {
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.72.0)",
+    "turn_question": "rig-create/turn-question@1",
+    "held": false,
+    "date": null,
+    "interviewer": null,
+    "respondent": null,
+    "framing": [
+      {
+        "id": "rig_type",
+        "text": "What is this: a character rig (standing idle / complex motion / a monster with its own moves) or a full-screen scene (minimal motion: breath, blink / motion tied to game logic)?",
+        "source": "rig-create",
+        "required_for": [
+          "all"
+        ],
+        "answer": {
+          "delegated": true,
+          "by": "agent",
+          "at": "2026-12-04T20:00:03.000Z",
+          "source": "step plan",
+          "step_plan": {
+            "step": "parts",
+            "sha256": "ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a"
+          },
+          "plan_quote": "Build a standing idle character.",
+          "agent_decision": {
+            "by": "agent",
+            "at": "2026-12-04T20:00:03.000Z",
+            "reasoning": "Follow the proposed synthetic plan.\n",
+            "value": "character.idle"
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "reference",
+        "text": "'Make it feel like this': a video, an existing demo, a game you have in mind?",
+        "source": "rig-create",
+        "required_for": [
+          "all"
+        ],
+        "answer": null,
+        "history": []
+      }
+    ],
+    "waypoints": [
+      {
+        "id": "seethrough",
+        "config": [
+          "seethrough"
+        ],
+        "prompts": [
+          {
+            "id": "x_layers",
+            "text": "Is there anything the layer split must keep together or keep apart: a hat with the head, a held object on its own?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": null,
+        "history": []
+      },
+      {
+        "id": "assemble",
+        "config": [
+          "assemble",
+          "limbs",
+          "scene",
+          "waist"
+        ],
+        "prompts": [
+          {
+            "id": "split_granularity",
+            "text": "How finely should it be cut?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          },
+          {
+            "id": "split_emphasis",
+            "text": "Which parts matter most: more detail, or kept exactly as painted?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": true,
+          "by": "agent",
+          "at": "2026-12-04T20:00:04.000Z",
+          "source": "step plan",
+          "step_plan": {
+            "step": "parts",
+            "sha256": "ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a"
+          },
+          "plan_quote": "Use core projection and keep the synthetic painted outlines.",
+          "asks": [
+            {
+              "id": "projection",
+              "state": "delegated"
+            },
+            {
+              "id": "cut",
+              "state": "delegated"
+            },
+            {
+              "id": "emphasis",
+              "state": "delegated"
+            },
+            {
+              "id": "draw_order",
+              "state": "delegated"
+            },
+            {
+              "id": "authored",
+              "state": "delegated"
+            },
+            {
+              "id": "occluders",
+              "state": "delegated"
+            },
+            {
+              "id": "outfits",
+              "state": "delegated"
+            }
+          ],
+          "agent_decision": {
+            "by": "agent",
+            "at": "2026-12-04T20:00:04.000Z",
+            "reasoning": "Follow the proposed synthetic plan.\n",
+            "value": {
+              "project": "core"
+            }
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "bones",
+        "config": [
+          "bones"
+        ],
+        "prompts": [
+          {
+            "id": "x_chains",
+            "text": "What moves on its own: hair strands, coat tails, sleeves, held things?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": null,
+        "history": []
+      },
+      {
+        "id": "meshes",
+        "config": [
+          "meshes",
+          "regions"
+        ],
+        "prompts": [
+          {
+            "id": "x_deform",
+            "text": "What must bend smoothly as one piece, and what must stay rigid?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": true,
+          "by": "agent",
+          "at": "2026-12-04T20:00:20.000Z",
+          "source": "step plan",
+          "step_plan": {
+            "step": "rigging",
+            "sha256": "45555bfd5ebe7f512ee787e7c3b3dfcd1b23426ca76a7146262f35cce5f0fbfb"
+          },
+          "plan_quote": "Keep the torso rigid.",
+          "asks": [
+            {
+              "id": "bend",
+              "state": "delegated"
+            },
+            {
+              "id": "rigid",
+              "state": "delegated"
+            },
+            {
+              "id": "density",
+              "state": "delegated"
+            }
+          ],
+          "agent_decision": {
+            "by": "agent",
+            "at": "2026-12-04T20:00:20.000Z",
+            "reasoning": "Follow the proposed synthetic plan.\n",
+            "value": {}
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "constraints",
+        "config": [
+          "constraints",
+          "stops",
+          "cloth"
+        ],
+        "prompts": [
+          {
+            "id": "split_effects",
+            "text": "Which parts have special effects (sway on physics, move in wind, jiggle, glow, flicker), and how far do they move?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": null,
+        "history": []
+      },
+      {
+        "id": "turn",
+        "config": [
+          "turn",
+          "depth"
+        ],
+        "prompts": [
+          {
+            "id": "view",
+            "text": "Should this rig keep the painted view, or turn its head with depth?",
+            "source": "rig-create",
+            "required_for": [
+              "all"
+            ]
+          }
+        ],
+        "guide": {
+          "delegated": true,
+          "by": "agent",
+          "at": "2026-12-04T20:00:19.000Z",
+          "source": "step plan",
+          "step_plan": {
+            "step": "rigging",
+            "sha256": "45555bfd5ebe7f512ee787e7c3b3dfcd1b23426ca76a7146262f35cce5f0fbfb"
+          },
+          "plan_quote": "Keep the painted view.",
+          "asks": [
+            {
+              "id": "view",
+              "state": "delegated"
+            }
+          ],
+          "agent_decision": {
+            "by": "agent",
+            "at": "2026-12-04T20:00:19.000Z",
+            "reasoning": "Follow the proposed synthetic plan.\n",
+            "value": {
+              "mode": "fixed"
+            }
+          }
+        },
+        "history": []
+      },
+      {
+        "id": "motion",
+        "config": [
+          "motion"
+        ],
+        "prompts": [
+          {
+            "id": "motions",
+            "text": "Which moves? Name each one.",
+            "source": "rig-create",
+            "required_for": [
+              "character.idle",
+              "character.complex",
+              "character.monster",
+              "fullscreen.minimal"
+            ]
+          },
+          {
+            "id": "game_states",
+            "text": "Which states, and what moves it from one to the next?",
+            "source": "rig-create",
+            "required_for": [
+              "fullscreen.game_logic"
+            ]
+          }
+        ],
+        "guide": null,
+        "history": []
+      }
+    ],
+    "post": {
+      "held": false,
+      "date": null,
+      "items": [
+        {
+          "id": "post_composition",
+          "config": [],
+          "text": "Which composed take do you want, including its framing, camera motion and length?",
+          "source": "rig-create",
+          "guide": null,
+          "history": []
+        }
+      ]
+    },
+    "order": {
+      "spec": "rig-create/stage-order@2",
+      "adopted_at": "2026-12-04T20:00:01.000Z",
+      "choices_adopted_at": "2026-12-04T20:00:01.000Z"
+    },
+    "step_plans": [
+      {
+        "schema": "rig-create/step-plan@1",
+        "step": "parts",
+        "path": "plans/parts.md",
+        "sha256": "ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a",
+        "bytes": 94,
+        "inputs": [
+          {
+            "path": "inputs/painting.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          }
+        ],
+        "by": "agent",
+        "at": "2026-12-04T20:00:02.000Z",
+        "feedback": []
+      },
+      {
+        "schema": "rig-create/step-plan@1",
+        "step": "rigging",
+        "path": "plans/rigging.md",
+        "sha256": "45555bfd5ebe7f512ee787e7c3b3dfcd1b23426ca76a7146262f35cce5f0fbfb",
+        "bytes": 45,
+        "inputs": [
+          {
+            "path": "inputs/painting.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          }
+        ],
+        "by": "agent",
+        "at": "2026-12-04T20:00:17.000Z",
+        "feedback": []
+      },
+      {
+        "schema": "rig-create/step-plan@1",
+        "step": "motion",
+        "path": "plans/motion.md",
+        "sha256": "3965f9710add13955a90350a541ecc7ac80a7e3dd74dd96f93619221c43cb2de",
+        "bytes": 44,
+        "inputs": [
+          {
+            "path": "inputs/painting.png",
+            "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+          }
+        ],
+        "by": "agent",
+        "at": "2026-12-04T20:00:18.000Z",
+        "feedback": []
+      }
+    ]
+  },
+  "plan": {
+    "drafted_by": "agent",
+    "drafted_at": "2026-12-04T20:00:06.000Z",
+    "steps": [
+      {
+        "id": "seethrough",
+        "phase": "rig",
+        "order": 1,
+        "does": "Prepare synthetic seethrough.",
+        "produces": "Synthetic seethrough evidence.",
+        "rests_on": [
+          "seethrough"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:05.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:07.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:09.000Z"
+          }
+        ]
+      },
+      {
+        "id": "assemble",
+        "phase": "rig",
+        "order": 2,
+        "does": "Prepare synthetic assemble.",
+        "produces": "Synthetic assemble evidence.",
+        "rests_on": [
+          "assemble"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:06.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:08.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:10.000Z"
+          }
+        ]
+      },
+      {
+        "id": "bones",
+        "phase": "rig",
+        "order": 3,
+        "does": "Prepare synthetic bones.",
+        "produces": "Synthetic bones evidence.",
+        "rests_on": [
+          "bones"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:21.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:26.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:31.000Z"
+          }
+        ]
+      },
+      {
+        "id": "meshes",
+        "phase": "rig",
+        "order": 4,
+        "does": "Prepare synthetic meshes.",
+        "produces": "Synthetic meshes evidence.",
+        "rests_on": [
+          "meshes"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:22.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:27.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:32.000Z"
+          }
+        ]
+      },
+      {
+        "id": "constraints",
+        "phase": "rig",
+        "order": 5,
+        "does": "Prepare synthetic constraints.",
+        "produces": "Synthetic constraints evidence.",
+        "rests_on": [
+          "constraints"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:23.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:28.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:33.000Z"
+          }
+        ]
+      },
+      {
+        "id": "motion",
+        "phase": "rig",
+        "order": 6,
+        "does": "Prepare synthetic motion.",
+        "produces": "Synthetic motion evidence.",
+        "rests_on": [
+          "motion"
+        ],
+        "bar": "Retain the proposed synthetic result.",
+        "status": "done",
+        "drafted_at": "2026-12-04T20:00:24.000Z",
+        "status_history": [
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "pending",
+            "status": "in-progress",
+            "by": "agent",
+            "at": "2026-12-04T20:00:29.000Z"
+          },
+          {
+            "schema": "rig-create/step-status@2",
+            "from_status": "in-progress",
+            "status": "done",
+            "by": "agent",
+            "at": "2026-12-04T20:00:34.000Z"
+          }
+        ]
+      }
+    ],
+    "rigging_drafted_at": "2026-12-04T20:00:24.000Z"
+  },
+  "split": {
+    "label_values": [
+      "physics",
+      "wind",
+      "jiggle",
+      "rigid",
+      "still"
+    ],
+    "proposal_image": null,
+    "proposed_by": null,
+    "proposed_at": null,
+    "parts": []
+  },
+  "inputs": [
+    {
+      "path": "inputs/painting.png",
+      "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+      "bytes": 421,
+      "origin": "Synthetic geometric painting.",
+      "at": "2026-12-04T20:00:01.000Z"
+    }
+  ],
+  "fix_ledger": [],
+  "derived": [],
+  "archive": null,
+  "notes": [],
+  "owner": {
+    "language": "en"
+  },
+  "painting": "inputs/painting.png",
+  "current": {
+    "parts": {
+      "at": "2026-12-04T20:00:13.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.72.0"
+      },
+      "files": [
+        {
+          "path": "outputs/parts/check/parts-check.json",
+          "sha256": "2fe9b1436e77c63c439a8304b69717e3d897445a5bc2d849fe7e7e1347912265",
+          "bytes": 34394
+        },
+        {
+          "path": "outputs/parts/render/recomposite_error_rig.png",
+          "sha256": "5960c514c5ad5321172ff02209a94160f76e0dac95c7340a746615657b05e96a",
+          "bytes": 416
+        },
+        {
+          "path": "outputs/parts/render/recomposite_rig.png",
+          "sha256": "c0fb7cc249ee5c85077dff6d9e860b1399f8309c122b9b986af43452490136d9",
+          "bytes": 425
+        },
+        {
+          "path": "outputs/parts/rig/painting_in_rig.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
+          "bytes": 421
+        },
+        {
+          "path": "outputs/parts/rig/part_support_domains.json",
+          "sha256": "c7c6e3d108a6c788145cc6aea7f74beb5cfe2f35a730225490e072d4d199dd46",
+          "bytes": 2038
+        },
+        {
+          "path": "outputs/parts/rig/parts.json",
+          "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca",
+          "bytes": 5121
+        },
+        {
+          "path": "outputs/parts/rig/parts/background.png",
+          "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
+          "bytes": 300
+        },
+        {
+          "path": "outputs/parts/rig/parts/eye_l.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/parts/rig/parts/eye_r.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e",
+          "bytes": 76
+        },
+        {
+          "path": "outputs/parts/rig/parts/face.png",
+          "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7",
+          "bytes": 109
+        },
+        {
+          "path": "outputs/parts/rig/parts/lantern.png",
+          "sha256": "a369127f6b75bb83af2f89a091a975056f051c1e39e8b08ace0a7bfcf32c77af",
+          "bytes": 89
+        },
+        {
+          "path": "outputs/parts/rig/parts/torso.png",
+          "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912",
+          "bytes": 137
+        },
+        {
+          "path": "outputs/parts/rig/source_cover.json",
+          "sha256": "c861771591ccb20edeaec500a85c535b8e0c78c27f58fbe2b5f36964f714c4d1",
+          "bytes": 25875
+        },
+        {
+          "path": "outputs/parts/run.json",
+          "sha256": "5465cf84f80c04e5e761eae0117683d7879546c2f60e84c13ae61e3dc9b1c8d4",
+          "bytes": 3012
+        }
+      ],
+      "files_sha256": "56d6f63d9587748764b72deaa475d278928cb07efa731bcdf6711cabd156326e",
+      "built_from": [
+        {
+          "path": "derived/layers/background.png",
+          "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+        },
+        {
+          "path": "derived/layers/eye_l.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+        },
+        {
+          "path": "derived/layers/eye_r.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+        },
+        {
+          "path": "derived/layers/face.png",
+          "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+        },
+        {
+          "path": "derived/layers/lantern.png",
+          "sha256": "a369127f6b75bb83af2f89a091a975056f051c1e39e8b08ace0a7bfcf32c77af"
+        },
+        {
+          "path": "derived/layers/layers.json",
+          "sha256": "971b779b55418fd5387aece386e910ca78e9c511352de70cf33f48d8a403e3e7"
+        },
+        {
+          "path": "derived/layers/torso.png",
+          "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+        },
+        {
+          "path": "inputs/painting.png",
+          "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+        },
+        {
+          "path": "specs/rig/assemble.json",
+          "sha256": "09894c45fb493a697713d2055cbd294b0cb2c9c28cf9d2cda41334d8f1904100"
+        }
+      ],
+      "run": {
+        "path": "outputs/parts/run.json",
+        "sha256": "5465cf84f80c04e5e761eae0117683d7879546c2f60e84c13ae61e3dc9b1c8d4"
+      },
+      "report": {
+        "path": "outputs/parts/check/parts-check.json",
+        "sha256": "2fe9b1436e77c63c439a8304b69717e3d897445a5bc2d849fe7e7e1347912265"
+      }
+    },
+    "rig": {
+      "at": "2026-12-04T20:00:30.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/parts": "2.72.0",
+        "@rig-c/core": "3.12.0"
+      },
+      "files": [
+        {
+          "path": "outputs/rig/check/build-report.json",
+          "sha256": "6594a7c153f90c7ea0fee74554c05fbba1b532da45bb50d71402048cca671a4b",
+          "bytes": 15298
+        },
+        {
+          "path": "outputs/rig/check/build/run.json",
+          "sha256": "86fcfa7a13082c74e44e61c85e955191c5fa5b50163341d42c02b9a213474de6",
+          "bytes": 1198
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.atlas",
+          "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3",
+          "bytes": 442
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.json",
+          "sha256": "ddf366446f30bdda13dea626976e719b8ebc6018322c38c64cfdd6e16cc4a47c",
+          "bytes": 3660
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.model.json",
+          "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e",
+          "bytes": 10328
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.png",
+          "sha256": "953e78c7281babc1bc4dd69751731c1bdf3039a0a40e9e9570a892c310ac27c0",
+          "bytes": 574
+        },
+        {
+          "path": "outputs/rig/check/check-run.json",
+          "sha256": "c0da35004322c23621cd0fe96cf3ac0d6d62087ddb40dba239fccdc7059c2ec4",
+          "bytes": 8493
+        },
+        {
+          "path": "outputs/rig/check/check.json",
+          "sha256": "14c90c77521a75ca98dddb6ca442caff35554cad194d66775247ff661086eaf8",
+          "bytes": 17847
+        },
+        {
+          "path": "outputs/rig/check/contact.png",
+          "sha256": "d7048719189d9b6097871f83763e1d7e819296e72cf9ebbaa210eee821b24e92",
+          "bytes": 21801
+        },
+        {
+          "path": "outputs/rig/check/gate_spine-html.txt",
+          "sha256": "5256f3b928cd1a3a6386378c7a9c2df3823475011c9f748b27685300b41e3d7a",
+          "bytes": 1392
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/frames.json",
+          "sha256": "b9ba2112bbd82a867e0686d43f04b30c8430f83c81c3268352ceee79e726403d",
+          "bytes": 486
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/contact.png",
+          "sha256": "d7048719189d9b6097871f83763e1d7e819296e72cf9ebbaa210eee821b24e92",
+          "bytes": 21801
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0000.png",
+          "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174",
+          "bytes": 7047
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0001.png",
+          "sha256": "27cfccc55f80128d2521aecafd2b6dd36c10668c81bdf079395cf45572455e6c",
+          "bytes": 6910
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0002.png",
+          "sha256": "6da827bcdc88a8ae4a8d6b87df0c7e2c204dae900dbf901cef5a3a15177dbf11",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0003.png",
+          "sha256": "56b0b07561d5d61d642591484982ab197a6abafd62f25f1355642b404a9f5e3d",
+          "bytes": 6922
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0004.png",
+          "sha256": "daed6c8a4c9b02978e13c454b5070fcd7ce2ba985e193b6f2223c9fb4ceec363",
+          "bytes": 6926
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0005.png",
+          "sha256": "83ae3714db2d3b0b58ab93542a5b5a00e5e90e28d8d605343046aa37c02d60eb",
+          "bytes": 6980
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0006.png",
+          "sha256": "da0cb81a2f744308e94dff141c174d62a496d10008566023aab0da2d734fe13f",
+          "bytes": 6990
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0007.png",
+          "sha256": "424d30e67133a3f8e97c8951f6c18cf0cdf4871d5611cee5c77265d9d03c2d8e",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0008.png",
+          "sha256": "82f4f70c6deb79805084dbfe7f38b78ace775a8660b84e015a96e0fe53d372bd",
+          "bytes": 6975
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0009.png",
+          "sha256": "acbd6309b22db487f42267d6c72696b5fe97e05016eb9f5715b8723273eac59e",
+          "bytes": 6960
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0010.png",
+          "sha256": "7d9550ebfb7e41e8e82617f5ba9e4d1811a84f02f1accab2646e2bb9bd81b4e1",
+          "bytes": 6995
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0011.png",
+          "sha256": "4f63e3e4d6864776a3df1e02498784af340fafd7fd9e622513fd2ce185918554",
+          "bytes": 6943
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0012.png",
+          "sha256": "07cd3cdc40ad20f7f3538a7278ce611082cd32cf294ec655d74c5030707e09ab",
+          "bytes": 6905
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0013.png",
+          "sha256": "4f63e3e4d6864776a3df1e02498784af340fafd7fd9e622513fd2ce185918554",
+          "bytes": 6943
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0014.png",
+          "sha256": "7d9550ebfb7e41e8e82617f5ba9e4d1811a84f02f1accab2646e2bb9bd81b4e1",
+          "bytes": 6995
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0015.png",
+          "sha256": "acbd6309b22db487f42267d6c72696b5fe97e05016eb9f5715b8723273eac59e",
+          "bytes": 6960
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0016.png",
+          "sha256": "82f4f70c6deb79805084dbfe7f38b78ace775a8660b84e015a96e0fe53d372bd",
+          "bytes": 6975
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0017.png",
+          "sha256": "424d30e67133a3f8e97c8951f6c18cf0cdf4871d5611cee5c77265d9d03c2d8e",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0018.png",
+          "sha256": "da0cb81a2f744308e94dff141c174d62a496d10008566023aab0da2d734fe13f",
+          "bytes": 6990
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0019.png",
+          "sha256": "83ae3714db2d3b0b58ab93542a5b5a00e5e90e28d8d605343046aa37c02d60eb",
+          "bytes": 6980
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0020.png",
+          "sha256": "daed6c8a4c9b02978e13c454b5070fcd7ce2ba985e193b6f2223c9fb4ceec363",
+          "bytes": 6926
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0021.png",
+          "sha256": "56b0b07561d5d61d642591484982ab197a6abafd62f25f1355642b404a9f5e3d",
+          "bytes": 6922
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0022.png",
+          "sha256": "6da827bcdc88a8ae4a8d6b87df0c7e2c204dae900dbf901cef5a3a15177dbf11",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0023.png",
+          "sha256": "27cfccc55f80128d2521aecafd2b6dd36c10668c81bdf079395cf45572455e6c",
+          "bytes": 6910
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0024.png",
+          "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174",
+          "bytes": 7047
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0025.png",
+          "sha256": "d745a450639904d834fd42a34be9fdfdf945cbbfc62085554f2c28f7da62c7f3",
+          "bytes": 6929
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0026.png",
+          "sha256": "7d1a9184127ef3ca3b4aa26c07899dfe3f821171a723c5a082c08acd81959da1",
+          "bytes": 7047
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0027.png",
+          "sha256": "da5214961a38facfa7a3c30362eb9c65fe2238e6e59f64a40efc64d9f268b527",
+          "bytes": 6930
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0028.png",
+          "sha256": "4d494a791494ee967b1d33b3ea524627b39ea6f7a3f140c3f29fef193c2922f5",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0029.png",
+          "sha256": "1e1cd99058aa058fd6e7a1952942be075875341ec004fc7b9c4368b666c5d223",
+          "bytes": 7007
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0030.png",
+          "sha256": "b2cc3058f706894dce1a62cf6583dc8b9a8f46be2cd46cfc07b33b8ee84eaac6",
+          "bytes": 6965
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0031.png",
+          "sha256": "c47b439135206b2c38aabe61f56ef7717881b9663a3212736ceb7a897f1ec732",
+          "bytes": 6926
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0032.png",
+          "sha256": "3a14dc4cb97b2fbcdddc44e911e1df1ec35e4e357d3c2a6fdb3c783d8dd1510e",
+          "bytes": 6998
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0033.png",
+          "sha256": "e178535b6b2e1cfda4056dde96119787ed69f5fa893bed64c1c50472dfdcf87d",
+          "bytes": 6943
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0034.png",
+          "sha256": "c6b5d6c9a4e63c73cbc67e659de37700a050d2e98c6791b95d1888999892d83f",
+          "bytes": 6980
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0035.png",
+          "sha256": "01ae3194a7a590deac70dc7d62cc24897f148a4457fde63e45df3b0024bc7772",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0036.png",
+          "sha256": "a252c1780fd329f622c57bb8db079cb028453edabfd0f3c7aa9a44a7419c4d73",
+          "bytes": 7034
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0037.png",
+          "sha256": "01ae3194a7a590deac70dc7d62cc24897f148a4457fde63e45df3b0024bc7772",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0038.png",
+          "sha256": "c6b5d6c9a4e63c73cbc67e659de37700a050d2e98c6791b95d1888999892d83f",
+          "bytes": 6980
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0039.png",
+          "sha256": "e178535b6b2e1cfda4056dde96119787ed69f5fa893bed64c1c50472dfdcf87d",
+          "bytes": 6943
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0040.png",
+          "sha256": "3a14dc4cb97b2fbcdddc44e911e1df1ec35e4e357d3c2a6fdb3c783d8dd1510e",
+          "bytes": 6998
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0041.png",
+          "sha256": "c47b439135206b2c38aabe61f56ef7717881b9663a3212736ceb7a897f1ec732",
+          "bytes": 6926
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0042.png",
+          "sha256": "b2cc3058f706894dce1a62cf6583dc8b9a8f46be2cd46cfc07b33b8ee84eaac6",
+          "bytes": 6965
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0043.png",
+          "sha256": "1e1cd99058aa058fd6e7a1952942be075875341ec004fc7b9c4368b666c5d223",
+          "bytes": 7007
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0044.png",
+          "sha256": "4d494a791494ee967b1d33b3ea524627b39ea6f7a3f140c3f29fef193c2922f5",
+          "bytes": 7044
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0045.png",
+          "sha256": "da5214961a38facfa7a3c30362eb9c65fe2238e6e59f64a40efc64d9f268b527",
+          "bytes": 6930
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0046.png",
+          "sha256": "7d1a9184127ef3ca3b4aa26c07899dfe3f821171a723c5a082c08acd81959da1",
+          "bytes": 7047
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0047.png",
+          "sha256": "d745a450639904d834fd42a34be9fdfdf945cbbfc62085554f2c28f7da62c7f3",
+          "bytes": 6929
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/f0048.png",
+          "sha256": "79c4cb480f48ad507b983a5289c751a0ad4a70a7503e08f5f355aa733ab26174",
+          "bytes": 7047
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/idle/geometry.json",
+          "sha256": "eb2ece21fe4dd13ba9bcd5afce1f4e7d3ba9520a2bc19f8a228695f1abde3b83",
+          "bytes": 83170
+        },
+        {
+          "path": "outputs/rig/check/idle_frames/render-run.json",
+          "sha256": "cf47709906e3cbe68bd600dce279fc4d7d22a098ade7ee507463c632053a23a7",
+          "bytes": 7562
+        },
+        {
+          "path": "outputs/rig/check/motion_heat.png",
+          "sha256": "463295750a0191acb9934ff8292420ebab7adb79951958606555e497afca7391",
+          "bytes": 8830
+        },
+        {
+          "path": "outputs/rig/images/background.png",
+          "sha256": "24eb570320b9e27ce6449b54e82abd811043b9a63f48387f13cbba2dbed5c5f8",
+          "bytes": 332
+        },
+        {
+          "path": "outputs/rig/images/eye_l.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/rig/images/eye_r.png",
+          "sha256": "97da226ecba85a1af18173df4eb28d72b0828cda8c171f8d4a2995a3da9cc733",
+          "bytes": 84
+        },
+        {
+          "path": "outputs/rig/images/face.png",
+          "sha256": "e2bd0d0736b3ecda20d6a08840468a2d46738c226631fd73e280dab3719c9e4c",
+          "bytes": 122
+        },
+        {
+          "path": "outputs/rig/images/lantern.png",
+          "sha256": "4838faab753e6dabcc0ab17ccc53f71a8deb5c4bdc78db0e1ac4d0420ae83168",
+          "bytes": 106
+        },
+        {
+          "path": "outputs/rig/images/torso.png",
+          "sha256": "356a2a89f530ef7ab5719eefa2cfbff37f8f39a274f41689f13a9c7a2d76adf5",
+          "bytes": 150
+        },
+        {
+          "path": "outputs/rig/mesh_report.json",
+          "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570",
+          "bytes": 3
+        },
+        {
+          "path": "outputs/rig/motion.json",
+          "sha256": "6c6c105be9c818556061aabc366357460712a7f7d0a5e3f8b25b0af6c533cceb",
+          "bytes": 1918
+        },
+        {
+          "path": "outputs/rig/rig.json",
+          "sha256": "3e9666933af397939671c9d07e117cf3ab192d0a1d601109225986bc4e15f894",
+          "bytes": 1372
+        },
+        {
+          "path": "outputs/rig/run.json",
+          "sha256": "3cef6ad533332eeb1f2906d74265614a7c81889c40c560c1ad7b4dba37772100",
+          "bytes": 1551
+        }
+      ],
+      "files_sha256": "93e0c9aaae543651ec3564731f6e16a7b7692641372ac6bc25cd4f93f726d9f2",
+      "built_from": [
+        {
+          "path": "outputs/parts",
+          "sha256": "56d6f63d9587748764b72deaa475d278928cb07efa731bcdf6711cabd156326e"
+        },
+        {
+          "path": "specs/rig/config.json",
+          "sha256": "03bcce31341844dc3cffff836caa947720748dc8741be404be90af07b0090290"
+        },
+        {
+          "path": "specs/rig/interview-requirements.json",
+          "sha256": "9cbae4e4804fc055aa598852dd7cb2957483b566b764a96a095bb066758f819f"
+        }
+      ],
+      "run": {
+        "path": "outputs/rig/run.json",
+        "sha256": "3cef6ad533332eeb1f2906d74265614a7c81889c40c560c1ad7b4dba37772100"
+      },
+      "report": {
+        "path": "outputs/rig/check/check.json",
+        "sha256": "14c90c77521a75ca98dddb6ca442caff35554cad194d66775247ff661086eaf8"
+      },
+      "rebuild": {
+        "recorded": true,
+        "runs": [
+          {
+            "path": "outputs/rig/check/check-run.json",
+            "sha256": "c0da35004322c23621cd0fe96cf3ac0d6d62087ddb40dba239fccdc7059c2ec4",
+            "spec": "rig-run/2",
+            "argv": [
+              "check",
+              "--rig",
+              "..",
+              "--out",
+              ".",
+              "--parts",
+              "../../parts/rig",
+              "--source",
+              "../../../inputs/painting.png",
+              "--page-edges",
+              "free",
+              "--pack-shape",
+              "polygon",
+              "--requirements",
+              "../../../specs/rig/interview-requirements.json",
+              "--no-extremes"
+            ]
+          }
+        ]
+      }
+    },
+    "motion": {
+      "at": "2026-12-04T20:00:37.000Z",
+      "built_by": "agent",
+      "built_with": {
+        "@rig-c/core": "3.12.0"
+      },
+      "files": [
+        {
+          "path": "outputs/motion/frames.json",
+          "sha256": "956b1fbce5b71778b4f9856452f5ae1158b6c29f967e031e2ede68f723d7206a",
+          "bytes": 488
+        },
+        {
+          "path": "outputs/motion/idle@1fps/contact.png",
+          "sha256": "014d018e143ef1bff30c717c6e3ec1cf2eda421ace50cb93c99efc4052ae6cde",
+          "bytes": 2254
+        },
+        {
+          "path": "outputs/motion/idle@1fps/f0000.png",
+          "sha256": "62c672a82c4802891267c8db63ab2420dafd45a155ba72169be7c754b9efe811",
+          "bytes": 169
+        },
+        {
+          "path": "outputs/motion/idle@1fps/f0001.png",
+          "sha256": "d43869ec14fcb8b70bfe9428ce5a4c82ac74f6d74c9fcbd55d5cea0f73a10168",
+          "bytes": 185
+        },
+        {
+          "path": "outputs/motion/idle@1fps/f0002.png",
+          "sha256": "62c672a82c4802891267c8db63ab2420dafd45a155ba72169be7c754b9efe811",
+          "bytes": 169
+        },
+        {
+          "path": "outputs/motion/idle@1fps/f0003.png",
+          "sha256": "1cb2e50c5913d4c64ff45727feaf599e4efcb601f635f0e0551cc4a3ed1aa06a",
+          "bytes": 192
+        },
+        {
+          "path": "outputs/motion/idle@1fps/f0004.png",
+          "sha256": "62c672a82c4802891267c8db63ab2420dafd45a155ba72169be7c754b9efe811",
+          "bytes": 169
+        },
+        {
+          "path": "outputs/motion/idle@1fps/loop-seam.json",
+          "sha256": "238096563a83e6371b091448fa7dca36cb9ed0ffb888d179275bd3a048a59071",
+          "bytes": 934
+        },
+        {
+          "path": "outputs/motion/idle@1fps/loop-wrap.png",
+          "sha256": "62c672a82c4802891267c8db63ab2420dafd45a155ba72169be7c754b9efe811",
+          "bytes": 169
+        },
+        {
+          "path": "outputs/motion/render-run.json",
+          "sha256": "52d6d93f4b75bec24d1ddc6b9d3bef96d6474cb1ac64310b8a10bd9549a4cfed",
+          "bytes": 2217
+        }
+      ],
+      "files_sha256": "03b745c482dcda8aa572dc5f1b9f9e47c19be9c00e402fd00d888113eb8844ee",
+      "built_from": [
+        {
+          "path": "outputs/rig/check/build/skeleton.atlas",
+          "sha256": "68f9cb5eea7a194d59fb14d5c2363894b2eca78c26bf9aee67a760955a6125f3"
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.json",
+          "sha256": "ddf366446f30bdda13dea626976e719b8ebc6018322c38c64cfdd6e16cc4a47c"
+        },
+        {
+          "path": "outputs/rig/check/build/skeleton.model.json",
+          "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e"
+        }
+      ],
+      "run": {
+        "path": "outputs/motion/render-run.json",
+        "sha256": "52d6d93f4b75bec24d1ddc6b9d3bef96d6474cb1ac64310b8a10bd9549a4cfed"
+      },
+      "rebuild": {
+        "recorded": true,
+        "runs": [
+          {
+            "path": "outputs/motion/render-run.json",
+            "sha256": "52d6d93f4b75bec24d1ddc6b9d3bef96d6474cb1ac64310b8a10bd9549a4cfed",
+            "spec": "rigc-run/2",
+            "argv": [
+              "--candidate",
+              "../rig/check/build",
+              "--out",
+              ".",
+              "--animation",
+              "idle",
+              "--fps",
+              "1",
+              "--max",
+              "32",
+              "--poser",
+              "core",
+              "--loop-seam-bar",
+              "8,0",
+              "--loop-seam-cap",
+              "12"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "comments": [
+    {
+      "source": "review act synthetic-frozen-create-3/adjust-lantern",
+      "at": "2026-12-04T20:00:12.000Z",
+      "by": "user",
+      "comments": [
+        {
+          "text": "Please darken one pixel on the lantern edge."
+        }
+      ],
+      "saw": [
+        {
+          "path": "outputs/parts/rig/parts.json",
+          "sha256": "d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca"
+        },
+        {
+          "path": "outputs/parts/rig/parts/eye_l.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+        },
+        {
+          "path": "outputs/parts/rig/parts/face.png",
+          "sha256": "9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7"
+        },
+        {
+          "path": "outputs/parts/rig/parts/lantern.png",
+          "sha256": "79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a"
+        },
+        {
+          "path": "outputs/parts/rig/parts/background.png",
+          "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36"
+        },
+        {
+          "path": "outputs/parts/rig/parts/torso.png",
+          "sha256": "adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912"
+        },
+        {
+          "path": "outputs/parts/rig/parts/eye_r.png",
+          "sha256": "c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e"
+        }
+      ],
+      "record": {
+        "sha256": "ed76c800e68570c72a995872f1f4456be21a60f61cc1d9abb870e60877c4b754",
+        "commit": null
+      }
+    },
+    {
+      "source": "review act synthetic-frozen-create-3/keep-rig",
+      "at": "2026-12-04T20:00:35.000Z",
+      "by": "user",
+      "comments": [
+        {
+          "text": "Please confirm this silhouette. Keep it if it matches the painting."
+        }
+      ],
+      "saw": [
+        {
+          "path": "outputs/rig/check/build/skeleton.model.json",
+          "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e"
+        }
+      ],
+      "record": {
+        "sha256": "3dc82d8f586941b1415d6e2b24dd4451f0686aa979ac6bc137dff2aa51f07c30",
+        "commit": null
+      }
+    },
+    {
+      "source": "review act synthetic-frozen-create-3/open-motion",
+      "at": "2026-12-04T20:00:38.000Z",
+      "by": "user",
+      "comments": [
+        {
+          "text": "Please review this pose before continuing to direction."
+        }
+      ],
+      "saw": [
+        {
+          "path": "outputs/rig/check/build/skeleton.model.json",
+          "sha256": "15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e"
+        }
+      ],
+      "record": {
+        "sha256": "6f97061413fff7bfa1cd5f809141d31e57d27274f8430e80c707e7e6b54043ba",
+        "commit": null
+      }
+    }
+  ],
+  "review_acts": [
+    {
+      "schema": "rig-create/review-act@1",
+      "kind": "comments",
+      "jobId": "synthetic-frozen-create-3",
+      "actId": "adjust-lantern",
+      "bytes": "{\"schema\":\"rig-review/act@10\",\"actId\":\"adjust-lantern\",\"jobId\":\"synthetic-frozen-create-3\",\"publicationId\":\"synthetic-adjust-lantern\",\"kind\":\"comments\",\"at\":\"2026-12-04T20:00:12.000Z\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"source\":{\"sourceHash\":\"6e4e3d7dea49ca444aaffdbebb12fee700df2d3f3e07b08bac33585cb5ea685e\",\"projectHash\":\"ed76c800e68570c72a995872f1f4456be21a60f61cc1d9abb870e60877c4b754\",\"package\":{\"id\":\"synthetic\",\"revision\":\"one\"},\"selector\":{\"kind\":\"current\",\"output\":\"parts\",\"record\":\"ed76c800e68570c72a995872f1f4456be21a60f61cc1d9abb870e60877c4b754\"},\"model\":null,\"direction\":null,\"parts\":{\"enumeratorVersion\":\"2.72.0\",\"manifest\":{\"path\":\"outputs/parts/rig/parts.json\",\"sha256\":\"d93e07d90bb34132c296265585160cb37009cfac3c4eda0c19114636ddb41dca\"},\"images\":[{\"role\":\"part\",\"path\":\"parts/eye_l.png\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"},{\"role\":\"part\",\"path\":\"parts/face.png\",\"sha256\":\"9626a5008eb90b22ab7623cb79048ed521c6aa651254287bbc9df8606b9f0bf7\"},{\"role\":\"part\",\"path\":\"parts/lantern.png\",\"sha256\":\"79ff42136a509e98032352ef9f8c0857a5d7f16667eb629bc048b9b8ef24d96a\"},{\"role\":\"part\",\"path\":\"parts/background.png\",\"sha256\":\"c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36\"},{\"role\":\"part\",\"path\":\"parts/torso.png\",\"sha256\":\"adf6cd5d92568c5f51028df2874b69f4df5ff1d0e3a94484784c867e543cd912\"},{\"role\":\"part\",\"path\":\"parts/eye_r.png\",\"sha256\":\"c080dceac3b4d8fbc824ebb0ebffe61047f10af4e2cdd8d51b32bf779691617e\"}]},\"optionSet\":null,\"appliedResult\":null,\"plan\":null},\"value\":{\"comments\":[{\"text\":\"Please darken one pixel on the lantern edge.\"}]}}",
+      "sha256": "123fc1c56d8cfdd49b3e5a8ce4d53a588dcc2e2e01709e3641ee305c524fc055",
+      "comment": 0
+    },
+    {
+      "schema": "rig-create/review-act@1",
+      "kind": "comments",
+      "jobId": "synthetic-frozen-create-3",
+      "actId": "keep-rig",
+      "bytes": "{\"schema\":\"rig-review/act@10\",\"actId\":\"keep-rig\",\"jobId\":\"synthetic-frozen-create-3\",\"publicationId\":\"synthetic-keep-rig\",\"kind\":\"comments\",\"at\":\"2026-12-04T20:00:35.000Z\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"source\":{\"sourceHash\":\"7abfc7e37fd92ede594141d101cc7c70d79bfb6e5bf39072d12fcd9d8dd32a07\",\"projectHash\":\"3dc82d8f586941b1415d6e2b24dd4451f0686aa979ac6bc137dff2aa51f07c30\",\"package\":{\"id\":\"synthetic\",\"revision\":\"one\"},\"selector\":{\"kind\":\"current\",\"output\":\"rig\",\"record\":\"3dc82d8f586941b1415d6e2b24dd4451f0686aa979ac6bc137dff2aa51f07c30\"},\"model\":{\"path\":\"outputs/rig/check/build/skeleton.model.json\",\"sha256\":\"15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e\"},\"direction\":null,\"parts\":null,\"optionSet\":null,\"appliedResult\":null,\"plan\":null},\"value\":{\"comments\":[{\"text\":\"Please confirm this silhouette. Keep it if it matches the painting.\"}]}}",
+      "sha256": "9798a7066db3befc29a91875d1d076a9b8f1817c6cf7858533137a52d0b7d2ee",
+      "comment": 1
+    },
+    {
+      "schema": "rig-create/review-act@1",
+      "kind": "comments",
+      "jobId": "synthetic-frozen-create-3",
+      "actId": "open-motion",
+      "bytes": "{\"schema\":\"rig-review/act@10\",\"actId\":\"open-motion\",\"jobId\":\"synthetic-frozen-create-3\",\"publicationId\":\"synthetic-open-motion\",\"kind\":\"comments\",\"at\":\"2026-12-04T20:00:38.000Z\",\"authority\":{\"actor\":\"human\",\"channel\":\"review-ui\",\"reviewer\":{\"id\":\"synthetic-owner\",\"role\":\"owner\"}},\"source\":{\"sourceHash\":\"f1fcc723ad41dd6b87fa809d78ecbc52686c522f1767a8df15494da06fdf5b42\",\"projectHash\":\"6f97061413fff7bfa1cd5f809141d31e57d27274f8430e80c707e7e6b54043ba\",\"package\":{\"id\":\"synthetic\",\"revision\":\"one\"},\"selector\":{\"kind\":\"current\",\"output\":\"rig\",\"record\":\"6f97061413fff7bfa1cd5f809141d31e57d27274f8430e80c707e7e6b54043ba\"},\"model\":{\"path\":\"outputs/rig/check/build/skeleton.model.json\",\"sha256\":\"15146157bfafc565b4eb0da7b66195283504692dc06d512dc404fd8f5849aa7e\"},\"direction\":null,\"parts\":null,\"optionSet\":null,\"appliedResult\":null,\"plan\":null},\"value\":{\"comments\":[{\"text\":\"Please review this pose before continuing to direction.\"}]}}",
+      "sha256": "2625d61332fc41e9cc2bb5b78b583045a147cce40e3a9b8e3617d5d73f7a5706",
+      "comment": 2
+    }
+  ],
+  "comment_closures": [
+    {
+      "comment": 0,
+      "act_sha256": "123fc1c56d8cfdd49b3e5a8ce4d53a588dcc2e2e01709e3641ee305c524fc055",
+      "by": "agent",
+      "after": [
+        {
+          "path": "outputs/parts/rig/parts/lantern.png",
+          "sha256": "a369127f6b75bb83af2f89a091a975056f051c1e39e8b08ace0a7bfcf32c77af"
+        }
+      ],
+      "reason": "Darkened one edge pixel and rebuilt the Parts.",
+      "at": "2026-12-04T20:00:14.000Z"
+    },
+    {
+      "comment": 1,
+      "act_sha256": "9798a7066db3befc29a91875d1d076a9b8f1817c6cf7858533137a52d0b7d2ee",
+      "by": "agent",
+      "after": [
+        {
+          "path": "evidence/comments/keep-rig.txt",
+          "sha256": "13db41a15d6ce312e77b58744bb9a876fc3766f10c45dc38a59340762b5994f6"
+        }
+      ],
+      "reason": "Kept the rig and attached the response note.",
+      "at": "2026-12-04T20:00:36.000Z"
+    }
+  ],
+  "advances": [
+    {
+      "stage": "rigging",
+      "from_stage": "parts",
+      "at": "2026-12-04T20:00:16.000Z",
+      "post_not_passed": false,
+      "order": "steps",
+      "signoffs_before": [],
+      "signoff": null,
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        }
+      ],
+      "parts_check": {
+        "path": "evidence/parts-check.json",
+        "sha256": "2fe9b1436e77c63c439a8304b69717e3d897445a5bc2d849fe7e7e1347912265",
+        "spec": "rig-parts-parts-check/1",
+        "parts": "outputs/parts/rig",
+        "exit_code": 0,
+        "holes": [
+          {
+            "code": "PARTS_PLATE_GHOST",
+            "object": "parts",
+            "reason": "no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline",
+            "line": "PARTS_PLATE_GHOST: HOLE — no adopted plate-ghost discriminator; assemble outputs do not bind a background plate or composed figure outline"
+          },
+          {
+            "code": "PARTS_PLATE_STRUCTURE",
+            "object": "parts",
+            "reason": "no adopted background-structure continuation measure or reference",
+            "line": "PARTS_PLATE_STRUCTURE: HOLE — no adopted background-structure continuation measure or reference"
+          },
+          {
+            "code": "PARTS_PLATE_SMEAR",
+            "object": "parts",
+            "reason": "no adopted plate-smear discriminator",
+            "line": "PARTS_PLATE_SMEAR: HOLE — no adopted plate-smear discriminator"
+          },
+          {
+            "code": "PARTS_PLATE_STEPS",
+            "object": "parts",
+            "reason": "no adopted plate-fill continuity measure",
+            "line": "PARTS_PLATE_STEPS: HOLE — no adopted plate-fill continuity measure"
+          },
+          {
+            "code": "PARTS_INVENTED_MATERIAL",
+            "object": "parts",
+            "reason": "no validated producer-bound per-pixel painted-versus-invented record",
+            "line": "PARTS_INVENTED_MATERIAL: HOLE — no validated producer-bound per-pixel painted-versus-invented record"
+          },
+          {
+            "code": "PARTS_INVENTED_EXPOSURE",
+            "object": "parts",
+            "reason": "invented-material identity and posed-frame observations are unavailable at the parts stage",
+            "line": "PARTS_INVENTED_EXPOSURE: HOLE — invented-material identity and posed-frame observations are unavailable at the parts stage"
+          },
+          {
+            "code": "PARTS_PAINTING_ALLOCATION",
+            "object": "painting_allocation.json",
+            "reason": "painting_allocation.json is absent; painting-edge transfer membership is unavailable",
+            "line": "PARTS_PAINTING_ALLOCATION: HOLE — painting_allocation.json is absent; painting-edge transfer membership is unavailable"
+          }
+        ],
+        "reported": []
+      }
+    },
+    {
+      "stage": "motion",
+      "from_stage": "rigging",
+      "at": "2026-12-04T20:00:25.000Z",
+      "post_not_passed": false,
+      "order": "steps",
+      "signoffs_before": [],
+      "signoff": null,
+      "steps_before": [
+        {
+          "id": "seethrough",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "assemble",
+          "phase": "rig",
+          "status": "done"
+        },
+        {
+          "id": "bones",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "meshes",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "constraints",
+          "phase": "rig",
+          "status": "pending"
+        },
+        {
+          "id": "motion",
+          "phase": "rig",
+          "status": "pending"
+        }
+      ]
+    }
+  ]
+}

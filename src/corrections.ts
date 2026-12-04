@@ -1,7 +1,6 @@
 import { declaredPartImages, type PartImageIdentity } from './edited-part-inputs.ts';
 import { retainedReviewRead, reviewReadLegacy, reviewSessionSource, selectedReviewFeedback, ReviewReadError } from './review-read.ts';
 import { configInputBindings, configInputsLegacy } from './config-inputs.ts';
-import { CORRECTION_LEGACY_VIEW_SINCE, legacyViewSince } from './correction-legacy-view.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { currentShapeFindings, sha256 } from './current.ts';
 import { DIRECTION_CORRECTION_SPEC, DirectionError, directionPatchLegacyFinding, directionPath, validateDirectionIdentity } from './direction.ts';
@@ -785,18 +784,21 @@ export function correctionApprovalFindings(project: JsonObject, stage: string, s
   return out;
 }
 
-function checkPendingLegacyView(record: JsonObject, on: JsonObject, path: string, now: number, warnings: Finding[]): void {
-  if (now < legacyViewSince || !isLegacyCorrectionIdentity(on)) return;
+/** Stamped by this release's correction record writer; earlier releases did not apply the retired-view rule. */
+export const CORRECTION_VIEW_STAMP = 'legacy_view_checked';
+
+function checkPendingLegacyView(record: JsonObject, on: JsonObject, path: string, warnings: Finding[]): void {
+  if (!isLegacyCorrectionIdentity(on)) return;
   const view = String(on.kind);
-  if (date(record.at) >= legacyViewSince) {
-    fail('CORRECTION_LEGACY_VIEW_READ_ONLY', `${view} is a retired correction view for new captures from ${CORRECTION_LEGACY_VIEW_SINCE}. Use the current output workflow and preserve the original request`);
+  if (record[CORRECTION_VIEW_STAMP] === true) {
+    fail('CORRECTION_LEGACY_VIEW_READ_ONLY', `${view} is a retired correction view for new captures. Use the current output workflow and preserve the original request`);
   }
   const remedy = view === 'post' && record.schema === DIRECTION_CORRECTION_SPEC && record.path === 'described'
     ? `write the requested revision with rig-create direction write --file <intent.json>, record the compose output with rig-create record direction --from <compose-out> --direction ${CURRENT_DIRECTION_PATH}, then run rig-create correction resolve ${String(record.id)} --by agent --reasoning-file <file>`
     : `run rig-create next to continue on current outputs, carry forward the exact request, and use a supported correction response or relay an actual owner amendment at ${String(record.stage)}`;
   const evidence = record.verbatim === null ? 'its evidence' : "its evidence and owner's words";
   warnings.push({ code: 'CORRECTION_LEGACY_PENDING', path,
-    message: `${path}: correction ${String(record.id)} remains open on a retired ${view} view. Preserve ${evidence} and ${remedy}.` });
+    message: `${path}: correction ${String(record.id)} was captured by an earlier release and remains open on a retired ${view} view; it stays readable. Preserve ${evidence} and ${remedy}.` });
 }
 
 export function checkCorrections(
@@ -826,7 +828,7 @@ export function checkCorrections(
     try {
       const partImage = isObject(raw) && isObject(raw.artifact) && raw.artifact.kind === 'part-image';
       const meshDelta = isObject(raw) && isObject(raw.artifact) && raw.artifact.kind === 'mesh-delta';
-      if (!isObject(raw) || !closed(raw, ['schema', 'id', 'path', 'by', 'at', 'verbatim', 'stage', 'on', 'artifact', 'outcome', 'resolves'], ['source', 'closure', 'verdict']) || ![CORRECTION_SPEC,DIRECTION_CORRECTION_SPEC].includes(String(raw.schema)) || !id(raw.id) || seen.has(raw.id) || !['described', 'made'].includes(String(raw.path)) || (partImage ? raw.by !== 'agent' || raw.verbatim !== null : !text(raw.by) || raw.by.toLowerCase() === 'agent' || !(text(raw.verbatim) || meshDelta && raw.verbatim === null)) || !Number.isFinite(date(raw.at)) || date(raw.at) > now || !CORRECTION_STAGES.includes(String(raw.stage)) || (raw.source !== undefined && typeof raw.source !== 'string') || (raw.verdict !== undefined && raw.verdict !== 'withdrawn')) fail('CORRECTION_MALFORMED', 'invalid common fields, duplicate id or human timestamp');
+      if (!isObject(raw) || !closed(raw, ['schema', 'id', 'path', 'by', 'at', 'verbatim', 'stage', 'on', 'artifact', 'outcome', 'resolves'], ['source', 'closure', 'verdict', CORRECTION_VIEW_STAMP]) || ![CORRECTION_SPEC,DIRECTION_CORRECTION_SPEC].includes(String(raw.schema)) || !id(raw.id) || seen.has(raw.id) || !['described', 'made'].includes(String(raw.path)) || (partImage ? raw.by !== 'agent' || raw.verbatim !== null : !text(raw.by) || raw.by.toLowerCase() === 'agent' || !(text(raw.verbatim) || meshDelta && raw.verbatim === null)) || !Number.isFinite(date(raw.at)) || date(raw.at) > now || !CORRECTION_STAGES.includes(String(raw.stage)) || (raw.source !== undefined && typeof raw.source !== 'string') || (raw.verdict !== undefined && raw.verdict !== 'withdrawn') || (raw[CORRECTION_VIEW_STAMP] !== undefined && raw[CORRECTION_VIEW_STAMP] !== true)) fail('CORRECTION_MALFORMED', 'invalid common fields, duplicate id or human timestamp');
       const record = raw as JsonObject;
       if (record.resolves !== null) {
         const prior = seen.get(String(record.resolves));
@@ -943,7 +945,7 @@ export function checkCorrections(
       } else {
         warnings.push(correctionFinding(art.kind === 'unsupported' ? 'CORRECTION_UNSUPPORTED' : 'CORRECTION_OPEN', path, art.kind === 'unsupported' ? 'operation has no checked adapter' : 'correction awaits its outcome'));
       }
-      if (validContract) checkPendingLegacyView(record, on, path, now, warnings);
+      if (validContract) checkPendingLegacyView(record, on, path, warnings);
     } catch (e) {
       if (!(e instanceof CorrectionError)) throw e;
       refusals.push(correctionFinding(e.code, path, e.message));

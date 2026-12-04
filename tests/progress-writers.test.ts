@@ -12,13 +12,13 @@ import { checkpointRequired } from '../src/plan-history.ts';
 import { PROGRESS_HISTORY_SINCE, signoffIdentity } from '../src/stage-progress.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, bindFixtureAnswers, completeSeethroughAsEarlierRelease, fixture, obj, rehashSignoffs, retainSignoffs, retimeFixture, step } from './fixtures.ts';
 import { cli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { directionFixture } from './direction-fixture.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 import { seedStoredVerdict, seedStoredVersionSignoff } from './historical-review-fixture.ts';
-import { checkProject, planCommand, advanceCommand, handoff, stepStatusCommand, signoffCommand, interviewAnswerCommand, interviewOptionsCommand, testClock } from './clock.ts';
+import { checkProject, planCommand, advanceCommand, derivedCommand, handoff, stepStatusCommand, signoffCommand, interviewAnswerCommand, interviewOptionsCommand, testClock } from './clock.ts';
 
 const read = (dir: string): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
 const save = (dir: string, project: JsonObject): void => writeFileSync(join(dir, 'project.json'), JSON.stringify(project, null, 2) + '\n');
@@ -61,6 +61,31 @@ function partsProject(stage = 'plan-approved', split = false): string {
       p.stage_values = [...HISTORICAL_STAGE_VALUES];
     }
   });
+}
+
+/**
+ * A current-example Parts project whose See-through and Assemble rows are pending
+ * and whose See-through Layers are bound through `derived add`, so the real
+ * step-status writer can record See-through done.
+ */
+function currentPartsProject(): string {
+  testClock.reset();
+  const dir = fixture(project => {
+    // The explicit cohort predates the compact plan's creation marker.
+    delete project.created_at;
+    project.stage = 'parts';
+    delete project.current;
+    project.advances = []; project.signoffs = []; project.derived = [];
+    // No rig exists yet, so no option set bound to a rig record is offered.
+    const interview = obj(project.interview);
+    for (const raw of arr(obj(interview.post).items)) if (obj(raw).id === 'post_composition') obj(raw).guide = null;
+    interview.step_plans = arr(interview.step_plans).filter(entry => obj(entry).step !== 'direction');
+    obj(project.plan).steps = arr(obj(project.plan).steps)
+      .filter(raw => ['seethrough', 'assemble'].includes(String(obj(raw).id)))
+      .map(raw => { const { status_history: _history, ...row } = obj(raw); return { ...row, status: 'pending' }; });
+  }, 'example-current/project.json');
+  expect(derivedCommand(['add', dir, '--source', 'inputs/painting.png', '--file', 'derived/layers']).exit).toBe(0);
+  return dir;
 }
 
 function interviewArrival(stage: string): string {
@@ -279,10 +304,10 @@ test('step-status records the sequence and preserves signed content', () => {
 
 test('steps complete and then permit the bar-stage exit', () => {
   const dir = partsProject('parts');
-  for (const id of ['seethrough', 'assemble']) {
-    status(dir, id, 'in-progress');
-    status(dir, id, 'done');
-  }
+  status(dir, 'seethrough', 'in-progress');
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  status(dir, 'assemble', 'in-progress');
+  status(dir, 'assemble', 'done');
   advanceCommand(['rigging', dir, ...withPartsCheck(dir)]); expect(codes(dir)).toEqual([]);
   expect(obj(arr(read(dir).advances).at(-1)).signoff).toEqual(signoffIdentity(obj(arr(read(dir).signoffs)[1])));
 });
@@ -449,7 +474,8 @@ test.each([false, true])('historical checkpoint requirement survives reopen and 
   expect(step(read(dir), 'seethrough').status_history).toEqual(oldHistory);
   expect(obj(arr(oldHistory)[2]).checkpoint_required).toBe(false);
   status(dir, 'seethrough', 'in-progress');
-  status(dir, 'seethrough', 'done');
+  // This legacy project has no bound Layers; it completes See-through as an earlier release did.
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
   expect(codes(dir)).toEqual([]);
   expect(obj(arr(step(read(dir), 'seethrough').status_history).at(-1))).toEqual({ schema: 'rig-create/step-status@2',
     from_status: 'in-progress', status: 'done', by: 'agent', at: testClock.iso() });
@@ -613,7 +639,7 @@ test('a rig acceptance lapsed by a reopen is named with the reopen, not reported
 });
 
 test('a skipped or finished step status names the next writer call', () => {
-  const dir = partsProject('parts');
+  const dir = currentPartsProject();
   expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'seethrough', 'done'))).toContain('use step-status to record in-progress');
   status(dir, 'assemble', 'in-progress');
   expect(refused(dir, 'STEP_STATUS_TRANSITION', () => status(dir, 'assemble', 'at-checkpoint'))).toContain('use step-status to record done');
@@ -726,7 +752,7 @@ test('the retired withdrawal route refuses before reading policy files or writin
 
 
 test('step-status note round-trips verbatim without changing signed content; old entries omit both keys', () => {
-  const dir = partsProject('parts');
+  const dir = currentPartsProject();
   const hash = stepHash(step(read(dir), 'seethrough'));
   const note = '\uFEFF  Synthetic execution note.\n다음 단계에서 확인.\n';
   const path = join(dir, 'note.txt'); writeFileSync(path, note);
@@ -808,10 +834,10 @@ test('#1327 advance text prints the recorded legacy stage on the left while cano
 
   const canonicalDir = partsProject('parts');
   expect(advanceCommand(['parts', canonicalDir])).toEqual({ stdout: 'advance: parts -> parts', exit: 0 });
-  for (const id of ['seethrough', 'assemble']) {
-    status(canonicalDir, id, 'in-progress');
-    status(canonicalDir, id, 'done');
-  }
+  status(canonicalDir, 'seethrough', 'in-progress');
+  completeSeethroughAsEarlierRelease(canonicalDir, testClock.now());
+  status(canonicalDir, 'assemble', 'in-progress');
+  status(canonicalDir, 'assemble', 'done');
   const canonicalExit = advanceCommand(['rigging', canonicalDir, ...withPartsCheck(canonicalDir)]);
   expect(canonicalExit.exit).toBe(0);
   expect(canonicalExit.stdout.split('\n')[0]).toBe('advance: parts -> rigging');

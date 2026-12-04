@@ -382,7 +382,13 @@ function prepareInterviewAnswer(
   const ownerRelayVerbatim = choice.registered_at !== undefined || ownerDelegationReason !== undefined || result.autos.length > 0;
   const verbatim = chat && ownerRelayVerbatim ? chat.owner_words! : choiceVerbatim(picks, choice.note);
   const answer: JsonObject = {delegated:result.delegated,...(ownerDelegationReason !== undefined ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
-  if (chat) { answer.owner_words = chat.owner_words!; answer.said_at = chat.said_at!; answer.relayed_by = chat.relayed_by!; answer.source = chat.source!; }
+  if (chat) {
+    answer.owner_words = chat.owner_words!;
+    answer.said_at = chat.said_at!;
+    answer.relayed_by = chat.relayed_by!;
+    answer.source = chat.source!;
+    answer.relay_chronology_checked = true;
+  }
   if (result.value !== undefined) answer.value = result.value;
   if (result.autos.length) answer.agent_decision = {covers:result.autos.join(',')};
   if (isObject(item.raw) && typeof item.raw.basis === 'string') answer.basis = item.raw.basis === 'inherited' ? (item.state.state === 'silent' ? 'own' : 'overridden') : item.raw.basis;

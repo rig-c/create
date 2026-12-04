@@ -8,7 +8,7 @@ import { DIRECTION_CONTRACT } from '../src/direction.ts';
 import { JOB_BINDING_FILE, acknowledgedDirectionCitation, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
 import { signoffCommand as rawSignoff } from '../src/signoff.ts';
-import { currentSignoffTimingFinding, SIGNOFF_OUTPUT_TIME_SINCE } from '../src/signoff-target.ts';
+import { currentSignoffTimingFinding } from '../src/signoff-target.ts';
 import { signoffIdentity } from '../src/stage-progress.ts';
 import { PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
@@ -93,7 +93,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
   const canonical = { ...node, rebuild: { note: 'synthetic fixture', recorded: false } };
   const signed = {
     stage, checkpoint: null, by: 'owner', at: writtenAt, verbatim: words,
-    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator',
+    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator', relay_chronology_checked: true,
     target: { subject: `current.${kind}`, record_sha256: createHash('sha256').update(JSON.stringify(canonical)).digest('hex'), files_sha256: node.files_sha256 },
   };
   expect(JSON.parse(result.stdout)).toEqual(signed);
@@ -110,7 +110,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
 const directionBuildRun = 'outputs/direction/check/build/run.json';
 const directionRenderRun = 'outputs/direction/check/idle_frames/render-run.json';
 const currentExample = 'example-current/project.json';
-const outputTimingCutoff = Date.parse(SIGNOFF_OUTPUT_TIME_SINCE);
+const outputTimingCutoff = Date.parse('2026-12-03T20:00:00Z');
 
 function rewindToRecordedDirection(project: JsonObject): void {
   const advances = arr(project.advances);
@@ -148,10 +148,11 @@ test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owne
   expect(current.refusals).toContainEqual(finding);
   expect(current.warnings).not.toContainEqual(finding);
 
-  signature.at = new Date(outputTimingCutoff - 1).toISOString();
+  expect(signature.relay_chronology_checked).toBe(true);
+  delete signature.relay_chronology_checked;
   const legacy = checkProject(dir, stored);
   expect(legacy.refusals).not.toContainEqual(finding);
-  expect(legacy.warnings).toContainEqual(finding);
+  expect(legacy.warnings).toContainEqual(expect.objectContaining({ code, path: `signoffs[${index}].said_at` }));
 });
 
 const earlierFinish = new Date(outputTimingCutoff - 70_000).toISOString();
@@ -292,14 +293,16 @@ test('a stored pre-cutoff direction signoff warns when owner words predate the v
 
   // Insert the older signature after acceptance so the move still names the original.
   const accepted = load(dir);
-  accepted.signoffs = [{ ...approval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
+  // Model a signoff relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  const { relay_chronology_checked: _stamp, ...releaseEraApproval } = approval;
+  accepted.signoffs = [{ ...releaseEraApproval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
     ...arr(accepted.signoffs)];
   save(dir, accepted);
 
   const result = checkProject(dir);
   expect(result.refusals).toEqual([]);
   expect(result.warnings).toEqual([expect.objectContaining({
-    code: 'SIGNOFF_PREDATES_OUTPUT', path: 'signoffs[0].said_at', message: expect.stringContaining(directionRenderRun),
+    code: 'SIGNOFF_PREDATES_OUTPUT', path: 'signoffs[0].said_at', message: expect.stringContaining('no action is needed'),
   })]);
 
   testClock.set(outputTimingCutoff - 1);

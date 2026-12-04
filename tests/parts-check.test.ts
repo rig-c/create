@@ -6,7 +6,7 @@ import { sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
-import { arr, fixture, obj, retimeFixture } from './fixtures.ts';
+import { arr, completeSeethroughAsEarlierRelease, fixture, obj, retimeFixture } from './fixtures.ts';
 import { partsCheckBytes, PARTS_CHECK_ROOT, withPartsCheck } from './parts-check-fixture.ts';
 import { advanceCommand, checkProject, stepStatusCommand, testClock } from './clock.ts';
 
@@ -34,11 +34,9 @@ function partsDone(): string {
     retimeFixture(p, Date.parse('2026-11-16T00:00:00Z'));
     for (const raw of arr(obj(p.plan).steps)) obj(raw).status = 'pending';
   });
-  for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'done']) {
-      stepStatusCommand([id, status, dir, '--by', 'agent']);
-    }
-  }
+  stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent']);
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  for (const status of ['in-progress', 'done']) stepStatusCommand(['assemble', status, dir, '--by', 'agent']);
   expect(codes(dir)).toEqual([]);
   return dir;
 }

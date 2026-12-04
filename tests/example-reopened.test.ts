@@ -75,7 +75,7 @@ test('a parts-review made correction records and resolves against the reopened e
   expect(correctionCommand(['record', dir, '--id', 'example-fix', '--path', 'made', '--stage', 'parts-review', '--by', 'user', '--draft', 'example', '--feedback-file', PACKAGE, '--item', 'synthetic-apply'],()=>({stdout:readFileSync(join(dir,'evidence/correction-session.json')),stderr:'',exitCode:0,tool:{name:'@rig-c/review',version:'2.5.0'}})).exit).toBe(0);
   const record = obj(arr(load(dir).corrections)[0]);
   expect(validateCorrectionIdentity(dir, load(dir), record.on, 'parts-review')).toEqual(obj(record.on));
-  expect(checkProject(dir).warnings.map(finding => finding.code)).toEqual(['CORRECTION_OPEN', ...PARTS_REVIEW_LAPSES.map(([code]) => code)]);
+  expect(checkProject(dir).warnings.map(finding => finding.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING', ...PARTS_REVIEW_LAPSES.map(([code]) => code)]);
   cpSync(join(dir, 'derived/drafts/example'), join(dir, 'derived/drafts/corrected'), { recursive: true });
   const modelBytes = readFileSync(join(controlDir, 'evidence/outcome.model.json'));
   writeFileSync(join(dir, String(model.path).replace('/example/', '/corrected/')), modelBytes);

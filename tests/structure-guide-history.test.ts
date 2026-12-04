@@ -11,7 +11,7 @@ import { checkProject, diffClassesCommand, interviewAnswerCommand,
   inputCommand, interviewCommand, interviewOptionsCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { EXAMPLE_DIFF_REPORT } from './diff-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, completeSeethroughAsEarlierRelease, fixture, obj, rehashSignoffs, step, supersede, waypoint } from './fixtures.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 import { partsPackage, writeReviewedInput } from './parts-package.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
@@ -39,9 +39,9 @@ function put(dir: string, path: string, bytes: string | Buffer): void {
 const words = (dir: string): string[] => ['--by', 'owner', '--verbatim-file', join(dir, 'words.txt')];
 
 function completeParts(dir: string): void {
-  for (const id of ['seethrough', 'assemble']) {
-    for (const status of ['in-progress', 'done']) stepStatusCommand([id, status, dir, '--by', 'agent']);
-  }
+  stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent']);
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
+  for (const status of ['in-progress', 'done']) stepStatusCommand(['assemble', status, dir, '--by', 'agent']);
 }
 
 function approveParts(dir: string, id: string): void {

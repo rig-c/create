@@ -441,7 +441,8 @@ test('#803 check refuses a carried verdict with a pending correction and next le
     '--path', 'described', '--id', 'revise-motion', '--by', 'synthetic-owner', '--verbatim-file', words], undefined, captureAt).exit).toBe(0);
   const afterCorrection = check();
   expect(afterCorrection.refusals.map(f => f.code)).toEqual([]);
-  expect(check(captureAt).warnings.map(f => f.code)).not.toContain('CORRECTION_LEGACY_PENDING');
+  // An earlier release's capture warns at any date: the severity does not depend on the run's clock.
+  expect(check(captureAt).warnings).toContainEqual(expect.objectContaining({ code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]' }));
   expect(check(cutoff).warnings).toContainEqual(expect.objectContaining({
     code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]', message: expect.stringContaining('revise-motion'),
   }));

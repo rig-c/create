@@ -319,8 +319,8 @@ function actContentLines(value: PendingJobAct['value']): string[] {
 }
 
 /** Project only the CLI output. Crop paths refer to the authorized Review job. */
-export function jobActsJson(result: { acts: readonly PendingJobAct[] }, includeImages = false): string {
-  if (includeImages) return JSON.stringify(result);
+export function jobActsJson(result: { acts: readonly PendingJobAct[] }, omitImages = false): string {
+  if (!omitImages) return JSON.stringify(result);
   return JSON.stringify(result, (key, value: Json | undefined) => {
     if ((key !== 'crop' && key !== 'nativeCrop') || !isObject(value)
       || typeof value.png !== 'string' || !value.png.startsWith('data:image/png;base64,')

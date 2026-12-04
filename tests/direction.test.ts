@@ -296,7 +296,7 @@ test('pending described correction warns and blocks direct approval gate', () =>
   const ctx = { dir: f.dir, project: p, refusals: [] as Finding[], warnings: [] as Finding[] };
   checkCorrections(ctx);
   expect(ctx.refusals).toEqual([]);
-  expect(ctx.warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN']);
+  expect(ctx.warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
   refuses('CORRECTION_PENDING', () => assertCorrectionApproval(f.dir, p, 'direction-review'));
   refuses('NUMBERED_WRITER_REMOVED', () => signoffCommand(['direction-review', f.dir, '--by', 'user', '--verbatim-file', join(f.dir, 'words.txt')]));
 });

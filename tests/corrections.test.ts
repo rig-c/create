@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, sym
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CORRECTION_LEGACY_VIEW_SINCE, CORRECTION_SPEC, CorrectionError, correctionBinding, correctionApplied, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, currentDirectionIdentity, isLegacyCorrectionIdentity, validateCorrectionPatch } from '../src/corrections.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CorrectionError, correctionBinding, correctionApplied, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, currentDirectionIdentity, isLegacyCorrectionIdentity, validateCorrectionPatch } from '../src/corrections.ts';
 import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
 import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
@@ -24,6 +24,7 @@ import { copyWithRunningPins } from './copied-create-pin.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { retainedCorrectionCommand } from './retained-correction-writer.ts';
 import { nextProject } from '../src/next.ts';
+import { handoff } from '../src/review.ts';
 
 const requireCore = createRequire(import.meta.url);
 const { encodePng } = requireCore('@rig-c/core/plate') as { encodePng: (width: number, height: number, data: Uint8Array) => Buffer };
@@ -64,7 +65,7 @@ test('stored described post correction preserves exact words and resolves the hi
   expect(check(f.dir)).toMatchObject({ refusals: [], warnings: [] });
   expect(f.correction.closure).toMatchObject({ by: 'agent' });
   const pending = { ...f.project, corrections: [openCorrection(f.correction)] };
-  expect(check(f.dir, pending).warnings.map(warning => warning.code)).toEqual(['CORRECTION_OPEN']);
+  expect(check(f.dir, pending).warnings.map(warning => warning.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
   expect(correctionApprovalFindings(pending, 'direction-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
   rejected(f.dir, 'CORRECTION_OUTCOME', () => correctionCommand([
     'resolve', 'response', f.dir, '--by', 'agent', '--reasoning-file', join(f.dir, 'reasoning.txt'),
@@ -217,7 +218,7 @@ test('#1319 a retained described rig correction is readable in motion and blocks
   const before = readFileSync(file);
   const beforeCutoff = checkProject(dir);
   expect(beforeCutoff.refusals).toEqual([]);
-  expect(beforeCutoff.warnings.filter(w => w.path === 'corrections[0]').map(w => w.code)).toEqual(['CORRECTION_OPEN']);
+  expect(beforeCutoff.warnings.filter(w => w.path === 'corrections[0]').map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
   rejected(dir, 'CORRECTION_PENDING', () => advanceCommand(['direction', dir]));
 
   testClock.set(legacyViewSince);
@@ -229,10 +230,26 @@ test('#1319 a retained described rig correction is readable in motion and blocks
   expect(nextProject(dir, testClock.now()).moves.some(move => /^rig-create advance direction\b/.test(move.command ?? ''))).toBe(false);
   rejected(dir, 'CORRECTION_PENDING', () => advanceCommand(['direction', dir]));
 
-  const fresh = { ...recorded, corrections: [{ ...obj(corrections[0]), at: CORRECTION_LEGACY_VIEW_SINCE }] };
+  // An unstamped capture dated after the retired-view instant was still written by an earlier release: it only warns.
+  const lateUnstamped = { ...recorded, corrections: [{ ...obj(corrections[0]), at: CORRECTION_LEGACY_VIEW_SINCE }] };
+  const lateReport = checkProject(dir, lateUnstamped);
+  expect(lateReport.refusals.filter(f => f.path === 'corrections[0]')).toEqual([]);
+  expect(lateReport.warnings.filter(w => w.path === 'corrections[0]').map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
+
+  // A capture carrying this release's stamp on a retired view is refused, whatever its date.
+  const fresh = { ...recorded, corrections: [{ ...obj(corrections[0]), [CORRECTION_VIEW_STAMP]: true }] };
   const freshReport = checkProject(dir, fresh);
   expect(freshReport.refusals).toContainEqual(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY', path: 'corrections[0]' }));
   expect(freshReport.warnings.some(w => w.code === 'CORRECTION_LEGACY_PENDING')).toBe(false);
+  // Handoff reads the same rule: the unstamped request holds only as an open obligation, the stamped one as read-only.
+  const handoffCode = (project: JsonObject): string | null => {
+    writeFileSync(file, JSON.stringify(project));
+    try { handoff(dir, null, testClock.now()); return null; }
+    catch (error) { if (!(error instanceof Refusal)) throw error; return error.code; }
+    finally { writeFileSync(file, before); }
+  };
+  expect(handoffCode(lateUnstamped)).toBe('CORRECTION_PENDING');
+  expect(handoffCode(fresh)).toBe('CORRECTION_LEGACY_VIEW_READ_ONLY');
   expect(readFileSync(file)).toEqual(before);
 
   const crossed = { ...recorded, stage: 'direction', advances: [...advances, {
@@ -323,7 +340,7 @@ test('a stored unsupported mesh delta warns and cannot claim a checked outcome',
     kind: 'unsupported', operation: 'mesh-delta', reason: 'Synthetic retained unsupported producer operation',
     files: [read.file], producer_schema: 'rig-review-applied/3', review_read: read.receipt,
   };
-  expect(check(f.dir, { ...f.project, corrections: [open] }).warnings.map(finding => finding.code)).toEqual(['CORRECTION_UNSUPPORTED']);
+  expect(check(f.dir, { ...f.project, corrections: [open] }).warnings.map(finding => finding.code)).toEqual(['CORRECTION_UNSUPPORTED', 'CORRECTION_LEGACY_PENDING']);
   f.correction.artifact = open.artifact;
   expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_UNSUPPORTED_OUTCOME']);
 });
@@ -520,10 +537,50 @@ test.each([['parts','draft'],['draft','parts']] as const)('%s → %s with a chan
 test('public draft correction closure and Parts replacement refuse at the retired-view cutoff', () => {
   const { dir, afterInventory } = mixedStageOne('draft', 'parts', true, false);
   const parts = ['--parts-file', afterInventory];
+  // Only a retired-view capture stamped by this release's writer is held read-only.
+  const project = load(dir);
+  (project.corrections as JsonObject[])[0]![CORRECTION_VIEW_STAMP] = true;
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
   testClock.set(legacyViewSince);
 
   rejected(dir, 'CORRECTION_LEGACY_VIEW_READ_ONLY', () => closePartsCorrection(dir, parts, 'mixed-fix'));
   rejected(dir, 'CORRECTION_LEGACY_VIEW_READ_ONLY', () => recordPartsCorrection(dir, parts, 'current-fix', ['--resolves', 'mixed-fix']));
+});
+
+test('an earlier release\'s open draft correction dated after the retired-view instant warns and resolves onto Parts', () => {
+  const { dir, afterInventory } = mixedStageOne('draft', 'parts', true, false);
+  // The 2.8.0 writer stored the capture without the stamp; move its time past the instant a still-pinned project could reach.
+  const project = load(dir);
+  const stored = (project.corrections as JsonObject[])[0]!;
+  expect(Object.hasOwn(stored, CORRECTION_VIEW_STAMP)).toBe(false);
+  stored.at = CORRECTION_LEGACY_VIEW_SINCE;
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
+  testClock.set(legacyViewSince + 60_000);
+
+  const report = checkProject(dir);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings.filter(w => w.path === 'corrections[0]')).toEqual([expect.objectContaining({ code: 'CORRECTION_OPEN', path: 'corrections[0]' }),
+    expect.objectContaining({ code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]',
+      message: expect.stringContaining('captured by an earlier release') })]);
+  expect(nextProject(dir, testClock.now()).refusals.filter(f => /^corrections/.test(String(f.field)))).toEqual([]);
+
+  expect(closePartsCorrection(dir, ['--parts-file', afterInventory], 'mixed-fix').exit).toBe(0);
+  expect(load(dir).corrections).toEqual([expect.objectContaining({
+    id: 'mixed-fix', on: expect.objectContaining({ kind: 'draft' }), outcome: expect.objectContaining({ kind: 'parts' }),
+    closure: expect.objectContaining({ at: testClock.iso() }),
+  })]);
+  const closed = checkProject(dir);
+  expect(closed.refusals).toEqual([]);
+  expect(closed.warnings.filter(w => String(w.path).startsWith('corrections'))).toEqual([]);
+});
+
+test('an earlier release\'s open draft correction is replaced by a current Parts capture after the retired-view instant', () => {
+  const { dir, afterInventory } = mixedStageOne('draft', 'parts', true, false);
+  testClock.set(legacyViewSince + 60_000);
+  expect(recordPartsCorrection(dir, ['--parts-file', afterInventory], 'current-fix', ['--resolves', 'mixed-fix']).exit).toBe(0);
+  const replacement = (load(dir).corrections as JsonObject[]).find(row => row.id === 'current-fix')!;
+  expect(replacement).toMatchObject({ resolves: 'mixed-fix', on: { kind: 'parts' }, [CORRECTION_VIEW_STAMP]: true });
+  expect(checkProject(dir).refusals).toEqual([]);
 });
 
 test('public draft correction can close onto standalone Parts before the retired-view cutoff', () => {
@@ -735,7 +792,7 @@ test('part-image positive control and round trip: masked repaint records, resolv
   expect(check(dir, withModel).refusals).toEqual([]);
   // Before the new draft is registered, the correction is open (WARN) and blocks approval of the parent draft.
   expect(checkProject(dir).refusals).toEqual([]);
-  expect(checkProject(dir).warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN']);
+  expect(checkProject(dir).warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
   expect(correctionApprovalFindings(load(dir), 'parts-review', { draft_id: 'parent', at: '2026-11-06T02:45:00Z' }).map(f => f.code)).toEqual(['CORRECTION_PENDING']);
   // A later draft that does not bind the repainted after bytes refuses check as CORRECTION_PENDING.
   const beforeUnfixed = readFileSync(join(dir, 'project.json'));
@@ -854,7 +911,7 @@ test('a stored model-null part-image correction resolves on rebuild and still ch
   expect(on).toMatchObject({ kind: 'draft', id: 'parent', model: null });
   expect(((on.parts as JsonObject).manifest as JsonObject).path).toBe('derived/drafts/parent/input/parts.json');
   expect(checkProject(dir).refusals).toEqual([]);
-  expect(checkProject(dir).warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN']);
+  expect(checkProject(dir).warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
 
   // A described correction on the same model-less draft is refused as before: it binds the draft's compiled model.
   writeFileSync(join(dir, 'words.txt'), 'Smooth the torso edge.');
@@ -896,7 +953,7 @@ for (const [file, mask, count] of [
   const record = JSON.parse(result.stdout) as JsonObject;
   expect((record.artifact as JsonObject).added_alpha_texels).toBe(count);
   expect((load(dir).corrections as JsonObject[])[0]).toEqual(record);
-  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }] });
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }, { code: 'CORRECTION_LEGACY_PENDING' }] });
   writeDraft('restored', '03', file === 'restored.png' ? pngs.restored : pngs.addedAlpha);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
   writeFileSync(join(dir, 'reasoning.txt'), 'Restored masked alpha.');

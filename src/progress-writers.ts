@@ -190,12 +190,14 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       const ownerRules = ownerRuleRows(dir, project, now);
       if (ownerRules.length > 0) entry.owner_rules = ownerRules;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
-      // The candidate check below validates these closures before acceptance can be written.
-      const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)
+      // Always stamp the acceptance, even when there are no comment dispositions to retain.
+      const closures = asArray(project.comment_closures);
+      const superseded = new Set(closures.filter(isObject).map(closure => closure.replaces));
+      const dispositions = closures.flatMap((closure, index) => isObject(closure) && !superseded.has(index)
         ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
           disposition: closure.no_change === true ? 'no-change' : 'changed' }]
         : []);
-      if (dispositions.length !== 0) entry.comment_dispositions = dispositions;
+      entry.comment_dispositions = dispositions;
     }
     project.advances = [...asArray(project.advances), entry];
     project.stage = target;

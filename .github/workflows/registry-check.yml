@@ -55,4 +55,7 @@ jobs:
             fi
             npm publish "$tarball" --dry-run --access public
           done
-      - run: bun scripts/run-registry-ci.ts
+      # TEMPORARY (#1461): the full registry suite does not gate pull requests until #1461
+      # shards it. It runs on pushes to main and on manual dispatch.
+      - if: github.event_name != 'pull_request'
+        run: bun scripts/run-registry-ci.ts

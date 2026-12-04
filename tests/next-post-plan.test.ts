@@ -16,11 +16,10 @@ import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
-import { clockedCli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
+import { gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { stepStatusEntry } from '../src/stage-progress.ts';
-import { testClock } from './clock.ts';
 
 function rewindExample(project: JsonObject, stage: 'motion' | 'direction' = 'direction'): number {
   const advances = arr(project.advances).map(obj);
@@ -222,19 +221,17 @@ test('#1189 repicking post_composition omits superseded row text and refuses an 
   expect(offered).toBe(`rig-create plan revise composition ${dir} --by agent --reason '<why this step fits the recorded answer>'`);
 
   // Pasting the offered command directly in a shell refuses before touching project.json.
-  testClock.set(now + 1_000);
   const bin = tempDir();
   const shim = join(bin, 'rig-create');
   writeFileSync(shim, '#!/bin/sh\nexec "$RIG_TEST_BUN" "$RIG_TEST_CLI" "$RIG_TEST_NOW" "$@"\n');
   chmodSync(shim, 0o700);
-  const [cliPath, cliNow] = clockedCli();
   const before = treeDigest(dir);
   const pasted = run(['/bin/sh', '-c', offered], dir, {
     ...gitEnv(),
     PATH: `${bin}:${process.env.PATH ?? ''}`,
     RIG_TEST_BUN: process.execPath,
-    RIG_TEST_CLI: cliPath!,
-    RIG_TEST_NOW: cliNow!,
+    RIG_TEST_CLI: join(import.meta.dir, 'cli-at.ts'),
+    RIG_TEST_NOW: new Date(now + 1_000).toISOString(),
   });
   expect(pasted.code).toBe(2);
   expect(pasted.stderr).toContain('PLAN_OPTION_INVALID:');

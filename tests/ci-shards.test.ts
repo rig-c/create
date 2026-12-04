@@ -2,7 +2,10 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { CONTROL_FILES, CONTROL_SHARD, discoverTestFiles, planShards, readShardPlan, SHARD_COUNT, type CiMode } from '../scripts/ci-shards.ts';
+import {
+  CONTROL_FILES, CONTROL_SHARD, discoverTestFiles, junitSuiteFiles, planShards, readShardPlan,
+  requireExactFiles, SHARD_COUNT, type CiMode,
+} from '../scripts/ci-shards.ts';
 import { readRequiredSourceTests, verifyCiShards } from '../scripts/ci-suite.ts';
 import { consumerCases } from '../scripts/consumer-ci.ts';
 
@@ -41,6 +44,34 @@ test('weighted plans partition the current Bun file inventory deterministically 
   expect(plan.some(shard => shard.estimatedMs === 5000 && shard.files.includes('z.test.ts'))).toBe(true);
   expect(() => planShards([...inventory, 'a.test.ts'], weights)).toThrow('duplicate files');
   expect(() => planShards(newFiles, weights)).toThrow('CI control file missing');
+});
+
+test('the Bun JUnit census counts repeated describe file paths once and still requires exact files', () => {
+  const runRecord = 'tests/run-record.test.ts';
+  const signoff = 'tests/signoff.test.ts';
+  // Bun 1.4.5 gives both file-level and nested describe suites a file attribute.
+  // Place a second file's suite between observations of the first path.
+  const report = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="3" assertions="3" failures="0" skipped="0" time="0.03">
+  <testsuite name="${runRecord}" file="${runRecord}" tests="1" assertions="1" failures="0" skipped="0" time="0.01" hostname="ci">
+    <testsuite name="assembly records" file="${runRecord}" line="3" tests="1" assertions="1" failures="0" skipped="0" time="0.01" hostname="ci">
+      <testcase name="records an input" classname="assembly records" file="${runRecord}" line="4" assertions="1" />
+    </testsuite>
+  </testsuite>
+  <testsuite name="${signoff}" file="${signoff}" tests="1" assertions="1" failures="0" skipped="0" time="0.01" hostname="ci">
+    <testcase name="records a signoff" classname="" file="${signoff}" line="9" assertions="1" />
+  </testsuite>
+  <testsuite name="${runRecord}" file="${runRecord}" tests="1" assertions="1" failures="0" skipped="0" time="0.01" hostname="ci">
+    <testsuite name="record verification" file="${runRecord}" line="12" tests="1" assertions="1" failures="0" skipped="0" time="0.01" hostname="ci">
+      <testcase name="verifies a record" classname="record verification" file="${runRecord}" line="13" assertions="1" />
+    </testsuite>
+  </testsuite>
+</testsuites>`;
+  const observed = junitSuiteFiles(report);
+  expect(observed).toEqual([runRecord, signoff]);
+  expect(() => requireExactFiles([runRecord, signoff], observed, 'file census')).not.toThrow();
+  expect(() => requireExactFiles(['tests/missing.test.ts', runRecord, signoff], observed, 'file census')).toThrow('file census');
+  expect(() => requireExactFiles([runRecord], observed, 'file census')).toThrow('file census');
 });
 
 test('Bun receives exact paths, reports a skipped-only file and runs inside the existing TMP leak guard', () => withScratch(dir => {
@@ -115,6 +146,8 @@ test('receipt verification joins consumer and child coverage and rejects incompl
     expect(() => verifyCiShards(dir, mode, dir)).toThrow(receipt(1));
     const first = reports[0]!;
     save({ ...first, files: first.files.slice(1) });
+    expect(() => verifyCiShards(dir, mode, dir)).toThrow('CI shard receipt');
+    save({ ...first, files: [...first.files, first.files[0]!] });
     expect(() => verifyCiShards(dir, mode, dir)).toThrow('CI shard receipt');
     save(first);
     expect(() => verifyCiShards(dir, mode, dir)).not.toThrow();

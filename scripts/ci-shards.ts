@@ -83,7 +83,9 @@ export function requireExactFiles(expected: readonly string[], actual: readonly 
 // reporter flags, so their console output cannot supply a missing suite file.
 export function junitSuiteFiles(report: string): string[] {
   const entities: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-  return Array.from(report.matchAll(/^\s*<testsuite\s[^>]*\bfile="([^"]+)"/gm), ([, path]) =>
+  const files = Array.from(report.matchAll(/^\s*<testsuite\s[^>]*\bfile="([^"]+)"/gm), ([, path]) =>
     path!.replace(/&(amp|lt|gt|quot|apos);/g, (_, entity: string) => entities[entity]!)
       .replace(/^\.\//, ''));
+  // Bun emits a testsuite for each file and for each describe block within it.
+  return [...new Set(files)];
 }

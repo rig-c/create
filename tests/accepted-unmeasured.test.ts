@@ -227,12 +227,21 @@ test('Parts 2.75 acceptance keeps character readings and the bound direction SKI
   expect(accept(dir).unmeasured).toEqual(expected);
   expect(obj(arr(read(dir).advances).at(-1))).not.toHaveProperty('not_applicable');
   const handoff = handoffJson(dir);
+  expect(handoff).not.toHaveProperty('not_applicable');
   expect(handoff.unmeasured).toEqual(expected);
   expect(arr(handoff.measured).map(obj).filter(row => row.report === source.report)).toEqual([
     ...rows(character, 'characters.actor.bar_outcomes', 'PASS'),
     ...rows(scene, 'bar_outcomes', 'PASS'),
   ]);
   expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain(MOTION_SEAMS_UNMEASURED);
+
+  const priorJson = handoffCommand([dir, '--json'], EXAMPLE_NOW).stdout;
+  const priorText = handoffCommand([dir], EXAMPLE_NOW).stdout;
+  const accepted = read(dir);
+  obj(arr(accepted.advances).at(-1)).not_applicable = [];
+  save(dir, accepted);
+  expect(handoffCommand([dir, '--json'], EXAMPLE_NOW).stdout).toBe(priorJson);
+  expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toBe(priorText);
 });
 
 test('a /2 layered-file acceptance records four bound exclusions apart from HOLEs', () => {
@@ -282,6 +291,20 @@ test('a /2 layered-file acceptance records four bound exclusions apart from HOLE
   const holesAt = (row: JsonObject): boolean => row.status === 'HOLE';
   expect(arr(acceptance.unmeasured).map(obj).filter(holesAt).map(row => row.name)).toEqual(remaining.map(row => row.code));
   expect(arr(handoffJson(dir).unmeasured).map(obj).filter(holesAt).map(row => row.name)).toEqual(remaining.map(row => row.code));
+  expect(handoffJson(dir).not_applicable).toEqual(acceptance.not_applicable);
+  const handoffText = handoffCommand([dir], EXAMPLE_NOW).stdout;
+  const [outcomes, exclusions] = handoffText.split('\n  Not applicable:\n');
+  expect(outcomes).toContain(': HOLE');
+  expect(exclusions?.split('\n')).toEqual(plate.map((name, index) =>
+    `  ${name}: NOT APPLICABLE — ${reason} (${path}#not_applicable[${index}])`));
+
+  // Change only the synthetic acceptance. Handoff must use the stored wording.
+  const accepted = read(dir);
+  const stored = arr(obj(arr(accepted.advances).at(-1)).not_applicable).map(obj);
+  stored[0]!.reason = 'stored acceptance reason';
+  save(dir, accepted);
+  expect(handoffJson(dir).not_applicable).toEqual(stored);
+  expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain('NOT APPLICABLE — stored acceptance reason');
 });
 
 test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside the bound verdict', () => {

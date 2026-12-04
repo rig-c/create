@@ -20,6 +20,17 @@ type ProducerRow<Status extends string> = {
 // Stored rows can carry extra fields. Handoff renders detail when it is a string.
 export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'> & { detail?: Json };
 export type PassingBar = ProducerRow<'PASS'>;
+export type NotApplicableRow = Pick<UnmeasuredRow, 'name' | 'report' | 'report_sha256' | 'field'> & { reason: string };
+
+function hasProducerRowIdentity(row: JsonObject): boolean {
+  return typeof row.name === 'string' && row.name.length > 0
+    && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
+    && typeof row.field === 'string';
+}
+
+export function isNotApplicableRow(row: Json): row is NotApplicableRow {
+  return isObject(row) && hasProducerRowIdentity(row) && typeof row.reason === 'string';
+}
 
 type BoundReport = {
   data: JsonObject;
@@ -105,7 +116,7 @@ export function collectPassingBars(dir: string, project: JsonObject, includeDire
 /** Copy the producer's named outcomes in source order and in report order within each source. */
 export function collectAcceptanceOutcomes(dir: string, project: JsonObject, noPost: boolean): {
   unmeasured?: UnmeasuredRow[];
-  notApplicable: (BoundReport['source'] & { name: string; reason: string; field: string })[];
+  notApplicable: NotApplicableRow[];
 } {
   const rows: UnmeasuredRow[] = [];
   let complete = true;
@@ -159,9 +170,7 @@ function reasonOf(row: JsonObject): { reason?: string } {
 }
 
 export function isUnmeasuredRow(row: Json): row is UnmeasuredRow {
-  return isObject(row) && typeof row.name === 'string' && row.name.length > 0
+  return isObject(row) && hasProducerRowIdentity(row)
     && (row.status === 'SKIP' || row.status === 'HOLE') && (row.reason === undefined || typeof row.reason === 'string')
-    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED)
-    && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
-    && typeof row.field === 'string';
+    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED);
 }

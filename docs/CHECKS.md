@@ -1497,6 +1497,8 @@ recorded status.
 `handoff --json` returns the active acceptance's recorded `unmeasured` rows
 and text `handoff` prints them as named lines. Earlier-stage handoffs and
 older acceptances without this record omit the field.
+A nonempty recorded `not_applicable` list is returned separately in
+`handoff --json` and printed below the unmeasured rows in text handoff.
 
 | Code | Fires when | Remedy |
 | --- | --- | --- |

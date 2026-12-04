@@ -402,11 +402,15 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
   // A stamped acceptance names the direction it accepted. Any other recorded direction, including one
   // recorded after acceptance, is not accepted until it is published and accepted again.
   const stale = !forwardWrite && isDirectionPublicationCitation(citation);
+  const refused = forwardWrite || citation !== undefined;
   const finding = { code: ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, path,
     message: stale
       ? `${path}: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.`
-      : `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.` };
-  if (forwardWrite || citation !== undefined) ctx.refusals.push(finding);
+      : refused
+        ? `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.`
+        // An earlier release accepted without recording a publication; nothing is wrong with the project.
+        : `${path}: the acceptance was written by an earlier release, which did not record a publication of the direction. The acceptance stands; publishing the direction with rig-create job open --current direction and running rig-create advance accepted again binds one.` };
+  if (refused) ctx.refusals.push(finding);
   else ctx.warnings.push(finding);
 }
 

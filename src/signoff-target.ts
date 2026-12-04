@@ -8,6 +8,7 @@ import { lstatSync, realpathSync } from './check-reads.ts';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
 import { currentDirectionRun, currentHash, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, isRunRecordFile, outputRoot, treeFiles } from './current.ts';
 import { directionBinding } from './direction.ts';
+import { isPublicationTime } from './job-outbox.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { checkReviewPackages } from './review-package.ts';
@@ -22,6 +23,7 @@ import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
 export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T20:00:00Z';
+export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T10:00:00Z';
 
 export function outputsHash(outputs: Json[]): string {
   return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');
@@ -213,6 +215,18 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
       const authority = ownerChatAuthorityFinding(signoff, path, signoff.verbatim);
       // The generic owner-chat scan already reports malformed relay fields.
       if (authority?.code === 'OWNER_CHAT_REQUIRED') refusals.push(authority);
+      const publication = signoff.parts_publication;
+      if (!authority && isObject(publication) && typeof publication.publication_id === 'string') {
+        const clock = publication.published_at === undefined ? 'observed_at' : 'published_at';
+        const publicationAt = publication[clock];
+        if (isPublicationTime(publicationAt) && Date.parse(String(signoff.said_at)) < Date.parse(publicationAt)) {
+          const field = `${path}.parts_publication`;
+          (signedAt < Date.parse(SIGNOFF_PARTS_PUBLICATION_SINCE) ? warnings : refusals).push({
+            code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field,
+            message: `${field}: the owner words at ${String(signoff.said_at)} predate publication ${JSON.stringify(publication.publication_id)} (${clock} ${publicationAt}); relay the owner's words spoken at or after that time.`,
+          });
+        }
+      }
       checkCurrentPartsStructure(dir, project, signoff, path, refusals, historical);
       return;
     }

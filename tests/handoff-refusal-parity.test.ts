@@ -10,9 +10,11 @@ import type { CheckReport, Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { currentPartsPublicationVersion } from '../src/job-outbox.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
+import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
 import { run, tempDir } from './helpers.ts';
@@ -138,6 +140,32 @@ function plantPartsMembership(dir: string, project: JsonObject): void {
   project.comment_closures = [keepComment(actSha)];
 }
 
+function plantPartsPublicationTime(dir: string, project: JsonObject, beforeCutoff: boolean, clock: 'published_at' | 'observed_at'): FindingKey {
+  const signoffs = arr(project.signoffs);
+  const original = obj(signoffs.find(signoff => obj(signoff).stage === 'parts-review'));
+  const cutoff = Date.parse(SIGNOFF_PARTS_PUBLICATION_SINCE);
+  const at = new Date(cutoff - (beforeCutoff ? 1 : 0)).toISOString();
+  const saidAt = new Date(Date.parse(at) - 1000).toISOString();
+  const manifest = readPartsManifest(join(dir, PARTS_MANIFEST));
+  const publication: JsonObject = {
+    job_id: 'synthetic-handoff-review', publication_id: 'synthetic-publication',
+    source_sha256: sha256('synthetic publication source'), generation: 1,
+    version_sha256: currentPartsPublicationVersion(project),
+    parts: {
+      enumeratorVersion: obj(obj(obj(project.current).parts).built_with)['@rig-c/parts']!,
+      manifest: binding(dir, PARTS_MANIFEST),
+      images: declaredPartsFiles(manifest).map(image => ({
+        ...image, sha256: binding(dir, join(dirname(PARTS_MANIFEST), image.path)).sha256,
+      })),
+    },
+    observed_at: at,
+    ...(clock === 'published_at' ? { published_at: at } : {}),
+  };
+  const field = `signoffs[${signoffs.length}].parts_publication`;
+  signoffs.push({ ...original, at, said_at: saidAt, verbatim: 'I approve the synthetic Parts publication.', parts_publication: publication });
+  return { code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field };
+}
+
 const currentCases: [string, (dir: string, project: JsonObject) => void, FindingKey[]][] = [
   ['plan chronology', (_dir, project) => {
     step(project, 'composition').drafted_at = obj(project.plan).drafted_at!;
@@ -222,6 +250,31 @@ test('handoff keeps the shared direction integrity warning for a pre-cutoff reco
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
   expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(finding);
 });
+
+test.each(['published_at', 'observed_at'] as const)('stored Parts publication uses %s and the signoff write cutoff', clock => {
+  // This copy has fixed historical output times even after the current example is regenerated.
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  const baselineWarnings = checkedWithoutRefusals(dir).warnings;
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const legacy = structuredClone(project);
+  const warning = plantPartsPublicationTime(dir, legacy, true, clock);
+  save(file, legacy);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual(findingKeys([...baselineWarnings, warning]));
+  expectClean(dir, { record: 'current.rig' });
+
+  const refusal = plantPartsPublicationTime(dir, project, false, clock);
+  save(file, project);
+  expectParity(dir, [refusal]);
+
+  const signoff = obj(arr(project.signoffs).at(-1));
+  signoff.said_at = obj(signoff.parts_publication)[clock]!;
+  if (clock === 'published_at') obj(signoff.parts_publication).observed_at = NOW;
+  save(file, project);
+  expect(checkedWithoutRefusals(dir).warnings).toEqual(baselineWarnings);
+  expectClean(dir, { record: 'current.rig' });
+}, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');

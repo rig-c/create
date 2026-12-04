@@ -1,4 +1,4 @@
-import { afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -35,10 +35,13 @@ import { clockedCli, staleRecordPlant, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin, copyWithRunningPins } from './copied-create-pin.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
 import { retainRigPublicationGeneration } from './publication-generation-fixture.ts';
+import { historicalVerdictCommandPath, startHistoricalVerdictWorker } from './review-host-fixture.ts';
 import { EXAMPLE_NOW, EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 
 const directories: string[] = [];
 const hosts: JobOwnerHost[] = [];
+let verdictWorker: ReturnType<typeof startHistoricalVerdictWorker> | undefined;
+afterAll(async () => { await verdictWorker?.stop(); });
 const legacyMeshCutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
 const historicalMeshAt = new Date(legacyMeshCutoff - 2_000).toISOString();
 afterEach(() => {
@@ -54,6 +57,19 @@ function temporary(prefix: string): string {
   directories.push(root);
   return root;
 }
+function invokeCli(args: string[]) {
+  const stdout = spyOn(process.stdout, 'write').mockImplementation(() => true);
+  const stderr = spyOn(process.stderr, 'write').mockImplementation(() => true);
+  try {
+    const exit = main(args, testClock.now());
+    return { exit, stdout: stdout.mock.calls.map(call => String(call[0])).join(''),
+      stderr: stderr.mock.calls.map(call => String(call[0])).join('') };
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
+}
+
 function projectAt(root: string): JsonObject { return JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')); }
 function putProject(root: string, value: JsonObject): void { writeFileSync(join(root, 'project.json'), `${JSON.stringify(value, null, 2)}\n`); }
 
@@ -164,7 +180,15 @@ async function published(checkpoint = '3-rig-review', n = 1, role: 'owner' | 'de
   return { root, host, act, hidden, n, agent, uiRequest, publication };
 }
 
-async function command(root: string, actId: string, n = 1, guarded = false, flags = ['--json'], preload?: string, historicalAt?: string) {
+async function command(root: string, actId: string, n = 1, guarded = false, flags = ['--json'],
+  preload?: string, historicalAt?: string, isolated = false) {
+  const request = { root, actId, version: n, now: testClock.now(), flags, historicalAt };
+  if (!guarded && !preload && !isolated) {
+    verdictWorker ??= startHistoricalVerdictWorker();
+    return verdictWorker.run(request);
+  }
+
+  // Preloads must run in a fresh writer, and concurrent consumers must contend across processes.
   const guard = join(root, 'fs-guard.ts');
   if (guarded) writeFileSync(guard, `import {mock} from 'bun:test';
 import fs from 'node:fs';
@@ -185,55 +209,12 @@ Bun.spawnSync = (args, options) => original([args[0], '--preload', import.meta.p
     const [error, exit] = await Promise.all([new Response(probe.stderr).text(), probe.exited]);
     expect(exit).toBe(1); expect(error).toContain('REVIEW_STATE_ACCESSED');
   }
-  const runnerScript = `
-    import { acquireBoundJobWrite } from ${JSON.stringify(join(import.meta.dir, '../src/job-writer.ts'))};
-    import { fetchReviewActBytes, reviewActTransport } from ${JSON.stringify(join(import.meta.dir, '../src/review-act.ts'))};
-    import { Refusal } from ${JSON.stringify(join(import.meta.dir, '../src/refusal.ts'))};
-    import { seedStoredReviewVerdictAct } from ${JSON.stringify(join(import.meta.dir, './historical-review-fixture.ts'))};
-    const [targetRoot, targetActId, nStr, nowStr, ...rest] = process.argv.slice(1);
-    let json = false;
-    let bustConfigPath;
-    for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === '--json') json = true;
-      else if (rest[i] === '--config') bustConfigPath = rest[++i];
-    }
-    try {
-      const release = acquireBoundJobWrite(targetRoot);
-      try {
-        const exported = fetchReviewActBytes(reviewActTransport(targetRoot, targetActId));
-        const historicalAt = ${JSON.stringify(historicalAt ?? null)};
-        const bytes = historicalAt === null ? exported : JSON.stringify({ ...JSON.parse(exported), at: historicalAt });
-        const res = seedStoredReviewVerdictAct(targetRoot, Number(nStr), bytes, {
-          now: Number(nowStr),
-          foldSignoff: true,
-          checkAck: true,
-          ...(bustConfigPath !== undefined ? { bustConfigPath } : {}),
-        });
-        if (json) process.stdout.write(JSON.stringify(res) + '\\n');
-        else if (res.bust_landmark_commands) process.stdout.write(['review: recorded', ...res.bust_landmark_commands].join('\\n') + '\\n');
-        else process.stdout.write('review: recorded\\n');
-      } finally {
-        release();
-      }
-    } catch (err) {
-      if (err instanceof Refusal) {
-        process.stderr.write(\`rig-create: \${err.code}: \${err.message}\\n\`);
-        process.exit(err.exitCode);
-      }
-      throw err;
-    }
-  `;
   const child = Bun.spawn([
     process.execPath,
     ...(guarded ? ['--preload', guard] : []),
     ...(preload ? ['--preload', preload] : []),
-    '-e',
-    runnerScript,
-    root,
-    actId,
-    String(n),
-    String(testClock.now()),
-    ...flags,
+    historicalVerdictCommandPath,
+    JSON.stringify(request),
   ], { stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { stdout, stderr, exit };
@@ -269,13 +250,7 @@ test('#888 signoff rig-review and handoff require acceptance of the latest live 
   const cli = (dir: string, args: string[]) => {
     const file = join(dir, 'project.json');
     const before = readFileSync(file);
-    const output = spyOn(process.stdout, 'write').mockImplementation(() => true);
-    const errors = spyOn(process.stderr, 'write').mockImplementation(() => true);
-    try {
-      const exit = main(args, testClock.now());
-      return { exit, before, after: readFileSync(file), stdout: output.mock.calls.map(call => String(call[0])).join(''),
-        stderr: errors.mock.calls.map(call => String(call[0])).join('') };
-    } finally { output.mockRestore(); errors.mockRestore(); }
+    return { ...invokeCli(args), before, after: readFileSync(file) };
   };
   const success = (dir: string, args: string[]) => {
     const result = cli(dir, args);
@@ -625,8 +600,7 @@ test('competing human-value flags refuse before fetching or writing', async () =
   const before = readFileSync(join(root, 'project.json'));
   for (const flag of ['--by', '--verdict', '--review', '--verbatim', '--verbatim-file', '--at', '--source', '--item', '--answers-feedback', '--ask', '--quote', '--value']) {
     const value = flag === '--answers-feedback' ? '1:0' : flag === '--ask' || flag === '--quote' ? 'a=b' : flag === '--value' ? 'a=null' : 'synthetic';
-    const child = Bun.spawn([process.execPath, ...clockedCli(), 'review', '1', root, '--from-review', act.actId, flag, value], { stdout: 'pipe', stderr: 'pipe' });
-    const [stderr, exit] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    const { stderr, exit } = invokeCli(['review', '1', root, '--from-review', act.actId, flag, value]);
     expect(exit).toBe(USAGE_EXIT);
     expect(stderr).toContain('NUMBERED_WRITER_REMOVED:');
     expect(readFileSync(join(root, 'project.json'))).toEqual(before);
@@ -756,7 +730,8 @@ test('a new act on a changed explicit source refuses before its first write', as
 
 test('concurrent consumers keep one verdict and retry reports the same receipt', async () => {
   const { root, act } = await published();
-  const results = await Promise.all([command(root, act.actId), command(root, act.actId)]);
+  const consume = () => command(root, act.actId, 1, false, ['--json'], undefined, undefined, true);
+  const results = await Promise.all([consume(), consume()]);
   expect(results.some(result => result.exit === 0)).toBe(true);
   for (const result of results) if (result.exit) expect(result.stderr).toContain('JOB_WRITE_BUSY:');
   const before = readFileSync(join(root, 'project.json'));
@@ -1482,8 +1457,7 @@ test('removed file route refuses by name before opening a file and preserves pro
   const { root } = await published();
   const before = readFileSync(join(root, 'project.json'));
   for (const flags of [['--from-review-file', join(root, 'missing-act.json')], ['--from-review-file'], ['--from-review-file=missing-act.json']]) {
-    const child = Bun.spawn([process.execPath, ...clockedCli(), 'review', '1', root, ...flags], { stdout: 'pipe', stderr: 'pipe' });
-    const [stderr, exit] = await Promise.all([new Response(child.stderr).text(), child.exited]);
+    const { stderr, exit } = invokeCli(['review', '1', root, ...flags]);
     expect(exit).toBe(USAGE_EXIT);
     expect(stderr).toContain('NUMBERED_WRITER_REMOVED:');
     expect(readFileSync(join(root, 'project.json'))).toEqual(before);

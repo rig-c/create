@@ -16,16 +16,56 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    # Registry check: main pushes, manual dispatch and PRs labelled `release`; source-linked gates every other PR.
+  registry-shards:
+    # Registry check runs on main pushes, manual dispatch and PRs labelled release.
     if: |
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release') && (
         github.event.action != 'labeled' || github.event.label.name == 'release'
       ))
+    name: registry shard ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up and stage the release package
+        uses: ./.github/actions/stage-release
+      - name: Run assigned registry test files
+        env:
+          RIG_CREATE_CI_SHARD: ${{ matrix.shard }}
+          RIG_CREATE_CI_RECEIPT: ${{ runner.temp }}/suite.json
+        run: bun scripts/run-registry-ci.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: registry-ci-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite.json
+          if-no-files-found: error
+          overwrite: true
+
+  check:
+    name: check
+    needs: registry-shards
+    if: |
+      always() && (
+        (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+        github.event_name == 'workflow_dispatch' ||
+        (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'release') && (
+          github.event.action != 'labeled' || github.event.label.name == 'release'
+        ))
+      )
     runs-on: ubuntu-latest
     steps:
+      - name: Fail unless every registry shard succeeded
+        if: ${{ always() && (cancelled() || needs.registry-shards.result != 'success') }}
+        env:
+          SHARD_RESULT: ${{ needs.registry-shards.result }}
+        run: |
+          echo "::error::Registry shards did not all succeed (matrix=$SHARD_RESULT)"
+          exit 1
       - uses: actions/checkout@v4
       - name: Set up and stage the release package
         uses: ./.github/actions/stage-release
@@ -58,7 +98,9 @@ jobs:
             fi
             npm publish "$tarball" --dry-run --access public
           done
-      # TEMPORARY (#1461): the full registry suite does not gate pull requests until #1461
-      # shards it. It runs on pushes to main and on manual dispatch.
-      - if: github.event_name != 'pull_request'
-        run: bun scripts/run-registry-ci.ts
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: registry-ci-shard-*
+          path: ${{ runner.temp }}/ci-receipts
+      - name: Verify exact registry coverage across all shards
+        run: bun scripts/run-registry-ci.ts --verify-shards "$RUNNER_TEMP/ci-receipts"

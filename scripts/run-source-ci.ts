@@ -1,13 +1,10 @@
-import { runCiSuite } from './ci-suite.ts';
+import {
+  readCiShard, readRequiredSourceTests, runCiSuite, verifyCiShards, verifySourceCoverage, writeCiShardReceipt,
+} from './ci-suite.ts';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { SOURCE_CONDITION, SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
-import {
-  parsePassedTestNames,
-  validateSourceOnlyList,
-  type SourceOnlyTestEntry,
-} from '../tests/source-only.ts';
 
 interface ChildEntryObservation {
   readonly kind: 'review-act-fetch' | 'review-cli';
@@ -19,18 +16,20 @@ interface ChildEntryObservation {
 }
 
 const createRoot = realpathSync(resolve(import.meta.dir, '..'));
+const args = process.argv.slice(2);
+if (args[0] === '--verify-shards' && args.length === 2) {
+  verifyCiShards(createRoot, 'source', args[1]!);
+  process.exit(0);
+}
+if (args.length) throw new Error('Usage: bun scripts/run-source-ci.ts [--verify-shards <receipts directory>]');
+const shard = readCiShard(createRoot, 'source');
+const requiredTests = readRequiredSourceTests(createRoot);
+
 const workspaceParent = realpathSync(resolve(createRoot, '..'));
 const pins = JSON.parse(readFileSync(join(createRoot, 'scripts/source-ci-pins.json'), 'utf8')) as Record<
   'core' | 'parts' | 'play' | 'review',
   string
 >;
-const sourceOnlyTests = JSON.parse(
-  readFileSync(join(createRoot, 'scripts/source-ci-tests.json'), 'utf8'),
-) as readonly SourceOnlyTestEntry[];
-
-validateSourceOnlyList(sourceOnlyTests);
-if (sourceOnlyTests.length === 0) throw new Error('source-linked CI requires a non-empty coverage list');
-
 const hasSourceCondition =
   process.execArgv.includes(SOURCE_CONDITION_FLAG) ||
   process.execArgv.some((arg, index, argv) => arg === '--conditions' && argv[index + 1] === SOURCE_CONDITION);
@@ -155,32 +154,16 @@ writeFileSync(
   ].join('\n'),
 );
 
-try {
+function runObservedSuite(): number {
   const existingBunOptions = process.env.BUN_OPTIONS?.trim();
   const testRun = runCiSuite(createRoot, 'source', {
-      BUN_OPTIONS: existingBunOptions ? `${existingBunOptions} --preload=${obsPreloadPath}` : `--preload=${obsPreloadPath}`,
-      RIG_CREATE_CHILD_OBSERVER_PRELOAD: obsPreloadPath,
-      RIG_CREATE_CHILD_OBSERVER_DIR: obsRecordsDir,
-      RIG_CREATE_EXPECTED_FETCH_ENTRY: expectedFetchEntry,
-      RIG_CREATE_EXPECTED_REVIEW_CLI_ENTRY: expectedReviewCliEntry,
-  });
-  const output = testRun.output;
-
-  if (testRun.exitCode !== 0) {
-    process.exit(testRun.exitCode ?? 1);
-  }
-
-  const passedNames = parsePassedTestNames(output);
-  const requiredNames = [
-    '#382 draft publication binds inputs[0] in producer.source, seals it in files, and refuses missing or drifted painting bytes before manifest write',
-    ...sourceOnlyTests.map(entry => entry.displayName ?? entry.name),
-  ];
-
-  for (const testName of requiredNames) {
-    if (!passedNames.has(testName)) {
-      throw new Error(`source-linked CI refused: required test did not execute and pass with exact name: ${testName}`);
-    }
-  }
+    BUN_OPTIONS: existingBunOptions ? `${existingBunOptions} --preload=${obsPreloadPath}` : `--preload=${obsPreloadPath}`,
+    RIG_CREATE_CHILD_OBSERVER_PRELOAD: obsPreloadPath,
+    RIG_CREATE_CHILD_OBSERVER_DIR: obsRecordsDir,
+    RIG_CREATE_EXPECTED_FETCH_ENTRY: expectedFetchEntry,
+    RIG_CREATE_EXPECTED_REVIEW_CLI_ENTRY: expectedReviewCliEntry,
+  }, shard);
+  if (!testRun.coverage) return testRun.exitCode;
 
   const obsFiles = readdirSync(obsRecordsDir).sort();
   const errorFiles = obsFiles.filter(name => name.endsWith('-error.json'));
@@ -195,13 +178,6 @@ try {
   const fetchObs = observations.filter(obs => obs.kind === 'review-act-fetch' && obs.entry === expectedFetchEntry);
   const cliObs = observations.filter(obs => obs.kind === 'review-cli' && obs.entry === expectedReviewCliEntry);
 
-  if (fetchObs.length === 0) {
-    throw new Error(`source-linked CI refused: no actual review-act-fetch child process observed for ${expectedFetchEntry}`);
-  }
-  if (cliObs.length === 0) {
-    throw new Error(`source-linked CI refused: no actual review-cli child process observed for ${expectedReviewCliEntry}`);
-  }
-
   const classifyPlayTarget = (obs: ChildEntryObservation): 'src' | 'dist' => {
     if (obs.resolvedPlay === expectedPlaySrc) return 'src';
     if (obs.resolvedPlay === expectedPlayDist) return 'dist';
@@ -210,30 +186,33 @@ try {
     );
   };
 
-  for (const obs of [...fetchObs, ...cliObs]) {
-    classifyPlayTarget(obs);
-  }
-
-  const childEntryEvidence = {
-    'review-act-fetch': {
-      observedCount: fetchObs.length,
-      entry: expectedFetchEntry,
-      sampleArgv: fetchObs[0]!.argv,
-      execArgv: fetchObs[0]!.execArgv,
-      resolvedReviewHost: fetchObs[0]!.resolvedReviewHost,
-      resolvedPlay: fetchObs[0]!.resolvedPlay,
-      playTarget: classifyPlayTarget(fetchObs[0]!),
-    },
-    'review-cli': {
-      observedCount: cliObs.length,
-      entry: expectedReviewCliEntry,
-      sampleArgv: cliObs[0]!.argv,
-      execArgv: cliObs[0]!.execArgv,
-      resolvedPlay: cliObs[0]!.resolvedPlay,
-      playTarget: classifyPlayTarget(cliObs[0]!),
-    },
+  const evidenceFor = (entry: string, observations: ChildEntryObservation[]) => {
+    const sample = observations[0];
+    if (!sample) return { observedCount: 0, entry };
+    for (const obs of observations) classifyPlayTarget(obs);
+    return {
+      observedCount: observations.length,
+      entry,
+      sampleArgv: sample.argv,
+      execArgv: sample.execArgv,
+      resolvedReviewHost: sample.resolvedReviewHost,
+      resolvedPlay: sample.resolvedPlay,
+      playTarget: classifyPlayTarget(sample),
+    };
   };
+  const childEntryEvidence = {
+    'review-act-fetch': evidenceFor(expectedFetchEntry, fetchObs),
+    'review-cli': evidenceFor(expectedReviewCliEntry, cliObs),
+  };
+  const children = { fetch: fetchObs.length, cli: cliObs.length };
+  if (shard) writeCiShardReceipt('source', shard, testRun.coverage, children);
+  else verifySourceCoverage(requiredTests, [{ ...testRun.coverage, children }]);
   process.stdout.write(`source-ci child entry evidence: ${JSON.stringify(childEntryEvidence, null, 2)}\n`);
+  return 0;
+}
+
+try {
+  process.exitCode = runObservedSuite();
 } finally {
   rmSync(obsRoot, { recursive: true, force: true });
 }

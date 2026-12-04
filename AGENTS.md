@@ -118,13 +118,9 @@ that comment exists. Codex's own review of it does not count.
      pins change. The numbered split captions stay bound to their frozen source.
 
    No old release version string remains in current pin declarations.
-   `source-linked` runs typecheck, lint and the full suite with isolated
-   source links, retaining exact-name coverage and child-resolution checks.
-   Temporarily (#1461), on pull requests both jobs skip the full suite and
-   `source-linked` runs the generator table and the census tests instead; the
-   full suite runs on main pushes and manual dispatches, and a red main run
-   stops merges until it is fixed or reverted.
-   Main branch protection requires only `source-linked`. Registry `check`
+   Source CI runs typecheck, lint and the full suite with isolated source
+   links. The single required check, `source-linked`, verifies exact-name
+   coverage and child resolution across all six source shards. Registry `check`
    runs on main pushes, manual dispatches and PRs labelled `release` (the
    explicit Create release trigger), so a PR that breaks consumer-entry
    generation is caught on main, not on the PR.
@@ -149,6 +145,32 @@ that comment exists. Codex's own review of it does not count.
    contain no private project, painting or character names and no local
    paths. Fixtures are synthetic, and a real project is "a pilot" or "a
    consumer project".
+
+## CI test shards
+
+Both workflows assign whole test files to six shards using
+[`scripts/ci-shards.ts`](scripts/ci-shards.ts). The source weights in
+[`scripts/ci-shard-timings.json`](scripts/ci-shard-timings.json) sum the Bun
+test durations for each of the 251 files from source run `47289601254`
+(attempt 1, merge checkout `6f731293`), excluding nested test subprocesses.
+The run ended in failure and supplies timing observations. The planner also
+charges source shard 1 the 51 seconds measured there for typecheck and lint.
+
+The registry workflow skipped that PR head, so the 248 measured registry
+weights still come from run `47276135522`. Three files have source timings
+and use the 1,000 ms registry fallback, `tests/ci-shards.test.ts`,
+`tests/current-config-staleness.test.ts` and `tests/next-requirements.test.ts`.
+The planner discovers files in the checkout and uses the same 1,000 ms
+default for any newly discovered file without a weight for its mode.
+
+Source shard 1 owns the #1073 source-only test. Shard 1 in each workflow
+owns the standalone `tests/tmp-leak-check.test.ts` regression controls.
+Every shard runs under the existing TMP leak guard with its own isolated
+temp root. `source-linked` verifies the required exact names once, including
+#1073 in its owning shard, and requires both observed Review child kinds
+across the source suite. Each verdict verifies the union of consumer-case
+registrations, passes and skips against its mode and requires a file census
+from every successful shard.
 
 ## Generator and fixture checks
 

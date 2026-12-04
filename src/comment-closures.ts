@@ -469,7 +469,7 @@ export interface CommentActMove {
 }
 
 /**
- * Attach `comments` status views and unacted current comment moves beside `next`'s progression moves.
+ * Attach `comments` status views and moves for open output comments beside `next`'s progression moves.
  * Never removes or reorders advance or producer moves, and adds no human gate.
  */
 export function withCurrentComments<Report extends {
@@ -491,14 +491,17 @@ export function withCurrentComments<Report extends {
   if (comments.length === 0) return next;
 
   const actMoves: CommentActMove[] = next.stage === PAUSED_STAGE ? [] : comments.flatMap((view): CommentActMove[] => {
-    if (view.status !== 'current' || view.closed || view.act_sha256 === null) return [];
+    if (view.closed || view.act_sha256 === null) return [];
+    if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
     const field = `comments[${view.comment}]`;
     const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
     const move = { role: 'agent' as const, field, awaits: field };
     return [{
       ...move,
       command: `${command} --after '<path>=<sha256>'`,
-      act: `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+      act: view.status === 'earlier'
+        ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
+        : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
     }, {
       ...move,
       command: `${command} --no-change --reason '<reason>'`,

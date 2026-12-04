@@ -58,6 +58,18 @@ function beforeAcceptance(dir: string, project: JsonObject, stage: 'direction' |
   save(dir, project);
 }
 
+function beforeAcceptanceWithoutPost(dir: string, project: JsonObject) {
+  delete obj(project.current).direction;
+  project.signoffs = arr(project.signoffs).filter(row => !['direction-review', 'post-interview'].includes(String(obj(row).stage)));
+  const post = obj(obj(project.interview).post);
+  for (const item of arr(post.items).map(obj)) {
+    item.guide = { not_applicable: true, because: 'No post work for this project.', by: 'owner', at: new Date(EXAMPLE_NOW - 1000).toISOString() };
+  }
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).filter(row => obj(row).phase !== 'post');
+  beforeAcceptance(dir, project, 'motion');
+}
+
 function reportSource(dir: string, project: JsonObject, kind: keyof typeof reportPaths) {
   const report = reportPaths[kind];
   const report_sha256 = sha(readFileSync(join(dir, report)));
@@ -262,7 +274,7 @@ test('a /2 layered-file acceptance records four bound exclusions apart from HOLE
   const structurePath = `evidence/structure/current-parts/${record_sha256}.json`;
   expect(structureSnapshotCommand([dir, '--out', structurePath]).exit).toBe(0);
   partsSignoff.structure = { path: structurePath, sha256: sha(readFileSync(join(dir, structurePath))) };
-  beforeAcceptance(dir, project, 'direction');
+  beforeAcceptanceWithoutPost(dir, project);
   const acceptance = accept(dir);
   expect(acceptance.not_applicable).toEqual(plate.map((name, index) => ({
     name, reason, report: path, report_sha256, field: `not_applicable[${index}]`,
@@ -671,15 +683,7 @@ test.each([
 test('accepting from motion without post work uses the Parts and rig bindings only', () => {
   const { dir, project } = workedProject();
   const expected = expectedPartsAndRig(dir, project);
-  delete obj(project.current).direction;
-  project.signoffs = arr(project.signoffs).filter(row => !['direction-review', 'post-interview'].includes(String(obj(row).stage)));
-  const post = obj(obj(project.interview).post);
-  for (const item of arr(post.items).map(obj)) {
-    item.guide = { not_applicable: true, because: 'No post work for this project.', by: 'owner', at: new Date(EXAMPLE_NOW - 1000).toISOString() };
-  }
-  const plan = obj(project.plan);
-  plan.steps = arr(plan.steps).filter(row => obj(row).phase !== 'post');
-  beforeAcceptance(dir, project, 'motion');
+  beforeAcceptanceWithoutPost(dir, project);
 
   // The direction report is still on disk, without a current binding.
   expect(read(dir, reportPaths.direction).spec).toBe('rig-parts-check/1');

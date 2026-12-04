@@ -222,6 +222,7 @@ interface ComposeRun {
   characters: { id: string; build: string; files: RunFile[]; placement?: ComposeRunPlacement }[];
   plate: RunFile | null;
   plates: { name: string; path: string; sha256: string }[];
+  output_profile?: 'no-extremes';
 }
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const relativePath = (v: unknown): v is string => text(v) && !v.startsWith('/') && !v.includes('\\') && !/^[A-Za-z]:/.test(v) && v.split('/').every(p => p !== '' && p !== '.' && p !== '..');
@@ -232,11 +233,12 @@ const runPlacement = (v: unknown): v is ComposeRunPlacement => isObject(v as Jso
   && (v as JsonObject).canvas_clip === true && composeBounds((v as JsonObject).bounds) && composeBounds((v as JsonObject).clipped_bounds);
 const mandatoryRigFiles = ['parts.json', 'rig/rig.json', 'rig/motion.json'];
 const rigFile = (path: string): boolean => mandatoryRigFiles.includes(path) || path.startsWith('rig/images/');
-export function readComposeRun(bytes: Buffer, path: string, scene?: JsonObject): ComposeRun {
+export function readComposeRun(bytes: Buffer, path: string, scene?: JsonObject, allowedOutputProfile?: 'no-extremes'): ComposeRun {
   const bad = (): never => directionFail('DIRECTION_COMPOSE_RUN', path, 'retain the closed Parts rig-compose-run/1 record with scene, characters, plate and plates; compose again');
   let run: JsonObject;
   try { run = directionJson(bytes, path); } catch { return bad(); }
-  if (!closed(run, ['spec', 'scene', 'characters', 'plate', 'plates']) || run.spec !== 'rig-compose-run/1'
+  if (!closed(run, ['spec', 'scene', 'characters', 'plate', 'plates'], allowedOutputProfile ? ['output_profile'] : [])
+    || ('output_profile' in run && run.output_profile !== allowedOutputProfile) || run.spec !== 'rig-compose-run/1'
     || !runFile(run.scene) || !(run.plate === null || runFile(run.plate)) || !Array.isArray(run.characters) || !Array.isArray(run.plates)) return bad();
   const characters = objects(run.characters); const plates = objects(run.plates);
   if (characters.length !== run.characters.length || characters.length === 0 || new Set(characters.map(c => c.id)).size !== characters.length

@@ -16,9 +16,13 @@ permissions:
   contents: read
 
 jobs:
-  source-linked:
-    name: source-linked
+  source-shards:
+    name: source shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,32 +89,48 @@ jobs:
             git -C "$pkg" diff --exit-code
           done
       - name: Typecheck source workspace
+        if: matrix.shard == 1
         working-directory: create
         run: bun run typecheck
       - name: Lint source workspace
+        if: matrix.shard == 1
         working-directory: create
         run: bun run lint
-      # TEMPORARY (#1461): the full suite takes about 43 minutes in one serial job, so it
-      # does not gate pull requests until #1461 shards it. It runs on pushes to main and
-      # on manual dispatch. #1461 restores it on pull_request.
-      - name: Run the fast pull-request set (generator table and census tests)
-        if: github.event_name == 'pull_request'
+      - name: Verify sibling source resolution and run assigned test files
         working-directory: create
         env:
-          RIG_CREATE_SOURCE_CI: '1'
-          RIG_CREATE_NETWORK: '1'
-        run: >-
-          bun --conditions=@rig-c/source test --timeout 30000
-          tests/generator-check-table.test.ts
-          tests/checks-catalogue.test.ts
-          tests/cli-writer-census.test.ts
-          tests/check-reads.test.ts
-          tests/step-plans.test.ts
-          tests/agent-guide.test.ts
-          tests/contract-dates.test.ts
-          tests/consumer-ci.test.ts
-          tests/release-provenance.test.ts
-      - name: Verify sibling source resolution and run full test suite
-        if: github.event_name != 'pull_request'
-        working-directory: create
+          RIG_CREATE_CI_SHARD: ${{ matrix.shard }}
+          RIG_CREATE_CI_RECEIPT: ${{ runner.temp }}/suite.json
         run: bun --conditions=@rig-c/source scripts/run-source-ci.ts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-ci-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite.json
+          if-no-files-found: error
+          overwrite: true
+
+  # Keep the required check independent of the matrix job names.
+  source-linked:
+    name: source-linked
+    needs: source-shards
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every source shard succeeded
+        if: ${{ always() && (cancelled() || needs.source-shards.result != 'success') }}
+        env:
+          SHARD_RESULT: ${{ needs.source-shards.result }}
+        run: |
+          echo "::error::Source shards did not all succeed (matrix=$SHARD_RESULT)"
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: source-ci-shard-*
+          path: ${{ runner.temp }}/ci-receipts
+      - name: Verify exact source coverage and child observations across all shards
+        run: bun scripts/run-source-ci.ts --verify-shards "$RUNNER_TEMP/ci-receipts"

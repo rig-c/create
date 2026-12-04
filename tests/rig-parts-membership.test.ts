@@ -385,7 +385,10 @@ test.each([[0, false], [1, true]] as const)('split rig review with %i changed pa
 
 test('next lists added, removed and changed Parts through publication and owner relay on a stored rig', () => {
   const removedName = 'retired_part';
-  const { dir, addedName, changedName, publicationId, result, acknowledge, displayParts } = seedSplitReview('pixels', removedName);
+  const { dir, addedName, changedName, publicationId, result, acknowledge, displayParts, actSha } = seedSplitReview('pixels', removedName);
+  // Keep the owner's receipt for the membership comparison and resolve the separate comment obligation.
+  invoke(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change',
+    '--reason', 'Keep the displayed Parts. The comment requested no change.');
   const projectPath = join(dir, 'project.json');
   const original = readFileSync(projectPath);
   const version = publicationVersionHash(original, result);
@@ -418,6 +421,8 @@ test('next lists added, removed and changed Parts through publication and owner 
   (project.comments as JsonObject[]).push(commentEntry(act, 'user', null));
   receipts.push({ ...receipts[0]!, actId: act.actId, comment: 1, bytes: latestBytes, sha256: jobHash(latestBytes) });
   write(dir, 'project.json', project);
+  invoke(dir, 'comment', '--close', '1', '--act-sha256', jobHash(latestBytes), '--no-change',
+    '--reason', 'Keep the displayed Parts. The comment requested no change.');
   const afterComment = invoke<NextReport>(dir, 'next');
   expect([...afterComment.refusals, ...(afterComment.warnings ?? [])].map(finding => finding.code)).toContain(CODE);
   expect(afterComment.moves.some(move => move.command?.includes('--parts-publication part-display-current'))).toBe(true);

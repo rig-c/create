@@ -341,7 +341,9 @@ test('#1064 closing with a changed shown file binds the comment, act and file ha
   const afterClose = nextProject(dir, testClock.now());
   expect(afterClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
   expect(afterClose.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
-  expect(afterClose.moves).toEqual(beforeClose.moves);
+  // Closing removes only the open comment's moves.
+  expect(beforeClose.moves.some(move => move.field === 'comments[0]')).toBe(true);
+  expect(afterClose.moves).toEqual(beforeClose.moves.filter(move => !move.field.startsWith('comments[')));
   const closeJson = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
   expect(closeJson.comments).toEqual(afterClose.comments);
   expect(nextCommand([dir], testClock.now()).stdout).not.toContain('comment comments[0]');

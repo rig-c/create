@@ -55,7 +55,8 @@ async function nextWhileServing(root: string): Promise<NextReport> {
     process.exitCode = main(['next', ${JSON.stringify(root)}, '--json'], ${CANDIDATE_NOW});`;
   const child = Bun.spawn([process.execPath, SOURCE_CONDITION_FLAG, '-e', script], { stdout: 'pipe', stderr: 'pipe' });
   const [exit, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-  expect({ exit, stderr }).toEqual({ exit: 0, stderr: '' });
+  // The candidate fixture is the generated worked example, so next names its seeded publications.
+  expect({ exit, stderr }).toEqual({ exit: 0, stderr: 'generated example: publications are seeded\n' });
   return JSON.parse(stdout) as NextReport;
 }
 

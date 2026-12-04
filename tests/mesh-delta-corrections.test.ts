@@ -158,7 +158,7 @@ test('#1309 a retained mesh revision replays byte-identically at the cutoff and 
   const before = readFileSync(f.record);
   const receipt = readFileSync(join(paths.rig, 'remesh.json'));
   const dirs = readdirSync(f.derived);
-  const replayed = [{ status: 'replayed', code: null, object: null }];
+  const replayed = [{ status: 'replayed', code: null, object: null }] as const;
   expect(applyMeshDeltaCorrections(f.dir, f.act, paths, cutoff)).toEqual(replayed);
   expect(applyMeshDeltaCorrections(f.dir, f.act, { ...paths, rig: copiedRig }, cutoff)).toEqual(replayed);
   expect(() => applyMeshDeltaCorrections(f.dir, f.act, f.paths, cutoff)).toThrow(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY' }));
@@ -248,7 +248,7 @@ test('mesh-only act records both attachments once and adopts their final chained
   const replay = [
     { status: 'superseded', code: 'REMESH_DELTA_ACT_SUPERSEDED', object: join(f.dir, revision, 'remesh.json'), detail: 'the current revision moved past that edit' },
     { status: 'replayed', code: null, object: null },
-  ];
+  ] as const;
   expect(applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig: revision }, now)).toEqual(replay);
   expect(applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig: revision }, Date.parse(CORRECTION_LEGACY_VIEW_SINCE))).toEqual(replay);
   expect(readFileSync(f.record)).toEqual(before);

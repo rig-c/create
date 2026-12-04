@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { nextProject } from '../src/next.ts';
 import { INPUT_PAINTING_BORDER_SINCE } from '../src/painting-opacity.ts';
 import { checkProject, testClock } from './clock.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 import { cli, gitEnv, tempDir } from './helpers.ts';
 
 const warning = 'INPUT_PAINTING_BORDER_TRANSPARENT';
@@ -72,7 +73,7 @@ for (const { label, bytes, warns } of cases) {
     const root = tempDir();
     const dir = join(root, 'project');
     const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
-    expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+    expect(dispatchCli(['init', dir, '--no-install'], root, testClock.now(), env).code).toBe(0);
     writeFileSync(join(dir, painting), bytes);
     const result = cli(['input', 'add', painting, '--painting', '--origin', origin, '--json'], dir, env);
     expect(result.code).toBe(0);
@@ -110,7 +111,7 @@ test('#1389 input add --painting refuses at the cutoff without changing project.
   const root = tempDir();
   const dir = join(root, 'project');
   const env = gitEnv();
-  expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+  expect(dispatchCli(['init', dir, '--no-install'], root, testClock.now(), env).code).toBe(0);
   const bytes = paintingPng(13);
   writeFileSync(join(dir, painting), bytes);
   const project = join(dir, 'project.json');
@@ -130,7 +131,7 @@ test('#1356 input add --painting keeps the legacy plain success line', () => {
   const root = tempDir();
   const dir = join(root, 'project');
   const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
-  expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+  expect(dispatchCli(['init', dir, '--no-install'], root, testClock.now(), env).code).toBe(0);
   const bytes = paintingPng(13);
   writeFileSync(join(dir, painting), bytes);
   const result = cli(['input', 'add', painting, '--painting', '--origin', origin], dir, env);
@@ -148,11 +149,11 @@ for (const { label, at } of [
     const root = tempDir();
     const dir = join(root, 'project');
     const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
-    expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+    expect(dispatchCli(['init', dir, '--no-install'], root, testClock.now(), env).code).toBe(0);
     const bytes = paintingPng(13);
     const source = join(dir, painting);
     writeFileSync(source, bytes);
-    const added = cli(['input', 'add', painting, '--origin', origin, '--json'], dir, env);
+    const added = dispatchCli(['input', 'add', painting, '--origin', origin, '--json'], dir, testClock.now(), env);
     expect(added).toMatchObject({ code: 0, stderr: '' });
     const entry = inputEntry(bytes);
     expect(JSON.parse(added.stdout)).toEqual(entry);
@@ -188,10 +189,10 @@ for (const { label, declaredAt } of [
     const root = tempDir();
     const dir = join(root, 'project');
     const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
-    expect(cli(['init', dir, '--no-install'], root, env).code).toBe(0);
+    expect(dispatchCli(['init', dir, '--no-install'], root, testClock.now(), env).code).toBe(0);
     const bytes = paintingPng(13);
     writeFileSync(join(dir, painting), bytes);
-    expect(cli(['input', 'add', painting, '--origin', origin, '--json'], dir, env))
+    expect(dispatchCli(['input', 'add', painting, '--origin', origin, '--json'], dir, testClock.now(), env))
       .toMatchObject({ code: 0, stderr: '' });
     const project = join(dir, 'project.json');
     const before = JSON.parse(readFileSync(project, 'utf8'));

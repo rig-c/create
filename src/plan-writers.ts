@@ -91,7 +91,8 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   if (opts['--reason'] && action !== 'revise') usage('--reason belongs only to revise');
   if (amendingBar && (Object.keys(patch).length || !opts['--reason-file'] || !opts['--quote-file'])) usage('bar-amend needs reason-file and quote-file and takes no authored step fields');
   if (amendingBar !== (opts['--bar-file'] !== undefined)) usage('bar-amend requires bar-file; other actions do not accept it');
-  if (!amendingBar && (opts['--reason-file'] || opts['--quote-file'] || opts['--rule-file'])) usage('reason-file and quote-file belong only to bar-amend');
+  const amendFlag = ['--reason-file', '--quote-file', '--rule-file'].find(flag => opts[flag]);
+  if (!amendingBar && amendFlag) usage(`${amendFlag.slice(2)} belongs only to bar-amend`);
   const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file', ...(opts['--rule-file'] ? ['--rule-file'] : [])] : [];
   if (inputFlags.some(flag => opts[flag] === '-')) usage('bar-amend needs retained files, not shared stdin');
   const inputs = inputFlags.map(flag => ({ file: opts[flag]!, text: readVerbatim(opts[flag]!) }));

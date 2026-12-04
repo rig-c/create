@@ -2015,17 +2015,8 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | --- | --- | --- |
 | `BAR_AMENDMENT_INVALID` | plan.bar_amendments contains malformed, duplicate, future, hash-mismatched, out-of-order or generation-unbound entries; the entire journal grants no effective bar | Restore the original journal and use plan bar-amend. |
 | `BAR_AMENDMENT_RULE_INVALID` | The typed rule file is malformed or uses an unsupported producer metric, selector, comparator or threshold | Supply a `rig-parts-visible-sway/1` rule through `plan bar-amend --rule-file`. |
-| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
-| `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
-| `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
-| `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |
-| `VISIBLE_SWAY_STALE` | The reading cannot be tied to its recorded report and model SHA-256 | Restore the exact report and model or produce and record fresh evidence. |
-| `VISIBLE_SWAY_SUBJECT_MISMATCH` | The producer selected a different character, part, slot or attachment than the owner rule | Correct the Parts requirement selector and record a fresh report. |
-| `VISIBLE_SWAY_THRESHOLD_MISMATCH` | The producer used a different threshold than the owner rule | Use the threshold from the owner rule and record a fresh report. |
-| `VISIBLE_SWAY_UNMEASURED` | The required reading is a producer SKIP | Resolve the producer's reason and record a measured result. |
-| `VISIBLE_SWAY_FAILED` | The producer measured visible sway and issued FAIL on the active owner rule | Correct the output and record a passing Parts check. |
 | `BAR_AMENDMENT_SCOPE` | the selected step is finished or lacks an original bar | Select one unfinished step with a bar. |
-| `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words or amended bar for the same step hash and generation | Preserve the original entry and replay its original input files. |
+| `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words, amended bar or typed rule for the same step hash and generation; a different rule for the same step and generation conflicts like different words | Preserve the original entry and replay its original input files. |
 | `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and its exact recorded inputs. |
 | `CHECKPOINT_WITHDRAWAL_SCOPE` | Retired writer refusal. Older Create releases required an enabled unfinished checkpoint to withdraw. |
 | `CHECKPOINT_WITHDRAWAL_CONFLICT` | Retired writer refusal. Preserve the original withdrawal entry and exact words. |
@@ -2601,6 +2592,26 @@ recording Parts, then re-applying the replacements in their recorded order.
 | Code | Finding and remedy |
 | --- | --- |
 | `POST_REBUILD_ANSWERS_CARRIED` | WARN from `next` after a rig rebuild. It names the recorded answers whose checks passed, the values or bindings compared, and which answers are carried pending compose. Complete the current motion and compose steps to verify the pending answers before recording direction. If Parts refuses, read the failure code in the terminal, register fresh option sets for `camera_depth` and `post_composition` with `interview-options`, and re-answer both with the owner. |
+
+### Visible sway readings
+
+`record rig` and `record direction` read the `visible_sway` block of the bound
+Parts check report (`rig-parts-visible-sway/1`). The block is held to the
+closed shape and key order Parts writes. A recorded reading stamps
+`visible_sway_required` on the output, and an owner rule recorded with
+`plan bar-amend --rule-file` is evaluated against the bound reading.
+
+| Code | Fires when | Remedy |
+| --- | --- | --- |
+| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
+| `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
+| `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
+| `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |
+| `VISIBLE_SWAY_STALE` | The reading cannot be tied to its recorded report and model SHA-256 | Restore the exact report and model or produce and record fresh evidence. |
+| `VISIBLE_SWAY_SUBJECT_MISMATCH` | The producer selected a different character, part, slot or attachment than the owner rule | Correct the Parts requirement selector and record a fresh report. |
+| `VISIBLE_SWAY_THRESHOLD_MISMATCH` | The producer used a different threshold than the owner rule | Use the threshold from the owner rule and record a fresh report. |
+| `VISIBLE_SWAY_UNMEASURED` | The required reading is a producer SKIP | Resolve the producer's reason and record a measured result. |
+| `VISIBLE_SWAY_FAILED` | The producer measured visible sway and issued FAIL on the active owner rule | Correct the output and record a passing Parts check. |
 
 ## Scratch folder bindings
 

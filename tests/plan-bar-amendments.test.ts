@@ -130,6 +130,13 @@ test('missing inputs, conflicting flags, locks and conflicting replay leave byte
   unchanged(dir, 'BAR_AMENDMENT_CONFLICT', () => planCommand(command));
 });
 
+test.each(['--reason-file', '--quote-file', '--rule-file'])('%s on another plan action is refused by its own name', flag => {
+  const dir = project(); fs.writeFileSync(join(dir, 'input.txt'), 'Words.');
+  unchanged(dir, 'PLAN_OPTION_INVALID', () => planCommand(['revise', 'assemble', dir, '--by', 'operator', '--does', 'Assemble.', flag, join(dir, 'input.txt')]));
+  expect(() => planCommand(['revise', 'assemble', dir, '--by', 'operator', '--does', 'Assemble.', flag, join(dir, 'input.txt')]))
+    .toThrow(`${flag.slice(2)} belongs only to bar-amend`);
+});
+
 test('input drift while acquiring the plan lock refuses and releases only its owned lock', () => {
   const dir = project(); const command = args(dir); const originalOpen = fs.openSync;
   const intercept = spyOn(fs, 'openSync').mockImplementation((...parameters: Parameters<typeof fs.openSync>) => {

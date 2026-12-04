@@ -1,4 +1,4 @@
-import { expect, setSystemTime, test } from 'bun:test';
+import { beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -629,15 +629,30 @@ async function expectReviewAwait(dir: string, actId: string): Promise<void> {
   expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
 }
 
+function copyAcceptedProject(root: string): string {
+  const dir = join(realpathSync(root), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  return dir;
+}
+
+async function publishDirectionForReview(dir: string): Promise<JobOwnerHost> {
+  const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, LIVE_REVIEW_CUTOFF - 2);
+  try {
+    await openCurrentPublication(dir, host, 'direction', LIVE_REVIEW_CUTOFF - 2);
+    return host;
+  } catch (error) {
+    host.stop();
+    throw error;
+  }
+}
+
 test.each([['before', -1], ['at', 0]] as const)(
   '#1490 shares live Review findings %s the cutoff and withholds the handoff move', async (_label, offset) => {
-    const dir = join(realpathSync(tempDir()), 'project');
-    cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
-    const host = await openCreateJob(dir, { id: 'synthetic-owner', role: 'owner' }, LIVE_REVIEW_CUTOFF - 2);
+    const dir = copyAcceptedProject(tempDir());
+    const host = await publishDirectionForReview(dir);
     const projectFile = join(dir, 'project.json');
     const finding = { code: 'OUTPUT_COMMENT_UNINGESTED', path: 'review_acts' };
     try {
-      await openCurrentPublication(dir, host, 'direction', LIVE_REVIEW_CUTOFF - 2);
       const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF + offset);
       const before = readFileSync(projectFile);
       const checked = await liveCli(dir, ['interview', '--check']);
@@ -656,51 +671,22 @@ test.each([['before', -1], ['at', 0]] as const)(
       }
       await expectReviewAwait(dir, actId);
       expect(readFileSync(projectFile)).toEqual(before);
+    } finally { host.stop(); }
+  },
+);
 
-      if (offset === 0) {
-        const ingested = await liveCli(dir, ['comment', '--from-review', actId]);
-        expect(ingested.code, ingested.stderr || ingested.stdout).toBe(0);
-        const receipt = obj(arr(load(projectFile).review_acts).at(-1));
-        expect(receipt).toMatchObject({ actId, kind: 'comments', comment: 0 });
-        expectParityResults(
-          await liveCli(dir, ['interview', '--check']),
-          await liveCli(dir, ['handoff']),
-          [OPEN_COMMENT],
-        );
-
-        const current = join(dir, 'outputs/direction');
-        const staged = join(dir, 'outputs/direction.next');
-        cpSync(current, staged, { recursive: true });
-        const frames = join(staged, 'check/idle_frames');
-        rmSync(frames, { recursive: true });
-        mkdirSync(frames);
-        const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
-        const rendered = await liveCommand(frames, [process.execPath, core, 'render', '--candidate', '../build', '--animation', 'idle',
-          '--fps', '12', '--max', '640', '--geometry', '--out', '.', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
-        { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(LIVE_REVIEW_CUTOFF / 1000)) });
-        expect(rendered.code, rendered.stderr || rendered.stdout).toBe(0);
-        expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
-        const recorded = await liveCli(dir, ['record', 'direction', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json']);
-        expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
-        const after = binding(dir, `outputs/direction/${RENDER_RUN}`);
-        const closed = await liveCli(dir, ['comment', '--close', '0', '--act-sha256', String(receipt.sha256),
-          '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
-        expect(closed.code, closed.stderr || closed.stdout).toBe(0);
-        expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
-        const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
-        expect(clear.code, clear.stderr || clear.stdout).toBe(0);
-        expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
-        const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
-        expect(ready.code, ready.stderr || ready.stdout).toBe(0);
-        expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
-      }
+test.each([['before', LIVE_REVIEW_CUTOFF - 1], ['after', LIVE_NOW + 1]] as const)(
+  '#1490 shares the stopped Review host finding %s the cutoff', async (_label, at) => {
+    const dir = copyAcceptedProject(tempDir());
+    const host = await publishDirectionForReview(dir);
+    try {
+      if (at < LIVE_REVIEW_CUTOFF) await submitDirectionComment(host, at);
     } finally { host.stop(); }
 
     const unavailable = { code: 'JOB_ACTS_READ_REFUSED', path: 'project.json' };
-    const offlineAt = offset < 0 ? LIVE_REVIEW_CUTOFF - 1 : LIVE_NOW + 1;
-    const checked = await liveCli(dir, ['interview', '--check'], offlineAt);
-    const handedOff = await liveCli(dir, ['handoff'], offlineAt);
-    if (offset < 0) {
+    const checked = await liveCli(dir, ['interview', '--check'], at);
+    const handedOff = await liveCli(dir, ['handoff'], at);
+    if (at < LIVE_REVIEW_CUTOFF) {
       expect(checked.code, checked.stderr || checked.stdout).toBe(0);
       expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
       expect(JSON.parse(checked.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
@@ -710,3 +696,53 @@ test.each([['before', -1], ['at', 0]] as const)(
     }
   },
 );
+
+describe('#1490 recorded Review comment closure', () => {
+  let dir: string;
+
+  beforeAll(async () => {
+    dir = copyAcceptedProject(tempDir(undefined, { scope: 'suite' }));
+    const current = join(dir, 'outputs/direction');
+    const staged = join(dir, 'outputs/direction.next');
+    cpSync(current, staged, { recursive: true });
+    const frames = join(staged, 'check/idle_frames');
+    rmSync(frames, { recursive: true });
+    mkdirSync(frames);
+    const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
+    const rendered = await liveCommand(frames, [process.execPath, core, 'render', '--candidate', '../build', '--animation', 'idle',
+      '--fps', '12', '--max', '640', '--geometry', '--out', '.', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
+    { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(LIVE_REVIEW_CUTOFF / 1000)) });
+    expect(rendered.code, rendered.stderr || rendered.stdout).toBe(0);
+    expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
+  }, 30_000);
+
+  test('ingesting and closing with a changed after-hash restores check and handoff', async () => {
+    const host = await publishDirectionForReview(dir);
+    try {
+      const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF);
+      const ingested = await liveCli(dir, ['comment', '--from-review', actId]);
+      expect(ingested.code, ingested.stderr || ingested.stdout).toBe(0);
+      const receipt = obj(arr(load(join(dir, 'project.json')).review_acts).at(-1));
+      expect(receipt).toMatchObject({ actId, kind: 'comments', comment: 0 });
+      expectParityResults(
+        await liveCli(dir, ['interview', '--check']),
+        await liveCli(dir, ['handoff']),
+        [OPEN_COMMENT],
+      );
+
+      const recorded = await liveCli(dir, ['record', 'direction', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json']);
+      expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+      const after = binding(dir, `outputs/direction/${RENDER_RUN}`);
+      const closed = await liveCli(dir, ['comment', '--close', '0', '--act-sha256', String(receipt.sha256),
+        '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
+      expect(closed.code, closed.stderr || closed.stdout).toBe(0);
+      expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
+      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      expect(clear.code, clear.stderr || clear.stdout).toBe(0);
+      expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
+      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
+      expect(ready.code, ready.stderr || ready.stdout).toBe(0);
+      expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+    } finally { host.stop(); }
+  });
+});

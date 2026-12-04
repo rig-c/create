@@ -1026,7 +1026,7 @@ test('record rig accepts the chest Parts replacement before any owner Parts disp
   const manifestPath = `${CHEST_PARTS}/parts.json`;
   const handoff = asArray(project.advances).filter(isObject).map(move => move.parts_check).find(isObject)!;
   const reportPath = String(handoff.path);
-  expect(jobHash(readFileSync(join(root, reportPath)))).toBe(handoff.sha256);
+  expect(handoff.sha256).toBe(jobHash(readFileSync(join(root, reportPath))));
   const earlierNames = (readJson(root, reportPath).parts as JsonObject).primary as string[];
   const currentNames = asArray(readJson(root, manifestPath).parts).filter(isObject).map(part => part.name);
   expect(currentFileBinding(project, 'parts', manifestPath)?.sha256).toBe(jobHash(readFileSync(join(root, manifestPath))));

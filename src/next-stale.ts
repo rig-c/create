@@ -10,7 +10,7 @@ import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences, releaseAfter } from './config-inputs.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
-import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentMotionSetBinding, currentRigFileBinding, currentRigRun, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, treeFiles, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentMotionSetBinding, currentRigFileBinding, currentRigRun, currentShapeFindings, isMotionFramesReport, isRunRecordFile, matchesCurrentPartsAssembly, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, treeFiles, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import { ledgerRows, liveRows } from './fix-ledger.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
@@ -249,13 +249,13 @@ function rebuildCheckArgs(root: string, rig: string, receipt: string, record: Js
   return args;
 }
 
-function verifiedRigConfig(root: string, config: JsonObject | undefined): { path: string; bytes: Buffer } | undefined {
+function verifiedRigConfig(root: string, config: JsonObject | undefined, allowEditedBytes = false): { path: string; bytes: Buffer } | undefined {
   const path = config?.path;
   if (typeof path !== 'string' || /[\\:\0]/.test(path) || path.startsWith('-') || within(path, RIG_STAGE) || within(path, RIG_ROOT)) return;
   try {
     const bytes = readFileSync(literalFile(root, path));
-    if (sha256(bytes) === config?.sha256 && isPartsRigConfig(root, path, bytes)) return { path, bytes };
-  } catch { /* The config must be a literal file with the expected bytes. */ }
+    if ((allowEditedBytes || sha256(bytes) === config?.sha256) && isPartsRigConfig(root, path, bytes)) return { path, bytes };
+  } catch { /* A replay config must be a literal, readable file. */ }
 }
 
 function stagedRigMove(dir: string, root: string, partsNode: JsonObject, partsStale: boolean, quote: ShellWord,
@@ -461,10 +461,18 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const priorParts = inputs.filter(input => input.path === PARTS_ROOT);
     if (priorParts.length !== 1 || (!replaced && priorParts[0]?.sha256 !== partsNode.files_sha256)) return;
     const configPath = receiptInputPath(RIG_ROOT, String(rig.config.path));
+    const recordedConfigHash = rig.config.sha256;
     const configs = inputs.filter(input => input.path === configPath);
-    if (configs.length !== 1 || configs[0]?.sha256 !== rig.config.sha256) return;
-    const config = verifiedRigConfig(root, amendedConfig ?? configs[0]);
+    if (configs.length !== 1 || configs[0]?.sha256 !== recordedConfigHash) return;
+    // An ordinary split rebuild can use edits at the uniquely bound config path.
+    // Amendments and Parts replacement retain their existing hash requirements.
+    const allowEditedConfig = amendedConfig === undefined && !replaced
+      && inputs.filter(input => input.sha256 === recordedConfigHash).length === 1;
+    const config = verifiedRigConfig(root, amendedConfig ?? configs[0], allowEditedConfig);
     if (!config || !builtFromNameAllowed(config.path)) return;
+    const configHash = sha256(config.bytes);
+    const editedConfig = allowEditedConfig && configHash !== recordedConfigHash;
+    if (editedConfig && !matchesCurrentPartsAssembly(root, partsNode, config.path)) return;
     // The split rig stamp omits --idle-keys and gate packing flags. For a
     // config without meshes they do not select mesh controls or a motion-gate
     // mesh candidate. Run the rig's default gate and replay the check's own flags.
@@ -484,7 +492,11 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const move = stagedRigMove(dir, root, partsNode, partsStale, quote, { act, receipt, config: config.path, checkArgs,
       partsDigest: { sha256: digest, replacement: replaced } });
     if (move.command !== null) warnReplayVersion('rig', receipt, check, partsPackage, warnings);
-    return move;
+    return editedConfig ? withRecoveryHashes(root, move, [
+      { path, sha256: sha256(bytes) },
+      { path: receipt, sha256: sha256(bound.bytes) },
+      { path: config.path, sha256: configHash },
+    ], quote) : move;
   } catch { /* Preserve the manual rebuild guidance when the split recipe cannot be verified. */ }
 }
 

@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray as arr, checkProject, isObject } from '../src/check.ts';
-import { isRunRecordFile, treeFiles } from '../src/current.ts';
+import { isRunRecordFile, sha256, treeFiles } from '../src/current.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
@@ -88,6 +88,80 @@ function produce(dir: string, configPath: string, partsPath: string) {
     '--source', 'inputs/painting.png', '--page-edges', 'free', '--pack-shape', 'polygon',
     '--requirements', requirements, '--no-extremes']);
 }
+
+function editMotion(dir: string, amp: number) {
+  const value = json(dir, config);
+  obj(arr(obj(value.motion).tracks)[0]).amp = amp;
+  write(dir, config, value);
+}
+
+test('next rebuilds a recorded split rig after a direct edit to its config', () => {
+  const dir = fixture();
+  const before = readFileSync(join(dir, 'project.json'));
+  const motionBefore = readFileSync(join(dir, rig, 'motion.json'));
+  editMotion(dir, 1);
+
+  const report = next(dir);
+  expect(report.refusals).toEqual([]);
+  expect(report.warnings).toContainEqual(expect.objectContaining({
+    code: 'OUTPUT_STALE', path: 'current.rig', message: expect.stringContaining(config),
+  }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  const move = report.moves.find(entry => entry.field === 'current.rig');
+  const command = move?.runnable_command ?? move?.command;
+  if (!command) throw new Error(`Expected a rig rebuild command, got ${JSON.stringify(move)}`);
+  expect(command).toContain(`rig-parts rig --config ${config} --parts ${parts} --out ${stage}`);
+  expect(command).toContain(`rig-parts check --rig ${stage} --out ${stage}/check --parts ${parts} --source inputs/painting.png --page-edges free --pack-shape polygon --requirements ${requirements} --no-extremes`);
+  expect(command).toContain(`rig-create record rig ${shellWord(dir)} --from ${stage} --config ${config}`);
+  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
+
+  execute(dir, ['/bin/sh', '-c', command]);
+  expect(existsSync(join(dir, stage))).toBe(false);
+  expect(readFileSync(join(dir, rig, 'motion.json'))).not.toEqual(motionBefore);
+  expect(arr(currentRig(dir).built_from)).toContainEqual({
+    path: config, sha256: sha256(readFileSync(join(dir, config))),
+  });
+  const repaired = next(dir);
+  expect(repaired.stage).toBe('accepted');
+  expect(repaired.refusals).toEqual([]);
+  expect(repaired.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+}, 60_000);
+
+test.each(['missing check receipt', 'changed check receipt', 'changed assembly settings'] as const)(
+  'next withholds split rig replay after a config edit with %s', mode => {
+    const dir = fixture();
+    editMotion(dir, 1);
+    const receipt = join(dir, rig, checkRun);
+    if (mode === 'missing check receipt') renameSync(receipt, `${receipt}.retained`);
+    else if (mode === 'changed check receipt') writeFileSync(receipt, readFileSync(receipt, 'utf8') + '\n');
+    else {
+      const value = json(dir, config);
+      obj(value.assemble).rig_scale = 2;
+      write(dir, config, value);
+    }
+    const report = next(dir);
+    expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+    const moves = report.moves.filter(entry => entry.field === 'current.rig');
+    expect(moves.every(move => move.command === null && move.runnable_command === undefined)).toBe(true);
+    expect(existsSync(join(dir, stage))).toBe(false);
+  },
+);
+
+test('a further config edit invalidates the printed split replay before staging', () => {
+  const dir = fixture();
+  editMotion(dir, 1);
+  const move = next(dir).moves.find(entry => entry.field === 'current.rig');
+  const command = move?.runnable_command ?? move?.command;
+  if (!command) throw new Error(`Expected a rig rebuild command, got ${JSON.stringify(move)}`);
+  editMotion(dir, 1.1);
+
+  const result = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, stdout: 'pipe', stderr: 'pipe',
+    env: { ...process.env, PATH: [dirname(process.execPath), process.env.PATH].join(delimiter) } });
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr.toString()).toContain(`${config} changed since next`);
+  expect(existsSync(join(dir, stage))).toBe(false);
+  expect(next(dir).moves.find(entry => entry.field === 'current.rig')?.command).toContain(`rig-parts rig --config ${config}`);
+});
 
 function warnOnly(dir: string, finding: typeof unstamped) {
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW });

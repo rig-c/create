@@ -1,5 +1,4 @@
 import type { JobPublicationV3 } from '@rig-c/review/job-host';
-import { isObject } from './check.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export interface PublishedInterviewSet {
@@ -16,6 +15,7 @@ export interface InterviewPublication {
 
 export const publicationIdentifier = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value);
 const sha256 = (value: unknown): boolean => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const isObject = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value);
 const utcInstant = (value: unknown): value is string => typeof value === 'string'
   && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 

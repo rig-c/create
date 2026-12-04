@@ -734,7 +734,7 @@ test('a bound current direction advances, signs in owner chat and reaches accept
     writeFileSync(config, Buffer.concat([configBytes, Buffer.from('\n')]));
     try {
       const stale = next(dir);
-      expect(stale.moves.map(move => move.field)).toEqual(rebuildTargets);
+      expect(stale.moves.map(move => move.field)).toEqual([...rebuildTargets, 'interview.step_plans[2].feedback']);
       expect(stale.awaits).not.toContain('project.stage');
     } finally {
       writeFileSync(config, configBytes);
@@ -797,6 +797,14 @@ test('a lapsed numbered direction verdict stays visible without a re-signoff gat
   expect(report).toMatchObject({ effective_stage: 'direction', refusals: [] });
   expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'REOPEN_VERDICT_LAPSED' }));
   expect(report.moves.some(move => move.field === 'signoffs')).toBe(false);
+  expect(report.moves.filter(move => move.field === 'current.direction')).toEqual([{
+    role: 'agent',
+    field: 'current.direction',
+    awaits: 'current.direction',
+    command: null,
+    act: expect.stringMatching(/current\.direction does not bind specs\/direction\/direction\.json\..*rig-create record direction/s),
+  }]);
+  expect(report.moves.some(move => /^rig-create job open .* --current direction(?:\s|$)/.test(move.command ?? ''))).toBe(false);
 });
 
 test('#1245 next names the registered config for an adopted rig when no rigging amendment changed a config', () => {

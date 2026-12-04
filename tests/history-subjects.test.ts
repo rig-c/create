@@ -216,6 +216,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   const decoder = new TextDecoder();
   let openOut = '';
   let boundJobId: string;
+  let publishedProjectBytes: Buffer;
   try {
     while (!openOut.includes('published (publication ')) {
       const chunk = await reader.read();
@@ -228,7 +229,7 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
     // 7. comment ingest & close, correction adopt/record/resolve, ledger add/retire, signoff, advance accepted
     const commentActId = '8a1b2c3d-1111-4222-8333-444455556666';
     const headCommit = git(walkRepo, 'rev-parse', 'HEAD^').trim();
-    const publishedProjectBytes = Buffer.from(git(walkRepo, 'show', `${headCommit}:project.json`), 'utf8');
+    publishedProjectBytes = Buffer.from(git(walkRepo, 'show', `${headCommit}:project.json`), 'utf8');
     const targetPath = join(walkDir, commentTarget);
     const beforeTargetSha = sha256(readFileSync(targetPath));
     const commentActBytes = JSON.stringify({

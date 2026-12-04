@@ -447,7 +447,11 @@ test('#1279 a completed old replay still checks and detects a broken historical 
   const project = readProject(dir);
   expect(arr(project.advances).slice(-4)).toEqual(oldReplay.advances);
   expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
-    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: historicalReplayWarnings(dir, project),
+    ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
+    warnings: [
+      ...historicalReplayWarnings(dir, project),
+      { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
+    ],
   });
   expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
   expect(nextProject(dir, now)).toMatchObject({ accepted: true, refusals: [] });

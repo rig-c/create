@@ -276,7 +276,7 @@ function* walkExampleCurrent(
     throw new Error('unexpected pending baseline move at acceptance');
   }
   const final = checkProject(dir, undefined, { now });
-  if (liveReview && !final.ok && final.holes.length) {
+  if (liveReview && !final.ok && final.holes?.length) {
     throw new Error(`check at accepted: ${JSON.stringify(final.holes.map(({ code, path }) => ({ code, path })))}`);
   }
   if (final.refusals.length || final.warnings.length) throw new Error(jsonBytes({ refusals: final.refusals, warnings: final.warnings } as unknown as Json));

@@ -75,6 +75,7 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
       { code: 'QUESTION_SET_STALE', path: 'interview.question_set' },
       { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
       { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+      { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
     ],
   });
   expect(nextProject(dir, now)).toMatchObject({

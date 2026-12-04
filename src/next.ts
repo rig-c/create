@@ -971,7 +971,7 @@ function previewAdvance(
   const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true, pendingPartsCheck });
   const refusals = newFindings(allowed, checked.refusals);
   if (refusals.length > 0) {
-    if (from === 'accepted' && target === 'accepted' && entry.direction_publication === undefined
+    if ((from === 'direction' || from === 'accepted') && target === 'accepted' && entry.direction_publication === undefined
       && refusals.length === 1 && refusals[0]?.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
       && !checked.holes?.length && openDirectionFeedback(checked).length === 0) {
       return NEEDS_DIRECTION_PUBLICATION;
@@ -1459,6 +1459,27 @@ function currentOpenMove(
 
 function currentOpenCommand(dir: string, kind: CurrentPublicationOutput): string {
   return `rig-create job open ${shellWord(dir)} --current ${kind} --reviewer '<reviewer>' --role owner`;
+}
+
+function directionPublicationRepairMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
+  const current = isObject(project.current) ? project.current : undefined;
+  const direction = current?.direction;
+  if (!isObject(direction) || asArray(direction.built_from).filter(isObject).some(entry => entry.path === CURRENT_DIRECTION_PATH)) return;
+  const field = 'current.direction';
+  const reason = `${ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED}: ${field} does not bind ${CURRENT_DIRECTION_PATH}.`;
+  let inputProblem = '';
+  try { currentSceneRig(dir, project); }
+  catch (error) {
+    if (!(error instanceof SceneError)) throw error;
+    inputProblem = `${error.code}: ${error.message}. `;
+  }
+  if (!inputProblem) {
+    const adoptedRig = isObject(current?.rig) && isObject(current.rig.adopted);
+    const repair = currentPostOutputMove(dir, project, 'direction', now, undefined, adoptedRig);
+    if (repair) return { ...repair, act: `${reason} ${repair.act}` };
+  }
+  return { role: 'agent', field, awaits: field, command: null,
+    act: `${reason} ${inputProblem}Restore valid recorded rig and motion inputs. Seal the Parts scene with rig-create scene write and the take with rig-create direction write. Run rig-parts compose into a fresh staging directory, then use rig-create record direction with the sealed spec and run next for publication.` };
 }
 
 function stagedBuild(dir: string, kind: 'parts' | 'rig', from: string): { config: string; packed: boolean } | undefined {
@@ -3249,18 +3270,19 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     return signoffs.some(s => s.stage === targetStage && s.checkpoint === null && liveSignoff(reopens, s.stage, s.at));
   };
-  const pushCurrentStageProgression = (): void => {
+  const pushCurrentStageProgression = (): boolean => {
     const reviewReady = !isPublishAdvanceStage(effectiveStage)
       || currentAdvanceOutputFinding(dir, project, effectiveStage, report) === undefined;
-    if (!reviewReady) return;
+    if (!reviewReady) return false;
     const noPost = postNotPassed({ items: allItems });
     const nextStage = stage === 'motion' ? (noPost ? 'accepted' : 'direction')
       : stage === 'direction' ? 'accepted'
         : effectiveStage === 'rigging-interview' || effectiveStage === 'rigging' ? 'motion'
           : effectiveStage === 'post-interview' ? (noPost ? 'accepted' : 'direction')
             : nextStageInOrder(project, effectiveStage, noPost);
-    const advCmd = nextStage !== null ? candidateAdvance(dir, project, nextStage, now) : null;
-    if (advCmd !== null && nextStage !== null) {
+    const candidate = nextStage !== null ? previewAdvance(dir, project, nextStage, now) : null;
+    if (candidate === NEEDS_DIRECTION_PUBLICATION) return true;
+    if (candidate !== null && nextStage !== null) {
       const planStep = stage === 'motion' || stage === 'direction' || stage === 'rigging'
         ? stage : undefined;
       const planMove = stagePlanMove(dir, project, effectiveStage, steps, planStep);
@@ -3270,10 +3292,11 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         role: 'agent',
         field: 'stage',
         awaits: 'project.stage',
-        command: advCmd,
+        command: candidate,
         act: `advance stage from ${canonicalProjectStage(stage)} to ${canonicalProjectStage(nextStage)}`,
       });
     }
+    return false;
   };
   const addCurrentReviewSignoff = (targetStage: string, field = 'signoffs', lapse?: NextLapse): void => {
     if (stage === PAUSED_STAGE || stageIndex(effectiveStage) < stageIndex(targetStage)) return;
@@ -3931,12 +3954,18 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
       if (currentPath) {
         if (effectiveStage === 'direction-review' || stage === 'direction' && postNotPassed({ items: allItems })) {
-          pushCurrentStageProgression();
+          const needsPublication = pushCurrentStageProgression();
           const required = !postNotPassed({ items: allItems }) && !acknowledgedDirectionCitation(dir, project);
           const lookMove = currentOpenMove(dir, project, report, 'direction', required);
           if (lookMove) {
             if (required) addAwait(lookMove.awaits);
             moves.push(lookMove);
+          } else if (needsPublication && moves.length === 0) {
+            const repair = directionPublicationRepairMove(dir, project, now);
+            if (repair) {
+              addAwait(repair.awaits);
+              moves.push(repair);
+            }
           }
         }
       } else if (!numberedReadOnly) {

@@ -9,6 +9,7 @@ import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { acceptedReviewVerdict } from '../src/review.ts';
 import { outputsHash, reviewPackageHash } from '../src/signoff-target.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
+import { inputCommand } from '../src/inputs.ts';
 /**
  * Project fixtures for `interview --check` tests: the filled example (or any
  * template) written to a fresh folder under the OS temp dir, mutated in place
@@ -439,4 +440,19 @@ export function resignAfterChange(dir: string, eventAt = '2030-01-01T00:00:00Z')
   const after = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
   if (JSON.stringify(asArray(after.signoffs).slice(0, asArray(before.signoffs).length)) !== JSON.stringify(before.signoffs)) throw new Error('Re-approval rewrote historical signatures');
   return dir;
+}
+
+/**
+ * Register the example chain's background plate, which its post_composition
+ * option sets offer, through `input add` (#1487: a relayed pick needs a record
+ * time for every input the set names).
+ */
+export function registerChainBackground(root: string, now: number): void {
+  const path = 'inputs/background.png';
+  const project = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
+  if (asArray(project.inputs).some(input => isObject(input) && input.path === path)) return;
+  mkdirSync(join(root, 'inputs'), { recursive: true });
+  cpSync(join(TEMPLATES_DIR, 'example-chain', path), join(root, path));
+  const result = inputCommand(['add', path, root, '--origin', 'synthetic background plate'], now);
+  if (result.exit !== 0) throw new Error(`input add ${path} exited ${result.exit}: ${result.stderr ?? ''}`);
 }

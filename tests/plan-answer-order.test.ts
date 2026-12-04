@@ -12,7 +12,7 @@ import { signoffCommand } from '../src/signoff.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { checkProject, testClock, TEST_NOW } from './clock.ts';
-import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, step, waypoint } from './fixtures.ts';
+import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, registerChainBackground, step, waypoint } from './fixtures.ts';
 import { cli, clockedCli, ownerChatArgs, run as runProcess, tempDir, treeDigest } from './helpers.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
 import { retainedPlanRequest } from './retained-plan-runtime.ts';
@@ -77,6 +77,7 @@ function prepare(phase: 'rig' | 'post') {
     item.guide = null;
   }
   write(root, project);
+  if (phase === 'post') registerChainBackground(root, T0 - 60_000);
   const env = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)),
     CODEX_HOME: tempDir('create-561-codex-') };
   const words = join(root, 'words.txt');
@@ -222,8 +223,9 @@ test('#561 stale steps block approval while the post interview continues', () =>
   testClock.set(T0);
   const other = join(root, 'other.txt');
   writeFileSync(other, 'Show the synthetic scene with a different framing.');
+  // The checkpoint's set was stored by an earlier release without a registration time.
   expect(choose('post_composition', compositionSet, 'other', '--other', `post_composition=${other}`))
-    .toMatchObject({ code: 0, stderr: '' });
+    .toMatchObject({ code: 0, stderr: expect.stringContaining('WARN POST_COMPOSITION_PICK_CHRONOLOGY: interview.post.items[post_composition].guide.choice.registered_at') });
   expect(checkProject(root).refusals.filter(finding => finding.code === STALE)).toEqual([]);
 
   draftAndAnswer(fixture, 'post');

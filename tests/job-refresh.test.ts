@@ -15,7 +15,7 @@ import type { Json, JsonObject } from '../src/templates.ts';
 import { testClock, interviewOptionsCommand, interviewAnswerCommand } from './clock.ts';
 import { optionContext } from '../src/choices.ts';
 import { clockedCli } from './helpers.ts';
-import { plantHistoricalAdvance } from './fixtures.ts';
+import { plantHistoricalAdvance, registerChainBackground } from './fixtures.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { locateParts } from '../src/parts-sections.ts';
@@ -895,6 +895,7 @@ test('#574 retained rig approval binds one signature, preserves words, replays b
   write(root, historicalInterview);
   expect(read(root).stage).toBe('post-interview');
   // Complete the newly entered interview through its writers, rather than hiding its three real holes.
+  registerChainBackground(root, testClock.now());
   writeFileSync(join(root, 'owner-post.txt'), 'Keep each displayed synthetic post choice.\r\n');
   for (const question of ['camera_depth', 'post_timing', 'post_composition']) {
     const set = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-chain/checkpoints/4-direction-post/evidence/interview', `${question}.json`), 'utf8')) as JsonObject;

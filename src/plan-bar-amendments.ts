@@ -150,10 +150,12 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
   }
   for (const carry of carries) {
     // The carried rule was active when the revise left the previous generation.
-    const entry = entries.find(row => sameReference(carry.carries, entryReference(row)) && row.schema === BAR_AMENDMENT_V2 && row.rule !== null);
+    // Entries replaced within one generation share its reference; the carry names the one still active then.
     const before = Number(carry.generation) - 1;
-    const replacedBefore = entry && [...superseded.entries()].some(([old, by]) => old === entry && Number(by.generation) <= before);
-    if (!entry || !boundAt(entry, before) || replacedBefore) {
+    const activeThen = entries.some(row => sameReference(carry.carries, entryReference(row)) && row.schema === BAR_AMENDMENT_V2
+      && row.rule !== null && boundAt(row, before)
+      && ![...superseded.entries()].some(([old, by]) => old === row && Number(by.generation) <= before));
+    if (!activeThen) {
       named(BAR_AMENDMENT_CARRY_INVALID, `plan.bar_carries[${asArray(plan.bar_carries).indexOf(carry)}]`, 'the carried rule was not the active owner rule when the step was revised; restore the reference plan revise wrote');
     }
   }
@@ -204,4 +206,28 @@ export function producerBarFinding(dir: string, project: JsonObject, step: JsonO
   if (!rule || !kind) return;
   const { reading, finding } = currentVisibleSway(dir, project, kind);
   return finding ?? evaluateVisibleSway(rule, reading, `plan.steps[${String(step.id)}].rule`);
+}
+
+/**
+ * The owner rules an acceptance cites: each typed rule with its state. An active rule carries the producer's outcome
+ * on its bound reading; a replaced or withdrawn one names the entry that superseded it, and a withdrawal its words.
+ */
+export function ownerRuleRows(dir: string, project: JsonObject, now: number): JsonObject[] {
+  const policy = readBarPolicy(project, [], now);
+  const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  const cite = (entry: JsonObject): JsonObject => ({ ...entryReference(entry), at: String(entry.at) });
+  return policy.entries.filter(entry => entry.schema === BAR_AMENDMENT_V2 && entry.rule !== null).map(entry => {
+    const row = { step: entryReference(entry).step, rule: entry.rule!, entry: cite(entry), verbatim: String(entry.verbatim) };
+    const by = policy.superseded.get(entry);
+    if (by) return by.rule === null ? { ...row, state: 'withdrawn', withdrawn_by: cite(by), words: String(by.verbatim) }
+      : { ...row, state: 'replaced', replaced_by: cite(by) };
+    const step = steps.find(candidate => candidate.id === row.step);
+    const kind = step && barRuleOutput(step);
+    const rule = readVisibleSwayRule(entry.rule);
+    if (!step || !kind || !rule || activeOwnerRule(project, step, now, policy) !== entry) return { ...row, state: 'inactive' };
+    const { reading, finding } = currentVisibleSway(dir, project, kind);
+    const unmet = finding ?? evaluateVisibleSway(rule, reading, `plan.steps[${row.step}].rule`);
+    const outcome = unmet === undefined ? 'PASS' : unmet.code === 'VISIBLE_SWAY_FAILED' ? 'FAIL' : unmet.code === 'VISIBLE_SWAY_UNMEASURED' ? 'SKIP' : undefined;
+    return { ...row, state: 'active', ...(outcome ? { outcome } : { code: unmet!.code }) };
+  });
 }

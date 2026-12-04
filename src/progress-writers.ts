@@ -19,7 +19,7 @@ import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransit
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, partsCheckLines, partsCheckRecord, recordedPartsCheck, type PendingPartsCheck } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
 import { collectAcceptanceOutcomes, measuredVisibleSway } from './unmeasured.ts';
-import { producerBarFinding } from './plan-bar-amendments.ts';
+import { ownerRuleRows, producerBarFinding } from './plan-bar-amendments.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const PROGRESS_HELP = `advance:
@@ -187,6 +187,8 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
       const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true);
       if (sway.length > 0) entry.measured = sway;
+      const ownerRules = ownerRuleRows(dir, project, now);
+      if (ownerRules.length > 0) entry.owner_rules = ownerRules;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
       // The candidate check below validates these closures before acceptance can be written.
       const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)

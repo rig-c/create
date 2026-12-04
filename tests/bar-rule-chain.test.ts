@@ -143,8 +143,9 @@ test.each([
   ['a missing rule', (p: JsonObject) => ({ step: 'geometry', sha256: stepHash(current(p)), generation: 1, carries: { step: 'geometry', sha256: '0'.repeat(64), generation: 0 } })],
   ['a rule superseded before the revise', (p: JsonObject) => {
     const first = obj(arr(obj(p.plan).bar_amendments)[0]);
+    revise(p, '2026-11-17T12:00:00Z', first);
     amend(p, '2026-11-18T00:00:00Z', { rule: { ...rule, threshold_px: 3 }, supersedes: entryReference(first) });
-    return { step: 'geometry', sha256: stepHash(current(p)), generation: 1, carries: entryReference(first) };
+    return { step: 'geometry', sha256: stepHash(current(p)), generation: 2, carries: entryReference(first) };
   }],
   ['keys out of order', (p: JsonObject) => {
     const first = obj(arr(obj(p.plan).bar_amendments)[0]);
@@ -155,7 +156,7 @@ test.each([
   amend(p, '2026-11-17T00:00:00Z', { rule });
   const reference = carry(p);
   revise(p, '2026-11-19T00:00:00Z');
-  obj(p.plan).bar_carries = [reference];
+  obj(p.plan).bar_carries = [...arr(obj(p.plan).bar_carries ?? []), reference];
   expect(codes(p).map(finding => finding.code)).toContain('BAR_AMENDMENT_CARRY_INVALID');
   expect(activeOwnerRule(p, current(p), NOW)).toBeUndefined();
 });

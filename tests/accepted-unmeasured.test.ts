@@ -663,7 +663,9 @@ function rerecordAcceptedDirection(dir: string): void {
 }
 
 /** Check and handoff (JSON and text) give the same findings; returns the check report. */
-function expectReaderParity(dir: string, refusals: JsonObject[], warnings: JsonObject[]) {
+type FindingText = { code: string; path: string; message: string };
+
+function expectReaderParity(dir: string, refusals: FindingText[], warnings: FindingText[]) {
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(checked.stage).toBe('accepted');
   expect(checked.refusals.map(({ code, path, message }) => ({ code, path, message }))).toEqual(refusals);

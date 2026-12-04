@@ -10,7 +10,7 @@ import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-w
 import { ingestedJobActs, jobActsText, pendingJobActs, pendingJobAsksForTarget, readHostActsAndAsks } from '../src/job-acts.ts';
 import { refusePendingJobAsks } from '../src/job-close.ts';
 import { listCreateJobActs, openCreateJob, openRecordPublication, publishPending, reconcileCreateJob } from '../src/job-host.ts';
-import { enqueuePublication, failPublication, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding } from '../src/job-outbox.ts';
+import { enqueuePublication, failPublication, jobHash, jobHostStateRoot, jobPrivateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
 import { fetchReviewAct, appendWithdrawalReceipt, buildDiscardActReceipt, reviewActTransport } from '../src/review-act.ts';
 import { nextProject } from '../src/next.ts';
 import { seedStoredInterviewPicksAnswer } from './historical-review-fixture.ts';
@@ -187,6 +187,66 @@ async function ownerPage(root: string, host: JobOwnerHost) {
 async function fetchPicks(root: string, actId: string) {
   return (await fetchReviewAct({ ...reviewActTransport(root, actId), kind: 'interview-picks' })).bytes;
 }
+
+test('#1422 owner chat cites the exact grouped option set and retains the Review publication clock', async () => {
+  const { root, host, now } = await open(undefined, false);
+  const [rigType, reference, seethrough] = questions.map(questionId => {
+    const path = `evidence/interview/${questionId}.json`;
+    const file = readFileSync(join(root, path));
+    const set = JSON.parse(file.toString('utf8')) as { id: string; drafted_at: string };
+    return { row: { questionId, setId: set.id, path, sha256: jobHash(file) }, draftedAt: set.drafted_at };
+  });
+  await openRecordPublication(root, host, [rigType.row.questionId, reference.row.questionId], false, now);
+  const { publicationId, publishedAt } = host.session.status().publication!;
+  const { jobId } = host.session;
+  if (!publishedAt) throw new Error('Review did not report the publication commit time');
+  expect(readAcknowledgedPublication(root, jobId, publicationId)?.interview).toEqual({
+    publishedAt,
+    sets: [rigType.row, reference.row],
+  });
+
+  const publishedMs = Date.parse(publishedAt);
+  const early = publishedMs - 1;
+  expect(Date.parse(reference.draftedAt)).toBeLessThan(early);
+  // Create's fixture clock can be ahead of Review's wall clock.
+  const writerNow = Math.max(now, publishedMs + 1_000);
+  const words = join(root, 'owner-words.txt');
+  writeFileSync(words, 'Use the displayed synthetic option.\n');
+  const answer = ({ questionId, path, sha256 }: typeof reference.row, saidAt: string, citedPublicationId = publicationId) =>
+    interviewAnswerCommand([questionId, root, '--set', path, '--sha256', sha256, '--by', 'user',
+      '--owner-chat', words, '--said-at', saidAt, '--relayed-by', 'synthetic-agent',
+      '--job', jobId, '--publication', citedPublicationId,
+      ...selections(root, questionId).flatMap(pick => ['--pick', `${pick.itemId}=${pick.optionId}`])], writerNow);
+
+  const before = bytes(root);
+  expect(() => answer(reference.row, new Date(early).toISOString()))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_PUBLICATION' }));
+  expect(bytes(root)).toEqual(before);
+  expect(() => answer(reference.row, publishedAt, randomUUID()))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_PUBLICATION_INVALID' }));
+  expect(bytes(root)).toEqual(before);
+  expect(() => answer(seethrough.row, publishedAt))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_PUBLICATION_INVALID' }));
+  expect(bytes(root)).toEqual(before);
+
+  const relays = [
+    { row: reference.row, saidAt: publishedAt },
+    { row: rigType.row, saidAt: new Date(publishedMs + 1).toISOString() },
+  ];
+  for (const { row, saidAt } of relays) answer(row, saidAt);
+  for (const { row: { questionId, setId, path, sha256 }, saidAt } of relays) {
+    const stored = item(root, questionId).raw as JsonObject;
+    expect(stored).toMatchObject({ said_at: saidAt, at: new Date(writerNow).toISOString() });
+    expect((stored.choice as JsonObject).publication).toEqual({
+      job_id: jobId,
+      publication_id: publicationId,
+      question: questionId,
+      set_id: setId,
+      option_set: { path, sha256 },
+      published_at: publishedAt,
+    });
+  }
+}, 30_000);
 
 test('#558 retires batch/from-review ingestion, seeds historical subset receipts, and republishes the remaining set against fresh project bytes', async () => {
   const sharedSetId = 'chain-rig_type';

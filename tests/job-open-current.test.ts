@@ -20,9 +20,9 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, posix } from 'node:path';
 import { shellWord } from '../src/shell-word.ts';
-import { asArray, isObject } from '../src/check.ts';
+import { asArray, checkProject, isObject } from '../src/check.ts';
 import { main } from '../src/cli.ts';
-import { outputSetHash, treeFiles } from '../src/current.ts';
+import { currentFileBinding, outputSetHash, RIG_PARTS_MEMBERSHIP_CHANGED, treeFiles } from '../src/current.ts';
 import {
   enqueuePublication,
   JOB_BINDING_FILE,
@@ -52,6 +52,7 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { ownerLanguageCommand } from '../src/owner-language-writer.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
+import { reviewedPartsAct } from '../src/review-act.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { createFixtureStore } from './fixture-cache.ts';
 import { run, treeDigest } from './helpers.ts';
@@ -290,6 +291,19 @@ async function produceChestParts(root: string): Promise<void> {
   ((assembly.assemble as JsonObject).plan as unknown[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
   writeFileSync(join(root, CHEST_ASSEMBLE), `${JSON.stringify(assembly, null, 2)}\n`);
   for (const command of CHEST_PARTS_COMMANDS) await runChestParts(root, command);
+}
+
+// Stage the chest Parts and the proposed rig config without building the rig, uncached.
+// The membership test inspects the project between this and buildAndRecordChestRig.
+async function stageChestRigInputs(root: string): Promise<void> {
+  await produceChestParts(root);
+  const parts = await runCli(root, ['record', 'parts', root, '--from', PENDING_CHEST_PARTS, '--config', CHEST_ASSEMBLE]);
+  expect(parts.exit, parts.stderr).toBe(0);
+  const assembly = readJson(root, CHEST_ASSEMBLE);
+  const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
+  writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
+  writeFileSync(join(root, CHEST_POINTS), `${JSON.stringify(CHEST_BUST)}\n`);
+  await runChestParts(root, CHEST_PROPOSE);
 }
 
 // Cache producer trees before each record command moves them. Every test still
@@ -1075,6 +1089,26 @@ test(
   25_000,
 );
 
+test('record rig accepts the chest Parts replacement before any owner Parts display', async () => {
+  const root = cloneExampleCurrent();
+  await stageChestRigInputs(root);
+  const project = readJson(root, 'project.json');
+  const manifestPath = `${CHEST_PARTS}/parts.json`;
+  const handoff = asArray(project.advances).filter(isObject).map(move => move.parts_check).find(isObject)!;
+  const reportPath = String(handoff.path);
+  expect(handoff.sha256).toBe(jobHash(readFileSync(join(root, reportPath))));
+  const earlierNames = (readJson(root, reportPath).parts as JsonObject).primary as string[];
+  const currentNames = asArray(readJson(root, manifestPath).parts).filter(isObject).map(part => part.name);
+  expect(currentFileBinding(project, 'parts', manifestPath)?.sha256).toBe(jobHash(readFileSync(join(root, manifestPath))));
+  expect(currentNames.toSorted()).toEqual([...earlierNames, 'skirt'].toSorted());
+  expect(reviewedPartsAct(project, manifestPath)).toBeUndefined();
+  expect(asArray(project.signoffs).filter(isObject).some(signoff => signoff.parts_publication !== undefined)).toBe(false);
+
+  await buildAndRecordChestRig(root);
+  const checked = checkProject(root, undefined, { now: NOW, readOnly: true });
+  expect(checked.refusals.map(finding => finding.code)).not.toContain(RIG_PARTS_MEMBERSHIP_CHANGED);
+}, 90_000);
+
 test('#1049 current rig publication binds chest seeds to its recorded non-default config', async () => {
   const root = cloneExampleCurrent();
   const key = chestFixtureKey(root);
@@ -1257,16 +1291,34 @@ test.each([
 
   const rebuilt = await buildAndRecordChestRig(root);
   expect(rebuilt.files_sha256).not.toBe(initialRig.files_sha256);
-  expect(rebuilt.files).toContainEqual(expect.objectContaining({
-    path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))),
-  }));
-  expect(jobHash(readFileSync(join(root, CHEST_MODEL)))).not.toBe(initialModel.sha256);
+  const rebuiltModel = { path: CHEST_MODEL, sha256: jobHash(readFileSync(join(root, CHEST_MODEL))) };
+  expect(rebuilt.files).toContainEqual(expect.objectContaining(rebuiltModel));
+  expect(rebuiltModel.sha256).not.toBe(initialModel.sha256);
   expect(readFileSync(join(root, DEFAULT_RIG_CONFIG))).toEqual(defaultConfigBytes);
+
+  const commentIndex = Number(receipt.comment);
+  expect(result.comment).toBe(`comments[${commentIndex}]`);
+  const closed = await runCli(root, [
+    'comment', '--close', String(commentIndex), root, '--act-sha256', actHash,
+    '--after', `${rebuiltModel.path}=${rebuiltModel.sha256}`, '--json',
+  ]);
+  expect(closed.exit, closed.stdout + closed.stderr).toBe(0);
+  expect(JSON.parse(closed.stdout)).toMatchObject({
+    comment: result.comment,
+    entry: { comment: commentIndex, act_sha256: actHash, by: 'agent', after: [rebuiltModel] },
+  });
   expect(readJson(root, 'project.json').review_acts).toEqual(project.review_acts);
+
   const checked = await runCli(root, ['interview', '--check', root, '--json']);
   expect(checked.exit, checked.stdout + checked.stderr).toBe(0);
-  const checkedProject = JSON.parse(checked.stdout) as { refusals: JsonObject[]; warnings: JsonObject[] };
+  const checkedProject = JSON.parse(checked.stdout) as {
+    comments?: JsonObject[]; refusals: JsonObject[]; warnings: JsonObject[];
+  };
   expect(checkedProject.refusals).toEqual([]);
+  expect(checkedProject.comments).toContainEqual(expect.objectContaining({
+    comment: commentIndex, act_sha256: actHash, status: 'earlier', closed: true,
+  }));
+  expect(checkedProject.warnings.map(finding => finding.code)).not.toContain('OUTPUT_COMMENT_OPEN');
   expect(checkedProject.warnings).not.toContainEqual(expect.objectContaining({
     code: 'OUTPUT_STALE', path: 'current.rig',
   }));

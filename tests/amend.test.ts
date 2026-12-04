@@ -138,8 +138,13 @@ describe('forward human amendments', () => {
   });
 
   test.each(['example-current/project.json', 'example-numbered/example-project.json'])('%s: a rigging motion-track amendment resets motion and post and preserves independent work', template => {
+    const current = template === 'example-current/project.json';
     const dir = fixture(p => {
-      if (template === 'example-numbered/example-project.json') {
+      if (current) {
+        // Exercise both stored forms regardless of which example bytes are installed.
+        step(p, 'motion').status = 'pending';
+        delete step(p, 'composition').status;
+      } else {
         // Add a distinct motion checkpoint so the paired constraints checkpoint controls the cutoff.
         const signature = arr(p.signoffs).map(obj).find(s => s.stage === 'rigging' && s.checkpoint === 'constraints')!;
         p.signoffs = [...arr(p.signoffs), { ...signature, checkpoint: 'motion' }];
@@ -151,7 +156,6 @@ describe('forward human amendments', () => {
     amendMotion(dir);
 
     const after = read(dir);
-    const current = template === 'example-current/project.json';
     const reset = current ? ['motion', 'composition'] : ['motion', 'camera', 'timing', 'composition'];
     const acceptance = obj(arr(before.advances).at(-1));
     for (const id of reset) {
@@ -163,10 +167,13 @@ describe('forward human amendments', () => {
       }
     }
     // Compare whole steps to verify retained history and unchanged independent work.
-    expect(after.plan).toEqual(current ? before.plan : { ...obj(before.plan), steps: arr(obj(before.plan).steps).map(raw => {
-      const prior = obj(raw);
-      return reset.includes(String(prior.id)) ? { ...prior, status: 'pending' } : prior;
-    }) });
+    const expectedPlan = structuredClone(obj(before.plan));
+    for (const prior of arr(expectedPlan.steps).map(obj)) {
+      if (!reset.includes(String(prior.id))) continue;
+      if (current) delete prior.status;
+      else prior.status = 'pending';
+    }
+    expect(after.plan).toEqual(expectedPlan);
     expect(after.stage).toBe(before.stage);
     expect(after.advances).toEqual(before.advances);
     expect(after.signoffs).toEqual(before.signoffs);

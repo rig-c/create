@@ -14,10 +14,13 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExt
 import { asArray, isObject, type Finding, type Step } from './check.ts';
 import { successfulBuildReportGates } from './build-report.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { compareMotionPlanFacts, recordedMotionPlanFacts, MOTION_PLAN_FACTS_SINCE } from './motion-plan.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
-import { laterAcknowledgedPartsDisplay } from './job-outbox.ts';
+import { currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, legacyPartsPublicationInventory, readAcknowledgedPublication, retainedPartsPublications, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication, type PublishedPartsInventory } from './job-outbox.ts';
+import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { retainedPartsInputs } from './parts-check.ts';
+import { sourceIdlePeriodBinding } from './post-timing.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
@@ -30,6 +33,8 @@ export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
 export const RIG_BUILD_WRAPPER_PNGS_SINCE = '2026-12-04T02:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
+export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
+export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 export const OUTPUT_CONFIG_UNAFFECTED = 'OUTPUT_CONFIG_UNAFFECTED';
 const CURRENT_INPUT_COVERAGE_CODES = new Set([
@@ -534,7 +539,7 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   if (hasWrapper) return warning;
 }
 
-function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
+export function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
   try {
     const file = regularProjectFile(dir, path);
     if (!file) return;
@@ -719,44 +724,232 @@ function partImageName(path: string, role: string): string | undefined {
   if (stem && role === 'alternate') return `alternate:${stem}`;
 }
 
-function reviewedPartImages(
-  dir: string, project: JsonObject, manifest: PartsFile, built: FileBinding, run: JsonObject,
-  display: NonNullable<NonNullable<ReturnType<typeof reviewedPartsAct>>['source']['parts']>,
-): Finding | undefined {
-  const shown = new Map<string, string>();
+type PartsPublication = Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'versionHash'> & { partsDisplay: AcknowledgedPartsDisplay };
+type RetainedPartsComparison = {
+  manifestSha: string;
+  images: Map<string, string>;
+  reviewed?: NonNullable<ReturnType<typeof reviewedPartsAct>>;
+  served?: Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'partsDisplay'>;
+};
+
+export interface RigPartsMembership {
+  finding: Finding;
+  canPublish: boolean;
+  imageEvidenceUnavailable?: true;
+  publication?: PartsPublication;
+  legacyClearance: boolean;
+}
+
+function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
+  const images = new Map<string, string>();
   for (const image of display.images ?? []) {
     if (image.role !== 'part' && image.role !== 'alternate') continue;
     const name = partImageName(image.path, image.role);
-    if (!name || shown.has(name)) return;
-    shown.set(name, image.sha256);
+    if (!name || images.has(name)) return;
+    images.set(name, image.sha256);
   }
-  if (shown.size === 0) return;
-  const consumed = new Map<string, string>();
-  const folder = posix.dirname(built.path);
-  const split = run.spec === 'rig-run/1';
-  const consumedFile = (relative: string): FileBinding | undefined => {
-    const path = posix.join(folder, relative);
-    const binding = currentFileBinding(project, split ? 'parts' : 'rig', path);
-    if (binding && (split || producerOutputMatches(run, relative, binding.sha256))
-      && readBoundFileBytes(dir, binding.path, binding.sha256)) return binding;
-  };
+  return images.size ? images : undefined;
+}
+
+function servedPartsComparison(dir: string, consumed: Map<string, string>): RetainedPartsComparison | undefined {
+  const receipts = retainedPartsPublications(dir).sort((a, b) => {
+    if (a.jobId === b.jobId) return b.generation - a.generation;
+    return (b.partsDisplay ? Date.parse(b.partsDisplay.publishedAt ?? b.partsDisplay.observedAt) : 0)
+      - (a.partsDisplay ? Date.parse(a.partsDisplay.publishedAt ?? a.partsDisplay.observedAt) : 0);
+  });
+  let matching: RetainedPartsComparison | undefined;
+  for (const served of receipts) {
+    const inventory = served.partsDisplay?.parts ?? legacyPartsPublicationInventory(dir, served, PARTS_MANIFEST);
+    if (!inventory || inventory.manifest.path !== PARTS_MANIFEST) continue;
+    const images = displayedPartImages(inventory);
+    if (!images) continue;
+    const comparison = { manifestSha: inventory.manifest.sha256, images, served };
+    if (!isDeepStrictEqual(images, consumed)) return comparison;
+    matching ??= comparison;
+  }
+  return matching;
+}
+
+function boundPartImages(manifest: PartsFile, consumedFile: (relative: string) => FileBinding | undefined): Map<string, string> | undefined {
+  const images = new Map<string, string>();
   for (const image of declaredPartsFiles(manifest)) {
     if (image.role !== 'part' && image.role !== 'alternate') continue;
     const name = partImageName(image.path, image.role);
     const file = consumedFile(image.path);
-    if (!name || !file || consumed.has(name)) return;
-    consumed.set(name, file.sha256);
+    if (!name || !file || images.has(name)) return;
+    images.set(name, file.sha256);
   }
+  if (images.size) return images;
+}
+
+function assembledPartComparison(dir: string, project: JsonObject, assembled: FileBinding): RetainedPartsComparison | undefined {
+  const manifest = boundPartsManifest(dir, assembled);
+  const images = manifest && boundPartImages(manifest, relative => {
+    const path = posix.join(posix.dirname(assembled.path), relative);
+    const binding = currentFileBinding(project, 'parts', path);
+    return binding && readBoundFileBytes(dir, path, binding.sha256) ? binding : undefined;
+  });
+  if (images) return { manifestSha: assembled.sha256, images };
+}
+
+export function partsPublicationTime(receipt: PartsPublication): string {
+  return receipt.partsDisplay.publishedAt ?? receipt.partsDisplay.observedAt;
+}
+
+function partsPublicationBinding(receipt: PartsPublication): JsonObject {
+  const { sourceHash, publishedAt, observedAt, beforePublishAt, parts } = receipt.partsDisplay;
+  return { job_id: receipt.jobId, publication_id: receipt.publicationId, source_sha256: sourceHash,
+    generation: receipt.generation, version_sha256: receipt.versionHash,
+    parts: { enumeratorVersion: parts.enumeratorVersion, manifest: { ...parts.manifest }, images: parts.images.map(image => ({ ...image })) },
+    observed_at: observedAt, ...(publishedAt === undefined ? {} : { published_at: publishedAt }),
+    ...(beforePublishAt === undefined ? {} : { before_publish_at: beforePublishAt }) };
+}
+
+/** Resolve an explicitly selected publication of the current Parts output. */
+export function partsPublicationForSignoff(dir: string, project: JsonObject, id: string, saidAt: string): {
+  binding: JsonObject;
+} | { reason: string } {
+  const found = currentPartsPublications(dir, project).filter(receipt => receipt.publicationId === id);
+  const receipt = found.length === 1 ? found[0] : undefined;
+  if (!receipt?.partsDisplay) return { reason: `publication ${JSON.stringify(id)} lacks a verified current Parts acknowledgment; publish current.parts in Review and use that publication id` };
+  const resolved: PartsPublication = { ...receipt, partsDisplay: receipt.partsDisplay };
+  const at = partsPublicationTime(resolved);
+  if (!(Date.parse(saidAt) >= Date.parse(at))) {
+    const clock = resolved.partsDisplay.publishedAt === undefined ? 'verified Review acknowledgment observed at' : 'Review publication at';
+    return { reason: `the owner words at ${saidAt} predate the ${clock} ${at}; relay the owner's words spoken at or after that time` };
+  }
+  return { binding: partsPublicationBinding(resolved) };
+}
+
+function publicationRelayed(project: JsonObject, node: JsonObject, receipt: PartsPublication, now?: number): boolean {
+  const binding = partsPublicationBinding(receipt);
+  const threshold = Date.parse(partsPublicationTime(receipt));
+  return asArray(project.signoffs).filter(isObject).some(signoff => {
+    const target = signoff.target;
+    return signoff.stage === 'parts-review' && signoff.checkpoint === null && isObject(target) && target.subject === 'current.parts'
+      && target.record_sha256 === currentRecordHash(node) && target.files_sha256 === node.files_sha256
+      && isDeepStrictEqual(signoff.parts_publication, binding)
+      && !ownerChatAuthorityFinding(signoff, 'signoffs.parts-review', signoff.verbatim)
+      && Date.parse(String(signoff.said_at)) >= threshold && (now === undefined || Date.parse(String(signoff.at)) <= now);
+  });
+}
+
+/** The signoff writer retains the verified receipt fields so a clone can read
+ * owner authority after the private outbox is gone. */
+function relayedPartsPublications(project: JsonObject, node: JsonObject, now: number | undefined): PartsPublication[] {
+  const version = currentPartsPublicationVersion(project);
+  return asArray(project.signoffs).filter(isObject).flatMap(signoff => {
+    const binding = signoff.parts_publication;
+    if (!isObject(binding) || typeof binding.job_id !== 'string' || typeof binding.publication_id !== 'string'
+      || !Number.isSafeInteger(binding.generation) || Number(binding.generation) < 0
+      || !hex64(binding.source_sha256) || !hex64(binding.version_sha256) || version !== binding.version_sha256) return [];
+    const display = { sourceHash: binding.source_sha256, parts: binding.parts, observedAt: binding.observed_at,
+      publishedAt: binding.published_at, beforePublishAt: binding.before_publish_at };
+    if (!validPartsDisplay(display)) return [];
+    const receipt: PartsPublication = { jobId: binding.job_id, publicationId: binding.publication_id,
+      generation: Number(binding.generation), versionHash: binding.version_sha256, partsDisplay: display };
+    return publicationRelayed(project, node, receipt, now) ? [receipt] : [];
+  });
+}
+
+function laterPartsDisplayCoversRig(
+  dir: string, project: JsonObject, parts: JsonObject, prior: RetainedPartsComparison,
+  assembled: FileBinding, built: FileBinding, consumed: Map<string, string>, now?: number,
+): PartsPublication[] {
+  if (built.sha256 !== assembled.sha256) return [];
+  const { reviewed, served } = prior;
+  let previous: AcknowledgedPublication | null = null;
+  try { if (reviewed) previous = readAcknowledgedPublication(dir, reviewed.jobId, reviewed.publicationId); }
+  catch { /* A malformed acknowledgment cannot establish generation order. */ }
+  const available = [...currentPartsPublications(dir, project), ...relayedPartsPublications(project, parts, now)];
+  return available.flatMap(receipt => {
+    const display = receipt.partsDisplay;
+    if (!display || receipt.publicationId === reviewed?.publicationId || !isDeepStrictEqual(display.parts.manifest, assembled)
+      || !isDeepStrictEqual(displayedPartImages(display.parts), consumed)) return [];
+    const publication: PartsPublication = { ...receipt, partsDisplay: display };
+    // Generations order one job. Otherwise use Review's time or a verified
+    // observation known to precede a fresh publication.
+    const freshAt = Date.parse(display.publishedAt ?? display.beforePublishAt ?? '');
+    const later = reviewed
+      ? freshAt >= Date.parse(reviewed.at) && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation)
+      : !served || (receipt.jobId === served.jobId ? receipt.generation > served.generation
+        : served.partsDisplay !== undefined && freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt));
+    return later ? [publication] : [];
+  }).sort((a, b) => Date.parse(partsPublicationTime(b)) - Date.parse(partsPublicationTime(a)));
+}
+
+function reviewedPartImages(
+  dir: string, project: JsonObject, parts: JsonObject, manifest: PartsFile, assembled: FileBinding, built: FileBinding, run: JsonObject,
+  prior: RetainedPartsComparison | undefined,
+  rigFile: (relative: string) => FileBinding | undefined, info?: CurrentFindingInfo,
+): Finding | undefined {
+  const folder = posix.dirname(built.path);
+  const split = run.spec === 'rig-run/1';
+  const consumedFile = (relative: string): FileBinding | undefined => {
+    const path = posix.join(folder, relative);
+    const binding = split ? currentFileBinding(project, 'parts', path) : rigFile(relative);
+    if (binding && (split || producerOutputMatches(run, relative, binding.sha256))
+      && readBoundFileBytes(dir, binding.path, binding.sha256)) return binding;
+  };
+  const consumed = boundPartImages(manifest, consumedFile);
+  if (!consumed) return;
+  // A comment on the matching new display does not replace the relayed words.
+  if (prior?.reviewed && isDeepStrictEqual(prior.images, consumed)) {
+    const earlier = reviewedPartsAct(project, PARTS_MANIFEST, act => {
+      const images = act.source.parts && displayedPartImages(act.source.parts);
+      return !!images && !isDeepStrictEqual(images, consumed);
+    });
+    const earlierParts = earlier?.source.parts;
+    const earlierImages = earlierParts && displayedPartImages(earlierParts);
+    if (earlier && earlierParts && earlierImages) {
+      prior = { reviewed: earlier, images: earlierImages, manifestSha: earlierParts.manifest.sha256 };
+    }
+  }
+  if (!prior?.reviewed || isDeepStrictEqual(prior.images, consumed)) {
+    const served = servedPartsComparison(dir, consumed);
+    if (served && (!prior || !isDeepStrictEqual(served.images, consumed))) prior = served;
+  }
+  if (!prior) return;
+  const { reviewed, served, images: shown, manifestSha } = prior;
   const { added, removed } = membershipDiff([...shown.keys()], [...consumed.keys()]);
   const changed = [...shown].flatMap(([name, digest]) => consumed.has(name) && consumed.get(name) !== digest ? [name] : []).sort();
-  const hashes = `the owner saw Parts manifest ${display.manifest.sha256} and the recorded rig consumed ${built.sha256}.`;
-  if (added.length || removed.length || changed.length) return {
-    code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
-    message: `current.rig: ${hashes} Reviewed ${shown.size} parts; the rig consumed ${consumed.size}. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels (${changed.length}): ${JSON.stringify(changed)}. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
-  };
-  if (display.manifest.sha256 === built.sha256) return;
+  const reference = reviewed ? 'the older retained Parts display'
+    : served ? `the retained Parts publication ${served.publicationId}` : 'the recorded current Parts assembly';
+  const hashes = `${reviewed ? 'the owner saw' : `${reference} binds`} Parts manifest ${manifestSha} and the recorded rig consumed ${built.sha256}.`;
+  const legacyClearance = !!reviewed && built.sha256 === assembled.sha256
+    && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project);
+  if (added.length || removed.length || changed.length) {
+    const changes = `Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels (${changed.length}): ${JSON.stringify(changed)}.`;
+    const publications = laterPartsDisplayCoversRig(dir, project, parts, prior, assembled, built, consumed, info?.now);
+    const cleared = publications.find(receipt => publicationRelayed(project, parts, receipt, info?.now));
+    if (cleared) {
+      info?.onPartsDisplayNotice?.({ code: RIG_PARTS_MEMBERSHIP_REPUBLISHED, path: 'current.rig',
+        message: `current.rig: Review acknowledged current.parts publication ${cleared.publicationId} and the owner words are bound to it. Compared with ${reference}, the rig's bound Parts images differ. ${changes}` });
+      return;
+    }
+    const publication = publications[0];
+    const canPublish = built.sha256 === assembled.sha256 && [...consumed].every(([name, digest]) => {
+      const leaf = name.startsWith('alternate:') ? name.slice('alternate:'.length) : name;
+      const path = `${posix.dirname(assembled.path)}/parts/${leaf}.png`;
+      const file = currentFileBinding(project, 'parts', path);
+      return file?.sha256 === digest && !!readBoundFileBytes(dir, path, digest);
+    });
+    const guidance = publication
+      ? `Review acknowledged publication ${publication.publicationId}. Relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId} at or after ${partsPublicationTime(publication)}.`
+      : RIG_PARTS_MEMBERSHIP_REMEDY;
+    const count = reviewed ? `Reviewed ${shown.size} parts` : served ? `Published ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
+    const finding: Finding = {
+      code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
+      message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
+    };
+    // Receipt-only comparisons started with the record cutoff. Older consuming
+    // advances keep their warning unless independently covered by an owner act.
+    if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance: legacyClearance || served !== undefined };
+    return finding;
+  }
+  if (legacyClearance || manifestSha === built.sha256) return;
   const files = new Set([built.path]);
-  for (const [relative, digest] of retainedPartsInputs(dir, project, display.manifest.sha256) ?? []) {
+  for (const [relative, digest] of retainedPartsInputs(dir, project, manifestSha) ?? []) {
     const now = consumedFile(relative);
     if (now && now.sha256 !== digest) files.add(now.path);
   }
@@ -766,14 +959,13 @@ function reviewedPartImages(
   };
 }
 
-const RIG_PARTS_MEMBERSHIP_REMEDY = 'Build the rig from the recorded Parts set, or record the intended new set with rig-create record parts, show it with rig-create job open --current parts, then rebuild and record the rig.';
+const RIG_PARTS_MEMBERSHIP_REMEDY = "To keep the earlier Parts, rebuild from that set. To use changed Parts, verify the rig's bound images, record matching Parts, publish with rig-create job open --current parts, then relay the owner's words with rig-create signoff parts-review --parts-publication before recording or advancing.";
 
-function splitRigConsumesParts(dir: string, project: JsonObject, parts: JsonObject, rig: JsonObject, run: JsonObject): boolean {
-  const model = currentRigFileBinding(project, 'rig.json');
+function splitRigConsumesParts(dir: string, parts: JsonObject, rig: JsonObject | undefined, run: JsonObject, rigRoot: string, model?: FileBinding): boolean {
   const input = run.parts_input;
   if (!model || !producerOutputMatches(run, 'rig.json', model.sha256) || !readBoundFileBytes(dir, model.path, model.sha256)
-    || !isObject(input) || typeof input.path !== 'string' || posix.join(outputRoot('rig'), input.path) !== outputRoot('parts') + '/rig'
-    || !asArray(rig.built_from).some(row => isObject(row) && row.path === outputRoot('parts') && row.sha256 === parts.files_sha256)) return false;
+    || !isObject(input) || typeof input.path !== 'string' || posix.join(rigRoot, input.path) !== outputRoot('parts') + '/rig'
+    || (rig && !asArray(rig.built_from).some(row => isObject(row) && row.path === outputRoot('parts') && row.sha256 === parts.files_sha256))) return false;
   if (currentHash(dir, outputRoot('parts')) !== parts.files_sha256) return false;
   try {
     const digest = withExternalCheckRead(() => partsReplacementApi().replacementTreeDigest(join(dir, outputRoot('parts'), 'rig')));
@@ -781,37 +973,49 @@ function splitRigConsumesParts(dir: string, project: JsonObject, parts: JsonObje
   } catch { return false; }
 }
 
-function rigPartsMembershipWarning(dir: string, project: JsonObject, rigNode: JsonObject, parts: JsonObject, run: JsonObject): Finding | undefined {
+function rigPartsMembershipWarning(
+  dir: string, project: JsonObject, rigNode: JsonObject | undefined, parts: JsonObject, run: JsonObject,
+  info?: CurrentFindingInfo, rigRoot = outputRoot('rig'),
+): Finding | undefined {
   const split = run.spec === 'rig-run/1';
   const reviewed = reviewedPartsAct(project, PARTS_MANIFEST);
-  if (split && !reviewed) return;
   const baseline = assembledPartsBinding(dir, parts);
   if (!baseline) return;
+  const rigFile = (relative: string): FileBinding | undefined => {
+    if (rigNode) return currentRigFileBinding(project, relative);
+    const row = asArray(run.outputs).filter(isObject).find(file => file.path === relative);
+    if (hex64(row?.sha256)) return { path: `${rigRoot}/${relative}`, sha256: row.sha256 };
+  };
   const built = split
-    ? (splitRigConsumesParts(dir, project, parts, rigNode, run) ? baseline : undefined)
-    : currentRigFileBinding(project, 'parts.json');
+    ? (splitRigConsumesParts(dir, parts, rigNode, run, rigRoot, rigFile('rig.json')) ? baseline : undefined)
+    : rigFile('parts.json');
   if (!built) return;
   if (!split) {
-    const rig = currentRigFileBinding(project, 'rig/rig.json');
+    const rig = rigFile('rig/rig.json');
     if (run.spec !== 'rig-run/3' || !rig || !producerOutputMatches(run, 'parts.json', built.sha256)
       || !producerOutputMatches(run, 'rig/rig.json', rig.sha256) || !readBoundFileBytes(dir, rig.path, rig.sha256)) return;
   }
-  if (reviewed?.source.parts) {
-    if (built.sha256 === baseline.sha256 && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project)) return;
-    const manifest = boundPartsManifest(dir, built);
-    return manifest && reviewedPartImages(dir, project, manifest, built, run, reviewed.source.parts);
-  }
+  const shown = reviewed?.source.parts && displayedPartImages(reviewed.source.parts);
+  // Only the combined build supplies its own Parts set for the independent assembly comparison.
+  const prior = reviewed?.source.parts && shown
+    ? { reviewed, manifestSha: reviewed.source.parts.manifest.sha256, images: shown }
+    : split || reviewed ? undefined : assembledPartComparison(dir, project, baseline);
+  const manifest = boundPartsManifest(dir, built);
+  const comparisonFinding = manifest && reviewedPartImages(dir, project, parts, manifest, baseline, built, run, prior, rigFile, info);
+  if (comparisonFinding || split || reviewed) return comparisonFinding;
   if (baseline.sha256 === built.sha256) return;
   const before = boundPartsManifest(dir, baseline)?.parts.map(part => part.name);
   const after = boundPartsManifest(dir, built)?.parts.map(part => part.name);
   if (!before || !after) return;
   const { added, removed } = membershipDiff(before, after);
   if (added.length === 0 && removed.length === 0) return;
-  return {
+  const finding: Finding = {
     code: RIG_PARTS_MEMBERSHIP_CHANGED,
     path: 'current.rig',
-    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable without a retained Parts display. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
+    message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
   };
+  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true, legacyClearance: false };
+  return finding;
 }
 
 /** Classify wrapper coverage on an already validated build receipt. */
@@ -832,14 +1036,35 @@ export function rigBuildWrapperPngCoverage(
     message: `${path}: ${receiptPath} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. ${guidance}` } };
 }
 
+/** Inspect the checked staging tree for next without installing it or writing a record. */
+export function stagedRigPartsMembership(dir: string, project: JsonObject, now: number): RigPartsMembership | undefined {
+  const parts = isObject(project.current) ? project.current.parts : undefined;
+  if (!isObject(parts) || currentShapeFindings('parts', parts, project).length) return;
+  const root = `${outputRoot('rig')}.next`;
+  const split = existsSync(join(dir, root, RUN_RECORD_NAME));
+  const combined = existsSync(join(dir, root, 'build-run.json'));
+  if (split === combined) return;
+  const path = `${root}/${split ? RUN_RECORD_NAME : 'build-run.json'}`;
+  const file = regularProjectFile(dir, path);
+  if (!file) return;
+  try {
+    const { record } = validateRunRecord(readFileSync(file), path, { specs: split ? ['rig-run/1'] : ['rig-run/3'] });
+    if (record.command !== (split ? 'rig' : 'build')) return;
+    const info: CurrentFindingInfo = { now };
+    rigPartsMembershipWarning(dir, project, undefined, parts, record, info, root);
+    return info.partsMembership;
+  } catch { return undefined; }
+}
+
 function rigInputCoverageWarnings(
   dir: string, project: JsonObject, rig: JsonObject, parts: JsonObject | undefined, warnings: Finding[], refusals: Finding[],
+  info?: CurrentFindingInfo,
 ): void {
   if (rig.adopted !== undefined || !isObject(rig.run)) return;
   const { path: runPath, sha256: runDigest } = rig.run;
   const primary = currentRigRun(dir, project);
   const run = primary?.record;
-  const membership = parts && run && rigPartsMembershipWarning(dir, project, rig, parts, run);
+  const membership = parts && run && rigPartsMembershipWarning(dir, project, rig, parts, run, info);
   if (membership) warnings.push(membership);
   const at = 'current.rig.run';
   if (primary && run?.spec === 'rig-run/1' && !Object.hasOwn(run, 'parts_input')
@@ -969,11 +1194,18 @@ function numberedInputStaleWhy(path: string, binding: JsonObject, nodes: Map<Cur
   if (hash !== binding.sha256) return `${path} differs from the active current.${upstream.kind} binding`;
 }
 
+export interface CurrentFindingInfo {
+  motionProvenance?: JsonObject;
+  now?: number;
+  partsMembership?: RigPartsMembership;
+  onPartsDisplayNotice?: (finding: Finding) => void;
+}
+
 /**
  * Check `current`: refusals for a malformed entry, WARN `OUTPUT_STALE` for a stale one (never a refusal, §2.2).
  * A record without `current` (an old-process project) gets nothing from here.
  */
-export function currentFindings(dir: string, project: JsonObject, warnings: Finding[], info?: { motionProvenance?: JsonObject }): Finding[] {
+export function currentFindings(dir: string, project: JsonObject, warnings: Finding[], info?: CurrentFindingInfo): Finding[] {
   if (project.current === undefined) return [];
   if (!isObject(project.current)) return [malformed('current', 'expected an object of current outputs by kind')];
   const { policy, finding: policyProblem } = readMotionLoopSeamPolicy(dir);
@@ -1024,6 +1256,24 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   const rig = nodes.get('rig');
+  if (motion) {
+    const at = Date.parse(String(motion.at));
+    const findingsForDate = at < Date.parse(MOTION_PLAN_FACTS_SINCE) ? warnings : refusals;
+    const { facts, finding } = recordedMotionPlanFacts(project, motion);
+    if (finding) findingsForDate.push(finding);
+    if (facts) {
+      const version = adoptedVersion(motion);
+      const path = version === undefined ? CURRENT_MOTION_FRAMES : `${legacyMotionRoot(version)}/frames.json`;
+      const frames = currentFileBinding(project, 'motion', path);
+      const period = facts.idle_period_seconds && sourceIdlePeriodBinding(project);
+      // Prefer the stored edge when a replacement rig shares the previous path.
+      const recordedPeriod = period && asArray(motion.built_from).find(file => isObject(file) && file.path === period.path);
+      const comparePeriod = isObject(recordedPeriod) ? recordedPeriod.sha256 === period?.sha256
+        : !rig || Date.parse(String(rig.at)) <= at;
+      const { findings } = compareMotionPlanFacts(dir, project, facts, { path, sha256: frames?.sha256 }, comparePeriod);
+      findingsForDate.push(...findings);
+    }
+  }
   const parts = nodes.get('parts');
   const partsChain = parts && partsReplacementChain(parts);
   const partsRoot = partsChain?.[0];
@@ -1035,7 +1285,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   const inputsOf = (kind: CurrentKind) => (kind === 'parts' ? partsInputs : asArray(nodes.get(kind)?.built_from)).filter(isObject);
   const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
-  if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals);
+  if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals, info);
   if (motion && motion.adopted === undefined && motion.run === undefined
     && isObject(motion.rebuild) && motion.rebuild.recorded === false) {
     const path = 'current.motion.run';

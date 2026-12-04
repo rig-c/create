@@ -22,13 +22,17 @@ import { isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, reviewActBy } from './review-act.ts';
+import { shellWord } from './shell-word.ts';
 import { PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 const fieldName = 'comment_closures';
 const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
+const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
+export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
+export const OUTPUT_COMMENT_DISPOSITION_SINCE = '2026-12-04T04:00:00Z';
 
 export type CommentStatus = 'current' | 'earlier';
 
@@ -265,7 +269,7 @@ export function checkCommentClosures(
   const collect = (path: string, validate: () => void): void => {
     try { validate(); }
     catch (error) {
-      if (!(error instanceof Refusal) || (error.code !== invalidCode && error.code !== unrelatedCode)) throw error;
+      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode].includes(error.code)) throw error;
       findings.push({ code: error.code, path, message: error.message });
     }
   };
@@ -317,8 +321,8 @@ export function checkCommentClosures(
       const source = after.length === 0 ? undefined : receiptSource(receipt);
       const marked = markedPartPaths(entry, source, sawByPath);
       const kind = marked ? undefined : viewedCurrentOutput(source);
-      const legacy = !writing && clock(row.at) < Date.parse(COMMENT_CLOSURE_AFTER_SINCE);
-      const unrelated: Finding[] = [];
+      const closureAt = clock(row.at);
+      const legacyWarnings: Finding[] = [];
       for (const [bindingIndex, binding] of after.entries()) {
         const beforeSha = sawByPath.get(binding.path);
         if (beforeSha !== undefined && binding.sha256 === beforeSha) {
@@ -336,17 +340,21 @@ export function checkCommentClosures(
         // Candidate paths are relative to their published package, not the project.
         const inOutput = kind !== undefined && binding.path.startsWith(`${outputRoot(kind)}/`);
         // Only the write can check the rebuild's inventory. A later record may replace it.
-        const rebuilt = inOutput && (!writing || isRecordedRebuild(project, kind, binding, clock(entry.at), clock(row.at)));
+        const rebuilt = inOutput && (!writing || isRecordedRebuild(project, kind, binding, clock(entry.at), closureAt));
         const shown = !candidate && beforeSha !== undefined
           && binding.path !== 'project.json' && binding.path !== 'review-live.json'
           && (!marked || marked.has(binding.path));
-        if (shown || binding.path.startsWith('evidence/comments/') || rebuilt) continue;
+        if (shown || rebuilt) continue;
         const bindingPath = `${path}.after[${bindingIndex}]`;
-        const message = `project.json.${bindingPath}: ${binding.path} is unrelated to comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or a response under evidence/comments/`;
-        if (!legacy) refuse(unrelatedCode, message);
-        unrelated.push({ code: unrelatedCode, path: bindingPath, message });
+        const unattested = binding.path.startsWith('evidence/comments/');
+        const code = unattested ? unattestedCode : unrelatedCode;
+        const since = unattested ? COMMENT_CLOSURE_RESPONSE_SINCE : COMMENT_CLOSURE_AFTER_SINCE;
+        const detail = unattested ? 'has only an evidence/comments/ path as closure evidence for' : 'is unrelated to';
+        const message = `project.json.${bindingPath}: ${binding.path} ${detail} comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or use --no-change with a reason if kept as is`;
+        if (writing || closureAt >= Date.parse(since)) refuse(code, message);
+        legacyWarnings.push({ code, path: bindingPath, message });
       }
-      warnings.push(...unrelated);
+      warnings.push(...legacyWarnings);
       closed.add(row.comment);
     });
   }
@@ -468,6 +476,38 @@ export interface CommentActMove {
   readonly act: string;
 }
 
+function commentCloseMoves(dir: string, view: NextComment, quote: (value: string) => string): CommentActMove[] {
+  if (view.closed || view.act_sha256 === null) return [];
+  if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
+  const field = `comments[${view.comment}]`;
+  const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
+  const move = { role: 'agent' as const, field, awaits: field };
+  return [{
+    ...move,
+    command: `${command} --after '<path>=<sha256>'`,
+    act: view.status === 'earlier'
+      ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
+      : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+  }, {
+    ...move,
+    command: `${command} --no-change --reason '<reason>'`,
+    act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
+  }];
+}
+
+export function isOpenOutputCommentFinding(finding: Finding): boolean {
+  return finding.code === 'OUTPUT_COMMENT_OPEN';
+}
+
+export function openOutputCommentFinding(dir: string, comments: readonly NextComment[]): Finding | undefined {
+  const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && Number.isFinite(clock(view.at))
+    ? commentCloseMoves(dir, view, shellWord) : []);
+  if (moves.length === 0) return;
+  const remedies = moves.map(move => `  project.json.${move.field}: ${move.command}`);
+  return { code: 'OUTPUT_COMMENT_OPEN', path: moves[0]!.field,
+    message: `Open recorded-output comments need a disposition. Run one close command for each comment:\n${remedies.join('\n')}` };
+}
+
 /**
  * Attach `comments` status views and moves for open output comments beside `next`'s progression moves.
  * Never removes or reorders advance or producer moves, and adds no human gate.
@@ -490,24 +530,7 @@ export function withCurrentComments<Report extends {
   const comments = projectCommentViews(dir, project, closed, true);
   if (comments.length === 0) return next;
 
-  const actMoves: CommentActMove[] = next.stage === PAUSED_STAGE ? [] : comments.flatMap((view): CommentActMove[] => {
-    if (view.closed || view.act_sha256 === null) return [];
-    if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
-    const field = `comments[${view.comment}]`;
-    const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
-    const move = { role: 'agent' as const, field, awaits: field };
-    return [{
-      ...move,
-      command: `${command} --after '<path>=<sha256>'`,
-      act: view.status === 'earlier'
-        ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
-        : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
-    }, {
-      ...move,
-      command: `${command} --no-change --reason '<reason>'`,
-      act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
-    }];
-  });
+  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => commentCloseMoves(dir, view, quote));
 
   const awaits = [...next.awaits];
   for (const move of actMoves) {

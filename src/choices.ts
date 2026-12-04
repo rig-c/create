@@ -14,7 +14,8 @@ import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './co
 import { DirectionError, directionJson } from './direction.ts';
 import { COMPOSE_WIND_COMMAND, COMPOSE_WIND_GUIDANCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { draftFileUnavailable } from './drafts.ts';
-import { ownerChatAuthorityFinding } from './owner-chat.ts';
+import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding } from './owner-chat.ts';
+import { matchesInterviewPublication } from './interview-publication.ts';
 import { Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
@@ -36,6 +37,7 @@ export const CHOICE_ANSWERS_SINCE = '2026-11-06T00:00:00Z';
 export const SCENE_CONTEXT_SINCE = '2026-11-08T00:00:00Z';
 /** Source option sets drafted earlier keep input record order. */
 export const INTERVIEW_PAINTING_FIRST_SINCE = '2026-11-24T00:00:00Z';
+export const INTERVIEW_PICK_TIME_SINCE = '2026-12-04T04:00:00Z';
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const date = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -728,6 +730,23 @@ export function recommendedValueOption(options: readonly JsonObject[]): JsonObje
   return options.find(o => o.kind === 'value' && o.recommended === true);
 }
 
+export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, path: string): Finding | undefined {
+  if (answer.source !== OWNER_CHAT_SOURCE) return;
+  const field = `${path}.said_at`;
+  const saidAt = date(answer.said_at);
+  if (saidAt < date(set.drafted_at)) return { code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: field,
+    message: `${field}: ${String(answer.said_at)} precedes drafted_at ${String(set.drafted_at)} of option set ${String(set.id)}. Show the retained options and relay a pick the owner made after seeing them, with the actual --said-at.` };
+  const publication = isObject(answer.choice) && isObject(answer.choice.publication) ? answer.choice.publication : undefined;
+  if (publication && saidAt < date(publication.published_at)) return { code: 'INTERVIEW_PICK_PREDATES_PUBLICATION', path: field,
+    message: `${field}: ${String(answer.said_at)} precedes ${String(publication.published_at)} of cited Review publication ${String(publication.publication_id)}. Relay the owner's pick for that publication with the actual --said-at.` };
+}
+
+/** The cutoff dates the recorded relay, independently of when the owner spoke. */
+export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path: string, warnings: Finding[], refusals?: Finding[]): void {
+  const finding = interviewPickTimeFinding(answer, set, path);
+  if (finding) (refusals && date(answer.at) >= Date.parse(INTERVIEW_PICK_TIME_SINCE) ? refusals : warnings).push(finding);
+}
+
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
   if (!('owner_delegated' in answer)) return true;
   const ask = objects(set.asks)[0];
@@ -744,6 +763,9 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   refusalBaseline(answer);
   const choice = answer.choice;
   const { set } = optionFile(dir, choice.set);
+  if (choice.publication !== undefined && (answer.source !== OWNER_CHAT_SOURCE || !matchesInterviewPublication(choice.publication, item.id, set.id, choice.set))) {
+    fail('INTERVIEW_PUBLICATION_INVALID', `${item.path}.choice.publication: restore the exact job, publication and option set binding recorded with the owner-chat pick`);
+  }
   validateSet(answersAt(project, date(set.drafted_at),loadCollection(dir)), item, set); validateAnsweredContext(dir, project, set, date(answer.at), warn);
   if (!text(answer.by) || answer.by.toLowerCase() === 'agent' || !Number.isFinite(date(answer.at))) badChoice('a selection needs a human identity and valid clock');
   const projected = selection(set, choice);
@@ -959,6 +981,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
             ctx.warnings.push({ code: FRAMING_DECISION_MISSING, path: decisionPath,
               message: `${decisionPath}: the owner picked Auto; record the fragment and reasoning with rig-create interview-decision ${item.id} --by agent --reasoning-file <file> --fragment ${item.id}=<json>` });
           }
+          checkInterviewPickTime(answer, set, path, ctx.warnings, ctx.refusals);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

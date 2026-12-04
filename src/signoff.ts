@@ -2,6 +2,7 @@ import { missingPickSignoffSteps, pickSignoffEvidence } from './pick-signoff.ts'
 import { OWNER_CHAT_FLAGS, OWNER_CHAT_USAGE, readOwnerChat } from './owner-chat.ts';
 import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { literalFile, pendingInterviewOptions, pendingInterviewOptionsPath } from './choices.ts';
+import { partsPublicationForSignoff } from './current.ts';
 import { assertSignoffCandidate } from './parts-signoff.ts';
 import { selectAnswerHashes, staleSignoffAnswer } from './signoff-answers.ts';
 import { currentSignoffTimingFinding, selectSignoffTarget } from './signoff-target.ts';
@@ -43,6 +44,7 @@ export const SIGNOFF_HELP = `signoff:
   --steps <id,id,...>     narrow parts plan, rigging-interview rig steps, or post steps
   --structure-file <path> retained structure decisions snapshot for parts-review
                           current parts default to the snapshot written by structure-snapshot
+  --parts-publication <id> bind relayed current.parts words to an acknowledged Review publication
   --json                  print the signature as JSON
   The clock supplies at. With no --steps, signs all steps of the stage's phase.
   Hashes the covered steps. Parts-review validates evidence before recording.`;
@@ -115,7 +117,7 @@ export function signoffCommand(args: string[], now: number): { stdout: string; e
         opts[arg] = value;
         i++;
       }
-    } else if (['--structure-file', '--by', '--verbatim-file', '--steps', ...OWNER_CHAT_FLAGS].includes(arg)) {
+    } else if (['--structure-file', '--parts-publication', '--by', '--verbatim-file', '--steps', ...OWNER_CHAT_FLAGS].includes(arg)) {
       const value = args[++i];
       if (arg in opts || value === undefined || value === '') refuse('SIGNOFF_OPTION_INVALID', `${arg} needs one non-empty value`, USAGE_EXIT);
       opts[arg] = value;
@@ -185,6 +187,10 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
       refuseNumberedWriter(`signoff ${stage}`, 'project.json has no current outputs (current.direction requires recorded current.rig, current.motion and post scene/direction) and numbered direction-review sign-offs are read-only');
     }
     const currentPartsTarget = stage === PARTS_REVIEW && project.current !== undefined;
+    const partsPublicationId = opts['--parts-publication'];
+    if (partsPublicationId !== undefined && !currentPartsTarget) {
+      refuse('SIGNOFF_OPTION_INVALID', '--parts-publication requires signoff parts-review on current.parts', USAGE_EXIT);
+    }
     const currentTarget = project.current !== undefined && (currentPartsTarget || stage in SIGNOFF_TARGET_KINDS);
     const chat = readOwnerChat(opts, by, now, currentPartsTarget ? 'project.json.signoffs.parts-review' : 'project.json.signoffs', currentPartsTarget);
     if (currentTarget && !chat) {
@@ -235,6 +241,11 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     const signoff: JsonObject = { stage, checkpoint: null, by, at, verbatim };
     if (picks) signoff.evidence = picks.evidence;
     if (chat) { signoff.source = chat.source!; signoff.said_at = chat.said_at!; signoff.relayed_by = chat.relayed_by!; }
+    if (partsPublicationId !== undefined) {
+      const selected = partsPublicationForSignoff(dir, project, partsPublicationId, String(chat?.said_at));
+      if ('reason' in selected) refuse('SIGNOFF_PARTS_PUBLICATION_INVALID', `signoffs.parts-review.parts_publication: ${selected.reason}`);
+      signoff.parts_publication = selected.binding;
+    }
     if (phase !== undefined) {
       signoff.steps = ids;
       signoff.step_hashes = hashes;

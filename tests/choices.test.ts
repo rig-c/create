@@ -3,11 +3,11 @@ import { afterEach, expect, test } from 'bun:test';
 import { cpSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
-import { CHOICE_SPEC, CHOICE_ORDER_SPEC, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
+import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
 import { FRAMING_IDS } from '../src/waypoints.ts';
 import { GUIDE_INTERVIEW, hasStageOrder, stageIndex } from '../src/stages.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPlanContext } from '../src/job-publication.ts';
-import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
+import { JOB_BINDING_FILE, jobHash, jobPrivateRoot, writePrivateJson } from '../src/job-outbox.ts';
 import { interviewAnswerCommand as rawInterviewAnswer } from '../src/choice-writers.ts';
 import { decodeReviewResponse, fetchReviewAct, REVIEW_ACT_ACTOR_SINCE, reviewActFindings } from '../src/review-act.ts';
 import { PARTS_CLI_RECEIPT, partsReadFindings } from '../src/parts-verdict-record.ts';
@@ -27,7 +27,7 @@ const load=(dir:string):JsonObject=>JSON.parse(readFileSync(join(dir,'project.js
 const save=(dir:string,p:JsonObject):void=>writeFileSync(join(dir,'project.json'),JSON.stringify(p,null,2)+'\n');
 const current=(p:JsonObject,q:string)=>collectItems(p,{collection:null}).find(i=>i.id===q)!;
 function code(action:()=>unknown):string {try{action();return 'NO_REFUSAL';}catch(e){return (e as Refusal|ChoiceError).code;}}
-function working(question='motion'): {dir:string;set:JsonObject;path:string;hash:string} {
+function working(question='motion', draftedAt?: number): {dir:string;set:JsonObject;path:string;hash:string} {
   const source=['rig_type','reference','assemble','seethrough'].includes(question);
   const dir=fixture(p=>{
     p.stage=source?'interview':'rigging-interview';p.versions=[];p.scenes=[];delete p.direction_contract;
@@ -36,7 +36,7 @@ function working(question='motion'): {dir:string;set:JsonObject;path:string;hash
     for(const item of arr(obj(obj(p.interview).post).items).map(obj))item.guide=null;
     if(source)for(const id of ['bones','meshes','constraints','turn','motion'])waypoint(p,id).guide=null;
   },'example-numbered/example-project.json');
-  return registerReask(dir, question, `test-${question}`, source ? sourceDraftAt : riggingDraftAt);
+  return registerReask(dir, question, `test-${question}`, draftedAt ?? (source ? sourceDraftAt : riggingDraftAt));
 }
 function registerReask(dir: string, question: string, id: string, draftedAt: number, encode = (set: JsonObject) => JSON.stringify(set, null, 2)) {
   const p=load(dir);const item=current(p,question);const original=obj(obj(item.raw).choice).set as JsonObject;
@@ -792,6 +792,91 @@ test.each(['rig_type','motion'])('owner chat retains exact words beside checked 
   expect(record.verbatim).not.toBe(words);expect(record.source).toBe('owner chat, relayed');
   expect(record.actId).toBeUndefined();expect(record.act_id).toBeUndefined();
   expect(current(load(w.dir),question).raw).toEqual(record);
+});
+
+test('#1422 always refuses a new pick before its draft and dates stored findings by the record clock', () => {
+  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const w = working('rig_type', boundary - 2_000);
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const before = readFileSync(join(w.dir, 'project.json'));
+  const args = ['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--relayed-by', 'operator'];
+  const early = new Date(boundary - 2_001).toISOString();
+  const diagnostic = 'INTERVIEW_PICK_PREDATES_OPTIONS';
+  for (const recordedAt of [boundary - 1, boundary]) {
+    expect(code(() => rawInterviewAnswer([...args, '--said-at', early], recordedAt))).toBe(diagnostic);
+    expect(readFileSync(join(w.dir, 'project.json'))).toEqual(before);
+  }
+
+  rawInterviewAnswer([...args, '--said-at', String(w.set.drafted_at)], boundary - 1);
+  const imported = load(w.dir);
+  const pick = obj(current(imported, 'rig_type').raw);
+  pick.said_at = early;
+  testClock.set(boundary);
+  const finding = expect.objectContaining({ code: diagnostic, path: 'interview.framing[rig_type].answer.said_at' });
+  const legacy = checkProject(w.dir, imported);
+  expect(legacy.warnings).toContainEqual(finding);
+  expect(legacy.refusals).not.toContainEqual(finding);
+  pick.at = new Date(boundary).toISOString();
+  const currentReport = checkProject(w.dir, imported);
+  expect(currentReport.refusals).toContainEqual(finding);
+  expect(currentReport.warnings).not.toContainEqual(finding);
+});
+
+test.each([0, 500])('#1422 accepts owner words at or after the option draft (+%i ms)', offset => {
+  const w = working('rig_type');
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const said = new Date(Date.parse(String(w.set.drafted_at)) + offset).toISOString();
+  const answer = rawInterviewAnswer(['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--said-at', said, '--relayed-by', 'operator'], testClock.now());
+  expect(JSON.parse(answer).said_at).toBe(said);
+  expect(checkProject(w.dir).warnings.map(finding => finding.code)).not.toContain('INTERVIEW_PICK_PREDATES_OPTIONS');
+});
+
+test.each([true, false])('#1422 a cited publication falls back to the draft only when its clock is absent (%s)', timed => {
+  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const w = working('rig_type', boundary - 3_000);
+  const projectPath = join(w.dir, 'project.json');
+  const original = readFileSync(projectPath);
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const jobId = 'synthetic-interview-job';
+  const publicationId = 'synthetic-publication';
+  const shown = { questionId: 'rig_type', setId: String(w.set.id), path: w.path, sha256: w.hash };
+  const publishedAt = new Date(boundary - 1_500).toISOString();
+  const acknowledgment = join(jobPrivateRoot(w.dir), 'acknowledged-publications', `${jobHash(JSON.stringify([jobId, publicationId]))}.json`);
+  writePrivateJson(acknowledgment, { schema: 'rig-create/job-acknowledged@1', jobId, publicationId, generation: 1,
+    requestId: 'synthetic-request', result: { kind: 'option-set', questionId: shown.questionId, setId: shown.setId },
+    versionHash: jobHash(original),
+    ...(timed ? { interview: { sets: [shown], publishedAt } } : {}) });
+  const args = ['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--relayed-by', 'operator',
+    '--job', jobId, '--publication', publicationId];
+  const early = new Date(boundary - 1_501).toISOString();
+  const diagnostic = 'INTERVIEW_PICK_PREDATES_PUBLICATION';
+  if (timed) {
+    for (const recordedAt of [boundary - 1, boundary]) {
+      expect(code(() => rawInterviewAnswer([...args, '--said-at', early], recordedAt))).toBe(diagnostic);
+      expect(readFileSync(projectPath)).toEqual(original);
+    }
+  }
+  const answer = JSON.parse(rawInterviewAnswer([...args, '--said-at', timed ? publishedAt : early], boundary - 1));
+  expect(answer.choice.publication).toEqual({ job_id: jobId, publication_id: publicationId, question: shown.questionId,
+    set_id: shown.setId, option_set: { path: w.path, sha256: w.hash }, ...(timed ? { published_at: publishedAt } : {}) });
+  rmSync(jobPrivateRoot(w.dir), { recursive: true });
+  testClock.set(boundary);
+  const imported = load(w.dir);
+  const pick = obj(current(imported, 'rig_type').raw);
+  pick.said_at = early;
+  const legacy = checkProject(w.dir, imported);
+  expect(legacy.refusals.map(finding => finding.code)).not.toContain(diagnostic);
+  expect(legacy.warnings.some(finding => finding.code === diagnostic)).toBe(timed);
+  pick.at = new Date(boundary).toISOString();
+  const currentReport = checkProject(w.dir, imported);
+  expect(currentReport.refusals.some(finding => finding.code === diagnostic)).toBe(timed);
+  expect(currentReport.warnings.map(finding => finding.code)).not.toContain(diagnostic);
 });
 
 test.each(['','  \r\n'])('blank owner words refuse atomically: %j', words => {

@@ -115,10 +115,22 @@ test('clean current next and handoff keep their output shapes', () => {
   expect(text.stdout).toContain('PARTS_PLATE_GHOST: HOLE');
 
   appendFileSync(join(dir, 'outputs/direction/check/check.json'), '\n');
-  const drifted = run('handoff', dir);
-  expect(drifted.exit).toBe(0);
-  expect(drifted.stdout).toContain('BREATH_VISIBLE: PASS (outputs/rig/check/check.json#bar_outcomes.BREATH_VISIBLE)');
-  expect(drifted.stdout).not.toMatch(/: PASS[^\n]*outputs\/direction\//);
+  const driftedCheck = run('interview', '--check', dir, '--json');
+  expect(driftedCheck.exit).toBe(1);
+  const { refusals } = JSON.parse(driftedCheck.stdout) as CheckReport;
+  expect(refusals).toEqual([
+    expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' }),
+    expect.objectContaining({ code: 'DIRECTION_LOOP_SEAM_INVALID', path: 'outputs/direction/check/check.json' }),
+  ]);
+
+  const driftedJson = run('handoff', dir, '--json');
+  expect(driftedJson.exit).toBe(driftedCheck.exit);
+  expect(JSON.parse(driftedJson.stdout)).toMatchObject({ ok: false, refusals });
+  const driftedText = run('handoff', dir);
+  expect(driftedText.exit).toBe(driftedCheck.exit);
+  for (const { code, path, message } of refusals) {
+    expect(driftedText.stderr).toContain(`rig-create: ${code}: ${message}\n  path: ${path}`);
+  }
 });
 
 test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', () => {

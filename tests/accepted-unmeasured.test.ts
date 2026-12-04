@@ -169,10 +169,28 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
   ]);
   expect(text.stdout).not.toContain('RECOMPOSITE_HOLES');
 
-  // Handoff reads the recorded receipt even when the report it came from changes.
+  // Both handoff forms refuse once the bound direction report changes.
   appendFileSync(join(dir, direction.report), '\n');
-  expect(handoffJson(dir).unmeasured).toEqual(expected);
-  expect(handoffJson(dir).measured).toEqual(passing.filter(row => row.report === rigSource.report));
+  const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(checked.ok).toBe(false);
+  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual([
+    { code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' },
+    { code: 'DIRECTION_LOOP_SEAM_INVALID', path: direction.report },
+  ]);
+
+  const refusedJson = handoffCommand([dir, '--json'], EXAMPLE_NOW);
+  expect(refusedJson.exit).toBe(1);
+  expect(JSON.parse(refusedJson.stdout)).toEqual({
+    ok: false,
+    project_dir: checked.project_dir,
+    refusals: checked.refusals,
+    warnings: checked.warnings,
+  });
+
+  const refusedText = handoffCommand([dir], EXAMPLE_NOW);
+  expect(refusedText.exit).toBe(1);
+  expect(refusedText.stdout).toBe('');
+  expect(refusedText.stderr).toContain(`  path: ${direction.report}`);
 });
 
 test('synthetic Parts 2.73 legacy report shape preserves its top-level SKIP rows', () => {

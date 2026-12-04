@@ -4,7 +4,7 @@ import { readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, classify, isObject, type Finding, type Item } from './check.ts';
-import { choiceAdoption, literalFile, optionFile, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { checkInterviewPickTime, choiceAdoption, literalFile, optionFile, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { structurePathIsIgnored } from './structure.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -69,7 +69,7 @@ export function intakeHit(report: JsonObject): boolean {
 }
 function warning(code: string, path: string, why: string, remedy: string): Finding { return { code, path, message: `${path}: ${why}; ${remedy}` }; }
 
-export function intakeWarnings(dir: string, project: JsonObject): Finding[] {
+export function intakeWarnings(dir: string, project: JsonObject, refusals?: Finding[]): Finding[] {
   if (project.intake === undefined) return [];
   const warnings: Finding[] = [];
   const addInvalid = (path: string, e: unknown) => warnings.push(warning('INTAKE_REPORT_INVALID',path,String(e),'restore the original producer report bytes first, then append a corrected entry with intake-report'));
@@ -105,16 +105,17 @@ export function intakeWarnings(dir: string, project: JsonObject): Finding[] {
       }
       if (item.raw !== null) {
         if (!isObject(item.raw) || item.raw.basis === 'inherited') invalid('intake choice must be a local per-ask record');
-        validateChoice(dir,project,item,item.raw);
-        const {set} = optionFile(dir,(item.raw.choice as JsonObject).set);
+        const set = validateChoice(dir,project,item,item.raw);
+        checkInterviewPickTime(item.raw, set, item.path, warnings, refusals);
         const chosen = selection(set,item.raw.choice as JsonObject);
         const context = set.context as JsonObject;
         pending = !active || context.report_id !== active.id || chosen.pending.length > 0 || (chosen.autos.length > 0 && !(isObject(item.raw.agent_decision) && 'value' in item.raw.agent_decision));
       }
       if (!Array.isArray(item.record.history)) invalid('intake choice history must be an array');
-      for (const answer of item.record.history) {
+      for (const [i, answer] of item.record.history.entries()) {
         if (!isObject(answer)) invalid('invalid choice history');
-        validateChoice(dir,project,item,answer);
+        const set = validateChoice(dir,project,item,answer);
+        checkInterviewPickTime(answer, set, `intake.choice.history[${i}]`, warnings, refusals);
       }
     } catch (e) { pending = true; warnings.push(warning('INTAKE_CHOICE_INVALID','intake.choice',String(e),'retain and re-show report-bound options with the interview choice writers')); }
   } else if (intake.choice !== undefined) warnings.push(warning('INTAKE_CHOICE_INVALID','intake.choice','invalid optional choice record','record a new report before showing options'));

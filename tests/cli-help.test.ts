@@ -24,6 +24,7 @@ for (const { command, flag } of helpCases) {
 
     expect(result.code).toBe(0);
     expect(result.stdout).toMatch(new RegExp(`^ *(?:rig-create )?${name}(?:[:\\s]|$)`, 'm'));
+    if (name === 'advance') expect(result.stdout).toContain('Routine plan completion is derived from recorded evidence.');
     expect(result.stderr).toBe('');
     expect(readdirSync(dir)).toEqual([]);
   });

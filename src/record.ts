@@ -14,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -23,6 +23,7 @@ import { acquireBoundJobWrite } from './job-writer.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import type { CommandResult } from './interview.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { compareMotionPlanFacts, motionPlanForRecording, type MotionPlanReference } from './motion-plan.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -318,6 +319,7 @@ interface RecordDetails {
   run?: JsonObject;
   report?: JsonObject;
   rebuild?: JsonObject;
+  motion_plan?: MotionPlanReference;
 }
 
 const partsReportRel = `${CHECK_DIR}/${PARTS_CHECK_FILE}`;
@@ -584,7 +586,7 @@ function recordPartsOrRig(
   };
 }
 
-function recordMotion(dir: string, project: JsonObject, from: string, byPath: Map<string, string>): RecordDetails {
+function recordMotion(dir: string, project: JsonObject, from: string, byPath: Map<string, string>, now: number): RecordDetails {
   const root = outputRoot('motion');
   const model = currentRigFileBinding(project, MODEL_FILE);
   if (!model) refuse('RECORD_MOTION_RIG_INVALID', 'current.rig.files: record the rig with its compiled model before recording motion');
@@ -597,6 +599,10 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   }
 
   const framesPath = `${from}/frames.json`;
+  const plan = motionPlanForRecording(project, now);
+  const comparison = plan && compareMotionPlanFacts(dir, project, plan.facts, { path: framesPath, sha256: byPath.get(`${root}/frames.json`) });
+  const planProblem = comparison && comparison.findings[0];
+  if (planProblem) refuse(planProblem.code, planProblem.message);
   let frames: JsonObject;
   try { frames = JSON.parse(readFileSync(literalFile(dir, framesPath)).toString('utf8')) as JsonObject; }
   catch { return refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc's frames.json; render into ${from} and record again`); }
@@ -611,11 +617,14 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   const runPath = `${root}/${RENDER_RUN_FILE}`;
   const runHash = byPath.get(runPath);
   const builtFrom: FileHash[] = [model];
+  if (comparison?.periodBinding) builtFrom.push(comparison.periodBinding);
   const extraBound = seamBinding ? [seamBinding] : undefined;
+  const motionPlan = plan ? { motion_plan: plan.reference } : {};
   if (runHash === undefined) {
     return {
       built_with: {},
       built_from: builtFrom,
+      ...motionPlan,
       ...(extraBound ? { extra_bound: extraBound } : {}),
       rebuild: { recorded: false, note: MOTION_REBUILD_NOTE },
     };
@@ -645,6 +654,7 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   return {
     built_with: { [String(pkg.name)]: pkg.version! },
     built_from: builtFrom,
+    ...motionPlan,
     ...(extraBound ? { extra_bound: extraBound } : {}),
     run,
     rebuild: { recorded: true, runs: [{ ...run, spec: 'rigc-run/2', argv: rendered.record.argv! }] },
@@ -934,7 +944,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       stagedDirectionSeam = policy !== undefined;
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
-      details = kind === 'motion' ? recordMotion(dir, project, from, byPath) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
+      details = kind === 'motion' ? recordMotion(dir, project, from, byPath, now) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
     }
     const replacementWarning = kind === 'rig' ? adoptedRigReplacementWarning(dir, project, config!, details, byPath) : undefined;
     const node: JsonObject = {
@@ -947,6 +957,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
+      ...(details.motion_plan ? { motion_plan: details.motion_plan } : {}),
       ...(replacement ? { replacement: replacement.replacement } : {}),
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
@@ -1010,6 +1021,12 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const baseline = baselineOf(before);
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
+      if (kind === 'rig' && now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE)) {
+        // A prior rig can carry the same finding. The new write must resolve it
+        // regardless of whether a stored advance already made it a refusal.
+        const membership = [...report.refusals, ...report.warnings].find(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
+        if (membership) refuse(membership.code, membership.message);
+      }
       const [fresh, ...more] = newFindings(baseline, report.refusals);
       if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
       return report;

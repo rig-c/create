@@ -10,7 +10,7 @@ import { collectBarAmendments, effectiveBar } from './plan-bar-amendments.ts';
 import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
@@ -72,7 +72,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentKind } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
@@ -537,6 +537,7 @@ export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISS
 export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
 const PLANNED_STEP_INCOMPLETE = 'PLANNED_STEP_INCOMPLETE';
 export const PLANNED_STEP_OUTPUTS_SINCE = '2026-12-03T18:00:00Z';
+export const ADVANCE_STALE_PARTS_SINCE = '2026-12-04T04:00:00Z';
 
 type DeclaredStepOutput =
   | { id: 'seethrough'; boundLayers: string | undefined }
@@ -1045,6 +1046,9 @@ interface CheckOptions {
   onFlattenedPainting?: (path: string) => void;
   /** Supply next with the verified member paths of a bound inputs/layers run. */
   onLayerInputPaths?: (paths: readonly string[]) => void;
+  /** Supply next with the retained Parts comparison after publication clears it. */
+  onPartsDisplayNotice?: (finding: Finding) => void;
+  onPartsMembership?: (membership: RigPartsMembership) => void;
   /** Exact target selected by the resume writer when validating the pause exit. */
   resumeStage?: string;
   includeRoutedAnswerWarnings?: boolean;
@@ -1306,15 +1310,27 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkPublicationGenerations(dir, project, refusals);
   if (!options.recordPublication) checkReviewPackages(ctx);
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
-  const currentInfo: { motionProvenance?: JsonObject } = {};
+  const currentInfo: CurrentFindingInfo = {
+    now: options.now,
+    onPartsDisplayNotice: options.onPartsDisplayNotice,
+  };
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
     if (membership >= 0) {
       const forwardWrite = options.forwardWrite === true;
       const at = consumingAdvanceTime(project, forwardWrite ? cursor : effectiveCursor,
         stage === PAUSED_STAGE ? effectiveStage : stage, reopens, forwardWrite);
-      if (at !== undefined && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE))) {
+      const since = Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE);
+      const last = forwardWrite ? asArray(project.advances).at(-1) : undefined;
+      const from = isObject(last) && isProjectStage(last.from_stage) ? STAGE_VALUES.indexOf(last.from_stage) : -1;
+      const advancing = isObject(last) && last.stage === cursor && from >= 0 && STAGE_VALUES.indexOf(cursor) > from;
+      const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
+      const recordedUnderContract = isObject(rig) && time(rig.at) >= since;
+      const historicalGate = at !== undefined && (at >= since || !currentInfo.partsMembership?.legacyClearance
+        && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE)));
+      if ((advancing && options.now >= since) || recordedUnderContract || historicalGate) {
         refusals.push(...warnings.splice(membership, 1));
       }
     }
@@ -1344,6 +1360,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const move = asArray(project.advances).at(-1);
     if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {
       const finding = currentAdvanceOutputFinding(dir, project, stage, { refusals, warnings });
+      if (statusOf && move.from_stage === 'motion' && advanceAt >= Date.parse(ADVANCE_STALE_PARTS_SINCE)) {
+        const incomplete = refusals.findIndex(row => row.code === PLANNED_STEP_INCOMPLETE
+          && (row.path === `plan.steps[${PHYSICS_PLAN_STEP}].status` || row.path === 'plan.steps[motion].status'));
+        const parts = current.parts;
+        // Compact rig and motion rows become pending when their recorded Parts are stale.
+        if (incomplete >= 0 && isObject(parts) && parts.adopted === undefined
+          && steps.some(step => derivedKind(step) === 'parts' && statusOf(step.record) === 'pending')
+          && boundAdvanceOutputFinding(dir, project, 'parts', stage, { refusals, warnings })?.code === 'JOB_PUBLICATION_INVALID') {
+          refusals.splice(incomplete, 0, { code: 'OUTPUT_STALE', path: 'current.parts',
+            message: `current.parts: ${outputRoot('parts')} is stale. Run rig-create next ${shellWord(dir)} and follow its Parts rebuild: rig-parts assemble, rig-parts check-parts, then rig-create record parts.` });
+        }
+      }
       if (finding && !refusals.includes(finding)) refusals.push(finding);
       const amendment = !finding ? latestPostMotionAmendment(project, options.now) : undefined;
       if (amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now)) {
@@ -1389,6 +1417,16 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
+  if (comments.length > 0 && stage === 'accepted') {
+    const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
+    const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
+    const at = options.forwardWrite ? options.now : acceptedAt;
+    const open = openOutputCommentFinding(dir, comments);
+    if (open) {
+      if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
+      else warnings.push(open);
+    }
+  }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {
     if (!isObject(raw) || raw.stage !== PARTS_REVIEW || isCurrentPartsSignoff(raw) || typeof raw.draft_id !== 'string') continue;
@@ -1445,7 +1483,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkScenes(ctx);
   if (!options.recordPublication) checkDirections(ctx, options.now);
   if (!options.recordPublication) checkCurrentDirectionCamera(dir, project, refusals, warnings);
-  if (!options.recordPublication) warnings.push(...intakeWarnings(dir, project));
+  if (!options.recordPublication) warnings.push(...intakeWarnings(dir, project, refusals));
   warnings.push(...reopenLapseWarnings(project));
   const language = ownerLanguageFinding(project);
   if (language) warnings.push(language);
@@ -1517,6 +1555,8 @@ export function formatReport(report: CheckReport): string {
   const warningCount = n(report.warnings.length, 'warning');
   if (!report.ok) {
     lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
+  } else if (report.stage === 'accepted' && report.warnings.some(isOpenOutputCommentFinding)) {
+    lines.push(`open output comments: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {
     lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else {

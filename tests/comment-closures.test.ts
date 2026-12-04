@@ -4,17 +4,18 @@ import { delimiter, dirname, join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { commentCommand, ingestReviewComment, type CommentHooks } from '../src/comment-act.ts';
-import { COMMENT_CLOSURE_AFTER_SINCE, commentStatus } from '../src/comment-closures.ts';
+import { COMMENT_CLOSURE_AFTER_SINCE, COMMENT_CLOSURE_RESPONSE_SINCE, OUTPUT_COMMENT_DISPOSITION_SINCE, commentStatus } from '../src/comment-closures.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
-import { currentJobIdentity } from '../src/job-publication.ts';
+import { currentJobIdentity, prepareCurrentManifest, readPublished } from '../src/job-publication.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { stageIndex } from '../src/stages.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, main, testClock } from './clock.ts';
-import { arr, fixture, obj } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, fixture, obj, type Mutate } from './fixtures.ts';
 import { cli, tempDir } from './helpers.ts';
 
 afterEach(() => testClock.reset());
@@ -272,6 +273,7 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
   const next = () => nextProject(dir, testClock.now() + 3000);
   const rebuilt = next();
   expect(rebuilt.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: false }]);
+  expect(rebuilt.refusals).toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', field: 'comments[0]' }));
   expect(rebuilt.awaits).toContain('current.motion');
   expect(rebuilt.awaits.filter(field => field === 'comments[0]')).toEqual(['comments[0]']);
   expect(rebuilt.moves.filter(move => move.field === 'comments[0]').map(move => move.command)).toEqual([
@@ -282,23 +284,26 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
     testClock.now() + 2000).exit).toBe(0);
   const closed = next();
   expect(closed.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: true }]);
+  expect(closed.refusals).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN' }));
   expect(closed.awaits).toEqual(rebuilt.awaits.filter(field => field !== 'comments[0]'));
   expect(closed.moves.some(move => move.field === 'comments[0]')).toBe(false);
 }, 120_000);
 
-test('#1064 closing a current comment binds comment index, act sha256 and changed file hashes, suppresses the move, and replays cleanly', () => {
-  const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
-  const baselineMoves = nextProject(dir, testClock.now()).moves;
+test('#1064 closing with a changed shown file binds the comment, act and file hash and replays cleanly', () => {
+  const { dir, modelPath, manifestPath, partPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
 
-  // The agent records the response while the viewed outputs still match.
+  expect(nextProject(dir, testClock.now()).moves.some(move => move.field === 'comments[0]')).toBe(true);
+
   testClock.set(testClock.now() + 5_000);
-  const responsePath = 'evidence/comments/sleeve/response.md';
-  const reason = 'Adjusted the planned sleeve fold.';
-  const responseSha = writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.42 for the next rebuild.\n');
+  const reason = 'Adjusted the shown left sleeve.';
+  const changedPartSha = writeDiskFile(dir, partPath, 'adjusted-sleeve-bytes');
+  const beforeClose = nextProject(dir, testClock.now());
+  expect(beforeClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: false })]);
+  expect(beforeClose.moves.some(move => move.field === 'current.rig')).toBe(true);
 
   const closeRes = commentCommand(
-    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--reason', reason, '--json'],
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`, '--reason', reason, '--json'],
     testClock.now(),
   );
   expect(closeRes.exit).toBe(0);
@@ -311,7 +316,7 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
       act_sha256: actSha,
       by: 'agent',
       reason,
-      after: [{ path: responsePath, sha256: responseSha }],
+      after: [{ path: partPath, sha256: changedPartSha }],
     },
   });
 
@@ -319,7 +324,7 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
     comment: 0,
     act_sha256: actSha,
     by: 'agent',
-    after: [{ path: responsePath, sha256: responseSha }],
+    after: [{ path: partPath, sha256: changedPartSha }],
     reason,
     at: testClock.iso(),
   };
@@ -330,16 +335,17 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
   }, null, 2));
   expect(JSON.stringify(load(dir).comment_closures)).toBe(JSON.stringify([entry]));
 
-  // Closed comment: check is clean; status is still `current` (saw unchanged), closed is true, and next offers no comment move.
   const checked = checkProject(dir);
   expect(checked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
   expect(checked.warnings.filter(w => w.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
-  expect(checked.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
+  expect(checked.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
 
   const afterClose = nextProject(dir, testClock.now());
-  expect(afterClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
+  expect(afterClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
   expect(afterClose.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
-  expect(afterClose.moves).toEqual(baselineMoves);
+  // Closing removes only the open comment's moves.
+  expect(beforeClose.moves.some(move => move.field === 'comments[0]')).toBe(true);
+  expect(afterClose.moves).toEqual(beforeClose.moves.filter(move => !move.field.startsWith('comments[')));
   const closeJson = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
   expect(closeJson.comments).toEqual(afterClose.comments);
   expect(nextCommand([dir], testClock.now()).stdout).not.toContain('comment comments[0]');
@@ -347,17 +353,22 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
   // Idempotent replay leaves project.json byte-identical.
   const bytesAfterFirstClose = readFileSync(join(dir, 'project.json'));
   const replayRes = commentCommand(
-    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--reason', reason, '--json'],
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`, '--reason', reason, '--json'],
     testClock.now() + 1_000,
   );
   expect(JSON.parse(replayRes.stdout)).toMatchObject({ closure: 'comment_closures[0]', replayed: true });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytesAfterFirstClose);
 
   // Subsequent edits to the changed file in later work do not break historical closure validation in check.
-  writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.50 for the next rebuild.\n');
+  writeDiskFile(dir, partPath, 'later-sleeve-bytes');
   const rechecked = checkProject(dir);
   expect(rechecked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
   expect(rechecked.warnings.filter(w => w.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(rechecked.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
+  expectRefusedByteIdentical(dir, () => commentCommand(
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`, '--reason', reason],
+    testClock.now() + 2_000,
+  ), 'COMMENT_CLOSURE_INVALID');
 });
 
 test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOSURE_INVALID and leave project.json byte-identical', () => {
@@ -365,38 +376,39 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
   testClock.set(testClock.now() + 2_000);
 
-  const responsePath = 'evidence/comments/sleeve.md';
-  const responseSha = writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.42.\n');
+  const changedPartSha = writeDiskFile(dir, partPath, 'updated-sleeve-bytes');
 
   // 1. Mismatched comment index.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '1', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`], testClock.now()),
+    () => commentCommand(['--close', '1', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
   // 2. Mismatched act_sha256.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', 'f'.repeat(64), '--after', `${responsePath}=${responseSha}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', 'f'.repeat(64), '--after', `${partPath}=${changedPartSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
   // 3. Mismatched file hash vs disk bytes.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${'a'.repeat(64)}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${'a'.repeat(64)}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
-  // 4. Missing file on disk.
+  // 4. A shown file is missing on disk.
+  unlinkSync(join(dir, partPath));
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `evidence/comments/missing.md=${responseSha}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
-  // 5. Saw-bound file passed with its unchanged pre-comment hash.
+  // 5. The shown file still carries its original hash.
+  writeDiskFile(dir, partPath, 'initial-sleeve-bytes');
   expectRefusedByteIdentical(
     dir,
     () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${partSha}`], testClock.now()),
@@ -404,9 +416,10 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
   );
 
   // 6. Non-agent --by refused.
+  writeDiskFile(dir, partPath, 'updated-sleeve-bytes');
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--by', 'user'], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${partPath}=${changedPartSha}`, '--by', 'user'], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
@@ -417,7 +430,7 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
     act_sha256: 'e'.repeat(64),
     by: 'agent',
     at: testClock.iso(),
-    after: [{ path: responsePath, sha256: responseSha }],
+    after: [{ path: partPath, sha256: changedPartSha }],
   }];
   expect(checkProject(dir, tamperedId).refusals.map(r => r.code)).toContain('COMMENT_CLOSURE_INVALID');
 
@@ -465,6 +478,54 @@ test('#1064 numbered non-current projects get no current-comment moves', () => {
   const report = nextProject(dir, testClock.now());
   expect(report.comments).toBeUndefined();
   expect(report.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
+});
+
+test('#1421 the CLI refuses unattested response files and stored closures cross the cutoff from WARN to refusal', () => {
+  const cutoff = Date.parse(COMMENT_CLOSURE_RESPONSE_SINCE);
+  testClock.set(cutoff - 2_000);
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const actSha = ingestComment(dir, buildCommentAct(dir, files));
+  const path = 'evidence/comments/sleeve.txt';
+  const digest = writeDiskFile(dir, path, 'The office kettle is blue.\n');
+  const code = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
+  const args = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--after', path + '=' + digest, '--json'];
+  const record = join(dir, 'project.json');
+  const original = readFileSync(record);
+
+  for (const at of [cutoff - 1, cutoff]) {
+    testClock.set(at);
+    const refused = cli(args, dir, {});
+    expect(refused.code, refused.stdout).toBe(1);
+    expect(refused.stderr).toContain(code);
+    expect(readFileSync(record)).toEqual(original);
+  }
+
+  const open = checkProject(dir);
+  expect(open.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: false })]);
+  const project = load(dir);
+  const closure = { comment: 0, act_sha256: actSha, by: 'agent', after: [{ path, sha256: digest }] };
+  project.comment_closures = [{ ...closure, at: new Date(cutoff - 1).toISOString() }];
+  save(dir, project);
+  const historical = checkProject(dir);
+  expect(historical.refusals).toEqual(open.refusals);
+  expect(historical.warnings.filter(row => row.code === code)).toEqual([
+    expect.objectContaining({ path: 'comment_closures[0].after[0]' }),
+  ]);
+  expect(historical.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
+  const historicalNext = nextProject(dir, testClock.now());
+  expect(historicalNext.comments).toEqual(historical.comments);
+  expect(historicalNext.moves.some(move => move.field === 'comments[0]')).toBe(false);
+
+  project.comment_closures = [{ ...closure, at: new Date(cutoff).toISOString() }];
+  save(dir, project);
+  const dated = checkProject(dir);
+  expect(dated.refusals.filter(row => row.code === code)).toEqual([
+    expect.objectContaining({ path: 'comment_closures[0]' }),
+  ]);
+  expect(dated.warnings.filter(row => row.code === code)).toEqual([]);
+  expect(dated.comments).toEqual(open.comments);
+  expect(nextProject(dir, testClock.now()).moves.some(move => move.field === 'comments[0]')).toBe(true);
 });
 
 test('#1387 new unrelated closures refuse at any clock and retained closures cross the cutoff from WARN to refusal', () => {
@@ -597,7 +658,7 @@ test('#1387 a new file must match a newer inventory of the output attested by th
   ]);
 });
 
-test('#1387 candidate saw paths are package-relative and project response evidence can close the comment', () => {
+test('#1387 candidate saw paths are package-relative and a reasoned no-change closure replays byte-identically', () => {
   const files = makeCurrentCommentProject();
   const { dir } = files;
   const path = 'skeleton.model.json';
@@ -616,10 +677,23 @@ test('#1387 candidate saw paths are package-relative and project response eviden
 
   const collision = writeDiskFile(dir, path, '{"skeleton":"unrelated local model"}\n');
   expectRefusedByteIdentical(dir, () => close(path, collision), 'COMMENT_CLOSURE_AFTER_UNRELATED');
-  const responsePath = 'evidence/comments/candidate.md';
-  const responseHash = writeDiskFile(dir, responsePath, 'Keep the baseline framing.\n');
-  expect(close(responsePath, responseHash).exit).toBe(0);
+  testClock.set(testClock.now() + 1_000);
+  const reason = 'Keep the baseline framing because it already includes the whole figure.';
+  const args = ['--close', '0', dir, '--act-sha256', actSha, '--no-change', '--reason', reason, '--json'];
+  const closed = commentCommand(args, testClock.now());
+  const entry = { comment: 0, act_sha256: actSha, by: 'agent', after: [], no_change: true, reason, at: testClock.iso() };
+  const result = { closure: 'comment_closures[0]', comment: 'comments[0]', entry };
+  expect(closed.exit).toBe(0);
+  expect(JSON.parse(closed.stdout)).toEqual(result);
+  expect(load(dir).comment_closures).toEqual([entry]);
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, closed: true })]);
+
+  const record = join(dir, 'project.json');
+  const closedBytes = readFileSync(record);
+  const replay = commentCommand(args, testClock.now() + 1_000);
+  expect(replay.exit).toBe(0);
+  expect(JSON.parse(replay.stdout)).toEqual({ ...result, replayed: true });
+  expect(readFileSync(record)).toEqual(closedBytes);
 });
 
 test('#1387 metadata files cannot close a comment even when the act lists them in saw', () => {
@@ -705,23 +779,25 @@ test('#1387 a PartsIssue-only comment binds the marked layer while a mixed comme
 });
 
 test('#1064 multiple comments track independent closure and CLI option misuse refuses COMMENT_OPTION_INVALID', () => {
-  const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
-  const actSha0 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-1', 'First comment.'));
+  const files = makeCurrentCommentProject();
+  const { dir, manifestPath, partPath } = files;
+  const actSha0 = ingestComment(dir, buildCommentAct(dir, files, 'comment-act-1', 'First comment.'));
   testClock.set(testClock.now() + 1_000);
-  const actSha1 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-2', 'Second comment.'));
+  const partImage = 'parts/sleeve_r.png';
+  const partSha = writeDiskFile(dir, join(dirname(manifestPath), partImage), 'initial-right-sleeve-bytes');
+  const actSha1 = ingestComment(dir, buildCommentAct(dir, { ...files, partImage, partSha }, 'comment-act-2', 'Second comment.'));
 
   const bothOpen = nextProject(dir, testClock.now());
   const openMoves = bothOpen.moves.filter(m => m.field.startsWith('comments['));
   expect(openMoves.map(move => move.field)).toEqual(['comments[0]', 'comments[0]', 'comments[1]', 'comments[1]']);
 
   testClock.set(testClock.now() + 1_000);
-  const responsePath = 'evidence/comments/first.md';
-  const responseSha = writeDiskFile(dir, responsePath, 'Response to the first comment.\n');
-  expect(commentCommand(['--close', '0', dir, '--act-sha256', actSha0, '--after', `${responsePath}=${responseSha}`], testClock.now()).exit).toBe(0);
+  const changedPartSha = writeDiskFile(dir, partPath, 'changed-left-sleeve-bytes');
+  expect(commentCommand(['--close', '0', dir, '--act-sha256', actSha0, '--after', partPath + '=' + changedPartSha], testClock.now()).exit).toBe(0);
 
   const oneLeft = nextProject(dir, testClock.now());
   expect(oneLeft.comments).toEqual([
-    expect.objectContaining({ comment: 0, act_sha256: actSha0, status: 'current', closed: true }),
+    expect.objectContaining({ comment: 0, act_sha256: actSha0, status: 'earlier', closed: true }),
     expect.objectContaining({ comment: 1, act_sha256: actSha1, status: 'current', closed: false }),
   ]);
   const remaining = oneLeft.moves.filter(m => m.field.startsWith('comments['));
@@ -735,10 +811,16 @@ test('#1064 multiple comments track independent closure and CLI option misuse re
   expect(invalidOpt.exitCode).toBe(2);
 });
 
-function currentExampleWithComment(): { dir: string; actSha: string } {
+function currentCommentExample(mutate?: Mutate): string {
   const dir = realpathSync(fixture(project => {
     project.review_job = { jobId: JOB, origin: ORIGIN };
+    mutate?.(project);
   }, 'example-current/project.json'));
+  bindCurrentExampleCommentJob(dir);
+  return dir;
+}
+
+function bindCurrentExampleCommentJob(dir: string): void {
   writePrivateJson(join(dir, JOB_BINDING_FILE), {
     schema: 'rig-create/job-binding@1',
     identity: currentJobIdentity({
@@ -751,7 +833,9 @@ function currentExampleWithComment(): { dir: string; actSha: string } {
     origin: ORIGIN,
     fetchCapability: 'synthetic-read-grant',
   }, true);
+}
 
+function buildCurrentExampleComment(dir: string, actId: string, text: string): JsonObject {
   const current = obj(load(dir).current);
   const rig = obj(current.rig);
   const parts = obj(current.parts);
@@ -765,7 +849,7 @@ function currentExampleWithComment(): { dir: string; actSha: string } {
   };
   const enumeratorVersion = obj(parts.built_with)['@rig-c/parts'];
   if (typeof enumeratorVersion !== 'string') throw new Error('Current example inventory lacks the Parts version');
-  const act = buildCommentAct(dir, {
+  return buildCommentAct(dir, {
     modelPath,
     modelSha: recordedHash(rig, modelPath),
     manifestPath,
@@ -773,7 +857,12 @@ function currentExampleWithComment(): { dir: string; actSha: string } {
     partImage,
     partSha: recordedHash(parts, `outputs/parts/rig/${partImage}`),
     enumeratorVersion,
-  }, 'current-example-comment', 'Could the face be shifted?');
+  }, actId, text);
+}
+
+function currentExampleWithComment(): { dir: string; actSha: string } {
+  const dir = currentCommentExample();
+  const act = buildCurrentExampleComment(dir, 'current-example-comment', 'Could the face be shifted?');
   return { dir, actSha: ingestComment(dir, act) };
 }
 
@@ -789,6 +878,83 @@ function runCommentCli(args: string[]): ReturnType<typeof cli> {
     out.mockRestore();
   }
 }
+
+async function readExampleRigPublication(dir: string) {
+  const project = load(dir);
+  const record = { path: 'project.json', sha256: jobHash(readFileSync(join(dir, 'project.json'))) };
+  const prepared = prepareCurrentManifest(dir, project, 'rig', record.sha256);
+  const selector = { kind: 'current', output: 'rig', record: record.sha256 } as const;
+  const context = await readPublished({ root: dir, record, result: { path: prepared.path, selector } });
+  return { prepared, record, context };
+}
+
+const EXAMPLE_RIG_SPEC = 'specs/rig/config.json';
+
+test('#1421 a producer-backed current rig without chest landmarks seals its verified config', async () => {
+  const dir = currentCommentExample();
+  const bytes = readFileSync(join(dir, EXAMPLE_RIG_SPEC));
+  const unbound = 'specs/unrelated/config.json';
+  writeDiskFile(dir, unbound, bytes.toString('utf8'));
+  const { prepared, context } = await readExampleRigPublication(dir);
+
+  expect(context.chestLandmarks).toBeUndefined();
+  expect(prepared.closurePaths).toContain(EXAMPLE_RIG_SPEC);
+  expect(context.files).toContainEqual({ path: EXAMPLE_RIG_SPEC, sha256: sha256(bytes) });
+  expect(prepared.closurePaths).not.toContain(unbound);
+  expect(context.files.map(file => file.path)).not.toContain(unbound);
+});
+
+test('#1421 a retained current rig comment without a config binding refuses the edited spec and accepts no-change', async () => {
+  const dir = currentCommentExample();
+  const { prepared, record, context } = await readExampleRigPublication(dir);
+  const manifest = obj(JSON.parse(readFileSync(join(dir, prepared.path), 'utf8')));
+  const model = context.files.find(file => file.path === manifest.model);
+  if (!model) throw new Error('Current rig publication lacks its compiled model binding');
+  // Review's package comment act carries the reviewed model but omits the publication seals.
+  const actSha = ingestComment(dir, {
+    schema: JOB_COMMENT_ONLY_ACT_SCHEMA,
+    actId: 'unbound-current-rig-comment',
+    jobId: JOB,
+    publicationId: 'synthetic-publication',
+    kind: 'comments',
+    at: testClock.iso(),
+    authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'synthetic-owner', role: 'owner' } },
+    source: {
+      sourceHash: '1'.repeat(64),
+      projectHash: record.sha256,
+      package: { id: manifest.id!, revision: manifest.revision! },
+      selector: context.selector as unknown as JsonObject,
+      model: { path: model.path, sha256: model.sha256 },
+      direction: null,
+      optionSet: null,
+      appliedResult: null,
+      plan: null,
+      parts: null,
+    },
+    value: { comments: [{ text: 'Could the rig motion be adjusted?' }] },
+  });
+  expect(obj(arr(load(dir).comments)[0]).saw).toEqual([{ path: model.path, sha256: model.sha256 }]);
+
+  const spec = readFileSync(join(dir, EXAMPLE_RIG_SPEC), 'utf8');
+  const edited = writeDiskFile(dir, EXAMPLE_RIG_SPEC, spec.replace('"amp": 0.9', '"amp": 1.1'));
+  expect(edited).not.toBe(sha256(Buffer.from(spec)));
+  const args = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--json'];
+  testClock.set(testClock.now() + 1_000);
+  const recordFile = join(dir, record.path);
+  const before = readFileSync(recordFile);
+  const refused = runCommentCli([...args, '--after', `${EXAMPLE_RIG_SPEC}=${edited}`]);
+  expect(refused.code, refused.stdout).toBe(1);
+  expect(refused.stderr).toContain('COMMENT_CLOSURE_AFTER_UNRELATED');
+  expect(readFileSync(recordFile)).toEqual(before);
+
+  writeFileSync(join(dir, EXAMPLE_RIG_SPEC), spec);
+  const reason = 'Keep the recorded motion after reviewing the rig.';
+  const closed = runCommentCli([...args, '--no-change', '--reason', reason]);
+  expect(closed.code, closed.stderr).toBe(0);
+  expect(load(dir).comment_closures).toEqual([{
+    comment: 0, act_sha256: actSha, by: 'agent', at: testClock.iso(), after: [], no_change: true, reason,
+  }]);
+});
 
 test('#1354 no-change CLI closure checks clean and replays exactly', () => {
   const { dir, actSha } = currentExampleWithComment();
@@ -847,8 +1013,9 @@ test('#1354 invalid no-change closures refuse without writing project.json', () 
   const file = join(dir, 'project.json');
   const close = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--no-change'];
   const reason = 'The face already aligns with the painting.';
-  const path = 'evidence/comments/closure-note.txt';
-  const hash = writeDiskFile(dir, path, reason);
+  const path = 'outputs/parts/rig/parts/face.png';
+  const original = readFileSync(join(dir, path));
+  const hash = writeDiskFile(dir, path, 'Changed shown face bytes.');
   const before = readFileSync(file);
   for (const extra of [[], ['--reason', ' \t\n'], ['--reason', reason, '--after', `${path}=${hash}`]]) {
     const refusal = runCommentCli([...close, ...extra]);
@@ -858,7 +1025,8 @@ test('#1354 invalid no-change closures refuse without writing project.json', () 
   }
 
   const malformed = load(dir);
-  // A changed-file closure would be valid here if the checker ignored the marker.
+  // Keep the project inventory intact while exercising the stored malformed marker.
+  writeFileSync(join(dir, path), original);
   malformed.comment_closures = [{
     comment: 0, act_sha256: actSha, by: 'agent', at: testClock.iso(),
     after: [{ path, sha256: hash }], no_change: false, reason,
@@ -869,11 +1037,234 @@ test('#1354 invalid no-change closures refuse without writing project.json', () 
   expect(check.code, check.stderr || check.stdout).toBe(1);
   expect(JSON.parse(check.stdout)).toMatchObject({
     ok: false,
-    refusals: [expect.objectContaining({ code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' })],
+    refusals: [
+      expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' }),
+      expect.objectContaining({ code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' }),
+    ],
   });
   expect(readFileSync(file)).toEqual(retainedBytes);
   const refusal = runCommentCli([...close, '--reason', reason]);
   expect(refusal.code, refusal.stderr).not.toBe(0);
   expect(refusal.stderr).toContain('COMMENT_CLOSURE_INVALID');
   expect(readFileSync(file)).toEqual(retainedBytes);
+});
+
+const dispositionCutoff = Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE);
+const openCommentCode = 'OUTPUT_COMMENT_OPEN';
+
+function readyForAcceptance(): string {
+  return currentCommentExample(project => {
+    project.stage = 'direction';
+    project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
+  });
+}
+
+function buildRecordedRigComment(dir: string, actId: string, text: string): JsonObject {
+  const act = buildCurrentExampleComment(dir, actId, text);
+  const source = obj(act.source);
+  source.selector = { kind: 'current', output: 'rig', record: source.projectHash! };
+  return act;
+}
+
+function expectOutputCommentRefusal(dir: string, args: string[], index: number, actSha: string): void {
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+  const result = runCommentCli(args);
+  expect(result.code, result.stderr || result.stdout).toBe(1);
+  expect(result.stderr).toContain(`${openCommentCode}:`);
+  expect(result.stderr).toContain(`project.json.comments[${index}]:`);
+  const close = `rig-create comment --close ${index} ${shellWord(dir)} --act-sha256 ${actSha}`;
+  expect(result.stderr).toContain(`${close} --after '<path>=<sha256>'`);
+  expect(result.stderr).toContain(`${close} --no-change --reason '<reason>'`);
+  expect(readFileSync(file)).toEqual(before);
+}
+
+function outputCommentFinding(index: number) {
+  return expect.objectContaining({ code: openCommentCode, path: `comments[${index}]` });
+}
+
+function expectAcceptedOutputCommentWarning(dir: string, index: number): void {
+  const finding = outputCommentFinding(index);
+  const check = checkProject(dir);
+  expect(check).toMatchObject({ stage: 'accepted', ok: true, refusals: [] });
+  expect(check.warnings.filter(warning => warning.code === openCommentCode)).toEqual([finding]);
+
+  const handoffJson = runCommentCli(['handoff', dir, '--json']);
+  expect(handoffJson.code, handoffJson.stderr).toBe(0);
+  expect(JSON.parse(handoffJson.stdout)).toMatchObject({
+    ok: true, record: 'current.rig', warnings: expect.arrayContaining([finding]),
+  });
+  const handoffText = runCommentCli(['handoff', dir]);
+  expect(handoffText.code, handoffText.stderr).toBe(0);
+  expect(handoffText.stdout).toContain('handoff: post work is on current.rig');
+  expect(handoffText.stdout + handoffText.stderr).toContain(`${openCommentCode}:`);
+  expect(handoffText.stdout + handoffText.stderr).toContain(`project.json.comments[${index}]:`);
+
+  const checkText = runCommentCli(['interview', '--check', dir]);
+  expect(checkText.code, checkText.stderr).toBe(0);
+  expect(checkText.stdout).toMatch(/^open output comments: /m);
+  expect(checkText.stdout).not.toMatch(/^clean: /m);
+}
+
+function expectAcceptedOutputCommentRefusal(dir: string, index: number, actSha: string): void {
+  const check = runCommentCli(['interview', '--check', dir, '--json']);
+  expect(check.code, check.stderr || check.stdout).toBe(1);
+  expect(JSON.parse(check.stdout)).toMatchObject({ stage: 'accepted', ok: false, refusals: [outputCommentFinding(index)] });
+  for (const args of [['handoff', dir], ['handoff', dir, '--json']]) {
+    expectOutputCommentRefusal(dir, args, index, actSha);
+  }
+}
+
+test('#1446 direction-stage handoff and a new acceptance still refuse open recorded feedback', () => {
+  const dir = readyForAcceptance();
+  const advance = ['advance', 'accepted', dir];
+  const handoff = ['handoff', dir, '--json'];
+  testClock.set(EXAMPLE_NOW - 1_000);
+  const actSha = ingestComment(dir, buildRecordedRigComment(dir, 'rig-change', 'Please clarify the planned face adjustment.'));
+  expect(checkProject(dir)).toMatchObject({ stage: 'direction', refusals: [], warnings: [],
+    comments: [expect.objectContaining({ comment: 0, status: 'current', closed: false })] });
+
+  testClock.set(EXAMPLE_NOW);
+  expectOutputCommentRefusal(dir, advance, 0, actSha);
+  expectOutputCommentRefusal(dir, handoff, 0, actSha);
+
+  const closed = runCommentCli(['comment', '--close', '0', dir, '--act-sha256', actSha, '--no-change',
+    '--reason', 'The owner confirmed the existing face position.']);
+  expect(closed.code, closed.stderr).toBe(0);
+  const accepted = runCommentCli(advance);
+  expect(accepted.code, accepted.stderr).toBe(0);
+  expect(checkProject(dir)).toMatchObject({ stage: 'accepted', refusals: [], warnings: [],
+    comments: [expect.objectContaining({ comment: 0, closed: true })] });
+  const handedOff = runCommentCli(handoff);
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+});
+
+test('#1446 informational feedback needs a no-change disposition and candidate feedback can remain open', () => {
+  const dir = readyForAcceptance();
+  const advance = ['advance', 'accepted', dir];
+  testClock.set(EXAMPLE_NOW);
+  const candidate = buildCurrentExampleComment(dir, 'candidate-comment', 'Try this angle in another candidate.');
+  const source = obj(candidate.source);
+  source.selector = { kind: 'candidate', setSha256: 'a'.repeat(64), askId: 'camera', optionId: 'baseline',
+    receipt: { path: 'candidate.json', sha256: 'b'.repeat(64) } };
+  source.parts = null;
+  obj(source.model).path = 'skeleton.model.json';
+  ingestComment(dir, candidate);
+  const actSha = ingestComment(dir, buildRecordedRigComment(dir, 'informational-comment', 'The face alignment looks good.'));
+  expectOutputCommentRefusal(dir, advance, 1, actSha);
+
+  const closed = runCommentCli(['comment', '--close', '1', dir, '--act-sha256', actSha, '--no-change',
+    '--reason', 'The owner confirmed the existing face alignment.']);
+  expect(closed.code, closed.stderr).toBe(0);
+  expect(load(dir).comment_closures).toEqual([expect.objectContaining({ comment: 1, no_change: true, after: [] })]);
+  const accepted = runCommentCli(advance);
+  expect(accepted.code, accepted.stderr).toBe(0);
+  expect(checkProject(dir)).toMatchObject({ stage: 'accepted', refusals: [], warnings: [], comments: [
+    expect.objectContaining({ comment: 0, subject: expect.objectContaining({ kind: 'candidate' }), closed: false }),
+    expect.objectContaining({ comment: 1, closed: true }),
+  ] });
+  const handedOff = runCommentCli(['handoff', dir, '--json']);
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+});
+
+test('#1446 a pre-cutoff acceptance warns on open recorded feedback whether it predates or follows acceptance', () => {
+  const dir = join(realpathSync(tempDir()), 'project');
+  copyLegacyCurrentExample(dir);
+  const historical = load(dir);
+  historical.review_job = { jobId: JOB, origin: ORIGIN };
+  save(dir, historical);
+  bindCurrentExampleCommentJob(dir);
+
+  const advance = ['advance', 'accepted', dir, '--json'];
+  const acceptance = obj(arr(historical.advances).at(-1));
+  expect(acceptance.stage).toBe('accepted');
+  const acceptedAt = Date.parse(String(acceptance.at));
+  const rebuiltAt = Date.parse(String(obj(obj(historical.current).rig).at));
+  expect(rebuiltAt).toBeLessThan(acceptedAt);
+  expect(acceptedAt).toBeLessThan(dispositionCutoff);
+  testClock.set(acceptedAt);
+  const priorView = buildRecordedRigComment(dir, 'prior-rig-comment', 'Please adjust the head placement.');
+  const model = obj(obj(priorView.source).model);
+  const rebuiltModel = `${String(model.path)}=${String(model.sha256)}`;
+  // The fixture keeps the recorded rebuild. The Review receipt describes the rig shown before it.
+  priorView.at = new Date(rebuiltAt - 1).toISOString();
+  model.sha256 = sha256('Synthetic model bytes from the previous rig publication.\n');
+  const earlierSha = ingestComment(dir, priorView);
+  expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: false })]);
+
+  testClock.set(dispositionCutoff - 1);
+  expectAcceptedOutputCommentWarning(dir, 0);
+
+  testClock.set(dispositionCutoff);
+  expectAcceptedOutputCommentWarning(dir, 0);
+  expectOutputCommentRefusal(dir, advance, 0, earlierSha);
+
+  // Move only the synthetic acceptance timestamp to exercise the inclusive boundary on disk.
+  const beforeCutoff = load(dir);
+  const atCutoff = load(dir);
+  obj(arr(atCutoff.advances).at(-1)).at = testClock.iso();
+  save(dir, atCutoff);
+  expectAcceptedOutputCommentRefusal(dir, 0, earlierSha);
+  save(dir, beforeCutoff);
+
+  testClock.set(EXAMPLE_NOW);
+  const closedEarlier = runCommentCli(['comment', '--close', '0', dir, '--act-sha256', earlierSha, '--after', rebuiltModel]);
+  expect(closedEarlier.code, closedEarlier.stderr).toBe(0);
+  const laterSha = ingestComment(dir, buildRecordedRigComment(dir, 'after-acceptance', 'The head now looks right.'));
+  expect(checkProject(dir).comments).toEqual([
+    expect.objectContaining({ comment: 0, status: 'earlier', closed: true }),
+    expect.objectContaining({ comment: 1, closed: false }),
+  ]);
+  expectAcceptedOutputCommentWarning(dir, 1);
+  expectOutputCommentRefusal(dir, advance, 1, laterSha);
+
+  const closedLater = runCommentCli(['comment', '--close', '1', dir, '--act-sha256', laterSha, '--no-change',
+    '--reason', 'The owner confirmed the rebuilt head placement.']);
+  expect(closedLater.code, closedLater.stderr).toBe(0);
+  const cleared = checkProject(dir);
+  expect(cleared).toMatchObject({ stage: 'accepted', ok: true, refusals: [] });
+  expect(cleared.warnings.some(warning => warning.code === openCommentCode)).toBe(false);
+  const handedOff = runCommentCli(['handoff', dir, '--json']);
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(handedOff.stdout).not.toContain(openCommentCode);
+});
+
+test('#1446 the Review comment writer can ingest after post-cutoff acceptance; each open comment still blocks check and handoff', () => {
+  const dir = readyForAcceptance();
+  testClock.set(EXAMPLE_NOW);
+  expect(testClock.now()).toBeGreaterThan(dispositionCutoff);
+  const advance = ['advance', 'accepted', dir, '--json'];
+  const accepted = runCommentCli(advance);
+  expect(accepted.code, accepted.stderr).toBe(0);
+  expect(JSON.parse(accepted.stdout)).toMatchObject({ from_stage: 'direction', stage: 'accepted', at: testClock.iso() });
+
+  testClock.set(EXAMPLE_NOW + 1_000);
+  const firstSha = ingestComment(dir, buildRecordedRigComment(dir, 'first-late-comment', 'Please check the face alignment.'));
+  expectAcceptedOutputCommentRefusal(dir, 0, firstSha);
+  testClock.set(EXAMPLE_NOW + 2_000);
+  const secondSha = ingestComment(dir, buildRecordedRigComment(dir, 'second-late-comment', 'Please check the head placement.'));
+  expectAcceptedOutputCommentRefusal(dir, 0, firstSha);
+
+  testClock.set(EXAMPLE_NOW + 3_000);
+  const close = (index: number, actSha: string, reason: string) => {
+    const result = runCommentCli(['comment', '--close', String(index), dir, '--act-sha256', actSha, '--no-change', '--reason', reason]);
+    expect(result.code, result.stderr).toBe(0);
+  };
+  close(0, firstSha, 'The face already aligns with the painting.');
+  expectAcceptedOutputCommentRefusal(dir, 1, secondSha);
+  expectOutputCommentRefusal(dir, advance, 1, secondSha);
+
+  close(1, secondSha, 'The head already matches the requested placement.');
+  expect(checkProject(dir)).toMatchObject({ stage: 'accepted', ok: true, refusals: [], warnings: [], comments: [
+    expect.objectContaining({ comment: 0, closed: true }),
+    expect.objectContaining({ comment: 1, closed: true }),
+  ] });
+  const handoffJson = runCommentCli(['handoff', dir, '--json']);
+  expect(handoffJson.code, handoffJson.stderr).toBe(0);
+  expect(JSON.parse(handoffJson.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+  expect(handoffJson.stdout).not.toContain(openCommentCode);
+  const handoffText = runCommentCli(['handoff', dir]);
+  expect(handoffText.code, handoffText.stderr).toBe(0);
+  expect(handoffText.stdout + handoffText.stderr).not.toContain(openCommentCode);
 });

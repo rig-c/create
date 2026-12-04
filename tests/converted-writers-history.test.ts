@@ -249,13 +249,14 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
   // Register an option set for rig_type with value + auto options, then answer with auto and record a fragment decision.
   const project = JSON.parse(bytes(repo, PROJECT).toString('utf8')) as JsonObject;
   const setPath = 'evidence/interview/rig-type.json';
+  const draftedAt = new Date(nextTick).toISOString();
   const setDoc: JsonObject = {
     schema: OPTIONS_SPEC,
     id: 'set-rig-type',
     question: 'rig_type',
     stage: 'interview',
     drafted_by: 'agent',
-    drafted_at: new Date(nextTick).toISOString(),
+    drafted_at: draftedAt,
     context: optionContext(project, 'interview', nextTick, repo.dir),
     assembly: { rule: 'single' },
     asks: [{
@@ -279,7 +280,7 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
   assertRefusedUnchanged(repo, [
     'interview-answer', 'rig_type', repo.dir, '--set', setPath, '--sha256', '0'.repeat(64),
     '--pick', 'rig_type=auto', '--by', 'synthetic-owner', '--owner-chat', 'scratch/words.txt',
-    '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
+    '--said-at', draftedAt, '--relayed-by', 'agent',
   ], 'INTERVIEW_OPTIONS_STALE');
 
   // Dirty project.json refuses before writing.
@@ -288,7 +289,7 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
   assertRefusedUnchanged(repo, [
     'interview-answer', 'rig_type', repo.dir, '--set', setPath, '--sha256', setSha,
     '--pick', 'rig_type=auto', '--by', 'synthetic-owner', '--owner-chat', 'scratch/words.txt',
-    '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
+    '--said-at', draftedAt, '--relayed-by', 'agent',
   ], 'PROJECT_COMMIT_DIRTY');
   put(repo, PROJECT, cleanProject);
 
@@ -298,7 +299,7 @@ test('#1168 group 2: interview-answer and interview-decision commit exact paths 
   const answer = JSON.parse(success(cli(repo,
     'interview-answer', 'rig_type', repo.dir, '--set', setPath, '--sha256', setSha,
     '--pick', 'rig_type=auto', '--by', 'synthetic-owner', '--owner-chat', answerChat,
-    '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
+    '--said-at', draftedAt, '--relayed-by', 'agent',
   )));
   expect(answer.owner_words).toBe(answerWords);
   parent = assertCommittedStep(repo, parent, 'interview-answer', [PROJECT, answerChat], unrelated);
@@ -347,7 +348,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
 
   const planPath = 'plans/parts.md';
   put(repo, planPath, 'Build a standing idle character. Use core projection.\n');
-  success(cli(repo, 'plan', 'propose', 'parts', repo.dir, '--file', planPath, '--by', 'agent'));
+  const proposal = JSON.parse(success(cli(repo, 'plan', 'propose', 'parts', repo.dir, '--file', planPath, '--by', 'agent', '--json'))) as { at: string };
   parent = assertCommittedStep(repo, parent, 'plan propose', [PROJECT, planPath], unrelated);
 
   // Refused plan feedback (missing plan for motion) leaves HEAD, index and tree unchanged.
@@ -359,7 +360,7 @@ test('#1168 group 3: plan feedback and all plan step writers commit project.json
 
   success(cli(repo,
     'plan', 'feedback', 'parts', repo.dir, '--words-file', 'scratch/feedback.txt',
-    '--by', 'synthetic-owner', '--said-at', new Date(TEST_NOW).toISOString(), '--relayed-by', 'agent',
+    '--by', 'synthetic-owner', '--said-at', proposal.at, '--relayed-by', 'agent',
   ));
   parent = assertCommittedStep(repo, parent, 'plan feedback', [PROJECT], unrelated);
 

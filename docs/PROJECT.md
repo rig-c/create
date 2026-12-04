@@ -141,7 +141,8 @@ rig-create step-status <step> <status> --by <who> [<project dir>] [--note-file <
 On the current path, `advance` records progress without collecting a
 signature. It takes no `--by` or words of its own (`ADVANCE_WORDS_REMOVED`).
 The reader preserves signature references that older moves already bind.
-`step-status` records execution status and its operator.
+Routine plan completion is derived from recorded evidence. `step-status`
+records execution status and its operator for explicitly tracked steps.
 
 Arrival at `rigging` or `direction` permits the new step's silent-item
 findings so its inputs can be recorded there.
@@ -174,7 +175,8 @@ a `parts` → `rigging` move, copied from the report and bound by its sha256. Th
 and `signoff` is the stable `{ stage, checkpoint, at }` identity of the live stage-level signature at the move, or `null` when there is none; it authorizes nothing.
 Entries written before advance stopped taking words also carry the mover's `by` and UTF-8 `verbatim`;
 they stay valid when both are strings and `by` is not `agent`.
-`steps_before` retains each step id, required phase and original status so a historical bar exit still requires completed work after replanning.
+`steps_before` retains each step id, required phase and status at the move.
+For routine rows, the snapshot uses the completion derived at that time.
 `signoffs_before` preserves the approval identities present at the move,
 including tied timestamps. Reordering signatures preserves these references.
 `order` records the move's stage order so later adoption preserves historical
@@ -194,7 +196,7 @@ work rows and recording a live `current.direction`. If every post answer
 is not applicable, the accepted boundary can start at `motion`.
 Advances need no signature.
 
-`step-status` runs in any stage and records one transition from `pending`
+For explicitly tracked steps, `step-status` runs in any stage and records one transition from `pending`
 (also the absent status) to `in-progress` to `done`. A `done` step may return
 to `in-progress` to run again. A step left at `at-checkpoint` by an earlier
 release can continue to `done` through the same writer.
@@ -203,13 +205,15 @@ Each new `status_history[]` entry contains
 `--note-file <path>` optionally retains verbatim UTF-8 text as `note` and its byte
 sha256 as `note_sha256`. The readable file must contain 1–1,000 bytes and no
 control characters except newline. Both keys are absent without the flag.
+An authored `turn` step that belongs to a derived rig output group requires
+the note for an exception transition.
 Retained events without the new schema preserve and validate their historical
 `checkpoint_required` snapshot and `signoff` binding. Status and its history
 stay outside the signed plan hash.
 History must link: each advance or reopen leaves from the stage the previous
 move reached. A current project starts at `parts`. Each status entry starts from the
 previous entry's status, or `pending` first and after a reopen or amendment
-reset; the last entry matches `status`. A reopen's `steps_before` holds each
+reset. The chain must agree with any stored `status`. A reopen's `steps_before` holds each
 step's chained status at the reopen. Breaks are `STAGE_MOVE_UNLINKED`,
 `STEP_STATUS_UNLINKED` and `REOPEN_STEP_UNLINKED`, dated by
 `PROGRESS_HISTORY_SINCE` (CHECKS.md).
@@ -354,11 +358,11 @@ and the keep-by-binding list. A new signature remains a separate act
 from the lapsed historical one. Multiple amendments and reopens accumulate
 cutoffs, so a narrower amendment cannot revive an earlier invalidation.
 
-The amendment writer leaves `project.stage` in place, sets the affected plan
-steps to `pending`, and retains the previous approvals and versions. On the
-current path, follow `next` to complete the affected work. It offers
-`step-status` for reset steps owned by earlier stages while the recorded
-stage stays in place. Rebuild and record stale outputs in dependency order.
+The amendment writer leaves `project.stage` in place and retains the previous
+approvals and versions. It clears any stored `status` on affected compact rows.
+Follow `next` to rebuild and record stale outputs in dependency order. The
+amendment sets affected explicitly tracked steps to `pending`. Use `step-status`
+to complete those steps, including ones owned by earlier stages.
 The `parts` → `rigging` boundary still needs the Parts check report for the
 recorded assembled tree. A project with earlier replay advances continues
 forward from the stage those advances recorded. Numbered records still
@@ -982,7 +986,7 @@ the current guide's recorded `at`, regardless of the owner-chat `said_at`.
 If the existing definition still fits, use `plan revise <id> --by <drafter>
 --reason <why it still fits>` to record that review. Every write refuses
 additional checker findings counted by code and path before changing the file.
-Existing live signature bindings may need a recorded amendment when replanning historical work. To replace a row, use `plan replace <id>` with the same phase and every `add` field. It removes the
+Existing live signature bindings may need a recorded amendment when replanning historical work. To replace a row, use `plan replace <id>` with the same phase and the fields required by `plan add`. It removes the
 old step and adds the new definition in one write, checked once on the final
 state, so a step another rule requires (such as the depth `turn` step) is never
 missing in between. Historical reopens still qualify under their original
@@ -1007,9 +1011,12 @@ checkpoints against history. Live approvals bind current steps.
 - **`bar`** is what *done* is measured by for that step, written before the
   step runs. A sentence that names a part, effect or extent is a bar line
   ([INTERVIEW.md § Direction and exact words](INTERVIEW.md#direction-and-exact-words)).
-- **`status`** records `pending`, `in-progress` and `done`. Older
-  histories may also contain an `at-checkpoint` hop. Record readings before
-  marking completion. Changes in a guide can require rebuilding the outputs that use it.
+- **Compact rows** omit `status` when written. Completion comes from the
+  verified current output bindings. Any previously stored `status` still
+  validates. Changes in a guide can require rebuilding the outputs that use it.
+- **Explicitly tracked rows** record `status` as `pending`, `in-progress`
+  or `done`. Older histories may also contain an `at-checkpoint` hop.
+  Record evidence before marking completion.
 - **Provenance**: each version built from a config records, per config
   section, the guide sentence or delegation each entry follows
   (`versions[].provenance`, [INTERVIEW.md § Provenance](INTERVIEW.md#provenance-every-config-section-cites-its-guide)).
@@ -2618,7 +2625,7 @@ and hyphens, starting with a letter or digit. The reader identity is
 `rig-create/publication-reader/2`. Create opens new hosts in
 `record-and-package` mode. Package and record publications share the host
 identity and owner link. Record publications use the V3 symbols and types
-exported by the release-pinned Review 5.3.2.
+exported by the release-pinned Review 5.4.0.
 
 Eligibility comes from the one `checkProject` call with `readOnly: true`.
 Its effective stage must match the requested option set's stage. The plan
@@ -3165,5 +3172,5 @@ The rest of the frozen compose inventory (`scene.json`, `check/check.json`,
 published. Each published build file must match its recorded hash, and a
 declared build path that Review's `jobPath` rule refuses is
 `JOB_PUBLICATION_INVALID` before anything is written. It does not substitute
-the accepted character package. The release-pinned Review 5.3.2 reads
+the accepted character package. The release-pinned Review 5.4.0 reads
 direction@3.

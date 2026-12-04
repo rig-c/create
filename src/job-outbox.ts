@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync, realpathSync } from './check-reads.ts';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import type { Finding } from './check.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
-import type { JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
+import type { JobModelSourceBinding, JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
 
 export type PublicationSubject = JobSubject | RecordSubject;
 export const CURRENT_PUBLICATION_OUTPUTS = ['parts', 'rig', 'direction'] as const;
@@ -29,6 +29,7 @@ export interface PackagePublicationResult {
 }
 import { refuse } from './refusal.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
+import { isInterviewPublication, publicationIdentifier, type InterviewPublication, type PublishedInterviewSet } from './interview-publication.ts';
 import type { JsonObject } from './templates.ts';
 
 export const JOB_BINDING_FILE = '.rig-create-review-binding.json';
@@ -466,6 +467,39 @@ export interface AcknowledgedPublication {
   /** Review's joined source and record hashes for a rigging draft publication. */
   draftSource?: { sourceHash: string; projectHash: string };
   draftReview?: { projectHash: string; sourceHash: string; model: { path: string; sha256: string }; painting: { path: string; sha256: string } };
+  /** Exact set bindings and optional producer clock returned by Review. */
+  interview?: InterviewPublication;
+  partsDisplay?: AcknowledgedPartsDisplay;
+}
+
+export interface AcknowledgedPartsDisplay {
+  sourceHash: string;
+  parts: NonNullable<JobModelSourceBinding['parts']>;
+  observedAt: string;
+  publishedAt?: string;
+  /** Local observation preceding a verified generation change, when this reply proved a fresh publication. */
+  beforePublishAt?: string;
+}
+
+export type PublishedPartsInventory = Pick<AcknowledgedPartsDisplay['parts'], 'manifest' | 'images'>;
+
+export function isPublicationTime(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
+}
+
+export function validPartsDisplay(value: unknown): value is AcknowledgedPartsDisplay {
+  if (!value || typeof value !== 'object') return false;
+  const display = value as Partial<AcknowledgedPartsDisplay>;
+  const digest = /^[a-f0-9]{64}$/;
+  return typeof display.sourceHash === 'string' && digest.test(display.sourceHash) && isPublicationTime(display.observedAt)
+    && (display.publishedAt === undefined || isPublicationTime(display.publishedAt))
+    && (display.beforePublishAt === undefined || isPublicationTime(display.beforePublishAt)
+      && Date.parse(display.beforePublishAt) <= Date.parse(display.observedAt))
+    && typeof display.parts?.enumeratorVersion === 'string' && typeof display.parts?.manifest?.path === 'string'
+    && typeof display.parts.manifest.sha256 === 'string' && digest.test(display.parts.manifest.sha256)
+    && Array.isArray(display.parts.images) && display.parts.images.length > 0
+    && display.parts.images.every(image => image && typeof image.path === 'string' && typeof image.role === 'string'
+      && typeof image.sha256 === 'string' && digest.test(image.sha256));
 }
 
 function acknowledgedPath(root: string, jobId: string, publicationId: string): string {
@@ -473,14 +507,20 @@ function acknowledgedPath(root: string, jobId: string, publicationId: string): s
 }
 
 /** Persist the version identity before the pending publication is removed. */
-export function acknowledgePublication(entry: PendingPublication, publicationId: string, generation: number, requestId: string, subjects?: readonly PublicationSubject[], draftSource?: AcknowledgedPublication['draftSource'], draftReview?: AcknowledgedPublication['draftReview']): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(publicationId) || !Number.isSafeInteger(generation) || generation < 0 || !entry.versionHash) {
+export function acknowledgePublication(entry: PendingPublication, publicationId: string, generation: number, requestId: string, subjects?: readonly PublicationSubject[], draftSource?: AcknowledgedPublication['draftSource'], draftReview?: AcknowledgedPublication['draftReview'],
+  { interview, partsDisplay }: Pick<AcknowledgedPublication, 'interview' | 'partsDisplay'> = {},
+): void {
+  if (!publicationIdentifier(publicationId) || !Number.isSafeInteger(generation) || generation < 0 || !entry.versionHash) {
     refuse('JOB_OUTBOX_INVALID', 'project.json: publication acknowledgment lacks its identity; reconcile the original pending publication');
+  }
+  if (partsDisplay !== undefined && (entry.result.selector?.kind !== 'current' || entry.result.selector.output !== 'parts' || !validPartsDisplay(partsDisplay))) {
+    refuse('JOB_OUTBOX_INVALID', 'project.json: Review acknowledgment lacks a sealed current Parts display; publish current Parts again');
   }
   const receipt: AcknowledgedPublication = { schema: 'rig-create/job-acknowledged@1', jobId: entry.jobId,
     publicationId, generation, requestId, result: entry.result, versionHash: entry.versionHash,
     ...(subjects === undefined ? {} : { subjects }), ...(draftSource === undefined ? {} : { draftSource }),
-    ...(draftReview === undefined ? {} : { draftReview }) };
+    ...(draftReview === undefined ? {} : { draftReview }), ...(interview === undefined ? {} : { interview }),
+    ...(partsDisplay === undefined ? {} : { partsDisplay }) };
   const path = acknowledgedPath(entry.root, entry.jobId, publicationId);
   let existing: unknown;
   try { existing = privateJson(path); }
@@ -502,7 +542,9 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
   if (value?.schema !== 'rig-create/job-acknowledged@1' || value.jobId !== jobId || value.publicationId !== publicationId
     || !/^[a-f0-9]{64}$/.test(value.versionHash) || !Number.isSafeInteger(value.generation) || value.generation < 0
     || typeof value.requestId !== 'string' || !value.result || (!isRecordResult(value.result) && !value.result.selector)
+    || value.interview !== undefined && (!isRecordResult(value.result) || value.result.kind !== 'option-set' || !isInterviewPublication(value.interview))
     || value.subjects !== undefined && (!Array.isArray(value.subjects) || value.subjects.some(subject => subject === null || typeof subject !== 'object' || typeof subject.kind !== 'string'))
+    || value.partsDisplay !== undefined && (value.result.selector?.kind !== 'current' || value.result.selector.output !== 'parts' || !validPartsDisplay(value.partsDisplay))
     || value.draftSource !== undefined && (value.result.selector?.kind !== 'draft'
       || !/^[a-f0-9]{64}$/.test(value.draftSource?.sourceHash) || !/^[a-f0-9]{64}$/.test(value.draftSource?.projectHash))
     || review !== undefined && (value.result.selector?.kind !== 'draft' || !review
@@ -511,6 +553,122 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
     refuse('JOB_OUTBOX_INVALID', 'project.json: acknowledged publication receipt is malformed; restore its owner-only original');
   }
   return value;
+}
+
+export function acknowledgedInterviewCitation(root: string, jobId: string, publicationId: string,
+  shown: PublishedInterviewSet, projectBytes: Buffer): JsonObject | undefined {
+  if (!publicationIdentifier(jobId) || !publicationIdentifier(publicationId)) return;
+  const receipt = readAcknowledgedPublication(root, jobId, publicationId);
+  if (!receipt || !isRecordResult(receipt.result) || receipt.result.kind !== 'option-set') return;
+  const questions = receipt.result.sets ?? [receipt.result];
+  if (!questions.some(row => row.questionId === shown.questionId && row.setId === shown.setId)) return;
+  const evidence = receipt.interview;
+  if (evidence) {
+    if (evidence.sets.filter(row => isDeepStrictEqual(row, shown)).length !== 1) return;
+  } else if (receipt.versionHash !== jobHash(projectBytes)) {
+    // Before exact set rows were retained, only the original published record seals the pending binding.
+    return;
+  }
+  return { job_id: jobId, publication_id: publicationId, question: shown.questionId, set_id: shown.setId,
+    option_set: { path: shown.path, sha256: shown.sha256 },
+    ...(evidence?.publishedAt === undefined ? {} : { published_at: evidence.publishedAt }) };
+}
+
+/** Retained current Parts publications, including older receipts that lack source evidence. */
+export function currentPartsPublicationVersion(project: JsonObject): string | null {
+  return publicationVersionHash(Buffer.from(JSON.stringify(project)), {
+    path: 'review-live.json', selector: { kind: 'current', output: 'parts', record: '' },
+  });
+}
+
+export function currentPartsPublications(root: string, project: JsonObject): AcknowledgedPublication[] {
+  const versionHash = currentPartsPublicationVersion(project);
+  if (versionHash === null) return [];
+  return retainedPartsPublications(root).filter(receipt => receipt.versionHash === versionHash);
+}
+
+/** Read across output versions so a later publication cannot erase the previous display. */
+export function retainedPartsPublications(root: string): AcknowledgedPublication[] {
+  const directory = join(jobPrivateRoot(root), 'acknowledged-publications');
+  try {
+    return readdirSync(directory).flatMap(name => {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) return [];
+      try {
+        const stub = privateJson(join(directory, name)) as AcknowledgedPublication;
+        if (!publicationIdentifier(stub?.jobId) || !publicationIdentifier(stub.publicationId)
+          || basename(acknowledgedPath(root, stub.jobId, stub.publicationId)) !== name) return [];
+        const receipt = readAcknowledgedPublication(root, stub.jobId, stub.publicationId);
+        return receipt?.result.selector?.kind === 'current' && receipt.result.selector.output === 'parts'
+          ? [receipt] : [];
+      } catch { return []; }
+    });
+  } catch { return []; }
+}
+
+/** Verify the old served package against its exact acknowledged record and committed bytes. */
+export function legacyPartsPublicationInventory(
+  root: string, receipt: AcknowledgedPublication, manifestPath: string,
+): PublishedPartsInventory | undefined {
+  const { result, versionHash } = receipt;
+  const selector = result.selector;
+  if (receipt.partsDisplay || selector?.kind !== 'current' || selector.output !== 'parts'
+    || !/^[a-f0-9]{64}$/.test(selector.record) || result.path !== 'review-live.json') return;
+  const subject = `publish: current parts ${selector.record.slice(0, 12)}`;
+  const history = spawnGitSync(['log', '--no-show-signature', '--format=%H%x09%s', '--fixed-strings', `--grep=${subject}`, '--', result.path],
+    { cwd: root, encoding: 'utf8', optionalLocks: false, replaceObjects: false });
+  if (history.status !== 0) return;
+  const directory = posix.dirname(manifestPath);
+  for (const row of history.stdout.trimEnd().split('\n')) {
+    const [commit, title] = row.split('\t');
+    if (!commit || !/^[a-f0-9]{40}$/.test(commit) || title !== subject) continue;
+    const blob = (path: string): Buffer | undefined => {
+      const shown = spawnGitSync(['show', `${commit}:./${path}`], { cwd: root, optionalLocks: false, replaceObjects: false });
+      if (shown.status === 0) return shown.stdout;
+    };
+    const record = blob('project.json');
+    if (!record || jobHash(record) !== selector.record) continue;
+    try {
+      if (publicationVersionHash(record, result) !== versionHash) continue;
+      const project = JSON.parse(record.toString('utf8')) as {
+        current?: { parts?: { files?: { path: string; sha256: string }[] } };
+      };
+      const files = project.current?.parts?.files ?? [];
+      const hashes = new Map(files.map(file => [file.path, file.sha256]));
+      const packageBytes = blob(result.path);
+      if (!packageBytes || hashes.size !== files.length) continue;
+      const pack = JSON.parse(packageBytes.toString('utf8')) as {
+        schema?: string; id?: string; title?: string; revision?: string; references?: { type: string; path: string; label: string }[];
+        producer?: { parts?: string };
+      };
+      if (pack.schema !== 'rig-review/1' || pack.id !== 'create' || pack.title !== 'current parts'
+        || pack.revision !== selector.record.slice(0, 12) || !Array.isArray(pack.references)
+        || (pack.producer !== undefined && pack.producer?.parts !== directory)) continue;
+      const verifyFile = (path: string): string | undefined => {
+        const sha256 = hashes.get(path);
+        if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256)) return;
+        const bytes = blob(path);
+        if (bytes && jobHash(bytes) === sha256) return sha256;
+      };
+      const manifestSha = verifyFile(manifestPath);
+      if (!manifestSha) continue;
+      const leafRoot = `${directory}/parts/`;
+      const leaves = pack.references.filter(reference => typeof reference?.path === 'string' && reference.path.startsWith(leafRoot));
+      const seen = new Set<string>();
+      const images: PublishedPartsInventory['images'][number][] = [];
+      for (const { type, path, label } of leaves) {
+        const relative = path.slice(directory.length + 1);
+        const role = label === `part ${relative}` ? 'part' : label === `alternate ${relative}` ? 'alternate' : undefined;
+        if (type !== 'image' || !role || !/^parts\/[^/\\\0\r\n]+\.png$/.test(relative) || seen.has(path)) break;
+        const sha256 = verifyFile(path);
+        if (!sha256) break;
+        seen.add(path);
+        images.push({ path: relative, role, sha256 });
+      }
+      if (!images.length || images.length !== leaves.length || files.some(file => file.path.startsWith(leafRoot)
+        && file.path.endsWith('.png') && !seen.has(file.path))) continue;
+      return { manifest: { path: manifestPath, sha256: manifestSha }, images };
+    } catch { /* Incomplete or malformed historical bytes do not establish a display. */ }
+  }
 }
 
 /** A later, acknowledged Parts display can supersede the manifest on an older act. */

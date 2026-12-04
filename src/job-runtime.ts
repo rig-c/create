@@ -169,9 +169,9 @@ async function run(): Promise<void> {
         host.stop();
         break;
       }
-      const waitForDirectionPublication = current?.output === 'direction';
+      const waitForCurrentPublication = current?.output === 'direction' || current?.output === 'parts';
       const ownerUrl = jobOwnerUrl(host.ownerUrl, project);
-      if (!waitForDirectionPublication) console.log(ownerUrl);
+      if (!waitForCurrentPublication) console.log(ownerUrl);
       // The page shows the record's current draft and its asks. A refused publish or ask is
       // named here; a foreground host keeps serving so `job reconcile` and `job open` can retry.
       try {
@@ -180,7 +180,7 @@ async function run(): Promise<void> {
           : current
             ? openCurrentPublication(root, host, current.output, input.now, git)
             : openDraftPublication(root, host, input.now, input.draft, input.rig, git));
-        if (waitForDirectionPublication) console.log(ownerUrl);
+        if (waitForCurrentPublication) console.log(ownerUrl);
         const report = lines.filter(line => {
           if (!line.startsWith(`WARN ${CURRENT_RIG_CONFIG_UNAVAILABLE}:`)) return true;
           console.error(line);

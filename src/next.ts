@@ -21,9 +21,10 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, currentFileBinding, partsConfigPath, currentRigPhysicsConstraintCount, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
@@ -130,7 +131,7 @@ import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './ri
 import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
 import { DirectionError, directionBytes, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
-import { type NextComment, withCurrentComments } from './comment-closures.ts';
+import { isOpenOutputCommentFinding, type NextComment, withCurrentComments } from './comment-closures.ts';
 import { adoptedRigInventoryMatches, amendedRigConfig, currentOutputMove, withStaleOutputs } from './next-stale.ts';
 
 export const NEXT_SCHEMA = 'rig-create/next@1';
@@ -724,12 +725,15 @@ function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, find
   const plan = currentStepPlan(project, step);
   if (typeof plan?.path !== 'string' || typeof plan.sha256 !== 'string') return;
   const plans = isObject(project.interview) ? asArray(project.interview.step_plans) : [];
-  const planPath = `interview.step_plans[${plans.indexOf(plan)}]`;
+  const index = plans.indexOf(plan);
+  const planPath = `interview.step_plans[${index}]`;
   if (findings.some(finding => finding.path === planPath)) return;
   const field = `${planPath}.feedback`;
+  const target = step === 'motion' && validMotionPlanFacts(plan.motion_facts)
+    ? `--proposal ${index}:${stepPlanProposalHash(plan)}` : `--sha256 ${shellWord(plan.sha256)}`;
   return {
     role: 'agent', field, awaits: field,
-    command: `rig-create plan feedback ${step} ${shellWord(dir)} --sha256 ${shellWord(plan.sha256)} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`,
+    command: `rig-create plan feedback ${step} ${shellWord(dir)} ${target} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`,
     act: `Read the proposed plan at ${JSON.stringify(plan.path)}. If it says to ask the owner about a question it covers, ask it in chat and record the owner's exact reply with this command. Skip questions already answered. Stage work can continue before a reply.`,
   };
 }
@@ -1684,7 +1688,7 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
     : ' After a passing check, record it with rig-create record parts using the assemble config.';
   const partsMove: NextMove = {
     role: staged?.role ?? 'agent', field: partsField, awaits: partsField, command: staged?.command ?? null,
-    act: `Use this route if the new membership is intended. ${prepare}${record} After recording, show it with ${publish}, then build and check a split rig from outputs/parts/rig and record the green rig.`,
+    act: `Use this route if the new membership is intended. ${prepare}${record} Build and check a split rig from outputs/parts/rig. Verify its Parts bindings, publish the matching set with ${publish}, then relay the owner's exact words against that publication before recording the rig.`,
   };
   const rigField = 'current.rig';
   const partsStale = report.warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === partsField);
@@ -1693,6 +1697,27 @@ function rigPartsMembershipMoves(dir: string, project: JsonObject, report: Check
         act: 'To keep the recorded Parts membership, resolve the stale Parts inputs first, then build and check a split rig from outputs/parts/rig and record the green rig.' }
     : currentBuildMove(dir, project, 'rig', now, { flattenedPainting, splitOnly: true });
   return [rigMove, partsMove];
+}
+
+function partsPublicationMoves(dir: string, membership: RigPartsMembership): NextMove[] {
+  const publication = membership.publication;
+  const field = 'current.parts';
+  const relayField = 'signoffs.parts-review.parts_publication';
+  const relay = publication
+    ? `rig-create signoff parts-review ${shellWord(dir)} --parts-publication ${shellWord(publication.publicationId)} ${OWNER_CHAT_COMMAND_FLAGS}`
+    : null;
+  return [{ role: 'agent', field, awaits: field,
+    command: publication || !membership.canPublish ? null : currentOpenCommand(dir, 'parts'),
+    act: publication ? `Review acknowledged current Parts publication ${publication.publicationId}.`
+      : membership.canPublish ? 'Publish the changed Parts in Review, then run next for the acknowledged publication id.'
+        : membership.imageEvidenceUnavailable
+          ? 'Verify the rig input image hashes against a matching recorded Parts set before publishing it in Review.'
+          : 'Record Parts whose manifest and image hashes match the rig input before publishing the changed Parts in Review.',
+  }, { role: 'agent', field: relayField, awaits: relayField, command: relay,
+    act: publication
+      ? `Relay the owner's exact words about this publication, spoken at or after ${partsPublicationTime(publication)} (${publication.partsDisplay.publishedAt ? 'Review publication time' : 'first verified observation of Review acknowledgment'}). Run structure-snapshot first if the current Parts snapshot is missing.`
+      : 'After the matching publication is acknowledged, relay the owner\'s exact words with the publication id and the actual time they spoke.',
+  }];
 }
 
 /** Snapshot only the seam evidence. The record writer inventories the full producer tree. */
@@ -1826,8 +1851,8 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
   }
 }
 
-function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', directionRecord?: NextMove,
-  adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild, now = Date.now()): NextMove | undefined {
+function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
+  adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild): NextMove | undefined {
   const inProject = (command: string) => `(cd ${shellWord(dir)} && ${command})`;
   const root = outputRoot(kind);
   const from = kind === 'direction' && rebuild ? rebuild.from : `${root}.next`;
@@ -1841,20 +1866,32 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   if (kind === 'motion') {
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
     if (!model) return;
-    if (existsSync(join(dir, from, 'frames.json'))) {
+    const facts = motionPlanFactsAt(project, now);
+    const hasFrames = existsSync(join(dir, from, 'frames.json'));
+    const occupied = (seam || facts) && retouchPathExists(dir, from);
+    if (hasFrames || (occupied && facts?.idle_fps !== undefined)) {
+      const inventory = seam || facts?.idle_fps !== undefined ? stagedSeamInventory(dir, root, from, kind) : new Map<string, string>();
+      if (facts) {
+        const frameIndex = { path: `${from}/frames.json`, sha256: inventory.get(`${root}/frames.json`) };
+        const [problem] = compareMotionPlanFacts(dir, project, facts, frameIndex).findings;
+        if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
+      }
       if (seam) {
-        const inventory = stagedSeamInventory(dir, root, from, kind);
         const [problem] = motionLoopSeamFindings(dir, seam, inventory, root, from);
         if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
       }
       return currentOutputMove(dir, kind, shellWord);
     }
-    if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete render in ${from}.`);
+    if (occupied) return preserveStaging(`Inspect the incomplete render in ${from}.`);
+    const periodProblem = facts && compareMotionPlanFacts(dir, project, facts).findings[0];
+    if (periodProblem) return { role: 'agent', field, awaits: field, command: null,
+      act: `${periodProblem.code}: ${periodProblem.message}. Run next again after repairing the rig or proposing the intended period.` };
     const motionSeamNote = seam
       ? ` with --loop-seam-bar and --loop-seam-cap from ${MOTION_LOOP_SEAM_POLICY_PATH}`
       : ` (if declaring a loop-seam budget in ${MOTION_LOOP_SEAM_POLICY_PATH}, write it first so next adds --loop-seam-bar and --loop-seam-cap)`;
+    const fps = facts?.idle_fps ?? "'<frames-per-second>'";
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
-      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps '<frames-per-second>'${flags}`),
+      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps}${flags}`),
       act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. --max defaults to 256 pixels on the long side.` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
@@ -2285,15 +2322,22 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
   let layerInputPaths: readonly string[] = [];
+  let partsDisplayNotice: Finding | undefined;
+  let partsMembership: RigPartsMembership | undefined;
   const report: CheckReport = checkProject(dir, undefined, {
     now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
     onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
     onLayerInputPaths: paths => { layerInputPaths = paths; },
+    onPartsDisplayNotice: finding => { partsDisplayNotice = finding; },
+    onPartsMembership: membership => { partsMembership = membership; },
   });
   const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
   if (fatal !== undefined) refuse(fatal.code, fatal.message);
 
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const stagedRig = `${outputRoot('rig')}.next`;
+  const stagedMembership = hasStagedBuildCheck(dir, 'rig', stagedRig, now)
+    ? stagedRigPartsMembership(dir, project, now) : undefined;
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
   const staleSteps = report.refusals.flatMap(finding => {
     if (finding.code !== 'PLAN_STEP_PREDATES_ANSWER') return [];
@@ -2427,7 +2471,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         const node = current[kind];
         if (awaitingAmendedMotion && kind === 'direction') return [];
         if (canRenderAmendedMotion && kind === 'motion') {
-          const producer = currentPostOutputMove(dir, project, kind);
+          const producer = currentPostOutputMove(dir, project, kind, now);
           return producer ? [[kind, { producer }]] as const : [];
         }
         if (prepareDirection && kind === 'direction') {
@@ -2435,20 +2479,20 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const problem = adoptedInputs && !blocked ? adoptedDirectionInputProblem(dir, project, rig, motion) : undefined;
           const producer = blocked ? pendingDirection
             : problem ? { ...pendingDirection, act: `${problem} ${recordAfterCompose}` }
-              : currentPostOutputMove(dir, project, kind, directionRecord, adoptedRig, tiledIntent, canComposeRebuild, now) ?? pendingDirection;
+              : currentPostOutputMove(dir, project, kind, now, directionRecord, adoptedRig, tiledIntent, canComposeRebuild) ?? pendingDirection;
           const adoption = reviseDirection || rebuild || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
         if (kind === 'motion' && repairMotion && !stale('rig')
           && currentAdvanceOutputFinding(dir, project, 'rig-review', motionRepairCheck) === undefined) {
-          const producer = currentPostOutputMove(dir, project, kind);
+          const producer = currentPostOutputMove(dir, project, kind, now);
           if (producer) return [[kind, { producer, usesAdoptedInputs: adoptedRig }]] as const;
         }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
         let producer: NextMove | undefined;
         if (kind === 'motion' && (reviseDirection || motionAtBoundary)
           && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined) {
-          producer = currentPostOutputMove(dir, project, kind);
+          producer = currentPostOutputMove(dir, project, kind, now);
         } else if (kind === 'parts' || kind === 'rig') {
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')
             && !(kind === 'parts' && derived.moves.some(move => move.field === 'plan.steps[seethrough]'))
@@ -2456,14 +2500,16 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
             producer = currentBuildMove(dir, project, kind, now, { flattenedPainting, partsVersion: report.parts?.version });
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
-          producer = currentPostOutputMove(dir, project, kind);
+          producer = currentPostOutputMove(dir, project, kind, now);
         } else if (derived.effective_stage === 'post') {
-          producer = currentPostOutputMove(dir, project, kind, directionRecord, false, tiledIntent, canComposeRebuild, now);
+          producer = currentPostOutputMove(dir, project, kind, now, directionRecord, false, tiledIntent, canComposeRebuild);
         }
         // Numbered inventory can fill an absent slot before its producer stage.
         // Replacing a cutoff direction goes through the compose route above.
         if (producer === undefined && hasAdoptionSources && node === undefined) {
-          producer = kind === 'direction' ? directionRecord : currentOutputMove(dir, kind, shellWord);
+          producer = kind === 'direction' ? directionRecord
+            : kind === 'motion' && motionPlanFactsAt(project, now) ? currentPostOutputMove(dir, project, kind, now)
+              : currentOutputMove(dir, kind, shellWord);
         }
         if (!producer) return [];
         const usesAdoptedInputs = kind === 'motion' && project.stage === 'motion' && motionAtBoundary && adoptedRig
@@ -2477,8 +2523,12 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const physicsRepair = [...report.refusals, ...report.warnings].some(finding =>
         finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)
         ? derived.moves.find(move => move.field === 'current.rig') : undefined;
+      const plannedMotion = stale('motion') && motionPlanFactsAt(project, now);
+      const motionMove = plannedMotion
+        ? (stale('parts') || stale('rig') ? null : currentPostOutputMove(dir, project, 'motion', now) ?? null)
+        : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
-        currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair });
+        currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair, motionMove });
       if (incompleteOutputs.size > 0) next = { ...next, accepted: false,
         ...(progressWarnings.length ? { warnings: [...(next.warnings ?? []), ...progressWarnings] } : {}) };
       if (reviseDirection && !awaitingAmendedMotion) {
@@ -2648,7 +2698,33 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       result = withReplacedRigPostAnswers(dir, project, allItems, result, now, rebuild, compositionReady);
     }
   }
-  if (result.stage !== PAUSED_STAGE && [...report.warnings, ...report.refusals].some(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
+  const pendingMembership = stagedMembership ?? partsMembership;
+  if (result.stage !== PAUSED_STAGE && pendingMembership) {
+    const actions = partsPublicationMoves(dir, pendingMembership);
+    const repairs = pendingMembership.canPublish ? [] : rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
+    const commands = new Set([...actions, ...repairs].flatMap(move => move.command ?? []));
+    // The publication action owns this command even when its evidence is pending.
+    commands.add(currentOpenCommand(dir, 'parts'));
+    const enforcing = now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE);
+    const removed = new Set<string>();
+    const moves = [...actions, ...repairs, ...result.moves.filter(move => !commands.has(move.command ?? ''))].filter(move => {
+      if (!enforcing || !move.command) return true;
+      const stagedRecord = stagedMembership && move.command.startsWith('rig-create record rig ')
+        && move.command.includes(` --from ${stagedRig} `);
+      const target = partsMembership && /^rig-create advance (\S+) /.exec(move.command)?.[1];
+      const forward = isProjectStage(target) && STAGE_VALUES.indexOf(target) > STAGE_VALUES.indexOf(projectStage);
+      if (!stagedRecord && !forward) return true;
+      removed.add(move.awaits);
+      return false;
+    });
+    const awaits = result.awaits.filter(target => !removed.has(target) || moves.some(move => move.awaits === target));
+    result = { ...result, moves, awaits };
+    if (stagedMembership && ![...result.refusals, ...(result.warnings ?? [])].some(finding => finding.message === stagedMembership.finding.message)) {
+      const finding = { ...stagedMembership.finding, path: stagedRig,
+        message: stagedMembership.finding.message.replace(/^current\.rig:/, `${stagedRig}:`).replace('the recorded rig consumed', 'the staged rig consumed') };
+      result = { ...result, warnings: [...(result.warnings ?? []), finding] };
+    }
+  } else if (result.stage !== PAUSED_STAGE && [...report.warnings, ...report.refusals].some(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED)) {
     const remedies = rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
@@ -2664,6 +2740,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     result = { ...result, warnings: [...(result.warnings ?? []), ...framingDecisions],
       moves: [...moves, ...result.moves], awaits: [...new Set([...moves.map(move => move.awaits), ...result.awaits])] };
   }
+  if (partsDisplayNotice) result = { ...result, warnings: [...(result.warnings ?? []), partsDisplayNotice] };
   result = { ...result, ...reportStages };
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
@@ -2884,6 +2961,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
     : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+      && !isOpenOutputCommentFinding(r)
       && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const physicsMoves: NextMove[] = [];
@@ -2956,17 +3034,18 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
     const moves = [...layersMoves, ...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
-    if (currentPath && stage !== PAUSED_STAGE && stageIndex(effectiveStage) >= stageIndex('post')
+    if (currentPath && stage !== PAUSED_STAGE && (stage === 'motion' || stageIndex(effectiveStage) >= stageIndex('post'))
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
+        if (kind === 'motion' && finding.code.startsWith('MOTION_PLAN_')) return true;
         const code = `${kind.toUpperCase()}_LOOP_SEAM_`;
-        return (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`)
+        return stageIndex(effectiveStage) >= stageIndex('post') && (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`)
           && finding.path.startsWith(`${outputRoot(kind)}/`);
       }));
       const kind = repairKinds.includes('motion') ? 'motion' : 'direction';
       if (!repairKinds.includes(undefined) && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE'
         && (finding.path === 'current.rig' || (kind === 'direction' && finding.path === 'current.motion')))) {
-        const repair = currentPostOutputMove(dir, project, kind);
+        const repair = currentPostOutputMove(dir, project, kind, now);
         if (repair) moves.push(repair.command?.startsWith(`rig-create record ${kind} `) ? {
           ...repair,
           command: null,

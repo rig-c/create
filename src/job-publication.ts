@@ -1073,7 +1073,7 @@ export function inspectCurrentPublication(
     if (bytes && found === config.sha256) {
       chest = rigChestLandmarks(bytes, config.sha256, () => recordedModel,
         'project.json.current.rig', 'rebuild from that config and rerun rig-create record rig before publishing');
-      if (chest.chestLandmarks) addSeal(config.path, config.sha256);
+      addSeal(config.path, config.sha256);
     } else {
       warnings.push({
         code: CURRENT_RIG_CONFIG_UNAVAILABLE,

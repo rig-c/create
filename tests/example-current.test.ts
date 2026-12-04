@@ -7,7 +7,7 @@ import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextProject } from '../src/next.ts';
-import { handoff } from '../src/review.ts';
+import { handoff, handoffCommand } from '../src/review.ts';
 import { outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
@@ -25,6 +25,10 @@ const retained = join(import.meta.dir, '../templates/example-current');
 
 test('the current-path example checks at acceptance', () => {
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
+  const project = JSON.parse(readFileSync(join(retained, 'project.json'), 'utf8')) as JsonObject;
+  const steps = arr(obj(project.plan).steps).map(obj);
+  expect(steps.map(step => step.id)).toEqual(['seethrough', 'assemble', 'bones', 'meshes', 'constraints', 'motion', 'composition']);
+  for (const step of steps) expect(step).not.toHaveProperty('status');
   const report = checkProject(retained, undefined, { now });
   expect(report.refusals.map(finding => finding.code)).toEqual([]);
   expect(report.warnings.map(finding => finding.code)).toEqual([]);
@@ -44,12 +48,15 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     const rig = obj(obj(project.current).rig);
     const historic = 'outputs/v1/out/check/build/skeleton.model.json';
     mkdirSync(dirname(join(dir, historic)), { recursive: true });
-    const historicBytes = Buffer.from('{"spec":"rigc-compiled/3","synthetic":"numbered"}\n');
+    const historicBytes = readFileSync(join(import.meta.dir, '../templates/example-chain', historic));
     writeFileSync(join(dir, historic), historicBytes);
     const historicHash = sha256(historicBytes);
     project.versions = [{ n: 1, kind: 'rig', at: '2026-11-01T00:00:00.000Z',
       outputs: [{ path: historic, sha256: historicHash, bytes: historicBytes.length }],
-      verdicts: [{ by: 'owner', at: '2026-11-01T00:00:00.000Z', review: 'rig-review', verdict: 'accepted', verbatim: 'Historic synthetic rig.' }] }];
+      // This synthetic history retains a model, not a numbered config with citable sections.
+      provenance: { sections: {} },
+      verdicts: [{ by: 'owner', at: '2026-11-01T00:00:00.000Z', review: 'rig-review', verdict: 'accepted',
+        verbatim: 'Historic synthetic rig.', source: 'synthetic fixture', on_items: [] }] }];
     const save = () => writeFileSync(recordPath, JSON.stringify(project));
     save();
 
@@ -66,15 +73,23 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     expect(handoff(dir, null, now)).toEqual({
       ok: true, project_dir: dir, record: 'current.rig', at: String(rig.at), files, unmeasured, measured: expect.any(Array),
     });
-    expect(() => handoff(dir, 1, now)).toThrow(expect.objectContaining({ code: 'HANDOFF_RIG_INVALID' }));
+    expect(() => handoff(dir, 1, now)).toThrow(expect.objectContaining({
+      code: 'HANDOFF_RIG_INVALID', message: 'current.rig: omit --rig to hand off the current rig',
+    }));
 
     project.stage = 'rig-review';
     save();
-    expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'RIG_VERSION_UNACCEPTED' }));
+    expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({
+      code: 'RIG_VERSION_UNACCEPTED', message: 'current.rig: advance to motion before handoff',
+    }));
     project.stage = 'accepted';
     save();
     writeFileSync(join(dir, files[0]!.path), 'changed');
-    expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'RIG_VERSION_UNACCEPTED' }));
+    const drift = handoffCommand([dir, '--json'], now);
+    expect(drift.exit).toBe(1);
+    expect(JSON.parse(drift.stdout).refusals).toEqual([
+      expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[1].target' }),
+    ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

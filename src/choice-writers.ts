@@ -9,6 +9,7 @@ import { prepareInterviewCommentClosure } from './interview-comment-closures.ts'
 /** Public record writers; validation precedes every project write. */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { acknowledgedInterviewCitation } from './job-outbox.ts';
 import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, collectionAnswer, type Item } from './check.ts';
@@ -22,7 +23,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
@@ -38,6 +39,7 @@ interview-answer <source-question> [<dir>] --close-comment --job <jobId> --act <
 interview-answer <question> [<dir>] --set <path> --sha256 <shown sha> --by <human>
   [--pick <ask>=<option>...] [--other <ask>=<file> --other-fragment <ask>=<JSON file>]...
   [--owner-chat <words file> --said-at <ISO date> --relayed-by <who>]
+  [--job <id> --publication <id> for an owner-chat pick citing a Review publication]
   [--note-file <file>] [--source <location>] [--why-file <file> for a member override]
   [${DISCARD_CANDIDATE_SUBMIT} <reason>]
 interview-decision <question> [<dir>] --by <agent> --reasoning-file <file>
@@ -291,7 +293,7 @@ interface AnswerDraft {
 
 function prepareInterviewAnswer(
   dir: string, project: JsonObject, item: Item, opts: Args, now: number,
-  chat: ReturnType<typeof readOwnerChat>,
+  chat: ReturnType<typeof readOwnerChat>, original: Buffer,
 ): AnswerDraft {
   const correction = answered(item.state);
   checkNewAnswer(dir,project,item);
@@ -349,6 +351,12 @@ function prepareInterviewAnswer(
   for (const flag of ['--other','--other-fragment']) for (const ask of opts.many[flag]?.keys() ?? []) if (!picks.some(p => p.ask === ask && 'other_text' in p)) usage(`${flag} supplied for non-Other ask ${ask}`);
   const otherScenes = validateOtherCameraFragments(dir, item.id, picks);
   const choice: JsonObject = {spec:CHOICE_SPEC,set:binding,picks};
+  if (opts.one['--publication'] !== undefined) {
+    const publication = acknowledgedInterviewCitation(dir, opts.one['--job']!, opts.one['--publication'],
+      { questionId: item.id, setId: String(set.id), ...binding }, original);
+    if (!publication) refuse('INTERVIEW_PUBLICATION_INVALID', `${item.path}.choice.publication: the cited Review publication does not seal this exact question and option set; use its original --job and --publication IDs and the shown --set and --sha256`);
+    choice.publication = publication;
+  }
   if (opts.one['--note-file']) choice.note = readText(opts.one['--note-file']);
   const result = selection(set,choice);
   if (result.autos.length && SECTIONLESS_POST_ITEMS.includes(item.id)) {
@@ -384,7 +392,9 @@ function prepareInterviewAnswer(
       return {code,path,count};
     });
   }
-  validateChoice(dir,project,item,answer);
+  const checkedSet = validateChoice(dir,project,item,answer);
+  const timing = interviewPickTimeFinding(answer, checkedSet, item.path);
+  if (timing) refuse(timing.code, timing.message);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
   const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
   validateTiming();
@@ -470,10 +480,13 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
   }
   if (args.includes('--close-comment')) return closeInterviewComment(args, now);
   if (args.includes('--picks-file')) refuse('INTERVIEW_PICKS_FILE_REMOVED', `project.json: --picks-file was removed; relay the owner's answer with ${INTERVIEW_OWNER_CHAT_REMEDY}`, USAGE_EXIT);
-  const opts = parse(args,['--set','--sha256','--by','--note-file','--source','--why-file',DISCARD_CANDIDATE_SUBMIT,...OWNER_CHAT_FLAGS],['--pick','--other','--other-fragment']);
+  const opts = parse(args,['--set','--sha256','--by','--note-file','--source','--why-file','--job','--publication',DISCARD_CANDIDATE_SUBMIT,...OWNER_CHAT_FLAGS],['--pick','--other','--other-fragment']);
   if (opts.positional.length > 2 || !opts.one['--set'] || !opts.one['--sha256'] || !opts.one['--by']) usage('question and --set/--sha256/--by required');
   if (opts.one['--owner-chat'] !== undefined && opts.one['--by']?.toLowerCase() === 'agent') refuse('INTERVIEW_CHOICE_INVALID', 'project.json.interview: --by must name the owner; relay owner words without claiming agent authority');
   const chat = readOwnerChat(opts.one, opts.one['--by'], now, 'project.json.interview');
+  if ((opts.one['--job'] !== undefined || opts.one['--publication'] !== undefined) && (!chat || !opts.one['--job'] || !opts.one['--publication'])) {
+    refuse('INTERVIEW_PUBLICATION_INVALID', 'project.json.interview: pass both --job and --publication with an --owner-chat relay that cites Review', USAGE_EXIT);
+  }
   const dir = resolve(opts.positional[1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   let answeredPostSet = false;
@@ -487,7 +500,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     try { captured = JSON.parse(original.toString('utf8')); } catch { /* The record changed during the read. */ }
     if (!equal(project, captured)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during interview read; retry against the current job');
     const singleItem = itemAt(project, dir, opts.positional[0]);
-    const draft = prepareInterviewAnswer(dir, project, singleItem, opts, now, chat);
+    const draft = prepareInterviewAnswer(dir, project, singleItem, opts, now, chat, original);
     const discardReason = opts.one[DISCARD_CANDIDATE_SUBMIT]?.trim();
     if (opts.one[DISCARD_CANDIDATE_SUBMIT] !== undefined && (!discardReason || singleItem.kind !== 'post' || !opts.many['--pick'])) {
       usage(`${DISCARD_CANDIDATE_SUBMIT} requires a post pick and a nonblank reason`);

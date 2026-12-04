@@ -22,6 +22,7 @@ export const PROGRESS_HELP = `advance:
   <stage> [<project dir>] [--source <text>] [--parts-check <report> --parts <assembled dir> | --retain-parts-check <new evidence path>]
   Move the project to any stage and append advances[]. No sign-off is required; when a live
   stage-level signoff exists, the entry records its stable identity, else signoff is null.
+  Routine plan completion is derived from recorded evidence.
   On the current path, accepted requires completed post steps and a live current.direction
   at direction. If every post answer is not applicable, advance from motion.
   advance takes no --by or words of its own.
@@ -32,6 +33,7 @@ export const PROGRESS_HELP = `advance:
 step-status:
   <step> <status> [<project dir>] --by <who> [--note-file <path>]
   Record pending -> in-progress -> done and status_history[]. A done step may run again.
+  Record the output for routine rows. Use --note-file for a turn exception.
   An existing step at an old checkpoint can move to done.
   The optional note is verbatim UTF-8, 1–1,000 bytes, with no controls except newline.
   A step may change status in any stage.

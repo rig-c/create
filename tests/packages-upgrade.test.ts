@@ -192,20 +192,24 @@ test('job open --question publishes after upgrading an actual older synthetic in
     const item = collectItems(project, { collection: null }).find(item => item.id === 'motion')!;
     const retained = obj(obj(item.raw).choice).set as import('../src/templates.ts').JsonObject;
     const set = JSON.parse(readFileSync(join(dir, String(retained.path)), 'utf8'));
-    // The live host validates at its real clock; keep this pending set in the
-    // completed synthetic narrative, rather than twelve hours after its anchor.
+    // Give the draft, registration, upgrade and publication one synthetic timeline.
     const draftedAt = EXAMPLE_ANCHOR + 180_000;
+    const registeredAt = draftedAt + 1;
+    const upgradedAt = registeredAt + 1;
+    const publishedAt = upgradedAt + 1;
     set.id = 'upgrade-motion'; set.drafted_at = new Date(draftedAt).toISOString();
     set.context = optionContext(project, 'rigging-interview', draftedAt, dir);
     const path = 'evidence/interview/upgrade-motion.json';
     writeFileSync(join(dir, path), JSON.stringify(set, null, 2) + '\n');
-    interviewOptionsCommand(['motion', dir, '--file', path], EXAMPLE_NOW);
+    interviewOptionsCommand(['motion', dir, '--file', path], registeredAt);
     writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'synthetic-record-project', private: true, dependencies: { ...pins, '@rig-c/parts': '2.23.4' }, overrides: createOverrides() }));
     const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS });
     expect(install.code).toBe(0);
-    packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
-    const { clockedCli } = await import('./helpers.ts');
-    const cmd = [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), 'job', 'open', dir, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'motion'];
+    packagesCommand(['upgrade', dir, '--by', 'operator'], upgradedAt);
+    const cmd = [
+      process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'cli-at.ts'), new Date(publishedAt).toISOString(),
+      'job', 'open', dir, '--reviewer', 'synthetic-owner', '--role', 'owner', '--question', 'motion',
+    ];
     const started = performance.now();
     const proc = opening = Bun.spawn(cmd, { cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
     const stderrAbort = new AbortController();

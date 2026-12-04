@@ -41,6 +41,11 @@ export function derivedStepKind(project: JsonObject, step: JsonObject): CurrentK
   return ROWS.find(row => row.id === step.id && step.phase === (row.output === 'direction' ? 'post' : 'rig'))?.output;
 }
 
+/** Routine rows omit status. An authored turn can also belong to a derived output group and carry an exception journal. */
+export function isCompactPlanStep(project: JsonObject, step: JsonObject): boolean {
+  return step.id !== 'turn' && derivedStepKind(project, step) !== undefined;
+}
+
 const REOPEN_STAGE: Record<CurrentKind, string> = { parts: 'parts', rig: 'rigging', motion: 'rigging', direction: 'post' };
 const UPSTREAM: Partial<Record<CurrentKind, CurrentKind>> = { rig: 'parts', motion: 'rig', direction: 'motion' };
 type OutputChecks = Pick<CheckReport, 'refusals' | 'warnings' | 'bound_layers'>;

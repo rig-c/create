@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, symlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems } from '../src/check.ts';
 import { intakeCommand, intakeWarnings, intakeItem, intakeContext } from '../src/intake.ts';
-import { OPTIONS_SPEC, sha256 } from '../src/choices.ts';
+import { INTERVIEW_PICK_TIME_SINCE, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { fixture, obj, arr } from './fixtures.ts';
@@ -15,8 +15,8 @@ const save=(dir:string,p:JsonObject)=>writeFileSync(join(dir,'project.json'),JSO
 const codes=(dir:string)=>intakeWarnings(dir,load(dir)).map(w=>w.code);
 afterEach(()=>testClock.reset());
 function outcome(action:()=>unknown):string { try {action();return 'OK';}catch(e){if(e instanceof Refusal)return e.code;throw e;} }
-function setup(hit=true) {
-  testClock.set(TEST_NOW);
+function setup(hit=true, now=TEST_NOW) {
+  testClock.set(now);
   const dir=fixture(p=>{p.stage='parts';},'example-numbered/example-project.json');
   const report=JSON.parse(raw.toString()) as JsonObject;
   if(!hit)obj(obj(arr(report.layers)[0]).sides).left_px=0;
@@ -75,6 +75,27 @@ test('each #90 choice state stays advisory; exact words and explicit delegation 
     if(state.startsWith('other'))expect(String(obj(intakeItem(load(dir))?.raw).verbatim)).toContain('  Exact words\r\n e\u0301\n');
     if(state==='auto-pending')expect(obj(intakeItem(load(dir))?.raw).delegated).toBe(true);
   }
+});
+
+test('check applies the recorded-time cutoff to an intake relay while the intake report remains advisory', () => {
+  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const { dir } = setup(true, boundary - 1_000);
+  const hash = offer(dir);
+  const words = join(dir, 'words.txt');
+  writeFileSync(words, 'Proceed with these options.');
+  interviewAnswerCommand(['intake_suitability', dir, '--set', 'evidence/intake-options.json', '--sha256', hash,
+    '--by', 'owner', '--pick', 'intake_suitability=proceed', '--owner-chat', words, '--said-at', testClock.iso(), '--relayed-by', 'operator']);
+  const imported = load(dir);
+  const answer = obj(intakeItem(imported)?.raw);
+  answer.said_at = new Date(boundary - 1_001).toISOString();
+  testClock.set(boundary);
+  const finding = expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: 'intake.choice.answer.said_at' });
+  expect(checkProject(dir, imported).warnings).toContainEqual(finding);
+  answer.at = testClock.iso();
+  const report = checkProject(dir, imported);
+  expect(report.refusals).toContainEqual(finding);
+  expect(report.warnings).not.toContainEqual(finding);
+  expect(intakeWarnings(dir, imported)).toContainEqual(finding);
 });
 test('report writer rejects malformed bindings byte-identically, never runs producer and appends immutable history',()=>{
   const {dir,args}=setup();const before=readFileSync(join(dir,'project.json'));

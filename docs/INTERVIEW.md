@@ -69,22 +69,24 @@ when `motion` advances directly to `accepted`.
   and [The correction loop](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#the-correction-loop-issue-359).
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
-  `rig-create record motion --from <render out>` before `step-status motion done`.
+  `rig-create record motion --from <render out>`. For an explicitly tracked
+  row, then run `step-status motion done`.
 - `constraints` needs an explicit physics declaration. Before the rig build,
   use `plan add`, `plan revise` or `plan replace` with `--physics-required` to
   store `true` or `--no-physics-required` to store `false`. A `true` declaration
   needs a positive count from the bound, successful packed Core build report.
   Zero and unreadable counts have distinct findings. Use `plan revise` if the
-  plan changes. To add required physics to a completed row, run `step-status
-  constraints in-progress`, revise the declaration, then build, check and
-  record the rig before marking the row done again.
+  plan changes, then build, check and record the rig. For a completed explicitly
+  tracked row, run `step-status constraints in-progress` before revising and
+  mark the row done after recording the rig.
 
 For projects created on or after `DERIVED_PLAN_SINCE`, follow the short
 `plan add <id> --by agent` moves from `next` for standard rows. Create
 supplies their phase, order and answer links. Describe the work and expected
-result once in the step plan. Record the current output to complete the
-covered rows. If an input change or a reset makes the output stale, rebuild
-and record it again. Earlier projects keep their recorded status workflow.
+result once in the step plan. Compact rows omit `status` when written. Record
+the current output to complete the covered rows. If an input change or a reset
+makes the output stale, rebuild and record it again. Earlier projects keep
+their recorded status workflow.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...
@@ -116,8 +118,11 @@ the one named by `--sha256`. Without `--comment-id` the entry is relayed owner
 chat (`source: "owner chat, relayed"`, `owner_words`, `by`, `said_at`,
 `relayed_by`, `at`); with it the entry is a Review comment (`source: "review
 comment"`, `words`, `comment_id`, `by`, `said_at`, `relayed_by`, `at`).
-`said_at` is when the words were said; `at` is the write. Words from `agent`
-are refused: feedback is what a person said.
+`said_at` is when the words were said; `at` is the write. Relayed owner
+feedback must be at or after the cited plan's recorded proposal time. Check
+refuses a stored chronology violation from `PLAN_FEEDBACK_TIME_SINCE` by the
+feedback entry's `at` and warns for earlier entries. Words from `agent` are
+refused because feedback records what a person said.
 
 A current plan can cover silent guides for its step. `next` offers needed
 plan values and executable work rows separately. If the proposed plan says
@@ -1225,7 +1230,19 @@ writer retains generated pick text in `verbatim`, exact UTF-8 chat in
 `owner_words`, the owner's original `said_at`, the relay's `relayed_by`, and
 source `owner chat, relayed`. `at` remains the write time; no review act id is
 created. Empty or whitespace words, missing clocks or relay identity, and agent
-owners are refused.
+owners are refused. The owner's `said_at` must be at or after the retained option
+set's `drafted_at`. For stored chronology violations, check refuses from
+`INTERVIEW_PICK_TIME_SINCE` by the answer's `at` and warns for earlier entries.
+
+When the owner answers a Review publication, cite the job ID from its Review
+link and the publication ID reported by `job open --question` with
+`--job <id> --publication <id>`. Create matches that publication to the exact
+question, set ID, path and SHA-256, including sets published together. It keeps
+the citation in `choice.publication` and copies Review's `publishedAt` to
+`published_at` when supplied. A cited publication with a clock also bounds
+`said_at`. An older publication without a clock uses the option draft time.
+Chat-only picks still use the option draft time. Check reads a stored citation
+from the project record and the retained option set, with no live Review host.
 
 Stage signoffs use the same flags, retaining the exact words in `verbatim`. On
 `current.<kind>`, `signoff parts-review|rig-review|direction-review` binds the

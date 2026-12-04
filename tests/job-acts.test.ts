@@ -2147,7 +2147,7 @@ test('#502 all post-interview picks and plan signoff execute next host and expor
     let answerCmd = chatMove.command!
       .replace("'<owner>'", "'synthetic-owner'")
       .replace("'<words file>'", quote(wordsFile))
-      .replace("'<ISO date>'", quote(new Date(testClock.now() - 500).toISOString()))
+      .replace("'<ISO date>'", quote(testClock.iso()))
       .replace("'<operator>'", "'synthetic-operator'");
     for (const ask of arr(set.asks).map(obj)) {
       const optionId = String(arr(ask.options).map(obj).find(option => option.kind === 'value')!.id);

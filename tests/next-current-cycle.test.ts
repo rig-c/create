@@ -264,6 +264,34 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
             const directionAdvance = report.moves.findIndex(move => move.command?.startsWith('rig-create advance direction '));
             expect(report.moves.indexOf(rigReview[0]!)).toBeLessThan(directionAdvance);
             expect(report.awaits).not.toContain('current.rig');
+            if (skipSignoffs) {
+              // #1426: the first remedy points at the changed Parts, before derived rig and motion rows.
+              const path = join(dir, 'project.json');
+              const before = readFileSync(path);
+              const face = join(dir, 'outputs/parts/rig/parts/face.png');
+              const original = readFileSync(face);
+              const torso = readFileSync(join(dir, 'outputs/parts/rig/parts/torso.png'));
+              expect(torso.equals(original)).toBe(false);
+              writeFileSync(face, torso);
+              try {
+                const checked = checkProject(dir, undefined, { now, readOnly: true });
+                expect(checked.refusals).toEqual([]);
+                expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+                const repair = nextProject(dir, now);
+                const rebuild = repair.moves.find(move => move.field === 'current.parts');
+                expect(rebuild?.command?.match(/rig-parts (?:assemble|check-parts)|rig-create record parts/g)).toEqual([
+                  'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
+                ]);
+                expect(commands(repair, 'rig-create advance direction')).toEqual([]);
+                expect(() => advanceCommand(args.slice(1), at)).toThrow(expect.objectContaining({
+                  code: 'OUTPUT_STALE',
+                  message: `current.parts: outputs/parts is stale. Run rig-create next ${shellWord(dir)} and follow its Parts rebuild: rig-parts assemble, rig-parts check-parts, then rig-create record parts.`,
+                }));
+                expect(readFileSync(path)).toEqual(before);
+              } finally {
+                writeFileSync(face, original);
+              }
+            }
           }
         }
         if ((writer === 'plan' && args[1] === 'propose' && args[2] === 'direction')

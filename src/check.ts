@@ -537,6 +537,7 @@ export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISS
 export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
 const PLANNED_STEP_INCOMPLETE = 'PLANNED_STEP_INCOMPLETE';
 export const PLANNED_STEP_OUTPUTS_SINCE = '2026-12-03T18:00:00Z';
+export const ADVANCE_STALE_PARTS_SINCE = '2026-12-04T04:00:00Z';
 
 type DeclaredStepOutput =
   | { id: 'seethrough'; boundLayers: string | undefined }
@@ -1359,6 +1360,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const move = asArray(project.advances).at(-1);
     if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {
       const finding = currentAdvanceOutputFinding(dir, project, stage, { refusals, warnings });
+      if (statusOf && move.from_stage === 'motion' && advanceAt >= Date.parse(ADVANCE_STALE_PARTS_SINCE)) {
+        const incomplete = refusals.findIndex(row => row.code === PLANNED_STEP_INCOMPLETE
+          && (row.path === `plan.steps[${PHYSICS_PLAN_STEP}].status` || row.path === 'plan.steps[motion].status'));
+        const parts = current.parts;
+        // Compact rig and motion rows become pending when their recorded Parts are stale.
+        if (incomplete >= 0 && isObject(parts) && parts.adopted === undefined
+          && steps.some(step => derivedKind(step) === 'parts' && statusOf(step.record) === 'pending')
+          && boundAdvanceOutputFinding(dir, project, 'parts', stage, { refusals, warnings })?.code === 'JOB_PUBLICATION_INVALID') {
+          refusals.splice(incomplete, 0, { code: 'OUTPUT_STALE', path: 'current.parts',
+            message: `current.parts: ${outputRoot('parts')} is stale. Run rig-create next ${shellWord(dir)} and follow its Parts rebuild: rig-parts assemble, rig-parts check-parts, then rig-create record parts.` });
+        }
+      }
       if (finding && !refusals.includes(finding)) refusals.push(finding);
       const amendment = !finding ? latestPostMotionAmendment(project, options.now) : undefined;
       if (amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now)) {

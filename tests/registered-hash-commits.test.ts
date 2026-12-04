@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import { createRequire } from 'node:module';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
-import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
+import { generateExampleCurrentLive } from '../scripts/generate-example-current.ts';
 import { checkProject, collectItems } from '../src/check.ts';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { isRunRecordFile } from '../src/current.ts';
@@ -808,9 +808,9 @@ test('#1180 record and direction write commit bound trackable inputs and --ledge
   expect(git(adoptRepo, 'status', '--porcelain', '--', legacyCfg)).toBe(`?? ${legacyCfg}\n`);
 }, 40_000);
 
-test('#1180 generateExampleCurrent leaves a clean tree with every cited file tracked and a fresh Git clone rebuilds from Git alone', () => {
+test('#1180 generateExampleCurrent leaves a clean tree with every cited file tracked and a fresh Git clone rebuilds from Git alone', async () => {
   const scratch = tempDir('example-1180-');
-  const generated = generateExampleCurrent(join(scratch, 'gen'));
+  const generated = await generateExampleCurrentLive(join(scratch, 'gen'));
   const genRepo: Repo = { dir: generated, env: gitEnv({ name: 'Synthetic example', email: 'example@localhost' }) };
 
   // Condition 3a: zero untracked or modified files in the generated repository.

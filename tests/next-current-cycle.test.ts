@@ -385,25 +385,33 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       return Reflect.apply(target, receiver, args);
     },
   });
-  const { generateExampleCurrent } = await import('../scripts/generate-example-current.ts');
-  generateExampleCurrent(destination, undefined, skipSignoffs ? {
-    recordedRig(source) {
-      const recorded = join(destination, 'recorded-rig');
-      renameSync(source, recorded);
-      cpSync(recorded, source, { recursive: true });
-      expect(readFileSync(join(source, 'project.json'))).toEqual(readFileSync(join(recorded, 'project.json')));
-    },
-    beforeCompositionPick(projectDir, setId, at) {
-      assertOffered('rig-create candidate open', at);
-      const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
-      if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
-    },
-  } : undefined, !skipSignoffs);
+  const { generateExampleCurrentLive } = await import('../scripts/generate-example-current.ts');
+  const generated = await generateExampleCurrentLive(destination, {
+    withSignoffs: !skipSignoffs,
+    replay: skipSignoffs ? {
+      recordedRig(source) {
+        const recorded = join(destination, 'recorded-rig');
+        renameSync(source, recorded);
+        cpSync(recorded, source, { recursive: true });
+        expect(readFileSync(join(source, 'project.json'))).toEqual(readFileSync(join(recorded, 'project.json')));
+      },
+      beforeCompositionPick(projectDir, setId, at) {
+        assertOffered('rig-create candidate open', at);
+        const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
+        if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
+      },
+    } : undefined,
+  });
+  expect(generated).toBe(dir);
   expect(partsCheckRuns).toBe(1);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
   expect(layerSteps).toEqual(['export offered', 'seed inspected', 'evidence recorded', 'assembly offered']);
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    stage: 'accepted', effective_stage: 'accepted', ok: true, refusals: [], warnings: [],
+  });
+  console.log('current example: accepted; 0 refusals, 0 warnings');
   expect(asArray(project.signoffs)).toHaveLength(skipSignoffs ? 0 : 3);
   if (skipSignoffs) {
     if (humanWriters !== 1) throw new Error(`expected 1 human pick writers, saw ${humanWriters}`);

@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { appendFileSync, cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
+import { generateExampleCurrentLive } from '../scripts/generate-example-current.ts';
 import { checkProject, type CheckReport } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import type { NextReport } from '../src/next.ts';
@@ -133,8 +133,8 @@ test('clean current next and handoff keep their output shapes', () => {
   }
 });
 
-test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', () => {
-  const dir = generateExampleCurrent(join(realpathSync(tempDir()), 'generated'), undefined, undefined, false);
+test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', async () => {
+  const dir = await generateExampleCurrentLive(join(realpathSync(tempDir()), 'generated'), { withSignoffs: false });
   const record = readFileSync(join(dir, 'project.json'));
   expect(JSON.parse(record.toString())).toMatchObject({ stage: 'accepted', signoffs: [] });
   expect(run('interview', '--check', dir).stdout).toContain('clean: 0 warnings; the record is complete for stage accepted');

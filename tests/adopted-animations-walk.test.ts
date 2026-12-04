@@ -11,6 +11,7 @@ import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
 import type { NextReport } from '../src/next.ts';
 import type { Handoff } from '../src/review.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { dispatchCli } from './dispatch-cli.ts';
 
 const repo = resolve(import.meta.dir, '..');
@@ -244,7 +245,7 @@ test.each([
   { name: 'carries valid non-tiled legacy choices', tiled: false, replacementPeriod: 4 },
   { name: 'carries valid tiled legacy choices at the same source period', tiled: true, replacementPeriod: 4 },
   { name: 'renders and relays a fresh composition pick when a retime invalidates legacy timing', tiled: false, replacementPeriod: 5 },
-])('#1257 #1266 #1305 $name and reaches current handoff', ({ tiled, replacementPeriod }) => {
+])('#1257 #1266 #1305 $name and reaches current handoff', async ({ tiled, replacementPeriod }) => {
   const walk = openAdoptedWalk(tiled);
   const repick = replacementPeriod !== 4;
   const {
@@ -455,7 +456,7 @@ test.each([
       idle_duration: takeDuration, characters: [expect.objectContaining({ idle_duration: replacementPeriod })],
     });
     status(postSteps, 'done');
-    create('advance', 'accepted', '.');
+    await withPublishedCurrentDirection(dir, now(), () => create('advance', 'accepted', '.'));
 
     expect(JSON.parse(create('interview', '--check', '.', '--json').stdout)).toMatchObject({
       stage: 'accepted', effective_stage: 'accepted', refusals: [],

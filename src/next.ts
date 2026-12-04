@@ -904,6 +904,8 @@ function postCompositionSceneRepairMoves(
   }];
 }
 
+const NEEDS_DIRECTION_PUBLICATION = Symbol('needs direction publication');
+
 function candidateAdvance(
   dir: string,
   project: JsonObject,
@@ -911,6 +913,17 @@ function candidateAdvance(
   now: number,
   partsCheck?: { report: string; root: string; bytes?: Buffer },
 ): string | null {
+  const candidate = previewAdvance(dir, project, targetStage, now, partsCheck);
+  return candidate === NEEDS_DIRECTION_PUBLICATION ? null : candidate;
+}
+
+function previewAdvance(
+  dir: string,
+  project: JsonObject,
+  targetStage: string,
+  now: number,
+  partsCheck?: { report: string; root: string; bytes?: Buffer },
+): string | typeof NEEDS_DIRECTION_PUBLICATION | null {
   const target = targetStage === 'parts-review' && partsCheck ? 'rigging' : canonicalProjectStage(targetStage);
   const from = canonicalProjectStage(project.stage);
   if (target === undefined || target === PAUSED_STAGE || from === undefined || from === PAUSED_STAGE) return null;
@@ -956,7 +969,15 @@ function candidateAdvance(
   }
   const pendingPartsCheck = partsCheck?.bytes && { path: partsCheck.report, bytes: partsCheck.bytes };
   const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true, pendingPartsCheck });
-  if (newFindings(allowed, checked.refusals).length > 0) return null;
+  const refusals = newFindings(allowed, checked.refusals);
+  if (refusals.length > 0) {
+    if (from === 'accepted' && target === 'accepted' && entry.direction_publication === undefined
+      && refusals.length === 1 && refusals[0]?.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
+      && !checked.holes?.length && openDirectionFeedback(checked).length === 0) {
+      return NEEDS_DIRECTION_PUBLICATION;
+    }
+    return null;
+  }
   if (target === 'accepted' && openDirectionFeedback(checked).length > 0) return null;
   const command = `rig-create advance ${target} ${shellWord(dir)}`;
   if (!partsCheck) return command;
@@ -3514,12 +3535,15 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         return plan && Date.parse(String(plan.at)) > acceptedAt && plan.sha256 !== currentStepPlan(project, step, acceptedAt)?.sha256;
       });
       const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
-      const command = revised.length > 0 && !amendedSinceAcceptance ? candidateAdvance(dir, project, 'accepted', now) : null;
-      if (command) return {
+      const candidate = revised.length > 0 && !amendedSinceAcceptance ? previewAdvance(dir, project, 'accepted', now) : null;
+      const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
+        ? currentOpenMove(dir, project, report, 'direction', true)
+        : candidate ? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: candidate,
+          act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }
+          : undefined;
+      if (move) return {
         schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
-        accepted: false, refusals, ...warningFields, awaits: ['project.stage'],
-        moves: [{ role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command,
-          act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }],
+        accepted: false, refusals, ...warningFields, awaits: [move.awaits], moves: [move],
       };
     }
     return {

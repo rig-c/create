@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
+import { withExampleReviewJob } from '../scripts/example-current-review.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
@@ -9,7 +10,7 @@ import { currentRecordHash, outputSetHash, PARTS_REPLACEMENT_SPEC, sha256, treeF
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
 import { shellWord } from '../src/job-acts.ts';
-import { JOB_BINDING_FILE, writePrivateJson } from '../src/job-outbox.ts';
+import { JOB_BINDING_FILE, acknowledgedDirectionCitation, writePrivateJson } from '../src/job-outbox.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { resolveAdoptSource } from '../src/record-adopt.ts';
 import { recordCommand } from '../src/record.ts';
@@ -702,58 +703,78 @@ test('next guides current rigging through motion toward direction without a numb
   expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance direction ${dir}` }));
 });
 
-test('a bound current direction advances, signs in owner chat and reaches accepted without a numbered post', () => {
-  const dir = postFixture('done');
-  const staleRecord = readProject(dir);
-  const freshRecord = freshPost(dir, staleRecord);
-  put(dir, 'project.json', freshRecord);
-  bindReviewWriter(dir);
+test('a bound current direction advances, signs in owner chat and reaches accepted without a numbered post', async () => {
+  // Rewind the producer-backed example at its recorded motion arrival. Keep
+  // the complete direction tree and its original model, spec and input seals.
+  const dir = fixture(project => {
+    const history = asArray(project.advances).filter(isObject);
+    const motion = history.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === 'motion');
+    expect(motion).toBeGreaterThanOrEqual(0);
+    project.stage = 'motion';
+    project.advances = history.slice(0, motion + 1);
+    retainSignoffs(project, signoff => signoff.stage !== 'direction-review');
+    expect(asArray(project.versions).filter(isObject).some(version => version.kind === 'post')).toBe(false);
+  }, 'example-current/project.json');
+  const freshRecord = readProject(dir);
 
-  const bound = next(dir);
-  expect(bound).toMatchObject({ effective_stage: 'motion', refusals: [] });
-  expect(bound.moves.filter(move => move.field === 'stage')).toEqual([{
-    role: 'agent', field: 'stage', awaits: 'project.stage',
-    command: `rig-create advance direction ${dir}`, act: 'advance stage from motion to direction',
-  }]);
-  expect(bound.awaits).toContain('project.stage');
-  expect(bound.awaits.some(field => field.startsWith('versions['))).toBe(false);
-  expect(bound.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
+  await withExampleReviewJob(dir, async publish => {
+    await publish('rig', testClock.now());
+    const bound = next(dir);
+    expect(bound).toMatchObject({ effective_stage: 'motion', refusals: [] });
+    expect(bound.moves.filter(move => move.field === 'stage')).toEqual([{
+      role: 'agent', field: 'stage', awaits: 'project.stage',
+      command: `rig-create advance direction ${dir}`, act: 'advance stage from motion to direction',
+    }]);
+    expect(bound.awaits).toContain('project.stage');
+    expect(bound.awaits.some(field => field.startsWith('versions['))).toBe(false);
+    expect(bound.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
 
-  put(dir, 'project.json', staleRecord);
-  const stale = next(dir);
-  expect(stale.moves.map(move => move.field)).toEqual(rebuildTargets);
-  expect(stale.awaits).not.toContain('project.stage');
+    const config = join(dir, CONFIG);
+    const configBytes = readFileSync(config);
+    writeFileSync(config, Buffer.concat([configBytes, Buffer.from('\n')]));
+    try {
+      const stale = next(dir);
+      expect(stale.moves.map(move => move.field)).toEqual(rebuildTargets);
+      expect(stale.awaits).not.toContain('project.stage');
+    } finally {
+      writeFileSync(config, configBytes);
+    }
 
-  put(dir, 'project.json', freshRecord);
-  expect(advanceCommand(['direction', dir])).toMatchObject({ exit: 0 });
-  expectCurrentReview(dir, 'direction-review');
-  const output = join(dir, 'outputs/direction');
-  const moved = join(dir, 'unavailable-direction');
-  renameSync(output, moved);
-  expect(next(dir).awaits).not.toContain('project.stage');
-  const directionBytes = readFileSync(join(dir, 'project.json'));
-  expect(() => advanceCommand(['accepted', dir])).toThrow(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_INCOMPLETE' }));
-  expect(readFileSync(join(dir, 'project.json'))).toEqual(directionBytes);
-  renameSync(moved, output);
+    expect(advanceCommand(['direction', dir])).toMatchObject({ exit: 0 });
+    expectCurrentReview(dir, 'direction-review');
+    const output = join(dir, 'outputs/direction');
+    const moved = join(dir, 'unavailable-direction');
+    renameSync(output, moved);
+    expect(next(dir).awaits).not.toContain('project.stage');
+    const directionBytes = readFileSync(join(dir, 'project.json'));
+    expect(() => advanceCommand(['accepted', dir])).toThrow(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_INCOMPLETE' }));
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(directionBytes);
+    renameSync(moved, output);
 
-  expectCurrentReview(dir, 'direction-review');
-  renameSync(output, moved);
-  expect(next(dir).awaits).not.toContain('signoffs[stage=direction-review]');
-  renameSync(moved, output);
+    expectCurrentReview(dir, 'direction-review');
+    renameSync(output, moved);
+    expect(next(dir).awaits).not.toContain('signoffs[stage=direction-review]');
+    renameSync(moved, output);
 
-  const words = join(dir, 'owner-direction-approval.txt');
-  writeFileSync(words, 'The synthetic direction is approved.\n');
-  expect(signoffCommand(['direction-review', dir, '--by', 'owner', ...ownerChatArgs(words)])).toMatchObject({ exit: 0 });
-  expect(asArray(readProject(dir).signoffs).at(-1)).toMatchObject({ target: { subject: 'current.direction' } });
-  const planPath = 'plans/direction.md';
-  mkdirSync(join(dir, 'plans'), { recursive: true });
-  writeFileSync(join(dir, planPath), 'Keep the recorded camera and timing for the synthetic take.\n');
-  expect(planCommand(['propose', 'direction', dir, '--file', planPath, '--by', 'agent'])).toMatchObject({ exit: 0 });
-  expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance accepted ${dir}` }));
-  expect(advanceCommand(['accepted', dir])).toMatchObject({ exit: 0 });
-  expect(next(dir)).toMatchObject({ stage: 'accepted', accepted: true, refusals: [] });
-  expect(readProject(dir).versions).toEqual(freshRecord.versions!);
-});
+    const words = join(dir, 'owner-direction-approval.txt');
+    writeFileSync(words, 'The synthetic direction is approved.\n');
+    expect(signoffCommand(['direction-review', dir, '--by', 'owner', ...ownerChatArgs(words)])).toMatchObject({ exit: 0 });
+    expect(asArray(readProject(dir).signoffs).at(-1)).toMatchObject({ target: { subject: 'current.direction' } });
+    const planPath = 'plans/revised-direction.md';
+    mkdirSync(join(dir, 'plans'), { recursive: true });
+    writeFileSync(join(dir, planPath), 'Keep the recorded camera and timing for the synthetic take.\n');
+    expect(planCommand(['propose', 'direction', dir, '--file', planPath, '--by', 'agent'])).toMatchObject({ exit: 0 });
+    await publish('direction', testClock.now());
+    const publication = acknowledgedDirectionCitation(dir, readProject(dir));
+    expect(publication).toBeDefined();
+    expect(next(dir).moves).toContainEqual(expect.objectContaining({ command: `rig-create advance accepted ${dir}` }));
+    expect(advanceCommand(['accepted', dir])).toMatchObject({ exit: 0 });
+    expect(next(dir)).toMatchObject({ stage: 'accepted', accepted: true, refusals: [] });
+    const accepted = readProject(dir);
+    expect(accepted.versions).toEqual(freshRecord.versions!);
+    expect(obj(asArray(accepted.advances).at(-1)).direction_publication).toEqual(publication!);
+  });
+}, 105_000);
 
 test('next gives numbered rig migration guidance for a project without current', () => {
   const dir = tempDir('rig-create-next-legacy-');

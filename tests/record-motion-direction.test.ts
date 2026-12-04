@@ -11,6 +11,7 @@ import { directionCommand } from '../src/direction-writers.ts';
 import { feedbackCommand } from '../src/feedback-writers.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { MOTION_PLAN_FACTS_SINCE } from '../src/motion-plan.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { seedStoredVerdict } from './historical-review-fixture.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
@@ -575,7 +576,7 @@ test('#1178 next supplies all required bounce answers and omission preserves the
   expect(legacyCheck.warnings.filter(finding => finding.code === 'FEEDBACK_OPEN')).toHaveLength(2);
 });
 
-test.each(['owner', 'agent'] as const)('#1178 a verdict left for %s stays open without restarting compose', actor => {
+test.each(['owner', 'agent'] as const)('#1178 a verdict left for %s stays open without restarting compose', async actor => {
   const f = stagedDirectionAfterBounce();
   const reason = 'Framing is fixed: the open question is background=visible.';
   const before = raw(f.dir, 'project.json');
@@ -609,7 +610,9 @@ test.each(['owner', 'agent'] as const)('#1178 a verdict left for %s stays open w
   expect(recordCommand(['direction', f.dir, '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH,
     '--answers-feedback', '2:1'], testClock.now()).exit).toBe(0);
   expect(check(f.dir).warnings.map(finding => finding.code)).not.toContain('FEEDBACK_OPEN');
-  expect(advanceCommand(['accepted', f.dir]).exit).toBe(0);
+  await withPublishedCurrentDirection(f.dir, testClock.now(), () => {
+    expect(advanceCommand(['accepted', f.dir]).exit).toBe(0);
+  });
 
   // Emulate a pre-guard record that already reached accepted with a bounce still open.
   const legacy = f.load();
@@ -622,9 +625,9 @@ test.each(['owner', 'agent'] as const)('#1178 a verdict left for %s stays open w
     expect(warnings).toContainEqual(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED', path: 'versions[v2].verdicts[1]',
       message: expect.stringMatching(/--answers-feedback 2:1.*rig-create feedback withdraw 2:1/) }));
   }
-});
+}, 70_000);
 
-test('#1178 an owner withdrawal closes a left verdict for next, record and advance', () => {
+test('#1178 an owner withdrawal closes a left verdict for next, record and advance', async () => {
   const f = stagedDirectionAfterBounce();
   expect(recordDirection(f.dir, '--answers-feedback', '2:0', '--leaves-feedback', '2:1=owner:Confirm the background.').exit).toBe(0);
   testClock.set(testClock.now() + 1000);
@@ -639,18 +642,20 @@ test('#1178 an owner withdrawal closes a left verdict for next, record and advan
   expect(checked.warnings.map(finding => finding.code)).not.toContain('FEEDBACK_OPEN');
   const next = nextProject(f.dir, testClock.now());
   expect(next.moves.some(move => move.field === 'versions[v2].verdicts[1]')).toBe(false);
-  expect(next.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
 
-  const args = ['direction', f.dir, '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH];
-  const before = raw(f.dir, 'project.json');
-  expect(() => recordCommand([...args, '--leaves-feedback', '2:1=owner:Confirm the background.'], testClock.now()))
-    .toThrow(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_LEAVE_INVALID' }));
-  expect(() => recordCommand([...args, '--answers-feedback', '2:1'], testClock.now()))
-    .toThrow(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_REF_INVALID' }));
-  expect(raw(f.dir, 'project.json')).toEqual(before);
-  expect(recordCommand(args, testClock.now()).exit).toBe(0);
-  expect(advanceCommand(['accepted', f.dir]).exit).toBe(0);
-});
+  await withPublishedCurrentDirection(f.dir, testClock.now(), () => {
+    expect(nextProject(f.dir, testClock.now()).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
+    const args = ['direction', f.dir, '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH];
+    const before = raw(f.dir, 'project.json');
+    expect(() => recordCommand([...args, '--leaves-feedback', '2:1=owner:Confirm the background.'], testClock.now()))
+      .toThrow(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_LEAVE_INVALID' }));
+    expect(() => recordCommand([...args, '--answers-feedback', '2:1'], testClock.now()))
+      .toThrow(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_REF_INVALID' }));
+    expect(raw(f.dir, 'project.json')).toEqual(before);
+    expect(recordCommand(args, testClock.now()).exit).toBe(0);
+    expect(advanceCommand(['accepted', f.dir]).exit).toBe(0);
+  });
+}, 70_000);
 
 test('#1178 malformed and conflicting dispositions preserve both record and staged output', () => {
   const f = stagedDirectionAfterBounce();

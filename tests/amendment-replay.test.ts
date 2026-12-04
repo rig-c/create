@@ -15,6 +15,7 @@ import { handoff } from '../src/review.ts';
 import { STEP_PLAN_SCHEMA } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { isUnmeasuredRow } from '../src/unmeasured.ts';
+import { directionPublicationMove, withCurrentDirectionPublisher } from './current-direction-publication-fixture.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
@@ -77,89 +78,100 @@ function cliOnPath(dir: string) {
 
 // Only execute commands returned by next. The retained scene and intent supply the
 // creative inputs. The shell adapters route commands to the installed producers.
-function walk(dir: string, since: number, { stopAtPartsAdvisory = false, requireFreshMotion = false } = {}) {
+async function walk(dir: string, since: number, { stopAtPartsAdvisory = false, requireFreshMotion = false } = {}) {
   const run = cliOnPath(dir);
   const executed = new Set<string>();
   const advances: string[] = [];
   const recorded: string[] = [];
   const counts = { moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 };
   const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan propose direction |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const publishDirection = directionPublicationMove(dir);
   let now = since;
-  for (let i = 0; i < 56; i++) {
-    const report = nextProject(dir, now += 1000);
-    const printed = formatNext(report);
-    expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
-    if (requireFreshMotion) {
-      const motion = obj(obj(readProject(dir).current).motion ?? {});
-      if (!(Date.parse(String(motion.at)) > since)) {
-        expect(report.moves.filter(move => move.awaits === 'interview.post.items[post_composition].guide'), printed).toEqual([]);
-        expect(report.moves.some(move => move.command?.includes('rig-create candidate open ')), printed).toBe(false);
+  return withCurrentDirectionPublisher(dir, async publish => {
+    for (let i = 0; i < 56; i++) {
+      const report = nextProject(dir, now += 1000);
+      const printed = formatNext(report);
+      expect(report.refusals, `Replay after ${JSON.stringify({ advances, counts })}\n${printed}`).toEqual([]);
+      if (requireFreshMotion) {
+        const motion = obj(obj(readProject(dir).current).motion ?? {});
+        if (!(Date.parse(String(motion.at)) > since)) {
+          expect(report.moves.filter(move => move.awaits === 'interview.post.items[post_composition].guide'), printed).toEqual([]);
+          expect(report.moves.some(move => move.command?.includes('rig-create candidate open ')), printed).toBe(false);
+        }
       }
-    }
-    const command = report.moves.find(move =>
-      move.role !== 'human' && move.command && runnable.test(move.command))?.command;
-    if (stopAtPartsAdvisory && (i === 0 || !command)) {
-      expect(report.warnings, printed).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }));
-      const advisory = report.moves.find(move => move.field === 'current.parts');
-      expect(advisory, printed).toMatchObject({
-        awaits: 'current.parts', command: null,
-        act: expect.stringContaining(`Preserve the occupied ${PARTS_STAGE} at an unused path before rebuilding.`),
-      });
-      expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
-    }
-    if (stopAtPartsAdvisory && !command) {
-      const file = join(dir, 'project.json');
-      const beforeHandoff = readFileSync(file);
-      expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
-      expect(readFileSync(file)).toEqual(beforeHandoff);
-      console.log(`#1288 layer replay stopped before Parts rebuild with OUTPUT_STALE ${JSON.stringify({ advances, counts })}`);
-      return { advances, recorded, counts };
-    }
-    if (report.accepted) {
-      expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
-        moves: [{ command: `rig-create handoff ${dir} --json` }] });
-      const check = checkProject(dir, undefined, { now, readOnly: true });
-      expect(check).toMatchObject({
-        stage: 'accepted', effective_stage: 'accepted', refusals: [],
-      });
-      expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
-      return { advances, recorded, counts, check };
-    }
+      const command = report.moves.find(move =>
+        move.role !== 'human' && move.command && (runnable.test(move.command)
+          || (move.command === publishDirection && move.act.startsWith('Publish the recorded direction to Review before advancing'))))?.command;
+      if (stopAtPartsAdvisory && (i === 0 || !command)) {
+        expect(report.warnings, printed).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }));
+        const advisory = report.moves.find(move => move.field === 'current.parts');
+        expect(advisory, printed).toMatchObject({
+          awaits: 'current.parts', command: null,
+          act: expect.stringContaining(`Preserve the occupied ${PARTS_STAGE} at an unused path before rebuilding.`),
+        });
+        expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+      }
+      if (stopAtPartsAdvisory && !command) {
+        const file = join(dir, 'project.json');
+        const beforeHandoff = readFileSync(file);
+        expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
+        expect(readFileSync(file)).toEqual(beforeHandoff);
+        console.log(`#1288 layer replay stopped before Parts rebuild with OUTPUT_STALE ${JSON.stringify({ advances, counts })}`);
+        return { advances, recorded, counts };
+      }
+      if (report.accepted) {
+        expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
+          moves: [{ command: `rig-create handoff ${dir} --json` }] });
+        const check = checkProject(dir, undefined, { now, readOnly: true });
+        expect(check).toMatchObject({
+          stage: 'accepted', effective_stage: 'accepted', refusals: [],
+        });
+        expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
+        return { advances, recorded, counts, check };
+      }
 
-    if (!command || executed.has(command)) {
-      throw new Error(`Replay stalled after ${JSON.stringify({ advances, counts })}\n${printed}`);
+      if (!command || executed.has(command)) {
+        throw new Error(`Replay stalled after ${JSON.stringify({ advances, counts })}\n${printed}`);
+      }
+      if (stopAtPartsAdvisory) throw new Error(`Occupied Parts staging offered a runnable replay command: ${command}\n${printed}`);
+      executed.add(command);
+      if (command === publishDirection) {
+        // The publication adapter supplies only the synthetic reviewer and the
+        // injected clock. Keep the listener alive across the next/advance round.
+        await publish(now);
+        counts.moves++;
+        continue;
+      }
+      if (command.startsWith('rig-create plan propose direction ')) {
+        expect(report.stage, printed).toBe('direction');
+        writeFileSync(join(dir, DIRECTION_PLAN_PATH), DIRECTION_PLAN_TEXT);
+      }
+      if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
+        // stage-compose requires a new destination. Keep the retained build for comparison.
+        renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
+      }
+      const filled = command.replace("'<frames-per-second>'", '1')
+        .replace("'<plans/direction.md>'", DIRECTION_PLAN_PATH)
+        .replace("'<intent.json>'", 'specs/direction/intent.json');
+      const receipt = run(filled, now);
+      expect(receipt.exitCode,
+        `${command}\n${receipt.stdout}\n${receipt.stderr}\n${JSON.stringify({ advances, counts })}\n${printed}`).toBe(0);
+      counts.moves++;
+      counts.producer += [...command.matchAll(/(?:^| && )(?:rig-parts|rigc) /g)].length;
+      for (const [, kind] of command.matchAll(/(?:^| && )rig-create record ([a-z-]+) /g)) {
+        recorded.push(kind!);
+        counts.record++;
+      }
+      const advance = /(?:^| && )rig-create advance ([a-z-]+)/.exec(command)?.[1];
+      if (advance !== undefined) {
+        counts.advance++;
+        advances.push(advance);
+      }
+      if (command.startsWith('rig-create step-status ')) counts.status++;
+      if (/^rig-create (?:scene|direction|structure-snapshot|plan propose)/.test(command)) counts.prepare++;
     }
-    if (stopAtPartsAdvisory) throw new Error(`Occupied Parts staging offered a runnable replay command: ${command}\n${printed}`);
-    executed.add(command);
-    if (command.startsWith('rig-create plan propose direction ')) {
-      expect(report.stage, printed).toBe('direction');
-      writeFileSync(join(dir, DIRECTION_PLAN_PATH), DIRECTION_PLAN_TEXT);
-    }
-    if (command.startsWith('rig-create scene stage-compose ') && existsSync(join(dir, COMPOSE_BUILD))) {
-      // stage-compose requires a new destination. Keep the retained build for comparison.
-      renameSync(join(dir, COMPOSE_BUILD), join(dir, 'derived/compose-character-before-replay'));
-    }
-    const filled = command.replace("'<frames-per-second>'", '1')
-      .replace("'<plans/direction.md>'", DIRECTION_PLAN_PATH)
-      .replace("'<intent.json>'", 'specs/direction/intent.json');
-    const receipt = run(filled, now);
-    expect(receipt.exitCode,
-      `${command}\n${receipt.stdout}\n${receipt.stderr}\n${JSON.stringify({ advances, counts })}\n${printed}`).toBe(0);
-    counts.moves++;
-    counts.producer += [...command.matchAll(/(?:^| && )(?:rig-parts|rigc) /g)].length;
-    for (const [, kind] of command.matchAll(/(?:^| && )rig-create record ([a-z-]+) /g)) {
-      recorded.push(kind!);
-      counts.record++;
-    }
-    const advance = /(?:^| && )rig-create advance ([a-z-]+)/.exec(command)?.[1];
-    if (advance !== undefined) {
-      counts.advance++;
-      advances.push(advance);
-    }
-    if (command.startsWith('rig-create step-status ')) counts.status++;
-    if (/^rig-create (?:scene|direction|structure-snapshot|plan propose)/.test(command)) counts.prepare++;
-  }
-  throw new Error(`Replay exceeded its move budget after ${JSON.stringify({ advances, counts })}`);
+    throw new Error(`Replay exceeded its move budget after ${JSON.stringify({ advances, counts })}`);
+  });
 }
 
 function assertPreservedHistory(before: JsonObject, after: JsonObject) {
@@ -228,7 +240,7 @@ function expectFreshOutputs(dir: string, project: JsonObject, kinds: readonly Cu
   }
 }
 
-test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', () => {
+test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', async () => {
   const dir = publicExample();
   expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   expect(handoff(dir, null, START).ok).toBe(true);
@@ -275,7 +287,7 @@ test('#1288 next walks a changed bound layer to the occupied Parts staging advis
   // Preserve this advisory case now that an unoccupied path admits a config-driven rebuild.
   mkdirSync(join(dir, PARTS_STAGE));
   const occupied = treeDigest(join(dir, PARTS_STAGE));
-  const { advances, recorded, counts } = walk(dir, START, { stopAtPartsAdvisory: true });
+  const { advances, recorded, counts } = await walk(dir, START, { stopAtPartsAdvisory: true });
   expect(advances).toEqual([]);
   expect(recorded).toEqual([]);
   expect(counts).toEqual({ moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 });
@@ -318,7 +330,7 @@ test('#1288 record parts refuses a changed wrapper PNG hash without writing', ()
   expect(treeDigest(staged)).toEqual(tampered);
 });
 
-test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning', () => {
+test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning', async () => {
   const dir = publicExample();
   expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   const before = readProject(dir);
@@ -338,7 +350,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   expect(current(rebound, 'parts').files_sha256).toEqual(current(before, 'parts').files_sha256!);
   const downstream = replayCases.part.outputs.slice(1);
   expectReplayPending(dir, START + 1000, downstream);
-  const { advances, recorded, counts, check } = walk(dir, START + 1000);
+  const { advances, recorded, counts, check } = await walk(dir, START + 1000);
   console.log(`#1288 legacy stamp replay ${JSON.stringify({ advances, recorded, counts })}`);
   expect(advances).toEqual([]);
   expect(recorded).toEqual(downstream);
@@ -357,7 +369,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   expectFreshOutputs(dir, after, downstream, START + 1000);
 }, 90_000);
 
-function amendmentWalk(kind: Exclude<Kind, 'part'>) {
+async function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   const dir = publicExample();
   const before = readProject(dir);
   if (kind === 'config-field') appendFileSync(join(dir, CONFIG), '\n');
@@ -367,7 +379,7 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   expect(amended.current).toEqual(before.current!);
   expectReplayPending(dir, START, outputs);
   const requireFreshMotion = kind === 'motion-track';
-  const result = walk(dir, START, { requireFreshMotion });
+  const result = await walk(dir, START, { requireFreshMotion });
   console.log(`#1279 ${kind} replay ${JSON.stringify({ advances: result.advances, recorded: result.recorded, counts: result.counts })}`);
   expect(result.advances).toEqual([]);
   expect(result.recorded).toEqual([...outputs]);
@@ -446,7 +458,7 @@ test('#1279 a completed old replay still checks and detects a broken historical 
   );
 });
 
-test('#1279 an old mid-replay record resumes through next and detects a broken historical step link', () => {
+test('#1279 an old mid-replay record resumes through next and detects a broken historical step link', async () => {
   const dir = historicalReplay(false);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
@@ -463,7 +475,7 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   );
   // The retained rig's packed report counts zero physics constraints.
   expect(planCommand(['revise', 'constraints', dir, '--by', 'agent', '--no-physics-required'], now).exit).toBe(0);
-  expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
+  expect((await walk(dir, now)).advances).toEqual(['direction', 'accepted']);
   const after = readProject(dir);
   const expected = structuredClone(project);
   const interview = obj(expected.interview);

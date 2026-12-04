@@ -285,7 +285,9 @@ test.each([
 
   const checked = cli(['interview', '--check', dir, '--json'], root, env);
   expect(checked.code).toBe(1);
-  expect(JSON.parse(checked.stdout).refusals).toContainEqual(expect.objectContaining({ code, message: expect.stringContaining(layersWitness) }));
+  const checkedRefusals = JSON.parse(checked.stdout).refusals;
+  expect(checkedRefusals).toContainEqual(expect.objectContaining({ code, message: expect.stringContaining(layersWitness) }));
+  expect(checkedRefusals).toContainEqual(expect.objectContaining({ code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' }));
   const result = cli(['next', dir, '--json'], root, env);
   expect(result.code, result.stderr).toBe(0);
   const report = JSON.parse(result.stdout) as NextReport;

@@ -1227,10 +1227,35 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const boundary = STAGE_VALUES.indexOf(stepId === 'seethrough' ? 'rigging' : 'direction');
     return from >= 0 && from < boundary && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) >= boundary;
   };
-  const outputFindings = (completed: Step | undefined): Finding[] => {
+  const explicitDoneAt = (step: Step | undefined): number => {
+    const completion = asArray(step?.record.status_history).findLast(event => isObject(event) && event.status === 'done');
+    return isObject(completion) ? time(completion.at) : NaN;
+  };
+  const current = isObject(project.current) ? project.current : {};
+  const plannedOutput = (id: 'seethrough' | 'motion', kind: 'parts' | 'motion') => {
+    const explicit = explicitDone(id);
+    if (explicit) return { step: explicit, at: explicitDoneAt(explicit) };
+    const step = outputSteps.find(step => step.id === id && derivedKind(step) === kind);
+    if (!step) return;
+    const bound = current[kind];
+    const draftedAt = time(step.record.drafted_at);
+    const inGeneration = (at: number) => at >= draftedAt && at <= options.now;
+    const snapshotSaysDone = (entry: JsonObject) => asArray(entry.steps_before).some(row => isObject(row)
+      && row.id === step.id && row.phase === step.phase && row.status === 'done');
+    const boundAt = isObject(bound) ? time(bound.at) : NaN;
+    let at = inGeneration(boundAt) ? boundAt : -Infinity;
+    // The live derived status already depends on this evidence check. Use the
+    // recorded output and earlier advance snapshots to date its obligation.
+    for (const entry of asArray(project.advances)) {
+      if (!isObject(entry) || entry === move || entry.order !== PROJECT_STAGE_ORDER) continue;
+      const snapshotAt = time(entry.at);
+      if (inGeneration(snapshotAt) && snapshotSaysDone(entry)) at = Math.max(at, snapshotAt);
+    }
+    const claimsDoneAtAdvance = crosses(id) && (step.record.status === 'done' || (isObject(move) && snapshotSaysDone(move)));
+    if (isObject(bound) || Number.isFinite(at) || claimsDoneAtAdvance) return { step, at };
+  };
+  const outputFindings = (completed: Step | undefined, doneAt = explicitDoneAt(completed)): Finding[] => {
     if (!completed) return warnings;
-    const completion = asArray(completed.record.status_history).findLast(event => isObject(event) && event.status === 'done');
-    const doneAt = isObject(completion) ? time(completion.at) : NaN;
     // A status candidate carries its own completion event. A new boundary crossing
     // rechecks the live output, including for a row completed before the contract.
     return doneAt >= since || (advanceAt >= since && crosses(completed.id)) ? refusals : warnings;
@@ -1251,20 +1276,19 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       message: `${path}: ${step.id} is ${String(status)}. ${finish}` });
   }
   const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
-  const layersDone = explicitDone('seethrough');
+  const layersOutput = plannedOutput('seethrough', 'parts');
   const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
-  const recordedParts = isObject(project.current) && isObject(project.current.parts);
   // The Layers gate needs the verified painting up front. Keep input findings
   // in their existing position in the report.
   const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
   const transparent = checkInputs(inputFindings, !options.recordPublication);
   const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
-    : checkPreparedInputs(ctx, layersDone !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
+    : checkPreparedInputs(ctx, layersOutput !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
       transparent, options.onLayerInputPaths !== undefined);
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
-  if (!options.recordPublication && (layersDone || (derivedLayers && recordedParts))) {
+  if (!options.recordPublication && layersOutput) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
-    if (finding) outputFindings(layersDone).push(finding);
+    if (finding) outputFindings(layersOutput.step, layersOutput.at).push(finding);
   }
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);
@@ -1294,16 +1318,14 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         refusals.push(...warnings.splice(membership, 1));
       }
     }
-    const motionDone = explicitDone('motion');
-    const current = isObject(project.current) ? project.current : {};
-    const recordedMotionNeedsCheck = (rigWork && current.motion !== undefined
-      && steps.some(step => step.id === 'motion' && step.phase === 'rig'))
-      || (isObject(current.motion) && outputSteps.some(step => step.id === 'motion' && derivedKind(step) === 'motion'));
-    if (motionDone || recordedMotionNeedsCheck) {
-      const stale = motionDone !== undefined && crosses('motion')
+    const motionOutput = plannedOutput('motion', 'motion');
+    const recordedMotionNeedsCheck = rigWork && current.motion !== undefined
+      && steps.some(step => step.id === 'motion' && step.phase === 'rig');
+    if (motionOutput || recordedMotionNeedsCheck) {
+      const stale = motionOutput !== undefined && crosses('motion')
         && warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.motion');
       const finding = declaredStepOutputFinding(dir, project, { id: 'motion', stale });
-      if (finding) outputFindings(motionDone).push(finding);
+      if (finding) outputFindings(motionOutput?.step, motionOutput?.at).push(finding);
     }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     if (constraints) {

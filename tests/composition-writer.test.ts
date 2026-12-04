@@ -39,8 +39,6 @@ function fixture() {
   project.signoffs = arr(project.signoffs).filter(signoff => obj(signoff).stage !== 'direction-review');
   delete obj(project.current).direction;
   const comp = step(project, 'composition');
-  comp.status = 'in-progress';
-  comp.status_history = arr(comp.status_history).slice(0, 1);
   const item = obj(arr(obj(obj(project.interview).post).items)[0]);
   const answer = obj(item.guide);
   answer.owner_words = words;
@@ -67,10 +65,8 @@ function fixture() {
     writeFileSync(chatFile, chat);
     interviewAnswerCommand(['post_composition', dir, '--set', path, '--sha256', hash,
       '--pick', `post_composition=${pick}`, '--by', 'owner', ...ownerChatArgs(chatFile, new Date(now - 40_000).toISOString())], now - 40_000);
-    const prior = step(read('project.json'), 'composition');
-    planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(prior.order),
-      '--does', 'Compose the selected take.', '--produces', 'A looping take.', '--rests-on', 'post_composition',
-      '--bar', 'Match the recorded composition.'], now - 30_000);
+    planCommand(['revise', 'composition', dir, '--by', 'agent',
+      '--reason', 'Compose the selected take and match the recorded composition.'], now - 30_000);
     return path;
   }
   return { dir, read, put, project, answer, item, now, cli, next, seal, source, repick };

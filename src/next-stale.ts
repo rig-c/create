@@ -443,7 +443,7 @@ function splitRigWarningMove(dir: string, project: JsonObject, node: JsonObject,
 
 function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObject, partsNode: JsonObject, finding: Finding,
   quote: ShellWord, amendedConfig: { path: string; sha256: string } | undefined, partsStale: boolean, replaced: boolean,
-  warnings: Finding[]): NextMove | undefined {
+  warnings: Finding[], preparingRig: boolean): NextMove | undefined {
   if (node.adopted !== undefined || partsNode.adopted !== undefined || !isObject(node.run) || node.run.path !== `${RIG_ROOT}/${RUN_RECORD_NAME}`) return;
   const receipt = `${RIG_ROOT}/${CHECK_RUN}`;
   const rebuild = isObject(node.rebuild) ? node.rebuild : undefined;
@@ -465,8 +465,9 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const configs = inputs.filter(input => input.path === configPath);
     if (configs.length !== 1 || configs[0]?.sha256 !== recordedConfigHash) return;
     // An ordinary split rebuild can use edits at the uniquely bound config path.
+    // Leave edited configs to the staged producer when repairing planned physics.
     // Amendments and Parts replacement retain their existing hash requirements.
-    const allowEditedConfig = amendedConfig === undefined && !replaced
+    const allowEditedConfig = !preparingRig && amendedConfig === undefined && !replaced
       && inputs.filter(input => input.sha256 === recordedConfigHash).length === 1;
     const config = verifiedRigConfig(root, amendedConfig ?? configs[0], allowEditedConfig);
     if (!config || !builtFromNameAllowed(config.path)) return;
@@ -1408,7 +1409,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     }
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {
       const replaced = supersededByPartsReplacement(current.parts, kind, node);
-      const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings);
+      const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings, preparingRig);
       if (preparingRig && rigRepair && !replaced && !split?.command) return [[kind, rigRepair]] as const;
       if (split) return [[kind, split]] as const;
       if (replaced) {

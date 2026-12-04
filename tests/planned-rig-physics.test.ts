@@ -601,8 +601,14 @@ test('next sequences reopen, declaration, rig rebuild and done on a completed un
   obj(arr(config.bones)[0]).tip = [64, 16];
   config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
   write(dir, configPath, config);
-  runShownProducer(dir, 'rig-parts rig', now++);
-  expect(next(dir, now).moves.some(move => move.command?.includes('&& rig-parts check '))).toBe(true);
+  const beforeBuild = readFileSync(join(dir, 'project.json'));
+  const build = runShownProducer(dir, 'rig-parts rig', now++);
+  expect(build).not.toMatch(/rig-parts check |rig-create record rig /);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(beforeBuild);
+  expect(existsSync(join(dir, 'outputs/rig.next/check'))).toBe(false);
+  const checkMove = next(dir, now).moves.find(move => move.field === 'current.rig');
+  expect(checkMove?.command).toContain('&& rig-parts check --rig outputs/rig.next ');
+  expect(checkMove?.command).not.toContain('rig-create record rig ');
   // Use a synthetic attestation for the done preview. The real producer-backed
   // check/record path is exercised independently of this test's timeout.
   bindReport(dir, reportWithCount(dir, 1));

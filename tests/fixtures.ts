@@ -7,6 +7,7 @@ import { asArray, collectItems, collectSignoffs, isObject, loadCollection, postN
 import { partsCheckRecord } from '../src/parts-check.ts';
 import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { acceptedReviewVerdict } from '../src/review.ts';
+import { currentRecordHash, sha256 } from '../src/current.ts';
 import { outputsHash, reviewPackageHash } from '../src/signoff-target.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { inputCommand } from '../src/inputs.ts';
@@ -40,6 +41,28 @@ export function copyLegacyCurrentExample(dir: string): void {
   rmSync(join(dir, 'outputs/direction/motion-seams'), { recursive: true, force: true });
   cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });
   unlinkSync(join(dir, 'plans/direction.md'));
+}
+
+/** Change the stamp in a scratch current example and rebind its synthetic rig signoff and displayed options. */
+export function setRigPartsPublicationStamp(dir: string, project: JsonObject, stamped: boolean): void {
+  const rig = obj(obj(project.current).rig);
+  if (stamped) rig.parts_publication_required = true;
+  else delete rig.parts_publication_required;
+  const signature = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  const target = obj(signature.target);
+  const digest = currentRecordHash(rig);
+  if (target.record_sha256 === digest) return;
+  target.record_sha256 = digest;
+
+  const post = obj(obj(project.interview).post);
+  const item = arr(post.items).map(obj).find(row => row.id === 'post_composition')!;
+  const binding = obj(obj(obj(item.guide).choice).set);
+  const path = join(dir, String(binding.path));
+  const options = JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+  obj(obj(options.context).target).record_sha256 = digest;
+  const bytes = `${JSON.stringify(options, null, 2)}\n`;
+  writeFileSync(path, bytes);
+  binding.sha256 = sha256(bytes);
 }
 
 /** Plant the persisted state of a historical reopen for an existing fixture. */

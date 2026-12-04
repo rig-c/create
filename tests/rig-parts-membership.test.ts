@@ -6,7 +6,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { currentRecordHash, currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
@@ -14,6 +14,7 @@ import { partsReplacementApi } from '../src/record-replacement.ts';
 import { decodeReviewAct, reviewedPartsAct } from '../src/review-act.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { setRigPartsPublicationStamp } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
 const EXAMPLE = join(TEMPLATES_DIR, 'example-current');
@@ -217,10 +218,7 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
   const dir = tempDir('rig-parts-split-review-');
   cpSync(EXAMPLE, dir, { recursive: true });
   const project = read(dir, 'project.json');
-  const rig = (project.current as Record<string, JsonObject>).rig!;
-  rig.parts_publication_required = true;
-  const signature = (project.signoffs as JsonObject[]).find(row => row.stage === 'rig-review')!;
-  (signature.target as JsonObject).record_sha256 = currentRecordHash(rig);
+  setRigPartsPublicationStamp(dir, project, true);
   const path = 'outputs/parts/rig/parts.json';
   const built = sha256(readFileSync(join(dir, path)));
   // A changed PNG can leave the manifest bytes themselves identical.

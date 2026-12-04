@@ -12,6 +12,7 @@ export const BAR_AMENDMENT_CHRONOLOGY = 'BAR_AMENDMENT_CHRONOLOGY';
 export const BAR_AMENDMENT_CARRY_INVALID = 'BAR_AMENDMENT_CARRY_INVALID';
 export const BAR_AMENDMENT_CONFLICT = 'BAR_AMENDMENT_CONFLICT';
 export const BAR_AMENDMENT_SUBJECT_GONE = 'BAR_AMENDMENT_SUBJECT_GONE';
+export const BAR_AMENDMENT_CARRY_MISSING = 'BAR_AMENDMENT_CARRY_MISSING';
 
 const V1_KEYS = 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim';
 const V2_KEYS = 'amended_bar,at,by,generation,reason,rule,schema,sha256,step,verbatim';
@@ -178,6 +179,14 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
       && ![...superseded.entries()].some(([old, by]) => old === row && Number(by.generation) <= before));
     if (!activeThen) {
       named(BAR_AMENDMENT_CARRY_INVALID, `plan.bar_carries[${asArray(plan.bar_carries).indexOf(carry)}]`, 'the carried rule was not the active owner rule when the step was revised; restore the reference plan revise wrote');
+    }
+  }
+  // Only typed rules are carried, and plan revise always carries the active one: a rule left behind lost its carry.
+  for (const [id, head] of heads) {
+    const generation = checkpointGeneration(project, id);
+    if (!boundAt(head, generation)) {
+      named(BAR_AMENDMENT_CARRY_MISSING, `plan.bar_amendments[${asArray(plan.bar_amendments).indexOf(head)}]`,
+        `the owner's rule for step ${id} is not carried to its generation ${generation}; restore the plan.bar_carries reference plan revise wrote`);
     }
   }
   return refusals.length === start ? { entries, carries, heads, superseded } : EMPTY;

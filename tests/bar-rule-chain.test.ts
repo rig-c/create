@@ -67,11 +67,11 @@ test('a withdrawal names the active owner rule and ends the chain', () => {
   expect(readBarPolicy(p, [], NOW).heads.size).toBe(0);
 });
 
-test('a carry binds the active rule to the revised generation; a typed entry without one reads as before', () => {
+test('a carry binds the active rule to the revised generation; a typed rule left without one is a missing carry', () => {
   const p = project();
   const first = amend(p, '2026-11-18T00:00:00Z', { rule });
   revise(p, '2026-11-18T12:00:00Z');
-  expect(codes(p)).toEqual([]);
+  expect(codes(p)).toEqual([expect.objectContaining({ code: 'BAR_AMENDMENT_CARRY_MISSING', path: 'plan.bar_amendments[0]' })]);
   expect(activeOwnerRule(p, current(p), NOW)).toBeUndefined();
   expect(effectiveBar(p, current(p), NOW)).toBe('The original numeric bar.');
   obj(p.plan).bar_carries = [{ step: 'geometry', sha256: stepHash(current(p)), generation: 1, carries: entryReference(first) }];

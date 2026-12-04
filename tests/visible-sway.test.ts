@@ -527,3 +527,32 @@ test('after the owner withdraws a rule, new owner words without supersedes recor
     .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CONFLICT' }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
 });
+
+test('a revise that lost its carry is refused in check and handoff; a version-one amendment across a revise reads as today', () => {
+  const dir = copy();
+  ruledMotion(dir);
+  stageReport(dir, { ...samples, status: 'PASS', excursion_px: 2 });
+  expect(record(dir).exit).toBe(0);
+  expect(planCommand(['revise', 'motion', dir, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], EXAMPLE_NOW).exit).toBe(0);
+  const carried = project(dir);
+  expect(arr(obj(carried.plan).bar_carries)).toHaveLength(1);
+  delete obj(carried.plan).bar_carries;
+  write(dir, 'project.json', carried);
+  const missing = expect.objectContaining({ code: 'BAR_AMENDMENT_CARRY_MISSING', path: 'plan.bar_amendments[0]' });
+  expect(check(dir).refusals).toContainEqual(missing);
+  const handedOff = handoff(dir);
+  expect(handedOff.exit).toBe(1);
+  expect(JSON.parse(handedOff.stdout).refusals).toContainEqual(missing);
+
+  const legacy = copy();
+  motionStage(legacy);
+  stageReport(legacy, { ...samples, status: 'PASS', excursion_px: 2 });
+  expect(record(legacy).exit).toBe(0);
+  expect(planCommand(barAmend(legacy, 'Use the sway wording.', []), EXAMPLE_NOW).exit).toBe(0);
+  expect(planCommand(['revise', 'motion', legacy, '--by', 'agent', '--reason', 'Recheck the step against its answers.'], EXAMPLE_NOW).exit).toBe(0);
+  expect(obj(project(legacy).plan).bar_carries).toBeUndefined();
+  const barCodes = (findings: { code: string }[]) => findings.filter(finding => finding.code.startsWith('BAR_AMENDMENT_'));
+  expect(barCodes(check(legacy).refusals)).toEqual([]);
+  expect(barCodes(JSON.parse(handoff(legacy).stdout).refusals ?? [])).toEqual([]);
+  expect(effectiveBar(project(legacy), motionStep(legacy), EXAMPLE_NOW)).toBe(String(motionStep(legacy).bar));
+});

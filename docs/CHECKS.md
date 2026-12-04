@@ -2020,6 +2020,7 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | `BAR_AMENDMENT_SUPERSEDES_INVALID` | a typed entry's `supersedes` does not name the owner rule active for its step at its generation: the entry is missing, belongs to another step, or was already replaced or withdrawn | Name the active rule's `step`, `sha256`, `generation` and `at`, or restore the original journal. |
 | `BAR_AMENDMENT_CHRONOLOGY` | a typed entry that replaces or withdraws an owner rule was recorded at or before that rule | Record the owner's words with `plan bar-amend` after the rule they replace or withdraw. |
 | `BAR_AMENDMENT_CARRY_INVALID` | a `plan.bar_carries` reference is malformed, duplicates a step generation, does not match the step at that generation, or names a rule that was not active when the step was revised | Restore the references `plan revise` wrote. |
+| `BAR_AMENDMENT_CARRY_MISSING` | a typed owner rule that no later entry replaced or withdrew is not bound at its step's current generation: the step was revised or replaced and the `plan.bar_carries` reference `plan revise` wrote is missing; version-one entries are never carried and read as before | Restore the `plan.bar_carries` reference `plan revise` or `plan replace` wrote, or restore the original journal. |
 | `BAR_AMENDMENT_SUBJECT_GONE` | `plan revise` or `plan replace` would move a step with an active owner rule to an output whose Parts check does not read the rule's subject, or `plan remove` would drop the step; the message names the subject; `project.json` is unchanged | Replace or withdraw the rule with `plan bar-amend --supersedes` and the owner's words, then revise the step; for a remove the message gives the exact `--withdraw` command. |
 | `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and its exact recorded inputs. |
 | `CHECKPOINT_WITHDRAWAL_SCOPE` | Retired writer refusal. Older Create releases required an enabled unfinished checkpoint to withdraw. |
@@ -2047,9 +2048,10 @@ it was written at, and each later generation that `plan revise` or
 same four keys. Replaying a recorded `plan bar-amend` command appends
 nothing and names the entry that holds it and any entry that replaced or
 withdrew it. A carry copies nothing; the rule, the
-owner's words, the reason and the time stay in the original entry. A typed
-entry without `supersedes`, and a journal without carries, read as before:
-the rule binds only its own step hash and generation. `advance accepted`
+owner's words, the reason and the time stay in the original entry. A
+version-one entry is never carried and binds only its own step hash and
+generation. An active typed rule whose step moved to a later generation
+without a carry is `BAR_AMENDMENT_CARRY_MISSING`. `advance accepted`
 records `owner_rules`, one row per typed rule. Each row gives the rule,
 its entry, its words and its state. An `active` rule carries an
 `outcome` (`PASS`, `FAIL` or `SKIP`) or the finding `code`. A `replaced`

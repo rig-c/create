@@ -1086,7 +1086,7 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     if (source && source.kind !== 'wrapper') {
       return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, folder, source) };
     }
-    const binding = source ? wrapperLayersBinding(dir, folder, source.manifest, original, flattenedPainting)
+    const binding = source ? wrapperLayersBinding(dir, folder, source.path, original, flattenedPainting)
       : layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
       act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
@@ -1699,7 +1699,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
         return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, full, exportSource) };
       }
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const binding = exportSource ? wrapperLayersBinding(dir, retainedLayers, exportSource.manifest, original, flattenedPainting)
+      const binding = exportSource ? wrapperLayersBinding(dir, retainedLayers, exportSource.path, original, flattenedPainting)
         : layersBinding(dir, project, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;

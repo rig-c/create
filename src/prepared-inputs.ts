@@ -99,7 +99,7 @@ export const DERIVED_LAYERS_SOURCE_MISMATCH = 'DERIVED_LAYERS_SOURCE_MISMATCH';
 
 type LayersExportSource =
   | ({ kind: 'psd' } & FileBinding)
-  | { kind: 'wrapper'; manifest: string }
+  | ({ kind: 'wrapper' } & FileBinding)
   | { kind: 'invalid-psd' };
 
 export function layersExportSource(bytes: Buffer): LayersExportSource | undefined {
@@ -115,8 +115,8 @@ export function layersExportSource(bytes: Buffer): LayersExportSource | undefine
   }
   if (source.format === 'psd') return { kind: 'psd', path: source.path, sha256: source.sha256 };
   // The wrapper receipt hashes its manifest. It carries no painting binding.
-  if (source.format === 'wrapper-directory') return { kind: 'wrapper', manifest: joinMember(source.path, 'layers.json') };
-  if (source.format === 'layers.json') return { kind: 'wrapper', manifest: source.path };
+  if (source.format === 'wrapper-directory') return { kind: 'wrapper', path: joinMember(source.path, 'layers.json'), sha256: source.sha256 };
+  if (source.format === 'layers.json') return { kind: 'wrapper', path: source.path, sha256: source.sha256 };
 }
 
 /** Return the optional prepared result's bytes only when its hash matches. */
@@ -433,11 +433,18 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
       if (producerSource?.kind === 'invalid-psd') {
         refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.path: '${manifest}' has invalid producer source metadata. Restore it or rerun rig-parts layers --export before binding.`);
       }
-      const [input] = inputs;
-      if (producerSource?.kind === 'psd'
-          && (inputs.length !== 1 || input?.sha256 !== producerSource.sha256 || !/\.psd$/i.test(input.path))) {
-        const supplied = inputs.map(input => `${input.path} (${input.sha256})`).join(', ');
-        refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' requires one --source matching '${producerSource.path}' (sha256 ${producerSource.sha256}); received ${supplied}. Restore and bind the exact file used for export, or export again from the intended source.`);
+      if (producerSource) {
+        const [input] = inputs;
+        const mismatch = producerSource.kind === 'psd'
+          ? inputs.length !== 1 || input?.sha256 !== producerSource.sha256 || !/\.psd$/i.test(input.path)
+          : inputs.some(input => /\.psd$/i.test(input.path) && input.sha256 !== producerSource.sha256);
+        if (mismatch) {
+          const supplied = inputs.map(input => `${input.path} (${input.sha256})`).join(', ');
+          const remedy = producerSource.kind === 'psd'
+            ? 'Restore and bind the single registered PSD used for export, or export again from the intended PSD.'
+            : 'Bind the run through its verified painting lineage, or export directly from the intended PSD.';
+          refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' records producer input '${producerSource.path}' (sha256 ${producerSource.sha256}), which does not match the supplied source list ${supplied}. ${remedy}`);
+        }
       }
       const outRel = toRel(output);
       outputPaths = run.members.map(member => joinMember(outRel, member.path));

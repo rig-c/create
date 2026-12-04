@@ -547,7 +547,7 @@ function plannedLayersProject() {
   };
   const runCommand = (command: string, now: number): void => {
     const entry = cliArgs(now).map(shellWord).join(' ');
-    const result = Bun.spawnSync(['sh', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], { env });
+    const result = Bun.spawnSync(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], { env });
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
   };
   const runShown = (prefix: string, now: number): void => {
@@ -677,6 +677,10 @@ test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %
     } finally {
       renameSync(retained, join(dir, folder));
     }
+    writeLayeredPsd(join(dir, art));
+    create(['input', 'add', art, dir, '--origin', 'Unrelated synthetic PSD'], TEST_NOW + 3);
+    expectRefusedWrite(dir, layersSourceMismatch,
+      () => derivedCommand(['add', dir, '--source', art, '--file', folder], TEST_NOW + 3));
   }
   runShown('rig-create step-status seethrough done', TEST_NOW + 3);
   const checked = JSON.parse(create(['interview', '--check', dir, '--json'], TEST_NOW + 4)) as CheckReport;

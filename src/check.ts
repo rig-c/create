@@ -1,4 +1,5 @@
 import { checkCandidateReceipts } from './candidate-check.ts';
+import { shellWord } from './shell-word.ts';
 import { derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
@@ -1240,7 +1241,9 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     if (status === 'done') continue;
     const path = `${step.path}.status`;
     const kind = derivedKind(step);
-    const finish = kind ? `Complete the declared evidence and record current.${kind} before advancing.`
+    const finish = kind === 'motion'
+      ? `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`
+      : kind ? `Complete the declared evidence and record current.${kind} before advancing.`
       : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
     (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,
       message: `${path}: ${step.id} is ${String(status)}. ${finish}` });

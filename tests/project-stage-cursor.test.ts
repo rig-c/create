@@ -1,15 +1,19 @@
 import { afterEach, expect, test } from 'bun:test';
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { asArray, checkProject, isObject } from '../src/check.ts';
+import { derivedStatusReader } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
 import { jobHostStateRoot, jobPrivateRoot } from '../src/job-outbox.ts';
+import { nextCommand, type NextReport } from '../src/next.ts';
 import { pauseCommand, resumeCommand } from '../src/pause.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { shellWord } from '../src/shell-word.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PARTS_STEPS, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { run } from './helpers.ts';
 
 const now = EXAMPLE_NOW;
 const roots: string[] = [];
@@ -85,11 +89,24 @@ function worked(stage: 'parts' | 'rigging' | 'motion', omit: readonly string[] =
   return { dir, partsCheck, partsFlags: ['--parts-check', String(partsCheck.path), '--parts', String(partsCheck.parts)] };
 }
 
-function refuseWithoutWrite(dir: string, code: string, action: () => unknown, path?: string): void {
+function refuseWithoutWrite(dir: string, code: string, action: () => unknown, message?: string): void {
   const file = join(dir, 'project.json');
   const before = readFileSync(file);
-  expect(action).toThrow(expect.objectContaining({ code, ...(path ? { message: expect.stringContaining(path) } : {}) }));
+  expect(action).toThrow(expect.objectContaining({ code, ...(message ? { message: expect.stringContaining(message) } : {}) }));
   expect(readFileSync(file)).toEqual(before);
+}
+
+function motionStep(project: JsonObject): JsonObject {
+  const step = records(isObject(project.plan) ? project.plan.steps : undefined).find(row => row.id === 'motion');
+  if (!step) throw new Error('fixture has no motion plan row');
+  return step;
+}
+
+function staleMotionContact(dir: string): () => void {
+  const path = join(dir, 'outputs/motion/idle@1fps/contact.png');
+  const original = readFileSync(path);
+  writeFileSync(path, Buffer.concat([original, Buffer.from('\n')]));
+  return () => writeFileSync(path, original);
 }
 
 const oldStages = [
@@ -217,20 +234,80 @@ test('motion starts before a rig exists and direction checks both the rig and th
   expect(check(rigOnly, true)).toMatchObject({ stage: 'motion', effective_stage: 'rig-review' });
   refuseWithoutWrite(rigOnly, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', rigOnly], now + 1000), 'current.motion');
 
-  for (const { options, code, path } of [
-    { options: publicationOnly, code: 'JOB_PUBLICATION_INVALID', path: 'current.motion' },
-    { options: {}, code: 'PLANNED_MOTION_RENDER_MISSING', path: 'plan.steps[motion]' },
-  ]) {
-    const { dir: withMotion } = worked('motion', [], options);
-    const projectFile = join(withMotion, 'outputs/motion/idle@1fps/contact.png');
-    const motion = readFileSync(projectFile);
-    writeFileSync(projectFile, Buffer.concat([motion, Buffer.from('\n')]));
-    refuseWithoutWrite(withMotion, code, () => advanceCommand(['direction', withMotion], now), path);
-    writeFileSync(projectFile, motion);
-    expect(advanceCommand(['direction', withMotion], now).exit).toBe(0);
-    expect(check(withMotion)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
-  }
+  const { dir: withMotion } = worked('motion', [], publicationOnly);
+  const restore = staleMotionContact(withMotion);
+  refuseWithoutWrite(withMotion, 'JOB_PUBLICATION_INVALID', () => advanceCommand(['direction', withMotion], now), 'current.motion');
+  restore();
+  expect(advanceCommand(['direction', withMotion], now).exit).toBe(0);
+  expect(check(withMotion)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
 });
+
+test('a completed explicit motion row refuses a stale moved frame until its original bytes are restored', () => {
+  const { dir } = worked('motion');
+  const project = read(dir);
+  const step = motionStep(project);
+  Object.assign(step, { does: 'Render the motion.', produces: 'Verified motion frames.' });
+  write(dir, project);
+  expect(stepStatusCommand(['motion', 'in-progress', dir, '--by', 'agent'], now - 2_000).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now - 1_000).exit).toBe(0);
+  const restore = staleMotionContact(dir);
+  refuseWithoutWrite(dir, 'PLANNED_MOTION_RENDER_MISSING', () => advanceCommand(['direction', dir], now), 'plan.steps[motion]');
+  restore();
+  expect(advanceCommand(['direction', dir], now).exit).toBe(0);
+  expect(check(dir)).toMatchObject({ stage: 'direction', effective_stage: 'direction', refusals: [] });
+});
+
+test('a compact motion row goes pending on a stale moved frame and next rebuilds and records it', () => {
+  const dir = realpathSync(worked('motion').dir);
+  const status = () => {
+    const project = read(dir);
+    return derivedStatusReader(dir, project, now)(motionStep(project));
+  };
+  expect(status()).toBe('done');
+  staleMotionContact(dir);
+  expect(status()).toBe('pending');
+  refuseWithoutWrite(dir, 'PLANNED_STEP_INCOMPLETE', () => advanceCommand(['direction', dir], now),
+    `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out>`);
+
+  const result = nextCommand([dir, '--json'], now);
+  expect(result.exit, result.stderr).toBe(0);
+  const report = JSON.parse(result.stdout) as NextReport;
+  const move = report.moves.find(entry => entry.field === 'current.motion');
+  const command = move?.runnable_command ?? move?.command;
+  if (!command) throw new Error(`next did not offer a runnable motion repair: ${JSON.stringify({ refusals: report.refusals, move })}`);
+  expect(command).toContain('rigc render --candidate ../rig/check/build --out .');
+  expect(command).toContain(`rig-create record motion ${shellWord(dir)} --from outputs/motion.next`);
+  expect(nextCommand([dir], now).stdout).toContain(command);
+
+  const frames = JSON.parse(readFileSync(join(dir, 'outputs/motion/frames.json'), 'utf8')) as JsonObject;
+  const samples = records(frames.sets)[0];
+  if (typeof samples?.fps !== 'number' || typeof samples.animation !== 'string') {
+    throw new Error('fixture has no recorded animation or frame rate');
+  }
+  const concrete = command.replaceAll("'<frames-per-second>'", shellWord(String(samples.fps)));
+  expect(concrete).toContain(`--animation ${shellWord(samples.animation)} --fps ${samples.fps}`);
+  expect(concrete).not.toMatch(/<[^>]+>/);
+
+  // Run the advertised commands with the checkout's real producer and clocked writer.
+  const bin = join(dir, 'test-bin');
+  mkdirSync(bin);
+  const commands = {
+    rigc: [process.execPath, join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs')],
+    'rig-create': [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()],
+  };
+  for (const [tool, argv] of Object.entries(commands)) {
+    writeFileSync(join(bin, tool), `#!/bin/sh\nexec ${argv.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
+  }
+  const replay = run(['/bin/sh', '-c', concrete], dir, {
+    ...process.env, PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter), SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+  });
+  expect(replay.code, `${replay.stdout}\n${replay.stderr}`).toBe(0);
+  expect(status()).toBe('done');
+  expect(advanceCommand(['direction', dir], now + 1_000).exit).toBe(0);
+  const after = check(dir);
+  expect(after.stage).toBe('direction');
+  expect([...after.refusals, ...after.warnings].map(finding => finding.code)).not.toContain('PLANNED_MOTION_RENDER_MISSING');
+}, 30_000);
 
 test('step-status normalizes only the cursor and retains an overlapping historical phase', () => {
   const dir = copyExample('example-chain/checkpoints/4-direction-post');

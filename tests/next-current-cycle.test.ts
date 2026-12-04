@@ -1,8 +1,8 @@
 import { expect, mock, test } from 'bun:test';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
-import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { composeCandidate, prepareCandidateScene, resolveCandidateSet } from '../src/candidate.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
@@ -284,7 +284,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       now = at;
       if (writer === 'advance' && args[1] === 'rigging') return retainPartsCheck(args, at);
       const exit = main(args, at);
-      if (exit === 0 && writer === 'step-status' && args[1] === 'seethrough' && args[2] === 'in-progress') {
+      if (exit === 0 && writer === 'plan' && args[1] === 'add' && args[2] === 'seethrough') {
         const { report, offered } = assertOffered('rig-parts layers --export', now);
         expect(offered).toEqual([`(cd ${shellWord(dir)} && rig-parts layers --export ${LAYERS_EVIDENCE} '<layered-input>')`]);
         expect(report.moves.find(move => move.command === offered[0])).toMatchObject({ role: 'producer', field: 'plan.steps[seethrough]' });
@@ -408,72 +408,115 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   console.log(`offered_writers=${writers} human_writers=${humanWriters} build_steps=${buildStep} direction_steps=${directionStep}`);
 }
 
-async function probeStalePartsNext(destination: string): Promise<void> {
-  const main = cli.main;
-  const probed = Symbol('Parts boundary probed');
-  mock.module('../src/cli.ts', () => ({
-    ...cli,
-    main(args: string[], at: number) {
-      if (args[0] !== 'advance' || args[1] !== 'rigging') return main(args, at);
-      const dir = args[2]!;
-      const projectFile = join(dir, 'project.json');
-      const projectBytes = readFileSync(projectFile);
-      const binding = obj(obj(obj(readJson(projectFile).current).parts).report);
-      const reportFile = join(dir, String(binding.path));
-      const reportBytes = readFileSync(reportFile);
-      expect(binding.sha256).toBe(sha256(reportBytes));
-      const next = () => nextCommand([dir, '--json'], at).stdout;
-      const retainMove = (stdout: string) => (JSON.parse(stdout) as NextReport).moves.find(
-        move => move.command?.includes(' --retain-parts-check '),
-      );
-      const before = retainMove(next());
-      expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
-
-      const part = join(dir, 'outputs/parts/rig/parts/torso.png');
-      const original = readFileSync(part);
-      try {
-        appendFileSync(part, Buffer.of(0));
-        const stdout = next();
-        const stale = JSON.parse(stdout) as NextReport;
-        expect(stale.refusals.map(finding => finding.code), stdout).toEqual(['NEXT_NO_FORWARD_MOVE']);
-        const feedbackField = 'interview.step_plans[0].feedback';
-        expect(stale.moves).toEqual([expect.objectContaining({
-          role: 'agent', field: feedbackField, awaits: feedbackField,
-        })]);
-        expect(stale.moves[0]?.command?.startsWith(`rig-create plan feedback parts ${shellWord(dir)} --sha256 `)).toBe(true);
-        expect(stdout).not.toContain('--retain-parts-check');
-        expect(readFileSync(projectFile)).toEqual(projectBytes);
-        expect(readFileSync(reportFile)).toEqual(reportBytes);
-      } finally {
-        writeFileSync(part, original);
-      }
-      expect(retainMove(next())).toEqual(before);
-      expect(readFileSync(projectFile)).toEqual(projectBytes);
-      expect(readFileSync(reportFile)).toEqual(reportBytes);
-      throw probed;
-    },
-  }));
-  const { generateExampleCurrent } = await import('../scripts/generate-example-current.ts');
-  try {
-    generateExampleCurrent(destination, undefined, undefined, false);
-  } catch (error) {
-    if (error === probed) return;
-    throw error;
+/** Rewind the shipped producer receipts to just before the Parts advance. */
+function partsBoundary(explicitStatus: boolean) {
+  const dir = join(realpathSync(tempDir()), 'example-current');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const projectFile = join(dir, 'project.json');
+  const project = readJson(projectFile);
+  project.stage = 'parts';
+  project.advances = [];
+  project.signoffs = [];
+  project.current = { parts: obj(project.current).parts };
+  project.inputs = asArray(project.inputs).filter(row => obj(row).path !== 'inputs/background.png');
+  const plan = obj(project.plan);
+  const steps = asArray(plan.steps).map(obj).filter(row => row.id === 'seethrough' || row.id === 'assemble');
+  plan.steps = explicitStatus ? steps.map(row => ({
+    ...row, does: 'Prepare synthetic Parts.', produces: 'Parts evidence.', status: 'done',
+  })) : steps;
+  delete plan.rigging_drafted_at;
+  const interview = obj(project.interview);
+  interview.step_plans = asArray(interview.step_plans).filter(row => obj(row).step === 'parts');
+  for (const row of asArray(interview.waypoints).map(obj)) {
+    if (row.id !== 'seethrough' && row.id !== 'assemble') row.guide = null;
   }
-  throw new Error('the generator did not reach the Parts boundary');
+  const post = obj(interview.post);
+  post.held = false;
+  post.date = null;
+  for (const row of asArray(post.items).map(obj)) {
+    row.guide = null;
+    row.history = [];
+  }
+  unlinkSync(join(dir, 'evidence/parts-check.json'));
+  const projectBytes = Buffer.from(`${JSON.stringify(project, null, 2)}\n`);
+  writeFileSync(projectFile, projectBytes);
+  const binding = obj(obj(obj(project.current).parts).report);
+  const reportFile = join(dir, String(binding.path));
+  const reportBytes = readFileSync(reportFile);
+  expect(binding.sha256).toBe(sha256(reportBytes));
+  const next = () => nextCommand([dir, '--json'], EXAMPLE_NOW).stdout;
+  const retainMove = (stdout: string) => (JSON.parse(stdout) as NextReport).moves.find(
+    move => move.command?.includes(' --retain-parts-check '),
+  );
+  return { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove,
+    part: join(dir, 'outputs/parts/rig/parts/torso.png') };
 }
 
 if (process.argv[2] === '--render-picked-candidate') {
   await renderPickedCandidate(process.argv[3]!, process.argv[4]!, Number(process.argv[5]));
 } else if (process.argv[2] === '--replay-current-example') {
   await replay(process.argv[3]!, process.argv[4] === '--skip-signoffs');
-} else if (process.argv[2] === '--probe-stale-parts-next') {
-  await probeStalePartsNext(process.argv[3]!);
 } else {
-  test('#1375 next withholds --retain-parts-check when a recorded Parts input changed', () => {
-    const root = tempDir();
-    const result = run([process.execPath, import.meta.path, '--probe-stale-parts-next', join(root, 'probe')], root, gitEnv());
+  test('#1375 next withholds --retain-parts-check on stale Parts with explicit status rows', () => {
+    const { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove, part } = partsBoundary(true);
+    const before = retainMove(next());
+    expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
+
+    const original = readFileSync(part);
+    try {
+      appendFileSync(part, Buffer.of(0));
+      const stdout = next();
+      const stale = JSON.parse(stdout) as NextReport;
+      expect(stale.refusals.map(finding => finding.code), stdout).toEqual(['NEXT_NO_FORWARD_MOVE']);
+      const feedbackField = 'interview.step_plans[0].feedback';
+      expect(stale.moves).toEqual([expect.objectContaining({
+        role: 'agent', field: feedbackField, awaits: feedbackField,
+      })]);
+      expect(stale.moves[0]?.command?.startsWith(`rig-create plan feedback parts ${shellWord(dir)} --sha256 `)).toBe(true);
+      expect(stdout).not.toContain('--retain-parts-check');
+      expect(readFileSync(projectFile)).toEqual(projectBytes);
+      expect(readFileSync(reportFile)).toEqual(reportBytes);
+    } finally {
+      writeFileSync(part, original);
+    }
+    expect(retainMove(next())).toEqual(before);
+    expect(readFileSync(projectFile)).toEqual(projectBytes);
+    expect(readFileSync(reportFile)).toEqual(reportBytes);
+  });
+
+  test('#1375 next prints a runnable Parts rebuild for stale compact rows', () => {
+    const { dir, next, retainMove, part } = partsBoundary(false);
+    const bin = join(dir, 'node_modules/.bin');
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(join(import.meta.dir, '../node_modules/.bin/rig-parts'), join(bin, 'rig-parts'));
+    const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString()];
+    writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
+
+    const before = retainMove(next());
+    expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
+    appendFileSync(part, Buffer.of(0));
+    const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
+    const stdout = next();
+    const report = JSON.parse(stdout) as NextReport;
+    expect(report.refusals, stdout).toEqual([]);
+    expect(report.warnings ?? [], stdout).toContainEqual(stale);
+    expect(retainMove(stdout)).toBeUndefined();
+    const rebuild = report.moves.find(move => move.field === 'current.parts');
+    expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
+    const command = rebuild?.runnable_command;
+    if (!command) throw new Error(`next omitted the runnable Parts rebuild: ${JSON.stringify(rebuild)}`);
+    expect(command.match(/\b(?:rig-parts (?:assemble|check-parts)|rig-create record parts)\b/g)).toEqual([
+      'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
+    ]);
+    expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
+
+    const result = run(['/bin/sh', '-c', command], dir, { ...gitEnv(), SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH });
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const repaired = next();
+    const after = JSON.parse(repaired) as NextReport;
+    expect(after.refusals, repaired).toEqual([]);
+    expect(after.warnings ?? [], repaired).not.toContainEqual(stale);
+    expect(retainMove(repaired)?.command).toBe(before?.command);
   }, 30_000);
 
   test('#1057 the current example follows next and accepts volunteered signoffs', () => {

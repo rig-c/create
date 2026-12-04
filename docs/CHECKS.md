@@ -150,6 +150,7 @@ act@9. Neither carrier records a verdict. Every other writer refuses act@10 with
 | `COMMENT_CARRIER_UNSUPPORTED` | Retired. Earlier Create releases recorded chest carriers without a Parts follow-up. Re-ingest the original act on its live rig with `comment --from-review <actId> --config <path>` to prepare the follow-up. |
 | `COMMENT_OPTION_INVALID` | `comment` needs either `--from-review <actId>` (with optional `--config <path>` for a chest carrier, using the recorded path on replay) or `--close <index> --act-sha256 <sha256>` with `--after <path>=<sha256>...` or `--no-change`. Use one optional project folder and optional `--json` (exit 2). |
 | `COMMENT_CLOSURE_INVALID` | A closure in `project.json.comment_closures` or a `comment --close` write is malformed, duplicates a comment, names `--by` other than `agent`, predates its comment or is dated in the future, or fails to bind a verified `comments[i]` entry and its retained `review_acts[]` comment receipt SHA-256 (`act_sha256`). For changed files, supply unique `--after` bindings with changed hashes for any `saw[]` files and bytes that match the hashes at write time. For no change, supply `--no-change` with a nonblank `--reason` or `--reason-file` and omit `--after`; the record carries `no_change: true` and `after: []`. Refusal preserves `project.json` byte-identically. |
+| `COMMENT_CLOSURE_AFTER_UNRELATED` | An `after` binding in `project.json.comment_closures[]` names a file outside the comment's response scope. Supply a changed file at an exact project-relative `saw[]` path (excluding `project.json` and `review-live.json`) or a regular file at a literal descendant path under `evidence/comments/`. Candidate `saw[]` paths are package-relative and only project response evidence qualifies for `--after`. When every comment row carries a bound Review `PartsIssue` anchor, the eligible shown files are the marked `parts/<name>.png` paths beside the attested `source.parts.manifest`, with the original image hashes bound by the anchors. Unanchored and mixed comments keep the broader view scope. A rebuilt output file with a new or moved path qualifies in the broader scope when the immutable current `source.selector.output` names its canonical `outputs/<kind>/` tree. At write time, the path and hash must match that kind's current `files[]` inventory recorded after the comment. Stored validation uses the selector and canonical root so a subsequent replacement preserves the closure. New writes always refuse unrelated paths and preserve the record bytes. A stored unrelated closure dated before `COMMENT_CLOSURE_AFTER_SINCE = 2026-12-03T20:05:00Z` emits the same code as a WARN and stays closed. An exact historical replay still checks the bound file hashes on disk. From the cutoff, check refuses the closure and the comment stays open. |
 | `REVIEW_FEEDBACK_ROUTE_INVALID` | A stored `review_acts[i].feedback_route` does not match its receipt kind and retained act. For a rig verdict, restore the agent's recorded route and original comment. For interview picks, restore the recorded question and the complete list of comments with their original text, order and anchors. |
 | `REVIEW_FEEDBACK_ROUTE_CONFLICT` | Retired. Earlier `review --from-review --item` calls used this refusal when `feedback_route` already named another waypoint. |
 | `REVIEW_ACT_LEDGER_INVALID` | `review_acts[]` or one receipt's identity, hash, target, linked verdict, linked signoff (the one `signoffs[]` entry whose `source` names the act, with the act's stage, `by`, `at` and words, and for rig-review or direction-review a `target.version` equal to the act's `source.selector` version), linked pick receipts for a derived stage sign-off, linked historical reopen (including its original status snapshot and exact exported reviewer, date and words), retained parts evidence, a folded parts receipt's `signoff` index and its human authority, draft and evidence pointer, a folded rig receipt's unique `signoff` index, human authority, exact words and version/verdict/package target, a discarded act receipt (`kind: "discarded"`, `jobId`, `actId`, `at` and attribution with a reason or relayed owner words), or a comment receipt (`kind: "comments"` naming exactly one `comments[i]` entry that equals its act's projection, and any mesh corrections its carrier made) is invalid. Every `comments[i]` entry is named by exactly one comment receipt. Restore the original receipt and recorded act together. |
@@ -521,6 +522,12 @@ the project record. Relative `--config` paths resolve beside that record.
 
 Exit `1`. Each names its object in `path`.
 
+The current writer checks the planned Layers, motion and physics outputs
+before recording `done`. Stage advance rechecks completed rows. Older stage
+names on a current project still show the same findings. On mixed records,
+numbered status history retains its existing checks. A new step-status
+completion puts that row under the current output checks.
+
 | Code | Fires when | Clear it by |
 | --- | --- | --- |
 | `PROJECT_JSON_MISSING` | no `project.json` in the folder | run in a project folder, or name one |
@@ -560,7 +567,12 @@ Exit `1`. Each names its object in `path`.
 | `STEP_BASIS_SILENT` | `rests_on` names an item that has no answer | answer the item (it is also reported on its own) |
 | `PLAN_STEP_PREDATES_ANSWER` | a rigging-interview or post-interview step predates its recorded basis. On the current path the first recorded answer establishes answer-before-draft chronology whether or not the stage was signed. Numbered steps retain the latest-answer check when no live stage signoff covers them. For an unstamped rigging step, an earlier `rigging_drafted_at` also proves staleness. An answer dated before `PLAN_STEP_ANSWER_SINCE` warns | record the answer, then use `plan revise <id>`. For completed work, use `plan replace <id>` and retain the prior definition in history. A numbered project may need an owner amendment first |
 | `PLAN_STEP_DRAFT_DATE_UNKNOWN` | WARN for a step without a live covering stage signoff when neither the step nor its latest same-id revision dates the current definition and the shared rigging plan date cannot prove it precedes the answer. Post steps have no shared draft date | review the recorded answer. Use `plan revise <id>` for unfinished work or the completed-step replacement procedure above |
-| `PLANNED_RIG_PHYSICS_MISSING` (WARN) | `plan.steps[constraints].physics_required` is `true` and the packed gate of the bound Core `check/build-report.json` (`build-report/1`) reports exactly zero `physicsConstraints` | revise the constraints plan or build and record the rig with physics constraints |
+| `PLANNED_SEETHROUGH_LAYERS_MISSING` | a done current `plan.steps[seethrough]` has no verified `derived` folder with a readable `layers.json` made from the registered painting or its verified opaque working copy | restore the bound folder, prepare See-through layers, or export an authored PSD with `rig-parts layers --export <run-folder> <PSD>`. Bind the folder with `rig-create derived add --source <actual-layer-source> --file <run-folder>` using the PNG that produced the layers |
+| `PLANNED_STEP_INCOMPLETE` | a current advance crosses the boundary for a planned `seethrough`, `constraints` or `motion` row while that row is still open, including after reopening or replacing it | prepare and bind the row's output, then run `rig-create step-status` through `done` before advancing |
+| `PLANNED_MOTION_RENDER_MISSING` | a done current `plan.steps[motion]` has no verified `current.motion` inventory with a bound `rigc-frames/1` report, or the render is stale when advancing past motion | restore the recorded files, or render and use `rig-create record motion --from <render out>` |
+| `PLANNED_RIG_PHYSICS_UNDECLARED` | a done current `plan.steps[constraints]` lacks a boolean `physics_required` | if the plan calls for physics, use `step-status constraints in-progress --by agent`, declare `--physics-required` with `plan revise`, then rebuild, record and complete the step. For a plan without physics, use `plan revise constraints --no-physics-required --by agent` |
+| `PLANNED_RIG_PHYSICS_MISSING` | `plan.steps[constraints].physics_required` is `true` and the packed gate of the bound, successful Core `check/build-report.json` (`build-report/1`) reports exactly zero `physicsConstraints` | build and record the rig with physics constraints, or use `rig-create plan revise constraints --by agent --no-physics-required` if the plan changes |
+| `PLANNED_RIG_PHYSICS_UNAVAILABLE` | a done current `plan.steps[constraints]` requires physics but the bound, successful packed Core report supplies no readable nonnegative integer `physicsConstraints` | check and record the rig with the producer report that attests the count |
 | `STEP_NOT_A_WAYPOINT` | a `rig` step's `id` is not a waypoint id | one step per waypoint, named after it |
 | `STEP_MISSING_FOR_WAYPOINT` | the plan is signed, a waypoint has a guide or a delegation, and no rig step has its id | add the step, or answer the waypoint not applicable if the plan does not pass it |
 | `GUIDE_PARTIAL_UNMARKED` | a user guide has `agent_decision` without nonempty `covers` | name the delegated remainder in `agent_decision.covers` and write its value and reasoning before plan approval |
@@ -600,7 +612,7 @@ Exit `1`. Each names its object in `path`.
 | `CITATION_GUIDE_UNKNOWN` | an entry's `guide` is missing or names no framing, waypoint or post item | name the answer id it rests on |
 | `CITATION_GUIDE_SILENT` | an entry's `guide` names an item with no answer | answer the item (it is also reported on its own) |
 | `CITATION_WRONG_PHASE` | a `post` version's entry cites a rig waypoint | cite the post item (or framing answer) it rests on; a rig change is a new rig version |
-| `QUOTE_NOT_FOUND` | an entry's `quote` is in no `verbatim` or `additions[].verbatim` of the cited answer (current or `history[]`). If removing one matching pair of outer marks (`「」`, `『』`, `""`, `''`, `“”`, `‘’`, `()`, `[]`) would make the quote equal to an entire stored field, a separate line names the marks and the exact field path | quote the stored sentence exactly; feedback no guide covered goes into `additions[]` first |
+| `QUOTE_NOT_FOUND` | an entry's `quote` is in no `verbatim` or `additions[].verbatim` of the cited answer (current or `history[]`), and for `post_composition` it also differs from the entire valid `owner_words`. If removing one matching pair of outer marks (`「」`, `『』`, `""`, `''`, `“”`, `‘’`, `()`, `[]`) would make the quote equal to an entire stored field, a separate line names the marks and the exact field path | quote the stored sentence exactly; feedback no guide covered goes into `additions[]` first |
 | `RIG_VERSION_AT_INVALID` | a rig version in the project's own `versions[]`, including a pre-interview version, has an `at` other than a calendar date `YYYY-MM-DD` or an ISO date-time with mandatory `Z` or `±HH:MM`, or parsing fails or its written calendar date is invalid | restore the named version's valid build date from its record. Package, rig acceptance, rig signoff and handoff refuse the selected version before writing |
 | `VERDICT_MALFORMED` | a verdict lacks `by`, `at` or `verbatim`, has a `verdict` other than `accepted` / `bounced` / `provisional` or a `review` other than `rig-review` / `direction-review`, `on_items` is not a list, or an item lacks `id` or a valid `answer_was` | restore the stored entry to the verdict shape ([PROJECT.md § Versions](PROJECT.md#versions)); numbered verdicts are read-only |
 | `FEEDBACK_UNANSWERED` | a human bounced verdict on version N, not withdrawn, and a version later than N exists while none lists `{ "version": N, "verdict": i }` in `answers_feedback` | list it in the version built from that feedback, with what changed in `changed`; if the feedback was not acted on, say so to the user — a later version that ignores it is the bounce coming back |
@@ -645,7 +657,7 @@ rig-create handoff [<project dir>] [--rig <n>] [--json]
 
 What post-production tooling runs before it runs
 ([PROJECT.md § The hand-off to post-production](PROJECT.md#the-hand-off-to-post-production)).
-Exit `0` prints `current.rig`, its recording time and the verified file paths and hashes on the current path. Numbered JSON retains `rig_version`, `accepted` and optional `still`. Exit `1` prints the first refusal on stderr as
+On the current path, exit `0` prints `current.rig`, its recording time and `recorded files: N`. Use `--json` for the verified file paths and SHA-256 hashes. Numbered JSON retains `rig_version`, `accepted` and optional `still`. Exit `1` prints the first refusal on stderr as
 `rig-create: CODE: message`; exit `2` on a usage error (`HANDOFF_RIG_INVALID`,
 `HANDOFF_TOO_MANY_ARGUMENTS`, `UNKNOWN_OPTION`).
 
@@ -906,7 +918,13 @@ are unchanged. No prepared files are silently registered or repaired.
 | `DERIVED_FILE_CHANGED` | a source, result or run member's bytes (or the run digest) differ from its recorded sha256 | restore the recorded bytes, or record the new preparation |
 | `AGENT_BOUNCE_MALFORMED` | a history entry dated on or after `AGENT_BOUNCE_SINCE` has a `bounce` other than `{ cause: "agent", failed, bar, replacement }` with non-empty text | write what failed, the bar, and its replacement |
 
-Contract dates (`DISCARD_ACT_ACTOR_SINCE`, `CG_BEHIND_SEAMS_SINCE`, `DEPTH_MAP_BINDING_SINCE`, `HEAD_TURN_SINCE`, `AGENT_BOUNCE_SINCE`, `ASK_COVERAGE_SINCE`, `DIFF_MAP_SINCE`, `DIFF_MAP_AGENT_SINCE`, `APPLIED_REVIEW_SINCE`, `PROJECTION_ASKS_SINCE`, `ASSEMBLE_CONFIG_MATCH_SINCE`, `SETUP_PAINTING_SINCE`, `FIGURE_MASK_SINCE`, `FIGURE_MASK_INPUTS_SINCE`, `FIGURE_MASK_MATTE_RECEIPT_SINCE`, `CHOICE_ANSWERS_SINCE`, `BUILD_IDENTITY_SINCE`, `CONFIG_INPUTS_SINCE`, `DESCRIBED_DIRECTION_SINCE`, `SIGNOFF_TARGET_SINCE`, `SIGNOFF_OUTPUT_TIME_SINCE`, `SIGNOFF_PAIR_SINCE`, `SIGNOFF_ANSWERS_SINCE`, `INPUT_WRITER_SINCE`, `DIRECTION_SCENE_SINCE`, `OVERRIDDEN_ANSWERS_SINCE`, `RUN_RECORD_SINCE`, `RIG_CHECK_REPORT_SINCE`, `DRAFT_STACK_BINDING_SINCE`, `DIRECTION_PATCH_SINCE`, `PROGRESS_HISTORY_SINCE`, `SCENE_CONTEXT_SINCE`, `INTERVIEW_PAINTING_FIRST_SINCE`, `PARTS_CHECK_SINCE`, `PLATE_RECEIPT_SINCE`, `REVIEW_READ_SINCE`, `PARTS_VERDICT_DRAFT_SINCE`, `PARTS_VERDICT_LATEST_SINCE`, `PARTS_VERDICT_RECEIPT_SINCE`, `FIX_LEDGER_SINCE`, `CURRENT_PARTS_LEDGER_SINCE`, `DRAFT_CONFIG_INPUTS_SINCE`, `EDITED_PART_INPUTS_SINCE`, `DIRECTION_REVIEW_ADVANCE_SINCE`, `ADVANCE_ACCEPTED_SINCE`, `RIGGING_INTERVIEW_PAINTING_SINCE`, `REOPEN_RESTART_OWNER_CHAT_SINCE`, `REVIEW_ACT_ACTOR_SINCE`, `PLAN_STEP_ANSWER_SINCE`, `TURN_BODY_SINCE`, `SCRATCH_BINDING_SINCE`, `LOOP_SEAM_REPORT_SINCE`, `CAMERA_SCENE_BINDING_SINCE`, `COMPOSE_WIND_SINCE`, `CURRENT_PAUSE_SINCE`, `DIRECTION_TIMING_DERIVED_SINCE` and `INTERVIEW_DECISION_VALUE_SINCE`, `INTERVIEW_VALUE_UNANSWERED_SINCE`, `RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE`) use 00:00Z on the UTC landing day, or a later past instant that day when an earlier record from that day must stay a WARN. `SIGNOFF_OUTPUT_TIME_SINCE` uses `2026-12-03T20:00:00Z`. Check records from that day against pilot projects before the change lands.
+The planned step output findings refuse for current rows completed at or after
+`PLANNED_STEP_OUTPUTS_SINCE`, dated by the recorded `done` event. Earlier or
+undated completions warn. When proposing an advance across the applicable
+boundary, the candidate move’s timestamp dates the requirement to finish the
+row and to have its bound output, including after a reopen or replacement.
+
+Contract dates (`COMMENT_CLOSURE_AFTER_SINCE`, `DISCARD_ACT_ACTOR_SINCE`, `CG_BEHIND_SEAMS_SINCE`, `DEPTH_MAP_BINDING_SINCE`, `HEAD_TURN_SINCE`, `AGENT_BOUNCE_SINCE`, `ASK_COVERAGE_SINCE`, `DIFF_MAP_SINCE`, `DIFF_MAP_AGENT_SINCE`, `APPLIED_REVIEW_SINCE`, `PROJECTION_ASKS_SINCE`, `ASSEMBLE_CONFIG_MATCH_SINCE`, `SETUP_PAINTING_SINCE`, `FIGURE_MASK_SINCE`, `FIGURE_MASK_INPUTS_SINCE`, `FIGURE_MASK_MATTE_RECEIPT_SINCE`, `CHOICE_ANSWERS_SINCE`, `BUILD_IDENTITY_SINCE`, `CONFIG_INPUTS_SINCE`, `DESCRIBED_DIRECTION_SINCE`, `SIGNOFF_TARGET_SINCE`, `SIGNOFF_OUTPUT_TIME_SINCE`, `SIGNOFF_PAIR_SINCE`, `SIGNOFF_ANSWERS_SINCE`, `PARTS_REVIEW_SINCE`, `INPUT_WRITER_SINCE`, `INPUT_PAINTING_BORDER_SINCE`, `DIRECTION_SCENE_SINCE`, `OVERRIDDEN_ANSWERS_SINCE`, `RUN_RECORD_SINCE`, `RIG_CHECK_REPORT_SINCE`, `DRAFT_STACK_BINDING_SINCE`, `DIRECTION_PATCH_SINCE`, `PROGRESS_HISTORY_SINCE`, `SCENE_CONTEXT_SINCE`, `INTERVIEW_PAINTING_FIRST_SINCE`, `PARTS_CHECK_SINCE`, `PLATE_RECEIPT_SINCE`, `REVIEW_READ_SINCE`, `PARTS_VERDICT_DRAFT_SINCE`, `PARTS_VERDICT_LATEST_SINCE`, `PARTS_VERDICT_RECEIPT_SINCE`, `FIX_LEDGER_SINCE`, `CURRENT_PARTS_LEDGER_SINCE`, `DRAFT_CONFIG_INPUTS_SINCE`, `EDITED_PART_INPUTS_SINCE`, `DIRECTION_REVIEW_ADVANCE_SINCE`, `ADVANCE_ACCEPTED_SINCE`, `RIGGING_INTERVIEW_PAINTING_SINCE`, `REOPEN_RESTART_OWNER_CHAT_SINCE`, `REVIEW_ACT_ACTOR_SINCE`, `PLAN_STEP_ANSWER_SINCE`, `TURN_BODY_SINCE`, `SCRATCH_BINDING_SINCE`, `LOOP_SEAM_REPORT_SINCE`, `CAMERA_SCENE_BINDING_SINCE`, `COMPOSE_WIND_SINCE`, `CURRENT_PAUSE_SINCE`, `DIRECTION_TIMING_DERIVED_SINCE`, `INTERVIEW_DECISION_VALUE_SINCE`, `INTERVIEW_VALUE_UNANSWERED_SINCE`, `PLANNED_STEP_OUTPUTS_SINCE` and `RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE`) use 00:00Z on the UTC landing day, or a later past instant that day when an earlier record from that day must stay a WARN. `SIGNOFF_OUTPUT_TIME_SINCE` uses `2026-12-03T20:00:00Z`. Check records from that day against pilot projects before the change lands.
 
 Exception for #117 (2026-11-06): `original_n` has no `*_SINCE` boundary because repo HQ counted zero consumer records with `pre_interview: true`, only the synthetic fixture being updated, and historical build dates cannot date a migration.
 
@@ -1196,8 +1214,9 @@ answers remain unchanged. See INTERVIEW.md for the frozen shapes and writers.
 
 After a rig replacement on the current path, `rig-create next` lists the post
 answers whose retained option sets bind the replaced rig. Draft each named set
-against `post_option_context`, register it with `interview-options`, and relay
-the owner's pick with `interview-answer --owner-chat` before direction writing.
+against `post_option_context` from `rig-create next <dir> --json`, register it with
+`interview-options`, and relay the owner's pick with `interview-answer --owner-chat`
+before direction writing.
 
 `INTERVIEW_PAINTING_FIRST_SINCE = 2026-11-24T00:00:00Z` dates source interview
 option sets by `drafted_at`. At or after that instant, `context.files` puts the
@@ -1481,7 +1500,10 @@ The move from `parts` to `rigging` binds the report of `rig-parts
 check-parts`, spec `rig-parts-parts-check/1` (`@rig-c/parts`
 docs/STABILITY.md § Parts-stage integrity report). `advance rigging
 --parts-check <report> --parts <assembled dir>` takes both paths
-project-relative; retain the report under the project and point to the assembled root it was run on. The entry gains a closed
+project-relative; retain the report under the project and point to the assembled root it was run on.
+`advance rigging --retain-parts-check <fresh evidence path>` instead reads the report
+bound by `current.parts.report.sha256` and retains its bytes after validating the
+move against `outputs/parts/rig`. The entry gains a closed
 `parts_check { path, sha256, spec, parts, exit_code, holes, reported }`:
 `sha256` binds the report bytes, and `exit_code`, `holes` and `reported` are
 copied from the report, never computed. At the write the check refuses a
@@ -1501,9 +1523,9 @@ keep their original receipt requirements.
 | Code | Fires when | Remedy |
 | --- | --- | --- |
 | `PARTS_CHECK_MISSING` | a `parts` → `rigging` advance or historical `parts` → `parts-review` advance has no `advances[].parts_check`. New moves refuse. Historical moves refuse from `PARTS_CHECK_SINCE` and warn before it | run `rig-parts check-parts --parts <assembled dir> --out <dir>`, retain `parts-check.json` under the project and advance with `--parts-check` and `--parts`; preserve an earlier move |
-| `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
+| `PARTS_CHECK_UNREAD` | `advances[].parts_check.path` is not a literal project-relative path, leaves the project (also through a link), is written under an ignored root, is not a regular file, or is not a JSON object, or the recorded current Parts check cannot be read or retained | write the report into the project's `evidence/` with `rig-parts check-parts --out <project>/evidence` (a clone does not carry `derived/`, `outputs/` or `scratch/`, and every later check rereads the bound bytes) and advance with `--parts-check evidence/parts-check.json` |
 | `PARTS_CHECK_INVALID` | `advances[].parts_check` is not the closed object, its `parts` root is not a literal project-relative path, the report's spec, stage, key order or rows are not `rig-parts-parts-check/1`, the copied `spec`, `exit_code`, `holes` or `reported` differ from the report, or the object is on a move other than `parts` → `rigging` or the historical `parts` → `parts-review` move | record the report through advance |
-| `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` | restore the retained report bytes; a new check is recorded by a new move |
+| `PARTS_CHECK_CHANGED` | the retained report no longer hashes to `advances[].parts_check.sha256` or the recorded current Parts check no longer hashes to `current.parts.report.sha256` | restore the bound report bytes; a new check is recorded by a new move |
 | `PARTS_CHECK_FAILED` | the bound report records a non-zero `exit_code` or any `refusals` row | fix the refused parts, rerun `rig-parts check-parts` and advance with the passing report |
 | `PARTS_CHECK_STALE` | at the move, the report's `inputs` do not match the files under `advances[].parts_check.parts` | rerun `rig-parts check-parts` on the parts as they are now and advance with that report |
 
@@ -1611,15 +1633,21 @@ a WARN. Complete records always validate their retained file bytes. A legacy
 WARN preserves history and asks for a fresh file name when recording a new
 input. No producer reports are interpreted or regenerated by this command.
 
-| Warning | Fires when | Clear it by |
+| Code | When | Remedy |
 | --- | --- | --- |
+| `INPUT_PAINTING_BORDER_NOT_OPAQUE` | `init --painting`, `input add --painting` or `input painting` runs on or after `INPUT_PAINTING_BORDER_SINCE = 2026-12-03T00:00:00Z`, and the PNG has an edge pixel with alpha below 255. The writer refuses before writing the project record, except when `input painting` declares an input registered before the cutoff | flatten a copy onto a plain light background at the same canvas size, then register it under a new source name |
 | `INPUT_PAINTING_BORDER_TRANSPARENT` | the declared painting decodes as PNG and at least one edge pixel has alpha below 255; `check` and `next` keep warning until a usable flattened copy is recorded | keep the original intact and record a fully opaque, same-canvas working copy as described below |
 
-`init --painting`, `input add --painting` and `input painting` print this
-warning to stderr without changing the registered original, stdout or exit
-status. Non-PNG and undecodable files are not assessed for opacity. The
-warning is also included in the existing `check` and `next` warnings, not as
-a refusal or a stage gate.
+The cutoff uses the clock of the command that declares the painting. Before
+that instant all three writers print the existing warning to stderr and
+declare the original. On or after the cutoff, `input painting` still warns
+and declares when the verified input's `inputs[].at` parses to a time strictly
+before the cutoff. A missing or unreadable `inputs[].at` makes the writer
+treat the declaration as new. The `painting` path has no declaration date or
+writer identity, so `check` and `next` keep the same warning for stored
+declarations regardless of `inputs[].at`, including historical records with a
+missing or unreadable registration time. Border inspection applies to
+decodable PNGs.
 
 Flatten a copy onto a plain light background without cropping or resizing.
 Keep it at a committed project path such as `inputs/painting-opaque.png`;
@@ -1988,11 +2016,13 @@ are never discounted.
 
 ### Listing finalized Review acts
 
-`job acts [<dir>] [--json] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
+`job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
 using the same reader as publication ask reconciliation. It lists finalized
 acts absent from `project.json.review_acts` and signoff source identities,
 with their exact writer arguments/POSIX-quoted command. It never ingests, advances,
 creates a host or writes the project/binding/outbox. Empty lists succeed.
+By default, JSON uses the existing job-relative `path` and `sha256` references
+for comment crops. Use `job acts --json --include-images` to include inline PNGs.
 It also lists, as `ingested` in `--json` and as "already recorded" lines in
 text, the acts on the current publication's asks that `project.json` already
 holds: ask id, act id, kind, question or stage, `at`, and the `recorded` path
@@ -2010,7 +2040,7 @@ attachment preserves stored identities.
 | Code | Meaning and remedy |
 | --- | --- |
 | `JOB_ACTS_READ_REFUSED` | `project.json`: the live job event read or wait failed, or paging exceeded its bound. `next` warns and retains the record-derived moves if it cannot read the bound Review host's comments. Restore or reopen the bound live host as needed, and retry `job acts`. |
-| `JOB_NEXT_TIMEOUT` | `project.json`: no finalized un-ingested act arrived during `job acts --wait`. Exit 3 with the code on stderr. The message names the acts already ingested for the current asks and where each is recorded, or that none were asked; those need no ingest. When a grouped interview page has acts for only some of its sets, the message says it is waiting for n/K sets; ingest nothing until the owner submits the rest. Otherwise retry the wait, optionally setting `--timeout-ms` (1–600000, default 600000). |
+| `JOB_NEXT_TIMEOUT` | `project.json`: no finalized un-ingested act arrived during `job acts --wait`. Exit 3 with the code on stderr. The message reports how many acts were already ingested for the current asks, or that none were asked. Use `job acts --json` for the ingested act IDs and where each is recorded. Already-ingested acts need no ingest. When a grouped interview page has acts for only some of its sets, the message says it is waiting for n/K sets; ingest nothing until the owner submits the rest. Otherwise retry the wait, optionally setting `--timeout-ms` (1–600000, default 600000). |
 | `JOB_ACTS_WRITER_UNAVAILABLE` | `project.json`: a listed act has no current writer target (for example a removed checkpoint step or a subject without a Create adapter). Its command is null, not guessed. Restore the named plan step or use a supported Review subject before ingestion. |
 | `JOB_ACTS_PENDING` | `project.json.review_acts`: `job close` found finalized human Review acts that have not been ingested into `project.json`. The message names each act id and its ingest command. Ingest each act before closing, or run `rig-create job close --discard-acts <reason>` with `--by agent` to record the discarded act ids and close. To relay a person’s instruction, use `job close --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`. |
 | `JOB_ACT_NOT_PENDING` | `project.json.review_acts`: `job withdraw-act <actId>` named an act id that is not pending on the bound live job, or passed only a prefix of a pending act id (act ids never resolve by prefix; when a prefix matches pending act(s), the refusal names the full pending act id(s)). Pass the full act id from `rig-create job acts`. |
@@ -2145,10 +2175,10 @@ the retained scene and every consumed character and plate to registered bytes.
 | `DIRECTION_COMPOSE_GREEN` | the composed check does not report PASS:true and gate_spine_html_green:true | correct the scene and produce a green Parts compose. For wind, follow the Parts refusal, which names the fields and exact values to copy. See [Parts AUTHORING](https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) and [the field mapping](PROJECT.md#physics-clips-in-current-direction). If Parts reports “No pair within 10,000 copies”, bring the off option with the retained refusal or the fallback of rebuilding a retimed rig and repeating the owner's rig step to the owner |
 | `DIRECTION_COMPOSE_CAMERA_MODEL` | a Parts `spine-parts-scene-report/2` lacks `camera.model_sha256` or its digest differs from the frozen packed model | retain the Parts camera report and packed model from the same compose run |
 | `DIRECTION_COMPOSE_PLATE_UNREGISTERED` | a scene plate has no matching registered input or complete prepared-input chain | register its bytes through input add or the prepared-input writers |
-| `DIRECTION_COMPOSE_CITATION` | the composition citation is missing or lacks a matching resolved pick, or new authoring cites a superseded pick. Retained three-citation documents also validate their stored timing authority | ask for a composition from the rendered options in chat, relay the pick and cite its recorded words |
+| `DIRECTION_COMPOSE_CITATION` | the composition citation is missing or lacks a matching resolved pick, or new authoring cites a superseded pick. Retained three-citation documents also validate their stored timing authority | ask for a composition from the rendered options in chat, relay the pick with `--owner-chat`, and follow `next` for `scene write --from-composition` |
 | `DIRECTION_COMPOSE_CHOICE_MISMATCH` | the scene lacks an explicit `animations.idle` object, literal scene fields differ from the cited `value.compose` after producer placement comparisons, or the Parts report echoes different `with_idle`, `idle_repeats` or `repeats`. The mismatch names the field, both values, and the accepted `post_composition` option id and option-set path | declare `animations.idle` with the take duration, copy the named option from the accepted `post_composition` set (including `tracks: []` for an empty-track take), and compose again |
 | `DIRECTION_COMPOSE_PLACEMENT` | report placement/plate hashes disagree, the report lacks a valid `rig_size`, reported character shift differs from the shift implied by that rig size and the cited offset, scale and canvas, compiled stage differs from the cited canvas, or recorded `compose.clipped_bounds` / report `clipped_bounds` differs from the compose-run `placement` | retain the matching Parts report and compiled model from a new compose of the cited scene |
-| `DIRECTION_COMPOSE_LOOP` | the take or a retained timing citation is declared nonlooping | author a looping composition and take; restore the original timing evidence when validating a retained direction |
+| `DIRECTION_COMPOSE_LOOP` | the take, the bound keyed scene idle in `scene write --from-composition`, or a retained timing citation is declared nonlooping | author a looping composition and take; restore the original timing evidence when validating a retained direction |
 | `DIRECTION_COMPOSE_DURATION` | the candidate, scene, take, compiled idle or Parts report disagree on duration, or the model lacks a single compiled idle animation. The composition supplies the take clock from its bound camera scene or fixed-camera duration, tracks or rig idle. Retained three-citation directions also validate their original timing. The finding carries the figures it compared | align the scene and take with the picked candidate, reseal the scene with `rig-create scene write --compose-scene <Parts-scene.json>`, and refresh the spec with `rig-create direction write --file <direction-intent.json>`. Compose again and record it with `rig-create record direction --from <compose-output> --direction specs/direction/direction.json`. For retained directions, restore their matching evidence |
 
 ## Step plans

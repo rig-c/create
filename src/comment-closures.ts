@@ -10,21 +10,25 @@
  *   slot shown in `next` ("Read comment N and act on it") while cryptographically pinning the
  *   full act (`jobId`, `actId`, `saw[]`, words and pins).
  */
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { candidateHostBinding } from './candidate-host.ts';
 import { CANDIDATE_PROOF_FILE, type CandidateProof } from './candidate-proof.ts';
 import { candidateBatchPaths, candidateOptionKey, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { asArray, isObject, type Finding } from './check.ts';
-import { isCurrentProject, sha256 } from './current.ts';
-import { jobHash, privateJson } from './job-outbox.ts';
+import { commentEntryFinding } from './comment-record.ts';
+import { isCurrentProject, outputRoot, sha256 } from './current.ts';
+import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
 import { Refusal, refuse } from './refusal.ts';
+import { decodeReviewAct, reviewActBy } from './review-act.ts';
 import { PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 const fieldName = 'comment_closures';
 const invalidCode = 'COMMENT_CLOSURE_INVALID';
+const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
+export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
 
 export type CommentStatus = 'current' | 'earlier';
 
@@ -140,11 +144,68 @@ export function usesCurrentComments(project: JsonObject): boolean {
   return ![project.drafts, project.versions, project.scenes].some(entries => asArray(entries).length > 0);
 }
 
-function commentReceiptSha(project: JsonObject, index: number): string | null {
+function commentReceipt(project: JsonObject, index: number): JsonObject | undefined {
   const matches = asArray(project.review_acts).filter((row): row is JsonObject => isObject(row)
     && row.kind === 'comments' && row.comment === index && hex64(row.sha256)
     && typeof row.bytes === 'string' && jobHash(row.bytes) === row.sha256);
-  return matches.length === 1 ? String(matches[0]!.sha256) : null;
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function commentReceiptSha(project: JsonObject, index: number): string | null {
+  const hash = commentReceipt(project, index)?.sha256;
+  return typeof hash === 'string' ? hash : null;
+}
+
+function receiptSource(receipt: JsonObject): JsonObject | undefined {
+  try {
+    const { source } = JSON.parse(String(receipt.bytes)) as JsonObject;
+    if (isObject(source)) return source;
+  } catch { /* The ledger reports malformed receipt bytes. */ }
+}
+
+function verifiedCommentProjection(entry: JsonObject, receipt: JsonObject): boolean {
+  try {
+    const act = decodeReviewAct(String(receipt.bytes), 'comments');
+    return receipt.jobId === act.jobId && receipt.actId === act.actId
+      && commentEntryFinding(entry, act, reviewActBy(act)) === null;
+  } catch { return false; }
+}
+
+function viewedCurrentOutput(source: JsonObject | undefined): CurrentPublicationOutput | undefined {
+  const selector = source?.selector;
+  if (!isObject(selector) || selector.kind !== 'current') return;
+  const output = selector.output;
+  if (output === 'parts' || output === 'rig' || output === 'direction') return output;
+}
+
+/** An act consisting only of Parts marks covers their named layers, not the whole Parts inventory. */
+function markedPartPaths(
+  entry: JsonObject, source: JsonObject | undefined, sawByPath: ReadonlyMap<string, string>,
+): Set<string> | undefined {
+  const rows = asArray(entry.comments);
+  const anchors = rows.map(row => isObject(row) && isObject(row.anchor) ? row.anchor : undefined);
+  if (!anchors.length || !anchors.every(anchor => anchor && Array.isArray(anchor.parts))) return;
+  const paths = new Set<string>();
+  const parts = source?.parts;
+  if (!isObject(parts) || !isObject(parts.manifest) || !literalPath(parts.manifest.path)) return paths;
+  const base = posix.dirname(parts.manifest.path);
+  for (const anchor of anchors) {
+    for (const part of asArray(anchor?.parts)) {
+      if (!isObject(part) || typeof part.name !== 'string') continue;
+      const path = posix.join(base, 'parts', `${part.name}.png`);
+      if (hex64(part.imageHash) && sawByPath.get(path) === part.imageHash) paths.add(path);
+    }
+  }
+  return paths;
+}
+
+function isRecordedRebuild(
+  project: JsonObject, kind: CurrentPublicationOutput, binding: CommentFileBinding, after: number, through: number,
+): boolean {
+  if (!isObject(project.current)) return false;
+  const output = project.current[kind];
+  if (!isObject(output) || !(clock(output.at) > after && clock(output.at) <= through)) return false;
+  return asArray(output.files).some(file => isObject(file) && file.path === binding.path && file.sha256 === binding.sha256);
 }
 
 function invalid(path: string, detail: string): never {
@@ -193,23 +254,25 @@ export function checkCommentClosures(
   project: JsonObject,
   now: number,
   verifyingCommentClosure?: number,
-): { findings: Finding[]; closed: Set<number> } {
+  writingNewClosure = false,
+): { findings: Finding[]; warnings: Finding[]; closed: Set<number> } {
   const findings: Finding[] = [];
+  const warnings: Finding[] = [];
   const closed = new Set<number>();
   const raw = project[fieldName];
-  if (raw === undefined) return { findings, closed };
+  if (raw === undefined) return { findings, warnings, closed };
 
   const collect = (path: string, validate: () => void): void => {
     try { validate(); }
     catch (error) {
-      if (!(error instanceof Refusal) || error.code !== invalidCode) throw error;
-      findings.push({ code: invalidCode, path, message: error.message });
+      if (!(error instanceof Refusal) || (error.code !== invalidCode && error.code !== unrelatedCode)) throw error;
+      findings.push({ code: error.code, path, message: error.message });
     }
   };
 
   if (!Array.isArray(raw)) {
     collect(fieldName, () => invalid(fieldName, 'expected an array of comment closures'));
-    return { findings, closed };
+    return { findings, warnings, closed };
   }
 
   const counts = new Map<number, number>();
@@ -232,8 +295,8 @@ export function checkCommentClosures(
         invalid(path, 'invalid closure identity, actor, reason or clock');
       }
       const entry = comments[row.comment];
-      const expectedActSha = commentReceiptSha(project, row.comment);
-      if (!isObject(entry) || expectedActSha === null || row.act_sha256 !== expectedActSha) {
+      const receipt = commentReceipt(project, row.comment);
+      if (!isObject(entry) || !receipt || row.act_sha256 !== receipt.sha256) {
         invalid(path, `comment ${row.comment} and act_sha256 ${row.act_sha256} do not match a verified comments[] entry and its retained act receipt`);
       }
       if (!(clock(entry.at) <= clock(row.at))) {
@@ -243,10 +306,20 @@ export function checkCommentClosures(
         invalid(path, `multiple closures claim comments[${row.comment}]`);
       }
       const after = closureBindings(row, path);
+      const writing = writingNewClosure && verifyingCommentClosure === index;
+      if (writing && after.length > 0 && !verifiedCommentProjection(entry, receipt)) {
+        invalid(path, `comments[${row.comment}] differs from its retained Review act; restore the bound comment and its retained act`);
+      }
       const sawByPath = new Map(asArray(entry.saw).filter(isObject)
         .filter(item => typeof item.path === 'string' && typeof item.sha256 === 'string')
         .map(item => [String(item.path), String(item.sha256)]));
-      for (const binding of after) {
+      const candidate = isObject(entry.subject) && entry.subject.kind === 'candidate';
+      const source = after.length === 0 ? undefined : receiptSource(receipt);
+      const marked = markedPartPaths(entry, source, sawByPath);
+      const kind = marked ? undefined : viewedCurrentOutput(source);
+      const legacy = !writing && clock(row.at) < Date.parse(COMMENT_CLOSURE_AFTER_SINCE);
+      const unrelated: Finding[] = [];
+      for (const [bindingIndex, binding] of after.entries()) {
         const beforeSha = sawByPath.get(binding.path);
         if (beforeSha !== undefined && binding.sha256 === beforeSha) {
           invalid(path, `${binding.path} still carries its unchanged saw sha256 ${beforeSha.slice(0, 12)}; bind the content hashes after the change`);
@@ -260,11 +333,24 @@ export function checkCommentClosures(
             invalid(path, `${binding.path} hashes to ${actual.slice(0, 12)} on disk, not ${binding.sha256.slice(0, 12)}`);
           }
         }
+        // Candidate paths are relative to their published package, not the project.
+        const inOutput = kind !== undefined && binding.path.startsWith(`${outputRoot(kind)}/`);
+        // Only the write can check the rebuild's inventory. A later record may replace it.
+        const rebuilt = inOutput && (!writing || isRecordedRebuild(project, kind, binding, clock(entry.at), clock(row.at)));
+        const shown = !candidate && beforeSha !== undefined
+          && binding.path !== 'project.json' && binding.path !== 'review-live.json'
+          && (!marked || marked.has(binding.path));
+        if (shown || binding.path.startsWith('evidence/comments/') || rebuilt) continue;
+        const bindingPath = `${path}.after[${bindingIndex}]`;
+        const message = `project.json.${bindingPath}: ${binding.path} is unrelated to comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or a response under evidence/comments/`;
+        if (!legacy) refuse(unrelatedCode, message);
+        unrelated.push({ code: unrelatedCode, path: bindingPath, message });
       }
+      warnings.push(...unrelated);
       closed.add(row.comment);
     });
   }
-  return { findings, closed };
+  return { findings, warnings, closed };
 }
 
 export function parseAfterFlag(spec: string): CommentFileBinding {
@@ -341,7 +427,7 @@ export function prepareCommentClosure(
   const row: CommentClosure = { ...semantic, at: new Date(now).toISOString() };
   const index = asArray(project[fieldName]).length;
   const candidate: JsonObject = { ...project, [fieldName]: [...asArray(project[fieldName]), row as unknown as Json] };
-  const problem = checkCommentClosures(dir, candidate, now, index).findings[0];
+  const problem = checkCommentClosures(dir, candidate, now, index, true).findings[0];
   if (problem) refuse(problem.code, problem.message);
   return { row, index, replay: false };
 }

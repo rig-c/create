@@ -39,7 +39,14 @@ function motionProject() {
   const composition = arr(post.items).map(obj).find(item => item.id === 'post_composition')!;
   const retired = ['camera_depth', 'post_timing'].map(id => ({ id, guide: null }));
   post.items = [{ ...composition, guide: null }, ...retired];
-  obj(project.plan).steps = arr(obj(project.plan).steps).filter(step => obj(step).phase === 'rig');
+  const rigSteps = arr(obj(project.plan).steps).map(obj).filter(step => step.phase === 'rig');
+  obj(project.plan).steps = rigSteps;
+  // Rewind to the in-progress motion step before its render was recorded.
+  const motion = rigSteps.find(step => step.id === 'motion')!;
+  const history = arr(motion.status_history);
+  expect(history.at(-1)).toMatchObject({ from_status: 'in-progress', status: 'done' });
+  motion.status = 'in-progress';
+  motion.status_history = history.slice(0, -1);
   writeFileSync(recordPath, JSON.stringify(project));
   return { dir, now, read };
 }
@@ -56,6 +63,8 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
     warnings: [
       { code: 'AGENT_GUIDE_STALE', path: 'AGENTS.md' },
       { code: 'QUESTION_SET_STALE', path: 'interview.question_set' },
+      { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
+      { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
     ],
   });
   expect(nextProject(dir, now)).toMatchObject({
@@ -71,6 +80,7 @@ test('#1305 the rig publication move tells the agent to share the link once befo
 
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now + 2).exit).toBe(0);
   const report = nextProject(dir, now + 2);
   const opens = report.moves.filter(move => move.command?.includes('--current rig'));
   expect(opens).toHaveLength(1);
@@ -86,6 +96,22 @@ test('#1305 the rig publication move tells the agent to share the link once befo
   expect(after.awaits).not.toContain('current.rig');
 });
 
+test('#1305 advance requires a published motion output without a planned motion step', () => {
+  const { dir, now, read } = motionProject();
+  expect(planCommand(['remove', 'motion', dir, '--by', 'agent'], now).exit).toBe(0);
+  expect(arr(obj(read().plan).steps).map(obj).some(step => step.id === 'motion')).toBe(false);
+  const recordPath = join(dir, 'project.json');
+  const beforeAdvance = readFileSync(recordPath);
+  expect(() => advanceCommand(['direction', dir], now + 1)).toThrow(expect.objectContaining({
+    code: 'JOB_PUBLICATION_INVALID', message: expect.stringContaining('current.motion:'),
+  }));
+  expect(readFileSync(recordPath)).toEqual(beforeAdvance);
+
+  renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 2).exit).toBe(0);
+  expect(advanceCommand(['direction', dir], now + 3).exit).toBe(0);
+});
+
 test('#1305 records motion before entering direction, then offers one composition choice and preserves the chat pick binding', () => {
   const { dir, now, read } = motionProject();
   const before = nextProject(dir, now);
@@ -95,12 +121,19 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(before.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(false);
   const recordPath = join(dir, 'project.json');
   const beforeAdvance = readFileSync(recordPath);
-  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({ code: 'JOB_PUBLICATION_INVALID' }));
+  expect(() => advanceCommand(['direction', dir], now)).toThrow(expect.objectContaining({
+    code: 'PLANNED_STEP_INCOMPLETE', message: expect.stringContaining('plan.steps[motion].status'),
+  }));
+  expect(readFileSync(recordPath)).toEqual(beforeAdvance);
+  expect(() => stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now)).toThrow(expect.objectContaining({
+    code: 'PLANNED_MOTION_RENDER_MISSING', message: expect.stringContaining('plan.steps[motion]'),
+  }));
   expect(readFileSync(recordPath)).toEqual(beforeAdvance);
 
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(nextProject(dir, now + 1).moves.find(move => move.field === 'current.motion')?.command).toStartWith('rig-create record motion ');
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now + 2).exit).toBe(0);
 
   const motionRecorded = nextProject(dir, now + 2);
   expect(motionRecorded.moves.some(move => move.command?.startsWith('rig-create advance direction '))).toBe(true);
@@ -118,6 +151,12 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
+  const draftText = nextCommand([dir], now + 4).stdout;
+  expect(draftText).toContain(`rig-create next ${dir} --json`);
+  expect(draftText).not.toContain(JSON.stringify(ready.post_option_context));
+  const draftJson = JSON.parse(nextCommand([dir, '--json'], now + 4).stdout) as NextReport;
+  expect(draftJson.post_option_context).toEqual(optionContext(read(), 'post-interview', now + 4, dir));
+
   const path = 'evidence/interview/post_composition.json';
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   set.drafted_at = new Date(now + 4).toISOString();
@@ -128,6 +167,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(readFileSync(join(dir, path), 'utf8')).toBe(bytes);
 
   const pending = nextProject(dir, now + 5);
+  expect(nextCommand([dir], now + 5).stdout).not.toContain('post_option_context');
   const preview = pending.moves.findIndex(move => move.command?.startsWith('rig-create candidate open '));
   const chat = pending.moves.findIndex(move => move.role === 'human' && move.act.includes('ask the owner in chat'));
   expect(preview).toBeGreaterThanOrEqual(0);
@@ -183,6 +223,7 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   const { dir, now, read } = motionProject();
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now + 2).exit).toBe(0);
   expect(advanceCommand(['direction', dir], now + 2).exit).toBe(0);
   const plan = 'plans/direction.md';
   writeFileSync(join(dir, plan), 'Keep the painted framing and use the idle loop.\n');

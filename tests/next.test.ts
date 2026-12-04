@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
@@ -8,10 +8,10 @@ import { decodePng, encodePng } from '@rig-c/core/plate';
 import { JOB_COMMENTS_ACT_SCHEMA, startJobHost, type ActV3, type JobOwnerHost } from '@rig-c/review/job-host';
 import { main } from '../src/cli.ts';
 import { checkProject, collectItems, interpretProjectStage, loadCollection, PLAN_STEP_ANSWER_SINCE, type CheckReport } from '../src/check.ts';
-import { outputSetHash } from '../src/current.ts';
+import { outputSetHash, treeFiles } from '../src/current.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { prepareDraftManifest, readPublished, readRecordPublished } from '../src/job-publication.ts';
-import { canonicalProjectStage, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
+import { canonicalProjectStage, PARTS_STEPS, PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { acknowledgePublication, enqueuePublication, jobHostStateRoot, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { baselineOf, newFindings } from '../src/refusal-baseline.ts';
@@ -19,21 +19,22 @@ import { agentCall, partsStructureSnapshot, pendingJobActs } from '../src/job-ac
 import { freshProjectRecord } from '../src/init.ts';
 import { renderAgentGuide } from '../src/agent-guide.ts';
 import { optionContext } from '../src/choices.ts';
-import { NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
+import { formatNext, NEXT_SCHEMA, nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
+import { INPUT_PAINTING_BORDER_SINCE } from '../src/painting-opacity.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, step, waypoint } from './fixtures.ts';
 import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
 import { recordPartsReceipt } from './parts-receipt-fixture.ts';
 import { latestPartsVerdictStatus } from '../src/parts-verdict-record.ts';
-import { partsCheckRecord } from '../src/parts-check.ts';
+import { partsCheckRecord, recordedPartsCheck } from '../src/parts-check.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { seedStoredCheckpointSignoff } from './historical-checkpoint-fixture.ts';
@@ -46,6 +47,44 @@ const REMESH_DIR = join(REPO, 'templates/example-remesh');
 const CHAIN_NOW = EXAMPLE_NOW;
 
 afterEach(() => testClock.reset());
+
+test('#1371 next adds one value shape for each step-plan decision and preserves its act', () => {
+  const dir = join(tempDir(), 'decision-values');
+  const at = Date.parse('2026-12-04T01:00:00Z');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('decision-values', at)));
+  writeFileSync(join(dir, 'parts.md'), 'Use a standing character with core projection.\n');
+  expect(runMainCapture(['plan', 'propose', 'parts', dir, '--file', 'parts.md', '--by', 'agent'], at + 1000).code).toBe(0);
+  const plain = nextCommand([dir], at + 2000).stdout;
+  const json = JSON.parse(nextCommand([dir, '--json'], at + 2000).stdout) as NextReport;
+  const decisions = json.moves.filter(move => move.command?.startsWith('rig-create interview-decision '));
+  expect(decisions).toHaveLength(2);
+  for (const [question, example] of [['rig_type', '"character.idle"'], ['assemble', '"project" set to "core" or "visible"']] as const) {
+    const move = decisions.find(move => move.command?.startsWith(`rig-create interview-decision ${question} `));
+    expect(move?.act).toBe(`record the ${question} value the parts plan states in plain words; the quote file holds that sentence of the plan`);
+    expect(move?.value_shape).toContain(example);
+    expect(plain.split('\n').filter(line => line === `    Accepted value for <value.json> — ${move?.value_shape}.`)).toHaveLength(1);
+    expect(plain).not.toContain(move!.act);
+  }
+  expect(json.moves.filter(move => move.value_shape !== undefined)).toEqual(decisions);
+});
+
+test('#1374 next text omits closed comments and option context on repeated reads of an accepted project', () => {
+  const dir = join(REPO, 'templates/example-current');
+  const report = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout) as NextReport;
+  expect(report.accepted).toBe(true);
+  expect(report.post_option_context?.kind).toBe('current-rig');
+  const open = { comment: 0, act_sha256: null, source: null, at: null, by: null,
+    status: 'current' as const, closed: false, saw: [], comments: [{ text: 'Open comment' }] };
+  const input = { ...report, comments: [open, { ...open, comment: 1, closed: true }] };
+  const before = JSON.stringify(input);
+  const first = formatNext(input);
+  expect(formatNext(input)).toBe(first);
+  expect(first).toContain('comment comments[0] [current]: 1 comment(s)');
+  expect(first).not.toContain('comments[1]');
+  expect(first).not.toContain('post_option_context');
+  expect(JSON.stringify(input)).toBe(before);
+});
 
 function historicalAdvance(dir: string, stage: string, now: number, partsRoot = 'derived/drafts/chain/input'): void {
   const file = join(dir, 'project.json');
@@ -1476,7 +1515,8 @@ function authorBuildPlan(dir: string, phase: 'parts' | 'rigging',
   }
   steps.forEach((id, i) => write(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', String(firstOrder + i),
     '--does', phase === 'parts' ? 'prepare layers' : `prepare ${id}`, '--produces', phase === 'parts' ? 'parts inputs' : 'rig evidence',
-    '--rests-on', id, '--bar', phase === 'parts' ? 'parts check passes' : 'rig check passes']));
+    '--rests-on', id, '--bar', phase === 'parts' ? 'parts check passes' : 'rig check passes',
+    ...(id === 'constraints' ? ['--no-physics-required'] : [])]));
 }
 
 test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
@@ -1544,12 +1584,24 @@ test('#1356 check and next keep the original painting while split Parts producer
   const env = gitEnv({ name: 'Test User', email: 'test@example.com' });
   const producerEnv = { ...env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
     PATH: `${join(REPO, 'node_modules/.bin')}${delimiter}${env.PATH ?? ''}` };
+  const gitKeys = [...new Set([...Object.keys(process.env), ...Object.keys(env)])].filter(name => name.startsWith('GIT_'));
+  const savedGitEnv = gitKeys.map(name => process.env[name]);
+  const setGitEnv = (values: (string | undefined)[]) => gitKeys.forEach((name, index) => {
+    const value = values[index];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  });
+  const fixtureGitEnv = gitKeys.map(name => env[name]);
   let now = CHAIN_NOW;
   const create = (args: string[]) => {
-    testClock.set(now += 1000);
-    const result = cli(args, root, env);
-    expect(result).toMatchObject({ code: 0 });
-    return result;
+    setGitEnv(fixtureGitEnv);
+    try {
+      const result = runMainCapture(args, now += 1000);
+      expect(result).toMatchObject({ code: 0 });
+      return result;
+    } finally {
+      setGitEnv(savedGitEnv);
+    }
   };
   const produce = (...args: string[]) => {
     expect(run([process.execPath, join(REPO, 'node_modules/@rig-c/parts/bin/rig-parts.cjs'), ...args], dir, producerEnv))
@@ -1557,8 +1609,7 @@ test('#1356 check and next keep the original painting while split Parts producer
   };
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   const next = () => {
-    const result = create(['next', dir, '--json']);
-    const report = JSON.parse(result.stdout) as NextReport;
+    const report = JSON.parse(create(['next', dir, '--json']).stdout) as NextReport;
     expect(report.refusals).toEqual([]);
     return report;
   };
@@ -1586,7 +1637,10 @@ test('#1356 check and next keep the original painting while split Parts producer
   border[alpha(width - 1, 12)] = 0;
   const original = Buffer.from(encodePng(width, height, border));
   writeFileSync(join(root, 'painting.png'), original);
-  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(root, 'painting.png'), '--origin', 'Synthetic geometric painting']);
+  testClock.set(Date.parse(INPUT_PAINTING_BORDER_SINCE) - 1);
+  const initialized = cli(['init', dir, '--no-install', '--owner-language', 'en', '--painting',
+    join(root, 'painting.png'), '--origin', 'Synthetic geometric painting'], root, env);
+  expect(initialized).toMatchObject({ code: 0, stderr: expect.stringContaining(warning) });
   authorBuildPlan(dir, 'parts', splitPartsDecisions, splitPartsSteps, create);
   mkdirSync(join(dir, 'specs/rig'), { recursive: true });
   cpSync(join(fixture, 'config.json'), join(dir, assembleConfig));
@@ -1653,7 +1707,7 @@ test('#1356 check and next keep the original painting while split Parts producer
 
   expect(bind(recovery)).toEqual({
     kind: 'prepared-input', source: { path: source, sha256: sha256(original) },
-    path: recovery, sha256: sha256(opaque), operation: 'flatten-painting', at: testClock.iso(),
+    path: recovery, sha256: sha256(opaque), operation: 'flatten-painting', at: new Date(now).toISOString(),
   });
   const { args: assembly, act, plainNext } = inspect(recovery, false);
   const layerBinding = act.split('\n').find(line => line.startsWith('rig-create derived add '));
@@ -1661,20 +1715,67 @@ test('#1356 check and next keep the original painting while split Parts producer
   expect(printedArgs(layerBinding!)).toEqual(['rig-create', 'derived', 'add', dir,
     '--source', '<layer-source>', '--file', 'inputs/layers']);
   expect(plainNext).toContain(layerBinding!);
-  create(['derived', 'add', dir, '--source', recovery, '--file', 'inputs/layers']);
   const status = (ids: readonly string[], value: string) => ids.forEach(id => create(['step-status', id, value, dir, '--by', 'agent']));
   status(splitPartsSteps, 'in-progress');
+  const repair = next().moves.find(move => move.field === 'plan.steps[seethrough]');
+  expect(repair?.act).toContain(`either ${source} or '${recovery}'`);
+  expect(printedArgs(repair!.command!)).toEqual(printedArgs(layerBinding!));
+  create(printedArgs(repair!.command!).slice(1).map(arg => arg === '<layer-source>' ? recovery : arg));
+  expect(producerArgs(producerCommand(next(), 'parts', 'assemble'))).toEqual(assembly);
   produce(...assembly);
   expect(read('outputs/parts.next/run.json').inputs).toContainEqual({ role: 'source',
     path: `../../${recovery}`, sha256: sha256(opaque) });
   produce(...producerArgs(producerCommand(next(), 'parts', 'check-parts')));
+  const stagedPartsCheck = readFileSync(join(dir, 'outputs/parts.next/check/parts-check.json'));
   status(splitPartsSteps, 'done');
   create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig]);
 
-  produce('check-parts', '--parts', partsRoot, '--out', dirname(partsCheck));
+  const boundPartsCheck = 'outputs/parts/check/parts-check.json';
+  const boundPartsCheckFile = join(dir, boundPartsCheck);
+  const partsCheckHash = sha256(stagedPartsCheck);
+  expect(obj(read('project.json').current).parts).toMatchObject({
+    report: { path: boundPartsCheck, sha256: partsCheckHash },
+  });
+  expect(readFileSync(boundPartsCheckFile)).toEqual(stagedPartsCheck);
+
+  const retainedCheckMove = () => next().moves.find(move => move.field === 'advances[].parts_check')?.command;
+  // Keep the output inventory valid while removing the standard report binding.
+  const projectFile = join(dir, 'project.json');
+  const projectBytes = readFileSync(projectFile);
+  const alternateCheck = 'outputs/parts/check/legacy-parts-check.json';
+  const alternateCheckFile = join(dir, alternateCheck);
+  renameSync(boundPartsCheckFile, alternateCheckFile);
+  try {
+    const fallbackProject = read('project.json');
+    const fallbackParts = obj(obj(fallbackProject.current).parts);
+    obj(fallbackParts.report).path = alternateCheck;
+    const files = treeFiles(dir, 'outputs/parts');
+    fallbackParts.files = files;
+    fallbackParts.files_sha256 = outputSetHash(files);
+    writeFileSync(projectFile, JSON.stringify(fallbackProject));
+    expect(recordedPartsCheck(dir, fallbackProject)).toMatchObject({ code: 'PARTS_CHECK_UNREAD' });
+    expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && rig-parts check-parts --parts ${partsRoot} --out evidence)`);
+    mkdirSync(join(dir, 'evidence'), { recursive: true });
+    writeFileSync(join(dir, partsCheck), '{}');
+    expect(retainedCheckMove()).toBe(`(cd ${dir} && test ! -L evidence && test ! -L evidence/parts-check-1 && rig-parts check-parts --parts ${partsRoot} --out evidence/parts-check-1)`);
+  } finally {
+    rmSync(join(dir, partsCheck), { force: true });
+    renameSync(alternateCheckFile, boundPartsCheckFile);
+    writeFileSync(projectFile, projectBytes);
+  }
+
   create(['structure-snapshot', dir]);
-  create(['advance', 'rigging', dir, '--parts-check', partsCheck, '--parts', partsRoot]);
-  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a four-second breathing loop.\n');
+  const rigging = next();
+  expect(rigging.moves.some(move => move.field === 'advances[].parts_check')).toBe(false);
+  const advance = rigging.moves.find(move => move.field === 'stage' && move.command?.startsWith('rig-create advance rigging '));
+  expect(advance).toMatchObject({ role: 'agent', command: `rig-create advance rigging ${dir} --retain-parts-check ${partsCheck}` });
+  create(printedArgs(advance!.command!).slice(1));
+  expect(readFileSync(join(dir, partsCheck))).toEqual(stagedPartsCheck);
+  expect(readFileSync(boundPartsCheckFile)).toEqual(stagedPartsCheck);
+  const arrival = obj(arr(read('project.json').advances).at(-1));
+  expect(arrival).toMatchObject({ from_stage: 'parts', stage: 'rigging',
+    parts_check: { path: partsCheck, parts: partsRoot, sha256: partsCheckHash } });
+  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a one-second breathing loop.\n');
   create(['plan', 'propose', 'motion', dir, '--file', 'plans/motion.md', '--by', 'agent']);
   const rigSteps = ['bones', 'meshes', 'constraints', 'motion'];
   authorBuildPlan(dir, 'rigging', [
@@ -1683,10 +1784,16 @@ test('#1356 check and next keep the original painting while split Parts producer
   ], rigSteps, create, 3);
   create(['advance', 'motion', dir]);
   status(rigSteps, 'in-progress');
-  for (const name of ['config.json', 'interview-requirements.json']) {
-    const path = `specs/rig/${name}`;
-    cpSync(join(REPO, 'templates/example-current', path), join(dir, path));
-  }
+  const requirements = 'specs/rig/interview-requirements.json';
+  cpSync(join(REPO, 'templates/example-current', requirements), join(dir, requirements));
+  const rigConfig = 'specs/rig/config.json';
+  const config = JSON.parse(readFileSync(join(REPO, 'templates/example-current', rigConfig), 'utf8')) as JsonObject;
+  const motion = obj(config.motion);
+  // The source receipt needs a real passing rig check. One cycle exercises it
+  // with fewer producer frames while retaining the same setup and poses.
+  motion.duration = 1;
+  for (const track of arr(motion.tracks).map(obj)) track.period = 1;
+  writeFileSync(join(dir, rigConfig), JSON.stringify(config));
   produce(...producerArgs(producerCommand(next(), 'rig', 'rig')));
   const check = producerArgs(producerCommand(next(), 'rig', 'check'));
   assertSource(check, recovery);
@@ -2522,8 +2629,19 @@ test('#1340 next explains missing assembly inputs in text and JSON', () => {
   project.current = {};
   project.advances = [];
   project.signoffs = [];
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).map(obj).filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
+  // Keep the writer-bound layer run and rewind assembly to its recorded start.
+  const assemble = step(project, 'assemble');
+  const start = obj(arr(assemble.status_history)[0]);
+  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+  assemble.status = start.status!;
+  assemble.status_history = [start];
   for (const item of arr(obj(obj(project.interview).post).items)) delete obj(item).guide;
   writeFileSync(path, JSON.stringify(project));
+  expect(checkProject(dir, undefined, { now: CHAIN_NOW, readOnly: true })).toMatchObject({
+    refusals: [], bound_layers: 'inputs/layers',
+  });
 
   const config = join(dir, 'specs/rig/assemble.json');
   const complete = readFileSync(config, 'utf8');

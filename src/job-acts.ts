@@ -17,7 +17,7 @@ import { collectAmendments } from './amend.ts';
 import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
 import { createHash, randomUUID } from 'node:crypto';
-import type { JsonObject } from './templates.ts';
+import type { Json, JsonObject } from './templates.ts';
 import { shellWord } from './shell-word.ts';
 
 export { shellWord } from './shell-word.ts';
@@ -296,12 +296,10 @@ export function ingestedJobActs(project: JsonObject, asks: readonly PendingAskV3
   return rows;
 }
 
-/** How many current asks already have an ingested act (and where each is recorded), or that none were asked. */
+/** Count ingested acts on the current publication, or report that no asks were issued. */
 export function ingestedSummary(result: { ingested?: readonly IngestedJobAct[]; asked?: number }): string {
-  const ingested = result.ingested ?? [];
   if (!result.asked) return 'none asked on the current publication';
-  return `${ingested.length} already ingested for ${result.asked} current ask(s)${ingested.length
-    ? ` (${ingested.map(act => `${act.actId} ${act.subject} -> ${act.recorded}`).join('; ')})` : ''}`;
+  return `${result.ingested?.length ?? 0} already ingested for ${result.asked} current ask(s)`;
 }
 
 function actContentLines(value: PendingJobAct['value']): string[] {
@@ -320,9 +318,20 @@ function actContentLines(value: PendingJobAct['value']): string[] {
   return lines;
 }
 
+/** Project only the CLI output. Crop paths refer to the authorized Review job. */
+export function jobActsJson(result: { acts: readonly PendingJobAct[] }, includeImages = false): string {
+  if (includeImages) return JSON.stringify(result);
+  return JSON.stringify(result, (key, value: Json | undefined) => {
+    if ((key !== 'crop' && key !== 'nativeCrop') || !isObject(value)
+      || typeof value.png !== 'string' || !value.png.startsWith('data:image/png;base64,')
+      || !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height)) return value;
+    const { png: _png, ...metadata } = value;
+    return { ...metadata, png_omitted: true };
+  });
+}
+
 export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }, render?: (command: string) => string): string {
-  const already = (result.ingested ?? []).map(act => `${act.actId} ${act.kind} ${act.subject} at ${act.at}\n  already recorded at ${act.recorded}; no ingest needed`);
-  if (!result.acts.length) return [`job: no un-ingested acts; ${ingestedSummary(result)}`, ...already].join('\n');
+  if (!result.acts.length) return `job: no un-ingested acts; ${ingestedSummary(result)}`;
   const printed = new Set<string>();
   const ready = result.acts.map(act => {
     const intro = [`${act.actId} ${act.kind} ${act.subject} at ${act.at}`, ...actContentLines(act.value)].join('\n');
@@ -333,7 +342,8 @@ export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?:
     printed.add(command);
     return `${intro}\n${preconditions}  ${command}`;
   });
-  return [...ready, ...already].join('\n');
+  if (result.ingested?.length) ready.push(`job: ${ingestedSummary(result)}`);
+  return ready.join('\n');
 }
 
 export interface PendingTargetAsk {

@@ -1,8 +1,10 @@
 import { createRequire } from 'node:module';
 import type { Finding } from './check.ts';
 import { shellWord } from './job-acts.ts';
+import { refuse } from './refusal.ts';
 
 export const INPUT_PAINTING_BORDER_TRANSPARENT = 'INPUT_PAINTING_BORDER_TRANSPARENT';
+export const INPUT_PAINTING_BORDER_SINCE = '2026-12-03T00:00:00Z';
 export const FLATTEN_PAINTING = 'flatten-painting';
 
 export interface CanvasSize { width: number; height: number }
@@ -53,7 +55,14 @@ export function paintingBorderWarning(dir: string, painting: string): Finding {
     message: `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Keep the original unchanged. Flatten a copy onto a plain light background without changing the canvas size. Save it at a path the project can commit, such as ${copy}; if that name is occupied, choose an unused path and update --file. Then record the fully opaque PNG with: ${command}` };
 }
 
-export function paintingBorderNotice(dir: string, painting: string): string {
+/** Apply the write cutoff, honoring a prior registration when declaring a retained input. */
+export function paintingRegistrationNotice(dir: string, painting: string, bytes: Uint8Array, now: number, registeredAt?: string): string | undefined {
+  if (!transparentPaintingBorder(bytes)) return;
+  const cutoff = Date.parse(INPUT_PAINTING_BORDER_SINCE);
+  const registeredBeforeCutoff = registeredAt !== undefined && Date.parse(registeredAt) < cutoff;
+  if (now >= cutoff && !registeredBeforeCutoff) {
+    refuse('INPUT_PAINTING_BORDER_NOT_OPAQUE', `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Flatten a copy onto a plain light background without changing the canvas size, then register the flattened file under a new source name with init --painting or input add --painting.`);
+  }
   const { code, message } = paintingBorderWarning(dir, painting);
   return `WARN ${code}: ${message}`;
 }

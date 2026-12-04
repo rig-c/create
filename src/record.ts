@@ -14,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -22,7 +22,7 @@ import { recordCurrentPartsLedger } from './fix-ledger.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import type { CommandResult } from './interview.ts';
-import { hasMotionLoopSeam, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { assertProjectWriterVersion } from './package-upgrades.ts';
 import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { toolSubject } from './history-subjects.ts';
@@ -596,7 +596,7 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   let frames: JsonObject;
   try { frames = JSON.parse(readFileSync(literalFile(dir, framesPath)).toString('utf8')) as JsonObject; }
   catch { return refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc's frames.json; render into ${from} and record again`); }
-  if (!isObject(frames) || frames.spec !== 'rigc-frames/1' || !Array.isArray(frames.sets) || !frames.sets.length) {
+  if (!isMotionFramesReport(frames)) {
     refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc-frames/1 with at least one frame set; render into ${from} and record again`);
   }
   const { policy: seamPolicy, binding: seamBinding, finding: policyProblem } = readMotionLoopSeamPolicy(dir);
@@ -1012,7 +1012,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     };
     // The staged report was checked against its staged files. The project-level
     // check reads canonical bindings, so run it once those files are in place.
-    const checkAfterInstall = from !== root && (kind === 'rig' || replacement !== undefined || stagedDirectionSeam || (kind === 'motion' && hasMotionLoopSeam(byPath)));
+    const checkAfterInstall = from !== root && (kind === 'rig' || kind === 'motion' || replacement !== undefined || stagedDirectionSeam);
     let after = checkAfterInstall ? before : checkCandidate();
     const requireHash = (path: string, expected: string): void => {
       let actual: string | undefined;
@@ -1129,8 +1129,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const stderr = [notice, replacementWarning, migrationWarning, commitWarning,
       unboundPngs && `rig-create: WARN ${unboundPngs.code}: ${unboundPngs.message}`].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
-    const inputs = details.built_from.map(binding => binding.path).join(', ');
-    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputs ? `; built from ${inputs}` : ''}`;
+    const inputCount = details.built_from.length;
+    const inputs = kind === 'parts' ? `${inputCount} ${inputCount === 1 ? 'input' : 'inputs'}`
+      : details.built_from.map(binding => binding.path).join(', ');
+    const summary = `record ${kind}: ${root} recorded (${files.length} files, ${bytes} bytes)${inputCount ? `; built from ${inputs}` : ''}`;
     return { stdout: json ? JSON.stringify(node, null, 2) : summary,
       exit: 0, ...(stderr ? { stderr } : {}) };
   } catch (error) {

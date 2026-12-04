@@ -81,6 +81,10 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   project.stage = 'motion';
   project.advances = (project.advances as JsonObject[]).slice(0, 2);
   project.current = { parts: current.parts! };
+  // This scenario has reached motion but has not rendered it yet.
+  const motion = ((project.plan as JsonObject).steps as JsonObject[]).find(step => step.id === 'motion')!;
+  motion.status = 'pending';
+  delete motion.status_history;
   project.signoffs = (project.signoffs as JsonObject[]).slice(0, 1);
   const post = (project.interview as JsonObject).post as JsonObject;
   const composition = (post.items as JsonObject[])[0]!;

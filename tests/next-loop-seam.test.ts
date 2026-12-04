@@ -5,6 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { nextProject } from '../src/next.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
 
@@ -27,14 +28,13 @@ function postFixture(kind: 'motion' | 'direction', historicalMotion = false, ret
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   rmSync(join(dir, budgetPath), { force: true });
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  project.stage = 'post';
+  project.stage = kind === 'motion' ? 'motion' : 'post';
   project.advances = (project.advances as JsonObject[]).slice(0, -2);
   project.signoffs = (project.signoffs as JsonObject[]).filter(signoff => signoff.stage !== 'direction-review');
   const current = project.current as JsonObject;
   if (!retainDirection) delete current.direction;
   if (historicalMotion) (current.motion as JsonObject).at = new Date(Date.parse(LOOP_SEAM_REPORT_SINCE) - 1).toISOString();
   if (kind === 'motion') {
-    delete current.motion;
     for (const step of (project.plan as JsonObject).steps as JsonObject[]) {
       if (step.phase !== 'post') continue;
       step.status = 'in-progress';
@@ -42,6 +42,13 @@ function postFixture(kind: 'motion' | 'direction', historicalMotion = false, ret
     }
   }
   put(dir, 'project.json', project);
+  if (kind === 'motion') {
+    expect(stepStatusCommand(['motion', 'in-progress', dir, '--by', 'agent'], EXAMPLE_NOW).exit).toBe(0);
+    const rendering = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+    // Keep the render bytes as staging inputs for the test, without a current motion binding.
+    delete (rendering.current as JsonObject).motion;
+    put(dir, 'project.json', rendering);
+  }
   return dir;
 }
 

@@ -45,7 +45,26 @@ No check reads the sections.
 | `motion` | `motion` |
 | `direction` | Propose the plan and ask for `post_composition` in chat. Relay the concrete pick with `interview-answer --owner-chat`. |
 
-Set `physics_required: true` on the executable `constraints` row with `plan add`, `plan revise` or `plan replace` and `--physics-required` when the plan calls for physics. Clear it with `plan revise constraints --no-physics-required`.
+For current plan rows completed from 2026-12-03 18:00 UTC, record the output
+before marking the row done. Missing evidence for earlier completions warns
+on `check`. Advances from the cutoff check completion and evidence at the
+relevant stage boundary, including after a row was reopened or replaced and
+when `motion` advances directly to `accepted`.
+
+- `seethrough` needs its See-through run and `layers.json` bound to the registered
+  painting. For an authored PSD, run `rig-parts layers --export <folder> <PSD>`.
+  Use `rig-create derived add --source <painting> --file <folder>` for either
+  input route. Keep the folder under `inputs/` when a clone must carry it.
+- `motion` needs the recorded render. Render the recorded rig and run
+  `rig-create record motion --from <render out>` before `step-status motion done`.
+- `constraints` needs an explicit physics declaration. Before the rig build,
+  use `plan add`, `plan revise` or `plan replace` with `--physics-required` to
+  store `true` or `--no-physics-required` to store `false`. A `true` declaration
+  needs a positive count from the bound, successful packed Core build report.
+  Zero and unreadable counts have distinct findings. Use `plan revise` if the
+  plan changes. To add required physics to a completed row, run `step-status
+  constraints in-progress`, revise the declaration, then build, check and
+  record the rig before marking the row done again.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...
@@ -447,6 +466,12 @@ it means they look again.
 
 ## Post-production choices on the recorded rig
 
+Use the [current `post_composition` option set](../templates/example-current/evidence/interview/post_composition.json)
+as the example for a recorded rig. Its `current-rig` context binds `current.rig`.
+The same example includes the [Parts compose scene](../templates/example-current/specs/direction/compose-scene.json)
+and [direction intent](../templates/example-current/specs/direction/intent.json)
+that carry the selected composition into direction.
+
 Record the current rig and inspect it at a fixed view before discussing
 direction. Share the recorded rig's Review link once in chat at the
 rig handoff. After recording fresh motion and advancing to `direction`, offer `post_composition`
@@ -458,6 +483,11 @@ the owner selects **Other**, use their words to draft concrete options,
 register a fresh set and relay the resulting pick. Keep reading `next`
 through the direction work. Option sets keep the `post-interview` stage
 identity in their evidence.
+
+In a value option's `fragment.compose.character.offset`, write `[x, y]` in
+canvas pixels. Positive x moves right. Positive y moves down and negative y
+moves up. For example, use `compose.character.offset: [0, 60]` to move the
+character 60 pixels down from `[0, 0]`.
 
 A rebuilt rig carries a still-valid retained choice. If the rebuild
 invalidates its camera or timing authority, follow `next` to render a new
@@ -861,7 +891,8 @@ parts contexts remain historical evidence.
 ## Per-ask choices (interview@2)
 
 Use this format for the current `post_composition` choice and when reading or
-completing already registered individual choices.
+completing already registered individual choices. For `post_composition`, start
+with the [current worked option set](../templates/example-current/evidence/interview/post_composition.json).
 
 New projects explicitly adopt `interview.order.spec: "rig-create/stage-order@2"`,
 with `adopted_at` for the split order and `choices_adopted_at` for choices.
@@ -923,9 +954,11 @@ The agent writes a retained file, for example `evidence/interview/motion-001.jso
 ```
 
 The sketch omits the remaining motion asks and context bindings; it is not a
-valid filled record. Use the complete writer-generated
+valid filled record. For the legacy numbered workflow, use the writer-generated
 [consumer fixture](../templates/example-interview-choice.json) and raw
-[option snapshots](../templates/example-interview-options/) for executable data.
+[option snapshots](../templates/example-interview-options/). The
+[numbered `post_composition` snapshot](../templates/example-interview-options/example-post-composition.json)
+uses the legacy `rig` context with `rig_version`.
 The full file is the snapshot as shown. Identity is `(raw file sha, ask id,
 option id)`; ids are unique within each ask. A redraft uses a new set id and
 file; never overwrite an already bound file. Hash raw UTF-8 bytes, not a
@@ -1122,10 +1155,11 @@ The scene can live at the project root or under a retained folder such as
 project root. For example, a registered `inputs/backdrop.png` becomes
 `../../inputs/backdrop.png` inside `specs/direction/compose-scene.json`.
 
-When using a compose preview, use the exact scene bytes the option binds.
-After relaying the pick, pass that file to `scene write --compose-scene`.
-For a rig with physics-only clips, copy the same wind declarations into this
-scene as in the option.
+After relaying the pick, run `scene write --from-composition` as shown by
+`next`. For keyed cameras it binds the exact scene bytes shown with the
+option. For fixed cameras it copies the selected wind declarations and
+placement into the derived Parts scene. For hand-written specs, use
+`scene write --compose-scene` with the retained file.
 
 ## Optional intake choice in parts
 

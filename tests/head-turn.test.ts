@@ -218,10 +218,11 @@ test('#1322 interview-decision turn refuses unknown values before writing and re
 
 test('#1322 option-set Other/auto writers also refuse unknown turn values while allowing pending Other', () => {
   const dir = join(tempDir(), 'synthetic-turn-choice');
-  const now = EXAMPLE_NOW;
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   mkdirSync(join(dir, 'evidence/interview'), { recursive: true });
   const base = readTemplate('example-current/project.json');
+  const parts = obj(obj(base.current).parts);
+  const now = Math.max(EXAMPLE_NOW, Date.parse(String(parts.at))) + 60_000;
   base.stage = 'rigging';
   delete obj(base.interview).step_plans;
   const turn = arr(obj(base.interview).waypoints).map(obj).find(w => w.id === 'turn')!;

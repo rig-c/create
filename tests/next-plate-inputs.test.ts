@@ -298,6 +298,19 @@ test('#1235 direction background registration starts after motion, clears when p
   expect(bothRegistered.moves.filter(move => move.command?.startsWith('rig-create interview-options '))
     .map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
 
+  // A bound Layers run with changed bytes must leave unregistered input work visible.
+  const layer = 'inputs/layers/background.png';
+  const layerFile = join(dir, layer);
+  const layerBytes = readFileSync(layerFile);
+  writeFileSync(layerFile, Buffer.concat([layerBytes, Buffer.from('\n')]));
+  const tamperedLayer = nextProject(dir, EXAMPLE_NOW + 6500);
+  expect(tamperedLayer.refusals).toContainEqual(expect.objectContaining({
+    code: 'DERIVED_FILE_CHANGED', message: expect.stringContaining(layer),
+  }));
+  expect(tamperedLayer.awaits).toContain('inputs');
+  expect(tamperedLayer.moves.filter(move => move.field === 'inputs').map(move => move.command)).toEqual([placeholderCommand]);
+  writeFileSync(layerFile, layerBytes);
+
   // Planted control: unregistering one plate makes the move and 'inputs' await reappear.
   const unregisteredOne = read();
   unregisteredOne.inputs = arr(unregisteredOne.inputs).filter(entry => obj(entry).path !== 'inputs/foreground.png');

@@ -378,7 +378,9 @@ export function compositionOptionLabel(project: JsonObject, label: string, keyed
   const camera = language === 'ko' ? (keyed ? '키프레임 카메라' : '고정 카메라')
     : language === 'en' ? (keyed ? 'Keyed camera' : 'Fixed camera')
       : keyed ? 'camera_scene' : 'fixed';
-  const seconds = language === 'ko' ? `${duration}초` : `${duration} s`;
+  const roundedDuration = Number(duration.toFixed(2));
+  const displayedDuration = duration > 0 && roundedDuration === 0 ? '<0.01' : roundedDuration;
+  const seconds = language === 'ko' ? `${displayedDuration}초` : `${displayedDuration} s`;
   return `${label} (${camera} · ${seconds})`;
 }
 

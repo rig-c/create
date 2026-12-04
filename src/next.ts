@@ -1,7 +1,11 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
-import { composableOptions } from './compose-value.ts';
+import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
+import { RIG_TYPES } from './cg-gates.ts';
+import { MESHES_KEY_HINT } from './meshes-bust.ts';
+import { composableOptions, type ComposeValueSpec } from './compose-value.ts';
+import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
@@ -13,12 +17,12 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PLANNED_RIG_PHYSICS_MISSING, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
-import { currentCompositionChoice, formatCompositionChoiceRef, refuseComposeChoiceMismatch } from './direction-compose.ts';
+import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
@@ -35,6 +39,8 @@ import {
   isCurrentPathProject,
   isObject,
   loadCollection,
+  PLANNED_MOTION_RENDER_MISSING,
+  PLANNED_SEETHROUGH_LAYERS_MISSING,
   postNotPassed,
   type CheckReport,
   type Finding,
@@ -57,7 +63,7 @@ import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
-import { isPartsCheckMove, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
 import { pausedFrom } from './pause.ts';
@@ -113,7 +119,7 @@ import type { Json, JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, isRetiredPostQuestion, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { currentCameraChoice } from './camera-choice.ts';
 import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
-import { depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
+import { ACCEPTED_TURN_VALUES, depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
@@ -187,6 +193,7 @@ export interface NextMove {
   command: string | null;
   runnable_command?: string;
   act: string;
+  value_shape?: string;
   review_act?: NextReviewAct;
   lapse?: NextLapse;
   unanswered_by_record?: string;
@@ -288,6 +295,7 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string, openPaths
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
+const POST_CONTEXT_REMEDY_SOURCE = ' (from rig-create next)';
 
 function delegatedAsks(dir: string, item: Item): string[] {
   const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
@@ -404,9 +412,9 @@ function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: n
   });
 }
 
-function hasUnregisteredInputFiles(dir: string, project: JsonObject): boolean {
-  const registeredPaths = new Set(asArray(project.inputs).filter(isObject)
-    .flatMap(entry => typeof entry.path === 'string' ? [entry.path] : []));
+function hasUnregisteredInputFiles(dir: string, project: JsonObject, layerInputPaths: readonly string[]): boolean {
+  const registeredPaths = new Set([...layerInputPaths, ...asArray(project.inputs).filter(isObject)
+    .flatMap(entry => typeof entry.path === 'string' ? [entry.path] : [])]);
   let rootReal: string;
   try { rootReal = realpathSync(dir); } catch { return false; }
   const scan = (relDir: string): boolean => {
@@ -437,8 +445,8 @@ function hasUnregisteredInputFiles(dir: string, project: JsonObject): boolean {
   return scan('inputs');
 }
 
-function needsPostPlateRegistration(dir: string, project: JsonObject): boolean {
-  if (hasUnregisteredInputFiles(dir, project)) return true;
+function needsPostPlateRegistration(dir: string, project: JsonObject, layerInputPaths: readonly string[]): boolean {
+  if (hasUnregisteredInputFiles(dir, project, layerInputPaths)) return true;
   const isPlatePath = (path: unknown): path is string =>
     typeof path === 'string' && path.trim().length > 0 && path !== project.painting && !path.startsWith('inputs/references/');
   if (asArray(project.inputs).some(entry => isObject(entry) && isPlatePath(entry.path))) return false;
@@ -655,11 +663,20 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
   return moves;
 }
 
-function codeReadValueMove(dir: string, project: JsonObject, item: Item): NextMove {
+const DECISION_VALUE_SHAPES = new Map([
+  ['rig_type', `a JSON string, one of ${RIG_TYPES.map(value => JSON.stringify(value)).join(', ')}`],
+  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
+  ['turn', `one of ${ACCEPTED_TURN_VALUES.map(value => JSON.stringify(value)).join(', ')}`],
+  ['meshes', MESHES_KEY_HINT],
+]);
+
+function codeReadValueMove(dir: string, item: Item): NextMove {
+  const shape = DECISION_VALUE_SHAPES.get(item.id);
   return {
     role: 'agent', field: item.path, awaits: item.path,
     command: `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<why.md>' --value-file '<value.json>' --plan-quote-file '<plan sentence>'`,
     act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words; the quote file holds that sentence of the plan`,
+    ...(shape === undefined ? {} : { value_shape: shape }),
     unanswered_by_record: item.path,
   };
 }
@@ -682,7 +699,7 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   if (started) return { questionItems, moves: [] };
   // Code reads these values, so a covered question still gets one, stated in the plan's prose.
   const values = stageItems.filter(item => isUnansweredCodeReadValue(project, item))
-    .map(item => codeReadValueMove(dir, project, item));
+    .map(item => codeReadValueMove(dir, item));
   const steps = new Set(uncovered.filter(item => item.state.state === 'silent').map(item => planStepOfGuide(item.id, item.kind === 'post')));
   if (currentPath && project.stage === 'direction' && stageItems.some(item => item.kind === 'post')
     && !postNotPassed({ items: stageItems }) && !currentStepPlan(project, 'direction')) {
@@ -711,6 +728,14 @@ function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, find
   };
 }
 
+function physicsChoiceMoves(move: NextMove, flags = [true, false]): NextMove[] {
+  return flags.map(required => ({
+    ...move,
+    command: `${move.command} ${required ? '--physics-required' : '--no-physics-required'}`,
+    act: `${required ? 'If the constraints plan calls for physics' : 'If the constraints plan calls for no physics'}, choose this command. ${move.act}`,
+  }));
+}
+
 function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[], stage: string, steps: JsonObject[],
   currentPath: boolean, postRecovery = false) {
   const phase = postRecovery || stage === 'post-interview' ? 'post' : 'rig';
@@ -729,12 +754,13 @@ function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[]
     if (!item || (item.state.state === 'silent' && !coveredByStepPlan(project, item)) || hasPendingOther(item) || isUndecidedDelegation(item)) continue;
     if (currentPath && phase === 'post' && (!answered(item.state) || pendingInterviewOptions(item))) continue;
     const order = lastOrder + index + 1;
-    moves.push({ role: 'agent', field: 'plan.steps', awaits: 'plan.steps',
+    const move: NextMove = { role: 'agent', field: 'plan.steps', awaits: 'plan.steps',
       command: `rig-create plan add ${id} ${shellWord(dir)} --by agent --phase ${phase} --order ${order} --does '<work>' --produces '<result>' --rests-on ${guideId} --bar '<acceptance bar>'`,
       act: postRecovery
         ? `Record the ${id} plan step from the recorded ${guideId} answer; replace the work, result and acceptance bar placeholders.`
         : `author the ${id} plan step at ${stage}; replace the work, result and acceptance bar placeholders`,
-      unanswered_by_record: 'plan.steps' });
+      unanswered_by_record: 'plan.steps' };
+    moves.push(...(currentPath && phase === 'rig' && id === PHYSICS_PLAN_STEP ? physicsChoiceMoves(move) : [move]));
   }
   return { planIds, missingPlanIds, moves };
 }
@@ -870,7 +896,7 @@ function candidateAdvance(
   project: JsonObject,
   targetStage: string,
   now: number,
-  partsCheck?: { report: string; root: string },
+  partsCheck?: { report: string; root: string; bytes?: Buffer },
 ): string | null {
   const target = targetStage === 'parts-review' && partsCheck ? 'rigging' : canonicalProjectStage(targetStage);
   const from = canonicalProjectStage(project.stage);
@@ -900,7 +926,8 @@ function candidateAdvance(
   const checkPath = `advances[${asArray(clone.advances).length}].parts_check`;
   if (isPartsCheckMove(entry)) {
     if (!partsCheck) return null;
-    const read = partsCheckRecord(dir, partsCheck.report, partsCheck.root, checkPath);
+    const bytes = partsCheck.bytes;
+    const read = partsCheckRecord(dir, partsCheck.report, partsCheck.root, checkPath, bytes && (() => bytes));
     if ('refusal' in read) return null;
     entry.parts_check = read.record;
   } else if (partsCheck) {
@@ -918,12 +945,15 @@ function candidateAdvance(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true });
+  const pendingPartsCheck = partsCheck?.bytes && { path: partsCheck.report, bytes: partsCheck.bytes };
+  const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true, pendingPartsCheck });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
   if (target === 'accepted' && openDirectionFeedback(checked).length > 0) return null;
-  return partsCheck
-    ? `rig-create advance ${target} ${shellWord(dir)} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`
-    : `rig-create advance ${target} ${shellWord(dir)}`;
+  const command = `rig-create advance ${target} ${shellWord(dir)}`;
+  if (!partsCheck) return command;
+  return partsCheck.bytes
+    ? `${command} --retain-parts-check ${shellWord(partsCheck.report)}`
+    : `${command} --parts-check ${shellWord(partsCheck.report)} --parts ${shellWord(partsCheck.root)}`;
 }
 
 function candidateStepStatus(
@@ -951,6 +981,55 @@ function candidateStepStatus(
   const checked = checkProject(dir, clone, { now, forwardWrite: false, readOnly: true });
   if (newFindings(allowed, checked.refusals).length > 0) return null;
   return `rig-create step-status ${shellWord(stepId)} ${nextStatus} ${shellWord(dir)} --by agent`;
+}
+
+function layersBinding(dir: string, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
+  const source = flattenedPainting === undefined ? original : shellWord('<layer-source>');
+  const act = flattenedPainting === undefined
+    ? `Use this command only if ${original} was the PNG used to prepare these layers.`
+    : `Replace ${source} with the PNG actually used to prepare the layers, either ${original} or ${shellWord(flattenedPainting)}.`;
+  return { command: `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`, act };
+}
+
+function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string): NextMove {
+  const field = 'plan.steps[seethrough]';
+  const retained = 'inputs/layers';
+  const original = shellWord(typeof project.painting === 'string' ? project.painting : '<registered-painting>');
+  const runs = new Set(asArray(project.derived).filter(isObject).flatMap(entry =>
+    entry.kind === 'run' && typeof entry.path === 'string' && !isAbsolute(entry.path) ? [resolve(dir, entry.path)] : []));
+  const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
+  if (folder && !runs.has(join(dir, folder))) {
+    const binding = layersBinding(dir, folder, original, flattenedPainting);
+    return { role: 'agent', field, awaits: field, command: binding.command,
+      act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
+  }
+  const target = existsSync(join(dir, retained)) || runs.has(join(dir, retained)) ? '<new-layer-folder>' : retained;
+  const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
+  const binding = layersBinding(dir, target, original, flattenedPainting);
+  return { role: 'producer', field, awaits: field,
+    command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
+    act: `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. ${binding.act}\n${binding.command}` };
+}
+
+function restoreRecordedLayersMove(dir: string, project: JsonObject, refusals: readonly Finding[], flattenedPainting?: string): NextMove | undefined {
+  const painting = project.painting;
+  if (typeof painting !== 'string') return;
+  const allowed = new Set([resolve(dir, painting)]);
+  if (flattenedPainting !== undefined) allowed.add(resolve(dir, flattenedPainting));
+  const entries = asArray(project.derived);
+  const problems = refusals.filter(finding => {
+    if (finding.code !== 'DERIVED_FILE_CHANGED' && finding.code !== 'DERIVED_FILE_UNREADABLE') return false;
+    const match = /^derived\[(\d+)\]\./.exec(finding.path);
+    const entry = match ? entries[Number(match[1])] : undefined;
+    if (!isObject(entry) || entry.kind !== 'run') return false;
+    const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+    return sources.some(source => isObject(source) && typeof source.path === 'string' && allowed.has(resolve(dir, source.path)));
+  });
+  if (problems.length === 0) return;
+  const field = 'plan.steps[seethrough]';
+  return { role: 'agent', field, awaits: field, command: null,
+    act: [...problems.map(finding => finding.message),
+      'Restore the recorded bytes or regenerate the run to the recorded hashes, then rerun next. Keep any edits in a separate folder.'].join('\n') };
 }
 
 function nextStageInOrder(project: JsonObject, currentStage: string, noPost = false): string | null {
@@ -1185,7 +1264,7 @@ function hasCurrentPartsCheck(dir: string, report: string, partsRoot: string): b
 }
 
 function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
-  const root = `${outputRoot('parts')}/rig`;
+  const root = CURRENT_PARTS_CHECK_ROOT;
   const field = 'advances[].parts_check';
   const retained = new Set(asArray(project.advances).filter(isObject).flatMap(entry =>
     isObject(entry.parts_check) && typeof entry.parts_check.path === 'string' ? [entry.parts_check.path] : []));
@@ -1200,9 +1279,17 @@ function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number):
     return command ? { role: 'agent', field: 'stage', awaits: 'project.stage', command,
       act: 'Advance to rigging with the retained check of the recorded parts.' } : undefined;
   }
-  const out = posix.dirname(reportPaths.at(-1)!);
+  const report = reportPaths.at(-1)!;
+  const bytes = recordedPartsCheck(dir, project);
+  if (Buffer.isBuffer(bytes) && newPartsCheckDestination(dir, report)) {
+    const command = candidateAdvance(dir, project, 'rigging', now, { report, root, bytes });
+    if (command) return { role: 'agent', field: 'stage', awaits: 'project.stage', command,
+      act: 'Advance to rigging and retain the check already bound to the recorded parts.' };
+  }
+  const out = posix.dirname(report);
+  const guards = [...new Set(['evidence', out])].map(path => `test ! -L ${shellWord(path)}`).join(' && ');
   return { role: 'producer', field, awaits: field,
-    command: `(cd ${shellWord(dir)} && test ! -L evidence && test ! -L ${out} && rig-parts check-parts --parts ${root} --out ${out})`,
+    command: `(cd ${shellWord(dir)} && ${guards} && rig-parts check-parts --parts ${root} --out ${shellWord(out)})`,
     act: 'Retain a passing check of the recorded parts in evidence, then run next for the advance to rigging.' };
 }
 
@@ -1415,7 +1502,7 @@ function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): st
 }
 
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
-  { flattenedPainting, splitOnly = false }: { flattenedPainting?: string; splitOnly?: boolean }): NextMove {
+  { flattenedPainting, splitOnly = false }: { flattenedPainting?: string; splitOnly?: boolean } = {}): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1455,12 +1542,9 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const layerSource = flattenedPainting === undefined ? original : shellWord('<layer-source>');
+      const binding = layersBinding(dir, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
-      if (flattenedPainting !== undefined) {
-        act += `\nReplace ${layerSource} with the PNG actually used to prepare the layers, such as ${original} or ${source}.`;
-      }
-      act += `\nrig-create derived add ${shellWord(dir)} --source ${layerSource} --file ${retainedLayers}`;
+      act += `\n${binding.act}\n${binding.command}`;
     }
     return producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`, act);
   }
@@ -1535,10 +1619,47 @@ function stagedSeamInventory(dir: string, root: string, from: string, kind: 'mot
   return inventory;
 }
 
-const PARTS_SCENE_PATH = 'specs/direction/compose-scene.json';
 const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
+
+function canOfferCompositionWriter(project: JsonObject, item: Item | undefined, rebuild?: PostRebuild): boolean {
+  const current = isObject(project.current) ? project.current : undefined;
+  const adoptedInputs = [current?.rig, current?.motion].some(output => isObject(output) && isObject(output.adopted));
+  return !adoptedInputs && (!rebuild || rebuild.compositionOnly) && canWriteFromComposition(item);
+}
+
+function compositionSceneVariant(dir: string, project: JsonObject, choice: ComposeValueSpec, sealed: JsonObject | undefined) {
+  // An active seal identifies the source in use. Other retained inputs can coexist with it.
+  const path = sealed ? String(sealed.path) : PARTS_SCENE_PATH;
+  if (!sealed && !retouchPathExists(dir, path)) return 'absent';
+  try {
+    const bytes = sceneBytes(dir, path, 'SCENE_FILE_CHANGED');
+    const hash = sha256(bytes);
+    if (sealed && sealed.sha256 !== hash) return 'diverged';
+    if (sceneBinding(choice.camera_scene)) {
+      return choice.camera_scene.path === path && choice.camera_scene.sha256 === hash ? 'keyed' : 'diverged';
+    }
+    const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
+    if (!model) return 'diverged';
+    if (bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, false).bytes)) return 'fixed';
+    return bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, true).bytes) ? 'clip' : 'diverged';
+  } catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    return 'diverged';
+  }
+}
+
+function stagedGeneratedCompositionRun(dir: string, from: string, snapshots: Map<string, Buffer>): boolean {
+  const path = `${from}/${COMPOSE_RUN_PATH}`;
+  try {
+    const run = readComposeRun(sceneBytes(dir, path, 'DIRECTION_COMPOSE_RUN', snapshots), path);
+    return isGeneratedCompositionScene(relative(dir, resolve(dir, run.scene.path)).split(sep).join('/'));
+  } catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    return false;
+  }
+}
 
 type TiledDirectionIntent = { duration: number; repair?: string };
 
@@ -1609,9 +1730,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const field = `current.${kind}`;
   const { policy: seam } = readMotionLoopSeamPolicy(dir);
   const flags = seam ? ` --loop-seam-bar ${seam.channel_delta},${seam.pixels_above} --loop-seam-cap ${seam.warmup_cap}` : '';
-  const preserveStaging = (reason: string): NextMove => ({
+  const preserveStaging = (reason: string, followUp = ''): NextMove => ({
     role: 'producer', field, awaits: field, command: null,
-    act: `${reason} Preserve ${from} by moving the whole tree to an unused path, then run next again for the fresh producer command.`,
+    act: `${reason} Preserve ${from} by moving the whole tree to an unused path, then run next again for the fresh producer command.${followUp}`,
   });
   if (kind === 'motion') {
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
@@ -1635,18 +1756,36 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
   const choiceNote = formatCompositionChoiceRef(compChoice?.picked);
+  const postItem = collectItems(project, { collection: loadCollection(dir, project) })
+    .find(item => item.kind === 'post' && item.id === 'post_composition');
+  const compositionWriter = `rig-create scene write ${shellWord(dir)} --from-composition`;
+  const derivableChoice = canOfferCompositionWriter(project, postItem, rebuild) ? compChoice?.compose : undefined;
+  const manualIntent = existsSync(join(dir, DIRECTION_INTENT_PATH));
   let pickedScene: JsonObject | undefined;
+  let sealedCompose: JsonObject | undefined;
   let sealedComposePath: string | undefined;
+  const sceneVariant = () => derivableChoice && compositionSceneVariant(dir, project, derivableChoice, sealedCompose);
+  const fromComposition = (variant: ReturnType<typeof sceneVariant>): NextMove | undefined => {
+    if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
+    return {
+      role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
+      command: variant === 'clip' ? `${compositionWriter} --canvas-clip` : compositionWriter,
+      act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
+    };
+  };
   try {
     const binding = currentCameraChoice(dir, project)?.binding;
     if (sceneBinding(binding)) pickedScene = binding;
     const scene = directionJson(sceneBytes(dir, CURRENT_SCENE_PATH, 'SCENE_FILE_CHANGED'), CURRENT_SCENE_PATH);
+    if (sceneBinding(scene.compose)) {
+      sealedCompose = scene.compose;
+      sealedComposePath = String(sealedCompose.path);
+    }
     validateCurrentScene(dir, project, scene);
-    if (!sceneBinding(scene.compose)) throw new SceneError('SCENE_MALFORMED', CURRENT_SCENE_PATH, 'expected a Parts compose scene');
-    const path = String(scene.compose.path);
-    sealedComposePath = path;
+    if (!sealedCompose || !sealedComposePath) throw new SceneError('SCENE_MALFORMED', CURRENT_SCENE_PATH, 'expected a Parts compose scene');
+    const path = sealedComposePath;
     const source = directionJson(sceneBytes(dir, path, 'SCENE_FILE_CHANGED'), path);
-    if (pickedScene && !equal(scene.compose, pickedScene)) {
+    if (pickedScene && !equal(sealedCompose, pickedScene)) {
       throw new SceneError('SCENE_CAMERA_CHOICE_MISMATCH', path, 'scene write must bind the current camera choice');
     }
     if (tiledIntent) {
@@ -1661,21 +1800,29 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       }
     }
     if (compChoice?.compose) {
-      const inputs = readComposeSceneInputs(dir, project, { path, sha256: String(scene.compose.sha256) }, source, new Map());
+      const inputs = readComposeSceneInputs(dir, project, { path, sha256: String(sealedCompose.sha256) }, source, new Map());
       const mismatch = composeValueMismatch(compChoice.compose, source, inputs.character, inputs.idle, inputs.registered);
       if (mismatch) refuseComposeChoiceMismatch(path, mismatch, compChoice.picked);
     }
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
+    const variant = sceneVariant();
+    const automatic = fromComposition(variant);
+    if (automatic) return automatic;
     if (adoptedBuild && !adoptedComposeBuildMatches(dir, project)) {
       return { role: 'agent', field, awaits: field, command: `rig-create scene stage-adopted ${shellWord(dir)}`,
         act: `Reuse the verified adopted rig and motion. Stage the retained Parts build at ${ADOPTED_COMPOSE_BUILD}, then run next for scene write.` };
     }
-    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
-      const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
+    if ((error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH')
+      || (variant === 'diverged' && sealedComposePath && !pickedScene)) {
+      const retained = variant === 'diverged' && sealedComposePath && isGeneratedCompositionScene(sealedComposePath) ? sealedComposePath : undefined;
+      const targetPath = pickedScene ? String(pickedScene.path) : retained ? PARTS_SCENE_PATH : sealedComposePath ?? PARTS_SCENE_PATH;
+      const repair = retained && !pickedScene
+        ? `Retain ${retained}. Prepare ${targetPath} with the current pick, then reseal it against the recorded rig and motion. Use ${DIRECTION_INTENT_PATH} to write the direction spec.`
+        : 'Reseal the edited Parts scene against the recorded rig and motion.';
       return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
-        act: `${error.code}: ${error.message}. Reseal the edited Parts scene against the recorded rig and motion.` };
+        act: `${error.code}: ${error.message}. ${repair}` };
     }
     if (pickedScene) return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(String(pickedScene.path))}`,
@@ -1685,10 +1832,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       : ' Point characters[0].build at a separate in-project folder (such as ../../derived/compose-character) containing the recorded Parts tree from outputs/parts/rig/ without run records (parts.json, any declared painting_in_rig.png and parts/*), rig/rig.json, rig/motion.json, rig/images/* and check/check.json (or let rig-create scene stage-compose stage it).';
     return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: `rig-create scene write ${shellWord(dir)} --compose-scene ${PARTS_SCENE_PATH}`,
-      act: `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
+      act: variant === 'diverged'
+        ? `Keep the staged Parts scene at ${PARTS_SCENE_PATH}. Align its scene fields with the recorded pick${choiceNote}, then reseal it against the recorded rig and motion. Use ${DIRECTION_INTENT_PATH} to write the direction spec.`
+        : `Author the Parts scene from the owner's composition choice${choiceNote}. Resolve build and plate image paths relative to the Parts scene file.${buildHint} Then seal it against the recorded rig and motion.` };
   }
 
   let input: ReturnType<typeof currentDirectionSource>;
+  let exactChat = false;
   const snapshots = new Map<string, Buffer>();
   try {
     const document = directionJson(sceneBytes(dir, CURRENT_DIRECTION_PATH, 'DIRECTION_SOURCE_CHANGED', snapshots), CURRENT_DIRECTION_PATH);
@@ -1697,9 +1847,14 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       throw new DirectionError('DIRECTION_CITATION', 'direction.citations', COMPOSITION_ONLY_DIRECTION);
     }
     input = currentDirectionSource(dir, project, document, snapshots, now);
+    const citation = isObject(document.citations) ? document.citations.composition : undefined;
+    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
-    if (error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
+    const variant = sceneVariant();
+    const automatic = fromComposition(variant);
+    if (automatic) return automatic;
+    if (variant !== 'diverged' && error instanceof DirectionError && error.code === 'DIRECTION_COMPOSE_CHOICE_MISMATCH') {
       const targetPath = pickedScene ? String(pickedScene.path) : sealedComposePath ?? PARTS_SCENE_PATH;
       return { role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
         command: `rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(targetPath)}`,
@@ -1708,59 +1863,71 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const citationGuidance = rebuild && !rebuild.compositionOnly
       ? 'Reuse the validated camera, timing and composition citations for the looping take, then seal the direction spec.'
       : COMPOSITION_ONLY_DIRECTION;
+    const manualRepair = variant === 'diverged'
+      ? `${error.code}: ${error.message}. Keep the authored Parts scene. If you edit the scene, reseal it with rig-create scene write ${shellWord(dir)} --compose-scene ${shellWord(sealedComposePath ?? PARTS_SCENE_PATH)}. Prepare ${DIRECTION_INTENT_PATH} and write the direction spec. After compose succeeds, run ${directionRecord?.command ?? currentOutputMove(dir, kind, shellWord).command}.`
+      : '';
     return { role: 'agent', field: CURRENT_DIRECTION_PATH, awaits: CURRENT_DIRECTION_PATH,
       command: directionIntentCommand(dir),
-      act: tiledIntent?.repair ? `${tiledIntent.repair} ${citationGuidance}` : citationGuidance };
+      act: [manualRepair, tiledIntent?.repair, citationGuidance].filter(Boolean).join(' ') };
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
+  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
+  const generatedScene = isGeneratedCompositionScene(input.source.path);
+  const verifyStaging = () => rebuild || exactChat || generatedScene || stagedGeneratedCompositionRun(dir, from, snapshots);
+  const clip = generatedScene && input.character.canvas_clip !== true && sceneVariant() === 'fixed'
+    ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
   if (rebuild && !composed && retouchPathExists(dir, from)) {
-    return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`);
+    return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`, clip);
   }
   if (composed) {
-    if (rebuild) {
+    if (verifyStaging()) {
       try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
       catch (error) {
         if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-        return preserveStaging(`${error.code}: ${error.message}.`);
+        return preserveStaging(`${error.code}: ${error.message}.`, clip);
       }
     }
     if (seam) {
       const inventory = stagedSeamInventory(dir, root, from, kind);
       const path = `${root}/${COMPOSE_CHECK_PATH}`;
       const [problem] = directionLoopSeamFindings(dir, seam, inventory, from, { path, sha256: inventory.get(path) ?? null }, input.takeDuration);
-      if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
+      if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`, clip);
     }
   } else {
     const composeFailure = missingComposeRunFinding(dir, from);
     if (composeFailure) return {
       role: 'producer', field, awaits: field, command: null,
-      act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.`,
+      act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.${clip}`,
     };
-    if (seam && retouchPathExists(dir, from)) return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`);
+    if (retouchPathExists(dir, from) && (seam || verifyStaging())) {
+      return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`, clip);
+    }
   }
-  if (!currentComposeBuildMatches(dir, project, input.build)) {
+  const buildReady = currentComposeBuildMatches(dir, project, input.build);
+  if (!buildReady) {
     const problem = input.build === outputRoot('rig')
       ? `The character build at ${input.build} lacks the verified Parts compose layout`
       : composeBuildDestinationProblem(project, input.build);
     if (problem) {
       return { role: 'agent', field, awaits: field, command: null,
-        act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.` };
+        act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.${clip}` };
     }
-    return { role: 'agent', field, awaits: field, command: stage,
-      act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.` };
+    if (!exactChat || composed) {
+      return { role: 'agent', field, awaits: field, command: stage,
+        act: `Verify and stage the recorded Parts and rig files at ${input.build}. If the build holds different bytes, preserve it at an unused path, then stage again.${clip}` };
+    }
   }
   if (composed) {
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
-  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
-    command: inProject(compose),
+    command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
-      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.` };
+      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}`
+      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -2006,9 +2173,11 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 export function nextProject(projectDirArg: string, now: number = Date.now()): NextReport {
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
+  let layerInputPaths: readonly string[] = [];
   const report: CheckReport = checkProject(dir, undefined, {
     now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
     onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
+    onLayerInputPaths: paths => { layerInputPaths = paths; },
   });
   const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
   if (fatal !== undefined) refuse(fatal.code, fatal.message);
@@ -2057,7 +2226,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const openVerdicts = new Set(report.warnings.filter(warning => warning.code === 'FEEDBACK_OPEN').map(warning => warning.path));
   const openDirectionVerdicts = openDirectionFeedback(report);
   const openComments = (report.comments ?? []).filter(comment => comment.status === 'current' && !comment.closed);
-  const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath, collection, allItems, compositionReady);
+  const { blocksOutputMoves, ...derived } = deriveNextProject(dir, project, report, now, steps, staleSteps, currentPath,
+    collection, allItems, compositionReady, { flattenedPainting, layerInputPaths });
   const inPost = currentPath && derived.stage !== PAUSED_STAGE
     && (derived.effective_stage === 'post-interview' || derived.effective_stage === 'post');
   const composition = allItems.find(item => item.id === 'post_composition' && !pendingInterviewOptions(item));
@@ -2121,10 +2291,14 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
         && (replaceLapsedDirection || (adoptedInputs && needsDirection) || reviseTiledDirection
           || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
-      const motionAtBoundary = needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
-        || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item)));
       const rigInputConfig = current.rig === undefined && derived.effective_stage === 'rigging'
         && !retouchPathExists(dir, `${outputRoot('rig')}.next`) ? rigBuildConfig(dir, project) : undefined;
+      const repairMotion = [...report.refusals, ...report.warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
+      const motionRepairCheck = { warnings: report.warnings,
+        refusals: report.refusals.filter(finding => finding.path !== 'current.motion' && !finding.path.startsWith('current.motion.')) };
+      const motionWork = currentPath && project.stage === 'motion' && steps.some(step => step.id === 'motion' && step.phase === 'rig');
+      const motionAtBoundary = motionWork || (needsPost && (project.stage === 'motion' && derived.effective_stage === 'rig-review'
+        || project.stage === 'post-interview' && allItems.every(item => item.kind !== 'post' || answered(item.state) && !pendingInterviewOptions(item))));
       const missing = new Map(CURRENT_KINDS.flatMap<readonly [CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }]>(kind => {
         const node = current[kind];
         if (awaitingAmendedMotion && kind === 'direction') return [];
@@ -2141,12 +2315,20 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           const adoption = reviseDirection || rebuild || !adoptedInputs ? undefined : adoptionMove(dir, project, kind);
           return [[kind, { adoption, producer, usesAdoptedInputs: adoptedInputs }]] as const;
         }
+        if (kind === 'motion' && repairMotion && !stale('rig')
+          && currentAdvanceOutputFinding(dir, project, 'rig-review', motionRepairCheck) === undefined) {
+          const producer = currentPostOutputMove(dir, project, kind);
+          if (producer) return [[kind, { producer, usesAdoptedInputs: adoptedRig }]] as const;
+        }
         if (node !== undefined && !(kind === 'direction' && preCutoffDirection)) return [];
         let producer: NextMove | undefined;
-        if (kind === 'motion' && (reviseDirection || motionAtBoundary)) {
+        if (kind === 'motion' && (reviseDirection || motionAtBoundary)
+          && currentAdvanceOutputFinding(dir, project, 'rig-review', report) === undefined) {
           producer = currentPostOutputMove(dir, project, kind);
         } else if (kind === 'parts' || kind === 'rig') {
-          if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')) {
+          if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')
+            && !(kind === 'parts' && derived.moves.some(move => move.field === 'plan.steps[seethrough]'))
+            && !(kind === 'rig' && derived.moves.some(move => move.command?.endsWith(' --physics-required')))) {
             producer = currentBuildMove(dir, project, kind, now, { flattenedPainting });
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
@@ -2168,8 +2350,11 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
       const outputWarnings = deferDirectionReplay
         ? report.warnings.filter(warning => warning.code !== 'OUTPUT_STALE' || warning.path !== directionField)
         : report.warnings;
+      const physicsRepair = [...report.refusals, ...report.warnings].some(finding =>
+        finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)
+        ? derived.moves.find(move => move.field === 'current.rig') : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
-        currentPath && Boolean(report.amendments?.length), now, rigInputConfig);
+        currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair });
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
         const isDirectionMove = (move: NextMove) => [directionField, CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH].includes(move.field);
@@ -2288,7 +2473,8 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     awaits: [...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
     moves: [...repairs, ...next.moves, ...commentMoves],
   };
-  const finished = combined.accepted && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
+  const finished = combined.accepted && combined.refusals.length === 0
+    && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
   const directionComments = report.feedback.flatMap(feedback => feedback.open_direction_comment ?? []);
   let result = withCurrentComments(dir, project, {
     ...combined, accepted: finished,
@@ -2321,7 +2507,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     };
     result = { ...result, moves: [move, ...result.moves], awaits: [field, ...result.awaits] };
   }
-  if (tiledIntent?.repair) {
+  if (tiledIntent?.repair && (!canOfferCompositionWriter(project, composition, rebuild) || existsSync(join(dir, DIRECTION_INTENT_PATH)))) {
     const command = directionIntentCommand(dir);
     if (!result.moves.some(move => move.command === command)) {
       result = { ...result, direction_intent_follow_up: { command, act: tiledIntent.repair } };
@@ -2387,7 +2573,8 @@ function directionCommentFields(direction: Json | undefined, openComments: NextC
 
 function deriveNextProject(dir: string, project: JsonObject, report: CheckReport, now: number,
   steps: JsonObject[], staleSteps: { finding: Finding; step: JsonObject }[], currentPath: boolean,
-  collection: ReturnType<typeof loadCollection>, allItems: Item[], compositionReady: boolean): NextReport & { blocksOutputMoves?: true } {
+  collection: ReturnType<typeof loadCollection>, allItems: Item[], compositionReady: boolean,
+  { flattenedPainting, layerInputPaths }: { flattenedPainting?: string; layerInputPaths: readonly string[] }): NextReport & { blocksOutputMoves?: true } {
   const stage = String(project.stage ?? '');
   const rawEffectiveStage = String(report.effective_stage ?? stage);
   // Numbered records still supply review history and adoption inputs.
@@ -2398,6 +2585,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'
     || w.code === DIRECTION_PHYSICS_CLIP_UNDECLARED
     || w.code === PLANNED_RIG_PHYSICS_MISSING
+    || w.code === PLANNED_RIG_PHYSICS_UNAVAILABLE
+    || w.code === PLANNED_RIG_PHYSICS_UNDECLARED
+    || w.code === PLANNED_MOTION_RENDER_MISSING
+    || w.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || w.code === RIG_PARTS_MANIFEST_REBUILT
     || w.code === RIG_PARTS_MEMBERSHIP_CHANGED
     || isCurrentInputCoverageWarning(w)
@@ -2511,7 +2702,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     field: r.path,
     message: r.message,
     fix: r.remedy ?? (r.code === 'INTERVIEW_OPTIONS_STALE' && r.path.startsWith('interview.post.') && isObject(project.current)
-      ? `restore the named bindings and redraft against the live ${postContextKind} context (from rig-create next) with interview-options`
+      ? `restore the named bindings and redraft against the live ${postContextKind} context${POST_CONTEXT_REMEDY_SOURCE} with interview-options`
       : remedyForFinding(r.code, r.message)),
   }));
 
@@ -2548,17 +2739,57 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     .map(({ finding }) => finding));
   const openInterviewPaths = isOpenInterviewStage(effectiveStage) ? new Set(stageItems.map(item => item.path)) : undefined;
   const allUnansweredValueMoves = stage === PAUSED_STAGE ? []
-    : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, project, item));
+    : unansweredCodeReadValues(project, allItems, effectiveStage).map(item => codeReadValueMove(dir, item));
   const carryOverValueMoves = allUnansweredValueMoves.filter(move => !openInterviewPaths?.has(move.field));
   const openPartsFields = needsPartsInterview ? new Set(partsItems.map(item => item.path)) : undefined;
+  const outputRefusals = new Set<string>([PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING,
+    PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED]);
+  const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
-    : !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+    : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+      && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
+  const physicsMoves: NextMove[] = [];
+  if (currentPath && stage !== PAUSED_STAGE) {
+    const workingOnRig = stage === 'rigging' || stage === 'motion';
+    const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
+    const transition = asArray(constraints?.status_history).at(-1);
+    const reopened = constraints?.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+    const physicsFindings = workingOnRig || reopened ? [...report.refusals, ...warnings] : report.refusals;
+    const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
+    const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
+    const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
+      || ((workingOnRig || reopened) && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
+    const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
+      command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
+      act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
+    if (undeclared && constraints?.status === 'done') {
+      const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'in-progress', now);
+      if (command) physicsMoves.push({ ...revise, command,
+        act: 'If the plan calls for physics, reopen the completed constraints step. Run next to declare physics, build and record the rig, then mark the step done.' });
+      physicsMoves.push(...physicsChoiceMoves(revise, [false]));
+    } else if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise));
+    if (missing || unavailable) {
+      const build = currentBuildMove(dir, project, 'rig', now, { flattenedPainting });
+      physicsMoves.push({ ...build, act: `If the plan requires physics, build and check a rig with physics constraints and record its packed report. ${build.act}` },
+        ...physicsChoiceMoves({ ...revise, act: 'Use this only if the plan changes.' }, [false]));
+    }
+    if (reopened && !workingOnRig && !undeclared && !missing && !unavailable) {
+      const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'done', now);
+      if (command) physicsMoves.push({ ...revise, command, act: 'Mark the constraints step done after checking its recorded evidence.' });
+    }
+  }
+  const layersStep = currentPath && stage === 'parts' && steps.some(step => step.id === 'seethrough' && step.phase === 'rig'
+    && ['in-progress', 'at-checkpoint'].includes(String(step.status)));
+  const restoreLayers = currentPath && stage !== PAUSED_STAGE ? restoreRecordedLayersMove(dir, project, report.refusals, flattenedPainting) : undefined;
+  const layersMoves = restoreLayers ? [restoreLayers] : stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
+    || (stage === 'parts' && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
+    || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project, flattenedPainting)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
   const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);
   const allowPostOptions = !beforeDirection && currentPath && effectiveStage === 'post-interview';
-  if (allowPostOptions && registrations.length === 0 && needsPostPlateRegistration(dir, project) && stageItems.some(item =>
+  if (allowPostOptions && registrations.length === 0 && needsPostPlateRegistration(dir, project, layerInputPaths) && stageItems.some(item =>
     item.id === 'post_composition' && item.state.state === 'silent' && !pendingInterviewOptions(item))) {
     registrations.push({ role: 'agent', field: 'inputs', awaits: 'inputs',
       command: `rig-create input add '<background-image>' ${shellWord(dir)} --origin '<origin>'`,
@@ -2581,7 +2812,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const interviewCanContinue = holes.length === 0
       && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
-    const moves = [...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
+    const moves = [...layersMoves, ...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
     if (currentPath && stage !== PAUSED_STAGE && stageIndex(effectiveStage) >= stageIndex('post')
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
@@ -2641,7 +2872,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const addAwait = (target: string): void => {
     if (!awaitsList.includes(target)) awaitsList.push(target);
   };
-  const moves: NextMove[] = [...carryOverValueMoves, ...depthMoves, ...registrations];
+  const moves: NextMove[] = [...layersMoves, ...physicsMoves, ...carryOverValueMoves, ...depthMoves, ...registrations];
   moves.forEach(move => addAwait(move.awaits));
   if (effectiveStage === 'parts-review') {
     const draftState = partsDraftEvidenceMoves(dir, project, effectiveStage, now);
@@ -3500,7 +3731,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   };
 }
 
-export function formatNext(report: NextReport | NextCollectionReport, renderCommand?: (command: string) => string): string {
+export function formatNext(report: NextReport | NextCollectionReport, renderCommand?: (command: string) => string, projectDir?: string): string {
   if ('kind' in report) {
     const lines: string[] = [
       `next (collection): ${report.collection_dir} — stage: ${report.stage ?? '(unknown)'}${
@@ -3536,12 +3767,9 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
   );
   for (const w of report.warnings ?? []) lines.push(`  WARN [${w.code}]: ${w.message}`);
   for (const c of report.comments ?? []) {
-    lines.push(`  comment comments[${c.comment}] [${c.status}${c.closed ? ', closed' : ''}]: ${c.comments.length} comment(s)`);
+    if (!c.closed) lines.push(`  comment comments[${c.comment}] [${c.status}]: ${c.comments.length} comment(s)`);
   }
   for (const command of report.bust_landmark_runnable_commands ?? report.bust_landmark_commands ?? []) lines.push(command);
-  if (report.post_option_context) {
-    lines.push(`  post_option_context: ${JSON.stringify(report.post_option_context)}`);
-  }
   if (report.post_composition_physics_clips?.length) {
     const clips = report.post_composition_physics_clips.map(clip =>
       `${JSON.stringify(clip.name)} (${clip.duration} s, constraints ${JSON.stringify(clip.constraints)})`).join(', ');
@@ -3549,12 +3777,20 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     if (report.post_composition_physics_guidance) lines.push(`  ${report.post_composition_physics_guidance}`);
   }
   if (report.post_timing_guidance) lines.push(`  ${report.post_timing_guidance}`);
+  let needsPostContext = report.post_option_context !== undefined && report.moves.some(move =>
+    move.command?.startsWith(`rig-create interview-options ${CURRENT_POST_QUESTION} `));
   if (report.refusals.length > 0) {
     lines.push(`refusals (${report.refusals.length}):`);
     for (const r of report.refusals) {
       lines.push(`  [${r.code}] ${r.field}: ${r.message}`);
-      lines.push(`    fix: ${r.fix}`);
+      const postContextRepair = r.code === 'INTERVIEW_OPTIONS_STALE' && r.fix.includes(POST_CONTEXT_REMEDY_SOURCE);
+      if (postContextRepair) needsPostContext = true;
+      lines.push(`    fix: ${postContextRepair ? r.fix.replace(POST_CONTEXT_REMEDY_SOURCE, '') : r.fix}`);
     }
+  }
+  if (needsPostContext) {
+    const command = `rig-create next${projectDir === undefined ? '' : ` ${shellWord(projectDir)}`} --json`;
+    lines.push('  For the new option set, copy post_option_context from the JSON report into context.', `    ${renderCommand?.(command) ?? command}`);
   }
   if (report.accepted && report.moves.length === 0 && report.refusals.length === 0 && !report.direction_intent_follow_up) {
     lines.push('no remaining move (project is accepted)');
@@ -3583,6 +3819,7 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
       if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
       if (followUp) lines.push(`    ${followUp[1]}${renderCommand!(followUp[2]!)}`);
     }
+    if (move.value_shape !== undefined) lines.push(`    Accepted value for <value.json> — ${move.value_shape}.`);
     if (move.unanswered_by_record) {
       lines.push(`    unanswered by record: ${move.unanswered_by_record}`);
     }
@@ -3668,7 +3905,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const gitWarning = json && 'warnings' in report
     ? report.warnings?.find(warning => warning.code === 'PROJECT_COMMIT_FAILED') : undefined;
   return {
-    stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render),
+    stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render, dir),
     ...(gitWarning ? { stderr: `rig-create: WARN ${gitWarning.code}: ${gitWarning.message}` } : {}),
     exit: 0,
   };

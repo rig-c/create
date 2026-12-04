@@ -78,20 +78,17 @@
   `--fps` and the seam flags that `next` prints when
   `specs/motion/loop-seam.json` declares a budget. Record the motion before
   `advance direction`. In `direction`, propose the plan, register the background
-  and ask for one `post_composition` choice. Point the Parts scene's
-  `characters[0].build` at a separate in-project folder holding the recorded
-  `outputs/parts/rig/` tree without run records (`parts.json`, any declared
-  `painting_in_rig.png` and `parts/*`), `rig/rig.json`, `rig/motion.json`,
-  `rig/images/*` and `check/check.json` (staged by `rig-create scene stage-compose`).
+  and ask for one `post_composition` choice. After relaying the pick with
+  `--owner-chat`, use the `scene write --from-composition` move from `next`
+  to seal the scene and direction. The Parts compose move stages the
+  recorded character build as needed.
 - **Stale producer-backed motion.** Rebuild from the current rig and use the offered
   `rig-create record motion <dir> --from outputs/motion.next` step. The
   motion writer needs no `--config`.
 - **Stale direction.** Record the current rig and motion first. Follow
-  the direction-specific instructions in `next`: run `rig-create scene stage-compose`,
-  refresh the scene and direction specs with `rig-create scene write` and
-  `rig-create direction write`, then run `rig-parts compose` with the same Parts
-  scene into a fresh `outputs/direction.next`. Finish with
-  `rig-create record direction <dir> --from outputs/direction.next --direction specs/direction/direction.json`.
+  `next` to refresh the specs, run Parts compose into a fresh output and
+  record direction. For hand-written specs, retain and reseal the source
+  files with `scene write --compose-scene` and `direction write --file`.
 - **After an amendment.** Follow `next` to rebuild and record stale outputs
   in dependency order. Use `step-status` to complete reset steps, including
   steps from earlier stages. The recorded stage stays in place during this

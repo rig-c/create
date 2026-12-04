@@ -1,9 +1,9 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { commentCommand, type CommentHooks } from '../src/comment-act.ts';
-import { commentStatus } from '../src/comment-closures.ts';
+import { COMMENT_CLOSURE_AFTER_SINCE, commentStatus } from '../src/comment-closures.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
@@ -206,7 +206,7 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   expect(formattedCurrent).toContain(noChangeMove!.act);
 
   // Changing just one saw-bound file flips status to `earlier` with zero refusals and removes the act move.
-  writeDiskFile(dir, partPath, 'updated-sleeve-bytes-after-rebuild');
+  const changedPartSha = writeDiskFile(dir, partPath, 'updated-sleeve-bytes-after-rebuild');
   expect(commentStatus(dir, (load(dir).comments as JsonObject[])[0]!)).toBe('earlier');
 
   const checkEarlier = checkProject(dir);
@@ -220,6 +220,11 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   // Stale rebuild progression move remains present without any comment move.
   expect(nextEarlier.moves.some(m => m.field === 'current.rig')).toBe(true);
   expect(nextCommand([dir], testClock.now()).stdout).toContain('comment comments[0] [earlier]: 1 comment(s)');
+
+  const close = commentCommand(['--close', '0', dir, '--act-sha256', actSha,
+    '--after', `${partPath}=${changedPartSha}`], testClock.now());
+  expect(close.exit).toBe(0);
+  expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
 });
 
 test('#1064 closing a current comment binds comment index, act sha256 and changed file hashes, suppresses the move, and replays cleanly', () => {
@@ -227,13 +232,14 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
   const baselineMoves = nextProject(dir, testClock.now()).moves;
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
 
-  // Agent edits a spec file in response while the saw outputs have not been rebuilt yet (still `current`).
+  // The agent records the response while the viewed outputs still match.
   testClock.set(testClock.now() + 5_000);
-  const configPath = 'specs/rig/config.json';
-  const configSha = writeDiskFile(dir, configPath, '{"sleeve_fold": 0.42}\n');
+  const responsePath = 'evidence/comments/sleeve/response.md';
+  const reason = 'Adjusted the planned sleeve fold.';
+  const responseSha = writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.42 for the next rebuild.\n');
 
   const closeRes = commentCommand(
-    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${configPath}=${configSha}`, '--reason', 'Adjusted sleeve_fold in rig config.', '--json'],
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--reason', reason, '--json'],
     testClock.now(),
   );
   expect(closeRes.exit).toBe(0);
@@ -245,49 +251,54 @@ test('#1064 closing a current comment binds comment index, act sha256 and change
       comment: 0,
       act_sha256: actSha,
       by: 'agent',
-      reason: 'Adjusted sleeve_fold in rig config.',
-      after: [{ path: configPath, sha256: configSha }],
+      reason,
+      after: [{ path: responsePath, sha256: responseSha }],
     },
   });
 
-  const legacyEntry = {
+  const entry = {
     comment: 0,
     act_sha256: actSha,
     by: 'agent',
-    after: [{ path: configPath, sha256: configSha }],
-    reason: 'Adjusted sleeve_fold in rig config.',
+    after: [{ path: responsePath, sha256: responseSha }],
+    reason,
     at: testClock.iso(),
   };
   expect(closeRes.stdout).toBe(JSON.stringify({
     closure: 'comment_closures[0]',
     comment: 'comments[0]',
-    entry: legacyEntry,
+    entry,
   }, null, 2));
-  expect(JSON.stringify(load(dir).comment_closures)).toBe(JSON.stringify([legacyEntry]));
+  expect(JSON.stringify(load(dir).comment_closures)).toBe(JSON.stringify([entry]));
 
   // Closed comment: check is clean; status is still `current` (saw unchanged), closed is true, and next offers no comment move.
   const checked = checkProject(dir);
-  expect(checked.refusals.filter(r => r.code === 'COMMENT_CLOSURE_INVALID')).toEqual([]);
+  expect(checked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.warnings.filter(w => w.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
   expect(checked.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
 
   const afterClose = nextProject(dir, testClock.now());
   expect(afterClose.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
   expect(afterClose.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
   expect(afterClose.moves).toEqual(baselineMoves);
-  expect(nextCommand([dir], testClock.now()).stdout).toContain('comment comments[0] [current, closed]: 1 comment(s)');
+  const closeJson = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
+  expect(closeJson.comments).toEqual(afterClose.comments);
+  expect(nextCommand([dir], testClock.now()).stdout).not.toContain('comment comments[0]');
 
   // Idempotent replay leaves project.json byte-identical.
   const bytesAfterFirstClose = readFileSync(join(dir, 'project.json'));
   const replayRes = commentCommand(
-    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${configPath}=${configSha}`, '--reason', 'Adjusted sleeve_fold in rig config.', '--json'],
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--reason', reason, '--json'],
     testClock.now() + 1_000,
   );
   expect(JSON.parse(replayRes.stdout)).toMatchObject({ closure: 'comment_closures[0]', replayed: true });
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytesAfterFirstClose);
 
   // Subsequent edits to the changed file in later work do not break historical closure validation in check.
-  writeDiskFile(dir, configPath, '{"sleeve_fold": 0.50}\n');
-  expect(checkProject(dir).refusals.filter(r => r.code === 'COMMENT_CLOSURE_INVALID')).toEqual([]);
+  writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.50 for the next rebuild.\n');
+  const rechecked = checkProject(dir);
+  expect(rechecked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(rechecked.warnings.filter(w => w.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
 });
 
 test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOSURE_INVALID and leave project.json byte-identical', () => {
@@ -295,34 +306,34 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
   const actSha = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }));
   testClock.set(testClock.now() + 2_000);
 
-  const configPath = 'specs/rig/config.json';
-  const configSha = writeDiskFile(dir, configPath, '{"sleeve_fold": 0.42}\n');
+  const responsePath = 'evidence/comments/sleeve.md';
+  const responseSha = writeDiskFile(dir, responsePath, 'Set the sleeve fold to 0.42.\n');
 
   // 1. Mismatched comment index.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '1', dir, '--act-sha256', actSha, '--after', `${configPath}=${configSha}`], testClock.now()),
+    () => commentCommand(['--close', '1', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
   // 2. Mismatched act_sha256.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', 'f'.repeat(64), '--after', `${configPath}=${configSha}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', 'f'.repeat(64), '--after', `${responsePath}=${responseSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
   // 3. Mismatched file hash vs disk bytes.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${configPath}=${'a'.repeat(64)}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${'a'.repeat(64)}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
   // 4. Missing file on disk.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `specs/rig/missing.json=${configSha}`], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `evidence/comments/missing.md=${responseSha}`], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
@@ -336,7 +347,7 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
   // 6. Non-agent --by refused.
   expectRefusedByteIdentical(
     dir,
-    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${configPath}=${configSha}`, '--by', 'user'], testClock.now()),
+    () => commentCommand(['--close', '0', dir, '--act-sha256', actSha, '--after', `${responsePath}=${responseSha}`, '--by', 'user'], testClock.now()),
     'COMMENT_CLOSURE_INVALID',
   );
 
@@ -347,7 +358,7 @@ test('#1064 mismatched comment id, act sha256 or file hashes refuse COMMENT_CLOS
     act_sha256: 'e'.repeat(64),
     by: 'agent',
     at: testClock.iso(),
-    after: [{ path: configPath, sha256: configSha }],
+    after: [{ path: responsePath, sha256: responseSha }],
   }];
   expect(checkProject(dir, tamperedId).refusals.map(r => r.code)).toContain('COMMENT_CLOSURE_INVALID');
 
@@ -397,6 +408,243 @@ test('#1064 numbered non-current projects get no current-comment moves', () => {
   expect(report.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
 });
 
+test('#1387 new unrelated closures refuse at any clock and retained closures cross the cutoff from WARN to refusal', () => {
+  const cutoff = Date.parse(COMMENT_CLOSURE_AFTER_SINCE);
+  testClock.set(cutoff - 2_000);
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const actSha = ingestComment(dir, buildCommentAct(dir, files));
+  const path = 'AGENT-REFERENCE.md';
+  const hash = writeDiskFile(dir, path, 'Unrelated agent reference notes.\n');
+  const code = 'COMMENT_CLOSURE_AFTER_UNRELATED';
+  const args = ['--close', '0', dir, '--act-sha256', actSha, '--after', `${path}=${hash}`, '--json'];
+  const close = () => commentCommand(args, testClock.now());
+
+  testClock.set(cutoff - 1);
+  expectRefusedByteIdentical(dir, close, code);
+  const beforeClosure = checkProject(dir);
+  expect(beforeClosure.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: false })]);
+  const open = nextProject(dir, testClock.now());
+  const progression = open.moves.filter(move => move.field !== 'comments[0]');
+  expect(progression).toContainEqual(expect.objectContaining({ field: 'stage' }));
+  expect(open.moves.some(move => move.field === 'comments[0]')).toBe(true);
+
+  const legacy = {
+    comment: 0, act_sha256: actSha, by: 'agent', at: testClock.iso(),
+    after: [{ path, sha256: hash }],
+  };
+  testClock.set(cutoff);
+  expectRefusedByteIdentical(dir, close, code);
+  const similarPrefix = 'evidence/comments-extra/response.md';
+  const similarHash = writeDiskFile(dir, similarPrefix, 'Outside the comments evidence tree.\n');
+  expectRefusedByteIdentical(dir, () => commentCommand(
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${similarPrefix}=${similarHash}`], testClock.now(),
+  ), code);
+
+  const project = load(dir);
+  const edited = structuredClone(project);
+  arr(obj(arr(edited.comments)[0]).saw).push({ path, sha256: 'a'.repeat(64) });
+  save(dir, edited);
+  expectRefusedByteIdentical(dir, close, 'COMMENT_CLOSURE_INVALID');
+
+  project.comment_closures = [legacy];
+  save(dir, project);
+  const historical = checkProject(dir);
+  expect(historical.refusals).toEqual(beforeClosure.refusals);
+  expect(historical.warnings.filter(w => w.code === code)).toEqual([
+    expect.objectContaining({ path: 'comment_closures[0].after[0]' }),
+  ]);
+  expect(historical.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: true })]);
+  const historicalNext = nextProject(dir, testClock.now());
+  expect(historicalNext.moves).toEqual(progression);
+  expect(historicalNext.awaits).toEqual(open.awaits.filter(field => field !== 'comments[0]'));
+  expect(historicalNext.comments).toEqual(historical.comments);
+
+  const retained = readFileSync(join(dir, 'project.json'));
+  const replay = close();
+  expect(replay.exit).toBe(0);
+  expect(JSON.parse(replay.stdout)).toEqual({
+    comment: 'comments[0]', closure: 'comment_closures[0]', entry: legacy, replayed: true,
+  });
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(retained);
+  writeDiskFile(dir, path, 'Later unrelated notes.\n');
+  expectRefusedByteIdentical(dir, close, 'COMMENT_CLOSURE_INVALID');
+
+  project.comment_closures = [{ ...legacy, at: testClock.iso() }];
+  save(dir, project);
+  const dated = checkProject(dir);
+  expect(dated.refusals.filter(r => r.code === code)).toHaveLength(1);
+  expect(dated.warnings.filter(w => w.code === code)).toEqual([]);
+  expect(dated.comments).toEqual([expect.objectContaining({ comment: 0, status: 'current', closed: false })]);
+  expect(nextProject(dir, testClock.now()).moves.filter(move => move.field === 'comments[0]')).toHaveLength(2);
+});
+
+test('#1387 a new file must match a newer inventory of the output attested by the comment', () => {
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const act = buildCommentAct(dir, files);
+  const source = obj(act.source);
+  source.selector = { kind: 'current', output: 'rig', record: source.projectHash! };
+  const rigAct = ingestComment(dir, act);
+  const unselectedAct = ingestComment(dir, buildCommentAct(dir, files, 'comment-without-output'));
+  const commentedAt = testClock.iso();
+  const code = 'COMMENT_CLOSURE_AFTER_UNRELATED';
+  const path = 'outputs/rig/check/build/sleeve-atlas.png';
+  const rebuiltBytes = 'new atlas page from the rebuild';
+  const hash = writeDiskFile(dir, path, rebuiltBytes);
+  const close = (comment = '0', actSha = rigAct, afterHash = hash, afterPath = path) =>
+    commentCommand(['--close', comment, dir, '--act-sha256', actSha, '--after', `${afterPath}=${afterHash}`], testClock.now());
+
+  testClock.set(testClock.now() + 1_000);
+  expectRefusedByteIdentical(dir, () => close(), code);
+
+  const project = load(dir);
+  const rig = obj(obj(project.current).rig);
+  const rebuiltInventory = treeFiles(dir, 'outputs/rig');
+  rig.files = rebuiltInventory;
+  rig.files_sha256 = outputSetHash(rebuiltInventory);
+  rig.at = commentedAt;
+  save(dir, project);
+  expectRefusedByteIdentical(dir, () => close(), code);
+
+  rig.at = testClock.iso();
+  save(dir, project);
+  expectRefusedByteIdentical(dir, () => close('1', unselectedAct), code);
+  const unlistedPath = 'outputs/rig/check/build/unlisted-atlas.png';
+  writeDiskFile(dir, unlistedPath, rebuiltBytes);
+  expectRefusedByteIdentical(dir, () => close('0', rigAct, hash, unlistedPath), code);
+  unlinkSync(join(dir, unlistedPath));
+  const changedHash = writeDiskFile(dir, path, 'unrecorded edits to the new atlas page');
+  expectRefusedByteIdentical(dir, () => close('0', rigAct, changedHash), code);
+  writeDiskFile(dir, path, rebuiltBytes);
+  expect(close().exit).toBe(0);
+
+  // A later recorded rig can omit this file without invalidating the stored closure.
+  unlinkSync(join(dir, path));
+  testClock.set(testClock.now() + 1_000);
+  const later = load(dir);
+  const laterRig = obj(obj(later.current).rig);
+  const inventory = treeFiles(dir, 'outputs/rig');
+  laterRig.at = testClock.iso();
+  laterRig.files = inventory;
+  laterRig.files_sha256 = outputSetHash(inventory);
+  save(dir, later);
+  const checked = checkProject(dir);
+  expect(checked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.warnings.filter(w => w.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.comments).toEqual([
+    expect.objectContaining({ comment: 0, closed: true }),
+    expect.objectContaining({ comment: 1, closed: false }),
+  ]);
+});
+
+test('#1387 candidate saw paths are package-relative and project response evidence can close the comment', () => {
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const path = 'skeleton.model.json';
+  const act = buildCommentAct(dir, { ...files, modelPath: path });
+  const source = obj(act.source);
+  source.selector = { kind: 'candidate', setSha256: 'a'.repeat(64), askId: 'camera', optionId: 'baseline',
+    receipt: { path: 'candidate.json', sha256: 'b'.repeat(64) } };
+  source.parts = null;
+  const actSha = ingestComment(dir, act);
+  expect(arr(load(dir).comments)[0]).toMatchObject({
+    subject: { kind: 'candidate' }, saw: [{ path, sha256: files.modelSha }],
+  });
+  const close = (file: string, hash: string) => commentCommand(
+    ['--close', '0', dir, '--act-sha256', actSha, '--after', `${file}=${hash}`], testClock.now(),
+  );
+
+  const collision = writeDiskFile(dir, path, '{"skeleton":"unrelated local model"}\n');
+  expectRefusedByteIdentical(dir, () => close(path, collision), 'COMMENT_CLOSURE_AFTER_UNRELATED');
+  const responsePath = 'evidence/comments/candidate.md';
+  const responseHash = writeDiskFile(dir, responsePath, 'Keep the baseline framing.\n');
+  expect(close(responsePath, responseHash).exit).toBe(0);
+  expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, closed: true })]);
+});
+
+test('#1387 metadata files cannot close a comment even when the act lists them in saw', () => {
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const projectPath = 'project.json';
+  const reviewPath = 'review-live.json';
+  const beforeProjectHash = sha256(readFileSync(join(dir, projectPath)));
+  const beforeReviewHash = writeDiskFile(dir, reviewPath, '{"revision":"shown"}\n');
+  const act = buildCommentAct(dir, { ...files, modelPath: projectPath, modelSha: beforeProjectHash });
+  obj(act.source).direction = { path: reviewPath, sha256: beforeReviewHash };
+  const actSha = ingestComment(dir, act);
+  expect(arr(load(dir).comments)[0]).toMatchObject({
+    saw: expect.arrayContaining([
+      { path: projectPath, sha256: beforeProjectHash },
+      { path: reviewPath, sha256: beforeReviewHash },
+    ]),
+  });
+
+  const afterProjectHash = sha256(readFileSync(join(dir, projectPath)));
+  const afterReviewHash = writeDiskFile(dir, reviewPath, '{"revision":"updated"}\n');
+  expect(afterProjectHash).not.toBe(beforeProjectHash);
+  for (const [path, hash] of [[projectPath, afterProjectHash], [reviewPath, afterReviewHash]] as const) {
+    expectRefusedByteIdentical(dir, () => commentCommand(
+      ['--close', '0', dir, '--act-sha256', actSha, '--after', `${path}=${hash}`], testClock.now(),
+    ), 'COMMENT_CLOSURE_AFTER_UNRELATED');
+  }
+});
+
+test('#1387 a PartsIssue-only comment binds the marked layer while a mixed comment can bind another shown layer', () => {
+  const files = makeCurrentCommentProject();
+  const { dir, partPath, partSha } = files;
+  const otherPartImage = 'parts/sleeve_r.png';
+  const otherPartPath = `${dirname(files.manifestPath)}/${otherPartImage}`;
+  const otherPartSha = writeDiskFile(dir, otherPartPath, 'initial-right-sleeve-bytes');
+  const act = buildCommentAct(dir, files);
+  const source = obj(act.source);
+  arr(obj(source.parts).images).push({ role: 'part', path: otherPartImage, sha256: otherPartSha });
+  const cropSha = 'c'.repeat(64);
+  const marked = {
+    text: 'Adjust the left sleeve fold.',
+    anchor: {
+      schema: 'rig-review-parts-comment/2',
+      id: 'sleeve-fold',
+      parts: [{ name: 'sleeve_l', imageHash: partSha }],
+      sourceHash: source.sourceHash!,
+      rigRegion: { x: 0, y: 0, width: 8, height: 8 },
+      imageRegion: null,
+      view: {
+        mode: 'assembled',
+        camera: { zoom: 1, center: { x: 0, y: 0 }, viewport: { width: 800, height: 600 } },
+        cameraSync: true, referenceCamera: null, background: 'checker', alpha: false, footprints: true, mesh: false,
+      },
+      crop: { path: `comment-crops/${cropSha}.png`, sha256: cropSha, width: 8, height: 8 },
+      nativeCrop: null,
+    },
+  };
+  act.value = { comments: [marked] };
+  const actSha = ingestComment(dir, act);
+  const mixed = buildCommentAct(dir, files, 'mixed-comment');
+  obj(mixed.source).parts = source.parts!;
+  mixed.value = { comments: [marked, { text: 'Also check the whole sleeve shape.' }] };
+  const mixedSha = ingestComment(dir, mixed);
+  expect(arr(load(dir).comments)[0]).toMatchObject({
+    comments: [marked],
+    saw: expect.arrayContaining([{ path: partPath, sha256: partSha }, { path: otherPartPath, sha256: otherPartSha }]),
+  });
+
+  const close = (index: string, sha: string, path: string, hash: string) => commentCommand(
+    ['--close', index, dir, '--act-sha256', sha, '--after', `${path}=${hash}`], testClock.now(),
+  );
+  const otherHash = writeDiskFile(dir, otherPartPath, 'changed-right-sleeve-bytes');
+  expectRefusedByteIdentical(dir, () => close('0', actSha, otherPartPath, otherHash), 'COMMENT_CLOSURE_AFTER_UNRELATED');
+  expect(close('1', mixedSha, otherPartPath, otherHash).exit).toBe(0);
+  const changedPartSha = writeDiskFile(dir, partPath, 'changed-left-sleeve-bytes');
+  expect(close('0', actSha, partPath, changedPartSha).exit).toBe(0);
+  const checked = checkProject(dir);
+  expect(checked.refusals.filter(r => r.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.comments).toEqual([
+    expect.objectContaining({ comment: 0, closed: true }),
+    expect.objectContaining({ comment: 1, closed: true }),
+  ]);
+});
+
 test('#1064 multiple comments track independent closure and CLI option misuse refuses COMMENT_OPTION_INVALID', () => {
   const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();
   const actSha0 = ingestComment(dir, buildCommentAct(dir, { modelPath, modelSha, manifestPath, manifestSha, partSha }, 'comment-act-1', 'First comment.'));
@@ -408,8 +656,9 @@ test('#1064 multiple comments track independent closure and CLI option misuse re
   expect(openMoves.map(move => move.field)).toEqual(['comments[0]', 'comments[0]', 'comments[1]', 'comments[1]']);
 
   testClock.set(testClock.now() + 1_000);
-  const specSha = writeDiskFile(dir, 'specs/rig/config.json', '{"first":true}\n');
-  expect(commentCommand(['--close', '0', dir, '--act-sha256', actSha0, '--after', `specs/rig/config.json=${specSha}`], testClock.now()).exit).toBe(0);
+  const responsePath = 'evidence/comments/first.md';
+  const responseSha = writeDiskFile(dir, responsePath, 'Response to the first comment.\n');
+  expect(commentCommand(['--close', '0', dir, '--act-sha256', actSha0, '--after', `${responsePath}=${responseSha}`], testClock.now()).exit).toBe(0);
 
   const oneLeft = nextProject(dir, testClock.now());
   expect(oneLeft.comments).toEqual([
@@ -539,7 +788,7 @@ test('#1354 invalid no-change closures refuse without writing project.json', () 
   const file = join(dir, 'project.json');
   const close = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--no-change'];
   const reason = 'The face already aligns with the painting.';
-  const path = 'closure-note.txt';
+  const path = 'evidence/comments/closure-note.txt';
   const hash = writeDiskFile(dir, path, reason);
   const before = readFileSync(file);
   for (const extra of [[], ['--reason', ' \t\n'], ['--reason', reason, '--after', `${path}=${hash}`]]) {

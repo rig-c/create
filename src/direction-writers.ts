@@ -1,14 +1,13 @@
 /** Direction contract adoption, historical post reader check, and current-path direction spec writer. */
 import { closeSync, existsSync, openSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { checkProject, collectItems, loadCollection, type Finding } from './check.ts';
-import { CURRENT_DIRECTION_PATH, prepareCurrentDirection } from './current-direction.ts';
+import { checkProject, type Finding } from './check.ts';
+import { assertCurrentDirectionPlanAnswers, CURRENT_DIRECTION_PATH, prepareCurrentDirection } from './current-direction.ts';
 import { DIRECTION_CONTRACT, DirectionError, checkDirections, directionBytes, directionContract, directionFail, directionJson, directionVersion, objects, readDirection } from './direction.ts';
 import { assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { writeDirectionSpec } from './direction-spec-write.ts';
 import { sceneBytes, SceneError } from './scene.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
-import { supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import type { CommandResult } from './interview.ts';
@@ -92,12 +91,7 @@ function writeCurrentDirection(args: string[], now: number, hooks: DirectionWrit
     const bytes = directionBytes(dir, input);
     intentSha256 = sha256(bytes);
     snapshots.set(input, bytes);
-    const repairs = supersededPlanAnswerRepairs(dir, project, collectItems(project, { collection: loadCollection(dir, project) }));
-    if (repairs.length > 0) {
-      const rows = repairs.map(({ path, command, message }) => `${path}: ${command ?? message}`);
-      throw new DirectionError('DIRECTION_PLAN_ANSWER_SUPERSEDED', 'project.json.plan.steps',
-        'one or more rows rest on a superseded answer', `review each definition against the current answer, then retry direction write:\n${rows.join('\n')}`);
-    }
+    assertCurrentDirectionPlanAnswers(dir, project);
     return prepareCurrentDirection(dir, project, directionJson(bytes, input), snapshots, now);
   }, hooks.beforeCommit);
   const intentAssets = trackableBoundPaths(dir, [input]);

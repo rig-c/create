@@ -7,7 +7,7 @@ import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { sameArtworkFor } from './init.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
-import { paintingBorderNotice, transparentPaintingBorder, type CanvasSize } from './painting-opacity.ts';
+import { paintingRegistrationNotice, transparentPaintingBorder, type CanvasSize } from './painting-opacity.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { assertNotScratchBinding } from './scratch-bindings.ts';
@@ -209,6 +209,8 @@ export function inputCommand(args: string[], now: number): { stdout: string; exi
     const finding = ctx.refusals[0];
     if (finding) refuse(finding.code, finding.message);
     const path = String(entry.path);
+    const registeredAt = mode === 'painting' && typeof entry.at === 'string' ? entry.at : undefined;
+    const stderr = painting ? paintingRegistrationNotice(dir, path, bytes, now, registeredAt) : undefined;
     assertCleanProjectStep(dir, ['project.json']);
     if (mode === 'add') assertCleanProjectStep(dir, [path], true);
     try {
@@ -225,7 +227,6 @@ export function inputCommand(args: string[], now: number): { stdout: string; exi
     commitToolWrite(dir, `input ${mode}`, mode === 'add' ? ['project.json', path] : ['project.json'], before, subject);
     const stdout = json ? JSON.stringify(entry, null, 2)
       : mode === 'add' ? `input: recorded '${path}' (${bytes.length} bytes)` : `input: declared '${path}' as the painting`;
-    const stderr = painting && transparentPaintingBorder(bytes) ? paintingBorderNotice(dir, path) : undefined;
     return { stdout, exit: 0, ...(stderr === undefined ? {} : { stderr }) };
   } finally {
     try { closeSync(fd); if (!published) unlinkSync(lock); }

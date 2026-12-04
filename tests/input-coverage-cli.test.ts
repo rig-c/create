@@ -49,8 +49,13 @@ test('an accepted clone recovers its signed record by restoring the original bou
   expect(report.accepted).toBe(false);
   expect(report.refusals.map(finding => finding.code).sort()).toEqual([
     'DIRECTION_LOOP_SEAM_INVALID', 'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
+    'PLANNED_MOTION_RENDER_MISSING',
     'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE',
   ]);
+  expect(report.refusals).toContainEqual(expect.objectContaining({
+    code: 'PLANNED_MOTION_RENDER_MISSING', field: 'plan.steps[motion]',
+    fix: expect.stringContaining('rig-create record motion --from <render-out>'),
+  }));
   expect(report.warnings?.map(finding => finding.code)).toEqual(Array<string>(4).fill('OUTPUT_STALE'));
   for (const finding of report.refusals) {
     expect(finding.fix).toContain('Copy the original outputs/ and any missing bound inputs');
@@ -80,7 +85,6 @@ test('clean current next and handoff keep their output shapes', () => {
   expect(next).not.toHaveProperty('warnings');
   expect(run('next', dir)).toEqual({ exit: 0, stderr: '', stdout: [
     'next: example-current — stage: accepted',
-    `  post_option_context: ${JSON.stringify(next.post_option_context)}`,
     'moves (1):',
     `  [agent] (current.rig -> current.rig) rig-create handoff ${dir} --json`,
     '    Read the handed-off rig files and their sha256 hashes.',
@@ -136,7 +140,7 @@ test('an adopted rig with no run shows its coverage warning once and keeps the a
   expect(run('handoff', dir, '--json')).toEqual({ exit: 0, stderr: '', stdout: `${JSON.stringify(handoff, null, 2)}\n` });
   expect(run('handoff', dir)).toEqual({ exit: 0, stderr: '', stdout: [
     `handoff: post work is on current.rig recorded at ${rig.at}`,
-    ...files.map(file => `  ${file.path} (sha256 ${file.sha256})`),
+    `  recorded files: ${files.length} (use --json for paths and SHA-256 hashes)`,
     '',
   ].join('\n') });
   const wrongRig = run('handoff', dir, '--rig', 'v1', '--json');

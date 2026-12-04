@@ -75,6 +75,10 @@ export function ownerChatAuthorityFinding(record: JsonObject, path: string, word
   });
 }
 
+export function matchesOwnerChatQuote(answer: JsonObject, quote: string): boolean {
+  return answer.owner_words === quote && !ownerChatAuthorityFinding(answer, 'owner_words', quote);
+}
+
 export function readOwnerChat(opts: Record<string,string>, by: string, now: number, path: string, required = false): JsonObject | undefined {
   if (required) {
     const missing = OWNER_CHAT_FLAGS.filter(flag => !nonblank(opts[flag]));

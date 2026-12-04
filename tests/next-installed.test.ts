@@ -6,8 +6,9 @@ import { initCollection, initMember } from '../src/collection.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { formatNext, nextCollection, nextCommand, nextProject, type NextCollectionReport, type NextReport } from '../src/next.ts';
 import { projectCommandRenderer } from '../src/project-command.ts';
-import { TEMPLATES_DIR } from '../src/templates.ts';
+import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { testClock } from './clock.ts';
+import { arr, obj } from './fixtures.ts';
 import { CLI, cli, gitEnv, run, stagedCreateRegistry, tempDir } from './helpers.ts';
 
 const pureShellEnv = () => {
@@ -171,14 +172,25 @@ test('collection next preserves the member links and uses the available local to
 });
 
 const layers = 'derived/layers/layers.json';
+const layersWitness = 'inputs/layers/layers.json';
 const stage = 'outputs/parts.next';
 const manifest = 'outputs/parts/rig/parts.json';
 const config = 'specs/rig/assemble.json';
 
-function stagedProject(): { root: string; dir: string; env: Record<string, string> } {
+function stagedProject({ recordedLayers = false } = {}): { root: string; dir: string; env: Record<string, string> } {
   const root = realpathSync(tempDir());
   const dir = join(root, "synthetic actor's rig");
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  if (!recordedLayers) {
+    // These replay tests bind the wrapper in the Parts producer receipt. Their
+    // pre-layered fixture has no separately recorded See-through completion.
+    const file = join(dir, 'project.json');
+    const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+    project.derived = arr(project.derived).filter(entry => obj(entry).path !== dirname(layersWitness));
+    const plan = obj(project.plan);
+    plan.steps = arr(plan.steps).filter(entry => obj(entry).id !== 'seethrough');
+    writeFileSync(file, JSON.stringify(project));
+  }
   const bin = join(dir, 'node_modules/.bin');
   mkdirSync(bin, { recursive: true });
   symlinkSync(CLI, join(bin, 'rig-create'));
@@ -253,6 +265,53 @@ test('next names a missing bound full manifest instead of offering the stale ass
     'outputs/parts/run.json binds the full run at derived/layers/layers.json; restore that literal project file',
   ) });
   expect(existsSync(join(dir, stage))).toBe(false);
+});
+
+test.each([
+  ['changed', 'DERIVED_FILE_CHANGED'],
+  ['missing', 'DERIVED_FILE_UNREADABLE'],
+] as const)('next recovers a %s recorded Layers manifest by restoring the exact bytes', (state, code) => {
+  const { root, dir, env } = stagedProject({ recordedLayers: true });
+  const file = join(dir, layersWitness);
+  const original = readFileSync(file);
+  const working = join(dir, layers);
+  const originalWorking = readFileSync(working);
+  const project = join(dir, 'project.json');
+  const before = readFileSync(project);
+  if (state === 'changed') appendFileSync(file, '\n');
+  else unlinkSync(file);
+  // The dated witness and the producer's working copy bind different paths.
+  appendFileSync(working, '\n');
+
+  const checked = cli(['interview', '--check', dir, '--json'], root, env);
+  expect(checked.code).toBe(1);
+  expect(JSON.parse(checked.stdout).refusals).toContainEqual(expect.objectContaining({ code, message: expect.stringContaining(layersWitness) }));
+  const result = cli(['next', dir, '--json'], root, env);
+  expect(result.code, result.stderr).toBe(0);
+  const report = JSON.parse(result.stdout) as NextReport;
+  expect(report.refusals).toContainEqual(expect.objectContaining({ code, message: expect.stringContaining(layersWitness) }));
+  expect(report.refusals).toContainEqual(expect.objectContaining({ code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', field: 'plan.steps[seethrough]' }));
+  const staleParts = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
+  expect(report.warnings).toContainEqual(staleParts);
+  const repair = report.moves.find(move => move.field === 'plan.steps[seethrough]');
+  expect(repair).toMatchObject({ role: 'agent', command: null });
+  expect(repair?.act).toContain(layersWitness);
+  expect(repair?.act).toContain('Restore the recorded bytes');
+  expect(report.moves.some(move => move.command?.includes('rig-parts assemble'))).toBe(false);
+  expect(existsSync(join(dir, stage))).toBe(false);
+
+  writeFileSync(file, original);
+  writeFileSync(working, originalWorking);
+  const restored = cli(['interview', '--check', dir, '--json'], root, env);
+  const restoredReport = JSON.parse(restored.stdout);
+  expect(restored.code, JSON.stringify(restoredReport.refusals) + restored.stderr).toBe(0);
+  expect(restoredReport.refusals).toEqual([]);
+  const after = cli(['next', dir, '--json'], root, env);
+  expect(after.code, after.stderr).toBe(0);
+  const afterReport = JSON.parse(after.stdout) as NextReport;
+  expect(afterReport).toMatchObject({ accepted: true, refusals: [] });
+  expect(afterReport.warnings ?? []).not.toContainEqual(staleParts);
+  expect(readFileSync(project)).toEqual(before);
 });
 
 test('a copied stale Parts command records an option-like config filename', () => {

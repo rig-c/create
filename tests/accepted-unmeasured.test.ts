@@ -111,6 +111,10 @@ test('acceptance carries bound producer HOLEs and canonical SKIPs into both hand
   const text = handoffCommand([dir], EXAMPLE_NOW);
   expect(text.exit).toBe(0);
   const lines = text.stdout.split('\n');
+  const rig = obj(obj(project.current).rig);
+  expect(lines[0]).toBe(`handoff: post work is on current.rig recorded at ${rig.at}`);
+  expect(lines[1]).toBe(`  recorded files: ${arr(rig.files).length} (use --json for paths and SHA-256 hashes)`);
+  expect(lines).toHaveLength(2 + expected.length);
   const names = new Map(expected.map(({ name, status }) => [name, status]));
   for (const [name, status] of names) {
     const count = expected.filter(row => row.name === name && row.status === status).length;

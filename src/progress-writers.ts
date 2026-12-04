@@ -12,13 +12,13 @@ import { refuse, USAGE_EXIT } from './refusal.ts';
 import { findingKey, newFindings, carriedRefusals } from './refusal-baseline.ts';
 import { advanceArrivalInterviewStage, canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isProjectStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, STAGE_VALUES, unansweredCodeReadValues } from './stages.ts';
 import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
-import { isPartsCheckMove, partsCheckLines, partsCheckRecord } from './parts-check.ts';
+import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, partsCheckLines, partsCheckRecord, recordedPartsCheck, type PendingPartsCheck } from './parts-check.ts';
 import type { JsonObject } from './templates.ts';
 import { collectUnmeasured } from './unmeasured.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 export const PROGRESS_HELP = `advance:
-  <stage> [<project dir>] [--source <text>] [--parts-check <report> --parts <assembled dir>]
+  <stage> [<project dir>] [--source <text>] [--parts-check <report> --parts <assembled dir> | --retain-parts-check <new evidence path>]
   Move the project to any stage and append advances[]. No sign-off is required; when a live
   stage-level signoff exists, the entry records its stable identity, else signoff is null.
   On the current path, accepted requires completed post steps and a live current.direction
@@ -27,6 +27,7 @@ export const PROGRESS_HELP = `advance:
   parts -> rigging requires both: a passing rig-parts check-parts report written
   with --out <project>/evidence (a clone does not carry derived/) and the
   project-relative assembled root it was run on.
+  Use --retain-parts-check to carry the unchanged current Parts report into evidence.
 step-status:
   <step> <status> [<project dir>] --by <who> [--note-file <path>]
   Record pending -> in-progress -> done and status_history[]. A done step may run again.
@@ -44,7 +45,7 @@ function options(args: string[], command: string): { positional: string[]; opts:
     if (arg === '--json') json = true;
     else if (command === 'advance' && (arg === '--by' || arg === '--verbatim-file')) {
       refuse('ADVANCE_WORDS_REMOVED', `advances: advance no longer takes ${arg}; the move records the live stage signoff it rests on, so record the person's approval with signoff --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator> and advance without words`, USAGE_EXIT);
-    } else if ((command === 'advance' ? ['--source', '--parts-check', '--parts'] : ['--by', '--note-file']).includes(arg)) {
+    } else if ((command === 'advance' ? ['--source', '--parts-check', '--parts', '--retain-parts-check'] : ['--by', '--note-file']).includes(arg)) {
       const value = args[++i];
       if (arg in opts || value === undefined || value.trim() === '') refuse('PROGRESS_OPTION_INVALID', `${command}: ${arg} needs one value; see help`, USAGE_EXIT);
       opts[arg] = value;
@@ -70,6 +71,7 @@ function save(
   original?: Buffer,
   assets: readonly string[] = [],
   stepSubject?: string,
+  pendingPartsCheck?: PendingPartsCheck,
 ): void {
   const cursor = canonicalProjectStage(project.stage);
   if (cursor !== undefined) project.stage = cursor;
@@ -89,7 +91,7 @@ function save(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const checked = checkProject(dir, project, { now, forwardWrite });
+  const checked = checkProject(dir, project, { now, forwardWrite, pendingPartsCheck });
   if (forwardWrite && project.stage === 'accepted') {
     const open = openDirectionFeedback(checked);
     if (open.length > 0) {
@@ -99,7 +101,7 @@ function save(
   }
   const first = newFindings(allowed, checked.refusals)[0];
   if (first !== undefined) refuse(first.code, first.message);
-  if (forwardWrite) { commitAdvance(dir, file, project, undefined, assets, original); return; }
+  if (forwardWrite) { commitAdvance(dir, file, project, undefined, assets, original, pendingPartsCheck); return; }
   assertCleanProjectStep(dir, ['project.json']);
   const preWrite = original ?? readFileSync(file);
   const tmp = join(dirname(file), `.step-status-${process.pid}-${randomUUID()}.tmp`);
@@ -143,15 +145,28 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const checkPath = `advances[${asArray(project.advances).length}].parts_check`;
     const report = opts['--parts-check'];
     const root = opts['--parts']?.replace(/\/+$/, '');
-    if (!isPartsCheckMove(entry) && (report !== undefined || root !== undefined)) {
-      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: --parts-check and --parts are accepted only on the move from parts to rigging; see help`, USAGE_EXIT);
+    const retain = opts['--retain-parts-check'];
+    if (!isPartsCheckMove(entry) && (report !== undefined || root !== undefined || retain !== undefined)) {
+      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: Parts check options are accepted only on the move from parts to rigging; see help`, USAGE_EXIT);
     }
     if ((report === undefined) !== (root === undefined)) {
       refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --parts-check and --parts together; see help`, USAGE_EXIT);
     }
-    // Without both flags the check refuses the move as PARTS_CHECK_MISSING, in check order.
-    if (report !== undefined && root !== undefined) {
-      const read = partsCheckRecord(dir, report, root, checkPath);
+    let pending: PendingPartsCheck | undefined;
+    if (retain !== undefined) {
+      if (report !== undefined || !newPartsCheckDestination(dir, retain) ||
+        asArray(project.advances).filter(isObject).some(move => isObject(move.parts_check) && move.parts_check.path === retain)) {
+        refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --retain-parts-check with a fresh evidence report path and no other Parts flags; run next`, USAGE_EXIT);
+      }
+      const bytes = recordedPartsCheck(dir, project);
+      if (!Buffer.isBuffer(bytes)) refuse(bytes.code, bytes.message);
+      pending = { path: retain, bytes };
+    }
+    // Without either report route the check refuses as PARTS_CHECK_MISSING, in check order.
+    const reportPath = pending?.path ?? report;
+    if (reportPath !== undefined) {
+      const bytes = pending?.bytes;
+      const read = partsCheckRecord(dir, reportPath, pending ? CURRENT_PARTS_CHECK_ROOT : root!, checkPath, bytes && (() => bytes));
       if ('refusal' in read) refuse(read.refusal.code, read.refusal.message);
       entry.parts_check = read.record;
     }
@@ -165,7 +180,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const assets = isObject(entry.parts_check) && typeof entry.parts_check.path === 'string'
       ? eligibleBoundPaths([entry.parts_check.path])
       : [];
-    save(dir, file, project, now, true, undefined, original, assets);
+    save(dir, file, project, now, true, undefined, original, assets, undefined, pending);
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
     return {

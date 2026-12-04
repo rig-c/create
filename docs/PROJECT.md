@@ -133,6 +133,7 @@ stand in for it.
 
 ```sh
 rig-create advance <stage> [<project dir>] [--json]
+rig-create advance rigging --retain-parts-check evidence/parts-check.json
 rig-create advance rigging --parts-check evidence/parts-check.json --parts <assembled dir>
 rig-create step-status <step> <status> --by <who> [<project dir>] [--note-file <path>] [--json]
 ```
@@ -147,6 +148,11 @@ findings so its inputs can be recorded there.
 Finish the plan or chat choices, read `next` again, and run the check
 before leaving the stage.
 
+For recorded current Parts, `next` can offer `--retain-parts-check`.
+The advance checks the report against `current.parts.report.sha256` and the
+live assembled files, then saves the same report bytes to a fresh evidence
+path as part of the move.
+
 The move from `parts` to `rigging` also takes `--parts-check <report>
 --parts <assembled dir>`, both project-relative: the `parts-check.json` that
 `rig-parts check-parts` wrote for the assembled parts, retained in the project
@@ -154,8 +160,8 @@ as evidence with the root it was run on. Write the report
 straight into `evidence/` (`check-parts --out <project>/evidence`, as `next`
 prints it): the move binds the report's bytes and every later `check` rereads
 them, so a report under `derived/`, `outputs/` or `scratch/`, which a clone
-does not carry, is refused. Both are required on
-that move and refused on any other. The report must pass (`exit_code` 0, no
+does not carry, is refused. Supply both flags for an explicit report. These
+options apply only to this move. The report must pass (`exit_code` 0, no
 `refusals`) and match the parts on disk at the move. Its HOLE rows, defect
 classes parts cannot measure yet, are printed one named line each and stored.
 HOLE rows report unmeasured defects and allow the move to proceed.
@@ -688,6 +694,12 @@ After entering `direction`, propose the direction plan, register the background
 inputs and ask for the single `post_composition` choice in chat. Show the camera
 and take length for each option, then relay the owner's pick.
 
+The current worked example follows the pick from the
+[`post_composition` option set](../templates/example-current/evidence/interview/post_composition.json)
+through the [Parts compose scene](../templates/example-current/specs/direction/compose-scene.json)
+and [direction intent](../templates/example-current/specs/direction/intent.json)
+to the [written direction spec](../templates/example-current/specs/direction/direction.json).
+
 For looping motion and direction exports, the project spec may declare a seam budget.
 Use this starting value in `specs/motion/loop-seam.json` and adjust it to suit the take.
 
@@ -718,7 +730,25 @@ refuses at any date. Use Core's `--loop-seam` for an observation without a
 verdict when no budget is declared. The [current-path example](../templates/example-current/)
 includes the starting budget and both producer reports.
 
-Author `specs/direction/compose-scene.json` as a Parts `spine-parts-scene/1`
+After relaying a concrete `post_composition` pick, run
+`rig-create scene write --from-composition [<dir>]`, as shown by `next`.
+It checks the recorded pick against its bound option set and quotes the
+entire recorded `owner_words` in the direction citation. For a fixed camera,
+the writer derives the Parts scene from `value.compose`. For a keyed camera,
+it binds the byte-identical `camera_scene` file used by the option. It seals
+`scene.json` and `direction.json` together with the derived inputs. The
+derived scene and intent filenames include their SHA-256 under
+`specs/direction/`, so a new pick can reuse matching bytes or keep both
+versions when they differ.
+
+Run `next` to get the Parts compose command. It stages the recorded
+character build as needed. After Parts succeeds, `next` gives the
+`record direction` command. If Parts reports
+`SCENE_CHARACTER_INSIDE_CANVAS` on a fixed option previewed with clipping,
+rerun `scene write --from-composition --canvas-clip` and follow `next`.
+A keyed scene already carries the clipping declaration from its preview.
+
+For the hand-written route, author `specs/direction/compose-scene.json` as a Parts `spine-parts-scene/1`
 with one character, named plates and an explicit idle animation. The
 character build and plate image paths are relative to the Parts scene.
 For split Parts and rig outputs, point `characters[0].build` at a separate
@@ -728,8 +758,15 @@ If `outputs/rig` already has the combined Parts compose layout, point the
 character there and the writer verifies it in place. Register plate bytes
 as inputs or through the prepared-input chain.
 
+Copy the picked `compose.character.offset` directly to `characters[0].offset`.
+The [Parts compose contract][parts-compose] places the character's stage
+top-left corner at `[x, y]` in canvas pixels, measured from the canvas's
+top-left. Positive x moves right, positive y moves down and negative y moves
+up. For example, `[0, 60]` places the character 60 pixels below `[0, 0]`.
+
 Put exactly `{take:{duration,loop:true},citations:{composition}}`
-in `specs/direction/intent.json`. Duration must be positive and finite and
+in `specs/direction/intent.json`. An existing intent at that path keeps the
+manual writer moves available. Duration must be positive and finite and
 match the picked candidate, the Parts scene's idle and the compiled idle.
 For a fixed camera the candidate uses the composition's explicit idle duration,
 the common track end, or the recorded rig idle duration in that order.
@@ -738,7 +775,8 @@ When tracks are present, match their common end unless the take declares
 `repeats.idle` as described below. Cite the owner’s `post_composition` chat
 choice and copy its canvas, plates, order, character placement and idle tracks
 into the Parts scene. Use `post_composition` as the `guide` and the sole entry
-in `asks`, with the exact recorded `quote`. Follow `next` for the required
+in `asks`, with the exact relayed owner words or retained choice text as the
+`quote`. Follow `next` for the required
 Direction work rows. Existing three-citation documents keep their original
 evidence and validation.
 
@@ -760,8 +798,9 @@ compose evidence and binds the producer's `compose-run.json` and
 `outputs/motion` output-set hash, so changing a frame PNG makes direction
 stale even if `frames.json` stays the same.
 
-Each unnumbered spec writer commits only its own generated spec. Any unrelated
-staged `project.json` bytes stay staged.
+Each unnumbered spec writer commits its generated spec and bound input files.
+The composition writer commits both specs in one step. Any unrelated staged
+`project.json` bytes stay staged.
 
 After recording direction, complete its work rows and run
 `rig-create interview --check <dir> --json`. Then run `rig-create advance accepted`
@@ -820,6 +859,7 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
+[parts-compose]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
@@ -2416,8 +2456,9 @@ checks every live pilot for new same-day refusals.
 ### Scene option context
 
 A post option set uses a `scene`, `current-rig`, `adopted-rig` or numbered `rig`
-context (`rig-create next` prints `post_option_context` once `current.rig` is
-recorded). The `adopted-rig` kind is
+context. Once `current.rig` is recorded, run `rig-create next <dir> --json`
+and copy `post_option_context` into the option set's `context`.
+The `adopted-rig` kind is
 `{kind:"adopted-rig", target:{subject:"current.rig", record_sha256, files_sha256}, run?:{path,sha256}}`,
 where `record_sha256` hashes compact recursively key-sorted `current.rig` JSON
 and `run` copies `current.rig.run` when present. The numbered `rig` kind

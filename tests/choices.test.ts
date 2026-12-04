@@ -1,6 +1,6 @@
 import { plantHistoricalAdvance, plantLegacyReopen, retainSignoffs, resignAfterChange, fixture, obj, arr, waypoint, framing } from './fixtures.ts';
 import { afterEach, expect, test } from 'bun:test';
-import { readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
+import { cpSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
 import { CHOICE_SPEC, CHOICE_ORDER_SPEC, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
@@ -228,6 +228,29 @@ test('single leaves a framing scalar unchanged; concat and merge are mechanical'
   expect(assembleFragments('concat',[[1],[2,3]])).toEqual([1,2,3]);expect(assembleFragments('merge',[{a:1},{b:2}])).toEqual({a:1,b:2});
   expect(code(()=>assembleFragments('merge',[{a:1},{a:2}]))).toBe('INTERVIEW_CHOICE_INVALID');
   expect(code(()=>assembleFragments('arbitrary',[]))).toBe('INTERVIEW_OPTIONS_INVALID');
+});
+test('#1380 an unknown reference pick names every displayed option and leaves the record unchanged', () => {
+  const dir = join(tempDir('rig-create-reference-pick-'), 'project');
+  cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
+  const set = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-interview-options/example-reference.json'), 'utf8')) as JsonObject;
+  set.drafted_at = testClock.iso();
+  set.context = optionContext(load(dir), 'interview', testClock.now(), dir);
+  const path = 'evidence/interview/test-reference-options.json';
+  mkdirSync(join(dir, 'evidence/interview'), { recursive: true });
+  const bytes = Buffer.from(`${JSON.stringify(set)}\n`);
+  writeFileSync(join(dir, path), bytes);
+  interviewOptionsCommand(['reference', dir, '--file', path]);
+  const wordsFile = join(dir, 'owner-words.txt');
+  writeFileSync(wordsFile, 'Use the unlisted reference.');
+  const record = join(dir, 'project.json');
+  const before = readFileSync(record);
+
+  expect(() => interviewAnswerCommand(['reference', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'reference=unlisted',
+    '--by', 'owner', ...ownerChatArgs(wordsFile)])).toThrow(expect.objectContaining({
+    code: 'INTERVIEW_CHOICE_INVALID',
+    message: expect.stringMatching(/\[reference\].*"keep", "alternative", "other", "auto"/),
+  }));
+  expect(readFileSync(record)).toEqual(before);
 });
 test('#1084 an accepted nested negative zero rereads without rewriting the record or set', () => {
   const { dir } = working('reference');

@@ -91,14 +91,13 @@ test('#1150 registers an adopted-rig post option set from next with no hand-comp
 
   const jsonReport = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout) as NextReport;
   const textReport = nextCommand([dir], EXAMPLE_NOW).stdout;
-  const textLine = textReport.split('\n').find(line => line.startsWith('  post_option_context: '));
-  expect(textLine).toBeDefined();
-  const fromText = JSON.parse(textLine!.slice('  post_option_context: '.length)) as JsonObject;
-  expect(jsonReport.post_option_context).toEqual(fromText);
-  expect(fromText).toMatchObject({ kind: 'adopted-rig', target: { subject: 'current.rig' } });
+  const fromNext = jsonReport.post_option_context!;
+  expect(fromNext).toMatchObject({ kind: 'adopted-rig', target: { subject: 'current.rig' } });
+  expect(textReport).not.toContain(JSON.stringify(fromNext));
 
   const draft = JSON.parse(readFileSync(join(dir, originalSet), 'utf8')) as JsonObject;
   const before = readFileSync(projectFile);
+  expect(fromNext).toEqual(optionContext(JSON.parse(before.toString('utf8')), 'post-interview', EXAMPLE_NOW, dir));
 
   // A copied numbered {kind: "rig"} set refuses INTERVIEW_OPTIONS_STALE and names adopted-rig.
   const numberedSet = 'evidence/interview/post_composition-numbered-stale.json';
@@ -116,7 +115,7 @@ test('#1150 registers an adopted-rig post option set from next with no hand-comp
   const wrongKindSet = 'evidence/interview/post_composition-wrong-kind.json';
   writeFileSync(join(dir, wrongKindSet), JSON.stringify({
     ...draft, id: 'post-composition-wrong-kind', drafted_at: new Date(EXAMPLE_NOW).toISOString(),
-    context: { ...fromText, kind: 'current-rig' },
+    context: { ...fromNext, kind: 'current-rig' },
   }));
   expect(() => interviewOptionsCommand(['post_composition', dir, '--file', wrongKindSet], EXAMPLE_NOW))
     .toThrow(expect.objectContaining({
@@ -125,9 +124,9 @@ test('#1150 registers an adopted-rig post option set from next with no hand-comp
     }));
   expect(readFileSync(projectFile)).toEqual(before);
 
-  // Registering with the exact context printed by next needs no hand-computed hash.
+  // Registering with the context from next --json needs no hand-computed hash.
   writeFileSync(join(dir, newSet), JSON.stringify({
-    ...draft, id: 'post-composition-from-next', drafted_at: new Date(EXAMPLE_NOW).toISOString(), context: fromText,
+    ...draft, id: 'post-composition-from-next', drafted_at: new Date(EXAMPLE_NOW).toISOString(), context: fromNext,
   }));
   const registered = JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', newSet], EXAMPLE_NOW)) as { path: string; sha256: string };
   expect(registered.path).toBe(newSet);
@@ -143,4 +142,6 @@ test('#1150 registers an adopted-rig post option set from next with no hand-comp
     field: 'interview.post.items[post_composition].guide.pending_options',
     fix: expect.stringContaining('adopted-rig'),
   }));
+  const staleText = nextCommand([dir], EXAMPLE_NOW + 5_000).stdout;
+  expect(staleText.match(/^    rig-create next .+ --json$/gm)).toHaveLength(1);
 });

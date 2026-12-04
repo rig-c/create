@@ -29,6 +29,7 @@ export interface PackagePublicationResult {
 }
 import { refuse } from './refusal.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
+import { isInterviewPublication, publicationIdentifier, type InterviewPublication, type PublishedInterviewSet } from './interview-publication.ts';
 import type { JsonObject } from './templates.ts';
 
 export const JOB_BINDING_FILE = '.rig-create-review-binding.json';
@@ -466,6 +467,8 @@ export interface AcknowledgedPublication {
   /** Review's joined source and record hashes for a rigging draft publication. */
   draftSource?: { sourceHash: string; projectHash: string };
   draftReview?: { projectHash: string; sourceHash: string; model: { path: string; sha256: string }; painting: { path: string; sha256: string } };
+  /** Exact set bindings and optional producer clock returned by Review. */
+  interview?: InterviewPublication;
 }
 
 function acknowledgedPath(root: string, jobId: string, publicationId: string): string {
@@ -473,14 +476,14 @@ function acknowledgedPath(root: string, jobId: string, publicationId: string): s
 }
 
 /** Persist the version identity before the pending publication is removed. */
-export function acknowledgePublication(entry: PendingPublication, publicationId: string, generation: number, requestId: string, subjects?: readonly PublicationSubject[], draftSource?: AcknowledgedPublication['draftSource'], draftReview?: AcknowledgedPublication['draftReview']): void {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(publicationId) || !Number.isSafeInteger(generation) || generation < 0 || !entry.versionHash) {
+export function acknowledgePublication(entry: PendingPublication, publicationId: string, generation: number, requestId: string, subjects?: readonly PublicationSubject[], draftSource?: AcknowledgedPublication['draftSource'], draftReview?: AcknowledgedPublication['draftReview'], interview?: InterviewPublication): void {
+  if (!publicationIdentifier(publicationId) || !Number.isSafeInteger(generation) || generation < 0 || !entry.versionHash) {
     refuse('JOB_OUTBOX_INVALID', 'project.json: publication acknowledgment lacks its identity; reconcile the original pending publication');
   }
   const receipt: AcknowledgedPublication = { schema: 'rig-create/job-acknowledged@1', jobId: entry.jobId,
     publicationId, generation, requestId, result: entry.result, versionHash: entry.versionHash,
     ...(subjects === undefined ? {} : { subjects }), ...(draftSource === undefined ? {} : { draftSource }),
-    ...(draftReview === undefined ? {} : { draftReview }) };
+    ...(draftReview === undefined ? {} : { draftReview }), ...(interview === undefined ? {} : { interview }) };
   const path = acknowledgedPath(entry.root, entry.jobId, publicationId);
   let existing: unknown;
   try { existing = privateJson(path); }
@@ -502,6 +505,7 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
   if (value?.schema !== 'rig-create/job-acknowledged@1' || value.jobId !== jobId || value.publicationId !== publicationId
     || !/^[a-f0-9]{64}$/.test(value.versionHash) || !Number.isSafeInteger(value.generation) || value.generation < 0
     || typeof value.requestId !== 'string' || !value.result || (!isRecordResult(value.result) && !value.result.selector)
+    || value.interview !== undefined && (!isRecordResult(value.result) || value.result.kind !== 'option-set' || !isInterviewPublication(value.interview))
     || value.subjects !== undefined && (!Array.isArray(value.subjects) || value.subjects.some(subject => subject === null || typeof subject !== 'object' || typeof subject.kind !== 'string'))
     || value.draftSource !== undefined && (value.result.selector?.kind !== 'draft'
       || !/^[a-f0-9]{64}$/.test(value.draftSource?.sourceHash) || !/^[a-f0-9]{64}$/.test(value.draftSource?.projectHash))
@@ -511,6 +515,25 @@ export function readAcknowledgedPublication(root: string, jobId: string, publica
     refuse('JOB_OUTBOX_INVALID', 'project.json: acknowledged publication receipt is malformed; restore its owner-only original');
   }
   return value;
+}
+
+export function acknowledgedInterviewCitation(root: string, jobId: string, publicationId: string,
+  shown: PublishedInterviewSet, projectBytes: Buffer): JsonObject | undefined {
+  if (!publicationIdentifier(jobId) || !publicationIdentifier(publicationId)) return;
+  const receipt = readAcknowledgedPublication(root, jobId, publicationId);
+  if (!receipt || !isRecordResult(receipt.result) || receipt.result.kind !== 'option-set') return;
+  const questions = receipt.result.sets ?? [receipt.result];
+  if (!questions.some(row => row.questionId === shown.questionId && row.setId === shown.setId)) return;
+  const evidence = receipt.interview;
+  if (evidence) {
+    if (evidence.sets.filter(row => isDeepStrictEqual(row, shown)).length !== 1) return;
+  } else if (receipt.versionHash !== jobHash(projectBytes)) {
+    // Before exact set rows were retained, only the original published record seals the pending binding.
+    return;
+  }
+  return { job_id: jobId, publication_id: publicationId, question: shown.questionId, set_id: shown.setId,
+    option_set: { path: shown.path, sha256: shown.sha256 },
+    ...(evidence?.publishedAt === undefined ? {} : { published_at: evidence.publishedAt }) };
 }
 
 /** A later, acknowledged Parts display can supersede the manifest on an older act. */

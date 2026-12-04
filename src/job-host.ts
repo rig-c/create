@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobReviewerBinding, type JobSelector } from '@rig-c/review/job-host';
+import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationV3, type JobReviewerBinding, type JobSelector } from '@rig-c/review/job-host';
 import { asArray, checkProject, collectItems, loadCollection, isObject, type Finding } from './check.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
@@ -23,6 +23,7 @@ import { reportOwnerSubmitRefusal } from './job-refusal.ts';
 import { hasStageOrder, interviewStageOfGuide } from './stages.ts';
 import { pendingInterviewOptionsPath } from './choices.ts';
 import { isCurrentProject } from './current.ts';
+import { reviewInterviewPublication } from './interview-publication.ts';
 
 /** Shared for the binding and publication phases of one job open. */
 export interface JobOpenGitState {
@@ -331,7 +332,8 @@ export async function publishPending(
     }));
     const result = await response.json() as { schema: string; ok: boolean; error?: { code: string; message?: string }; value?: {
       publicationId: string; generation: number;
-      source?: { sourceHash: string; projectHash: string; selector?: JobSelector; package?: { id: string; revision: string }; model?: unknown; direction?: unknown };
+      publishedAt?: JobPublicationV3['publishedAt'];
+      source?: JobPublicationV3['source'] & { selector?: JobSelector; package?: { id: string; revision: string } };
     } };
     if (result.schema !== request.schema || !result.ok) {
       const code = result.error?.code ?? 'JOB_PUBLICATION_INVALID';
@@ -360,8 +362,17 @@ export async function publishPending(
     const replay = prior?.requestId === attempt ? prior : undefined;
     const acknowledgedSubjects = replay ? replay.subjects : viewOnly && !isCurrentSelector
       ? host.session.retainedSource(publicationId).subjects : subjects;
+    let interview = replay?.interview;
+    if (!replay && isRecordResult(entry.result) && entry.result.kind === 'option-set') {
+      const source = result.value.source;
+      const evidence = source && reviewInterviewPublication({ source, publishedAt: result.value.publishedAt }, entry.recordHash);
+      if (!evidence || !isDeepStrictEqual(evidence.sets.map(({ questionId, setId }) => ({ questionId, setId })), recordOptionSets(entry.result))) {
+        refuse('JOB_PUBLICATION_INVALID', 'project.json: Review acknowledged different interview options; reconcile the retained option-set publication');
+      }
+      interview = evidence;
+    }
     acknowledgePublication(entry, publicationId, generation, attempt, acknowledgedSubjects,
-      replay ? replay.draftSource : draftSource, replay?.draftReview);
+      replay ? replay.draftSource : draftSource, replay?.draftReview, interview);
     onPublished?.({ publicationId: result.value.publicationId, replaced: Boolean(status.publication && status.publication.publicationId !== result.value.publicationId) });
   } finally { host.stop(); }
 }

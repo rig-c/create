@@ -1225,6 +1225,16 @@ created. Empty or whitespace words, missing clocks or relay identity, and agent
 owners are refused. The owner's `said_at` must be at or after the retained option
 set's `drafted_at`. Check warns about an already stored pick with earlier words.
 
+When the owner answers a Review publication, cite the job ID from its Review
+link and the publication ID reported by `job open --question` with
+`--job <id> --publication <id>`. Create matches that publication to the exact
+question, set ID, path and SHA-256, including sets published together. It keeps
+the citation in `choice.publication` and copies Review's `publishedAt` to
+`published_at` when supplied. A cited publication with a clock also bounds
+`said_at`. An older publication without a clock uses the option draft time.
+Chat-only picks still use the option draft time. Check reads a stored citation
+from the project record and the retained option set, with no live Review host.
+
 Stage signoffs use the same flags, retaining the exact words in `verbatim`. On
 `current.<kind>`, `signoff parts-review|rig-review|direction-review` binds the
 live recorded output by the owner's relayed words. Numbered verdict writers

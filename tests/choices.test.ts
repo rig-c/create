@@ -7,7 +7,7 @@ import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, opti
 import { FRAMING_IDS } from '../src/waypoints.ts';
 import { GUIDE_INTERVIEW, hasStageOrder, stageIndex } from '../src/stages.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPlanContext } from '../src/job-publication.ts';
-import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
+import { JOB_BINDING_FILE, jobHash, jobPrivateRoot, writePrivateJson } from '../src/job-outbox.ts';
 import { interviewAnswerCommand as rawInterviewAnswer } from '../src/choice-writers.ts';
 import { decodeReviewResponse, fetchReviewAct, REVIEW_ACT_ACTOR_SINCE, reviewActFindings } from '../src/review-act.ts';
 import { PARTS_CLI_RECEIPT, partsReadFindings } from '../src/parts-verdict-record.ts';
@@ -822,6 +822,39 @@ test.each([0, 500])('#1422 accepts owner words at or after the option draft (+%i
     '--owner-chat', words, '--said-at', said, '--relayed-by', 'operator'], testClock.now());
   expect(JSON.parse(answer).said_at).toBe(said);
   expect(checkProject(w.dir).warnings.map(finding => finding.code)).not.toContain('INTERVIEW_PICK_PREDATES_OPTIONS');
+});
+
+test.each([true, false])('#1422 a cited publication falls back to the draft only when its clock is absent (%s)', timed => {
+  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const w = working('rig_type', boundary - 3_000);
+  const projectPath = join(w.dir, 'project.json');
+  const original = readFileSync(projectPath);
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const jobId = 'synthetic-interview-job';
+  const publicationId = 'synthetic-publication';
+  const shown = { questionId: 'rig_type', setId: String(w.set.id), path: w.path, sha256: w.hash };
+  const publishedAt = new Date(boundary - 1_500).toISOString();
+  const acknowledgment = join(jobPrivateRoot(w.dir), 'acknowledged-publications', `${jobHash(JSON.stringify([jobId, publicationId]))}.json`);
+  writePrivateJson(acknowledgment, { schema: 'rig-create/job-acknowledged@1', jobId, publicationId, generation: 1,
+    requestId: 'synthetic-request', result: { kind: 'option-set', questionId: shown.questionId, setId: shown.setId },
+    versionHash: jobHash(original),
+    ...(timed ? { interview: { sets: [shown], publishedAt } } : {}) });
+  const args = ['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--said-at', new Date(boundary - 1_501).toISOString(), '--relayed-by', 'operator',
+    '--job', jobId, '--publication', publicationId];
+  if (timed) {
+    expect(code(() => rawInterviewAnswer(args, boundary))).toBe('INTERVIEW_PICK_PREDATES_PUBLICATION');
+    expect(readFileSync(projectPath)).toEqual(original);
+  }
+  const answer = JSON.parse(rawInterviewAnswer(args, timed ? boundary - 1 : boundary));
+  expect(answer.choice.publication).toEqual({ job_id: jobId, publication_id: publicationId, question: shown.questionId,
+    set_id: shown.setId, option_set: { path: w.path, sha256: w.hash }, ...(timed ? { published_at: publishedAt } : {}) });
+  rmSync(jobPrivateRoot(w.dir), { recursive: true });
+  testClock.set(boundary);
+  const report = checkProject(w.dir);
+  expect(report.refusals.map(finding => finding.code)).not.toContain('INTERVIEW_PICK_PREDATES_PUBLICATION');
+  expect(report.warnings.some(finding => finding.code === 'INTERVIEW_PICK_PREDATES_PUBLICATION')).toBe(timed);
 });
 
 test.each(['','  \r\n'])('blank owner words refuse atomically: %j', words => {

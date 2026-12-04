@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
@@ -8,7 +8,9 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { sha256 } from '../src/current.ts';
+import { DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
+import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
@@ -26,7 +28,8 @@ const currentProject = () => fixture(undefined, 'example-current/project.json');
 const load = (file: string): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
 const save = (file: string, record: JsonObject): void => writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 const binding = (dir: string, path: string) => ({ path, sha256: sha256(readFileSync(join(dir, path))) });
-const cli = (dir: string, ...args: string[]) => run([process.execPath, join(import.meta.dir, 'cli-at.ts'), NOW, ...args], dir, {});
+const cliAt = (dir: string, at: string, ...args: string[]) => run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, {});
+const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, ...args);
 const check = (dir: string) => cli(dir, 'interview', '--check', '--json');
 
 function findingKeys(findings: FindingKey[]): FindingKey[] {
@@ -144,6 +147,67 @@ test.each(currentCases)('handoff refusal report matches interview --check for %s
   save(file, project);
   expectParity(dir, expected);
 }, 15_000);
+
+const DIRECTION_ROOT = 'outputs/direction';
+const DIRECTION_REPORT = `${DIRECTION_ROOT}/check/check.json`;
+const DIRECTION_CONTACT = `${DIRECTION_ROOT}/check/contact.png`;
+const directionRecord = (dir: string) => obj(obj(load(join(dir, 'project.json')).current).direction);
+
+function directionFileField(dir: string, filename: string): string {
+  const index = arr(directionRecord(dir).files).findIndex(file => obj(file).path === filename);
+  expect(index).toBeGreaterThanOrEqual(0);
+  return `current.direction.files[${index}]`;
+}
+
+test('handoff and check refuse a changed direction report, missing file or missing output tree under #1488', () => {
+  const dir = currentProject();
+  // The optional seam policy independently checks the report. Exercise the general output check.
+  rmSync(join(dir, MOTION_LOOP_SEAM_POLICY_PATH), { force: true });
+  const staged = `${DIRECTION_ROOT}.next`;
+  cpSync(join(dir, DIRECTION_ROOT), join(dir, staged), { recursive: true });
+  writeFileSync(join(dir, staged, 'synthetic-evidence.txt'), 'Additional synthetic producer evidence.\n');
+  const at = new Date(Math.max(Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE), Date.parse(String(directionRecord(dir).at)) + 1000)).toISOString();
+  const recorded = cliAt(dir, at, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
+  expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+  expect(directionRecord(dir).at).toBe(at);
+  expectClean(dir, { record: 'current.rig' });
+
+  const controls: [string, (copy: string) => void][] = [
+    ['current.direction.report', copy => {
+      const file = join(copy, DIRECTION_REPORT);
+      const report = load(file);
+      expect(report.PASS).toBe(true);
+      report.PASS = false;
+      save(file, report);
+    }],
+    ['current.direction.report', copy => appendFileSync(join(copy, DIRECTION_REPORT), '\n')],
+    [directionFileField(dir, DIRECTION_CONTACT), copy => rmSync(join(copy, DIRECTION_CONTACT))],
+    ['current.direction.files[0]', copy => renameSync(join(copy, DIRECTION_ROOT), join(copy, 'unavailable-direction'))],
+  ];
+  for (const [path, damage] of controls) {
+    const copy = join(tempDir(), 'project');
+    cpSync(dir, copy, { recursive: true });
+    damage(copy);
+    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }]);
+  }
+});
+
+test('handoff keeps the shared direction integrity warning for a pre-cutoff recording', () => {
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  expect(Date.parse(String(directionRecord(dir).at))).toBeLessThan(Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE));
+  expectClean(dir, { record: 'current.rig' });
+  // Run records are excluded from files_sha256, so this leaves the historical target intact.
+  const receipt = `${DIRECTION_ROOT}/compose-run.json`;
+  const path = directionFileField(dir, receipt);
+  rmSync(join(dir, receipt));
+  const report = checkedWithoutRefusals(dir);
+  const finding = report.warnings.find(row => row.code === DIRECTION_OUTPUT_INTEGRITY);
+  expect(finding).toMatchObject({ code: DIRECTION_OUTPUT_INTEGRITY, path });
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(finding);
+});
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');

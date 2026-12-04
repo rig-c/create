@@ -31,7 +31,7 @@ import { checkProject, collectItems, isCurrentPathProject, loadCollection, type 
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { literalFile } from './choices.ts';
 import { isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
-import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './current.ts';
+import { currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, sha256 } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -334,6 +334,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   });
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
+    || warning.code === DIRECTION_OUTPUT_INTEGRITY
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;

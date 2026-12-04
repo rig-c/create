@@ -924,7 +924,6 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const replacement = replacementPath ? readPartsReplacement(dir, project, from, replacementPath) : undefined;
     const snapshots = new Map<string, Buffer>();
     let details: RecordDetails;
-    let stagedDirectionSeam = false;
     if (replacement && replacementPath) {
       const receipt = `${root}${replacementPath.slice(from.length)}`;
       const report = `${root}/${partsReportRel}`;
@@ -945,7 +944,6 @@ export function recordCommand(args: string[], now: number): CommandResult {
       if (direction.motion_seams === undefined && now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE)) {
         throw missingDirectionMotionSeamsError();
       }
-      stagedDirectionSeam = policy !== undefined || direction.motion_seams !== undefined;
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
       details = kind === 'motion' ? recordMotion(dir, project, from, byPath, now) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
@@ -1038,7 +1036,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     };
     // The staged report was checked against its staged files. The project-level
     // check reads canonical bindings, so run it once those files are in place.
-    const checkAfterInstall = from !== root && (kind === 'rig' || kind === 'motion' || replacement !== undefined || stagedDirectionSeam);
+    const checkAfterInstall = from !== root && (kind === 'rig' || kind === 'motion' || kind === 'direction' || replacement !== undefined);
     let after = checkAfterInstall ? before : checkCandidate();
     const requireHash = (path: string, expected: string): void => {
       let actual: string | undefined;

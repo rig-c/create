@@ -37,6 +37,10 @@ export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHE
 export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 export const OUTPUT_CONFIG_UNAFFECTED = 'OUTPUT_CONFIG_UNAFFECTED';
+export const DIRECTION_OUTPUT_INTEGRITY = 'DIRECTION_OUTPUT_INTEGRITY';
+// The train integrator folds this provisional cutoff into the example timeline.
+const DIRECTION_OUTPUT_INTEGRITY_SINCE = '2026-12-04T11:00:00Z';
+export { DIRECTION_OUTPUT_INTEGRITY_SINCE };
 const CURRENT_INPUT_COVERAGE_CODES = new Set([
   'RIG_PARTS_INPUT_UNSTAMPED',
   'RIG_BUILD_INPUTS_UNATTESTED',
@@ -1201,8 +1205,20 @@ export interface CurrentFindingInfo {
   onPartsDisplayNotice?: (finding: Finding) => void;
 }
 
+/** The shape checker ensures the report's hash is also sealed in files[]. */
+function currentDirectionOutputFinding(dir: string, direction: JsonObject): Finding | undefined {
+  const report = isObject(direction.report) ? direction.report : undefined;
+  for (const [index, file] of (direction.files as JsonObject[]).entries()) {
+    const filename = String(file.path);
+    if (readBoundFileBytes(dir, filename, file.sha256)) continue;
+    const path = filename === report?.path ? 'current.direction.report' : `current.direction.files[${index}]`;
+    return { code: DIRECTION_OUTPUT_INTEGRITY, path,
+      message: `${path}: ${filename} is missing, unreadable, or differs from the recorded SHA-256. Restore the recorded file or compose and run rig-create record direction again.` };
+  }
+}
+
 /**
- * Check `current`: refusals for a malformed entry, WARN `OUTPUT_STALE` for a stale one (never a refusal, §2.2).
+ * Check `current`: validate records, their live output where required, and warn about stale inputs (§2.2).
  * A record without `current` (an old-process project) gets nothing from here.
  */
 export function currentFindings(dir: string, project: JsonObject, warnings: Finding[], info?: CurrentFindingInfo): Finding[] {
@@ -1246,6 +1262,13 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   const direction = nodes.get('direction');
+  if (direction && (project.stage === 'direction' || project.stage === 'accepted')) {
+    const finding = currentDirectionOutputFinding(dir, direction);
+    if (finding) {
+      const historic = Date.parse(String(direction.at)) < Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE);
+      (historic ? warnings : refusals).push(finding);
+    }
+  }
   if (policy && direction && direction.adopted === undefined) {
     const inventory = new Map(asArray(direction.files).filter(isObject).map(file => [String(file.path), String(file.sha256)]));
     const root = outputRoot('direction');

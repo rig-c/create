@@ -8,6 +8,7 @@ import { CURRENT_RIG_FILES_SINCE, outputRoot, outputSetHash, sha256, treeFiles }
 import { commitAdvance } from '../src/job-advance.ts';
 import { JOB_BINDING_FILE, jobHostStateRoot, jobPrivateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 
@@ -446,6 +447,74 @@ test('current acceptance requires a bound acknowledgment of exact direction byte
     expect(report).toMatchObject({ ok: true, ...expected });
     expect(report.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: DIRECTION_UNPUBLISHED }));
   }
+}, 30_000);
+
+async function acceptOnBoundJob(json: boolean) {
+  const root = beforeCurrentAcceptance();
+  const opening = await open(root, ['--current', 'direction']);
+  await page(opening.url, 0);
+  const accepted = await cli(root, ['advance', 'accepted', root, ...(json ? ['--json'] : [])]);
+  expect(accepted.exit, accepted.stderr || accepted.stdout).toBe(0);
+  expect(readWriterBinding(root)).not.toBeNull();
+  return { root, accepted, proc: opened.at(-1)!.proc };
+}
+
+async function nextMoves(root: string): Promise<{ accepted: boolean; moves: { command?: string | null; act: string }[] }> {
+  const result = await cli(root, ['next', root, '--json']);
+  expect(result.exit, result.stderr || result.stdout).toBe(0);
+  return JSON.parse(result.stdout);
+}
+
+test.each([false, true])('#1506 accepting on a bound job names job close before handoff (json: %p)', async json => {
+  const { root, accepted, proc } = await acceptOnBoundJob(json);
+  const close = `rig-create job close ${shellWord(root)}`;
+  const handoff = `rig-create handoff ${shellWord(root)}`;
+  expect(accepted.stderr).toBe(`next: ${close} ends the Review job; the acceptance's direction publication citation stays valid. Then run ${handoff}.\n`);
+  if (json) expect(JSON.parse(accepted.stdout)).toMatchObject({ stage: 'accepted' });
+
+  // While the host is reachable, nothing refuses and next offers the close first.
+  for (const args of [['interview', '--check', root, '--json'], ['handoff', root, '--json']]) {
+    const checked = await cli(root, args);
+    expect(checked.exit, checked.stderr || checked.stdout).toBe(0);
+    expect(JSON.parse(checked.stdout)).toMatchObject({ ok: true });
+  }
+  const next = await nextMoves(root);
+  expect(next.moves.map(move => move.command)).toEqual([close, handoff]);
+  expect(next.moves[0]!.act).toBe("Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it.");
+  const text = await cli(root, ['next', root]);
+  expect(text.exit, text.stderr || text.stdout).toBe(0);
+  expect(text.stdout.indexOf(`job close ${shellWord(root)}`)).toBeGreaterThanOrEqual(0);
+  expect(text.stdout.indexOf(`job close ${shellWord(root)}`)).toBeLessThan(text.stdout.indexOf(`handoff ${shellWord(root)}`));
+
+  // Closing and then stopping the host leaves a valid citation and nothing to read.
+  expect(await cli(root, ['job', 'close', root])).toEqual({ exit: 0, stdout: 'job: closed\n', stderr: '' });
+  proc.kill();
+  await proc.exited;
+  for (const args of [['interview', '--check', root, '--json'], ['handoff', root, '--json']]) {
+    const checked = await cli(root, args);
+    expect(checked.exit, checked.stderr || checked.stdout).toBe(0);
+    const report = JSON.parse(checked.stdout);
+    expect(report).toMatchObject({ ok: true });
+    expect(report.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: DIRECTION_UNPUBLISHED }));
+  }
+  expect((await nextMoves(root)).moves.map(move => move.command)).toEqual([handoff]);
+}, 30_000);
+
+test('#1506 stopping the host without closing the job refuses and names job open and job close', async () => {
+  const { root, proc } = await acceptOnBoundJob(false);
+  proc.kill();
+  await proc.exited;
+  const close = `rig-create job close ${shellWord(root)}`;
+  for (const args of [['interview', '--check', root, '--json'], ['handoff', root, '--json']]) {
+    const checked = await cli(root, args);
+    expect(checked.exit, checked.stderr || checked.stdout).toBe(1);
+    const { refusals } = JSON.parse(checked.stdout) as { refusals: { code: string; message: string }[] };
+    expect(refusals.map(finding => finding.code)).toEqual(['JOB_ACTS_READ_REFUSED']);
+    expect(refusals[0]!.message).toContain(`rig-create job open ${shellWord(root)} --reviewer synthetic-owner --role owner`);
+    expect(refusals[0]!.message).toContain(close);
+  }
+  const commands = (await nextMoves(root)).moves.map(move => move.command);
+  expect(commands).toEqual([`rig-create job open ${shellWord(root)} --reviewer synthetic-owner --role owner`, close]);
 }, 30_000);
 
 test('current acceptance without post work still advances from motion without a Review publication', async () => {

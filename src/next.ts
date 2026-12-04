@@ -70,7 +70,7 @@ import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { isScratchBindingPath } from './scratch-bindings.ts';
-import { acknowledgedDirectionCitation, pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
+import { acknowledgedDirectionCitation, pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -4278,6 +4278,11 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   };
 }
 
+function boundJob(dir: string): boolean {
+  try { return readWriterBinding(dir) !== null; }
+  catch { return false; }
+}
+
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
@@ -4304,6 +4309,14 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
       ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],
       warnings: [...(report.warnings ?? []), unavailable.finding],
     };
+  }
+  if (!blocked && report.stage === 'accepted' && report.moves.some(isHandoff) && boundJob(dir)) {
+    // A reachable job left open after acceptance is read again on every check; closing it ends that read.
+    const field = 'review_job';
+    const close: NextMove = { role: 'agent', field, awaits: field, command: `rig-create job close ${shellWord(dir)}`,
+      act: "Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it." };
+    const at = report.moves.findIndex(isHandoff);
+    report = { ...report, awaits: [...report.awaits, field], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {

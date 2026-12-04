@@ -6,11 +6,13 @@ import { isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance, retainAdvanceDirectionPublication } from './job-advance.ts';
+import { readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
+import { shellWord } from './shell-word.ts';
 import { findingKey, newFindings, carriedRefusals } from './refusal-baseline.ts';
 import { advanceArrivalInterviewStage, canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isProjectStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, STAGE_VALUES, unansweredCodeReadValues } from './stages.ts';
 import { furthestStageSignoff, isSignoffIdentity, signoffIdentity, statusTransitionFinding, stepStatusEntry } from './stage-progress.ts';
@@ -200,10 +202,14 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const open = target === 'direction' ? warnings.find(isOpenOutputCommentFinding) : undefined;
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
+    // The acceptance's citation does not need the job; an open job is read again by every check.
+    const close = target === 'accepted' && boundReviewJob(dir)
+      ? `next: rig-create job close ${shellWord(dir)} ends the Review job; the acceptance's direction publication citation stays valid. Then run rig-create handoff ${shellWord(dir)}.`
+      : undefined;
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${recordedFrom} -> ${String(entry.stage)}`, ...lines].join('\n'),
       exit: 0,
-      ...(open ? { stderr: `WARN ${open.code}: ${open.message}` } : {}),
+      ...(open ? { stderr: `WARN ${open.code}: ${open.message}` } : close ? { stderr: close } : {}),
     };
   } finally {
     releaseJob();
@@ -258,4 +264,9 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
   } finally {
     release();
   }
+}
+
+function boundReviewJob(dir: string): boolean {
+  try { return readWriterBinding(dir) !== null; }
+  catch { return false; }
 }

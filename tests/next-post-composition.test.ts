@@ -14,6 +14,7 @@ import { recordCommand } from '../src/record.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
+import { stepStatusEntry } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
@@ -44,10 +45,17 @@ function motionProject() {
   obj(project.plan).steps = rigSteps;
   // Rewind to the in-progress motion step before its render was recorded.
   const motion = rigSteps.find(step => step.id === 'motion')!;
-  const history = arr(motion.status_history);
-  expect(history.at(-1)).toMatchObject({ from_status: 'in-progress', status: 'done' });
+  if (motion.status_history !== undefined) {
+    const history = arr(motion.status_history);
+    expect(history.at(-1)).toMatchObject({ from_status: 'in-progress', status: 'done' });
+    motion.status_history = history.slice(0, -1);
+  }
+  if (motion.status_history === undefined) {
+    // Exercise the retained explicit completion gate on the otherwise compact fixture.
+    Object.assign(motion, { does: 'Render the motion.', produces: 'Verified motion frames.', status: 'pending' });
+    motion.status_history = [stepStatusEntry(motion, 'in-progress', 'agent', now - 1)];
+  }
   motion.status = 'in-progress';
-  motion.status_history = history.slice(0, -1);
   writeFileSync(recordPath, JSON.stringify(project));
   return { dir, now, read };
 }

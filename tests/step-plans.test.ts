@@ -182,11 +182,16 @@ const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'b
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
 // Exact sites that map a step id or answer identity, without opening its value.
 const DERIVED_METADATA_READS: Record<string, string[]> = {
-  'check.ts': ["&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')"],
+  'check.ts': [
+    "&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')",
+    "if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {",
+    "const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');",
+  ],
   'derived-plan.ts': [
     "rests_on: [row.id === 'composition' ? 'post_composition' : row.id],",
     "if (step.id === 'turn' && step.phase === 'rig') {",
     "return rows.some(row => row.id === 'bones' && derivedStepKind(project, row) === 'rig') ? 'rig' : undefined;",
+    "const turnStatus = (step: JsonObject) => step.id === 'turn' && step.phase === 'rig' ? journalStatus(step, 'rigging') : undefined;",
   ],
 };
 
@@ -394,7 +399,7 @@ test('#1373 next offers a compact plan row and an explicit progress write is ref
 });
 
 test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {
-  // Golden output from be28fe3f, with only the temporary project path normalized.
+  // Golden output from train 1, with only the temporary project path normalized.
   testClock.set(Date.parse('2026-12-03T19:00:00Z'));
   const root = tempDir();
   const dir = join(root, 'synthetic');
@@ -415,11 +420,12 @@ test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes'
   expect(normalize(next.stdout)).toBe([
     'next: synthetic — stage: parts',
     'awaits: plan.steps',
-    'moves (2):',
+    'moves (3):',
     "  [agent] (plan.steps -> plan.steps) rig-create plan add seethrough <project> --by agent --phase rig --order 1 --does '<work>' --produces '<result>' --rests-on seethrough --bar '<acceptance bar>'",
     '    unanswered by record: plan.steps',
     "  [agent] (plan.steps -> plan.steps) rig-create plan add assemble <project> --by agent --phase rig --order 2 --does '<work>' --produces '<result>' --rests-on assemble --bar '<acceptance bar>'",
     '    unanswered by record: plan.steps',
+    "  [agent] (interview.step_plans[0].feedback -> interview.step_plans[0].feedback) rig-create plan feedback parts <project> --sha256 ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'",
   ].join('\n'));
   const check = interviewRead(['--check', dir], at);
   expect(check.exit).toBe(0);

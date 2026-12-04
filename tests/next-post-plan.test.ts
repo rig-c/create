@@ -19,6 +19,7 @@ import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { clockedCli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
+import { stepStatusEntry } from '../src/stage-progress.ts';
 import { testClock } from './clock.ts';
 
 function rewindExample(project: JsonObject, stage: 'motion' | 'direction' = 'direction'): number {
@@ -52,10 +53,17 @@ test('#1131 next restores the composition plan after advancing to direction and 
   const plan = obj(project.plan);
   plan.steps = arr(plan.steps).filter(step => obj(step).phase === 'rig');
   const motion = step(project, 'motion');
-  const start = obj(arr(motion.status_history)[0]);
-  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
-  motion.status = start.status!;
-  motion.status_history = [start];
+  if (motion.status_history !== undefined) {
+    const start = obj(arr(motion.status_history)[0]);
+    expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+    motion.status_history = [start];
+  }
+  if (motion.status_history === undefined) {
+    // Exercise the retained explicit completion gate on the otherwise compact fixture.
+    Object.assign(motion, { does: 'Render the motion.', produces: 'Verified motion frames.', status: 'pending' });
+    motion.status_history = [stepStatusEntry(motion, 'in-progress', 'agent', now - 1)];
+  }
+  motion.status = 'in-progress';
   writeFileSync(recordPath, JSON.stringify(project));
   unlinkSync(join(dir, 'specs/direction/scene.json'));
   unlinkSync(join(dir, 'specs/direction/direction.json'));

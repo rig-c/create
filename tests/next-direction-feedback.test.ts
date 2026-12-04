@@ -175,10 +175,12 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
   }
   // This scenario needs its first render. Retain the writer's start event.
   const motion = step(project, 'motion');
-  const start = obj(arr(motion.status_history)[0]);
-  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
-  motion.status = start.status!;
-  motion.status_history = [start];
+  if (Array.isArray(motion.status_history)) {
+    const start = obj(motion.status_history[0]);
+    expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+    motion.status_history = [start];
+  }
+  motion.status = 'in-progress';
   delete current.motion;
   delete current.direction;
   rmSync(join(dir, 'specs/motion/loop-seam.json'), { force: true });

@@ -12,6 +12,7 @@ import { planCommand } from '../src/plan-writers.ts';
 import { derivedCommand } from '../src/prepared-inputs.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { STEP_STATUS_SCHEMA } from '../src/stage-progress.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
@@ -36,8 +37,42 @@ const revise = (dir: string, args: string[], now = TEST_NOW): void => {
   expect(planCommand(['revise', 'constraints', dir, '--by', 'agent', ...args], now).exit).toBe(0);
 };
 
-function motionProject(mutate: (project: JsonObject) => void = () => {}): string {
+/** Use the current example's producer evidence, but exercise the explicit-row journey. */
+function explicitProject(mutate: (project: JsonObject) => void): string {
   return fixture(project => {
+    // The explicit cohort predates the compact plan's creation marker.
+    delete project.created_at;
+    const outputs = obj(project.current);
+    const advances = arr(project.advances).map(obj);
+    const enteredAt = (stage: string): number => Date.parse(String(advances.find(move => move.stage === stage)?.at));
+    const outputByStep = { seethrough: 'parts', assemble: 'parts', bones: 'rig',
+      meshes: 'rig', constraints: 'rig', motion: 'motion', composition: 'direction' };
+    for (const [id, output] of Object.entries(outputByStep)) {
+      const row = step(project, id);
+      // Start after drafting and entering the work stage. Finish after the
+      // relevant output is recorded, before the next advance.
+      const draftedAt = Date.parse(String(row.drafted_at));
+      const startedAt = output === 'parts' ? draftedAt : Math.max(draftedAt, enteredAt(output === 'direction' ? 'direction' : 'motion'));
+      const recordedAt = Date.parse(String(obj(outputs[output]).at));
+      Object.assign(row, {
+        does: `Prepare synthetic ${id}.`,
+        produces: `Synthetic ${id} evidence.`,
+        bar: 'Retain the proposed synthetic result.',
+        status: 'done',
+        status_history: [
+          { schema: STEP_STATUS_SCHEMA, from_status: 'pending', status: 'in-progress', by: 'agent',
+            at: new Date(startedAt + 1).toISOString() },
+          { schema: STEP_STATUS_SCHEMA, from_status: 'in-progress', status: 'done', by: 'agent',
+            at: new Date(recordedAt + 1).toISOString() },
+        ],
+      });
+    }
+    mutate(project);
+  }, 'example-current/project.json');
+}
+
+function motionProject(mutate: (project: JsonObject) => void = () => {}): string {
+  return explicitProject(project => {
     project.stage = 'motion';
     const arrivals = arr(project.advances).map(obj);
     project.advances = arrivals.slice(0, arrivals.findIndex(move => move.stage === 'motion') + 1);
@@ -47,17 +82,10 @@ function motionProject(mutate: (project: JsonObject) => void = () => {}): string
     interview.step_plans = arr(interview.step_plans).filter(entry => obj(entry).step !== 'direction');
     const plan = obj(project.plan);
     plan.steps = arr(plan.steps).filter(entry => obj(entry).phase === 'rig');
-    // This test uses the explicit authored constraints row whose historical hash it verifies.
-    Object.assign(step(project, 'constraints'), {
-      does: 'Prepare synthetic constraints.',
-      produces: 'Synthetic constraints evidence.',
-      bar: 'Retain the proposed synthetic result.',
-      status: 'done',
-    });
     delete obj(project.current).direction;
     delete step(project, 'constraints').physics_required;
     mutate(project);
-  }, 'example-current/project.json');
+  });
 }
 
 function reportWithCount(dir: string, count: Json | undefined): string {
@@ -168,7 +196,7 @@ test.each([
   ['accepted', true, code],
   ['motion', true, code],
 ] as const)('read-only check and next expose the retained %s boundary with physics_required=%s', (stage, value, finding) => {
-  const dir = fixture(project => {
+  const dir = explicitProject(project => {
     if (stage === 'direction') project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
     if (stage === 'accepted') {
       // A retained current rig can belong to a walk with the old stage names.
@@ -178,7 +206,7 @@ test.each([
     const row = step(project, 'constraints');
     if (value === undefined) delete row.physics_required;
     else row.physics_required = value;
-  }, 'example-current/project.json');
+  });
   const before = readFileSync(join(dir, 'project.json'));
   const interview = interviewCommand(['--check', dir, '--json'], TEST_NOW);
   expect(interview.exit).toBe(1);
@@ -545,11 +573,11 @@ test('next binds an authored Layers export through the real derived writer witho
 });
 
 test('next on accepted current history with old advances offers both repairs and no stage advance', () => {
-  const dir = fixture(project => {
+  const dir = explicitProject(project => {
     project.derived = [];
     delete step(project, 'constraints').physics_required;
     useOldDirectionMoves(project);
-  }, 'example-current/project.json');
+  });
   const report = next(dir);
   expect(report.accepted).toBe(false);
   expect(report.refusals.map(finding => finding.code).sort()).toEqual([undeclared, missingLayers].sort());

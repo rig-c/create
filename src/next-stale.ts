@@ -11,7 +11,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences, releaseAfter } from './config-inputs.ts';
 import { CURRENT_DIRECTION_PATH, DIRECTION_MOTION_SEAMS_SINCE } from './current-direction.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
-import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentMotionSetBinding, currentRigFileBinding, currentRigRun, currentShapeFindings, isMotionFramesReport, isRunRecordFile, matchesCurrentPartsAssembly, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, treeFiles, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentMotionSetBinding, currentRigConfigBinding, currentRigFileBinding, currentRigRun, currentShapeFindings, isMotionFramesReport, isRunRecordFile, matchesCurrentPartsAssembly, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, treeFiles, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import { ledgerRows, liveRows } from './fix-ledger.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
@@ -22,7 +22,7 @@ import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { partsReplacementApi } from './record-replacement.ts';
-import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
+import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord } from './run-record.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -791,7 +791,7 @@ function matchesRecoveryFile(root: string, path: string, digest: Json | undefine
 }
 
 function requireRecoveryRun(root: string, from: string, files: RecoveryFile[], leaf: string,
-  spec: 'rig-run/1' | 'rigc-run/2', otherEvidence: string[]): { record: JsonObject; receipt: RecoveryFile } {
+  spec: 'rig-run/1' | 'rig-run/2' | 'rigc-run/2', otherEvidence: string[]): { record: JsonObject; receipt: RecoveryFile } {
   const at = `${from}/${leaf}`;
   const receipt = files.find(file => file.path === at);
   if (!receipt) throw new Error(`${at} is missing`);
@@ -805,6 +805,69 @@ function requireRecoveryRun(root: string, from: string, files: RecoveryFile[], l
     throw new Error(`${at}.outputs must bind every staged producer file by exact path and SHA-256`);
   }
   return { record, receipt };
+}
+
+function stagedEditedRigMove(dir: string, project: JsonObject, rigNode: JsonObject, partsNode: JsonObject,
+  quote: ShellWord, now: number): NextMove | undefined {
+  if (partsNode.adopted !== undefined) return;
+  const recorded = currentRigConfigBinding(dir, project);
+  if (!recorded) return;
+  const config = verifiedRigConfig(dir, recorded, true);
+  if (!config || !builtFromNameAllowed(config.path)) return;
+  const configHash = sha256(config.bytes);
+  if (configHash === recorded.sha256) return;
+
+  const move = currentOutputMove(dir, 'rig', quote, config.path);
+  const pending: NextMove = { ...move, command: null,
+    act: `Inspect and preserve the occupied ${RIG_STAGE}. Restore the matching rig, config and green check for the recorded Parts, or set the staging directory aside before rebuilding.` };
+  const root = realpathSync(dir);
+  try { lstatSync(join(root, RIG_STAGE)); }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : pending; }
+
+  try {
+    const inputs = asArray(rigNode.built_from).filter(isObject);
+    if (currentHash(root, PARTS_ROOT) !== partsNode.files_sha256
+      || !inputs.some(input => input.path === PARTS_ROOT && input.sha256 === partsNode.files_sha256)
+      || inputs.some(input => input.path !== config.path && currentHash(root, String(input.path)) !== input.sha256)
+      || !matchesCurrentPartsAssembly(root, partsNode, config.path)) return pending;
+
+    const stage = literalRecoveryTree(root, RIG_STAGE);
+    const checkDir = `${RIG_STAGE}/check`;
+    const stageCheck = stage.filter(file => within(file.path, checkDir));
+    const { record: rig } = requireRecoveryRun(root, RIG_STAGE, stage.filter(file => !within(file.path, checkDir)),
+      RUN_RECORD_NAME, 'rig-run/1', []);
+    if (rig.command !== 'rig' || !isObject(rig.config) || rig.config.sha256 !== configHash
+      || receiptInputPath(RIG_STAGE, String(rig.config.path)) !== config.path) return pending;
+
+    const buildDir = `${checkDir}/build`;
+    const buildRun = `${buildDir}/${RUN_RECORD_NAME}`;
+    const { record: check } = requireRecoveryRun(root, checkDir, stageCheck, posix.basename(CHECK_RUN), 'rig-run/2',
+      [buildRun, `${checkDir}/idle_frames/render-run.json`]);
+    const partsDigest = withExternalCheckRead(() => partsReplacementApi().replacementTreeDigest(join(root, RIG_PARTS)));
+    if (check.command !== 'check' || !isDeepStrictEqual(check.package, rig.package)
+      || !([[rig, RIG_STAGE], [check, checkDir]] as const).every(([run, base]) => isObject(run.parts_input)
+        && run.parts_input.sha256 === partsDigest && receiptInputPath(base, String(run.parts_input.path)) === RIG_PARTS)) return pending;
+
+    const { record: build } = validateRunRecord(readFileSync(literalFile(root, buildRun)), buildRun, { specs: ['rigc-run/1'] });
+    const stagedHashes = new Map(stage.map(file => [file.path, file.sha256]));
+    const buildInputs = asArray(build.inputs).filter(isObject);
+    if (!buildInputs.some(input => input.role === 'rig' && receiptInputPath(buildDir, String(input.path)) === `${RIG_STAGE}/rig.json`)
+      || [...buildInputs, ...asArray(build.outputs).filter(isObject)].some(file =>
+        stagedHashes.get(receiptInputPath(buildDir, String(file.path))) !== file.sha256)) return pending;
+
+    const reportPath = `${checkDir}/${RIG_CHECK_REPORT_FILE}`;
+    const bytes = readFileSync(literalFile(root, reportPath));
+    const report = parseRigCheckReport(bytes);
+    const requirements = isObject(report.requirements) ? report.requirements.file : undefined;
+    const modelHash = stagedHashes.get(`${buildDir}/skeleton.model.json`);
+    if (sha256(bytes) !== stagedHashes.get(reportPath) || report.spec !== RIG_CHECK_REPORT_SPEC || report.PASS !== true
+      || !modelHash
+      || (isObject(requirements) && !matchesRecoveryFile(root, receiptInputPath(checkDir, String(requirements.path)), requirements.sha256))
+      || checkRigReport({ at: new Date(now).toISOString(), check_report: { path: reportPath, spec: report.spec } },
+        reportPath, reportPath, modelHash, () => bytes, []).length > 0) return pending;
+
+    return { ...move, act: `Record the checked rig in ${RIG_STAGE} using the edited config bound by its producer receipt.` };
+  } catch { return pending; }
 }
 
 function withRecoveryHashes(root: string, move: NextMove, evidence: RecoveryBinding[], quote: ShellWord): NextMove {
@@ -1432,6 +1495,10 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     }
     if (finding && kind === 'rig' && isObject(node) && isObject(current.parts)) {
       const replaced = supersededByPartsReplacement(current.parts, kind, node);
+      if (!partsStale && !replaced && !amendment && rigRepair === undefined) {
+        const staged = stagedEditedRigMove(dir, project, node, current.parts, quote, now);
+        if (staged) return [[kind, staged]] as const;
+      }
       const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings, preparingRig);
       if (preparingRig && rigRepair && !replaced && !split?.command) return [[kind, rigRepair]] as const;
       if (split) return [[kind, split]] as const;

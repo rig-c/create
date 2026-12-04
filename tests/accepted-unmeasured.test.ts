@@ -9,8 +9,10 @@ import { checkProject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash } from '../src/current.ts';
 import { DIRECTION_MOTION_SEAMS_SINCE } from '../src/current-direction.ts';
 import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from '../src/direction-motion-seams.ts';
+import { derivedPlanFields } from '../src/derived-plan.ts';
+import { freshProjectRecord } from '../src/init.ts';
 import { nextProject } from '../src/next.ts';
-import { advanceCommand } from '../src/progress-writers.ts';
+import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
@@ -170,6 +172,26 @@ function handoffJson(dir: string, now = EXAMPLE_NOW): JsonObject {
   return JSON.parse(result.stdout);
 }
 
+test('derived See-through status points to next and layer binding without writing history', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-seethrough-status-'));
+  roots.push(dir);
+  const project = freshProjectRecord('synthetic-seethrough', EXAMPLE_NOW);
+  const drafted_at = new Date(EXAMPLE_NOW).toISOString();
+  obj(project.plan).steps = ['seethrough', 'assemble'].map(id => ({ id, ...derivedPlanFields(project, id), drafted_at }));
+  save(dir, project);
+  const before = readFileSync(join(dir, 'project.json'));
+  const stepStatus = (id: string) => stepStatusCommand([id, 'in-progress', dir, '--by', 'operator'], EXAMPLE_NOW);
+  expect(() => stepStatus('seethrough')).toThrow(expect.objectContaining({
+    code: 'STEP_STATUS_TRANSITION',
+    message: expect.stringMatching(/plan\.steps\[seethrough\].*rig-create next.*rig-create derived add.*rig-create record parts/),
+  }));
+  expect(() => stepStatus('assemble')).toThrow(expect.objectContaining({
+    code: 'STEP_STATUS_TRANSITION',
+    message: expect.stringContaining('plan.steps[assemble]: routine status is derived from the recorded output. Record a valid current.parts output with rig-create record parts'),
+  }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+});
+
 test('Parts 2.75 acceptance keeps character readings and the bound direction SKIP in handoff', () => {
   const { dir, project } = workedProject();
   expect(obj(obj(obj(project.current).rig).built_with)['@rig-c/parts']).toBe('2.75.0');
@@ -295,12 +317,17 @@ test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam ve
 
 test('a legacy direction with the no-parts motion seam marker lists every named no-parts check', () => {
   const { dir, project } = workedProject();
-  bindSyntheticDirectionReport(dir, project, { bar_outcomes: {
-    gate: pass, seam: skip('no-parts'), BREATH_VISIBLE: skip('no-parts'), BLINK_NO_HOLE: skip('no-reading'),
-    SEAM_OVER_MOTION: skip('no-parts'),
-  } });
+  bindSyntheticDirectionReport(dir, project, {
+    bar_outcomes: {
+      gate: pass, seam: skip('no-parts'), BREATH_VISIBLE: skip('no-parts'), BLINK_NO_HOLE: skip('no-reading'),
+      SEAM_OVER_MOTION: skip('no-parts'), TIP_OVER_ROOT: skip('no-parts'),
+    },
+    TIP_OVER_ROOT: skip('No applicable reading.'),
+  });
   beforeAcceptance(dir, project, 'direction');
-  expectRefusedAcceptance(dir, ['bar_outcomes.seam', 'bar_outcomes.BREATH_VISIBLE', 'bar_outcomes.SEAM_OVER_MOTION']);
+  expectRefusedAcceptance(dir, [
+    'bar_outcomes.seam', 'bar_outcomes.BREATH_VISIBLE', 'bar_outcomes.SEAM_OVER_MOTION', 'bar_outcomes.TIP_OVER_ROOT',
+  ]);
 });
 
 test('aggregate PASS cannot hide a character missing stage-owned direction checks', () => {
@@ -352,6 +379,47 @@ test('native class ii SKIPs keep their character fields and scene-wide rows in t
   expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
   expect(accept(dir).unmeasured).toEqual(expected);
   expect(handoffJson(dir).unmeasured).toEqual(expected);
+});
+
+test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as optional detail', () => {
+  const { dir, project } = workedProject();
+  const noReading = { TIP_OVER_ROOT: skip('no-reading') };
+  const source = bindSyntheticDirectionReport(dir, project, {
+    bar_outcomes: { gate: pass, ...noReading },
+    TIP_OVER_ROOT: skip('Aggregate reason.'),
+    characters: {
+      bare: { bar_outcomes: noReading, TIP_OVER_ROOT: skip('No applicable reading.') },
+      declared: {
+        bar_outcomes: noReading,
+        TIP_OVER_ROOT: { ...skip('The trim was declared not swinging.'), declared_not_swinging: { trim: 'Fixed trim.' } },
+      },
+      historical: { bar_outcomes: noReading },
+      conflicting: { bar_outcomes: noReading, TIP_OVER_ROOT: { ...pass, reason: 'A reading passed.' } },
+      nonString: { bar_outcomes: noReading, TIP_OVER_ROOT: { status: 'SKIP', reason: 1 } },
+      otherSkip: { bar_outcomes: { TIP_OVER_ROOT: skip('no-swing-parts') }, TIP_OVER_ROOT: skip('No applicable reading.') },
+    },
+  });
+  beforeAcceptance(dir, project, 'direction');
+  const row = (id: string, reason: string) => ({
+    name: 'TIP_OVER_ROOT', ...skip(reason), ...source, field: `characters.${id}.bar_outcomes.TIP_OVER_ROOT`,
+  });
+  const expected = [
+    ...expectedPartsAndRig(dir, project),
+    { ...row('bare', 'no-reading'), detail: 'No applicable reading.' },
+    { ...row('declared', 'no-reading'), detail: 'The trim was declared not swinging.' },
+    row('historical', 'no-reading'),
+    row('conflicting', 'no-reading'),
+    row('nonString', 'no-reading'),
+    row('otherSkip', 'no-swing-parts'),
+  ];
+  expect(accept(dir).unmeasured).toEqual(expected);
+  expect(handoffJson(dir).unmeasured).toEqual(expected);
+  const handoff = handoffCommand([dir], EXAMPLE_NOW);
+  expect(handoff.exit).toBe(0);
+  expect(handoff.stdout).toContain(
+    `TIP_OVER_ROOT: SKIP — no-reading — The trim was declared not swinging. (${source.report}#characters.declared.bar_outcomes.TIP_OVER_ROOT)`,
+  );
+  expect(handoff.stdout).toContain(`TIP_OVER_ROOT: SKIP — no-reading (${source.report}#characters.historical.bar_outcomes.TIP_OVER_ROOT)`);
 });
 
 test('stored acceptance dates the finding by the move and ignores a later direction replacement', () => {

@@ -731,6 +731,11 @@ function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, find
   const planPath = `interview.step_plans[${index}]`;
   if (findings.some(finding => finding.path === planPath)) return;
   const field = `${planPath}.feedback`;
+  const hasFeedback = asArray(plan.feedback).some((entry, index) => {
+    const path = `${field}[${index}]`;
+    return isObject(entry) && !findings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
+  });
+  if (hasFeedback) return;
   const target = step === 'motion' && validMotionPlanFacts(plan.motion_facts)
     ? `--proposal ${index}:${stepPlanProposalHash(plan)}` : `--sha256 ${shellWord(plan.sha256)}`;
   return {
@@ -2137,6 +2142,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
       + ' A positive warmup_cap lets compose try lead-in periods.'
       + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
+      + ' Without measured seam evidence, the physics-on seam is unmeasured. If the plan promises seamless looping, declare the budget and verify the measured result meets it before claiming the take loops seamlessly.'
     : '';
   let motionSeamsNote = '';
   if (requireMotionSeams) {

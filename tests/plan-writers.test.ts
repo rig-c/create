@@ -505,6 +505,28 @@ test('normal CLI entry adds, revises and removes, returning JSON and named usage
   expect(cli(['--help'], dir, env).stdout).toContain('plan add|revise|remove');
 });
 
+test.each(['text', 'json'])('plan add composition advises on a pending answer with %s stdout', format => {
+  const root = tempDir();
+  const dir = join(root, 'project');
+  const env = gitEnv({ name: 'Synthetic agent', email: 'agent@example.test' });
+  expect(cli(['init', dir, '--no-install', '--owner-language', 'en'], root, env).code).toBe(0);
+  const args = ['plan', 'add', 'composition', dir, '--by', 'agent', ...(format === 'json' ? ['--json'] : [])];
+  const added = cli(args, root, env);
+  expect(added.code).toBe(0);
+  expect(added.stderr).toContain('WARN PLAN_STEP_ANSWER_PENDING: plan.steps[composition]: interview.post.items[post_composition].guide is unanswered');
+  expect(added.stderr).toContain('rig-create plan revise composition --by <drafter> --reason <text>');
+  const saved = read(dir);
+  expect(step(saved, 'composition')).toMatchObject({ drafted_at: testClock.iso(), rests_on: ['post_composition'] });
+  if (format === 'json') expect(JSON.parse(added.stdout)).toEqual(saved.plan);
+  else expect(added.stdout).toBe(`plan: add composition by agent at ${testClock.iso()}\n`);
+  expect(checkProject(dir).warnings.map(finding => finding.code)).not.toContain('PLAN_STEP_ANSWER_PENDING');
+
+  const duplicate = cli(args, root, env);
+  expect(duplicate.code).toBe(1);
+  expect(duplicate.stderr).toContain('PLAN_STEP_INVALID:');
+  expect(duplicate.stderr).not.toContain('PLAN_STEP_ANSWER_PENDING');
+});
+
 test('competing plan writes refuse byte-identically and successful writes release their lock and temporary file', () => {
   const dir = draft();
   const lock = join(dir, '.plan.lock'); writeFileSync(lock, 'An active plan writer owns this lock.');

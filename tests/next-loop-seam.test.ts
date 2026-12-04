@@ -232,7 +232,7 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   expect(outputMove(dir, 'direction').command).toContain('rig-create record direction ');
 });
 
-test('#1449 next offers optional physics-on seam guidance for an unbudgeted current compose', () => {
+test('#1449/#1495 next qualifies seamless-loop claims for an unbudgeted physics-on compose', () => {
   const dir = postFixture('direction', true);
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   const leadIn = 'rig-parts build --loop --lead-in <periods>';
@@ -241,6 +241,7 @@ test('#1449 next offers optional physics-on seam guidance for an unbudgeted curr
   expect(withoutPhysics.command).not.toContain('--loop-seam');
   expect(withoutPhysics.act).not.toContain(leadIn);
   expect(withoutPhysics.act).not.toContain(budgetPath);
+  expect(withoutPhysics.act).not.toContain('physics-on seam is unmeasured');
 
   // Synthesize only the count in the copied packed report. Rebind its receipt and the rig inventory.
   const reportPath = 'outputs/rig/check/build-report.json';
@@ -279,12 +280,15 @@ test('#1449 next offers optional physics-on seam guidance for an unbudgeted curr
   expect(unbudgeted.act).toContain(`To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${budgetPath}`);
   expect(unbudgeted.act).toContain('A positive warmup_cap lets compose try lead-in periods.');
   expect(unbudgeted.act).toContain('compose command with --loop-seam-bar and --loop-seam-cap');
+  expect(unbudgeted.act).toContain('Without measured seam evidence, the physics-on seam is unmeasured.');
+  expect(unbudgeted.act).toContain('If the plan promises seamless looping, declare the budget and verify the measured result meets it before claiming the take loops seamlessly.');
 
   put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
   const budgeted = outputMove(dir, 'direction');
   expect(budgeted.command).toContain(`--out ${directionFrom}${directionSeamArgs} && (status=0; receipt=$(rig-parts compose --verify-motion-seams `);
   expect(budgeted.act).not.toContain(leadIn);
   expect(budgeted.act).not.toContain(budgetPath);
+  expect(budgeted.act).not.toContain('physics-on seam is unmeasured');
 });
 
 test('#1073 next offers a replacement render when recorded motion is refused for a missing seam report', () => {

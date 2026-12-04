@@ -364,7 +364,8 @@ function prepareInterviewAnswer(
     const valueIds = askOptions.filter(o => o.kind === 'value' && typeof o.id === 'string').map(o => String(o.id));
     refusePostOwnerChoice(item.id, selected.get(item.id), valueIds, binding);
   }
-  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegated ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim:choiceVerbatim(picks,choice.note),source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
+  const verbatim = chat && (ownerDelegated || result.autos.length > 0) ? chat.owner_words! : choiceVerbatim(picks, choice.note);
+  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegated ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
   if (chat) { answer.owner_words = chat.owner_words!; answer.said_at = chat.said_at!; answer.relayed_by = chat.relayed_by!; answer.source = chat.source!; }
   if (result.value !== undefined) answer.value = result.value;
   if (result.autos.length) answer.agent_decision = {covers:result.autos.join(',')};

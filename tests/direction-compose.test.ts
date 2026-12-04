@@ -556,14 +556,36 @@ test('composeRunMatchesAcceptedRig compares every character in its binding list'
   objects(second.files).find(row => row.path === 'rig/rig.json')!.sha256 = '0'.repeat(64);
   expect(compare).toThrow(expect.objectContaining({ code: 'DIRECTION_COMPOSE_RUN_RIG' }));
 });
+test('compose run keeps an optional Parts version immediately after spec', () => {
+  const { run } = fixture();
+  const { spec, ...body } = run;
+  const path = 'compose-run.json';
+  const read = (receipt: JsonObject) => readComposeRun(Buffer.from(JSON.stringify(receipt)), path);
+  const legacy = read(run);
+  expect<unknown>(legacy).toEqual(run);
+  expect(Object.hasOwn(legacy, 'parts_version')).toBe(false);
+  const stamped = { spec: spec!, parts_version: '7.4.2', ...body };
+  expect<unknown>(read(stamped)).toEqual(stamped);
+
+  const refusal = expect.objectContaining({ code: 'DIRECTION_COMPOSE_RUN', path });
+  for (const parts_version of ['', '   ', 42, null]) {
+    expect(() => read({ spec: spec!, parts_version, ...body })).toThrow(refusal);
+  }
+  expect(() => read({ parts_version: '7.4.2', ...run })).toThrow(refusal);
+  expect(() => read({ ...run, parts_version: '7.4.2' })).toThrow(refusal);
+});
+
 test('only a candidate reader may accept the no-extremes compose run profile', () => {
   const f = fixture();
   const path = 'compose-run.json';
-  const receipt = (profile: string) => Buffer.from(JSON.stringify({ ...f.run, output_profile: profile }));
   const refusal = expect.objectContaining({ code: 'DIRECTION_COMPOSE_RUN' });
-  expect(readComposeRun(receipt('no-extremes'), path, undefined, 'no-extremes').output_profile).toBe('no-extremes');
-  expect(() => readComposeRun(receipt('no-extremes'), path)).toThrow(refusal);
-  expect(() => readComposeRun(receipt('preview'), path, undefined, 'no-extremes')).toThrow(refusal);
+  const { spec, ...body } = f.run;
+  for (const run of [f.run, { spec, parts_version: '7.4.2', ...body }]) {
+    const receipt = (profile: string) => Buffer.from(JSON.stringify({ ...run, output_profile: profile }));
+    expect(readComposeRun(receipt('no-extremes'), path, undefined, 'no-extremes').output_profile).toBe('no-extremes');
+    expect(() => readComposeRun(receipt('no-extremes'), path)).toThrow(refusal);
+    expect(() => readComposeRun(receipt('preview'), path, undefined, 'no-extremes')).toThrow(refusal);
+  }
 });
 for (const target of ['missing', 'changed']) test(`DIRECTION_COMPOSE_RUN_RIG reads ${target} frozen bytes at check`, () => {
   const f = fixture(); f.publish();

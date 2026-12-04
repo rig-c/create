@@ -39,7 +39,7 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { collectPassingBars, isUnmeasuredRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
+import { collectPassingBars, isNotApplicableRow, isUnmeasuredRow, type NotApplicableRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
 
 /** The part of `interview --check`'s context this module reads and writes. */
 export interface ReviewCtx {
@@ -262,6 +262,7 @@ interface CurrentHandoff {
   readonly warnings?: readonly Finding[];
   readonly measured?: readonly PassingBar[];
   readonly unmeasured?: readonly UnmeasuredRow[];
+  readonly not_applicable?: readonly NotApplicableRow[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
@@ -337,9 +338,12 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
   const unmeasured = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
+  const exclusions = acceptance?.not_applicable;
+  const notApplicable = Array.isArray(exclusions) && exclusions.length > 0 && exclusions.every(isNotApplicableRow) ? exclusions : undefined;
   const measured = collectPassingBars(dir, project, acceptance !== undefined && acceptance.post_not_passed !== true);
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
-    ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }) };
+    ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }),
+    ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }) };
 }
 
 /**
@@ -459,7 +463,9 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
         const reason = row.reason === undefined ? '' : ` — ${row.reason}`;
         const detail = row.status === 'SKIP' && typeof row.detail === 'string' ? ` — ${row.detail}` : '';
         return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
-      })].join('\n'),
+      }),
+      ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>
+        `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : [])].join('\n'),
     exit: 0,
   };
   const still = h.still;

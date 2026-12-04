@@ -1842,13 +1842,9 @@ function compositionSceneVariant(dir: string, project: JsonObject, choice: Compo
 
 function stagedGeneratedCompositionRun(dir: string, from: string, snapshots: Map<string, Buffer>): boolean {
   const path = `${from}/${COMPOSE_RUN_PATH}`;
-  try {
-    const run = readComposeRun(sceneBytes(dir, path, 'DIRECTION_COMPOSE_RUN', snapshots), path);
-    return isGeneratedCompositionScene(relative(dir, resolve(dir, run.scene.path)).split(sep).join('/'));
-  } catch (error) {
-    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-    return false;
-  }
+  if (!retouchPathExists(dir, path)) return false;
+  const run = readComposeRun(sceneBytes(dir, path, 'DIRECTION_COMPOSE_RUN', snapshots), path);
+  return isGeneratedCompositionScene(relative(dir, resolve(dir, run.scene.path)).split(sep).join('/'));
 }
 
 type TiledDirectionIntent = { duration: number; repair?: string };
@@ -2081,14 +2077,20 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const requireMotionSeams = now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
   const generatedScene = isGeneratedCompositionScene(input.source.path);
-  const verifyStaging = () => rebuild || exactChat || generatedScene || stagedGeneratedCompositionRun(dir, from, snapshots);
   const clip = generatedScene && input.character.canvas_clip !== true && sceneVariant() === 'fixed'
     ? ` If Parts reports SCENE_CHARACTER_INSIDE_CANVAS for a candidate shown with clipping, run ${compositionWriter} --canvas-clip and then next.` : '';
+  let stagedGeneratedRun: boolean;
+  try { stagedGeneratedRun = stagedGeneratedCompositionRun(dir, from, snapshots); }
+  catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    return preserveStaging(`${error.code}: ${error.message}.`, clip);
+  }
+  const verifyStaging = rebuild || exactChat || generatedScene || stagedGeneratedRun;
   if (rebuild && !composed && retouchPathExists(dir, from)) {
     return preserveStaging(`DIRECTION_COMPOSE_RUN: ${from} has no complete compose receipt. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}`, clip);
   }
   if (composed) {
-    if (verifyStaging()) {
+    if (verifyStaging) {
       try { verifyPostRebuildCompose(dir, project, from, input, snapshots); }
       catch (error) {
         if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
@@ -2114,7 +2116,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       role: 'producer', field, awaits: field, command: null,
       act: `${composeFailure.code}: ${composeFailure.message}. Preserve ${from} by moving the whole tree to an unused path before composing again.${clip}`,
     };
-    if (retouchPathExists(dir, from) && (seam || verifyStaging())) {
+    if (retouchPathExists(dir, from) && (seam || verifyStaging)) {
       return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`, clip);
     }
   }

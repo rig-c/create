@@ -2,7 +2,7 @@
  * The parts-stage check report that leaving parts for rigging binds
  * (docs/PROJECT.md § Recording forward progress, docs/CHECKS.md § Parts-stage check at the parts → parts-review move).
  *
- * The report is `@rig-c/parts`' `rig-parts check-parts` output, spec `rig-parts-parts-check/1`.
+ * The report is `@rig-c/parts`' `rig-parts check-parts` output, spec `rig-parts-parts-check/1` or `/2`.
  * create reads it bound by the sha256 of its bytes and by its spec, copies `exit_code`, `holes` and
  * `reported` from it, and never runs or recomputes it. Matching the report to the parts on disk hashes
  * the files under the assembled root and compares them with the report's own `inputs` rows; that is a
@@ -18,6 +18,7 @@ import { PROJECT_STAGE_ORDER } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const PARTS_CHECK_SPEC = 'rig-parts-parts-check/1';
+export const PARTS_CHECK_SPEC_V2 = 'rig-parts-parts-check/2';
 export const PARTS_CHECK_FILE = 'parts-check.json';
 export const CURRENT_PARTS_CHECK_ROOT = 'outputs/parts/rig';
 
@@ -30,12 +31,15 @@ export interface PendingPartsCheck {
 export const PARTS_CHECK_SINCE = '2026-11-08T00:00:00Z';
 
 const REPORT_KEYS = ['spec', 'stage', 'inputs', 'parts', 'refusals', 'reported', 'holes', 'exit_code'];
+const REPORT_KEYS_V2 = ['spec', 'stage', 'inputs', 'parts', 'route', 'refusals', 'reported', 'holes', 'not_applicable', 'exit_code'];
+const PLATE_CODES = ['PARTS_PLATE_GHOST', 'PARTS_PLATE_STRUCTURE', 'PARTS_PLATE_SMEAR', 'PARTS_PLATE_STEPS'];
+const HOLE_KEYS = ['code', 'object', 'reason', 'line'];
 const RECORD_KEYS = ['path', 'sha256', 'spec', 'parts', 'exit_code', 'holes', 'reported'];
 const ROW_KEYS: Record<string, readonly string[]> = {
   inputs: ['path', 'status', 'sha256'],
   refusals: ['code', 'object', 'found', 'required', 'detail'],
   reported: ['code', 'set', 'part', 'source', 'count', 'spans'],
-  holes: ['code', 'object', 'reason', 'line'],
+  holes: HOLE_KEYS,
 };
 const UNDECIDED_KEYS = ['partial-top', 'depth-tie', 'mixed-source-states'];
 /**
@@ -146,11 +150,13 @@ function parseReport(bytes: Buffer): JsonObject | null {
   } catch { return null; }
 }
 
-/** Shape of `rig-parts-parts-check/1` as STABILITY.md states it; no field is recomputed. */
+/** Closed producer shapes. The v2 route and exclusion rows are declarations. */
 function reportShape(report: JsonObject): string | null {
-  if (report.spec !== PARTS_CHECK_SPEC) return `spec is ${JSON.stringify(report.spec ?? null)}, not ${PARTS_CHECK_SPEC}`;
+  const v2 = report.spec === PARTS_CHECK_SPEC_V2;
+  if (report.spec !== PARTS_CHECK_SPEC && !v2) return `spec is ${JSON.stringify(report.spec ?? null)}, not ${PARTS_CHECK_SPEC} or ${PARTS_CHECK_SPEC_V2}`;
   if (report.stage !== 'parts') return `stage is ${JSON.stringify(report.stage ?? null)}, not parts`;
-  if (Object.keys(report).join(',') !== REPORT_KEYS.join(',')) return `top-level keys must be ${REPORT_KEYS.join(', ')} in that order`;
+  const topKeys = v2 ? REPORT_KEYS_V2 : REPORT_KEYS;
+  if (Object.keys(report).join(',') !== topKeys.join(',')) return `top-level keys must be ${topKeys.join(', ')} in that order`;
   if (!isObject(report.parts)) return 'parts must be an object';
   if (!Number.isSafeInteger(report.exit_code)) return 'exit_code must be an integer';
   for (const [key, keys] of Object.entries(ROW_KEYS)) {
@@ -176,7 +182,42 @@ function reportShape(report: JsonObject): string | null {
   for (const [index, row] of (report.holes as JsonObject[]).entries()) {
     if (['object', 'reason', 'line'].some(key => typeof row[key] !== 'string')) return `holes[${index}] needs text object, reason and line`;
   }
+  return v2 ? v2Shape(report) : null;
+}
+
+function v2Shape(report: JsonObject): string | null {
+  const route = report.route;
+  if (!isObject(route) || Object.keys(route).join(',') !== 'value,source') return 'route must have value, source in that order';
+  if (route.value !== 'unknown' && route.value !== 'see-through' && route.value !== 'layered-file') {
+    return 'route.value must be see-through, layered-file or unknown';
+  }
+  if (route.value === 'unknown' ? route.source !== null : !literal(route.source)
+    || !(report.inputs as JsonObject[]).some(input => input.path === route.source && input.status === 'read')) {
+    return 'route.source must be null for unknown or name a SHA-256-bound read input for a declared route';
+  }
+  const exclusions = report.not_applicable;
+  if (!Array.isArray(exclusions)) return 'not_applicable must be a list';
+  if (route.value !== 'layered-file') return exclusions.length ? 'not_applicable must be empty outside the layered-file route' : null;
+  if (exclusions.length !== PLATE_CODES.length) return 'not_applicable must list the four plate rows for layered-file';
+  for (const [index, row] of exclusions.entries()) {
+    if (!isObject(row) || Object.keys(row).join(',') !== HOLE_KEYS.join(',')) {
+      return `not_applicable[${index}] must have ${HOLE_KEYS.join(', ')}`;
+    }
+    if (row.code !== PLATE_CODES[index] || row.object !== 'parts' || typeof row.reason !== 'string' || typeof row.line !== 'string') {
+      return `not_applicable[${index}] must be ${PLATE_CODES[index]} for parts with text reason and line`;
+    }
+  }
+  if ((report.holes as JsonObject[]).some(row => typeof row.code === 'string' && PLATE_CODES.includes(row.code))) {
+    return 'holes must exclude the four not_applicable plate rows for layered-file';
+  }
   return null;
+}
+
+/** Read v2 exclusions only from a report that matches the producer contract. */
+export function partsCheckV2Report(report: JsonObject): { holes: JsonObject[]; notApplicable: JsonObject[] } | undefined {
+  if (report.spec !== PARTS_CHECK_SPEC_V2 || reportShape(report) !== null || report.exit_code !== 0
+    || (report.refusals as Json[]).length !== 0) return;
+  return { holes: report.holes as JsonObject[], notApplicable: report.not_applicable as JsonObject[] };
 }
 
 /** Every regular file under the root, by relative POSIX path, hashed; a symlink or special file is named. */

@@ -3,7 +3,7 @@ import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFileBinding, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from './direction-motion-seams.ts';
-import { PARTS_CHECK_SPEC } from './parts-check.ts';
+import { PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2, partsCheckV2Report } from './parts-check.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -20,19 +20,30 @@ type ProducerRow<Status extends string> = {
 // Stored rows can carry extra fields. Handoff renders detail when it is a string.
 export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'> & { detail?: Json };
 export type PassingBar = ProducerRow<'PASS'>;
+export type NotApplicableRow = Pick<UnmeasuredRow, 'name' | 'report' | 'report_sha256' | 'field'> & { reason: string };
+
+function hasProducerRowIdentity(row: JsonObject): boolean {
+  return typeof row.name === 'string' && row.name.length > 0
+    && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
+    && typeof row.field === 'string';
+}
+
+export function isNotApplicableRow(row: Json): row is NotApplicableRow {
+  return isObject(row) && hasProducerRowIdentity(row) && typeof row.reason === 'string';
+}
 
 type BoundReport = {
   data: JsonObject;
   source: Pick<UnmeasuredRow, 'report' | 'report_sha256'>;
 };
 
-function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, spec: string): BoundReport | undefined {
+function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, ...specs: string[]): BoundReport | undefined {
   const node = isObject(project.current) ? project.current[kind] : undefined;
-  return readBoundProducerReport(dir, project, kind, isObject(node) ? node.report : undefined, spec);
+  return readBoundProducerReport(dir, project, kind, isObject(node) ? node.report : undefined, ...specs);
 }
 
 function readBoundProducerReport(dir: string, project: JsonObject, kind: CurrentKind, report: Json | undefined,
-  spec: string): BoundReport | undefined {
+  ...specs: string[]): BoundReport | undefined {
   if (!isObject(report) || typeof report.path !== 'string') return;
   const binding = currentFileBinding(project, kind, report.path);
   if (!binding || binding.sha256 !== report.sha256) return;
@@ -40,7 +51,9 @@ function readBoundProducerReport(dir: string, project: JsonObject, kind: Current
     const bytes = readFileSync(literalFile(dir, binding.path));
     if (sha256(bytes) !== binding.sha256) return;
     const data = parseRigCheckReport(bytes);
-    if (data.spec === spec) return { data, source: { report: binding.path, report_sha256: binding.sha256 } };
+    if (typeof data.spec === 'string' && specs.includes(data.spec)) {
+      return { data, source: { report: binding.path, report_sha256: binding.sha256 } };
+    }
   } catch { /* Report binding and integrity findings are owned by the current-output checks. */ }
 }
 
@@ -101,13 +114,21 @@ export function collectPassingBars(dir: string, project: JsonObject, includeDire
 }
 
 /** Copy the producer's named outcomes in source order and in report order within each source. */
-export function collectUnmeasured(dir: string, project: JsonObject, noPost: boolean): UnmeasuredRow[] | undefined {
+export function collectAcceptanceOutcomes(dir: string, project: JsonObject, noPost: boolean): {
+  unmeasured?: UnmeasuredRow[];
+  notApplicable: NotApplicableRow[];
+} {
   const rows: UnmeasuredRow[] = [];
   let complete = true;
-  const parts = readBoundReport(dir, project, 'parts', PARTS_CHECK_SPEC);
-  if (!parts || parts.data.stage !== 'parts' || !Array.isArray(parts.data.holes)) complete = false;
+  const parts = readBoundReport(dir, project, 'parts', PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2);
+  const v2 = parts && partsCheckV2Report(parts.data);
+  const holes = parts?.data.spec === PARTS_CHECK_SPEC ? parts.data.holes : v2?.holes;
+  const notApplicable = parts && v2 ? v2.notApplicable.map((row, index) => ({
+    name: String(row.code), reason: String(row.reason), ...parts.source, field: `not_applicable[${index}]`,
+  })) : [];
+  if (!parts || parts.data.stage !== 'parts' || !Array.isArray(holes)) complete = false;
   else {
-    for (const [index, hole] of parts.data.holes.entries()) {
+    for (const [index, hole] of holes.entries()) {
       if (!isObject(hole) || typeof hole.code !== 'string' || hole.code.length === 0) { complete = false; continue; }
       rows.push({ name: hole.code, status: 'HOLE', ...reasonOf(hole), ...parts.source, field: `holes[${index}]` });
     }
@@ -123,7 +144,7 @@ export function collectUnmeasured(dir: string, project: JsonObject, noPost: bool
     if (seam?.status === 'SKIP') rows.push({ ...seam, status: 'SKIP', code: MOTION_SEAMS_UNMEASURED });
   }
   // A known empty result means every applicable source was read.
-  return rows.length > 0 || complete ? rows : undefined;
+  return { unmeasured: rows.length > 0 || complete ? rows : undefined, notApplicable };
 }
 
 /** A present but invalid claim suppresses the superseded legacy row without supplying a verdict. */
@@ -149,9 +170,7 @@ function reasonOf(row: JsonObject): { reason?: string } {
 }
 
 export function isUnmeasuredRow(row: Json): row is UnmeasuredRow {
-  return isObject(row) && typeof row.name === 'string' && row.name.length > 0
+  return isObject(row) && hasProducerRowIdentity(row)
     && (row.status === 'SKIP' || row.status === 'HOLE') && (row.reason === undefined || typeof row.reason === 'string')
-    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED)
-    && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
-    && typeof row.field === 'string';
+    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED);
 }

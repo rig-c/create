@@ -410,7 +410,7 @@ export function readComposedTake(dir: string, project: JsonObject, from: string,
   if (!equal(composed.stage, { x: -width / 2, y: 0, width, height })) {
     directionFail('DIRECTION_COMPOSE_PLACEMENT', model.binding.path, 'composed model stage must match the cited canvas; compose again');
   }
-  return { run, check, model, sceneReport, report: sceneReportFile, rigFiles };
+  return { run, check, model, sceneReport, report: sceneReportFile, rigFiles, partsVersion: consumed.parts_version };
 }
 
 export function readDirectionOutput(dir: string, project: JsonObject, from: string, spec: string, inventory: Map<string, string>, snapshots: Map<string, Buffer>, now: number) {
@@ -427,14 +427,15 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
       if (failure) throw failure;
       throw missingComposeRunError(from);
     }
-    const { run, check, rigFiles } = readComposedTake(dir, project, from, destination, {
+    const { run, check, rigFiles, partsVersion } = readComposedTake(dir, project, from, destination, {
       ...input, canvas: input.chosen.canvas,
     }, rig.model.sha256, inventory, snapshots);
     const animation = (input.authoredScene.rig as { animation: { frames: Binding; motion: Binding } }).animation;
     const motionSeams = readComposedMotionSeams(dir, from, destination, animation.frames, input.takeDuration, inventory, snapshots);
     const bindings = [{ path: spec, sha256: sha256(bytes) }, doc.scene as Binding, input.source, rig.model, animation.frames, animation.motion,
       ...rigFiles, ...input.registered.map(({ path, sha256 }) => ({ path, sha256 }))];
-    return { built_with: {}, built_from: [...new Map(bindings.map(binding => [binding.path, binding])).values()], run: run.binding,
+    const builtWith: JsonObject = partsVersion === undefined ? {} : { '@rig-c/parts': partsVersion };
+    return { built_with: builtWith, built_from: [...new Map(bindings.map(binding => [binding.path, binding])).values()], run: run.binding,
       report: check.binding, takeDuration: input.takeDuration, ...(motionSeams ? { motion_seams: motionSeams } : {}) };
   } catch (error) { return transitionError(error); }
 }

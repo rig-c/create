@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, 
 import { join } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { run } from './helpers.ts';
@@ -14,14 +14,15 @@ const scenePath = 'specs/direction/compose-scene.json';
 const reportPath = `${from}/${COMPOSE_CHECK_PATH}`;
 const rigRemedy = 'fix the rig, rebuild and repeat the rig step';
 
-function postFixture(): string {
+function postFixture(stageRetainedDirection = false): string {
   const dir = fixture(project => {
     project.stage = 'post';
     project.advances = arr(project.advances).filter(move => !['direction-review', 'accepted'].includes(String(obj(move).stage)));
     project.signoffs = arr(project.signoffs).filter(signoff => obj(signoff).stage !== 'direction-review');
     delete obj(project.current).direction;
   }, 'example-current/project.json');
-  rmSync(join(dir, 'outputs/direction'), { recursive: true });
+  if (stageRetainedDirection) renameSync(join(dir, 'outputs/direction'), join(dir, from));
+  else rmSync(join(dir, 'outputs/direction'), { recursive: true });
   return dir;
 }
 
@@ -98,6 +99,34 @@ test('#1239 a missing direction output folder points to staging and running Part
   expect(directionMoves(dir)).toContainEqual(expect.objectContaining({
     role: 'producer', command: expect.stringContaining(`rig-parts compose --scene ${scenePath} --out ${from}`),
   }));
+});
+
+test('#1500 next offers the record command for a valid staged compose receipt', () => {
+  const dir = postFixture(true);
+  expect(directionMoves(dir)).toEqual([expect.objectContaining({
+    command: expect.stringContaining(`--from ${from} --direction ${CURRENT_DIRECTION_PATH}`),
+  })]);
+});
+
+test.each([true, false])('#1500 next reports an invalid staged compose receipt with check present = %s', hasCheck => {
+  const dir = postFixture(true);
+  const path = `${from}/${COMPOSE_RUN_PATH}`;
+  const malformed = JSON.stringify({ ...read(dir, path), parts_version: '7.4.2' });
+  writeFileSync(join(dir, path), malformed);
+  if (!hasCheck) rmSync(join(dir, reportPath));
+  const before = readFileSync(join(dir, 'project.json'));
+
+  const text = nextCommand([dir], now).stdout;
+  expect(text).toContain(`DIRECTION_COMPOSE_RUN: ${path}:`);
+  expect(text).toContain(`Preserve ${from} by moving the whole tree to an unused path`);
+  const json = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
+  const moves = json.moves.filter(move => move.field === 'current.direction');
+  expect(moves).toHaveLength(1);
+  expect(moves[0]).toMatchObject({ role: 'producer', command: null });
+  expect(moves[0]!.act).toContain(`DIRECTION_COMPOSE_RUN: ${path}:`);
+  expect(moves[0]!.act).toContain(`Preserve ${from} by moving the whole tree to an unused path`);
+  expect(readFileSync(join(dir, path), 'utf8')).toBe(malformed);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
 
 test.each([['leaf'], ['parent']])('#1239 record direction keeps RECORD_FROM_INVALID for an absent output behind a %s symlink', link => {

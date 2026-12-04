@@ -2,7 +2,8 @@
 import { afterEach, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { collectItems, type CheckReport } from '../src/check.ts';
 import { loadedPartsIdentity } from '../src/job-publication.ts';
@@ -643,6 +644,48 @@ test.each(['rigging-interview', 'post-interview'])('first unanswered %s question
   const step = stage === 'rigging-interview' ? 'motion' : 'camera';
   await reviseAfterAnswer(root, step, `The ${step} definition still fits the recorded synthetic choice.`);
   await checked(root);
+}, 30_000);
+
+test('#1429 --questions publishes unanswered parts choices under a proposed parts plan', async () => {
+  const container = realpathSync(mkdtempSync(join(tmpdir(), 'create-pending-parts-')));
+  const root = join(container, 'project');
+  roots.push(root, container);
+  const initialized = Bun.spawnSync([process.execPath, CLI, 'init', root, '--no-install', '--owner-language', 'en',
+    '--painting', join(import.meta.dir, '../templates/example-current/inputs/painting.png'),
+    '--origin', 'Synthetic painting.', '--projects-root', container]);
+  expect(initialized.exitCode, initialized.stderr.toString()).toBe(0);
+  mkdirSync(join(root, 'plans'));
+  writeFileSync(join(root, 'plans/parts.md'), 'Build a standing character and preserve the paint.\n');
+  const plan = await cli(root, ['plan', 'propose', 'parts', root, '--file', 'plans/parts.md', '--by', 'agent']);
+  expect(plan.exit, plan.stderr).toBe(0);
+
+  const project = read(root);
+  mkdirSync(join(root, 'evidence/interview'), { recursive: true });
+  const questions = ['rig_type', 'reference'];
+  for (const question of questions) {
+    const filename = `example-${question.replaceAll('_', '-')}.json`;
+    const set = JSON.parse(readFileSync(join(import.meta.dir, '../templates/example-interview-options', filename), 'utf8')) as JsonObject;
+    stampOptionSet(root, project, set);
+    const path = `evidence/interview/${filename}`;
+    writeFileSync(join(root, path), JSON.stringify(set));
+    const registered = await cli(root, ['interview-options', question, root, '--file', path]);
+    expect(registered.exit, registered.stderr).toBe(0);
+  }
+
+  const { url } = await open(root, ['--questions']);
+  const { head, asks } = await publication(root, url, 0);
+  expect(head.source).toMatchObject({ subject: 'option-set', selection: { sets: questions.map(questionId => ({ questionId })) } });
+  expect(asks).toEqual([]);
+  for (const question of questions) {
+    expect(collectItems(read(root), { collection: null }).find(item => item.id === question)).toMatchObject({
+      state: { state: 'silent' }, record: { pending_options: expect.any(Object) },
+    });
+  }
+  const check = await cli(root, ['interview', '--check', root, '--json']);
+  expect(check.exit).toBe(1);
+  expect((JSON.parse(check.stdout) as CheckReport).refusals).toContainEqual(expect.objectContaining({
+    code: 'INTERVIEW_VALUE_UNANSWERED', path: 'interview.framing[rig_type].answer',
+  }));
 }, 30_000);
 
 test('post-interview --questions opens two pending sets on the same rig', async () => {

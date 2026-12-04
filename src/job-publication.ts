@@ -27,7 +27,7 @@ import {
   withCandidateProject,
 } from './collection-binding-reader.ts';
 import { choiceAdoption, optionContextFiles, optionFile, pendingInterviewOptionsPath, validateContext } from './choices.ts';
-import { canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
+import { canonicalProjectStage, hasStageOrder, interviewStageOfGuide, isOpenInterviewStage, isUnansweredCodeReadValue, PAUSED_STAGE, PROJECT_STAGE_ORDER, silentInterviewItems, stageIndex, stepCoveredByApproval } from './stages.ts';
 import { guideSignoffMatcher, staleSignoffAnswer } from './signoff-answers.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { humanReviewVerdicts } from './review.ts';
@@ -480,8 +480,19 @@ export function readRecordPublished({ root, record, result, phase, parts: sealed
     const coversPlanDate = (finding: Finding, stage: string | null): boolean => finding.code !== 'PLAN_STEP_PREDATES_ANSWER'
       || (result.kind === 'plan' && steps.some(step => finding.path === `plan.steps[${String(step.id)}]`
         && stepCoveredByApproval(project, step, stage)));
+    // A question page can collect a choice before the current stage's plan has
+    // all of its code-read values. Earlier stages' missing values still block.
+    const openValues = new Set<string>();
+    const splitOrder = hasStageOrder(project);
+    if (result.kind === 'option-set' && isOpenInterviewStage(report.effective_stage)) {
+      for (const item of items) {
+        if (interviewStageOfGuide(item.id, item.kind === 'post', splitOrder) === report.effective_stage
+          && isUnansweredCodeReadValue(project, item)) openValues.add(item.path);
+      }
+    }
     const scopedRefusals = report.refusals.filter(finding => coversPlanDate(finding, report.effective_stage)
-      && (finding.code !== 'INTERVIEW_INCOMPLETE' || !openQuestions.has(finding.path)));
+      && (finding.code !== 'INTERVIEW_INCOMPLETE' || !openQuestions.has(finding.path))
+      && (finding.code !== 'INTERVIEW_VALUE_UNANSWERED' || !openValues.has(finding.path)));
     const stalePlan = scopedRefusals.find(finding => finding.code === 'PLAN_STEP_PREDATES_ANSWER');
     if (stalePlan) refuse(stalePlan.code, stalePlan.message);
     const canResign = result.kind === 'plan' && !pausedPlan

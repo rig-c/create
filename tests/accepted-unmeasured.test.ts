@@ -147,24 +147,32 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
   const acceptance = accept(dir);
   expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted' });
   expect(acceptance.unmeasured).toEqual(expected);
-  expect(handoffJson(dir).unmeasured).toEqual(expected);
+  const rigSource = reportSource(dir, project, 'rig');
+  const passing = [
+    ...['gate', 'loop', 'seam', 'BREATH_VISIBLE', 'STILL_REGIONS_DARK', 'ANIMATIONS_DO_NOT_FOLD', 'SETUP_MATCHES_PAINTING']
+      .map(name => ({ name, status: 'PASS', ...rigSource, field: `bar_outcomes.${name}` })),
+    ...['gate', 'loop', 'ANIMATIONS_DO_NOT_FOLD']
+      .map(name => ({ name, status: 'PASS', ...direction, field: `bar_outcomes.${name}` })),
+  ];
+  const json = handoffJson(dir);
+  expect(json.unmeasured).toEqual(expected);
+  expect(json.measured).toEqual(passing);
   const text = handoffCommand([dir], EXAMPLE_NOW);
   expect(text.exit).toBe(0);
   const lines = text.stdout.split('\n');
   const rig = obj(obj(project.current).rig);
   expect(lines[0]).toBe(`handoff: post work is on current.rig recorded at ${rig.at}`);
   expect(lines[1]).toBe(`  recorded files: ${arr(rig.files).length} (use --json for paths and SHA-256 hashes)`);
-  expect(lines).toHaveLength(2 + expected.length);
-  const names = new Map(expected.map(({ name, status }) => [name, status]));
-  for (const [name, status] of names) {
-    const count = expected.filter(row => row.name === name && row.status === status).length;
-    expect(lines.filter(line => line.includes(name) && line.includes(status)), name).toHaveLength(count);
-  }
+  expect(lines.slice(2)).toEqual([
+    ...passing.map(row => `  ${row.name}: PASS (${row.report}#${row.field})`),
+    ...expected.map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`),
+  ]);
   expect(text.stdout).not.toContain('RECOMPOSITE_HOLES');
 
   // Handoff reads the recorded receipt even when the report it came from changes.
   appendFileSync(join(dir, direction.report), '\n');
   expect(handoffJson(dir).unmeasured).toEqual(expected);
+  expect(handoffJson(dir).measured).toEqual(passing.filter(row => row.report === rigSource.report));
 });
 
 test('synthetic Parts 2.73 legacy report shape preserves its top-level SKIP rows', () => {

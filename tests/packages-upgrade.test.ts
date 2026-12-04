@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -8,11 +8,13 @@ import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from '../src/pi
 import { readTemplate } from '../src/templates.ts';
 import { checkProject, formatReport, type CheckReport } from '../src/check.ts';
 import { Refusal } from '../src/refusal.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, STAGE_VALUES } from '../src/stages.ts';
 import { tempDir } from './helpers.ts';
 import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { runChildSync, testTimeoutWithChild } from './child-deadline.ts';
+import { seedFixtureInstallCache } from './fixture-install-cache.ts';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW } from '../scripts/example-time.ts';
 
 const roots: string[] = [];
@@ -27,10 +29,12 @@ const PUBLISH_READINESS_TIMEOUT_MS = 25_000;
 function createOverrides(): Record<string, string> {
   if (!packedCreate) {
     const packedCreateDir = newPackedCreateDir();
-    const pack = Bun.spawnSync(['npm', 'pack', '--pack-destination', packedCreateDir], { cwd: join(import.meta.dir, '..'), stdout: 'pipe', stderr: 'pipe' });
+    const pack = runChildSync(['npm', 'pack', '--pack-destination', packedCreateDir], {
+      cwd: join(import.meta.dir, '..'), timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS,
+    });
     // Read the tarball from the destination, not npm's stdout: its shape differs between npm versions.
     const packed = readdirSync(packedCreateDir).filter((name) => name.endsWith('.tgz'));
-    if (pack.exitCode !== 0 || packed.length !== 1) throw new Error(`npm pack failed (exit ${pack.exitCode}, ${packed.length} tarballs): ${pack.stderr.toString()}`);
+    if (pack.code !== 0 || packed.length !== 1) throw new Error(`npm pack failed (exit ${pack.code}, ${packed.length} tarballs): ${pack.stderr}`);
     packedCreate = join(packedCreateDir, packed[0]!);
   }
   return { [CREATE_PACKAGE]: `file:${packedCreate}` };
@@ -45,16 +49,31 @@ const pins = {
   '@rig-c/review': releaseReviewPin,
 };
 const legacyPins = { ...PINNED_PACKAGES, '@rig-c/review': '4.22.0' };
+const olderSyntheticPins = { ...pins, '@rig-c/parts': '2.23.4', '@rig-c/review': '4.7.0' };
+
+function fixtureManifest(dependencies: Record<string, string>): string {
+  return `${JSON.stringify({ name: 'synthetic-project', private: true, type: 'module', dependencies, overrides: createOverrides() }, null, 2)}\n`;
+}
+
+// Register suite cleanup at file scope so the cache survives beforeAll.
+const legacyCacheRoot = tempDir('rig-create-install-cache-', { scope: 'suite' });
+let legacyInstallEnv: Record<string, string | undefined>;
+beforeAll(() => {
+  const manifest = fixtureManifest(olderSyntheticPins);
+  legacyInstallEnv = seedFixtureInstallCache(legacyCacheRoot, '#1394 legacy package upgrade', manifest, process.env, LEGACY_INSTALL_TIMEOUT_MS);
+}, testTimeoutWithChild(FIXTURE_INSTALL_TIMEOUT_MS, LEGACY_INSTALL_TIMEOUT_MS));
+
 function fixture(dependencies: Record<string, string>) {
   const dir = tempDir(); roots.push(dir);
   const project = readTemplate('project.json');
   const bytes = `${JSON.stringify(project, null, 2)}\n`;
   writeFileSync(join(dir, 'project.json'), bytes);
-  writeFileSync(join(dir, 'package.json'), `${JSON.stringify({ name: 'synthetic-project', private: true, type: 'module', dependencies, overrides: createOverrides() }, null, 2)}\n`);
+  const manifest = fixtureManifest(dependencies);
+  writeFileSync(join(dir, 'package.json'), manifest);
   mkdirSync(join(dir, 'node_modules'));
   writeFileSync(join(dir, 'node_modules/sentinel'), 'original-install');
   writeFileSync(join(dir, 'bun.lock'), 'original-lock\n');
-  return { dir, bytes };
+  return { dir, bytes, manifest };
 }
 function refusal(fn: () => unknown, code: string) {
   try { fn(); throw new Error('expected refusal'); } catch (error) { expect(error).toBeInstanceOf(Refusal); expect((error as Refusal).code).toBe(code); }
@@ -91,15 +110,19 @@ test('malformed present history has the same named refusal in writer and project
 });
 
 test('an older synthetic project upgrades all release pins and changes only the pin lines and package_upgrades on a formatted record', () => {
-  const { dir, bytes } = fixture({ ...pins, '@rig-c/parts': '2.23.4', '@rig-c/review': '4.7.0' });
-  const manifest = `${JSON.stringify({ name: 'synthetic-project', private: true, type: 'module', dependencies: { ...pins, '@rig-c/parts': '2.23.4', '@rig-c/review': '4.7.0' }, overrides: createOverrides() }, null, 2)}\n`;
-  writeFileSync(join(dir, 'package.json'), manifest);
+  const { dir, bytes, manifest } = fixture(olderSyntheticPins);
   rmSync(join(dir, 'bun.lock'));
-  const install = runChildSync([process.execPath, 'install', '--ignore-scripts'], { cwd: dir, timeoutMs: LEGACY_INSTALL_TIMEOUT_MS });
-  expect(install.code).toBe(0);
+  const install = runChildSync([process.execPath, 'install', '--ignore-scripts', '--offline'], {
+    cwd: dir, env: legacyInstallEnv, timeoutMs: LEGACY_INSTALL_TIMEOUT_MS,
+  });
+  expect(install.code, install.stderr).toBe(0);
   expect(JSON.parse(readFileSync(join(dir, 'node_modules/@rig-c/parts/package.json'), 'utf8')).version).toBe('2.23.4');
-  const result = packagesCommand(['upgrade', dir, '--by', 'operator'], EXAMPLE_NOW);
-  expect(result).toContain('package_upgrades[0]');
+  const upgrade = runChildSync([
+    process.execPath, ...jobRuntimeExecArgv(), join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString(),
+    'packages', 'upgrade', dir, '--by', 'operator',
+  ], { cwd: dir, env: legacyInstallEnv, timeoutMs: FIXTURE_INSTALL_TIMEOUT_MS });
+  expect(upgrade.code, upgrade.stderr).toBe(0);
+  expect(upgrade.stdout).toContain('package_upgrades[0]');
   const nextManifest = readFileSync(join(dir, 'package.json'), 'utf8');
   expect(nextManifest).toBe(manifest.replace('2.23.4', pins['@rig-c/parts']).replace('4.7.0', pins['@rig-c/review']));
   const beforeLines = manifest.split('\n');

@@ -1029,8 +1029,15 @@ test('#1370 next warns, offers the resolving moves and withholds handoff when th
     `rig-create job close ${shellWord(root)}`,
   ];
   expect(report.moves.slice(0, 2).map((move: { command: string | null }) => move.command)).toEqual(resolving);
-  expect(report.moves.slice(2)).toEqual(liveReport.moves.filter((move: { command: string | null }) => !isHandoff(move)));
-  expect(report.awaits).toEqual([...liveReport.awaits, 'review_comments']);
+  // The reachable host offered its own job close before handoff; the resolving close replaces it.
+  const keptOpen = { role: 'agent', field: 'review_job', awaits: 'review_job', command: `rig-create job close ${shellWord(root)}`,
+    act: "Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it." };
+  const liveHandoff = liveReport.moves.findIndex(isHandoff);
+  expect(liveReport.moves[liveHandoff - 1]).toEqual(keptOpen);
+  expect(liveReport.awaits.at(-1)).toBe('review_job');
+  expect(report.moves.slice(2)).toEqual(liveReport.moves.filter((move: { command: string | null }, index: number) =>
+    !isHandoff(move) && index !== liveHandoff - 1));
+  expect(report.awaits).toEqual([...liveReport.awaits.slice(0, -1), 'review_comments']);
   expect(text.stdout).toContain(`job close ${shellWord(root)}`);
 }, 15_000);
 

@@ -479,7 +479,8 @@ test.each([false, true])('#1506 accepting on a bound job names job close before 
     expect(JSON.parse(checked.stdout)).toMatchObject({ ok: true });
   }
   const next = await nextMoves(root);
-  expect(next.moves.map(move => move.command)).toEqual([close, handoff]);
+  // next prints the handoff move in its JSON form.
+  expect(next.moves.map(move => move.command)).toEqual([close, `${handoff} --json`]);
   expect(next.moves[0]!.act).toBe("Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it.");
   const text = await cli(root, ['next', root]);
   expect(text.exit, text.stderr || text.stdout).toBe(0);
@@ -497,7 +498,7 @@ test.each([false, true])('#1506 accepting on a bound job names job close before 
     expect(report).toMatchObject({ ok: true });
     expect(report.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: DIRECTION_UNPUBLISHED }));
   }
-  expect((await nextMoves(root)).moves.map(move => move.command)).toEqual([handoff]);
+  expect((await nextMoves(root)).moves.map(move => move.command)).toEqual([`${handoff} --json`]);
 }, 30_000);
 
 test('#1506 stopping the host without closing the job refuses and names job open and job close', async () => {

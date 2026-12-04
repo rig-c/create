@@ -509,6 +509,9 @@ if (process.argv[2] === '--render-picked-candidate') {
   // Register suite cleanup before running either test so the second can copy the seed.
   const unsignedRoot = tempDir('rig-create-current-unsigned-', { scope: 'suite' });
   let unsignedReplay: Readonly<{ dir: string; result: Readonly<Run> }> | undefined;
+  // The walk accepts on its live Review job, so advance accepted names the job close before handoff.
+  const acceptedNotice = (dir: string) =>
+    `next: rig-create job close ${shellWord(dir)} ends the Review job; the acceptance's direction publication citation stays valid. Then run rig-create handoff ${shellWord(dir)}.\n`;
 
   function getUnsignedReplay(): NonNullable<typeof unsignedReplay> {
     if (unsignedReplay) return unsignedReplay;
@@ -517,7 +520,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     const result = run([process.execPath, import.meta.path, '--replay-current-example', walkRoot, '--skip-signoffs'], unsignedRoot, gitEnv());
     const seed = { dir: join(walkRoot, 'example-current'), result };
     // Keep the accepted tree as a copy source. Each amendment writes to its own project.
-    if (result.code === 0 && result.stderr === '') unsignedReplay = seed;
+    if (result.code === 0 && result.stderr === acceptedNotice(seed.dir)) unsignedReplay = seed;
     return seed;
   }
 
@@ -598,16 +601,16 @@ if (process.argv[2] === '--render-picked-candidate') {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay')], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toBe('');
+    expect(result.stderr).toBe(acceptedNotice(join(root, 'replay', 'example-current')));
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
     expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 
   test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs', () => {
-    const { result } = getUnsignedReplay();
+    const { dir, result } = getUnsignedReplay();
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toBe('');
+    expect(result.stderr).toBe(acceptedNotice(dir));
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
     expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd());

@@ -35,13 +35,14 @@ test('weighted plans partition the current Bun file inventory deterministically 
     expect(plan).toHaveLength(SHARD_COUNT);
   }
 
-  const newFiles = ['z.test.ts', 'a.test.ts', 'nested/b_spec.js', 'c.test.ts'];
+  const newFiles = ['z.test.ts', 'a.test.ts', 'nested/b_spec.js', 'c.test.ts', 'd.test.ts'];
   const inventory = [...CONTROL_FILES, ...newFiles];
   const weights = { 'a.test.ts': 3000, 'z.test.ts': 5000 };
   const plan = planShards(inventory, weights);
   expect(planShards([...inventory].reverse(), weights)).toEqual(plan);
   expect(plan.flatMap(shard => shard.files).sort()).toEqual(inventory.sort());
   expect(plan.some(shard => shard.estimatedMs === 5000 && shard.files.includes('z.test.ts'))).toBe(true);
+  expect(() => planShards([...CONTROL_FILES, ...newFiles.slice(0, -1)], weights)).toThrow('CI shard 6 is empty');
   expect(() => planShards([...inventory, 'a.test.ts'], weights)).toThrow('duplicate files');
   expect(() => planShards(newFiles, weights)).toThrow('CI control file missing');
 });
@@ -122,7 +123,10 @@ test('receipt verification joins consumer and child coverage and rejects incompl
   const required = readRequiredSourceTests(root).filter(entry => CONTROL_FILES.some(file => file === entry.file));
   write(dir, 'scripts/source-ci-tests.json', JSON.stringify(required));
   const entries = readRequiredSourceTests(dir);
-  const files = new Set([...CONTROL_FILES, ...entries.map(entry => entry.file), ...consumerCases.map(entry => entry.file)]);
+  const files = new Set([
+    ...CONTROL_FILES, ...entries.map(entry => entry.file), ...consumerCases.map(entry => entry.file),
+    'tests/receipt-other-a.test.ts', 'tests/receipt-other-b.test.ts',
+  ]);
   for (const file of files) write(dir, file, '');
   write(dir, 'scripts/ci-shard-timings.json', '{}');
 
@@ -176,6 +180,7 @@ test('the two workflow matrices match the planner and the single source-linked c
     steps: { if?: string; run?: string }[];
     strategy: { matrix: { shard: number[] }; 'fail-fast': boolean };
   };
+  expect(SHARD_COUNT).toBe(6);
   for (const [file, mode, gate] of [
     ['ci.yml', 'source', 'source-linked'],
     ['registry-check.yml', 'registry', 'check'],

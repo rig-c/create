@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 export type CiMode = 'source' | 'registry';
 
-export const SHARD_COUNT = 4;
+export const SHARD_COUNT = 6;
 export const CONTROL_SHARD = 1;
 export const CONTROL_FILES = ['tests/motion-seam-source.test.ts', 'tests/tmp-leak-check.test.ts'] as const;
 
@@ -68,8 +68,8 @@ export function planShards(files: readonly string[], weights: Readonly<Record<st
 export function readShardPlan(root: string, mode: CiMode): ShardPlan[] {
   const timings = JSON.parse(readFileSync(join(root, 'scripts/ci-shard-timings.json'), 'utf8')) as Record<string, Record<CiMode, number>>;
   const weights = Object.fromEntries(Object.entries(timings).map(([file, times]) => [file, times[mode]]));
-  // Source typecheck + lint took 33 s on run 47276616520 and run on shard 1.
-  return planShards(discoverTestFiles(root), weights, mode === 'source' ? 33_000 : 0);
+  // Source shard 1 spent 37 s on typecheck and 14 s on lint in run 47289601254.
+  return planShards(discoverTestFiles(root), weights, mode === 'source' ? 51_000 : 0);
 }
 
 export function requireExactFiles(expected: readonly string[], actual: readonly string[], context: string): void {

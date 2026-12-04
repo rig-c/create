@@ -120,7 +120,7 @@ that comment exists. Codex's own review of it does not count.
    No old release version string remains in current pin declarations.
    Source CI runs typecheck, lint and the full suite with isolated source
    links. The single required check, `source-linked`, verifies exact-name
-   coverage and child resolution across the four source shards. Registry `check`
+   coverage and child resolution across all six source shards. Registry `check`
    runs on main pushes, manual dispatches and PRs labelled `release` (the
    explicit Create release trigger), so a PR that breaks consumer-entry
    generation is caught on main, not on the PR.
@@ -148,12 +148,20 @@ that comment exists. Codex's own review of it does not count.
 
 ## CI test shards
 
-Both workflows assign whole test files to four shards using
-[`scripts/ci-shards.ts`](scripts/ci-shards.ts). The weights in
-[`scripts/ci-shard-timings.json`](scripts/ci-shard-timings.json) are summed
-per-file test milliseconds from source run 47276616520 and registry run
-47276135522. The planner discovers tests in the checkout, assigns new files
-a default weight, and uses the measured weights to balance the jobs.
+Both workflows assign whole test files to six shards using
+[`scripts/ci-shards.ts`](scripts/ci-shards.ts). The source weights in
+[`scripts/ci-shard-timings.json`](scripts/ci-shard-timings.json) sum the Bun
+test durations for each of the 251 files from source run `47289601254`
+(attempt 1, merge checkout `6f731293`), excluding nested test subprocesses.
+The run ended in failure and supplies timing observations. The planner also
+charges source shard 1 the 51 seconds measured there for typecheck and lint.
+
+The registry workflow skipped that PR head, so the 248 measured registry
+weights still come from run `47276135522`. Three files have source timings
+and use the 1,000 ms registry fallback, `tests/ci-shards.test.ts`,
+`tests/current-config-staleness.test.ts` and `tests/next-requirements.test.ts`.
+The planner discovers files in the checkout and uses the same 1,000 ms
+default for any newly discovered file without a weight for its mode.
 
 Source shard 1 owns the #1073 source-only test. Shard 1 in each workflow
 owns the standalone `tests/tmp-leak-check.test.ts` regression controls.

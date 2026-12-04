@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { consumerCases, guardConsumerCoverage, skippedTestNames, type ConsumerCase } from './consumer-ci.ts';
@@ -126,14 +126,16 @@ export function runCiSuite(
     if (shard) {
       command.push('--reporter=junit', `--reporter-outfile=${junit}`, ...shard.files.map(file => `./${file}`));
     }
-    const result = runTmpLeakCheck(command, {
+    // Only the suite itself should load the source child observer and other Bun preloads.
+    const bunOptions = Object.hasOwn(extraEnv, 'BUN_OPTIONS') ? extraEnv.BUN_OPTIONS : process.env.BUN_OPTIONS;
+    const tee = [process.execPath, '--no-env-file', join(import.meta.dir, 'ci-suite-tee.ts'), stdout, stderr, ...command];
+    const result = runTmpLeakCheck(tee, {
       cwd: root,
       env: { ...extraEnv, RIG_CREATE_CONSUMER_REGISTRATIONS: registrations,
+        BUN_OPTIONS: undefined, RIG_CREATE_CI_TEE_BUN_OPTIONS: bunOptions,
         ...(mode === 'source' ? { RIG_CREATE_SOURCE_CI: '1', RIG_CREATE_NETWORK: '1' } : {}) },
-      stdout: Bun.file(stdout), stderr: Bun.file(stderr),
     });
     const output = `${readFileSync(stdout, 'utf8')}\n${readFileSync(stderr, 'utf8')}`;
-    writeSync(1, output);
     const skipped = skippedTestNames(output);
     const label = shard ? `shard ${shard.id}` : 'suite';
     const summary = `### ${mode} ${label}\nSkipped cases: ${skipped.size}\n${[...skipped].map(name => {

@@ -317,6 +317,7 @@ interface RecordDetails {
   extra_bound?: FileHash[];
   run?: JsonObject;
   report?: JsonObject;
+  motion_seams?: JsonObject;
   rebuild?: JsonObject;
 }
 
@@ -927,7 +928,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       const direction = readDirectionOutput(dir, project, from, options['--direction']!, byPath, snapshots, now);
       const seamProblem = finding ?? (policy && directionLoopSeamFindings(dir, policy, byPath, from, direction.report, direction.takeDuration)[0]);
       if (seamProblem) refuse(seamProblem.code, seamProblem.message);
-      stagedDirectionSeam = policy !== undefined;
+      stagedDirectionSeam = policy !== undefined || direction.motion_seams !== undefined;
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
       details = kind === 'motion' ? recordMotion(dir, project, from, byPath) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
@@ -942,6 +943,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       built_from: details.built_from.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
+      ...(details.motion_seams ? { motion_seams: details.motion_seams } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
       ...(replacement ? { replacement: replacement.replacement } : {}),
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),

@@ -419,7 +419,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
       `  recorded files: ${h.files.length} (use --json for paths and SHA-256 hashes)`,
-      ...(h.unmeasured ?? []).map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
+      ...(h.unmeasured ?? []).map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`)].join('\n'),
     exit: 0,
   };
   const still = h.still;

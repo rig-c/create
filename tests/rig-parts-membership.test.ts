@@ -9,6 +9,7 @@ import { commentEntry } from '../src/comment-record.ts';
 import { isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
@@ -205,7 +206,7 @@ test.each([[0, false], [1, true]] as const)('split rig review with %i changed pa
     source: {
       sourceHash: sha256('synthetic source'), projectHash: projectSha, package: { id: 'create', revision: 'synthetic' },
       selector: result.selector, model: null, direction: null, optionSet: null, plan: null, appliedResult: null,
-      parts: { enumeratorVersion: '2.72.0', manifest: { path, sha256: shown }, images },
+      parts: { enumeratorVersion: PINNED_PACKAGES['@rig-c/parts'], manifest: { path, sha256: shown }, images },
     },
     value: { comments: [{ text: 'The displayed Parts are ready.' }] },
   });

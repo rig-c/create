@@ -6,6 +6,7 @@ import { checkProject } from '../src/check.ts';
 import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
 import { interviewCommand as interviewRead } from '../src/interview.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
@@ -432,7 +433,7 @@ test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes'
   expect(normalize(check.stderr ?? '')).toBe('');
   expect(normalize(check.stdout)).toBe([
     'interview --check: <project>',
-    '  @rig-c/parts 2.72.0 (CONFIG_SECTIONS): 7 waypoints (seethrough, assemble, bones, meshes, constraints, turn, motion), 1 post items',
+    `  @rig-c/parts ${PINNED_PACKAGES['@rig-c/parts']} (CONFIG_SECTIONS): 7 waypoints (seethrough, assemble, bones, meshes, constraints, turn, motion), 1 post items`,
     '  stage parts',
     'clean: 0 warnings; the record is complete for stage parts',
     'invariants: 0 entries, 12 gaps (translated from the guide; not a rig check)',

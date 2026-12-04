@@ -27,6 +27,7 @@ import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.
 import { withProjectRestore } from './project-carry.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
+import { rigKeypointsReceiptFinding } from './rig-keypoints-receipt.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -1365,6 +1366,10 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   const rig = nodes.get('rig');
+  if (rig) {
+    const finding = rigKeypointsReceiptFinding(dir, rig, () => currentRigConfigBinding(dir, project));
+    if (finding) refusals.push(finding);
+  }
   if (motion) {
     const at = Date.parse(String(motion.at));
     const findingsForDate = at < Date.parse(MOTION_PLAN_FACTS_SINCE) ? warnings : refusals;

@@ -1,0 +1,17 @@
+{
+  "spec": "spine-parts-keypoints/1",
+  "space": { "units": "painting-px", "origin": "top-left", "y": "down" },
+  "width": 128,
+  "height": 128,
+  "source": "Synthetic pose for the rig receipt contract",
+  "people": [
+    {
+      "id": "synthetic",
+      "joints": {
+        "neck": { "state": "observed", "at": [64, 46] },
+        "l_hip": { "state": "observed", "at": [78, 82] },
+        "r_hip": { "state": "observed", "at": [50, 82] }
+      }
+    }
+  ]
+}

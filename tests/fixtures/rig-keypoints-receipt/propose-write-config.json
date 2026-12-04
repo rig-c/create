@@ -1,0 +1,12 @@
+{
+  "spec": "rig-parts-propose-write-config/1",
+  "operation": "propose --write-config",
+  "keypoints": {
+    "file": "keypoints.json",
+    "sha256": "ead8741cfd830386aa789865ac3bd195bb37d2ddcdb774c474f440b2e7c44334"
+  },
+  "config": {
+    "file": "config.json",
+    "sha256": "03bcce31341844dc3cffff836caa947720748dc8741be404be90af07b0090290"
+  }
+}

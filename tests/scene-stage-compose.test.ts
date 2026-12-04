@@ -1,10 +1,10 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { outputSetHash, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
 import { currentComposeBuildMatches } from '../src/scene-stage-compose.ts';
@@ -34,7 +34,7 @@ function postFixture(): string {
 }
 
 test('next offers the staging writer before compose and the writer copies the exact recorded files', () => {
-  const dir = postFixture();
+  const dir = realpathSync(postFixture());
   const inventory = treeFiles(dir, build);
   const original = read(dir, 'project.json');
   renameSync(join(dir, build), join(dir, 'derived/prior'));
@@ -54,11 +54,39 @@ test('next offers the staging writer before compose and the writer copies the ex
     command: expect.stringContaining(`rig-parts compose --scene ${source} --out outputs/direction.next`),
     field: 'current.direction', role: 'producer',
   })]);
+  const request = 'outputs/direction.next.motion-seams-request.json';
+  const compose = moves()[0]?.command;
+  expect(compose).toEndWith(` --motion-seams ${request}`
+    + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
+    + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
+    + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
+  const bin = join(dir, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, 'rig-parts'), '#!/bin/sh\nexit 97\n', { mode: 0o700 });
+  const cli = nextCommand([dir, '--json'], now);
+  expect(cli.exit, cli.stderr).toBe(0);
+  expect(JSON.parse(cli.stdout).moves).toContainEqual(expect.objectContaining({
+    field: 'current.direction', command: compose,
+    runnable_command: compose!.replaceAll('rig-parts compose ', 'bun x --no-install rig-parts compose '),
+  }));
+  rmSync(join(bin, 'rig-parts'));
   cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
   rmSync(join(dir, build), { recursive: true });
   expect(moves()[0]?.command).toBe(`rig-create scene stage-compose ${dir} --compose-scene ${source}`);
   expect(stage(dir)).toEqual(result);
-  expect(moves()[0]?.command).toBe(`rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json`);
+  const staged = 'outputs/direction.next';
+  const evidence = join(dir, staged, 'motion-seams');
+  const kept = join(dir, 'derived/prior-motion-seams');
+  renameSync(evidence, kept);
+  const incomplete = treeFiles(dir, staged);
+  expect(moves()).toEqual([expect.objectContaining({
+    command: null, role: 'producer', act: expect.stringContaining('DIRECTION_MOTION_SEAMS_MISSING'),
+  })]);
+  expect(moves()[0]?.act).toContain(`Preserve ${staged}`);
+  expect(treeFiles(dir, staged)).toEqual(incomplete);
+  expect(read(dir, 'project.json')).toEqual(original);
+  renameSync(kept, evidence);
+  expect(moves()[0]?.command).toBe(`rig-create record direction ${dir} --from ${staged} --direction specs/direction/direction.json`);
 });
 
 test('next and scene stage-compose accept the literal in-project build named by the scene', () => {

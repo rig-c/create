@@ -528,6 +528,61 @@ test('#1421 the CLI refuses unattested response files and stored closures cross 
   expect(nextProject(dir, testClock.now()).moves.some(move => move.field === 'comments[0]')).toBe(true);
 });
 
+function rigConfigComment(sealed: boolean) {
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const path = 'specs/rig/rig.json';
+  const before = writeDiskFile(dir, path, '{"pose":"before"}\n');
+  const act = buildCommentAct(dir, files);
+  const source = obj(act.source);
+  source.selector = { kind: 'current', output: 'rig', record: source.projectHash! };
+  if (sealed) source.files = [{ path, sha256: before }];
+  const actSha = ingestComment(dir, act);
+  const closeArgs = ['--close', '0', dir, '--act-sha256', actSha];
+  const closeAfter = (path: string, hash: string) => commentCommand(
+    [...closeArgs, '--after', `${path}=${hash}`], testClock.now(),
+  );
+  return { ...files, path, before, closeArgs, closeAfter };
+}
+
+test('#1485 a current rig comment closes on a changed config sealed by the Review act', () => {
+  const { dir, path, before, closeAfter } = rigConfigComment(true);
+  expect(obj(arr(load(dir).comments)[0]).saw).toContainEqual({ path, sha256: before });
+  expect(checkProject(dir).comments).toEqual([expect.objectContaining({ status: 'current', closed: false })]);
+  expectRefusedByteIdentical(dir, () => closeAfter(path, before), 'COMMENT_CLOSURE_INVALID');
+
+  const unrelated = 'evidence/comments/unsealed.json';
+  const after = writeDiskFile(dir, path, '{"pose":"after"}\n');
+  const unrelatedHash = writeDiskFile(dir, unrelated, '{"pose":"after"}\n');
+  expectRefusedByteIdentical(dir, () => closeAfter(unrelated, unrelatedHash), 'COMMENT_CLOSURE_RESPONSE_UNATTESTED');
+  expectRefusedByteIdentical(dir, () => closeAfter(path, '0'.repeat(64)), 'COMMENT_CLOSURE_INVALID');
+  expect(closeAfter(path, after).exit).toBe(0);
+  const checked = checkProject(dir);
+  expect(checked.refusals.filter(row => row.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: true })]);
+});
+
+test('#1485 an older rig comment cannot close on an unsealed config and can still close with no change', () => {
+  const { dir, path, closeArgs, closeAfter } = rigConfigComment(false);
+  const after = writeDiskFile(dir, path, '{"pose":"after"}\n');
+  expectRefusedByteIdentical(dir, () => closeAfter(path, after), 'COMMENT_CLOSURE_AFTER_UNRELATED');
+  expect(commentCommand([...closeArgs, '--no-change', '--reason', 'Keep the reviewed rig as is.'], testClock.now()).exit).toBe(0);
+  expect(checkProject(dir).comments).toEqual([expect.objectContaining({ status: 'current', closed: true })]);
+});
+
+test('#1485 a stored closure on a previously shown model checks without act seals', () => {
+  testClock.set(Date.parse(COMMENT_CLOSURE_RESPONSE_SINCE) - 1_000);
+  const { dir, modelPath, closeAfter } = rigConfigComment(false);
+  const after = writeDiskFile(dir, modelPath, '{"skeleton":"edited"}\n');
+  expect(closeAfter(modelPath, after).exit).toBe(0);
+  const stored = readFileSync(join(dir, 'project.json'));
+  const checked = checkProject(dir);
+  expect(checked.refusals.filter(row => row.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.warnings.filter(row => row.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
+  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: true })]);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(stored);
+});
+
 test('#1387 new unrelated closures refuse at any clock and retained closures cross the cutoff from WARN to refusal', () => {
   const cutoff = Date.parse(COMMENT_CLOSURE_AFTER_SINCE);
   testClock.set(cutoff - 2_000);

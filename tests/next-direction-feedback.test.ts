@@ -5,6 +5,7 @@ import { checkProject as checkCandidate, collectItems, interpretProjectStage } f
 import { optionContext } from '../src/choices.ts';
 import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { sha256, treeFiles } from '../src/current.ts';
+import { MOTION_SEAMS_FRAMES, MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
 import type { OpenDirectionComment } from '../src/feedback.ts';
 import { closeCreateJob, openCreateJob } from '../src/job-host.ts';
 import { readWriterBinding } from '../src/job-outbox.ts';
@@ -223,9 +224,9 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
   const donor = join(import.meta.dir, '../templates/example-remesh');
   cpSync(chain, dir, { recursive: true });
   const read = (path = 'project.json', root = dir): JsonObject => JSON.parse(readFileSync(join(root, path), 'utf8')) as JsonObject;
-  const put = (path: string, value: JsonObject): string => {
+  const put = (path: string, value: JsonObject | string | Buffer): string => {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
-    const bytes = `${JSON.stringify(value, null, 2)}\n`;
+    const bytes = typeof value === 'string' || Buffer.isBuffer(value) ? value : `${JSON.stringify(value, null, 2)}\n`;
     writeFileSync(join(dir, path), bytes);
     return sha256(bytes);
   };
@@ -449,8 +450,17 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     expect(next().moves).toContainEqual(expect.objectContaining({ command: `rig-create direction write ${dir} --file ${directionIntent}` }));
     put(directionIntent, { take: { duration: 4, loop: true }, citations });
     expect(directionCommand(['write', dir, '--file', directionIntent]).exit).toBe(0);
+    const from = 'outputs/direction.next';
+    const request = { spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps: 1 };
+    const requestPath = `${from}.motion-seams-request.json`;
     const compose = next();
     expectDirectionOnly(compose);
+    const composeCommand = compose.moves.find(move => move.field === 'current.direction')?.command;
+    expect(composeCommand).toContain(JSON.stringify(request));
+    expect(composeCommand).toEndWith(` --motion-seams ${requestPath}`
+      + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${from} --motion-seams ${requestPath} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
+      + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
+      + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
     expect(compose.moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
       command: expect.stringContaining(`rig-parts compose --scene ${composeScene} --out outputs/direction.next`),
       act: expect.stringContaining('project.json.versions[v4].verdicts[0]') }));
@@ -465,31 +475,71 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     writeFileSync(stagedCheck, stagedCheckBytes);
 
     // Stage a synthetic Parts receipt for the newly sealed scene, with its real input hashes.
-    const from = 'outputs/direction.next';
-    const modelPath = 'check/build/skeleton.model.json';
-    const modelHash = put(`${from}/${modelPath}`, read(`${frozen}/${modelPath}`));
+    const buildPath = 'check/build';
+    const adoptedBuild = 'outputs/v3/out/check/build';
+    const copyBuild = (file: string) => put(`${from}/${buildPath}/${file}`, readFileSync(join(dir, adoptedBuild, file)));
+    const modelHash = copyBuild('skeleton.model.json');
     const plateHash = sha256(readFileSync(join(dir, String(plate.image))));
     const consumedFiles = treeFiles(dir, build)
       .map(({ path, sha256 }) => ({ path: path.slice(build.length + 1), sha256 }))
       .filter(({ path }) => ['check/check.json', 'parts.json', 'rig/rig.json', 'rig/motion.json'].includes(path) || path.startsWith('rig/images/'));
-    put(`${from}/scene.json`, { spec: 'spine-parts-scene-report/1', scene: composeScene, canvas: composition.canvas!,
+    const sceneHash = put(`${from}/scene.json`, { spec: 'spine-parts-scene-report/1', scene: composeScene, canvas: composition.canvas!,
       characters: [{ ...composeCharacter, rig_size: [128, 128], shift: [0, 0] }], plates: [{ ...composePlate, sha256: plateHash }] });
     put(`${from}/compose-run.json`, { spec: 'rig-compose-run/1', scene: { path: composeScene, sha256: composeSceneHash },
       characters: [{ id: 'actor', build: composeCharacter.build, files: consumedFiles }], plate: null,
       plates: [{ name: plate.name!, path: composePlate.image, sha256: plateHash }] });
-    put(`${from}/check/check.json`, { spec: 'rig-parts-check/1', PASS: true, gate_spine_html_green: true,
+    const checkHash = put(`${from}/check/check.json`, { spec: 'rig-parts-check/1', PASS: true, gate_spine_html_green: true,
       build: { model_sha256: modelHash } });
+
+    const record = `rig-create record direction ${dir} --from ${from} --direction specs/direction/direction.json --answers-feedback 4:0`;
+    const incomplete = next();
+    expectDirectionOnly(incomplete);
+    expect(incomplete.open_direction_comments).toEqual([openComment]);
+    const hold = incomplete.moves.find(move => move.field === 'current.direction');
+    expect(hold).toMatchObject({ role: 'producer', command: null });
+    expect(hold?.act).toContain('DIRECTION_MOTION_SEAMS_MISSING');
+    expect(hold?.act).toContain(`Preserve ${from}`);
+    const stagedBefore = treeFiles(dir, from);
+    expect(() => recordCommand(record.split(' ').slice(2), testClock.now())).toThrow(expect.objectContaining({
+      code: 'DIRECTION_MOTION_SEAMS_MISSING',
+    }));
+    expect(readFileSync(recordPath)).toEqual(original);
+    expect(treeFiles(dir, from)).toEqual(stagedBefore);
+
+    // Only the consumer checks are under test. Bind the synthetic SKIP to the staged files and retained 1 fps PNGs.
+    const frames = Array.from({ length: 5 }, (_, index) => {
+      const name = `f${String(index).padStart(4, '0')}.png`;
+      const sha256 = put(`${from}/${MOTION_SEAMS_FRAMES}${name}`, readFileSync(join(dir, 'outputs/v3/idle/idle@1fps', name)));
+      return { index, time: index, path: `frames/${name}`,
+        viewport: { minX: 0, minY: 0, maxX: 64, maxY: 64, scale: 1, width: 64, height: 64 }, sha256 };
+    });
+    const inventoryHash = put(`${from}/${MOTION_SEAMS_INVENTORY}`, {
+      spec: 'rig-parts-motion-seams-frames/1', animation: request.animation, fps: request.fps, duration: 4, frame_count: frames.length, frames,
+    });
+    const partsJson = (value: JsonObject) => `${JSON.stringify(value, null, 1)}\n`;
+    const body = {
+      spec: 'rig-parts-motion-seams/1', core: '3.12.0', animation: request.animation, fps: request.fps,
+      frame_count: frames.length, inventory_sha256: inventoryHash, request_sha256: sha256(partsJson(request)),
+      sources: { model_sha256: modelHash, skeleton_sha256: copyBuild('skeleton.json'), atlas_sha256: copyBuild('skeleton.atlas'),
+        pages: [{ path: 'skeleton.png', sha256: copyBuild('skeleton.png') }], check_sha256: checkHash, scene_sha256: sceneHash },
+      required: false, pairs: [], unmeasured_roots: [],
+      verdict: { status: 'SKIP', reason: 'NO_DECLARED_PAIRS', measured: 0, skipped: 0, warning_frames: 0, failing_frames: 0 },
+    };
+    put(`${from}/${MOTION_SEAMS_REPORT}`, partsJson({ ...body, binding_sha256: sha256(partsJson(body)) }));
 
     const recording = next();
     expectDirectionOnly(recording);
     expect(recording.open_direction_comments).toEqual([openComment]);
     const command = recording.moves.find(move => move.field === 'current.direction')?.command;
-    expect(command).toBe(`rig-create record direction ${dir} --from ${from} --direction specs/direction/direction.json --answers-feedback 4:0`);
+    expect(command).toBe(record);
     tick();
     expect(recordCommand(command!.split(' ').slice(2), testClock.now()).exit).toBe(0);
 
     const saved = read();
-    expect(obj(obj(saved.current).direction).answers_feedback).toEqual([{ version: 4, verdict: 0 }]);
+    expect(obj(obj(saved.current).direction)).toMatchObject({
+      answers_feedback: [{ version: 4, verdict: 0 }],
+      motion_seams: { verdict: { status: 'SKIP', reason: 'NO_DECLARED_PAIRS' } },
+    });
     expect(saved.versions).toEqual(versions);
     expect(treeFiles(dir, 'outputs').filter(file => !file.path.startsWith('outputs/direction/'))).toEqual(retained);
     const closed = checkProject(dir);

@@ -25,10 +25,11 @@ import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
-import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
+import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunFinding, missingDirectionMotionSeamsError, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
+import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
 import { latestRigDraftVerdict } from './rig-draft-verdict.ts';
@@ -66,7 +67,8 @@ import {
 import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
-import { authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs.ts';
+import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
+import { isScratchBindingPath } from './scratch-bindings.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
@@ -1033,6 +1035,50 @@ function layersBinding(dir: string, project: JsonObject, folder: string, origina
     act: `The Layers export does not record its source. Replace ${source} with the PSD path from the actual export invocation or the PNG actually used by See-through. Register a PSD with rig-create input add before binding.` };
 }
 
+function readLayersExportSource(dir: string, folder: string): ReturnType<typeof layersExportSource> {
+  try { return layersExportSource(readFileSync(literalFile(dir, `${folder}/layers.json`))); }
+  catch { return undefined; }
+}
+
+function psdLayersBinding(dir: string, project: JsonObject, folder: string,
+  source: Exclude<ReturnType<typeof layersExportSource>, { kind: 'wrapper' } | undefined>): Pick<NextMove, 'command' | 'act'> {
+  const manifest = `${folder}/layers.json`;
+  if (source.kind === 'invalid-psd') {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: ${manifest} has invalid PSD source metadata. Restore the producer manifest or export the PSD again.` };
+  }
+  // Parts preserves the invocation spelling. Resolve it for the project-relative writers.
+  const path = relative(dir, resolve(dir, source.path)).split(sep).join('/');
+  if (!/\.psd$/i.test(path) || isAbsolute(path) || path.startsWith('../') || isScratchBindingPath(path)
+      || path.startsWith(`${folder}/`)) {
+    return { command: null, act: `${manifest} names PSD ${shellWord(source.path)}. Retain the PSD inside the project outside scratch/ and export it again from the project root.` };
+  }
+  const input = asArray(project.inputs).find(entry => isObject(entry) && entry.path === path);
+  const recordedHash = isObject(input) ? input.sha256 : undefined;
+  if (input !== undefined && (typeof recordedHash !== 'string' || recordedHash.toLowerCase() !== source.sha256)) {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: registered PSD ${shellWord(path)} has sha256 ${String(recordedHash)}, but ${manifest} records ${source.sha256}. Export again from the registered PSD or retain the intended PSD under a new registered path and export from that path.` };
+  }
+  let actualHash: string;
+  try { actualHash = sha256(readFileSync(literalFile(dir, path))); }
+  catch {
+    return { command: null, act: `${manifest} names PSD ${shellWord(path)}. Restore that project file with sha256 ${source.sha256}, then rerun next.` };
+  }
+  if (actualHash !== source.sha256) {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: PSD ${shellWord(path)} has sha256 ${actualHash}, but ${manifest} records ${source.sha256}. Restore the exported PSD bytes or export again from the intended registered PSD.` };
+  }
+  const word = shellWord(path.startsWith('-') ? `./${path}` : path);
+  if (input === undefined) {
+    return { command: `rig-create input add ${word} ${shellWord(dir)} --origin '<origin>'`,
+      act: `Register the PSD named by ${manifest} with its source origin, then rerun next to bind the Layers export.` };
+  }
+  return { command: layersBindingCommand(dir, folder, word), act: `Bind ${folder} to the registered PSD and sha256 named by ${manifest}.` };
+}
+
+function wrapperLayersBinding(dir: string, folder: string, manifest: string, original: string, flattenedPainting?: string) {
+  const painting = paintingLayersBinding(dir, folder, original, flattenedPainting);
+  return { ...painting,
+    act: `This export reads the Layers wrapper ${shellWord(manifest)}. Confirm that wrapper's painting lineage before binding. ${painting.act} For an authored PSD, use its direct export.` };
+}
+
 function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string, partsVersion?: string): NextMove {
   const field = 'plan.steps[seethrough]';
   const retained = 'inputs/layers';
@@ -1041,7 +1087,12 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     entry.kind === 'run' && typeof entry.path === 'string' && !isAbsolute(entry.path) ? [resolve(dir, entry.path)] : []));
   const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
   if (folder && !runs.has(join(dir, folder))) {
-    const binding = layersBinding(dir, project, folder, original, flattenedPainting);
+    const source = readLayersExportSource(dir, folder);
+    if (source && source.kind !== 'wrapper') {
+      return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, folder, source) };
+    }
+    const binding = source ? wrapperLayersBinding(dir, folder, source.path, original, flattenedPainting)
+      : layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
       act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
   }
@@ -1648,8 +1699,13 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     let act = assemblePreparation(project, full === undefined, head, spec, partsVersion).join('\n') || 'Assemble the prepared layers before checking and recording the parts.';
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
+      const exportSource = readLayersExportSource(dir, full);
+      if (exportSource && exportSource.kind !== 'wrapper') {
+        return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, full, exportSource) };
+      }
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const binding = layersBinding(dir, project, retainedLayers, original, flattenedPainting);
+      const binding = exportSource ? wrapperLayersBinding(dir, retainedLayers, exportSource.path, original, flattenedPainting)
+        : layersBinding(dir, project, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;
     }
@@ -1856,6 +1912,8 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
   }
 }
 
+const COMPOSE_MOTION_SEAMS_REQUIREMENTS = 'specs/direction/requirements.json';
+
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
   adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild): NextMove | undefined {
   const inProject = (command: string) => `(cd ${shellWord(dir)} && ${command})`;
@@ -2018,7 +2076,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
-  const compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${from}${flags}`;
+  let compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${shellWord(from)}${flags}`;
+  const frames = (input.authoredScene.rig as { animation: { frames: { path: string; sha256: string } } }).animation.frames;
+  const requireMotionSeams = now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
   const generatedScene = isGeneratedCompositionScene(input.source.path);
   const verifyStaging = () => rebuild || exactChat || generatedScene || stagedGeneratedCompositionRun(dir, from, snapshots);
@@ -2040,6 +2100,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       const path = `${root}/${COMPOSE_CHECK_PATH}`;
       const [problem] = directionLoopSeamFindings(dir, seam, inventory, from, { path, sha256: inventory.get(path) ?? null }, input.takeDuration);
       if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`, clip);
+    }
+    try {
+      const motionSeams = readComposedMotionSeams(dir, from, root, frames, input.takeDuration, undefined, snapshots);
+      if (requireMotionSeams && !motionSeams) throw missingDirectionMotionSeamsError();
+    } catch (error) {
+      if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+      return preserveStaging(`${error.code}: ${error.message}.`, clip);
     }
   } else {
     const composeFailure = missingComposeRunFinding(dir, from);
@@ -2077,11 +2144,35 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
       + ' Without measured seam evidence, the physics-on seam is unmeasured. If the plan promises seamless looping, declare the budget and verify the measured result meets it before claiming the take loops seamlessly.'
     : '';
+  let motionSeamsNote = '';
+  if (requireMotionSeams) {
+    try {
+      const fps = boundComposeSeamFps(dir, frames, snapshots);
+      const requirements = retouchPathExists(dir, COMPOSE_MOTION_SEAMS_REQUIREMENTS) ? COMPOSE_MOTION_SEAMS_REQUIREMENTS : undefined;
+      if (requirements) sceneBytes(dir, requirements, 'DIRECTION_MOTION_SEAMS_BINDING');
+      const request = shellWord(`${from}.motion-seams-request.json`);
+      const json = JSON.stringify({ spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps });
+      const requirementFlag = requirements ? ` --requirements ${shellWord(requirements)}` : '';
+      const verify = `rig-parts compose --verify-motion-seams ${shellWord(from)} --motion-seams ${request}`;
+      const verifiedSkip = '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$';
+      // Leave stderr live. The sentinel keeps command substitution from stripping stdout's trailing newlines.
+      // Catch verifier failures inside the substitution so sh -e cannot skip the sentinel.
+      // Leave the assignment unquoted so the project command renderer can qualify the nested Parts tool.
+      const verifyCommand = `(status=0; receipt=$(${verify} || { status=$?; printf .; exit "$status"; }; printf .) || status=$?; `
+        + 'receipt=${receipt%.}; printf \'%s\' "$receipt"; '
+        + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '${verifiedSkip}'; printf .)" ]; then exit 0; fi; exit "$status")`;
+      compose = `printf '%s\\n' ${shellWord(json)} > ${request} && ${compose}${requirementFlag} --motion-seams ${request} && ${verifyCommand}`;
+      motionSeamsNote = ` Verify the composed idle at ${fps} fps. After a bound PASS or verified SKIP, run next to get the record command. A verified SKIP records the reason as unmeasured. If the command fails, inspect the Parts diagnostics before recording.`;
+    } catch (error) {
+      if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+      return { role: 'producer', field, awaits: field, command: null, act: `${error.code}: ${error.message}.` };
+    }
+  }
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
-      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}${seamGuidance}` };
+      ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}${motionSeamsNote}`
+      : `Compose the scene bound by the direction spec${requireMotionSeams ? '.' : ', then record the staged direction.'} To restage the character build, run ${stage}.${clip}${seamGuidance}${motionSeamsNote}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -3044,9 +3135,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
         if (kind === 'motion' && finding.code.startsWith('MOTION_PLAN_')) return true;
+        if (stageIndex(effectiveStage) < stageIndex('post')) return false;
+        if (kind === 'direction' && finding.code === 'DIRECTION_MOTION_SEAMS_MISSING' && finding.path === 'current.direction.motion_seams') return true;
         const code = `${kind.toUpperCase()}_LOOP_SEAM_`;
-        return stageIndex(effectiveStage) >= stageIndex('post') && (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`)
-          && finding.path.startsWith(`${outputRoot(kind)}/`);
+        return (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`) && finding.path.startsWith(`${outputRoot(kind)}/`);
       }));
       const kind = repairKinds.includes('motion') ? 'motion' : 'direction';
       if (!repairKinds.includes(undefined) && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE'

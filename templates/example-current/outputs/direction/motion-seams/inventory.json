@@ -1,0 +1,84 @@
+{
+ "spec": "rig-parts-motion-seams-frames/1",
+ "animation": "idle",
+ "fps": 1,
+ "duration": 4,
+ "frame_count": 5,
+ "frames": [
+  {
+   "index": 0,
+   "time": 0,
+   "viewport": {
+    "minX": -64,
+    "minY": 0,
+    "maxX": 64,
+    "maxY": 128,
+    "scale": 1,
+    "width": 128,
+    "height": 128
+   },
+   "path": "frames/f0000.png",
+   "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+  },
+  {
+   "index": 1,
+   "time": 1,
+   "viewport": {
+    "minX": -64,
+    "minY": 0,
+    "maxX": 64,
+    "maxY": 128,
+    "scale": 1,
+    "width": 128,
+    "height": 128
+   },
+   "path": "frames/f0001.png",
+   "sha256": "e04572184edd3bb82c60b473ea960f6c4849263d9824959b12c331d26f70e3da"
+  },
+  {
+   "index": 2,
+   "time": 2,
+   "viewport": {
+    "minX": -64,
+    "minY": 0,
+    "maxX": 64,
+    "maxY": 128,
+    "scale": 1,
+    "width": 128,
+    "height": 128
+   },
+   "path": "frames/f0002.png",
+   "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+  },
+  {
+   "index": 3,
+   "time": 3,
+   "viewport": {
+    "minX": -64,
+    "minY": 0,
+    "maxX": 64,
+    "maxY": 128,
+    "scale": 1,
+    "width": 128,
+    "height": 128
+   },
+   "path": "frames/f0003.png",
+   "sha256": "e83c273c721a66c02509a6d9cb3639dbe66c041f724ba010cf4f4a7e8b6229a1"
+  },
+  {
+   "index": 4,
+   "time": 4,
+   "viewport": {
+    "minX": -64,
+    "minY": 0,
+    "maxX": 64,
+    "maxY": 128,
+    "scale": 1,
+    "width": 128,
+    "height": 128
+   },
+   "path": "frames/f0004.png",
+   "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f"
+  }
+ ]
+}

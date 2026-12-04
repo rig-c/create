@@ -113,9 +113,23 @@ function expectOrdinaryComment(root: string, evidence: { act: JobCommentOnlyAct;
       receipt_sha256: selector.receipt.sha256,
     },
   });
-  const { model, direction } = evidence.act.source;
-  if (!model || !direction) throw Error('Expected sealed playback files');
-  expect(comments[0]?.saw).toEqual([model, direction].map(({ path, sha256 }) => ({ path, sha256 })));
+  const actSource = evidence.act.source;
+  const { model, direction } = actSource;
+  if (!model || !direction || !('files' in actSource) || !actSource.files) {
+    throw Error('Expected a candidate package act with playback files and publication seals');
+  }
+  const playback = [model, direction].map(({ path, sha256 }) => ({ path, sha256 }));
+  const receiptSeal = { path: 'candidate.json', sha256: selector.receipt.sha256 };
+  const digest = /^[a-f0-9]{64}$/;
+  expect(actSource.files).toEqual([
+    playback[0],
+    { path: 'build/skeleton.png', sha256: expect.stringMatching(digest) },
+    receiptSeal,
+    { path: 'review.json', sha256: expect.stringMatching(digest) },
+    playback[1],
+  ]);
+  const [, atlasSeal, , reviewSeal] = actSource.files.map(({ path, sha256 }) => ({ path, sha256 }));
+  expect(comments[0]?.saw).toEqual([...playback, atlasSeal, receiptSeal, reviewSeal]);
 }
 
 function standingSnapshot(root: string, standing: JobOwnerHost) {

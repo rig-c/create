@@ -7,6 +7,7 @@ import { asArray, checkProject, isObject } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { CURRENT_MOTION_FRAMES, CURRENT_RIG_MODEL, currentShapeFindings, outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { feedbackCommand } from '../src/feedback-writers.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
@@ -407,6 +408,13 @@ test('scene write binds the current model and matching frames, and still require
   expect(raw(f.dir, 'project.json')).toEqual(original);
 });
 
+function historicalComposeFixture(...args: Parameters<typeof composeFixture>): ReturnType<typeof composeFixture> {
+  const fixture = composeFixture(...args);
+  // The hand-seeded compose has the historical scene fixture's clock and no Parts motion-seams bundle.
+  testClock.set('2026-11-07T10:00:00Z');
+  return fixture;
+}
+
 function stagedDirection(f: ReturnType<typeof composeFixture>): void {
   const files = ['check/check.json', 'rig/rig.json', 'rig/motion.json', 'rig/images/body.png'];
   const stage = 'derived/compose-input';
@@ -438,8 +446,8 @@ function stagedDirection(f: ReturnType<typeof composeFixture>): void {
       sha256: binding(f.dir, String(plate.image).slice('../../'.length)).sha256 })) });
 }
 
-test('direction write seals current scene and record direction binds the real compose receipts', () => {
-  const f = composeFixture();
+test('direction write seals current scene and record direction binds the historical compose receipts', () => {
+  const f = historicalComposeFixture();
   currentRig(f);
   render(f.dir, false);
   recordMotion(f.dir);
@@ -460,11 +468,13 @@ test('direction write seals current scene and record direction binds the real co
   expect(node.built_from).toContainEqual(binding(f.dir, 'outputs/rig/rig.json'));
   expect(f.load().versions).toEqual(before.versions);
   expect(check(f.dir).refusals).toEqual(baseline);
-  expect(check(f.dir).warnings.map(f => f.code)).not.toContain('OUTPUT_STALE');
+  const warnings = check(f.dir).warnings.map(f => f.code);
+  expect(warnings).toContain('DIRECTION_MOTION_SEAMS_MISSING');
+  expect(warnings).not.toContain('OUTPUT_STALE');
 });
 
 test('current direction records a 12-second wind take from the 4-second timing choice', () => {
-  const f = composeFixture(undefined, false, true);
+  const f = historicalComposeFixture(undefined, false, true);
   currentRig({ ...f, model: { ...f.model, animations: [{ name: 'idle', duration: 4 }] } });
   render(f.dir, false);
   recordMotion(f.dir);
@@ -729,7 +739,7 @@ test('a malformed or non-open feedback pair refuses before changing the directio
 });
 
 test('#1073 direction refuses missing staged evidence and dates the check of a recorded take', () => {
-  const f = composeFixture();
+  const f = historicalComposeFixture();
   currentRig(f);
   render(f.dir, false);
   recordMotion(f.dir);
@@ -755,7 +765,7 @@ test('#1073 direction refuses missing staged evidence and dates the check of a r
 });
 
 test('a changed motion PNG with identical frames.json refuses new authoring and stales recorded direction', () => {
-  const f = composeFixture();
+  const f = historicalComposeFixture();
   currentRig(f);
   render(f.dir, false);
   recordMotion(f.dir);
@@ -781,7 +791,7 @@ test('a changed motion PNG with identical frames.json refuses new authoring and 
 });
 
 test('direction record refuses a staged rig copy even if its producer receipt agrees with the copy', () => {
-  const f = composeFixture();
+  const f = historicalComposeFixture();
   currentRig(f);
   render(f.dir, false);
   recordMotion(f.dir);
@@ -875,8 +885,17 @@ describe('#992 real compose from next in two folders', () => {
     );
     expect(producerMove?.command).toBeDefined();
     const composeCommand = producerMove!.command!;
-    const composed = run(['sh', '-c', composeCommand], repo, env);
+    const request = `${directionFrom}.motion-seams-request.json`;
+    expect(composeCommand).toContain(` --motion-seams ${request}`);
+    expect(composeCommand).toContain(`receipt=$(rig-parts compose --verify-motion-seams ${directionFrom} --motion-seams ${request} || {`);
+    const composed = run(['sh', '-ec', composeCommand], repo, env);
     expect(composed.code, `${composed.stdout}\n${composed.stderr}`).toBe(0);
+    const rawVerification = run(['rig-parts', 'compose', '--verify-motion-seams', directionFrom, '--motion-seams', request], targetDir, env);
+    expect(rawVerification.code, `${rawVerification.stdout}\n${rawVerification.stderr}`).toBe(1);
+    expect(rawVerification.stdout).toMatch(
+      /^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}\n$/,
+    );
+    expect(composed.stdout).toEndWith(rawVerification.stdout);
 
     const afterCompose = nextProject(targetDir, now);
     expect(afterCompose.refusals).toEqual([]);
@@ -959,6 +978,12 @@ describe('#992 real compose from next in two folders', () => {
     expect(directionA.files_sha256).toBe(directionB.files_sha256);
     expect(directionA.report).toEqual(directionB.report);
     expect(directionA.run).toEqual(directionB.run);
+    const seamReport = 'outputs/direction/' + MOTION_SEAMS_REPORT;
+    expect(directionA.motion_seams).toMatchObject({
+      report: binding(dirA, seamReport),
+      verdict: { status: 'SKIP' },
+    });
+    expect(directionB.motion_seams).toEqual(directionA.motion_seams);
   });
 
   test('leaves no absolute project path anywhere in the recorded compose tree', () => {

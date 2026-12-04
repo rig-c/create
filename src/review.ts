@@ -332,6 +332,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     return { path, sha256: file.sha256 as string };
   });
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
+    || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
@@ -457,7 +458,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
       ...[...(h.measured ?? []), ...(h.unmeasured ?? [])].map(row => {
         const reason = row.reason === undefined ? '' : ` — ${row.reason}`;
         const detail = row.status === 'SKIP' && typeof row.detail === 'string' ? ` — ${row.detail}` : '';
-        return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})`;
+        return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
       })].join('\n'),
     exit: 0,
   };

@@ -6,8 +6,8 @@
       "name": "@rig-c/create",
       "dependencies": {
         "@rig-c/core": "3.12.0",
-        "@rig-c/parts": "2.74.0",
-        "@rig-c/review": "5.4.0",
+        "@rig-c/parts": "2.75.0",
+        "@rig-c/review": "5.5.0",
       },
       "devDependencies": {
         "@types/bun": "^1.3.0",
@@ -76,11 +76,11 @@
 
     "@rig-c/core": ["@rig-c/core@3.12.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-kCxB2cIPSyXuxHiuoaEi/6Ji1skE6Q79XGb4auG+x0uFJhcFS+Gv15tRjNhiIW2f89JXCvBOGPJu82pYGkajCw=="],
 
-    "@rig-c/parts": ["@rig-c/parts@2.74.0", "", { "dependencies": { "@rig-c/core": "3.12.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-/2t8uocrNGgKDVCP/yDlfbNnA3ZmpGXDBRdbKaW2lgylfC4gZPVPqik+ZlZvNM+Q3y0MgwRY1RftsPbw/EejPQ=="],
+    "@rig-c/parts": ["@rig-c/parts@2.75.0", "", { "dependencies": { "@rig-c/core": "3.12.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-MwQ4jxdu98zLNhN/mpTLGlcWyubK8ReBJJdaKSXOi3hnqM1p+009CyQpUzalyXdVVioaNhiZEJ477aWAOK4YZQ=="],
 
     "@rig-c/play": ["@rig-c/play@1.28.0", "", {}, "sha512-R52yiuBi6fj6/2OAgC5mb4qKKVTRVTJMCkAvrx+pPprScIaYWu0nv5UVSvSRMgpVX13GjEQ8ZdpEcFwn5CNvhQ=="],
 
-    "@rig-c/review": ["@rig-c/review@5.4.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-coXVL4gO7tVCyk78UuCYncuu+iSyYeqLNvybqfN9guAGNhidctYp0s5A+1QodBzMPRmMIhTR5fX9QwX9pcQiLw=="],
+    "@rig-c/review": ["@rig-c/review@5.5.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-l+sYnLnTH0FWPQkv04zBUjs+ZL9MBiHamhIkolG6hb4/fXEd6yuRXRm6grlZWM21G6vkCuKwkkWMev8CV3fQJg=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

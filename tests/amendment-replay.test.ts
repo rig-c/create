@@ -6,6 +6,7 @@ import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-ti
 import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject, type CheckReport } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, outputRoot, sha256, type CurrentKind } from '../src/current.ts';
+import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { readPartsSections } from '../src/parts-sections.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -126,6 +127,8 @@ async function walk(dir: string, since: number, { stopAtPartsAdvisory = false, r
   const recorded: string[] = [];
   const counts = { moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 };
   const runnable = /^(?:\(cd |rig-create (?:advance |step-status |plan propose direction |structure-snapshot |record (?:parts|rig|motion|direction) |scene (?:write|stage-compose) |direction write ))/;
+  const motionSeamsDir = dirname(MOTION_SEAMS_REPORT);
+  let stagedMotionSeams: ReturnType<typeof treeDigest> | undefined;
   let now = since;
   for (let i = 0; i < 56; i++) {
     const report = nextProject(dir, now += 1000);
@@ -160,6 +163,15 @@ async function walk(dir: string, since: number, { stopAtPartsAdvisory = false, r
     if (report.accepted) {
       expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
         moves: [{ command: `rig-create handoff ${dir} --json` }] });
+      if (recorded.includes('direction')) {
+        if (!stagedMotionSeams) throw new Error('Replay recorded direction without staging a motion-seams bundle');
+        const root = outputRoot('direction');
+        expect(treeDigest(join(dir, root, motionSeamsDir))).toEqual(stagedMotionSeams);
+        expect(current(readProject(dir), 'direction').motion_seams).toMatchObject({
+          report: { path: `${root}/${MOTION_SEAMS_REPORT}`, sha256: stagedMotionSeams.get('report.json') },
+          inventory: { path: `${root}/${MOTION_SEAMS_INVENTORY}`, sha256: stagedMotionSeams.get('inventory.json') },
+        });
+      }
       const check = checkProject(dir, undefined, { now, readOnly: true });
       expect(check).toMatchObject({
         stage: 'accepted', effective_stage: 'accepted', refusals: [],
@@ -187,6 +199,11 @@ async function walk(dir: string, since: number, { stopAtPartsAdvisory = false, r
     const receipt = await replayCommand(dir, filled, now, run);
     expect(receipt.exitCode,
       `${command}\n${receipt.stdout}\n${receipt.stderr}\n${JSON.stringify({ advances, counts })}\n${printed}`).toBe(0);
+    const composeFrom = /\brig-parts compose --scene \S+ --out ([^\s)]+)/.exec(filled)?.[1];
+    if (composeFrom) {
+      stagedMotionSeams = treeDigest(join(dir, composeFrom, motionSeamsDir));
+      expect([...stagedMotionSeams.keys()]).toEqual(expect.arrayContaining(['report.json', 'inventory.json', 'frames/f0000.png']));
+    }
     counts.moves++;
     counts.producer += [...command.matchAll(/(?:^| && )(?:rig-parts|rigc) /g)].length;
     for (const [, kind] of command.matchAll(/(?:^| && )rig-create record ([a-z-]+) /g)) {
@@ -468,6 +485,7 @@ function historicalReplayWarnings(dir: string, project: JsonObject) {
     ...warnings,
     { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
     { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+    { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
   ];
 }
 

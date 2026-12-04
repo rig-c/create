@@ -121,6 +121,7 @@ test('clean current next and handoff keep their output shapes', () => {
   expect(refusals).toEqual([
     expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' }),
     expect.objectContaining({ code: 'DIRECTION_LOOP_SEAM_INVALID', path: 'outputs/direction/check/check.json' }),
+    expect.objectContaining({ code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/check/check.json' }),
   ]);
 
   const driftedJson = run('handoff', dir, '--json');

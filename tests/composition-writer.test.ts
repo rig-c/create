@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -24,7 +25,7 @@ const words = '  이번에는 중앙으로 해 주세요.\nUse the centered take
 const example = resolve(import.meta.dir, '../templates/example-current');
 const atCli = join(import.meta.dir, 'cli-at.ts');
 
-function fixture() {
+function fixture(at?: number) {
   const dir = join(tempDir(), 'project with spaces');
   cpSync(example, dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
@@ -46,7 +47,7 @@ function fixture() {
   put('project.json', project);
   for (const path of [CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH, 'outputs/direction']) rmSync(join(dir, path), { recursive: true });
 
-  const now = Date.parse(String(comp.at ?? answer.at)) + 300_000;
+  const now = at ?? Date.parse(String(comp.at ?? answer.at)) + 300_000;
   const cli = (...args: string[]) => run([process.execPath, atCli, new Date(now).toISOString(), ...args], dir, {});
   const next = () => nextProject(dir, now);
   const seal = (...args: string[]) => sceneCommand(['write', dir, '--from-composition', ...args], now);
@@ -316,7 +317,7 @@ test('next carries the canvas clipping retry into a composition-only rebuild', (
 });
 
 test('public next commands seal the pick, stage and compose with Parts, then record direction', () => {
-  const f = fixture();
+  const f = fixture(EXAMPLE_NOW);
   for (const path of [manualScene, manualIntent]) rmSync(join(f.dir, path));
   const bin = join(f.dir, 'scratch/bin');
   mkdirSync(bin, { recursive: true });
@@ -328,13 +329,16 @@ test('public next commands seal the pick, stage and compose with Parts, then rec
   const next = () => {
     const result = f.cli('next', f.dir, '--json');
     expect({ exit: result.code, stderr: result.stderr }).toEqual({ exit: 0, stderr: '' });
-    return (JSON.parse(result.stdout) as { moves: { command: string | null; runnable_command?: string }[] }).moves;
+    return (JSON.parse(result.stdout) as { moves: { field: string; act: string; command: string | null; runnable_command?: string }[] }).moves;
   };
-  const execute = (fragment: string) => {
+  const execute = (fragment: string, expectedSkip = false) => {
     const move = next().find(entry => entry.command?.includes(fragment));
     expect(move).toBeDefined();
-    const result = run(['sh', '-c', move!.runnable_command ?? move!.command!], f.dir, env);
-    expect({ exit: result.code, diagnostic: result.code === 0 ? '' : result.stdout + result.stderr }).toEqual({ exit: 0, diagnostic: '' });
+    const command = move!.runnable_command ?? move!.command!;
+    const result = run(['sh', '-c', command], f.dir, env);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    if (expectedSkip) expect(result.stdout).toMatch(/^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/m);
+    return command;
   };
   execute('--from-composition');
   expect(next().some(move => move.command?.includes('scene stage-compose') && move.command.includes(' && rig-parts compose '))).toBe(true);
@@ -345,7 +349,20 @@ test('public next commands seal the pick, stage and compose with Parts, then rec
   expect(next().some(move => move.command?.includes('rig-create record direction '))).toBe(false);
   expect(treeDigest(staged)).toEqual(stale);
   rmSync(staged, { recursive: true });
-  execute('rig-parts compose ');
+  const compose = execute('rig-parts compose ', true);
+  const bundle = join(staged, 'motion-seams');
+  const heldBundle = join(f.dir, 'scratch/motion-seams');
+  renameSync(bundle, heldBundle);
+  const unattested = treeDigest(staged);
+  const guard = compose.indexOf(' && (status=0; receipt=$(');
+  expect(guard).toBeGreaterThan(0);
+  const refused = run(['sh', '-ec', compose.slice(guard + ' && '.length, -1)], f.dir, env);
+  expect(refused).toMatchObject({ code: 1, stdout: expect.stringContaining('COMPOSE_MOTION_SEAMS_BINDING'), stderr: '' });
+  const holds = next().filter(move => move.command === null).map(move => move.act);
+  expect(holds).toContainEqual(expect.stringMatching(/DIRECTION_MOTION_SEAMS_MISSING:.*Preserve outputs\/direction\.next/));
+  expect(treeDigest(staged)).toEqual(unattested);
+  renameSync(heldBundle, bundle);
+  expect(next().some(move => move.command?.includes('rig-create record direction '))).toBe(true);
   const sealed = f.read(CURRENT_DIRECTION_PATH);
   const generated = String(f.source().path);
   const original = readFileSync(join(f.dir, generated));

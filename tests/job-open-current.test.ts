@@ -20,7 +20,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, delimiter, dirname, join, posix } from 'node:path';
 import { shellWord } from '../src/shell-word.ts';
-import { asArray, checkProject, isObject } from '../src/check.ts';
+import { asArray, checkProject, isObject, type CheckReport } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import { currentFileBinding, outputSetHash, RIG_PARTS_MEMBERSHIP_CHANGED, treeFiles } from '../src/current.ts';
 import {
@@ -1088,6 +1088,71 @@ test(
   },
   25_000,
 );
+
+test('#1485 a live Review comment closes on an edit to its sealed current rig config', async () => {
+  const root = cloneExampleCurrent({ git: true });
+  const configPath = join(root, DEFAULT_RIG_CONFIG);
+  const before = { path: DEFAULT_RIG_CONFIG, sha256: jobHash(readFileSync(configPath)) };
+  const openedRig = await openBackground(root, ['--current', 'rig']);
+  const page = await openOwnerPage(root, openedRig.url);
+  expect((page.head.source as JsonObject).selector).toMatchObject({ kind: 'current', output: 'rig' });
+
+  const reply = await page.submitComment('Move the first setup bone.');
+  expect(reply).toMatchObject({ ok: true, value: { schema: 'rig-review/act@10', kind: 'comments' } });
+  const act = reply.value as JsonObject;
+  const source = act.source as JsonObject;
+  expect(source.files, JSON.stringify(source.files)).toContainEqual(before);
+
+  const ingested = await runCli(root, ['comment', root, '--from-review', String(act.actId), '--json']);
+  expect(ingested.exit, ingested.stderr).toBe(0);
+  const project = readJson(root, 'project.json');
+  const receipt = asArray(project.review_acts).filter(isObject).find(row => row.actId === act.actId)!;
+  const index = Number(receipt.comment);
+  expect(JSON.parse(String(receipt.bytes))).toEqual(act);
+  expect(asArray(project.comments)[index]).toMatchObject({ saw: expect.arrayContaining([before]) });
+
+  const config = readJson(root, DEFAULT_RIG_CONFIG);
+  const bone = (config.bones as JsonObject[])[0]!.at as number[];
+  bone[0] = bone[0]! + 1;
+  writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+  const after = { path: DEFAULT_RIG_CONFIG, sha256: jobHash(readFileSync(configPath)) };
+  expect(after.sha256).not.toBe(before.sha256);
+
+  const unrelated = 'evidence/comments/unsealed-config.json';
+  expect(asArray(source.files).filter(isObject).map(file => file.path)).not.toContain(unrelated);
+  mkdirSync(dirname(join(root, unrelated)), { recursive: true });
+  cpSync(configPath, join(root, unrelated));
+  const close = (path: string) => runCli(root, [
+    'comment', '--close', String(index), root, '--act-sha256', String(receipt.sha256),
+    '--after', `${path}=${after.sha256}`, '--json',
+  ]);
+  const original = readFileSync(join(root, 'project.json'));
+  const refused = await close(unrelated);
+  expect(refused.exit, refused.stdout + refused.stderr).toBe(1);
+  expect(refused.stderr).toContain('COMMENT_CLOSURE_RESPONSE_UNATTESTED');
+  expect(readFileSync(join(root, 'project.json'))).toEqual(original);
+
+  const closed = await close(after.path);
+  expect(closed.exit, closed.stdout + closed.stderr).toBe(0);
+  const stored = readJson(root, 'project.json');
+  expect(asArray(stored.comments)[index]).toEqual(asArray(project.comments)[index]);
+  expect(stored.comment_closures).toEqual([
+    expect.objectContaining({ comment: index, act_sha256: receipt.sha256, after: [after] }),
+  ]);
+
+  const checked = await runCli(root, ['interview', '--check', root, '--json']);
+  expect(checked.exit, checked.stdout + checked.stderr).toBe(0);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report.refusals).toEqual([]);
+  expect(report.comments).toContainEqual(expect.objectContaining({
+    comment: index, act_sha256: receipt.sha256, status: 'earlier', closed: true,
+  }));
+  // The edited config still needs a rebuild. The closure does not clear those warnings.
+  expect(report.warnings).toEqual([
+    ...['rig', 'motion', 'direction'].map(kind => expect.objectContaining({ code: 'OUTPUT_STALE', path: `current.${kind}` })),
+    expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED', path: 'current.parts' }),
+  ]);
+}, 30_000);
 
 test('record rig accepts the chest Parts replacement before any owner Parts display', async () => {
   const root = cloneExampleCurrent();

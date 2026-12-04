@@ -10,7 +10,8 @@ import { lstatSync } from './check-reads.ts';
 import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from './current.ts';
 import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, isTiledTimingCitation, readComposeRun, refuseComposeChoiceMismatch, requireCompositionCitation, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
-import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateCurrentCompositionPlan, validateDirectionCitations } from './direction.ts';
+import { MOTION_SEAMS_FRAMES, MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, motionSeamsIdleFps, readDirectionMotionSeams } from './direction-motion-seams.ts';
+import { closed, DirectionError, directionBytes, directionFail, directionFinding, directionJson, hex, objects, validateCurrentCompositionPlan, validateDirectionCitations } from './direction.ts';
 import { replacedTiledTiming, sourceIdlePeriod, TILED_TIMING_SOURCE } from './post-timing.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
@@ -22,6 +23,8 @@ import type { JsonObject } from './templates.ts';
 export const CURRENT_DIRECTION_PATH = 'specs/direction/direction.json';
 export const CURRENT_DIRECTION_SPEC = 'rig-create/direction@4';
 export const COMPOSE_RUN_PATH = 'compose-run.json';
+const MOTION_SEAMS_BINDING = 'DIRECTION_MOTION_SEAMS_BINDING';
+export const DIRECTION_MOTION_SEAMS_SINCE = '2026-12-04T10:00:00Z';
 /** Next whole UTC hour after the Create 2.4.1 tag; earlier recorded takes WARN. */
 export const DIRECTION_TIMING_DERIVED_SINCE = '2026-11-30T05:00:00Z';
 export { COMPOSE_CHECK_PATH } from './direction-loop-seam.ts';
@@ -31,6 +34,12 @@ type Binding = { path: string; sha256: string };
 export function missingComposeRunError(from: string): DirectionError {
   return new DirectionError('DIRECTION_COMPOSE_RUN', `${from}/${COMPOSE_RUN_PATH}`, 'the Parts compose run is missing',
     'stage the recorded inputs with rig-create scene stage-compose --compose-scene <Parts scene file>, then run rig-parts compose into a fresh output before recording direction');
+}
+
+export function missingDirectionMotionSeamsError(): DirectionError {
+  return new DirectionError('DIRECTION_MOTION_SEAMS_MISSING', 'current.direction.motion_seams',
+    'the composed take has no bound Parts motion-seams report and frame inventory',
+    'follow rig-create next to recompose in a fresh output with --motion-seams at the recorded motion fps, verify the bundle and record direction again');
 }
 
 /** Parts retains the check on a completed red compose and only stamps a green run. */
@@ -422,11 +431,105 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
       ...input, canvas: input.chosen.canvas,
     }, rig.model.sha256, inventory, snapshots);
     const animation = (input.authoredScene.rig as { animation: { frames: Binding; motion: Binding } }).animation;
+    const motionSeams = readComposedMotionSeams(dir, from, destination, animation.frames, input.takeDuration, inventory, snapshots);
     const bindings = [{ path: spec, sha256: sha256(bytes) }, doc.scene as Binding, input.source, rig.model, animation.frames, animation.motion,
       ...rigFiles, ...input.registered.map(({ path, sha256 }) => ({ path, sha256 }))];
     return { built_with: {}, built_from: [...new Map(bindings.map(binding => [binding.path, binding])).values()], run: run.binding,
-      report: check.binding, takeDuration: input.takeDuration };
+      report: check.binding, takeDuration: input.takeDuration, ...(motionSeams ? { motion_seams: motionSeams } : {}) };
   } catch (error) { return transitionError(error); }
+}
+
+export function boundComposeSeamFps(dir: string, frames: Binding, snapshots?: Map<string, Buffer>): number {
+  const bytes = sceneBytes(dir, frames.path, MOTION_SEAMS_BINDING, snapshots);
+  if (sha256(bytes) !== frames.sha256) {
+    directionFail(MOTION_SEAMS_BINDING, frames.path, 'restore the frame manifest sealed by the direction scene or record motion and reseal the scene');
+  }
+  return motionSeamsIdleFps(bytes, frames.path);
+}
+
+export function readComposedMotionSeams(dir: string, from: string, destination: string, frames: Binding,
+  duration: number, inventory?: Map<string, string>, snapshots?: Map<string, Buffer>) {
+  function present(relative: string): boolean {
+    if (inventory) return inventory.has(`${destination}/${relative}`);
+    try { lstatSync(join(dir, from, relative)); return true; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+      return directionFail(MOTION_SEAMS_BINDING, `${from}/${relative}`, 'inspect and restore the Parts motion-seams bundle');
+    }
+  }
+  if (!present(MOTION_SEAMS_REPORT) && !present(MOTION_SEAMS_INVENTORY)) return;
+  const bound = readDirectionMotionSeams({
+    outputPath: from,
+    fps: boundComposeSeamFps(dir, frames, snapshots), duration, animation: 'idle',
+    framePaths: inventory === undefined ? undefined : [...inventory.keys()]
+      .filter(path => path.startsWith(`${destination}/${MOTION_SEAMS_FRAMES}`)).map(path => path.slice(destination.length + 1)),
+    read: relative => {
+      if (!present(relative)) return;
+      const path = `${from}/${relative}`;
+      const bytes = sceneBytes(dir, path, MOTION_SEAMS_BINDING, snapshots);
+      if (inventory && sha256(bytes) !== inventory.get(`${destination}/${relative}`)) {
+        directionFail(MOTION_SEAMS_BINDING, path, 'restore the bound output bytes or recompose with --motion-seams and record direction again');
+      }
+      return bytes;
+    },
+  });
+  if (!bound) return;
+  return {
+    report: { ...bound.report, path: `${destination}/${bound.report.path}` },
+    inventory: { ...bound.inventory, path: `${destination}/${bound.inventory.path}` },
+    verdict: bound.verdict,
+  };
+}
+
+/** Replay the same attestation used at record time, from the recorded file set. */
+export function checkCurrentDirectionMotionSeams(dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[]): void {
+  const node = isObject(project.current) ? project.current.direction : undefined;
+  if (!isObject(node) || node.adopted !== undefined) return;
+  // OUTPUT_STALE already directs the operator to rebuild from the changed inputs.
+  if (warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.direction')) return;
+  const root = outputRoot('direction');
+  const inventory = new Map(objects(node.files).flatMap(({ path, sha256 }) =>
+    typeof path === 'string' && hex(sha256) ? [[path, sha256] as const] : []));
+  const hasEvidence = Object.hasOwn(node, 'motion_seams') || inventory.has(`${root}/${MOTION_SEAMS_REPORT}`)
+    || inventory.has(`${root}/${MOTION_SEAMS_INVENTORY}`);
+  const where = 'current.direction.motion_seams';
+  const inputs = objects(node.built_from);
+  const specBinding = inputs.find(row => row.path === CURRENT_DIRECTION_PATH);
+  if (!hasEvidence && !specBinding) return;
+  try {
+    function sealed(binding: unknown): JsonObject {
+      if (!sceneBinding(binding) || !inputs.some(row => row.path === binding.path && row.sha256 === binding.sha256)) {
+        return directionFail(MOTION_SEAMS_BINDING, where, 'retain the sealed direction and scene inputs; recompose and record direction');
+      }
+      const bytes = sceneBytes(dir, String(binding.path), MOTION_SEAMS_BINDING);
+      if (sha256(bytes) !== binding.sha256) {
+        directionFail(MOTION_SEAMS_BINDING, String(binding.path), 'restore the sealed direction inputs or recompose and record direction');
+      }
+      return directionJson(bytes, String(binding.path));
+    }
+    const spec = sealed(specBinding);
+    if (!hasEvidence) {
+      if (spec.schema !== CURRENT_DIRECTION_SPEC) return;
+      const target = Object.hasOwn(node, 'motion_seams_required') ? refusals : warnings;
+      target.push(directionFinding(missingDirectionMotionSeamsError()));
+      return;
+    }
+    const scene = sealed(spec.scene);
+    const animation = isObject(scene.rig) ? scene.rig.animation : undefined;
+    const frames = isObject(animation) ? animation.frames : undefined;
+    const duration = isObject(spec.take) ? spec.take.duration : undefined;
+    if (!sceneBinding(frames) || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) {
+      return directionFail(MOTION_SEAMS_BINDING, where, 'reseal the direction with its recorded motion frames and take duration, then recompose and record');
+    }
+    const expected = readComposedMotionSeams(dir, root, root, { path: String(frames.path), sha256: String(frames.sha256) }, duration, inventory);
+    if (!expected || !equal(node.motion_seams, expected)) {
+      directionFail(MOTION_SEAMS_BINDING, where, 'record the verified Parts motion-seams report and inventory from the same composed output');
+    }
+  } catch (error) {
+    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+    // Without seam evidence, only an intact current direction spec establishes this contract.
+    if (hasEvidence) refusals.push({ code: error.code, path: error.path, message: error.message });
+  }
 }
 
 function projectAtDirectionRecord(project: JsonObject, cutoff: number): JsonObject {

@@ -9,7 +9,8 @@ import { lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './
 import { asArray, isObject, type Finding } from './check.ts';
 import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences, releaseAfter } from './config-inputs.ts';
-import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
+import { CURRENT_DIRECTION_PATH, DIRECTION_MOTION_SEAMS_SINCE } from './current-direction.ts';
+import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { CURRENT_KINDS, RUN_RECORD_NAME, adoptedRigInventoryProblem, builtFromNameAllowed, currentHash, currentMotionSetBinding, currentRigConfigBinding, currentRigFileBinding, currentRigRun, currentShapeFindings, isMotionFramesReport, isRunRecordFile, matchesCurrentPartsAssembly, outputRoot, partsAssemblyManifest, partsConfigPath, partsReplacementChain, sha256, supersededByPartsReplacement, treeFiles, type CurrentKind } from './current.ts';
 import { directionJson } from './direction.ts';
 import { ledgerRows, liveRows } from './fix-ledger.ts';
@@ -578,7 +579,7 @@ function currentComposeCharacter(dir: string): { scene: string; build: string } 
   } catch { /* The operator can resolve the build from the Parts scene before rebinding it. */ }
 }
 
-function directionRebuildSteps(dir: string, target: string, quote: ShellWord): string {
+function directionRebuildSteps(dir: string, target: string, quote: ShellWord, now: number): string {
   const character = currentComposeCharacter(dir);
   const steps = ['Record the current rig and motion first.'];
   if (!character) {
@@ -590,7 +591,16 @@ function directionRebuildSteps(dir: string, target: string, quote: ShellWord): s
   const build = character && character.build !== outputRoot('rig') ? ` at ${quote(character.build)}` : '';
   steps.push(`Run rig-create scene stage-compose ${quote(dir)} --compose-scene ${scene} to verify and stage the recorded Parts and rig files${build}. Preserve any occupied staging build with different bytes at an unused path first.`);
   steps.push(`Run rig-create scene write ${quote(dir)} --compose-scene ${scene}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
-  steps.push(`Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target}.`);
+  const requireMotionSeams = now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
+  const request = quote(`${target}.motion-seams-request.json`);
+  if (requireMotionSeams) {
+    steps.push(`Read the idle fps from the frame manifest sealed by the new scene. Write ${request} with spec ${MOTION_SEAMS_REQUEST_SPEC}, animation idle, and that numeric fps.`);
+  }
+  const seamFlag = requireMotionSeams ? ` with --motion-seams ${request}` : '';
+  steps.push(`Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target}${seamFlag}.`);
+  if (requireMotionSeams) {
+    steps.push(`Verify with rig-parts compose --verify-motion-seams ${quote(target)} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints the "bound motion seams: SKIP" receipt with its reason, verified frame count and binding SHA-256 on stdout. For other verification failures, inspect the Parts diagnostics before recording.`);
+  }
   return steps.join(' ');
 }
 
@@ -1109,7 +1119,7 @@ function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Fin
   return { role: 'agent', field: finding.path, awaits: finding.path, command: null, act };
 }
 
-function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[]): NextMove {
+function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[], now: number): NextMove {
   if (kind === 'parts' && isObject(node.replacement)) return partsReplacementRebuildMove(dir, node, finding, quote);
   const field = finding.path;
   const why = staleOutputReason(kind, finding);
@@ -1144,7 +1154,7 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   if (needsParts) tasks.push('The recorded rig-parts build assembles from source. Have the operator incorporate the current parts into the assembly inputs or supply a rig build that reads those parts before recording.');
   if (kind === 'parts') tasks.push(`Obtain the assemble and parts-check arguments from the operator and prepare green output in a fresh ${target}.`);
   else if (kind === 'rig' && !hasBuild) tasks.push(`Obtain the missing rig build arguments from the operator and build the rig into a fresh ${target} before running any recorded check or render.`);
-  else if (kind === 'direction') tasks.push(directionRebuildSteps(dir, target, quote));
+  else if (kind === 'direction') tasks.push(directionRebuildSteps(dir, target, quote, now));
   else if (!complete) tasks.push(`Obtain the render arguments from the operator and render into a fresh ${target}.`);
   if (producer) tasks.push(`Recorded producer ${runs.length === 1 ? 'step' : 'steps'}: ${complete ? staged : producer}.`);
   tasks.push(canBindWriterConfig && config === undefined
@@ -1502,7 +1512,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
         return [[kind, { ...move, command: null, act }]] as const;
       }
     }
-    return finding && isObject(node) ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings)]] as const : [];
+    return finding && isObject(node) ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings, now)]] as const : [];
   }));
 
   const firstStale = stale.keys().next().value;

@@ -1,7 +1,8 @@
 import { isObject } from './check.ts';
 import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
-import { currentFileBinding, sha256, type CurrentKind } from './current.ts';
+import { currentFileBinding, outputRoot, sha256, type CurrentKind } from './current.ts';
+import { MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from './direction-motion-seams.ts';
 import { PARTS_CHECK_SPEC } from './parts-check.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -10,6 +11,7 @@ type ProducerRow<Status extends string> = {
   name: string;
   status: Status;
   reason?: string;
+  code?: typeof MOTION_SEAMS_UNMEASURED;
   report: string;
   report_sha256: string;
   field: string;
@@ -26,7 +28,11 @@ type BoundReport = {
 
 function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, spec: string): BoundReport | undefined {
   const node = isObject(project.current) ? project.current[kind] : undefined;
-  const report = isObject(node) ? node.report : undefined;
+  return readBoundProducerReport(dir, project, kind, isObject(node) ? node.report : undefined, spec);
+}
+
+function readBoundProducerReport(dir: string, project: JsonObject, kind: CurrentKind, report: Json | undefined,
+  spec: string): BoundReport | undefined {
   if (!isObject(report) || typeof report.path !== 'string') return;
   const binding = currentFileBinding(project, kind, report.path);
   if (!binding || binding.sha256 !== report.sha256) return;
@@ -86,7 +92,11 @@ export function missingDirectionProducerChecks(dir: string, project: JsonObject)
 export function collectPassingBars(dir: string, project: JsonObject, includeDirection: boolean): PassingBar[] {
   return (includeDirection ? ['rig', 'direction'] as const : ['rig'] as const).flatMap(kind => {
     const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
-    return bound ? barRows(bound, kind === 'direction', 'PASS').rows : [];
+    const seam = kind === 'direction' ? recordedDirectionMotionSeam(dir, project) : undefined;
+    const rows = bound ? barRows(bound, kind === 'direction', 'PASS').rows
+      .filter(row => seam === undefined || row.name !== 'SEAM_OVER_MOTION') : [];
+    if (seam?.status === 'PASS') rows.push({ ...seam, status: 'PASS' });
+    return rows;
   });
 }
 
@@ -107,11 +117,31 @@ export function collectUnmeasured(dir: string, project: JsonObject, noPost: bool
     const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
     if (!bound) { complete = false; continue; }
     const skips = barRows(bound, kind === 'direction', 'SKIP');
-    rows.push(...skips.rows);
-    complete &&= skips.complete;
+    const seam = kind === 'direction' ? recordedDirectionMotionSeam(dir, project) : undefined;
+    rows.push(...skips.rows.filter(row => seam === undefined || row.name !== 'SEAM_OVER_MOTION'));
+    complete &&= skips.complete && seam !== null;
+    if (seam?.status === 'SKIP') rows.push({ ...seam, status: 'SKIP', code: MOTION_SEAMS_UNMEASURED });
   }
   // A known empty result means every applicable source was read.
   return rows.length > 0 || complete ? rows : undefined;
+}
+
+/** A present but invalid claim suppresses the superseded legacy row without supplying a verdict. */
+function recordedDirectionMotionSeam(dir: string, project: JsonObject): ProducerRow<'PASS' | 'SKIP'> | null | undefined {
+  const node = isObject(project.current) ? project.current.direction : undefined;
+  if (!isObject(node) || node.adopted !== undefined || !Object.hasOwn(node, 'motion_seams')) return;
+  const seam = node.motion_seams;
+  const spec = 'rig-parts-motion-seams/1';
+  if (!isObject(seam) || !isObject(seam.report) || seam.report.spec !== spec
+    || seam.report.path !== `${outputRoot('direction')}/${MOTION_SEAMS_REPORT}` || !isObject(seam.verdict)) return null;
+  const bound = readBoundProducerReport(dir, project, 'direction', seam.report, spec);
+  const verdict = bound?.data.verdict;
+  if (!bound || !isObject(verdict)) return null;
+  const { status, reason } = verdict;
+  if (seam.verdict.status !== status || seam.verdict.reason !== reason) return null;
+  if (!(status === 'PASS' && reason === 'COMPLETE')
+    && !(status === 'SKIP' && (reason === 'NO_DECLARED_PAIRS' || reason === 'INCOMPLETE'))) return null;
+  return { name: 'SEAM_OVER_MOTION', status, reason, ...bound.source, field: 'verdict' };
 }
 
 function reasonOf(row: JsonObject): { reason?: string } {
@@ -121,6 +151,7 @@ function reasonOf(row: JsonObject): { reason?: string } {
 export function isUnmeasuredRow(row: Json): row is UnmeasuredRow {
   return isObject(row) && typeof row.name === 'string' && row.name.length > 0
     && (row.status === 'SKIP' || row.status === 'HOLE') && (row.reason === undefined || typeof row.reason === 'string')
+    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED)
     && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
     && typeof row.field === 'string';
 }

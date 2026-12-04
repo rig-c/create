@@ -9,6 +9,7 @@ import { checkProject, collectItems } from '../src/check.ts';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { isRunRecordFile } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
 import { CURRENT_PARTS_LEDGER_SINCE } from '../src/fix-ledger.ts';
 import { GITIGNORE } from '../src/init.ts';
 import { PARTS_CHECK_SPEC } from '../src/parts-check.ts';
@@ -852,9 +853,10 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
     '--source', 'inputs/painting.png', '--requirements', 'specs/rig/interview-requirements.json',
     '--out', 'outputs/rig/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes',
   ], cloneDir, prodEnv));
+  const motionFps = 1;
   success(run([
     process.execPath, coreBin, 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion',
-    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core',
+    '--animation', 'idle', '--fps', String(motionFps), '--max', '32', '--poser', 'core',
     '--loop-seam-bar', '8,0', '--loop-seam-cap', '12',
   ], cloneDir, prodEnv));
   cpSync(join(cloneDir, 'outputs/parts/rig'), join(cloneDir, 'derived/compose-character'), { recursive: true });
@@ -862,10 +864,20 @@ test('#1180 generateExampleCurrent leaves a clean tree with every cited file tra
     cpSync(join(cloneDir, 'outputs/rig', rel), join(cloneDir, 'derived/compose-character/rig', rel), { recursive: true });
   }
   cpSync(join(cloneDir, 'outputs/rig/check/check.json'), join(cloneDir, 'derived/compose-character/check/check.json'));
+  const directionOut = 'outputs/direction';
+  const request = 'outputs/direction.motion-seams-request.json';
+  putJson(cloneRepo, request, { spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps: motionFps });
   success(run([
-    process.execPath, partsBin, 'compose', '--scene', 'specs/direction/compose-scene.json', '--out', 'outputs/direction',
-    '--loop-seam-bar', '8,0', '--loop-seam-cap', '12',
+    process.execPath, partsBin, 'compose', '--scene', 'specs/direction/compose-scene.json', '--out', directionOut,
+    '--loop-seam-bar', '8,0', '--loop-seam-cap', '12', '--motion-seams', request,
   ], cloneDir, prodEnv));
+  const verification = run([
+    process.execPath, partsBin, 'compose', '--verify-motion-seams', directionOut, '--motion-seams', request,
+  ], cloneDir, prodEnv);
+  expect(verification.code, `${verification.stdout}\n${verification.stderr}`).toBe(1);
+  expect(verification.stdout.trim()).toMatch(
+    /^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/,
+  );
 
   // Every non-run product file hash in the fresh clone rebuild matches the recorded hash in project.json.
   const recordedCurrent = obj(json(cloneRepo, PROJECT).current);

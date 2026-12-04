@@ -25,7 +25,10 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
   For routine rows in newly created projects use plan add <id> [<dir>] --by <drafter>.
-  Add and replace require the phase, order, does, produces, rests-on and bar fields. Revise accepts individual fields and preserves the id.
+  For authored rows, add and replace require the phase, order, does, produces, rests-on and bar fields.
+  Revise preserves the id and can update individual authored fields, including --bar on authored rows.
+  For a derived routine row (such as constraints), revise refuses --does, --produces and --bar.
+  Use plan bar-amend to record owner changes to a derived routine row's execution bar.
   Replace removes the current step and adds its new definition with the same id and phase in one write.
   Revise also accepts --reason <text> alone to re-date the same definition after reviewing its answers.
   Write --does, --produces, --bar and --reason in the owner's declared language.

@@ -218,6 +218,7 @@ export interface ComposeRunPlacement {
 interface RunFile { path: string; sha256: string }
 interface ComposeRun {
   spec: 'rig-compose-run/1';
+  parts_version?: string;
   scene: RunFile;
   characters: { id: string; build: string; files: RunFile[]; placement?: ComposeRunPlacement }[];
   plate: RunFile | null;
@@ -234,10 +235,14 @@ const runPlacement = (v: unknown): v is ComposeRunPlacement => isObject(v as Jso
 const mandatoryRigFiles = ['parts.json', 'rig/rig.json', 'rig/motion.json'];
 const rigFile = (path: string): boolean => mandatoryRigFiles.includes(path) || path.startsWith('rig/images/');
 export function readComposeRun(bytes: Buffer, path: string, scene?: JsonObject, allowedOutputProfile?: 'no-extremes'): ComposeRun {
-  const bad = (): never => directionFail('DIRECTION_COMPOSE_RUN', path, 'retain the closed Parts rig-compose-run/1 record with scene, characters, plate and plates; compose again');
+  const bad = (): never => directionFail('DIRECTION_COMPOSE_RUN', path,
+    'retain the closed Parts rig-compose-run/1 record with scene, characters, plate and plates, and any nonempty parts_version immediately after spec; compose again');
   let run: JsonObject;
   try { run = directionJson(bytes, path); } catch { return bad(); }
-  if (!closed(run, ['spec', 'scene', 'characters', 'plate', 'plates'], allowedOutputProfile ? ['output_profile'] : [])
+  const keys = Object.keys(run);
+  const optional = allowedOutputProfile ? ['parts_version', 'output_profile'] : ['parts_version'];
+  if (!closed(run, ['spec', 'scene', 'characters', 'plate', 'plates'], optional)
+    || ('parts_version' in run && (!text(run.parts_version) || keys[keys.indexOf('spec') + 1] !== 'parts_version'))
     || ('output_profile' in run && run.output_profile !== allowedOutputProfile) || run.spec !== 'rig-compose-run/1'
     || !runFile(run.scene) || !(run.plate === null || runFile(run.plate)) || !Array.isArray(run.characters) || !Array.isArray(run.plates)) return bad();
   const characters = objects(run.characters); const plates = objects(run.plates);

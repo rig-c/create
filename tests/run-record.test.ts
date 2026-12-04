@@ -364,22 +364,22 @@ describe('optional Parts run route', () => {
   const inputs = build.inputs;
   const wrapper_pngs = [{ role: 'full', path: 'detail/torso.png', sha256: '4'.repeat(64) }];
   const { outputs: buildOutputs, argv, ...buildInputs } = build;
-  const cases = [
+  const cases: readonly (readonly [string, JsonObject])[] = [
     ['run.json', { ...assemble, outputs }],
     ['run.json', { ...assemble, inputs, wrapper_pngs, outputs }],
     ['build-run.json', build],
     ['build-run.json', { ...buildInputs, wrapper_pngs, outputs: buildOutputs, argv }],
-  ] as const;
+  ];
   const read = (path: string, body: object) =>
     validateRunRecord(Buffer.from(JSON.stringify(body)), path, { allowAssembleInputs: true });
 
   for (const [index, [path, body]] of cases.entries()) {
     const { spec, package: pkg, command, ...rest } = body;
     test(`${path} shape ${index} keeps the old record and preserves both route declarations`, () => {
-      expect(read(path, body)).toEqual({ spec, record: body });
+      expect<unknown>(read(path, body)).toEqual({ spec, record: body });
       for (const route of ['see-through', 'layered-file']) {
         const stamped = { spec, package: pkg, command, route, ...rest };
-        expect(read(path, stamped)).toEqual({ spec, record: stamped });
+        expect<unknown>(read(path, stamped)).toEqual({ spec, record: stamped });
       }
     });
     test(`${path} shape ${index} refuses a misplaced or invalid route`, () => {

@@ -415,7 +415,7 @@ function historicalComposeFixture(...args: Parameters<typeof composeFixture>): R
   return fixture;
 }
 
-function stagedDirection(f: ReturnType<typeof composeFixture>): void {
+function stagedDirection(f: ReturnType<typeof composeFixture>, partsVersion?: string): void {
   const files = ['check/check.json', 'rig/rig.json', 'rig/motion.json', 'rig/images/body.png'];
   const stage = 'derived/compose-input';
   for (const path of files) {
@@ -439,7 +439,8 @@ function stagedDirection(f: ReturnType<typeof composeFixture>): void {
   (report.characters as JsonObject[])[0]!.build = '../../derived/compose-input';
   for (const plate of report.plates as JsonObject[]) plate.image = `../../${String(plate.image)}`;
   write(f.dir, `${directionFrom}/scene.json`, report);
-  write(f.dir, `${directionFrom}/${COMPOSE_RUN_PATH}`, { spec: 'rig-compose-run/1', scene: binding(f.dir, partsScene),
+  write(f.dir, `${directionFrom}/${COMPOSE_RUN_PATH}`, { spec: 'rig-compose-run/1',
+    ...(partsVersion === undefined ? {} : { parts_version: partsVersion }), scene: binding(f.dir, partsScene),
     characters: [{ id: 'actor', build: '../../derived/compose-input', files: treeFiles(f.dir, stage)
       .map(({ path, sha256 }) => ({ path: path.slice(stage.length + 1), sha256 })) }],
     plate: null, plates: (scene.plates as JsonObject[]).map(plate => ({ name: plate.name!, path: plate.image!,
@@ -459,6 +460,8 @@ test('direction write seals current scene and record direction binds the histori
   expect(result.stderr?.split('\n')[0]).toBe('gitignore: /outputs/ -> /outputs/* !/outputs/parts/');
   expect(raw(f.dir, '.gitignore').toString()).toBe('/outputs/*\n!/outputs/parts/\n');
   const node = JSON.parse(result.stdout) as JsonObject;
+  expect(node.built_with).toEqual({});
+  expect(node.motion_seams_required).toBeUndefined();
   expect(node.run).toEqual(binding(f.dir, `outputs/direction/${COMPOSE_RUN_PATH}`));
   expect(node.report).toEqual(binding(f.dir, `outputs/direction/${COMPOSE_CHECK_PATH}`));
   expect(node.built_from).toContainEqual(binding(f.dir, CURRENT_SCENE_PATH));
@@ -471,6 +474,23 @@ test('direction write seals current scene and record direction binds the histori
   const warnings = check(f.dir).warnings.map(f => f.code);
   expect(warnings).toContain('DIRECTION_MOTION_SEAMS_MISSING');
   expect(warnings).not.toContain('OUTPUT_STALE');
+});
+
+test('record direction attributes the Parts version from the compose receipt', () => {
+  const f = historicalComposeFixture();
+  currentRig(f);
+  render(f.dir, false);
+  recordMotion(f.dir);
+  stagedDirection(f, '7.4.2');
+  const runPath = `${directionFrom}/${COMPOSE_RUN_PATH}`;
+  const run = raw(f.dir, runPath);
+  const result = recordDirection(f.dir);
+  expect(result.exit).toBe(0);
+  const node = (f.load().current as JsonObject).direction as JsonObject;
+  expect(node.built_with).toEqual({ '@rig-c/parts': '7.4.2' });
+  expect(node.motion_seams_required).toBeUndefined();
+  expect(node.run).toEqual({ path: `outputs/direction/${COMPOSE_RUN_PATH}`, sha256: sha256(run) });
+  expect(raw(f.dir, `outputs/direction/${COMPOSE_RUN_PATH}`)).toEqual(run);
 });
 
 test('current direction records a 12-second wind take from the 4-second timing choice', () => {

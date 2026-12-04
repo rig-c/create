@@ -1,0 +1,85 @@
+{
+  "bar_outcomes": {
+    "gate": {
+      "status": "PASS"
+    },
+    "loop": {
+      "status": "PASS"
+    },
+    "seam": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "BREATH_VISIBLE": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "BLINK_NO_HOLE": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "CHAIN_LAG": {
+      "status": "SKIP",
+      "reason": "no-comparable-tracks"
+    },
+    "TIP_OVER_ROOT": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "STILL_REGIONS_DARK": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "TEXTURE_STRETCH": {
+      "status": "SKIP",
+      "reason": "no-meshes"
+    },
+    "ANIMATIONS_DO_NOT_FOLD": {
+      "status": "PASS"
+    },
+    "FEET_STAY_LEVEL": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "STRESS_OFF_CHAIN": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "LIMB_ONE_BONE": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "SEAM_OVER_RANGE": {
+      "status": "SKIP",
+      "reason": "no-parts"
+    },
+    "ART_JOINT_DISTANCE": {
+      "status": "SKIP",
+      "reason": "undeclared"
+    },
+    "CUT_JOINT_MATERIAL": {
+      "status": "SKIP",
+      "reason": "undeclared"
+    },
+    "SETUP_MATCHES_PAINTING": {
+      "status": "SKIP",
+      "reason": "undeclared"
+    },
+    "BOUNDARY_COLOUR_STEP": {
+      "status": "SKIP",
+      "reason": "undeclared"
+    },
+    "BEHIND_PART_SEAMS": {
+      "status": "SKIP",
+      "reason": "undeclared"
+    },
+    "SEAM_OVER_MOTION": {
+      "status": "SKIP",
+      "reason": "no-root-gate"
+    }
+  },
+  "RECOMPOSITE_HOLES": {
+    "status": "SKIP",
+    "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  }
+}

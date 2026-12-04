@@ -5,9 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
+import { checkProject } from '../src/check.ts';
+import { currentRecordHash, outputSetHash } from '../src/current.ts';
+import { nextProject } from '../src/next.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
+import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';
 
@@ -49,6 +53,38 @@ function reportSource(dir: string, project: JsonObject, kind: keyof typeof repor
   return { report, report_sha256 };
 }
 
+function bindSyntheticDirectionReport(dir: string, project: JsonObject, outcomes: JsonObject) {
+  const path = reportPaths.direction;
+  // Keep the attested model and loop seam. Only the synthetic bar readings are replaced.
+  const report = { ...read(dir, path), ...outcomes };
+  if (!Object.hasOwn(outcomes, 'characters')) delete report.characters;
+  const bytes = Buffer.from(`${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(join(dir, path), bytes);
+  const direction = obj(obj(project.current).direction);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const files = arr(direction.files).map(obj);
+  const entry = files.find(file => file.path === path)!;
+  Object.assign(entry, { sha256, bytes: bytes.length });
+  direction.report = { path, sha256 };
+  direction.files_sha256 = outputSetHash(files.map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
+  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'direction-review');
+  if (signoff) Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(direction), files_sha256: direction.files_sha256 });
+  return { report: path, report_sha256: sha256 };
+}
+
+const skip = (reason: string) => ({ status: 'SKIP', reason });
+const pass = { status: 'PASS' };
+const skipCode = 'ADVANCE_ACCEPTED_PRODUCER_SKIP';
+
+function expectRefusedAcceptance(dir: string, fields: string[]) {
+  const before = readFileSync(join(dir, 'project.json'));
+  expect(() => advanceCommand(['accepted', dir], EXAMPLE_NOW)).toThrow(expect.objectContaining({
+    code: skipCode,
+    message: expect.stringContaining(`${reportPaths.direction} reports SKIP/no-parts for ${fields.join(', ')}.`),
+  }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+}
+
 function expectedPartsAndRig(dir: string, project: JsonObject) {
   const parts = reportSource(dir, project, 'parts');
   const holes = arr(read(dir, parts.report).holes).map(obj);
@@ -83,12 +119,15 @@ function handoffJson(dir: string, now = EXAMPLE_NOW): JsonObject {
   return JSON.parse(result.stdout);
 }
 
-test('acceptance carries bound producer HOLEs and canonical SKIPs into both handoff forms', () => {
+test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in both handoff forms', () => {
   const { dir, project } = workedProject();
-  const direction = reportSource(dir, project, 'direction');
+  // Extracted from the generated Parts 2.72 worked example at cfd9dc99.
+  const legacy = read(join(import.meta.dir, 'fixtures'), 'parts-2.72-direction-outcomes.json');
+  const direction = bindSyntheticDirectionReport(dir, project, legacy);
   const directionReport = read(dir, direction.report);
   expect(obj(obj(directionReport.bar_outcomes).gate).status).toBe('PASS');
   expect(obj(directionReport.RECOMPOSITE_HOLES).status).toBe('SKIP');
+  expect(directionReport).not.toHaveProperty('characters');
   const directionSkips = {
     seam: 'no-parts', BREATH_VISIBLE: 'no-parts', BLINK_NO_HOLE: 'no-parts', CHAIN_LAG: 'no-comparable-tracks',
     TIP_OVER_ROOT: 'no-parts', STILL_REGIONS_DARK: 'no-parts', TEXTURE_STRETCH: 'no-meshes',
@@ -126,6 +165,108 @@ test('acceptance carries bound producer HOLEs and canonical SKIPs into both hand
   // Handoff reads the recorded receipt even when the report it came from changes.
   appendFileSync(join(dir, direction.report), '\n');
   expect(handoffJson(dir).unmeasured).toEqual(expected);
+});
+
+test('synthetic Parts 2.73 legacy report shape preserves its top-level SKIP rows', () => {
+  const { dir, project } = workedProject();
+  const bar_outcomes = { gate: pass, seam: skip('no-parts'), SEAM_OVER_MOTION: skip('no-root-gate') };
+  const source = bindSyntheticDirectionReport(dir, project, { bar_outcomes });
+  beforeAcceptance(dir, project, 'direction');
+  const expected = [
+    ...expectedPartsAndRig(dir, project),
+    { name: 'seam', ...bar_outcomes.seam, ...source, field: 'bar_outcomes.seam' },
+    { name: 'SEAM_OVER_MOTION', ...bar_outcomes.SEAM_OVER_MOTION, ...source, field: 'bar_outcomes.SEAM_OVER_MOTION' },
+  ];
+  expect(accept(dir).unmeasured).toEqual(expected);
+  expect(handoffJson(dir).unmeasured).toEqual(expected);
+});
+
+test('a legacy direction with the no-parts motion seam marker lists every named no-parts check', () => {
+  const { dir, project } = workedProject();
+  bindSyntheticDirectionReport(dir, project, { bar_outcomes: {
+    gate: pass, seam: skip('no-parts'), BREATH_VISIBLE: skip('no-parts'), BLINK_NO_HOLE: skip('no-reading'),
+    SEAM_OVER_MOTION: skip('no-parts'),
+  } });
+  beforeAcceptance(dir, project, 'direction');
+  expectRefusedAcceptance(dir, ['bar_outcomes.seam', 'bar_outcomes.BREATH_VISIBLE', 'bar_outcomes.SEAM_OVER_MOTION']);
+});
+
+test('aggregate PASS cannot hide a character missing stage-owned direction checks', () => {
+  const { dir, project } = workedProject();
+  bindSyntheticDirectionReport(dir, project, {
+    bar_outcomes: { gate: pass, seam: pass, SEAM_OVER_MOTION: pass },
+    characters: {
+      actor: { bar_outcomes: { seam: skip('no-parts'), SEAM_OVER_MOTION: skip('no-parts') } },
+      partner: { bar_outcomes: { seam: pass, SEAM_OVER_MOTION: pass } },
+    },
+  });
+  beforeAcceptance(dir, project, 'direction');
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).refusals).toEqual([]);
+  expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
+  expectRefusedAcceptance(dir, ['characters.actor.bar_outcomes.seam', 'characters.actor.bar_outcomes.SEAM_OVER_MOTION']);
+});
+
+test('native class ii SKIPs keep their character fields and scene-wide rows in the receipt', () => {
+  const { dir, project } = workedProject();
+  const source = bindSyntheticDirectionReport(dir, project, {
+    bar_outcomes: {
+      gate: pass, BREATH_VISIBLE: pass, BLINK_NO_HOLE: skip('no-eye-parts'), TIP_OVER_ROOT: pass,
+      STILL_REGIONS_DARK: pass, TEXTURE_STRETCH: skip('no-meshes'),
+    },
+    characters: {
+      actor: {
+        bar_outcomes: {
+          BREATH_VISIBLE: skip('no-reading'), BLINK_NO_HOLE: skip('no-eye-parts'), TIP_OVER_ROOT: pass,
+          STILL_REGIONS_DARK: skip('no-eligible-region'),
+        },
+        TIP_OVER_ROOT: { status: 'PASS', forwarded_from_build: { not_swinging: { trim: 'build declaration' } } },
+      },
+      partner: {
+        bar_outcomes: { BREATH_VISIBLE: pass, BLINK_NO_HOLE: skip('no-eye-parts'), TIP_OVER_ROOT: pass, STILL_REGIONS_DARK: pass },
+        STILL_REGIONS_DARK: { status: 'PASS', face: { slider_driven_slots: { trim: ['dial'] } } },
+      },
+    },
+  });
+  beforeAcceptance(dir, project, 'direction');
+  const expected = [
+    ...expectedPartsAndRig(dir, project),
+    { name: 'BREATH_VISIBLE', ...skip('no-reading'), ...source, field: 'characters.actor.bar_outcomes.BREATH_VISIBLE' },
+    { name: 'BLINK_NO_HOLE', ...skip('no-eye-parts'), ...source, field: 'characters.actor.bar_outcomes.BLINK_NO_HOLE' },
+    { name: 'STILL_REGIONS_DARK', ...skip('no-eligible-region'), ...source, field: 'characters.actor.bar_outcomes.STILL_REGIONS_DARK' },
+    { name: 'BLINK_NO_HOLE', ...skip('no-eye-parts'), ...source, field: 'characters.partner.bar_outcomes.BLINK_NO_HOLE' },
+    { name: 'TEXTURE_STRETCH', ...skip('no-meshes'), ...source, field: 'bar_outcomes.TEXTURE_STRETCH' },
+  ];
+  expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
+  expect(accept(dir).unmeasured).toEqual(expected);
+  expect(handoffJson(dir).unmeasured).toEqual(expected);
+});
+
+test('stored acceptance dates the finding by the move and ignores a later direction replacement', () => {
+  const { dir, project } = workedProject();
+  const cutoff = Date.parse(ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE);
+  const direction = obj(obj(project.current).direction);
+  const acceptance = obj(arr(project.advances).at(-1));
+  expect(acceptance.stage).toBe('accepted');
+  direction.at = new Date(cutoff - 1).toISOString();
+  bindSyntheticDirectionReport(dir, project, {
+    bar_outcomes: { gate: pass, seam: pass },
+    characters: { actor: { bar_outcomes: { seam: skip('no-parts') } }, partner: { bar_outcomes: { seam: pass } } },
+  });
+  const finding = expect.objectContaining({ code: skipCode, path: 'current.direction.report' });
+
+  acceptance.at = direction.at;
+  const earlier = checkProject(dir, project, { now: EXAMPLE_NOW, readOnly: true });
+  expect(earlier.warnings).toContainEqual(finding);
+  expect(earlier.refusals).not.toContainEqual(finding);
+
+  acceptance.at = new Date(cutoff).toISOString();
+  const atCutoff = checkProject(dir, project, { now: EXAMPLE_NOW, readOnly: true });
+  expect(atCutoff.refusals).toContainEqual(finding);
+  expect(atCutoff.warnings).not.toContainEqual(finding);
+
+  direction.at = new Date(cutoff + 1).toISOString();
+  const replaced = checkProject(dir, project, { now: EXAMPLE_NOW, readOnly: true });
+  expect([...replaced.refusals, ...replaced.warnings]).not.toContainEqual(finding);
 });
 
 test('the earlier accepted record hands off without an unmeasured field', () => {

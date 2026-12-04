@@ -12,6 +12,7 @@ import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINC
 import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from './amend.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { missingDirectionProducerChecks } from './unmeasured.ts';
 
 /** Dates a history link break by the earliest recorded event the unrecorded move must follow. */
 export const PROGRESS_HISTORY_SINCE = '2026-11-08T00:00:00Z';
@@ -21,6 +22,9 @@ export const DIRECTION_REVIEW_ADVANCE_SINCE = '2026-11-18T00:00:00Z';
 
 /** Dates completeness at the current-path accepted boundary by the move's own `at`. */
 export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
+
+/** Dates missing stage-owned direction checks by the acceptance's own `at`. */
+export const ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = '2026-12-04T01:00:00Z';
 
 /** Dates the required painting declaration by the move into production rigging. */
 export const RIGGING_INTERVIEW_PAINTING_SINCE = '2026-11-22T00:00:00Z';
@@ -351,6 +355,18 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
         warnings: ctx.warnings,
       }))) {
       missing.push('current.direction is stale or invalid; rebuild and run rig-create record direction');
+    } else if (direction.adopted === undefined && (forwardWrite || Date.parse(String(direction.at)) <= at)) {
+      const skipped = missingDirectionProducerChecks(ctx.dir, ctx.project);
+      if (skipped.length > 0) {
+        const path = 'current.direction.report';
+        const checks = skipped.map(row => row.field).join(', ');
+        const report = skipped[0]!.report;
+        const finding = { code: 'ADVANCE_ACCEPTED_PRODUCER_SKIP', path,
+          message: `${path}: ${report} reports SKIP/no-parts for ${checks}. Restore the Parts inputs for the listed checks, rerun rig-parts compose, and use rig-create record direction before rig-create advance accepted.` };
+        if (forwardWrite) ctx.refusals.unshift(finding);
+        else if (at >= Date.parse(ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE)) ctx.refusals.push(finding);
+        else ctx.warnings.push(finding);
+      }
     }
   }
   if (missing.length === 0) return;

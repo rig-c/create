@@ -15,7 +15,12 @@ export type UnmeasuredRow = {
   field: string;
 };
 
-function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, spec: string) {
+type BoundReport = {
+  data: JsonObject;
+  source: Pick<UnmeasuredRow, 'report' | 'report_sha256'>;
+};
+
+function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, spec: string): BoundReport | undefined {
   const node = isObject(project.current) ? project.current[kind] : undefined;
   const report = isObject(node) ? node.report : undefined;
   if (!isObject(report) || typeof report.path !== 'string') return;
@@ -26,7 +31,46 @@ function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, sp
     if (sha256(bytes) !== binding.sha256) return;
     const data = parseRigCheckReport(bytes);
     if (data.spec === spec) return { data, source: { report: binding.path, report_sha256: binding.sha256 } };
-  } catch { /* Missing or unsupported evidence does not block acceptance. */ }
+  } catch { /* Report binding and integrity findings are owned by the current-output checks. */ }
+}
+
+function barSkips({ data, source }: BoundReport, perCharacter: boolean) {
+  const rows: UnmeasuredRow[] = [];
+  const characterBars = new Set<string>();
+  let complete = true;
+  const collect = (bars: Json | undefined, field: string, character: boolean) => {
+    if (!isObject(bars) || Object.keys(bars).length === 0) { complete = false; return; }
+    for (const [name, bar] of Object.entries(bars)) {
+      if (name === '' || !isObject(bar) || (bar.status !== 'PASS' && bar.status !== 'FAIL' && bar.status !== 'SKIP')) {
+        complete = false;
+        continue;
+      }
+      if (character) characterBars.add(name);
+      if (bar.status === 'SKIP' && (character || !characterBars.has(name))) {
+        rows.push({ name, status: 'SKIP', ...reasonOf(bar), ...source, field: `${field}.${name}` });
+      }
+    }
+  };
+  if (perCharacter && isObject(data.characters)) {
+    for (const [id, entry] of Object.entries(data.characters)) {
+      collect(isObject(entry) ? entry.bar_outcomes : undefined, `characters.${id}.bar_outcomes`, true);
+    }
+  }
+  collect(data.bar_outcomes, 'bar_outcomes', false);
+  return { rows, complete };
+}
+
+/** Return the direction checks for which Parts reports missing stage-owned output. */
+export function missingDirectionProducerChecks(dir: string, project: JsonObject): UnmeasuredRow[] {
+  const bound = readBoundReport(dir, project, 'direction', RIG_CHECK_REPORT_SPEC);
+  if (!bound) return [];
+  const { rows } = barSkips(bound, true);
+  if (isObject(bound.data.characters)) {
+    return rows.filter(row => row.field.startsWith('characters.') && row.reason === 'no-parts');
+  }
+  // Before character outcomes, the motion seam bar distinguishes missing Parts from the older fallback.
+  if (!rows.some(row => row.name === 'SEAM_OVER_MOTION' && row.reason === 'no-parts')) return [];
+  return rows.filter(row => row.reason === 'no-parts');
 }
 
 /** Copy the producer's named outcomes in source order and in report order within each source. */
@@ -44,16 +88,10 @@ export function collectUnmeasured(dir: string, project: JsonObject, noPost: bool
 
   for (const kind of noPost ? ['rig'] as const : ['rig', 'direction'] as const) {
     const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
-    if (!bound || !isObject(bound.data.bar_outcomes)) { complete = false; continue; }
-    const bars = Object.entries(bound.data.bar_outcomes);
-    if (bars.length === 0) complete = false;
-    for (const [name, bar] of bars) {
-      if (name === '' || !isObject(bar) || (bar.status !== 'PASS' && bar.status !== 'FAIL' && bar.status !== 'SKIP')) {
-        complete = false;
-        continue;
-      }
-      if (bar.status === 'SKIP') rows.push({ name, status: 'SKIP', ...reasonOf(bar), ...bound.source, field: `bar_outcomes.${name}` });
-    }
+    if (!bound) { complete = false; continue; }
+    const skips = barSkips(bound, kind === 'direction');
+    rows.push(...skips.rows);
+    complete &&= skips.complete;
   }
   // A known empty result means every applicable source was read.
   return rows.length > 0 || complete ? rows : undefined;

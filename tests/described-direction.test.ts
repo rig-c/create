@@ -123,7 +123,7 @@ for (const at of ['2026-11-05T23:59:59Z', '2026-11-06T00:00:00Z']) {
     const ctx = findings(f.dir, p);
     if (at.startsWith('2026-11-05')) {
       expect(ctx.refusals).toEqual([]);
-      expect(ctx.warnings.map(w => w.code)).toEqual(['DESCRIBED_DIRECTION_LEGACY', 'CORRECTION_OPEN']);
+      expect(ctx.warnings.map(w => w.code)).toEqual(['DESCRIBED_DIRECTION_LEGACY', 'CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
     } else expect(ctx.refusals.map(f => f.code)).toEqual(['DESCRIBED_DIRECTION_REQUIRED']);
   });
 }

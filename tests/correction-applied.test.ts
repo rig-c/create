@@ -233,7 +233,7 @@ test('session/2 feedback-file writer retains selected applied identity and exact
     artifact: { kind: 'config-patch', state: 'preview/pending', feedback: { file: f.read.file, item_id: COMMENTS_APPLY_ID }, review_read: f.read.receipt }, outcome: null });
   const open = { dir: f.dir, project, refusals: [], warnings: [] };
   checkCorrections(open);
-  expect(open).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }] });
+  expect(open).toMatchObject({ refusals: [], warnings: [{ code: 'CORRECTION_OPEN' }, { code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]' }] });
   const openAtCutoff = { dir: f.dir, project, refusals: [], warnings: [] };
   checkCorrectionsAt(openAtCutoff, cutoff);
   expect(openAtCutoff).toMatchObject({ refusals: [], warnings: [

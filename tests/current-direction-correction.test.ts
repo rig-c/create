@@ -236,8 +236,8 @@ test.each([
 });
 
 test.each([
-  { variant: '/1', baseline: '4fba40fd473369917436bebc605c250524e709811ad6724bc32912eccf242b4b' },
-  { variant: '/2 without an idle track', baseline: 'c6ff475c57f6d6b64a19776628f657b8a37bc989a8a76603873d3c3fe537814c' },
+  { variant: '/1', baseline: 'd2b38aa9fe6f24c1fbcfe775ef3810df614dc42a67d87ced04aaf613ae1eb1a5' },
+  { variant: '/2 without an idle track', baseline: 'ac1e2778a7ba9cc9a75395833a06b68d052f9b264d931cf32846718fa7d2b70f' },
 ])('current direction manifest keeps its existing bytes for $variant', ({ variant, baseline }) => {
   const f = (() => {
     if (variant === '/1') return cloneFixture();

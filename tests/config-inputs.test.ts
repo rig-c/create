@@ -127,7 +127,7 @@ test('a draft correction rebases review\'s package-relative handoff onto the pro
   expect(project.drafts[0].config_inputs).toEqual(f.inputs);
   expect(project.corrections[0].artifact.review_read.argv[2]).toBe(DRAFT_PACKAGE);
   const ctx = { dir: f.dir, project, refusals: [] as Finding[], warnings: [] as Finding[] };
-  checkCorrections(ctx); expect(ctx.refusals).toEqual([]); expect(ctx.warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN']);
+  checkCorrections(ctx); expect(ctx.refusals).toEqual([]); expect(ctx.warnings.map(w => w.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
 });
 test('a rebased draft handoff with one changed sha256 still refuses', () => {
   const error = refused(sample('draft', 'altered', false, 'occluder'));
@@ -266,7 +266,7 @@ test('older loader and a config with no named files retain the original correcti
   expect(configInputReferences(dir, { generation: { control: { skeleton: 'stand_sides' } } })).toEqual([]);
   expect(correctionCommand(['record', dir, '--id', 'fix', '--path', 'made', '--stage', 'rig-review', '--by', 'user', '--version', '1', '--feedback-file', 'evidence/feedback.json', '--item', 'synthetic-apply'],syntheticReviewRunner).exit).toBe(0);
   const ctx = { dir, project: JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')), refusals: [] as Finding[], warnings: [] as Finding[] };
-  checkCorrections(ctx); expect(ctx.refusals).toEqual([]); expect(ctx.warnings.map(f => f.code)).toEqual(['CORRECTION_OPEN']);
+  checkCorrections(ctx); expect(ctx.refusals).toEqual([]); expect(ctx.warnings.map(f => f.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
 });
 
 for (const legacy of [false, true]) test(`missing frozen rig input uses the source version era ${legacy ? 'legacy' : 'current'}`, () => {

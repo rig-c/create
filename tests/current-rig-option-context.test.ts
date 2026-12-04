@@ -96,6 +96,8 @@ test.each(['rig-run/2', 'rig-run/3'])('rig signoff reads the finish from a bound
   const rig = installRig(dir, {}, spec);
   rig.approve();
   const signature = obj(arr(rig.project.signoffs)[0]);
+  // The current signoff writer stamps the relay it checked; only a stamped signoff refuses.
+  signature.relay_chronology_checked = true;
   const check = () => {
     const refusals: ReturnType<typeof checkProject>['refusals'] = [];
     checkSignoffTarget(dir, rig.project, signature, 'signoffs[0]', refusals, []);

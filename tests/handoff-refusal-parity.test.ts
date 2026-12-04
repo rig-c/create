@@ -695,8 +695,10 @@ test('#1514 a release-era coarse pick time warns in check and handoff', () => {
   const choice = structuredClone(obj(stamped.choice));
   delete choice.registered_at;
   const set = load(join(dir, String(obj(choice.set).path)));
-  const pick = { ...stamped, choice, said_at: offset(String(set.drafted_at), -1),
+  const pick: JsonObject = { ...stamped, choice, said_at: offset(String(set.drafted_at), -1),
     verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  // Model a pick relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  delete pick.relay_chronology_checked;
   item.guide = pick;
   save(file, project);
 
@@ -716,6 +718,8 @@ test('#1514 coarse release-era signoff and plan feedback warn in check and hando
   const project = load(file);
   const index = arr(project.signoffs).findIndex(row => obj(row).stage === 'parts-review');
   const signature = obj(arr(project.signoffs)[index]);
+  // Model a signoff relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  delete signature.relay_chronology_checked;
   const parts = obj(obj(project.current).parts);
   const run = load(join(dir, String(obj(parts.run).path)));
   signature.said_at = offset(String(run.finished_at), -1);

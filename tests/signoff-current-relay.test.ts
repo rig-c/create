@@ -293,7 +293,9 @@ test('a stored pre-cutoff direction signoff warns when owner words predate the v
 
   // Insert the older signature after acceptance so the move still names the original.
   const accepted = load(dir);
-  accepted.signoffs = [{ ...approval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
+  // Model a signoff relayed by Create 3.0.0, which did not stamp relay_chronology_checked.
+  const { relay_chronology_checked: _stamp, ...releaseEraApproval } = approval;
+  accepted.signoffs = [{ ...releaseEraApproval, at: new Date(outputTimingCutoff - 1).toISOString(), said_at: betweenFinishes },
     ...arr(accepted.signoffs)];
   save(dir, accepted);
 

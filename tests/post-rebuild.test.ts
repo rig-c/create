@@ -15,10 +15,12 @@ import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageCompose } from '../src/scene-stage-compose.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, obj, plantHistoricalAdvance, step, type Mutate } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
+import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 
 const scenePath = 'specs/direction/compose-scene.json';
 const directionPath = 'specs/direction/direction.json';
@@ -983,7 +985,7 @@ if (depthHelp.exitCode !== 0 && !signedDepthUnavailable) {
 }
 const depthWalkTest = signedDepthUnavailable ? test.skip : test;
 
-depthWalkTest('#1282 next returns to done after a recorded depth-only Parts replacement without re-asking', () => {
+depthWalkTest('#1282 next returns to done after a recorded depth-only Parts replacement without re-asking', async () => {
   const dir = join(realpathSync(tempDir('create-depth-rebuild-')), 'project');
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
   const bytes = (path: string) => readFileSync(join(dir, path));
@@ -999,14 +1001,15 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
   let now = EXAMPLE_NOW;
   const cli = (...args: string[]) => create(dir, now += 1000, ...args);
   const runPrinted = printedMoveRunner(dir);
-  const next = () => {
+  const nextWith = (refusals: { code: string; path: string }[]) => {
     const report = JSON.parse(cli('next', '.', '--json')) as ReturnType<typeof nextProject>;
     const printed = formatNext(report);
-    expect(report.refusals, printed).toEqual([]);
+    expect(report.refusals.map(({ code, path }) => ({ code, path })), printed).toEqual(refusals);
     expect(report.moves.filter(move => move.role === 'human' || move.unanswered_by_record
       || /^rig-create (?:interview(?:-| )|signoff )/.test(move.command ?? '')), printed).toEqual([]);
     return report;
   };
+  const next = () => nextWith([]);
   const stale = (report: ReturnType<typeof nextProject>) => (report.warnings ?? [])
     .filter(row => row.code === 'OUTPUT_STALE').map(row => row.path);
   const execute = (command: string, report: ReturnType<typeof nextProject>) => {
@@ -1150,7 +1153,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
     expect(read('outputs/rig/check/check.json').PASS).toBe(true);
   };
 
-  const rebuildTake = (pass: string, previousMotion: JsonObject) => {
+  const rebuildTake = async (pass: string, previousMotion: JsonObject): Promise<JsonObject> => {
     const afterRig = next();
     const printed = formatNext(afterRig);
     expect(stale(afterRig), printed).toEqual(['current.motion', 'current.direction']);
@@ -1198,30 +1201,49 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
       binding(model), binding(`${partsRoot}/parts.json`), { path: 'outputs/motion', sha256: motion.files_sha256 },
     ]));
     expect(read(directionPath).citations).toEqual(priorCitations);
+
+    // The acceptance cites the earlier direction: publish the new one and accept again, with no owner words.
+    const unpublished = [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }];
+    const advance = `rig-create advance accepted ${shellWord(dir)}`;
+    const toPublish = nextWith(unpublished);
+    expect(toPublish.moves.map(move => move.command), formatNext(toPublish)).toEqual([directionPublicationMove(dir), advance]);
+    await withPublishedCurrentDirection(dir, now += 1000, () => {
+      const toAccept = nextWith(unpublished);
+      expect(toAccept.moves.map(move => move.command), formatNext(toAccept)).toEqual([advance]);
+      execute(advance, toAccept);
+      const toClose = next();
+      expect(toClose.moves.map(move => move.command), formatNext(toClose)).toEqual([
+        `rig-create job close ${shellWord(dir)}`, `rig-create handoff ${shellWord(dir)} --json`,
+      ]);
+    });
     cli('interview', '--check', '.');
     const done = next();
     expect(stale(done), formatNext(done)).toEqual([]);
     accepted(done);
+    const acceptance = obj(arr(project().advances).at(-1));
+    expect(acceptance).toMatchObject({ from_stage: 'accepted', stage: 'accepted' });
+    expect(obj(acceptance.direction_publication).seeded).toBeUndefined();
+    return acceptance;
   };
 
   // Establish an accepted turn-compatible baseline before reapplying depth.
   const seedConfig = recordDepth('seed', 14);
   rebuildRig('seed', seedConfig);
-  rebuildTake('seed', obj(original.motion));
+  const seedAcceptance = await rebuildTake('seed', obj(original.motion));
   const before = current();
   const seedSheet = binding(sheet);
   const seedReceipt = obj(obj(before.parts).run);
-  expect(project()).toEqual({ ...prior, current: before });
+  expect(project()).toEqual({ ...prior, current: before, advances: [...arr(prior.advances), seedAcceptance] });
 
   const revisedConfig = recordDepth('revision', 15);
   expect(binding(sheet).sha256).not.toBe(seedSheet.sha256);
   expect<JsonObject>(binding(String(seedReceipt.path))).toEqual(seedReceipt);
   expect(bytes(revisedConfig)).toEqual(bytes(seedConfig));
   rebuildRig('revision', revisedConfig, seedConfig);
-  rebuildTake('revision', obj(before.motion));
+  const revisionAcceptance = await rebuildTake('revision', obj(before.motion));
   const after = current();
   for (const kind of ['rig', 'motion', 'direction']) expect(obj(after[kind]).at).not.toBe(obj(before[kind]).at);
-  expect(project()).toEqual({ ...prior, current: after });
+  expect(project()).toEqual({ ...prior, current: after, advances: [...arr(prior.advances), seedAcceptance, revisionAcceptance] });
   expect(treeFiles(dir, 'evidence')).toEqual(priorEvidence);
 }, 240_000);
 

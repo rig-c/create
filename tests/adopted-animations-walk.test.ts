@@ -11,6 +11,7 @@ import { optionContext, optionFile, OPTIONS_SPEC } from '../src/choices.ts';
 import type { NextReport } from '../src/next.ts';
 import type { Handoff } from '../src/review.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 
 const repo = resolve(import.meta.dir, '..');
 const fixture = join(import.meta.dir, 'fixtures/adopted-animations');
@@ -64,7 +65,15 @@ function openAdoptedWalk(tiled: boolean) {
   const parts = (...args: string[]) => run('rig-parts', join(nodeModules, '@rig-c/parts/bin/rig-parts.cjs'), args);
   const read = (path: string) => readFileSync(join(dir, path));
   const project = (): JsonObject => JSON.parse(read('project.json').toString());
-  const next = (): NextReport => JSON.parse(create('next', dir, '--json').stdout);
+  const readCreate = (command: 'next' | 'handoff', throughCli: boolean) => {
+    const args = [command, command === 'handoff' ? '.' : dir, '--json'];
+    if (throughCli) return create(...args).stdout;
+    const result = dispatchCli(args, dir, now());
+    return checked('rig-create', args, {
+      exitCode: result.code, stdout: result.stdout, stderr: result.stderr,
+    }).stdout;
+  };
+  const next = (throughCli = false): NextReport => JSON.parse(readCreate('next', throughCli));
   const put = (path: string, contents: string) => {
     mkdirSync(join(dir, dirname(path)), { recursive: true });
     writeFileSync(join(dir, path), contents);
@@ -77,8 +86,8 @@ function openAdoptedWalk(tiled: boolean) {
   const status = (steps: readonly string[], value: string) => {
     for (const step of steps) create('step-status', step, value, '.', '--by', 'agent');
   };
-  const handoff = (): Extract<Handoff, { record: 'current.rig' }> => {
-    const report = JSON.parse(create('handoff', '.', '--json').stdout) as Handoff;
+  const handoff = (throughCli = false): Extract<Handoff, { record: 'current.rig' }> => {
+    const report = JSON.parse(readCreate('handoff', throughCli)) as Handoff;
     if (report.record !== 'current.rig') throw new Error(`Expected current.rig handoff: ${JSON.stringify(report)}`);
     expect(report.ok).toBe(true);
     return report;
@@ -426,7 +435,9 @@ test.each([
     expect(read(`${characterBuild}/rig/motion.json`)).toEqual(read('outputs/rig/motion.json'));
     expect(read(`${characterBuild}/rig/motion.json`)).not.toEqual(read(`${partsRoot}/rig/motion.json`));
     expect(read(`${characterBuild}/check/check.json`)).toEqual(read('outputs/rig/check/check.json'));
-    const ready = next();
+    // The tiled walk still exercises the piped CLI for the runnable compose
+    // command and the final handoff. Other reads use the same dispatcher.
+    const ready = next(tiled);
     const command = ready.moves.find(move => move.command?.includes(' && rig-parts compose '))?.command;
     const from = /--out (outputs\/direction\.next(?:-[a-f0-9]{64})?) /.exec(command ?? '')?.[1];
     if (!from || (!repick && from === 'outputs/direction.next')) {
@@ -452,7 +463,7 @@ test.each([
     expect(legacyRecords()).toEqual(originalLegacy);
     if (!repick) expect(postRecord('post_composition')).toEqual(originalComposition);
     expect(project().versions).toEqual(initial.versions!);
-    const { files } = handoff();
+    const { files } = handoff(tiled);
     const rebuiltPath = `outputs/rig/${model}`;
     const rebuiltHash = sha256(read(rebuiltPath));
     expect(files).toContainEqual({ path: rebuiltPath, sha256: rebuiltHash });

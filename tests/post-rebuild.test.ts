@@ -29,8 +29,8 @@ const build = 'derived/compose-character';
 const seamFlags = ['--loop-seam-bar', '8,0', '--loop-seam-cap', '12'];
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 
-function legacyFixture(mutate?: Mutate) {
-  const dir = join(tempDir('rig-create-test-'), 'project');
+function legacyFixture(mutate?: Mutate, root = tempDir('rig-create-test-')) {
+  const dir = join(root, 'project');
   copyLegacyCurrentExample(dir);
   if (mutate) {
     const path = join(dir, 'project.json');
@@ -542,8 +542,81 @@ function retainedNumberedRig() {
   return { version: { ...history, provenance: { sections: {} } }, path, bytes };
 }
 
-function windAmendmentWalk(withReplacements: boolean) {
-  const numbered = withReplacements ? retainedNumberedRig() : undefined;
+// Keep three idle repeats and two wind repeats landing on the same endpoint.
+const windIdleSeconds = 1;
+const windClipSeconds = 1.5;
+const windTakeSeconds = 3;
+const tiledActor = { idle_repeats: 3, with_idle: { wind: 2 } };
+const composeFields = { repeats: { idle: 3 }, idle: { duration: windTakeSeconds } };
+const backdropHold = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: windIdleSeconds, v: [0, 0] }] }];
+
+function windWalkProject(dir: string, start: number, citations: JsonObject) {
+  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
+  const put = (path: string, value: JsonObject) => {
+    const bytes = `${JSON.stringify(value, null, 2)}\n`;
+    writeFileSync(join(dir, path), bytes);
+    return sha256(bytes);
+  };
+  const project = () => read('project.json');
+  let now = start;
+  const tick = () => now += 1000;
+  const cli = (...args: string[]) => create(dir, tick(), ...args);
+  const next = () => nextProject(dir, now);
+  const relay = (subject: string, words: string) => {
+    const file = `evidence/interview/${subject}-words.txt`;
+    writeFileSync(join(dir, file), `${words}\n`);
+    return ['--by', 'owner', '--owner-chat', file, '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent'];
+  };
+  const status = (id: string, value: string) => cli('step-status', id, value, '.', '--by', 'agent');
+  const amend = (stage: string, kind: string, target: string, change: string, words: string) =>
+    cli('amend', stage, '.', '--kind', kind, '--target', target, '--change', change, ...relay(`amend-${target}`, words));
+  const putWind = (strength: number) => put(animations, { spec: 'rigc-motion/1', animations: { wind: {
+    duration: windClipSeconds, loop: true, tracks: [{ physics: 'body_wind', property: 'wind',
+      keys: [{ t: 0, v: [0] }, { t: windClipSeconds / 2, v: [strength] }, { t: windClipSeconds, v: [0] }] }],
+  } } });
+  const pick = (question: typeof postRows[number][1], run: string, selection = 'keep') => {
+    const set = read(`evidence/interview/${question}.json`);
+    set.id = `wind-${run}-${question.replaceAll('_', '-')}`;
+    set.drafted_at = new Date(now).toISOString();
+    set.context = optionContext(project(), 'post-interview', now, dir);
+    if (question === 'post_timing' || question === 'post_composition') {
+      const options = arr(obj(arr(set.asks)[0]).options).map(obj).filter(row => row.kind === 'value');
+      for (const option of options) {
+        if (question === 'post_timing') {
+          obj(option.fragment).seconds = option.id === 'keep' ? windIdleSeconds : 2 * windIdleSeconds;
+          continue;
+        }
+        const compose = obj(obj(option.fragment).compose);
+        Object.assign(obj(compose.character), tiledActor, { offset: [0, 0] });
+        Object.assign(compose, composeFields);
+        option.reason = `The tiled take lasts ${windTakeSeconds} seconds.`;
+        if (option.id === 'alternative') compose.idle_tracks = backdropHold;
+      }
+    }
+    const path = `evidence/interview/${set.id}.json`;
+    const digest = put(path, set);
+    cli('interview-options', question, '.', '--file', path);
+    return JSON.parse(cli('interview-answer', question, '.', '--set', path, '--sha256', digest,
+      '--pick', `${question}=${selection}`, ...relay(`${run}-${question}`, `Use ${selection} for ${question}.`))) as JsonObject;
+  };
+  const cite = (row: string, question: string, answer: JsonObject) => {
+    citations[row] = { guide: question, asks: [question], quote: answer.verbatim! };
+  };
+  const authorScene = (tracks: JsonObject[]) => {
+    const scene = read(scenePath);
+    Object.assign(obj(arr(scene.characters)[0]), tiledActor);
+    scene.repeats = composeFields.repeats;
+    Object.assign(obj(obj(scene.animations).idle), { duration: windTakeSeconds, tracks });
+    put(scenePath, scene);
+    put(intentPath, { take: { duration: windTakeSeconds, loop: true }, citations });
+  };
+  return { get now() { return now; }, tick, read, put, project, cli, next, relay, status, amend, putWind, pick, cite, authorScene };
+}
+
+// Register cleanup at file scope so the first walk cannot dispose of the shared prefix.
+const windPrefixRoot = tempDir('rig-create-wind-prefix-', { scope: 'suite' });
+
+function buildWindPrefix() {
   // Use the three-answer example at its historical interview boundary.
   const dir = legacyFixture(project => {
     project.stage = 'post-interview';
@@ -559,92 +632,31 @@ function windAmendmentWalk(withReplacements: boolean) {
     obj(project.plan).steps = arr(obj(project.plan).steps).filter(row => obj(row).phase === 'rig');
     delete obj(project.current).motion;
     delete obj(project.current).direction;
-    if (numbered) project.versions = [numbered.version];
-  });
-  if (numbered) {
-    const path = join(dir, numbered.path);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, numbered.bytes);
-  }
+  }, windPrefixRoot);
   for (const path of ['outputs/motion', 'outputs/direction', 'specs/direction/scene.json', directionPath, build]) {
     rmSync(join(dir, path), { recursive: true });
   }
-  const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
-  const put = (path: string, value: JsonObject) => {
-    const bytes = `${JSON.stringify(value, null, 2)}\n`;
-    writeFileSync(join(dir, path), bytes);
-    return sha256(bytes);
-  };
-  const project = () => read('project.json');
-  let now = EXAMPLE_NOW;
-  const cli = (...args: string[]) => create(dir, now += 1000, ...args);
-  const next = () => nextProject(dir, now);
-  const relay = (subject: string, words: string) => {
-    const file = `evidence/interview/${subject}-words.txt`;
-    writeFileSync(join(dir, file), `${words}\n`);
-    return ['--by', 'owner', '--owner-chat', file, '--said-at', new Date(now).toISOString(), '--relayed-by', 'agent'];
-  };
-  const amend = (stage: string, kind: string, target: string, change: string, words: string) =>
-    cli('amend', stage, '.', '--kind', kind, '--target', target, '--change', change, ...relay(`amend-${target}`, words));
-  const rig = () => {
-    produce(dir, partsCli, 'rig', '--config', rigConfig, '--parts', partsRoot, '--out', 'outputs/rig.next');
-    produce(dir, partsCli, 'check', '--rig', 'outputs/rig.next', '--parts', partsRoot, '--source', 'inputs/painting.png',
-      '--requirements', requirements, '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
-    expect(read('outputs/rig.next/check/check.json')).toHaveProperty('PASS', true);
-    cli('record', 'rig', '.', '--from', 'outputs/rig.next', '--config', rigConfig);
-  };
-  const motion = () => {
-    renderIdle(dir);
-    cli('record', 'motion', '.', '--from', 'outputs/motion.next');
-  };
-  const putWind = (strength: number) => put(animations, { spec: 'rigc-motion/1', animations: { wind: {
-    duration: 6, loop: true, tracks: [{ physics: 'body_wind', property: 'wind',
-      keys: [{ t: 0, v: [0] }, { t: 3, v: [strength] }, { t: 6, v: [0] }] }],
-  } } });
+  const clock = windWalkProject(dir, EXAMPLE_NOW, {});
+  const { tick, read, put, project, cli, relay, status, putWind, pick, cite, authorScene } = clock;
   const config = read('specs/rig/config.json');
   obj(arr(config.bones)[0]).tip = [64, 16];
   config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
-  obj(config.motion).animations_from = 'wind-animations.json';
+  const motion = obj(config.motion);
+  const originalPeriod = Number(motion.duration);
+  for (const track of arr(motion.tracks).map(obj)) {
+    track.period = Number(track.period) * windIdleSeconds / originalPeriod;
+  }
+  Object.assign(motion, { duration: windIdleSeconds, animations_from: 'wind-animations.json' });
   put(rigConfig, config);
   putWind(1);
-  rig();
-  const packedGates = arr(read('outputs/rig/check/build-report.json').gates).map(obj)
-    .filter(gate => gate.atlas === 'packed');
-  expect(packedGates).toEqual([expect.objectContaining({
-    failures: [], stats: expect.objectContaining({ physicsConstraints: 1 }),
-  })]);
+  produce(dir, partsCli, 'rig', '--config', rigConfig, '--parts', partsRoot, '--out', 'outputs/rig.next');
+  produce(dir, partsCli, 'check', '--rig', 'outputs/rig.next', '--parts', partsRoot, '--source', 'inputs/painting.png',
+    '--requirements', requirements, '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+  expect(read('outputs/rig.next/check/check.json')).toHaveProperty('PASS', true);
+  cli('record', 'rig', '.', '--from', 'outputs/rig.next', '--config', rigConfig);
   cli('plan', 'revise', 'constraints', '.', '--by', 'agent', '--physics-required',
     '--reason', 'The wind clip drives the body_wind physics constraint.');
 
-  const scene = read(scenePath);
-  const tiledActor = { idle_repeats: 3, with_idle: { wind: 2 } };
-  const composeFields = { repeats: { idle: 3 }, idle: { duration: 12 } };
-  const backdropHold = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 4, v: [0, 0] }] }];
-  const pick = (question: typeof postRows[number][1], run: string, selection = 'keep') => {
-    const set = read(`evidence/interview/${question}.json`);
-    set.id = `wind-${run}-${question.replaceAll('_', '-')}`;
-    set.drafted_at = new Date(now).toISOString();
-    set.context = optionContext(project(), 'post-interview', now, dir);
-    if (question === 'post_composition') {
-      const options = arr(obj(arr(set.asks)[0]).options).map(obj);
-      for (const option of options.filter(row => row.kind === 'value')) {
-        const compose = obj(obj(option.fragment).compose);
-        Object.assign(obj(compose.character), tiledActor, { offset: [0, 0] });
-        Object.assign(compose, composeFields);
-        option.reason = 'The tiled take lasts 12 seconds.';
-        if (option.id === 'alternative') compose.idle_tracks = backdropHold;
-      }
-    }
-    const path = `evidence/interview/${set.id}.json`;
-    const digest = put(path, set);
-    cli('interview-options', question, '.', '--file', path);
-    return JSON.parse(cli('interview-answer', question, '.', '--set', path, '--sha256', digest,
-      '--pick', `${question}=${selection}`, ...relay(`${run}-${question}`, `Use ${selection} for ${question}.`))) as JsonObject;
-  };
-  const citations: JsonObject = {};
-  const cite = (row: string, question: string, answer: JsonObject) => {
-    citations[row] = { guide: question, asks: [question], quote: answer.verbatim! };
-  };
   let firstComposition: JsonObject = {};
   for (const [index, [row, question]] of postRows.entries()) {
     const answer = pick(question, 'initial');
@@ -656,31 +668,47 @@ function windAmendmentWalk(withReplacements: boolean) {
   }
   cli('signoff', 'post-interview', '.', ...relay('initial-post-plan', 'The synthetic post plan matches the initial choices.'));
   const historicalPost = project();
-  plantHistoricalAdvance(dir, historicalPost, 'post', now += 1000);
+  plantHistoricalAdvance(dir, historicalPost, 'post', tick());
   put('project.json', historicalPost);
-  const status = (id: string, value: string) => cli('step-status', id, value, '.', '--by', 'agent');
   for (const [row] of postRows) status(row, 'in-progress');
-  motion();
+  renderIdle(dir);
+  cli('record', 'motion', '.', '--from', 'outputs/motion.next');
 
-  const authorScene = (tracks: JsonObject[]) => {
-    Object.assign(obj(arr(scene.characters)[0]), tiledActor);
-    scene.repeats = composeFields.repeats;
-    Object.assign(obj(obj(scene.animations).idle), { duration: 12, tracks });
-    put(scenePath, scene);
-    put(intentPath, { take: { duration: 12, loop: true }, citations });
-  };
-  const compose = (from: string) => {
-    cli('direction', 'write', '.', '--file', intentPath);
-    cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
-    produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', from, ...seamFlags);
-  };
-  const recordDirection = (from: string) => cli('record', 'direction', '.', '--from', from, '--direction', directionPath);
   authorScene([]);
   cli('scene', 'write', '.', '--compose-scene', scenePath);
-  compose('outputs/direction.next');
-  recordDirection('outputs/direction.next');
+  cli('direction', 'write', '.', '--file', intentPath);
+  cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
+  produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags);
+  cli('record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', directionPath);
+  return { dir, now: clock.now, firstComposition, outputs: treeFiles(dir, 'outputs') };
+}
+
+let windPrefix: ReturnType<typeof buildWindPrefix> | undefined;
+
+function windAmendmentWalk(withReplacements: boolean) {
+  // Each tail changes the project. Give it a private copy of the recorded prefix.
+  const prefix = windPrefix ??= buildWindPrefix();
+  const dir = join(tempDir('rig-create-wind-walk-'), 'project');
+  cpSync(prefix.dir, dir, { recursive: true });
+  expect(treeFiles(dir, 'outputs')).toEqual(prefix.outputs);
+  const citations = obj(JSON.parse(readFileSync(join(dir, intentPath), 'utf8')).citations);
+  const clock = windWalkProject(dir, prefix.now, citations);
+  const { tick, read, put, project, cli, next, amend, putWind, pick, cite, authorScene } = clock;
+  const { firstComposition } = prefix;
+  const numbered = withReplacements ? retainedNumberedRig() : undefined;
+  if (numbered) {
+    put('project.json', { ...project(), versions: [numbered.version] });
+    const path = join(dir, numbered.path);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, numbered.bytes);
+  }
+  const packedGates = arr(read('outputs/rig/check/build-report.json').gates).map(obj)
+    .filter(gate => gate.atlas === 'packed');
+  expect(packedGates).toEqual([expect.objectContaining({
+    failures: [], stats: expect.objectContaining({ physicsConstraints: 1 }),
+  })]);
   const recordedTake = () => obj(arr(read('outputs/direction/scene.json').characters)[0]);
-  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: windIdleSeconds });
 
   for (const question of ['camera_depth', 'post_composition']) {
     amend('post-interview', 'interview-answer', question, `evidence/interview/wind-initial-${question.replaceAll('_', '-')}.json`,
@@ -689,7 +717,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const latestCamera = pick('camera_depth', 'current');
   cite('camera', 'camera_depth', latestCamera);
   cli('plan', 'revise', 'camera', '.', '--by', 'agent', '--reason', 'Keep the camera plan after the confirmed pick.');
-  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Review the first selected twelve-second take.');
+  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', `Review the first selected ${windTakeSeconds}-second take.`);
   const compositionDraft = step(project(), 'composition');
   const latestPick = pick('post_composition', 'current', 'alternative');
   cite('composition', 'post_composition', latestPick);
@@ -698,7 +726,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const { step_plans: priorPlans, ...priorInterview } = obj(beforeAmend.interview);
   const priorInterviewFiles = treeFiles(dir, 'evidence/interview');
   const directionPlanPath = 'plans/direction.md';
-  const directionPlan = Buffer.from('Keep the selected twelve-second take with the stationary backdrop.\n');
+  const directionPlan = Buffer.from(`Keep the selected ${windTakeSeconds}-second take with the stationary backdrop.\n`);
   const directionPlanAwait = 'interview.step_plans[step=direction]';
   expect(arr(priorPlans).some(plan => obj(plan).step === 'direction')).toBe(false);
   expect(existsSync(join(dir, directionPlanPath))).toBe(false);
@@ -785,7 +813,7 @@ function windAmendmentWalk(withReplacements: boolean) {
     if (!composedFrom && prematureRecord) {
       // Run a planted premature offer even when another move appears first.
       const before = readFileSync(join(dir, 'project.json'));
-      const refused = runPrinted(prematureRecord, now + 1000);
+      const refused = runPrinted(prematureRecord, clock.now + 1000);
       const receipt = `${refused.stdout}${refused.stderr}`;
       expect(refused.exitCode, receipt).toBe(1);
       expect(receipt).toContain('DIRECTION_COMPOSE_RUN:');
@@ -797,7 +825,7 @@ function windAmendmentWalk(withReplacements: boolean) {
       const record = project();
       const current = obj(record.current);
       const motionAt = at(obj(current.motion).at);
-      const freshMotion = motionAt > at(strengthAmendment.at) && motionAt >= at(obj(current.rig).at) && motionAt <= now
+      const freshMotion = motionAt > at(strengthAmendment.at) && motionAt >= at(obj(current.rig).at) && motionAt <= clock.now
         && !report.warnings?.some(row => row.code === 'OUTPUT_STALE' && row.path === 'current.motion');
       const motionDone = step(record, 'motion').status === 'done';
       const advances = report.moves.filter(move => move.field === 'stage' && move.command !== null);
@@ -864,12 +892,12 @@ function windAmendmentWalk(withReplacements: boolean) {
     const filled = command.replace("'<why the revised row fits the current answer>'", `'${reason}'`)
       .replace("'<plans/direction.md>'", directionPlanPath)
       .replace("'<frames-per-second>'", '1');
-    const run = runPrinted(filled, now += 1000);
+    const run = runPrinted(filled, tick());
     if (run.exitCode !== 0) {
       throw new Error(`Wind amendment walk failed at ${report.effective_stage}: ${filled} (exit ${run.exitCode})\n${run.stdout}${run.stderr}\n${printed}`);
     }
     if (proposingDirection) {
-      directionPlanAt = new Date(now).toISOString();
+      directionPlanAt = new Date(clock.now).toISOString();
       const planned = next();
       expect(planned.awaits, formatNext(planned)).not.toContain(directionPlanAwait);
     }
@@ -912,10 +940,10 @@ function windAmendmentWalk(withReplacements: boolean) {
   expect(obj(after.plan).replaced).toEqual([...arr(obj(beforeAmend.plan).replaced), expect.objectContaining({
     action: 'revised', reason, step: compositionDraft,
   })]);
-  expect(obj(after.current).direction).toMatchObject({ at: new Date(now).toISOString() });
-  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
-  expect(read(directionPath)).toMatchObject({ take: { duration: 12, loop: true },
-    citations: { timing: { derived_from: 'composition', seconds: 4, loop: true } } });
+  expect(obj(after.current).direction).toMatchObject({ at: new Date(clock.now).toISOString() });
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: windIdleSeconds });
+  expect(read(directionPath)).toMatchObject({ take: { duration: windTakeSeconds, loop: true },
+    citations: { timing: { derived_from: 'composition', seconds: windIdleSeconds, loop: true } } });
   cli('interview', '--check', '.');
   const checked = next();
   const printed = formatNext(checked);

@@ -10,6 +10,7 @@ import { CURRENT_PAUSE_SINCE } from '../src/stage-progress.ts';
 import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { cli, gitEnv, run, tempDir, type TempDirScope } from './helpers.ts';
 import { checkProject, testClock } from './clock.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 
 const ENV = gitEnv({ name: 'Test User', email: 'test@example.com' }, { scope: 'suite' });
 
@@ -36,9 +37,14 @@ const sha = (bytes: string): string => createHash('sha256').update(bytes).digest
 
 const ANSWER = (verbatim: string): JsonObject => ({ delegated: false, by: 'user', at: '2026-11-11T15:00:00Z', verbatim, value: verbatim, source: 'interview, chat' });
 
-function initCollection(options?: { scope?: TempDirScope }): string {
+function fixtureCli(args: string[], dir: string) {
+  return dispatchCli(args, dir, testClock.now(), ENV);
+}
+
+function initCollection(options?: { scope?: TempDirScope; throughCli?: boolean }): string {
   const dir = join(tempDir('rig-create-test-', options), 'harbour');
-  const made = cli(['init', '--collection', dir, '--no-install'], dirname(dir), ENV);
+  const args = ['init', '--collection', dir, '--no-install'];
+  const made = options?.throughCli ? cli(args, dirname(dir), ENV) : fixtureCli(args, dirname(dir));
   expect(made.stderr).toBe('');
   expect(made.code).toBe(0);
   return dir;
@@ -106,7 +112,7 @@ function collectionOutput(dir: string, n: number): void {
 }
 
 describe('init --collection', () => {
-  const dir = initCollection({ scope: 'suite' });
+  const dir = initCollection({ scope: 'suite', throughCli: true });
 
   test('writes the collection layout and commits exactly what it wrote', () => {
     const tracked = run(['git', 'ls-files'], dir, ENV).stdout.trim().split('\n').sort();
@@ -260,8 +266,8 @@ describe('pins', () => {
   function collectionWithBuilds(): string {
     const dir = initCollection();
     editCollection(dir, answerAll);
-    expect(addMember(dir, 'keeper').code).toBe(0);
-    expect(addMember(dir, 'lamplighter').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'lamplighter'], dir).code).toBe(0);
     build(dir, 'keeper', 1, 'first');
     build(dir, 'lamplighter', 1, 'first');
     collectionOutput(dir, 1);
@@ -338,7 +344,7 @@ describe('pins', () => {
 
   test('a member added after the pins, and a pin for a member that is gone, are refused by name', () => {
     const dir = collectionWithBuilds();
-    expect(addMember(dir, 'ferryman').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'ferryman'], dir).code).toBe(0);
     editCollection(dir, (c) => {
       c.members = arr(c.members).filter((m) => obj(m).name !== 'lamplighter');
     });
@@ -349,7 +355,7 @@ describe('pins', () => {
 
   test('a pin with no member builds is refused by member name', () => {
     const dir = initCollection();
-    expect(addMember(dir, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
     const r = cli(['collection', 'pin', dir], dir, ENV);
     expect(r.code).toBe(1);
     expect(r.stdout).toContain('REFUSED PIN_NO_BUILD: members[keeper]: has no rig version');
@@ -358,7 +364,7 @@ describe('pins', () => {
   test('a pin made before a member had versions[] checks the hashes alone', () => {
     const dir = initCollection();
     editCollection(dir, answerAll);
-    expect(addMember(dir, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
     const model = join(dir, 'members', 'keeper', 'legacy', 'keeper.json');
     mkdirSync(dirname(model), { recursive: true });
     writeFileSync(model, 'legacy build');
@@ -377,7 +383,7 @@ describe('pins', () => {
   test('a pin whose file hashes cannot be read is malformed, not a pass', () => {
     const dir = initCollection();
     editCollection(dir, answerAll);
-    expect(addMember(dir, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
     editCollection(dir, (c) => {
       c.versions = [{
         n: 1,
@@ -556,7 +562,7 @@ describe('collection answer deferrals', () => {
     writeJson(join(dir, 'collection.json'), c);
     expect(checkCollection(dir).refusals.map(f => f.code)).toEqual(['ANSWER_MALFORMED']);
     expect(run(['git', 'commit', '-q', '-m', 'synthetic deferral', '--', 'collection.json'], dir, ENV).code).toBe(0);
-    expect(addMember(dir, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
     const member = join(dir, 'members', 'keeper');
     const p = readJson(join(member, 'project.json'));
     const reference = byId(obj(p.interview).framing, 'reference');
@@ -594,7 +600,7 @@ describe('collection pause checks (#1202)', () => {
   function currentCollection(pinned = false): string {
     const dir = initCollection();
     editCollection(dir, answerAll);
-    expect(addMember(dir, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', dir, 'keeper'], dir).code).toBe(0);
     if (pinned) {
       const memberFile = join(dir, 'members', 'keeper', 'project.json');
       const member = readJson(memberFile);
@@ -687,7 +693,7 @@ describe('collection pause checks (#1202)', () => {
     // A numbered collection still requires a human paused sign-off even after CURRENT_PAUSE_SINCE.
     const numbered = initCollection();
     editCollection(numbered, answerAll);
-    expect(addMember(numbered, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', numbered, 'keeper'], numbered).code).toBe(0);
     build(numbered, 'keeper', 1, 'first');
     const unpinnedNumbered = readJson(join(numbered, 'collection.json'));
     unpinnedNumbered.stage = 'paused';
@@ -838,7 +844,7 @@ describe('collection pause checks (#1202)', () => {
     // A signed pause with the historical order follows the retained signoff progression.
     const numbered = initCollection();
     editCollection(numbered, answerAll);
-    expect(addMember(numbered, 'keeper').code).toBe(0);
+    expect(fixtureCli(['init', '--member', numbered, 'keeper'], numbered).code).toBe(0);
     build(numbered, 'keeper', 1, 'first');
     const nc = readJson(join(numbered, 'collection.json'));
     for (const item of arr(obj(obj(nc.interview).post).items)) obj(item).guide = ANSWER('post direction');

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
-import { checkProject } from '../src/check.ts';
+import { checkProject, type CheckReport } from '../src/check.ts';
 import { currentHash, currentRigFileBinding, outputRoot, sha256, type CurrentKind } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { readPartsSections } from '../src/parts-sections.ts';
@@ -113,16 +113,17 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
       expect(() => handoff(dir, null, now)).toThrow(expect.objectContaining({ code: 'OUTPUT_STALE' }));
       expect(readFileSync(file)).toEqual(beforeHandoff);
       console.log(`#1288 layer replay stopped before Parts rebuild with OUTPUT_STALE ${JSON.stringify({ advances, counts })}`);
-      return { advances, recorded, counts, now };
+      return { advances, recorded, counts };
     }
     if (report.accepted) {
       expect(report).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', awaits: [],
         moves: [{ command: `rig-create handoff ${dir} --json` }] });
-      expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+      const check = checkProject(dir, undefined, { now, readOnly: true });
+      expect(check).toMatchObject({
         stage: 'accepted', effective_stage: 'accepted', refusals: [],
       });
       expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig' });
-      return { advances, recorded, counts, now };
+      return { advances, recorded, counts, check };
     }
 
     if (!command || executed.has(command)) {
@@ -186,8 +187,8 @@ function editLanternPixel(dir: string) {
   return sha256(bytes);
 }
 
-function expectCleanAccepted(dir: string, now: number) {
-  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+function expectCleanAccepted(check: CheckReport | undefined) {
+  expect(check).toMatchObject({
     ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [],
   });
 }
@@ -229,7 +230,7 @@ function expectFreshOutputs(dir: string, project: JsonObject, kinds: readonly Cu
 
 test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', () => {
   const dir = publicExample();
-  expectCleanAccepted(dir, START);
+  expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   expect(handoff(dir, null, START).ok).toBe(true);
   const before = readProject(dir);
   const parts = current(before, 'parts');
@@ -294,7 +295,7 @@ function copyPartsRun(dir: string) {
 
 test('#1288 record parts refuses a changed wrapper PNG hash without writing', () => {
   const dir = publicExample();
-  expectCleanAccepted(dir, START);
+  expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   const installed = join(dir, PARTS);
   const staged = join(dir, PARTS_STAGE);
   const output = treeDigest(installed);
@@ -319,7 +320,7 @@ test('#1288 record parts refuses a changed wrapper PNG hash without writing', ()
 
 test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning', () => {
   const dir = publicExample();
-  expectCleanAccepted(dir, START);
+  expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   const before = readProject(dir);
   const { path, run } = copyPartsRun(dir);
   expect(arr(run.wrapper_pngs).length).toBeGreaterThan(0);
@@ -337,13 +338,13 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   expect(current(rebound, 'parts').files_sha256).toEqual(current(before, 'parts').files_sha256!);
   const downstream = replayCases.part.outputs.slice(1);
   expectReplayPending(dir, START + 1000, downstream);
-  const { advances, recorded, counts, now } = walk(dir, START + 1000);
+  const { advances, recorded, counts, check } = walk(dir, START + 1000);
   console.log(`#1288 legacy stamp replay ${JSON.stringify({ advances, recorded, counts })}`);
   expect(advances).toEqual([]);
   expect(recorded).toEqual(downstream);
   expect(counts.status).toBe(0);
   expect(counts.producer).toBeGreaterThanOrEqual(downstream.length);
-  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+  expect(check).toMatchObject({
     ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [],
     warnings: [expect.objectContaining({
       code: 'PARTS_WRAPPER_PNGS_UNBOUND', path: `${PARTS}/run.json.wrapper_pngs`,
@@ -379,7 +380,7 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   expect(after.advances).toEqual(before.advances!);
   expect(current(after, 'parts')).toEqual(current(before, 'parts'));
   expectFreshOutputs(dir, after, outputs, START);
-  expectCleanAccepted(dir, result.now);
+  expectCleanAccepted(result.check);
   if (kind === 'config-field') {
     const rig = current(after, 'rig');
     expect(rig.built_from).toContainEqual({ path: CONFIG, sha256: sha256(readFileSync(join(dir, CONFIG))) });

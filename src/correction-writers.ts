@@ -6,7 +6,8 @@ import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { lstatSync } from './check-reads.ts';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
-import { CORRECTIONS_SPEC, CORRECTION_LEGACY_VIEW_SINCE, CORRECTION_SPEC, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
+import { legacyViewSince } from './correction-legacy-view.ts';
+import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { treeFiles } from './current.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -38,7 +39,6 @@ correction resolve <id> [<dir>]
   Config patches come only from the selected applied item through Review feedback.
   For repaint, rebuild with assemble.edited_parts and use rig-create record parts --from <dir> --config <file>.`;
 const common = ['--parts-file', '--by'];
-const legacyViewSince = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
 function usage(why: string): never { refuse('CORRECTION_USAGE', `corrections: ${why}; ${CORRECTION_HELP}`, USAGE_EXIT); }
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }
 function refuseLegacyViewEdit(path: string): never {

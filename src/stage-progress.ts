@@ -28,8 +28,6 @@ export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
 /** Dates missing stage-owned direction checks by the acceptance's own `at`. */
 export const ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = '2026-12-04T01:00:00Z';
 
-/** Dates the required current-direction publication by the acceptance's own `at`. */
-export const ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE = '2026-12-04T11:00:00Z';
 export const ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
 
 /** Dates the required painting declaration by the move into production rigging. */
@@ -399,7 +397,7 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
   const path = 'current.direction';
   const finding = { code: ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, path,
     message: `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.` };
-  if (forwardWrite || at >= Date.parse(ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE)) ctx.refusals.push(finding);
+  if (forwardWrite || citation !== undefined) ctx.refusals.push(finding);
   else ctx.warnings.push(finding);
 }
 

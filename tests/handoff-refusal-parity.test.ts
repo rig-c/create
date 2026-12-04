@@ -23,7 +23,6 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
-import { ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE } from '../src/stage-progress.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
 import { gitEnv, run, tempDir } from './helpers.ts';
@@ -562,21 +561,25 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   }
 }, 15_000);
 
-test('stored unpublished current acceptance warns before the cutoff and refuses at it in check and handoff', () => {
+test('stored acceptance uses the publication citation to distinguish older writes from invalid evidence', () => {
   const dir = currentProject();
   const file = join(dir, 'project.json');
   const project = load(file);
   const acceptance = obj(arr(project.advances).at(-1));
   expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted', post_not_passed: false });
-  const cutoff = Date.parse(ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE);
+  const citation = obj(acceptance.direction_publication);
+  const clean = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(clean.checkReport.warnings)).not.toContainEqual(DIRECTION_UNPUBLISHED);
+  expect(findingKeys(clean.handoffReport.warnings ?? [])).not.toContainEqual(DIRECTION_UNPUBLISHED);
 
-  acceptance.at = new Date(cutoff - 1).toISOString();
+  acceptance.at = NOW;
+  delete acceptance.direction_publication;
   save(file, project);
-  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
-  expect(findingKeys(checkReport.warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
-  expect(findingKeys(handoffReport.warnings ?? [])).toContainEqual(DIRECTION_UNPUBLISHED);
+  const earlier = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(earlier.checkReport.warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+  expect(findingKeys(earlier.handoffReport.warnings ?? [])).toContainEqual(DIRECTION_UNPUBLISHED);
 
-  acceptance.at = new Date(cutoff).toISOString();
+  acceptance.direction_publication = { ...citation, version_sha256: sha256('wrong direction version') };
   save(file, project);
   expectParity(dir, [DIRECTION_UNPUBLISHED]);
 }, 15_000);

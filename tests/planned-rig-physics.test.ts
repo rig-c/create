@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { delimiter, join } from 'node:path';
 import { decodePng, encodePng } from '@rig-c/core/plate';
 import { main } from '../src/cli.ts';
 import { checkProject, PLANNED_STEP_OUTPUTS_SINCE, type CheckReport } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
-import { freshProjectRecord } from '../src/init.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -24,6 +24,7 @@ const undeclared = 'PLANNED_RIG_PHYSICS_UNDECLARED';
 const unavailable = 'PLANNED_RIG_PHYSICS_UNAVAILABLE';
 const missingMotion = 'PLANNED_MOTION_RENDER_MISSING';
 const missingLayers = 'PLANNED_SEETHROUGH_LAYERS_MISSING';
+const unregisteredPsd = 'DERIVED_PSD_SOURCE_UNREGISTERED';
 const path = 'plan.steps[constraints].physics_required';
 const reportPath = 'outputs/rig/check/build-report.json';
 const checkRunPath = 'outputs/rig/check/check-run.json';
@@ -528,22 +529,33 @@ test('direct acceptance needs a fresh render for completed motion', () => {
   expect(next(dir).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
 });
 
-test('next binds an authored Layers export through the real derived writer without an operation label', () => {
-  const dir = tempDir();
+function plannedLayersProject() {
+  const scratch = tempDir();
+  const dir = join(scratch, 'project');
   const source = join(import.meta.dir, '../templates/example-composed-direction/inputs/source');
-  const create = (...args: string[]) => expect(main(args, TEST_NOW)).toBe(0);
-  mkdirSync(join(dir, 'inputs'));
-  mkdirSync(join(dir, 'plans'));
-  write(dir, 'project.json', freshProjectRecord('synthetic-authored-layers', TEST_NOW));
-  cpSync(join(source, 'painting.png'), join(dir, 'inputs/painting.png'));
-  create('input', 'add', 'inputs/painting.png', dir, '--origin', 'synthetic source', '--painting');
+  const cli = (args: string[], now = TEST_NOW) => Bun.spawnSync([
+    process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString(), ...args,
+  ], { env: { ...process.env, GIT_AUTHOR_NAME: 'Synthetic editor', GIT_AUTHOR_EMAIL: 'editor@example.invalid',
+    GIT_COMMITTER_NAME: 'Synthetic editor', GIT_COMMITTER_EMAIL: 'editor@example.invalid' } });
+  const create = (args: string[], now = TEST_NOW): string => {
+    const result = cli(args, now);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    return result.stdout.toString();
+  };
+  const runShown = (prefix: string, now: number): void => {
+    const command = next(dir, now).moves.find(move => move.command?.startsWith(`${prefix} `))?.command;
+    expect(command).toBeDefined();
+    create(command!.split(' ').slice(1), now);
+  };
+  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(source, 'painting.png'),
+    '--origin', 'synthetic source', '--projects-root', scratch]);
   const decisions = [
     { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
     { id: 'assemble', value: { project: 'core' }, quote: 'Use core projection.' },
   ];
+  mkdirSync(join(dir, 'plans'));
   writeFileSync(join(dir, 'plans/parts.md'), `${decisions.map(({ quote }) => quote).join('\n')}\n`);
-  create('plan', 'propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent');
-  const scratch = tempDir();
+  create(['plan', 'propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent']);
   const reason = join(scratch, 'reason.txt');
   const valueFile = join(scratch, 'value.json');
   const quoteFile = join(scratch, 'quote.txt');
@@ -551,26 +563,214 @@ test('next binds an authored Layers export through the real derived writer witho
   for (const { id, value, quote } of decisions) {
     writeFileSync(valueFile, JSON.stringify(value));
     writeFileSync(quoteFile, quote);
-    create('interview-decision', id, dir, '--by', 'agent', '--reasoning-file', reason,
-      '--value-file', valueFile, '--plan-quote-file', quoteFile);
+    create(['interview-decision', id, dir, '--by', 'agent', '--reasoning-file', reason,
+      '--value-file', valueFile, '--plan-quote-file', quoteFile]);
   }
   for (const [id, order] of [['seethrough', '1'], ['assemble', '2']] as const) {
-    create('plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order,
-      '--does', 'Prepare synthetic layers.', '--produces', 'Synthetic Parts inputs.', '--rests-on', id, '--bar', 'Keep the painting intact.');
+    create(['plan', 'add', id, dir, '--by', 'agent', '--phase', 'rig', '--order', order,
+      '--does', 'Prepare synthetic layers.', '--produces', 'Synthetic Parts inputs.', '--rests-on', id, '--bar', 'Keep the painting intact.']);
   }
-  expect(status(dir, 'seethrough', 'in-progress').exit).toBe(0);
-  // The retained synthetic wrapper is a valid Parts layers input, as is a PSD.
-  cpSync(join(source, 'layers'), join(dir, 'inputs/authored-wrapper'), { recursive: true });
-  expect(existsSync(join(dir, 'inputs/layers'))).toBe(false);
+  return { scratch, dir, source, cli, create, runShown };
+}
+
+function writeLayeredPsd(file: string): void {
+  const { writePsd } = createRequire(new URL(import.meta.resolve('@rig-c/parts/package.json')))('ag-psd');
+  const data = new Uint8ClampedArray(16 * 16 * 4);
+  for (let i = 0; i < data.length; i += 4) data.set([190, 70, 60, 255], i);
+  writeFileSync(file, new Uint8Array(writePsd({ width: 128, height: 128, children: [
+    { name: 'topwear', left: 48, top: 48, imageData: { width: 16, height: 16, data } },
+  ] }, { noBackground: true })));
+}
+
+test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %s layers run and moves on through the public CLI', (kind) => {
+  const { scratch, dir, source, cli, create, runShown } = plannedLayersProject();
+  const painting = 'inputs/painting.png';
+  const art = 'inputs/art.psd';
+  const unregistered = 'evidence/unregistered.psd';
+  const folder = 'inputs/layers';
+  const input = kind === 'PSD' ? art : 'scratch/painting-layers';
+  if (kind !== 'painting') {
+    writeLayeredPsd(join(dir, art));
+    create(['input', 'add', art, dir, '--origin', 'Synthetic authored PSD']);
+  }
+  if (kind !== 'PSD') cpSync(join(source, 'layers'), join(dir, input), { recursive: true });
+  create(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent']);
+  expect(existsSync(join(dir, folder))).toBe(false);
   expect(check(dir).bound_layers).toBeUndefined();
   runShownProducer(dir, 'rig-parts layers --export', TEST_NOW + 1,
-    command => command.replace("'<layered-input>'", 'inputs/authored-wrapper'));
-  runShownWriter(dir, 'rig-create derived add', TEST_NOW + 2);
-  expect(obj(arr(read(dir).derived)[0])).toMatchObject({ kind: 'run', path: 'inputs/layers' });
+    command => command.replace("'<layered-input>'", input));
+  const actualSource = kind === 'PSD' ? art : painting;
+  if (kind === 'PSD') {
+    const bind = (psd: string) => derivedCommand(['add', dir, '--source', psd, '--file', folder], TEST_NOW + 2);
+    cpSync(join(dir, art), join(dir, unregistered));
+    expectRefusedWrite(dir, unregisteredPsd, () => bind(unregistered));
+    const scratchPsd = 'scratch/unregistered.psd';
+    cpSync(join(dir, art), join(dir, scratchPsd));
+    expectRefusedWrite(dir, 'SCRATCH_BINDING_FORBIDDEN', () => bind(scratchPsd));
+    const artBytes = readFileSync(join(dir, art));
+    writeFileSync(join(dir, art), Buffer.concat([artBytes, Buffer.from([0])]));
+    try {
+      expectRefusedWrite(dir, unregisteredPsd, () => bind(art));
+    } finally {
+      writeFileSync(join(dir, art), artBytes);
+    }
+  }
+  const advice = next(dir, TEST_NOW + 2).moves.find(move => move.command?.startsWith('rig-create derived add '));
+  if (kind === 'painting') {
+    expect(advice?.command).toEndWith(`--source ${painting} --file ${folder}`);
+  } else {
+    expect(advice?.command).toEndWith(`--source '<actual-layer-source>' --file ${folder}`);
+    expect(advice?.act).toContain('actual export invocation');
+    expect(advice?.act).toContain('PNG actually used by See-through');
+    expect(`${advice?.command}\n${advice?.runnable_command}\n${advice?.act}`).not.toContain(art);
+  }
+  create(advice!.command!.replace("'<actual-layer-source>'", actualSource).split(' ').slice(1), TEST_NOW + 2);
+  expect(obj(arr(read(dir).derived)[0])).toMatchObject({ kind: 'run', path: folder,
+    source: { path: actualSource, sha256: sha256(readFileSync(join(dir, actualSource))) } });
   expect(obj(arr(read(dir).derived)[0]).operation).toBeUndefined();
-  runShownWriter(dir, 'rig-create step-status seethrough done', TEST_NOW + 3);
-  expect(check(dir).bound_layers).toBe('inputs/layers');
-});
+  if (kind === 'painting') {
+    const retained = join(scratch, 'retained-layers');
+    renameSync(join(dir, folder), retained);
+    try {
+      const repair = next(dir, TEST_NOW + 3).moves.find(move => move.field === 'plan.steps[seethrough]');
+      expect(repair?.command).toContain('rig-parts layers --export');
+      expect(repair?.act).toContain(`--source ${painting} --file`);
+    } finally {
+      renameSync(retained, join(dir, folder));
+    }
+  }
+  runShown('rig-create step-status seethrough done', TEST_NOW + 3);
+  const checked = JSON.parse(create(['interview', '--check', dir, '--json'], TEST_NOW + 4)) as CheckReport;
+  expect(checked).toMatchObject({ ok: true, bound_layers: folder });
+  const moves = next(dir, TEST_NOW + 4).moves;
+  expect(moves.some(move => move.command?.includes('rig-parts layers --export'))).toBe(false);
+  expect(moves.some(move => move.command?.includes(`rig-parts assemble --source ${painting} --full ${folder}`))).toBe(true);
+  expect(read(dir).painting).toBe(painting);
+  if (kind === 'PSD') {
+    // The former writer could bind the same bytes at an unregistered path.
+    const historical = read(dir);
+    obj(obj(arr(historical.derived)[0]).source).path = unregistered;
+    const oldReport = checkProject(dir, historical, { now: TEST_NOW + 4, readOnly: true });
+    expect(oldReport.bound_layers).toBeUndefined();
+    expect(oldReport.refusals.map(finding => [finding.code, finding.path])).toEqual([[missingLayers, 'plan.steps[seethrough]']]);
+
+    const retained = join(scratch, 'retained.psd');
+    renameSync(join(dir, art), retained);
+    try {
+      const refused = cli(['interview', '--check', dir, '--json'], TEST_NOW + 5);
+      expect(refused.exitCode).toBe(1);
+      expect(JSON.parse(refused.stdout.toString()).refusals).toContainEqual(expect.objectContaining({
+        code: 'DERIVED_FILE_UNREADABLE', path: 'derived[0].source.path',
+      }));
+      const repair = next(dir, TEST_NOW + 5).moves.find(move => move.field === 'plan.steps[seethrough]');
+      expect(repair).toMatchObject({ command: null, act: expect.stringContaining('Restore the recorded bytes') });
+    } finally {
+      renameSync(retained, join(dir, art));
+    }
+    expect(checkProject(dir, undefined, { now: TEST_NOW + 6, readOnly: true }).bound_layers).toBe(folder);
+
+    const pngNamedPsd = 'evidence/painting.psd';
+    const paintingBytes = readFileSync(join(dir, painting));
+    writeFileSync(join(dir, pngNamedPsd), paintingBytes);
+    create(['input', 'add', pngNamedPsd, dir, '--origin', 'Synthetic PNG with a PSD suffix'], TEST_NOW + 7);
+    const mislabeled = read(dir);
+    obj(arr(mislabeled.derived)[0]).source = { path: pngNamedPsd, sha256: sha256(paintingBytes) };
+    expect(checkProject(dir, mislabeled, { now: TEST_NOW + 8, readOnly: true }).bound_layers).toBeUndefined();
+    mislabeled.painting = pngNamedPsd;
+    expect(checkProject(dir, mislabeled, { now: TEST_NOW + 8, readOnly: true }).bound_layers).toBe(folder);
+  }
+}, 30_000);
+
+test('next restores a missing PSD Layers run with a historical painting binding', () => {
+  const { scratch, dir, create, runShown } = plannedLayersProject();
+  const painting = 'inputs/painting.png';
+  const art = 'inputs/art.psd';
+  const folder = 'inputs/layers';
+  const seethrough = 'plan.steps[seethrough]';
+  writeLayeredPsd(join(dir, art));
+  create(['input', 'add', art, dir, '--origin', 'Synthetic authored PSD']);
+  create(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent']);
+  runShownProducer(dir, 'rig-parts layers --export', TEST_NOW + 1, command => command.replace("'<layered-input>'", art));
+  const unbound = next(dir, TEST_NOW + 2).moves.find(move => move.field === seethrough);
+  expect(unbound?.command).toEndWith(`--source '<actual-layer-source>' --file ${folder}`);
+
+  const custom = 'inputs/layers-other';
+  const retained = join(scratch, 'retained-layers');
+  renameSync(join(dir, folder), join(dir, custom));
+  create(['derived', 'add', dir, '--source', art, '--file', custom], TEST_NOW + 2);
+  expect(checkProject(dir, undefined, { now: TEST_NOW + 3, readOnly: true }).bound_layers).toBe(custom);
+  renameSync(join(dir, custom), retained);
+  try {
+    const report = checkProject(dir, undefined, { now: TEST_NOW + 3, readOnly: true });
+    expect(report.bound_layers).toBeUndefined();
+    const missing = report.warnings.find(finding => finding.code === 'DERIVED_RESULT_MISSING' && finding.path === 'derived[0].path');
+    expect(missing).toBeDefined();
+    const repairs = next(dir, TEST_NOW + 3).moves.filter(move => move.field === seethrough);
+    expect(repairs).toHaveLength(1);
+    expect(repairs[0]!.command).toBeNull();
+    expect(repairs[0]!.act).toContain(missing!.message);
+  } finally {
+    renameSync(retained, join(dir, folder));
+  }
+
+  // Preserve the historical declaration and append the actual export source.
+  create(['derived', 'add', dir, '--source', painting, '--file', folder], TEST_NOW + 3);
+  const historical = arr(read(dir).derived);
+  expect(historical).toHaveLength(2);
+  create(['derived', 'add', dir, '--source', art, '--file', folder], TEST_NOW + 4);
+  const record = read(dir);
+  const [, paintingRun, psdRun] = arr(record.derived).map(obj);
+  expect(arr(record.derived)).toEqual([...historical, psdRun!]);
+  expect(record.painting).toBe(painting);
+  for (const [entry, source] of [[paintingRun, painting], [psdRun, art]] as const) {
+    expect(entry).toMatchObject({ kind: 'run', path: folder,
+      source: { path: source, sha256: sha256(readFileSync(join(dir, source))) } });
+  }
+  expect(psdRun?.members).toEqual(paintingRun?.members);
+  expect(psdRun?.sha256).toBe(paintingRun?.sha256);
+  const checked = JSON.parse(create(['interview', '--check', dir, '--json'], TEST_NOW + 5)) as CheckReport;
+  expect(checked).toMatchObject({ ok: true, bound_layers: folder, refusals: [] });
+  expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'DERIVED_RESULT_MISSING', path: 'derived[0].path' }));
+  expect(next(dir, TEST_NOW + 5).moves.some(move => move.field === seethrough)).toBe(false);
+
+  for (const [source, missingBindings] of [[painting, [1]], [art, [0, 2]]] as const) {
+    const retained = join(scratch, 'retained-source');
+    renameSync(join(dir, source), retained);
+    try {
+      const report = checkProject(dir, undefined, { now: TEST_NOW + 5, readOnly: true });
+      expect(report.bound_layers).toBe(folder);
+      expect(report.refusals.filter(finding => finding.code === 'DERIVED_FILE_UNREADABLE').map(finding => finding.path))
+        .toEqual(missingBindings.map(index => `derived[${index}].source.path`));
+    } finally {
+      renameSync(retained, join(dir, source));
+    }
+  }
+
+  renameSync(join(dir, folder), retained);
+  try {
+    const report = checkProject(dir, undefined, { now: TEST_NOW + 5, readOnly: true });
+    expect(report.bound_layers).toBeUndefined();
+    const missing = report.warnings.filter(finding => finding.code === 'DERIVED_RESULT_MISSING');
+    expect(missing.map(finding => finding.path)).toEqual(['derived[0].path', 'derived[1].path', 'derived[2].path']);
+    const moves = next(dir, TEST_NOW + 5).moves;
+    const paintingBindings = moves.flatMap(move => [move.command ?? '', move.runnable_command ?? '', ...move.act.split('\n')])
+      .filter(line => line.includes('rig-create derived add ') && line.includes(`--source ${painting} --file`));
+    expect(paintingBindings).toEqual([]);
+    const repairs = moves.filter(move => move.field === seethrough);
+    expect(repairs, JSON.stringify(moves)).toHaveLength(1);
+    expect(repairs[0]!.command).toBeNull();
+    expect(repairs[0]!.act).toContain(missing[2]!.message);
+    expect(repairs[0]!.act).toContain('Restore the recorded bytes');
+  } finally {
+    renameSync(retained, join(dir, folder));
+  }
+  runShown('rig-create step-status seethrough done', TEST_NOW + 6);
+  const moves = next(dir, TEST_NOW + 7).moves;
+  expect(moves.some(move => move.field === seethrough)).toBe(false);
+  expect(moves.some(move => `${move.command}\n${move.act}`.includes('rig-create derived add '))).toBe(false);
+  expect(moves.some(move => move.command?.includes(`rig-parts assemble --source ${painting} --full ${folder}`))).toBe(true);
+  expect(read(dir).derived).toEqual(record.derived);
+}, 30_000);
 
 test('next on accepted current history with old advances offers both repairs and no stage advance', () => {
   const dir = explicitProject(project => {

@@ -6,7 +6,6 @@ import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.
 import { checkProject } from '../src/check.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { nextProject } from '../src/next.ts';
-import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
@@ -32,17 +31,10 @@ function postProject(): string {
   project.advances = (project.advances as JsonObject[]).slice(0, -2);
   project.signoffs = (project.signoffs as JsonObject[]).filter(signoff => signoff.stage !== 'direction-review');
   const current = project.current as JsonObject;
+  // Compact rows derive completion from the recorded outputs.
+  delete current.motion;
   delete current.direction;
-  for (const step of (project.plan as JsonObject).steps as JsonObject[]) {
-    if (step.phase !== 'post') continue;
-    step.status = 'in-progress';
-    step.status_history = (step.status_history as JsonObject[]).filter(event => event.status !== 'done');
-  }
   writeJson(path, project);
-  expect(stepStatusCommand(['motion', 'in-progress', dir, '--by', 'agent'], EXAMPLE_NOW).exit).toBe(0);
-  const rendering = readJson(path);
-  delete (rendering.current as JsonObject).motion;
-  writeJson(path, rendering);
   for (const path of [installed, 'outputs/direction', 'specs/direction']) {
     rmSync(join(dir, path), { recursive: true });
   }

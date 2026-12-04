@@ -72,7 +72,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentKind } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
@@ -1045,6 +1045,9 @@ interface CheckOptions {
   onFlattenedPainting?: (path: string) => void;
   /** Supply next with the verified member paths of a bound inputs/layers run. */
   onLayerInputPaths?: (paths: readonly string[]) => void;
+  /** Supply next with the retained Parts comparison after publication clears it. */
+  onPartsDisplayNotice?: (finding: Finding) => void;
+  onPartsMembership?: (membership: RigPartsMembership) => void;
   /** Exact target selected by the resume writer when validating the pause exit. */
   resumeStage?: string;
   includeRoutedAnswerWarnings?: boolean;
@@ -1306,15 +1309,27 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication) checkPublicationGenerations(dir, project, refusals);
   if (!options.recordPublication) checkReviewPackages(ctx);
   if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
-  const currentInfo: { motionProvenance?: JsonObject } = {};
+  const currentInfo: CurrentFindingInfo = {
+    now: options.now,
+    onPartsDisplayNotice: options.onPartsDisplayNotice,
+  };
   if (!options.recordPublication) {
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
+    if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
     const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
     if (membership >= 0) {
       const forwardWrite = options.forwardWrite === true;
       const at = consumingAdvanceTime(project, forwardWrite ? cursor : effectiveCursor,
         stage === PAUSED_STAGE ? effectiveStage : stage, reopens, forwardWrite);
-      if (at !== undefined && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE))) {
+      const since = Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE);
+      const last = forwardWrite ? asArray(project.advances).at(-1) : undefined;
+      const from = isObject(last) && isProjectStage(last.from_stage) ? STAGE_VALUES.indexOf(last.from_stage) : -1;
+      const advancing = isObject(last) && last.stage === cursor && from >= 0 && STAGE_VALUES.indexOf(cursor) > from;
+      const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
+      const recordedUnderContract = isObject(rig) && time(rig.at) >= since;
+      const historicalGate = at !== undefined && (at >= since || !currentInfo.partsMembership?.legacyClearance
+        && (forwardWrite || at >= Date.parse(RIG_PARTS_MEMBERSHIP_ADVANCE_SINCE)));
+      if ((advancing && options.now >= since) || recordedUnderContract || historicalGate) {
         refusals.push(...warnings.splice(membership, 1));
       }
     }

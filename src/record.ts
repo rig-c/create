@@ -14,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -1010,6 +1010,12 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const baseline = baselineOf(before);
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
+      if (kind === 'rig' && now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE)) {
+        // A prior rig can carry the same finding. The new write must resolve it
+        // regardless of whether a stored advance already made it a refusal.
+        const membership = [...report.refusals, ...report.warnings].find(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
+        if (membership) refuse(membership.code, membership.message);
+      }
       const [fresh, ...more] = newFindings(baseline, report.refusals);
       if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
       return report;

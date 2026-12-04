@@ -1,14 +1,14 @@
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationV3, type JobReviewerBinding, type JobSelector } from '@rig-c/review/job-host';
+import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationV3, type JobReviewerBinding } from '@rig-c/review/job-host';
 import { asArray, checkProject, collectItems, loadCollection, isObject, type Finding } from './check.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { DirectionError } from './direction.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublicationStage, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
-import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isRecordResult, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
+import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isPublicationTime, isRecordResult, type AcknowledgedPartsDisplay, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { draftPublicationResult } from './job-writer.ts';
@@ -299,6 +299,7 @@ export async function publishPending(
       else prepareLiveManifest(entry.root, project, entry.result.selector.version);
       subjects = (await readPublished({ root: entry.root, record: { path: 'project.json', sha256: entry.recordHash }, result: entry.result as Parameters<typeof readPublished>[0]['result'] })).subjects;
     }
+    const beforePublishAt = isCurrentSelector && selector.output === 'parts' ? new Date().toISOString() : undefined;
     const status = host.session.status();
     if (entry.generation === undefined) {
       if (isRecordResult(entry.result)) {
@@ -333,7 +334,7 @@ export async function publishPending(
     const result = await response.json() as { schema: string; ok: boolean; error?: { code: string; message?: string }; value?: {
       publicationId: string; generation: number;
       publishedAt?: JobPublicationV3['publishedAt'];
-      source?: JobPublicationV3['source'] & { selector?: JobSelector; package?: { id: string; revision: string } };
+      source?: JobPublicationV3['source'];
     } };
     if (result.schema !== request.schema || !result.ok) {
       const code = result.error?.code ?? 'JOB_PUBLICATION_INVALID';
@@ -349,7 +350,7 @@ export async function publishPending(
     let draftSource;
     if (draftIdentity && entry.result.path === draftIdentity.path) {
       const source = result.value.source;
-      if (!source || source.package?.id !== draftIdentity.id || source.package.revision !== entry.versionHash
+      if (!source || !('package' in source) || source.package?.id !== draftIdentity.id || source.package.revision !== entry.versionHash
         || !isDeepStrictEqual(source.selector, selector) || source.projectHash !== entry.recordHash
         || !/^[a-f0-9]{64}$/.test(source.sourceHash)) {
         refuse('JOB_PUBLICATION_INVALID', 'project.json: Review acknowledged a different rigging draft source; reconcile the retained draft');
@@ -360,6 +361,19 @@ export async function publishPending(
     const prior = readAcknowledgedPublication(entry.root, entry.jobId, publicationId);
     // An exact replay keeps the old receipt's authority for historical act decoders.
     const replay = prior?.requestId === attempt ? prior : undefined;
+    let partsDisplay: AcknowledgedPartsDisplay | undefined = replay?.partsDisplay;
+    if (!replay && selector?.kind === 'current' && selector.output === 'parts') {
+      const { source, publishedAt } = result.value;
+      if (!source || !('parts' in source) || !source.parts || !isDeepStrictEqual(source.selector, selector) || source.projectHash !== entry.recordHash
+        || !/^[a-f0-9]{64}$/.test(source.sourceHash) || publishedAt !== undefined && !isPublicationTime(publishedAt)) {
+        refuse('JOB_PUBLICATION_INVALID', 'project.json: Review did not acknowledge the sealed current Parts source; publish current Parts again');
+      }
+      // The reply followed Review's commit. The first verified observation is a
+      // conservative floor on older servers, including when the first reply was lost.
+      partsDisplay = { sourceHash: source.sourceHash, parts: source.parts, observedAt: new Date().toISOString(),
+        ...(publishedAt === undefined ? {} : { publishedAt }),
+        ...(beforePublishAt !== undefined && generation > status.generation ? { beforePublishAt } : {}) };
+    }
     const acknowledgedSubjects = replay ? replay.subjects : viewOnly && !isCurrentSelector
       ? host.session.retainedSource(publicationId).subjects : subjects;
     let interview = replay?.interview;
@@ -372,7 +386,7 @@ export async function publishPending(
       interview = evidence;
     }
     acknowledgePublication(entry, publicationId, generation, attempt, acknowledgedSubjects,
-      replay ? replay.draftSource : draftSource, replay?.draftReview, interview);
+      replay ? replay.draftSource : draftSource, replay?.draftReview, { interview, partsDisplay });
     onPublished?.({ publicationId: result.value.publicationId, replaced: Boolean(status.publication && status.publication.publicationId !== result.value.publicationId) });
   } finally { host.stop(); }
 }
@@ -864,6 +878,7 @@ export async function openCurrentPublication(
     const headSelector = (acknowledged?.result.selector ?? source?.selector ?? null) as CreateJobSelector | null;
     const reuseWarnings: Finding[] = [];
     if (head && acknowledged && headSelector?.kind === 'current' && headSelector.output === output
+      && (output !== 'parts' || acknowledged.partsDisplay?.publishedAt !== undefined || acknowledged.partsDisplay?.beforePublishAt !== undefined)
       && outputHash !== null && acknowledged.versionHash === outputHash
       && pendingPublications(root, true).length === 0
       && canReuseCurrentHead(root, project, output, headSelector.record, reuseWarnings, Boolean(head.chestLandmarks?.length), source?.files)) {

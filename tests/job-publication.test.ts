@@ -283,6 +283,27 @@ async function boundCurrentPublication() {
   return { root, host, record, enqueue };
 }
 
+test('current Parts preserves its sealed acknowledgment and first observation on an exact replay', async () => {
+  const { root, host, enqueue } = await boundCurrentPublication();
+  enqueue('parts');
+  const started = Date.now();
+  expect(await reconcileCreateJob(root, async entry => {
+    await publishPending(entry, undefined, undefined, undefined, undefined, EXAMPLE_NOW);
+    const publication = host.session.status().publication!;
+    const receipt = readAcknowledgedPublication(root, host.session.jobId, publication.publicationId)!;
+    const display = receipt.partsDisplay!;
+    expect(display).toMatchObject({ sourceHash: publication.source.sourceHash, parts: publication.source.parts });
+    const publishedAt = 'publishedAt' in publication && typeof publication.publishedAt === 'string' ? publication.publishedAt : undefined;
+    expect(display.publishedAt).toBe(publishedAt);
+    expect(Date.parse(display.observedAt)).toBeGreaterThanOrEqual(started);
+    expect(Date.parse(display.observedAt)).toBeLessThanOrEqual(Date.now());
+
+    await publishPending(entry, undefined, undefined, undefined, undefined, EXAMPLE_NOW);
+    expect(host.session.status().publication!.publicationId).toBe(publication.publicationId);
+    expect(readAcknowledgedPublication(root, host.session.jobId, publication.publicationId)).toEqual(receipt);
+  }, EXAMPLE_NOW)).toBe(1);
+});
+
 test.each(['legacy', 'generation-keyed'] as const)('#1119 current %s lost acknowledgment replays before a fresh generation publishes', async keyKind => {
   const { root, host, record, enqueue } = await boundCurrentPublication();
   const entry = enqueue('rig');
@@ -446,6 +467,31 @@ test('public job CLI opens and explicitly closes its foreground host', async () 
   } finally {
     if (readWriterBinding(root)) await closeCreateJob(root);
     if (opening.exitCode === null) opening.kill();
+  }
+});
+
+test('public current Parts job prints the owner link after the acknowledgment is durable', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'create-current-parts-link-')));
+  roots.push(root);
+  cpSync(join(import.meta.dir, '../templates/example-current'), root, { recursive: true });
+  const cli = join(import.meta.dir, '../src/cli.ts');
+  const opening = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), cli, 'job', 'open', root,
+    '--current', 'parts', '--reviewer', 'reviewer', '--role', 'owner'], { stdout: 'pipe', stderr: 'pipe' });
+  const output = opening.stdout.getReader();
+  try {
+    const first = await output.read();
+    expect(first.done).toBe(false);
+    expect(new TextDecoder().decode(first.value).startsWith('http://127.0.0.1:')).toBe(true);
+    const directory = join(jobPrivateRoot(root), 'acknowledged-publications');
+    const [receiptFile] = readdirSync(directory);
+    const { jobId, publicationId } = JSON.parse(readFileSync(join(directory, receiptFile!), 'utf8'));
+    expect(readAcknowledgedPublication(root, jobId, publicationId)?.partsDisplay?.observedAt).toBeDefined();
+    await closeCreateJob(root);
+    expect(await opening.exited).toBe(0);
+  } finally {
+    if (readWriterBinding(root)) await closeCreateJob(root);
+    if (opening.exitCode === null) opening.kill();
+    await output.cancel();
   }
 });
 

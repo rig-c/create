@@ -25,7 +25,7 @@ import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
-import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
+import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunFinding, missingDirectionMotionSeamsError, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
@@ -1852,12 +1852,6 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
   }
 }
 
-/** The runner can offer the new move against a source-linked producer before the pin moves. */
-function partsSupportsComposeMotionSeams(): boolean {
-  const pkg = import.meta.resolve('@rig-c/parts/package.json');
-  return existsSync(new URL('src/compose-seams.ts', pkg));
-}
-
 const COMPOSE_MOTION_SEAMS_REQUIREMENTS = 'specs/direction/requirements.json';
 
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
@@ -2024,6 +2018,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const stage = `rig-create scene stage-compose ${shellWord(dir)} --compose-scene ${shellWord(input.source.path)}`;
   let compose = `rig-parts compose --scene ${shellWord(input.source.path)} --out ${shellWord(from)}${flags}`;
   const frames = (input.authoredScene.rig as { animation: { frames: { path: string; sha256: string } } }).animation.frames;
+  const requireMotionSeams = now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
   const composed = [COMPOSE_RUN_PATH, COMPOSE_CHECK_PATH].every(path => existsSync(join(dir, from, path)));
   const generatedScene = isGeneratedCompositionScene(input.source.path);
   const verifyStaging = () => rebuild || exactChat || generatedScene || stagedGeneratedCompositionRun(dir, from, snapshots);
@@ -2046,8 +2041,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       const [problem] = directionLoopSeamFindings(dir, seam, inventory, from, { path, sha256: inventory.get(path) ?? null }, input.takeDuration);
       if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`, clip);
     }
-    try { readComposedMotionSeams(dir, from, root, frames, input.takeDuration, undefined, snapshots); }
-    catch (error) {
+    try {
+      const motionSeams = readComposedMotionSeams(dir, from, root, frames, input.takeDuration, undefined, snapshots);
+      if (requireMotionSeams && !motionSeams) throw missingDirectionMotionSeamsError();
+    } catch (error) {
       if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
       return preserveStaging(`${error.code}: ${error.message}.`, clip);
     }
@@ -2087,7 +2084,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
     : '';
   let motionSeamsNote = '';
-  if (partsSupportsComposeMotionSeams()) {
+  if (requireMotionSeams) {
     try {
       const fps = boundComposeSeamFps(dir, frames, snapshots);
       const requirements = retouchPathExists(dir, COMPOSE_MOTION_SEAMS_REQUIREMENTS) ? COMPOSE_MOTION_SEAMS_REQUIREMENTS : undefined;
@@ -2096,7 +2093,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       const json = JSON.stringify({ spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps });
       const requirementFlag = requirements ? ` --requirements ${shellWord(requirements)}` : '';
       compose = `printf '%s\\n' ${shellWord(json)} > ${request} && ${compose}${requirementFlag} --motion-seams ${request} && rig-parts compose --verify-motion-seams ${shellWord(from)} --motion-seams ${request}`;
-      motionSeamsNote = ` Verify the composed idle at ${fps} fps. If Parts verifies a bound SKIP, run next to record the reason as unmeasured.`;
+      motionSeamsNote = ` Verify the composed idle at ${fps} fps. Run next after a bound PASS to get the record command. If verification exits 1 and prints "bound motion seams: SKIP" on stdout, run next to record the reason as unmeasured. For other verification failures, inspect the Parts diagnostics before recording.`;
     } catch (error) {
       if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
       return { role: 'producer', field, awaits: field, command: null, act: `${error.code}: ${error.message}.` };
@@ -2106,7 +2103,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
       ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}${motionSeamsNote}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}${seamGuidance}${motionSeamsNote}` };
+      : `Compose the scene bound by the direction spec${requireMotionSeams ? '.' : ', then record the staged direction.'} To restage the character build, run ${stage}.${clip}${seamGuidance}${motionSeamsNote}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */
@@ -3069,9 +3066,10 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
         if (kind === 'motion' && finding.code.startsWith('MOTION_PLAN_')) return true;
+        if (stageIndex(effectiveStage) < stageIndex('post')) return false;
+        if (kind === 'direction' && finding.code === 'DIRECTION_MOTION_SEAMS_MISSING' && finding.path === 'current.direction.motion_seams') return true;
         const code = `${kind.toUpperCase()}_LOOP_SEAM_`;
-        return stageIndex(effectiveStage) >= stageIndex('post') && (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`)
-          && finding.path.startsWith(`${outputRoot(kind)}/`);
+        return (finding.code === `${code}MISSING` || finding.code === `${code}UNJUDGED`) && finding.path.startsWith(`${outputRoot(kind)}/`);
       }));
       const kind = repairKinds.includes('motion') ? 'motion' : 'direction';
       if (!repairKinds.includes(undefined) && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE'

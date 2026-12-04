@@ -4,7 +4,10 @@ import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { checkProject, collectItems, isObject } from '../src/check.ts';
 import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
+import { boundComposeSeamFps } from '../src/current-direction.ts';
+import { MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
+import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { EXAMPLE_BREATH_AMP } from './generate-example-draft.ts';
@@ -22,6 +25,7 @@ const rigConfig = 'specs/rig/config.json';
 const requirements = 'specs/rig/interview-requirements.json';
 const partsRoot = 'outputs/parts/rig';
 const partsCheck = 'evidence/parts-check.json';
+const partsBin = '@rig-c/parts/bin/rig-parts.cjs';
 const scenePath = 'specs/direction/compose-scene.json';
 const seamBudget = { channel_delta: 8, pixels_above: 0, warmup_cap: 12 };
 const seamFlags = ['--loop-seam-bar', `${seamBudget.channel_delta},${seamBudget.pixels_above}`, '--loop-seam-cap', String(seamBudget.warmup_cap)];
@@ -119,16 +123,18 @@ export function generateExampleCurrent(
     ...(step === 'constraints' ? ['--no-physics-required'] : [])], ['plan', 'add', step]);
   const record = (kind: string, flags: string[], gap = false) =>
     write(['record', kind, dir, '--from', `outputs/${kind}.next`, ...flags], ['record', kind], gap);
-  const produce = (bin: string, ...args: string[]) => {
-    const result = Bun.spawnSync([process.execPath, join(repository, 'node_modules', bin), ...args], {
+  const spawnProducer = (bin: string, ...args: string[]) =>
+    Bun.spawnSync([process.execPath, join(repository, 'node_modules', bin), ...args], {
       cwd: dir,
       env: { ...process.env, PATH: `${join(repository, 'node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`,
         SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH },
       stdout: 'pipe', stderr: 'pipe',
     });
+  const produce = (bin: string, ...args: string[]) => {
+    const result = spawnProducer(bin, ...args);
     if (result.exitCode !== 0) throw new Error(`${args[0]} exited ${result.exitCode}\n${result.stdout}\n${result.stderr}`);
   };
-  const parts = (...args: string[]) => produce('@rig-c/parts/bin/rig-parts.cjs', ...args);
+  const parts = (...args: string[]) => produce(partsBin, ...args);
 
   generateExampleParts(producer);
   write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
@@ -233,7 +239,23 @@ export function generateExampleCurrent(
     composition: cite(compositionQuestion),
   } }));
   write(['direction', 'write', dir, '--file', intent], ['direction', 'write'], true);
-  parts('compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags);
+  const sealedScene = JSON.parse(readFileSync(join(dir, CURRENT_SCENE_PATH), 'utf8')) as {
+    rig: { animation: { frames: { path: string; sha256: string } } };
+  };
+  const fps = boundComposeSeamFps(dir, sealedScene.rig.animation.frames);
+  const stagedDirection = 'outputs/direction.next';
+  const request = `${stagedDirection}.motion-seams-request.json`;
+  const requestPath = put(request, jsonBytes({ spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps }));
+  parts('compose', '--scene', scenePath, '--out', stagedDirection, ...seamFlags, '--motion-seams', request);
+  const verification = spawnProducer(partsBin, 'compose', '--verify-motion-seams', stagedDirection, '--motion-seams', request);
+  const verdict = /^bound motion seams: (PASS|SKIP) — (COMPLETE|NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/u
+    .exec(verification.stdout.toString().trim());
+  const verifiedPass = verification.exitCode === 0 && verdict?.[1] === 'PASS' && verdict[2] === 'COMPLETE';
+  const verifiedSkip = verification.exitCode === 1 && verdict?.[1] === 'SKIP' && verdict[2] !== 'COMPLETE';
+  if (!verifiedPass && !verifiedSkip) {
+    throw new Error(`compose --verify-motion-seams exited ${verification.exitCode}\n${verification.stdout}\n${verification.stderr}`);
+  }
+  rmSync(requestPath);
   record('direction', ['--direction', 'specs/direction/direction.json']);
   sign('direction-review');
   advance('accepted');

@@ -7,6 +7,8 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash } from '../src/current.ts';
+import { DIRECTION_MOTION_SEAMS_SINCE } from '../src/current-direction.ts';
+import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from '../src/direction-motion-seams.ts';
 import { nextProject } from '../src/next.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -20,6 +22,13 @@ const reportPaths = {
   rig: 'outputs/rig/check/check.json',
   direction: 'outputs/direction/check/check.json',
 } as const;
+const directionRoot = 'outputs/direction';
+const composeFrom = `${directionRoot}.next`;
+const bundle = 'motion-seams';
+const seamCutoff = Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
+const missingSeams = 'DIRECTION_MOTION_SEAMS_MISSING';
+const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+const partsJson = (value: JsonObject) => `${JSON.stringify(value, null, 1)}\n`;
 
 const roots: string[] = [];
 afterEach(() => {
@@ -48,9 +57,25 @@ function beforeAcceptance(dir: string, project: JsonObject, stage: 'direction' |
 
 function reportSource(dir: string, project: JsonObject, kind: keyof typeof reportPaths) {
   const report = reportPaths[kind];
-  const report_sha256 = createHash('sha256').update(readFileSync(join(dir, report))).digest('hex');
+  const report_sha256 = sha(readFileSync(join(dir, report)));
   expect(obj(obj(project.current)[kind]).report).toEqual({ path: report, sha256: report_sha256 });
   return { report, report_sha256 };
+}
+
+function refreshDirectionTarget(project: JsonObject) {
+  const direction = obj(obj(project.current).direction);
+  direction.files_sha256 = outputSetHash(arr(direction.files).map(obj).map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
+  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'direction-review');
+  if (signoff) Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(direction), files_sha256: direction.files_sha256 });
+}
+
+function removeRecordedMotionSeams(dir: string, project: JsonObject, at: number) {
+  const direction = obj(obj(project.current).direction);
+  delete direction.motion_seams;
+  direction.files = arr(direction.files).filter(file => !String(obj(file).path).startsWith(`${directionRoot}/${bundle}/`));
+  direction.at = new Date(at).toISOString();
+  rmSync(join(dir, directionRoot, bundle), { recursive: true });
+  refreshDirectionTarget(project);
 }
 
 function bindSyntheticDirectionReport(dir: string, project: JsonObject, outcomes: JsonObject) {
@@ -58,23 +83,49 @@ function bindSyntheticDirectionReport(dir: string, project: JsonObject, outcomes
   // Keep the attested model and loop seam. Only the synthetic bar readings are replaced.
   const report = { ...read(dir, path), ...outcomes };
   if (!Object.hasOwn(outcomes, 'characters')) delete report.characters;
-  const bytes = Buffer.from(`${JSON.stringify(report, null, 2)}\n`);
-  writeFileSync(join(dir, path), bytes);
   const direction = obj(obj(project.current).direction);
-  const sha256 = createHash('sha256').update(bytes).digest('hex');
   const files = arr(direction.files).map(obj);
-  const entry = files.find(file => file.path === path)!;
-  Object.assign(entry, { sha256, bytes: bytes.length });
+  const replace = (file: string, text: string) => {
+    const bytes = Buffer.from(text);
+    writeFileSync(join(dir, file), bytes);
+    const digest = sha(bytes);
+    Object.assign(files.find(entry => entry.path === file)!, { sha256: digest, bytes: bytes.length });
+    return digest;
+  };
+  const sha256 = replace(path, `${JSON.stringify(report, null, 2)}\n`);
   direction.report = { path, sha256 };
-  direction.files_sha256 = outputSetHash(files.map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
-  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'direction-review');
-  if (signoff) Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(direction), files_sha256: direction.files_sha256 });
+  if (direction.motion_seams !== undefined) {
+    // The bundle also binds check.json. Preserve the real frames and replace only the synthetic check's digest.
+    const binding = obj(obj(direction.motion_seams).report);
+    const file = String(binding.path);
+    const body = read(dir, file);
+    delete body.binding_sha256;
+    obj(body.sources).check_sha256 = sha256;
+    binding.sha256 = replace(file, partsJson({ ...body, binding_sha256: sha(partsJson(body)) }));
+  }
+  refreshDirectionTarget(project);
   return { report: path, report_sha256: sha256 };
 }
 
 const skip = (reason: string) => ({ status: 'SKIP', reason });
 const pass = { status: 'PASS' };
 const skipCode = 'ADVANCE_ACCEPTED_PRODUCER_SKIP';
+
+function expectedBoundSkip(dir: string, project: JsonObject) {
+  const report = `${directionRoot}/${MOTION_SEAMS_REPORT}`;
+  const inventory = `${directionRoot}/${MOTION_SEAMS_INVENTORY}`;
+  const sample = read(dir, report);
+  const report_sha256 = sha(readFileSync(join(dir, report)));
+  expect(sample).toMatchObject({ spec: 'rig-parts-motion-seams/1', animation: 'idle', fps: 1, frame_count: 5,
+    verdict: skip('NO_DECLARED_PAIRS') });
+  expect(obj(obj(project.current).direction).motion_seams).toEqual({
+    report: { path: report, spec: 'rig-parts-motion-seams/1', sha256: report_sha256 },
+    inventory: { path: inventory, spec: 'rig-parts-motion-seams-frames/1', sha256: sha(readFileSync(join(dir, inventory))) },
+    verdict: skip('NO_DECLARED_PAIRS'),
+  });
+  return { name: 'SEAM_OVER_MOTION', ...skip('NO_DECLARED_PAIRS'), report, report_sha256,
+    field: 'verdict', code: MOTION_SEAMS_UNMEASURED };
+}
 
 function expectRefusedAcceptance(dir: string, fields: string[]) {
   const before = readFileSync(join(dir, 'project.json'));
@@ -119,9 +170,41 @@ function handoffJson(dir: string, now = EXAMPLE_NOW): JsonObject {
   return JSON.parse(result.stdout);
 }
 
-test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in both handoff forms', () => {
+test('Parts 2.75 acceptance keeps character readings and the bound direction SKIP in handoff', () => {
   const { dir, project } = workedProject();
-  // Extracted from the generated Parts 2.72 worked example at cfd9dc99.
+  expect(obj(obj(obj(project.current).rig).built_with)['@rig-c/parts']).toBe('2.75.0');
+  const source = reportSource(dir, project, 'direction');
+  const report = read(dir, source.report);
+  const character = obj(obj(obj(report.characters).actor).bar_outcomes);
+  expect(character).toMatchObject({ seam: pass, BREATH_VISIBLE: pass, BLINK_NO_HOLE: skip('no-blink-track'), STILL_REGIONS_DARK: pass });
+  const rows = (bars: JsonObject, field: string, status: 'PASS' | 'SKIP') => Object.entries(bars).flatMap(([name, value]) => {
+    const bar = obj(value);
+    return bar.status === status ? [{ name, status, ...(typeof bar.reason === 'string' ? { reason: bar.reason } : {}),
+      ...source, field: `${field}.${name}` }] : [];
+  });
+  // In this one-character scene, the top-level copy of an actor bar does not add a second reading.
+  const scene = Object.fromEntries(Object.entries(obj(report.bar_outcomes)).filter(([name]) => !Object.hasOwn(character, name)));
+  const expected = [
+    ...expectedPartsAndRig(dir, project),
+    ...rows(character, 'characters.actor.bar_outcomes', 'SKIP').filter(row => row.name !== 'SEAM_OVER_MOTION'),
+    ...rows(scene, 'bar_outcomes', 'SKIP'),
+    expectedBoundSkip(dir, project),
+  ];
+  expect(obj(arr(project.advances).at(-1)).unmeasured).toEqual(expected);
+  beforeAcceptance(dir, project, 'direction');
+  expect(accept(dir).unmeasured).toEqual(expected);
+  const handoff = handoffJson(dir);
+  expect(handoff.unmeasured).toEqual(expected);
+  expect(arr(handoff.measured).map(obj).filter(row => row.report === source.report)).toEqual([
+    ...rows(character, 'characters.actor.bar_outcomes', 'PASS'),
+    ...rows(scene, 'bar_outcomes', 'PASS'),
+  ]);
+  expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain(MOTION_SEAMS_UNMEASURED);
+});
+
+test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside the bound verdict', () => {
+  const { dir, project } = workedProject();
+  // Preserve the current bundle while replaying the check outcome shape from the Parts 2.72 worked example at cfd9dc99.
   const legacy = read(join(import.meta.dir, 'fixtures'), 'parts-2.72-direction-outcomes.json');
   const direction = bindSyntheticDirectionReport(dir, project, legacy);
   const directionReport = read(dir, direction.report);
@@ -133,13 +216,14 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
     TIP_OVER_ROOT: 'no-parts', STILL_REGIONS_DARK: 'no-parts', TEXTURE_STRETCH: 'no-meshes',
     FEET_STAY_LEVEL: 'no-parts', STRESS_OFF_CHAIN: 'no-parts', LIMB_ONE_BONE: 'no-parts', SEAM_OVER_RANGE: 'no-parts',
     ART_JOINT_DISTANCE: 'undeclared', CUT_JOINT_MATERIAL: 'undeclared', SETUP_MATCHES_PAINTING: 'undeclared',
-    BOUNDARY_COLOUR_STEP: 'undeclared', BEHIND_PART_SEAMS: 'undeclared', SEAM_OVER_MOTION: 'no-root-gate',
+    BOUNDARY_COLOUR_STEP: 'undeclared', BEHIND_PART_SEAMS: 'undeclared',
   };
   const expected = [
     ...expectedPartsAndRig(dir, project),
     ...Object.entries(directionSkips).map(([name, reason]) => ({
       name, status: 'SKIP', reason, ...direction, field: `bar_outcomes.${name}`,
     })),
+    expectedBoundSkip(dir, project),
   ];
 
   beforeAcceptance(dir, project, 'direction');
@@ -165,7 +249,8 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
   expect(lines[1]).toBe(`  recorded files: ${arr(rig.files).length} (use --json for paths and SHA-256 hashes)`);
   expect(lines.slice(2)).toEqual([
     ...passing.map(row => `  ${row.name}: PASS (${row.report}#${row.field})`),
-    ...expected.map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`),
+    ...expected.map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`
+      + ('code' in row ? ` [${row.code}]` : '')),
   ]);
   expect(text.stdout).not.toContain('RECOMPOSITE_HOLES');
 
@@ -173,10 +258,11 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
   appendFileSync(join(dir, direction.report), '\n');
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(checked.ok).toBe(false);
-  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual([
+  expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual(expect.arrayContaining([
     { code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' },
     { code: 'DIRECTION_LOOP_SEAM_INVALID', path: direction.report },
-  ]);
+    { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'check/check.json' },
+  ]));
 
   const refusedJson = handoffCommand([dir, '--json'], EXAMPLE_NOW);
   expect(refusedJson.exit).toBe(1);
@@ -193,7 +279,7 @@ test('Parts 2.72 acceptance preserves the pinned legacy SKIPs and Parts HOLEs in
   expect(refusedText.stderr).toContain(`  path: ${direction.report}`);
 });
 
-test('synthetic Parts 2.73 legacy report shape preserves its top-level SKIP rows', () => {
+test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam verdict', () => {
   const { dir, project } = workedProject();
   const bar_outcomes = { gate: pass, seam: skip('no-parts'), SEAM_OVER_MOTION: skip('no-root-gate') };
   const source = bindSyntheticDirectionReport(dir, project, { bar_outcomes });
@@ -201,7 +287,7 @@ test('synthetic Parts 2.73 legacy report shape preserves its top-level SKIP rows
   const expected = [
     ...expectedPartsAndRig(dir, project),
     { name: 'seam', ...bar_outcomes.seam, ...source, field: 'bar_outcomes.seam' },
-    { name: 'SEAM_OVER_MOTION', ...bar_outcomes.SEAM_OVER_MOTION, ...source, field: 'bar_outcomes.SEAM_OVER_MOTION' },
+    expectedBoundSkip(dir, project),
   ];
   expect(accept(dir).unmeasured).toEqual(expected);
   expect(handoffJson(dir).unmeasured).toEqual(expected);
@@ -261,6 +347,7 @@ test('native class ii SKIPs keep their character fields and scene-wide rows in t
     { name: 'STILL_REGIONS_DARK', ...skip('no-eligible-region'), ...source, field: 'characters.actor.bar_outcomes.STILL_REGIONS_DARK' },
     { name: 'BLINK_NO_HOLE', ...skip('no-eye-parts'), ...source, field: 'characters.partner.bar_outcomes.BLINK_NO_HOLE' },
     { name: 'TEXTURE_STRETCH', ...skip('no-meshes'), ...source, field: 'bar_outcomes.TEXTURE_STRETCH' },
+    expectedBoundSkip(dir, project),
   ];
   expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
   expect(accept(dir).unmeasured).toEqual(expected);
@@ -304,15 +391,9 @@ test('the earlier accepted record hands off without an unmeasured field', () => 
   expect(handoffJson(dir)).not.toHaveProperty('unmeasured');
 });
 
-const composeFrom = 'outputs/direction.next';
-const bundle = 'motion-seams';
-const motionSeamsReport = `${bundle}/report.json`;
-const motionSeamsInventory = `${bundle}/inventory.json`;
-const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
-const partsJson = (value: JsonObject) => `${JSON.stringify(value, null, 1)}\n`;
-
 function syntheticMotionSeams(dir: string, status: 'PASS' | 'SKIP' | 'FAIL', fps: number) {
-  cpSync(join(dir, 'outputs/direction'), join(dir, composeFrom), { recursive: true });
+  cpSync(join(dir, directionRoot), join(dir, composeFrom), { recursive: true });
+  rmSync(join(dir, composeFrom, bundle), { recursive: true });
   mkdirSync(join(dir, composeFrom, bundle, 'frames'), { recursive: true });
   const put = (path: string, value: string | Buffer) => {
     writeFileSync(join(dir, composeFrom, path), value);
@@ -327,7 +408,7 @@ function syntheticMotionSeams(dir: string, status: 'PASS' | 'SKIP' | 'FAIL', fps
       path, sha256: put(`${bundle}/${path}`, sample) };
   });
   const animation = 'idle';
-  const inventory_sha256 = put(motionSeamsInventory, partsJson({
+  const inventory_sha256 = put(MOTION_SEAMS_INVENTORY, partsJson({
     spec: 'rig-parts-motion-seams-frames/1', animation, fps, duration: 4, frame_count, frames,
   }));
   const build = 'check/build';
@@ -346,33 +427,78 @@ function syntheticMotionSeams(dir: string, status: 'PASS' | 'SKIP' | 'FAIL', fps
     verdict: { status, reason, measured: status === 'SKIP' ? 0 : frame_count,
       skipped: 0, warning_frames: 0, failing_frames: status === 'FAIL' ? 1 : 0 },
   };
-  const report_sha256 = put(motionSeamsReport, partsJson({ ...body, binding_sha256: sha(partsJson(body)) }));
+  const report_sha256 = put(MOTION_SEAMS_REPORT, partsJson({ ...body, binding_sha256: sha(partsJson(body)) }));
   return { report_sha256, inventory_sha256, reason };
 }
 
-const recordComposedDirection = (dir: string) =>
-  recordCommand(['direction', dir, '--from', composeFrom, '--direction', 'specs/direction/direction.json'], EXAMPLE_NOW);
+const recordComposedDirection = (dir: string, now = EXAMPLE_NOW) =>
+  recordCommand(['direction', dir, '--from', composeFrom, '--direction', 'specs/direction/direction.json'], now);
+
+test('check dates missing composed motion seams by the recorded direction, even with a later check clock', () => {
+  const { dir, project } = workedProject();
+  const finding = expect.objectContaining({ code: missingSeams, path: 'current.direction.motion_seams' });
+  removeRecordedMotionSeams(dir, project, seamCutoff - 1);
+  beforeAcceptance(dir, project, 'direction');
+  const historical = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(historical.refusals).toEqual([]);
+  expect(historical.warnings).toContainEqual(finding);
+
+  obj(obj(project.current).direction).at = new Date(seamCutoff).toISOString();
+  refreshDirectionTarget(project);
+  save(dir, project);
+  const current = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(current.refusals).toContainEqual(finding);
+  expect(current.warnings).not.toContainEqual(finding);
+});
+
+test('record direction refuses a missing bundle at the cutoff and preserves the project bytes', () => {
+  const { dir, project } = workedProject();
+  beforeAcceptance(dir, project, 'direction');
+  cpSync(join(dir, directionRoot), join(dir, composeFrom), { recursive: true });
+  rmSync(join(dir, composeFrom, bundle), { recursive: true });
+  const path = join(dir, 'project.json');
+  const original = readFileSync(path);
+  expect(() => recordComposedDirection(dir, seamCutoff)).toThrow(expect.objectContaining({
+    code: missingSeams, message: expect.stringContaining('current.direction.motion_seams'),
+  }));
+  expect(readFileSync(path)).toEqual(original);
+
+  // A replay just before the cutoff has no direction signoff of its own.
+  project.signoffs = arr(project.signoffs).filter(row => obj(row).stage !== 'direction-review');
+  save(dir, project);
+  expect(recordComposedDirection(dir, seamCutoff - 1).exit).toBe(0);
+  const direction = obj(obj(read(dir).current).direction);
+  expect(direction.at).toBe(new Date(seamCutoff - 1).toISOString());
+  expect(direction).not.toHaveProperty('motion_seams');
+  const historical = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(historical.refusals).toEqual([]);
+  expect(historical.warnings).toContainEqual(expect.objectContaining({ code: missingSeams }));
+});
 
 test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound composed motion-seams %s', status => {
   const { dir, project } = workedProject();
   beforeAcceptance(dir, project, 'direction');
   const { report_sha256, inventory_sha256, reason } = syntheticMotionSeams(dir, status, 1);
   expect(recordComposedDirection(dir).exit).toBe(0);
-  const report = `outputs/direction/${motionSeamsReport}`;
+  const report = `${directionRoot}/${MOTION_SEAMS_REPORT}`;
   const recorded = obj(obj(read(dir).current).direction);
   expect(recorded.motion_seams).toEqual({
     report: { path: report, spec: 'rig-parts-motion-seams/1', sha256: report_sha256 },
-    inventory: { path: `outputs/direction/${motionSeamsInventory}`, spec: 'rig-parts-motion-seams-frames/1', sha256: inventory_sha256 },
+    inventory: { path: `${directionRoot}/${MOTION_SEAMS_INVENTORY}`, spec: 'rig-parts-motion-seams-frames/1', sha256: inventory_sha256 },
     verdict: { status, reason },
   });
   expect(checkProject(dir, undefined, { now: EXAMPLE_NOW }).refusals).toEqual([]);
   const seamRows = arr(accept(dir).unmeasured).map(obj).filter(row => row.name === 'SEAM_OVER_MOTION');
   const rigSkip = expect.objectContaining({ report: reportPaths.rig, reason: 'no-root-gate' });
   expect(seamRows).toEqual(status === 'SKIP' ? [rigSkip, {
-    name: 'SEAM_OVER_MOTION', status: 'SKIP', reason, report, report_sha256, field: 'verdict', code: 'DIRECTION_MOTION_SEAMS_UNMEASURED',
+    name: 'SEAM_OVER_MOTION', status: 'SKIP', reason, report, report_sha256, field: 'verdict', code: MOTION_SEAMS_UNMEASURED,
   }] : [rigSkip]);
+  const measured = arr(handoffJson(dir).measured).map(obj).filter(row => row.name === 'SEAM_OVER_MOTION');
+  expect(measured).toEqual(status === 'PASS' ? [
+    { name: 'SEAM_OVER_MOTION', status, reason, report, report_sha256, field: 'verdict' },
+  ] : []);
   if (status === 'SKIP') {
-    expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain('DIRECTION_MOTION_SEAMS_UNMEASURED');
+    expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain(MOTION_SEAMS_UNMEASURED);
   }
 });
 

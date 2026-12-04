@@ -35,6 +35,8 @@ export type Mutate = (project: JsonObject) => void;
 /** Reuse unchanged example files and overlay the three-answer record and its bound receipts from 9f8af03d. */
 export function copyLegacyCurrentExample(dir: string): void {
   cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  // The historical direction inventory predates the producer bundle.
+  rmSync(join(dir, 'outputs/direction/motion-seams'), { recursive: true, force: true });
   cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });
   unlinkSync(join(dir, 'plans/direction.md'));
 }

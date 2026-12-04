@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } fr
 import { dirname, join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -16,6 +17,9 @@ const flags = ' --loop-seam-bar 9,2 --loop-seam-cap 6';
 const budgetPath = 'specs/motion/loop-seam.json';
 const motionFrom = 'outputs/motion.next';
 const directionFrom = 'outputs/direction.next';
+const directionRoot = 'outputs/direction';
+const directionSeamFlags = ' --loop-seam-bar 8,0 --loop-seam-cap 12';
+const directionSeamArgs = `${directionSeamFlags} --motion-seams ${directionFrom}.motion-seams-request.json`;
 const motionRoot = 'outputs/motion';
 const seamRel = 'idle@1fps/loop-seam.json';
 
@@ -191,7 +195,9 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   if (compose === null) throw new Error('next did not offer a compose command');
   expect(compose).toContain('rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next');
   expect(compose).not.toContain('--loop-seam');
-  const judgedCompose = compose.replace(/\)$/, ' --loop-seam-bar 8,0 --loop-seam-cap 12)');
+  const requestFlag = ` --motion-seams ${directionFrom}.motion-seams-request.json`;
+  expect(compose).toContain(`--out ${directionFrom}${requestFlag} && rig-parts compose --verify-motion-seams `);
+  const judgedCompose = compose.replace(requestFlag, directionSeamArgs);
   put(dir, `${directionFrom}/scene.json`, { partial: true });
   expect(outputMove(dir, 'direction').command).toBe(compose);
   put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
@@ -220,7 +226,9 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   };
   put(dir, checkPath, { ...report, loop_seam: { ...seam, status: 'unjudged' } });
   expect(outputMove(dir, 'direction')).toMatchObject({ command: null, act: expect.stringContaining('DIRECTION_LOOP_SEAM_UNJUDGED') });
-  put(dir, checkPath, { ...report, loop_seam: { ...seam, status: 'met', bar: { channelDelta: 8, pixelsAbove: 0 }, cap: 12, pixelsAbove: 0 } });
+  // Restore the producer's judged output and the exact check bytes bound by its motion-seams report.
+  rmSync(join(dir, directionFrom), { recursive: true });
+  cpSync(join(dir, directionRoot), join(dir, directionFrom), { recursive: true });
   expect(outputMove(dir, 'direction').command).toContain('rig-create record direction ');
 });
 
@@ -274,7 +282,7 @@ test('#1449 next offers optional physics-on seam guidance for an unbudgeted curr
 
   put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
   const budgeted = outputMove(dir, 'direction');
-  expect(budgeted.command).toEndWith(' --loop-seam-bar 8,0 --loop-seam-cap 12)');
+  expect(budgeted.command).toContain(`--out ${directionFrom}${directionSeamArgs} && rig-parts compose --verify-motion-seams `);
   expect(budgeted.act).not.toContain(leadIn);
   expect(budgeted.act).not.toContain(budgetPath);
 });
@@ -302,17 +310,45 @@ test('#1073 next offers a replacement compose when recorded direction is refused
   const report = JSON.parse(readFileSync(join(dir, checkPath), 'utf8')) as JsonObject;
   delete report.loop_seam;
   put(dir, checkPath, report);
+  const checkHash = sha256(readFileSync(join(dir, checkPath)));
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  const direction = (project.current as JsonObject).direction as JsonObject;
+  const direction = obj(obj(project.current).direction);
+  // Keep the copied motion-seams attestation consistent with the synthetic check report.
+  const motionSeamPath = join(dir, root, MOTION_SEAMS_REPORT);
+  const { binding_sha256: _binding, ...seams } = obj(JSON.parse(readFileSync(motionSeamPath, 'utf8')));
+  obj(seams.sources).check_sha256 = checkHash;
+  const binding = sha256(Buffer.from(`${JSON.stringify(seams, null, 1)}\n`));
+  const motionSeamReport = Buffer.from(`${JSON.stringify({ ...seams, binding_sha256: binding }, null, 1)}\n`);
+  writeFileSync(motionSeamPath, motionSeamReport);
+  obj(obj(direction.motion_seams).report).sha256 = sha256(motionSeamReport);
   const files = treeFiles(dir, root);
   direction.files = files;
   direction.files_sha256 = outputSetHash(files);
-  direction.report = { path: checkPath, sha256: sha256(readFileSync(join(dir, checkPath))) };
+  direction.report = { path: checkPath, sha256: checkHash };
   put(dir, 'project.json', project);
   put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
 
   const next = nextProject(dir, EXAMPLE_NOW);
   expect(next.refusals.map(finding => finding.code)).toEqual(['DIRECTION_LOOP_SEAM_MISSING']);
   expect(next.moves.find(move => move.field === 'current.direction')?.command)
-    .toEndWith(' --loop-seam-bar 8,0 --loop-seam-cap 12)');
+    .toContain(`--out ${directionFrom}${directionSeamArgs} && rig-parts compose --verify-motion-seams `);
+});
+
+test('#1386 next offers a replacement compose when recorded direction lacks motion-seams evidence', () => {
+  const dir = postFixture('direction', true, true);
+  const project = obj(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')));
+  const direction = obj(obj(project.current).direction);
+  rmSync(join(dir, directionRoot, dirname(MOTION_SEAMS_REPORT)), { recursive: true });
+  delete direction.motion_seams;
+  const files = treeFiles(dir, directionRoot);
+  direction.files = files;
+  direction.files_sha256 = outputSetHash(files);
+  put(dir, 'project.json', project);
+
+  const next = nextProject(dir, EXAMPLE_NOW);
+  expect(next.refusals.map(finding => finding.code)).toEqual(['DIRECTION_MOTION_SEAMS_MISSING']);
+  const move = next.moves.find(move => move.field === 'current.direction');
+  expect(move?.role).toBe('producer');
+  expect(move?.command).toContain(`rig-parts compose --verify-motion-seams ${directionFrom} --motion-seams `);
+  expect(next.moves.some(move => move.command?.startsWith('rig-create record direction '))).toBe(false);
 });

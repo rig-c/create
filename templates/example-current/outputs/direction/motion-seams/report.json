@@ -1,0 +1,34 @@
+{
+ "spec": "rig-parts-motion-seams/1",
+ "core": "3.12.0",
+ "animation": "idle",
+ "fps": 1,
+ "frame_count": 5,
+ "request_sha256": "6a04e52a896769f86d6187198aace712bd6292d7b1c6a04f6fae1607f34e93e3",
+ "sources": {
+  "model_sha256": "69c07b3493f2eff0cba41870b39ed147214590fb4c69740cda55c33c8febfb5c",
+  "skeleton_sha256": "17a5d3f4e8547bc421dd16e7bdc79bb4fd48e61378b06a66bd1e7857d073b5db",
+  "atlas_sha256": "528f05d78f47751321efa1281fdc74dc9f8248891561ac8be196d918b66cdd3e",
+  "pages": [
+   {
+    "path": "skeleton.png",
+    "sha256": "3cbaab9dc4c5dac0dcd5163221070ef7d17e52a905a0bc977bbddf32b3dec776"
+   }
+  ],
+  "check_sha256": "b780eff5f177da482dad65ca12480d209abb289ad2e53ad8e85f5d74e73e6599",
+  "scene_sha256": "420e8a6831d52b82d26be5468aaa8fb41da21f4e7ca06ec0e18992ef4b94c401"
+ },
+ "inventory_sha256": "a5255c5a14c14000fa66a28764ab7d20426dace618effc92c00bf711f323e1c4",
+ "required": false,
+ "unmeasured_roots": [],
+ "pairs": [],
+ "verdict": {
+  "status": "SKIP",
+  "reason": "NO_DECLARED_PAIRS",
+  "measured": 0,
+  "skipped": 0,
+  "warning_frames": 0,
+  "failing_frames": 0
+ },
+ "binding_sha256": "d4060f61f04330e14dc46f9ebf087999bae6cff3ba35fd60eb4722f5e58ad2d0"
+}

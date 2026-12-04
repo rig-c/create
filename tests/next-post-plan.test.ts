@@ -21,6 +21,13 @@ import { signoffCommand } from '../src/signoff.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { stepStatusEntry } from '../src/stage-progress.ts';
 
+function expectedCompose(dir: string, scene: string): string {
+  const from = 'outputs/direction.next';
+  const request = `${from}.motion-seams-request.json`;
+  const json = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
+  return `(cd ${dir} && printf '%s\\n' '${json}' > ${request} && rig-parts compose --scene ${scene} --out ${from} --loop-seam-bar 8,0 --loop-seam-cap 12 --motion-seams ${request} && rig-parts compose --verify-motion-seams ${from} --motion-seams ${request})`;
+}
+
 function rewindExample(project: JsonObject, stage: 'motion' | 'direction' = 'direction'): number {
   const advances = arr(project.advances).map(obj);
   const arrival = advances.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === stage);
@@ -326,7 +333,7 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
   expect(sealed.direction_intent_follow_up).toBeUndefined();
   expect(sealed.moves.some(move => move.command === rewrite || move.act.includes('tiled idle.duration'))).toBe(false);
   expect(sealed.moves).toContainEqual(expect.objectContaining({
-    command: `(cd ${dir} && rig-parts compose --scene ${sourcePath} --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`,
+    command: expectedCompose(dir, sourcePath),
   }));
 });
 
@@ -431,7 +438,7 @@ test('#1230 next offers explicit composition done only after direction output is
   const afterDirectionSpec = nextProject(dir, now);
   expect(afterDirectionSpec.moves.some(move => move.command === doneCommand)).toBe(false);
   expect(afterDirectionSpec.moves).toContainEqual(expect.objectContaining({
-    command: `(cd ${dir} && rig-parts compose --scene ${sourcePath} --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`,
+    command: expectedCompose(dir, sourcePath),
   }));
 
   renameSync(join(dir, 'outputs/direction.saved'), join(dir, 'outputs/direction.next'));

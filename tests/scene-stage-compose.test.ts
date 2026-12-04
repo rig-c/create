@@ -54,11 +54,25 @@ test('next offers the staging writer before compose and the writer copies the ex
     command: expect.stringContaining(`rig-parts compose --scene ${source} --out outputs/direction.next`),
     field: 'current.direction', role: 'producer',
   })]);
+  const request = 'outputs/direction.next.motion-seams-request.json';
+  expect(moves()[0]?.command).toEndWith(` --motion-seams ${request} && rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request})`);
   cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
   rmSync(join(dir, build), { recursive: true });
   expect(moves()[0]?.command).toBe(`rig-create scene stage-compose ${dir} --compose-scene ${source}`);
   expect(stage(dir)).toEqual(result);
-  expect(moves()[0]?.command).toBe(`rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json`);
+  const staged = 'outputs/direction.next';
+  const evidence = join(dir, staged, 'motion-seams');
+  const kept = join(dir, 'derived/prior-motion-seams');
+  renameSync(evidence, kept);
+  const incomplete = treeFiles(dir, staged);
+  expect(moves()).toEqual([expect.objectContaining({
+    command: null, role: 'producer', act: expect.stringContaining('DIRECTION_MOTION_SEAMS_MISSING'),
+  })]);
+  expect(moves()[0]?.act).toContain(`Preserve ${staged}`);
+  expect(treeFiles(dir, staged)).toEqual(incomplete);
+  expect(read(dir, 'project.json')).toEqual(original);
+  renameSync(kept, evidence);
+  expect(moves()[0]?.command).toBe(`rig-create record direction ${dir} --from ${staged} --direction specs/direction/direction.json`);
 });
 
 test('next and scene stage-compose accept the literal in-project build named by the scene', () => {

@@ -130,6 +130,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
   let humanWriters = 0;
   let now = 0;
   let directionStep = 0;
+  let printedCompose: string | undefined;
   let buildStep = 0;
   const layerSteps: string[] = [];
   let partsCheckRuns = 0;
@@ -371,7 +372,16 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
             layerSteps.push('seed inspected');
             return inspected;
           }
+          if (command[2] === 'compose' && command[3] === '--verify-motion-seams') {
+            const [output, , generatorRequest] = command.slice(4);
+            const offeredRequest = `${output}.motion-seams-request.json`;
+            const json = JSON.stringify(readJson(join(dir, generatorRequest)));
+            expect(printedCompose).toContain(`printf '%s\\n' ${shellWord(json)} > ${offeredRequest}`);
+            expect(printedCompose).toEndWith(` --motion-seams ${offeredRequest} && rig-parts compose --verify-motion-seams ${output} --motion-seams ${offeredRequest})`);
+            return Reflect.apply(target, receiver, args);
+          }
           const { offered } = assertOffered(`rig-parts ${command[2]}`, now);
+          if (command[2] === 'compose') printedCompose = offered[0];
           if (command[2] === 'assemble') {
             expect(layerSteps).toEqual(['export offered', 'seed inspected', 'evidence recorded']);
             expect(offered).toHaveLength(1);
@@ -803,7 +813,9 @@ if (process.argv[2] === '--render-picked-candidate') {
       });
       const next = () => nextProject(dir, t);
       const direction = 'specs/direction/direction.json';
-      const compose = `(cd ${dir} && rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12)`;
+      const request = 'outputs/direction.next.motion-seams-request.json';
+      const json = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
+      const compose = `(cd ${dir} && printf '%s\\n' '${json}' > ${request} && rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next --loop-seam-bar 8,0 --loop-seam-cap 12 --motion-seams ${request} && rig-parts compose --verify-motion-seams outputs/direction.next --motion-seams ${request})`;
       const pending = next();
       expect(pending.accepted).toBe(false);
       expect(pending.moves).toContainEqual(expect.objectContaining({ role: 'producer', field: 'current.direction', command: compose }));

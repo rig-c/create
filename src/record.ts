@@ -12,7 +12,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads
 import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
 import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
-import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
+import { DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunError, missingDirectionMotionSeamsError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
@@ -942,6 +942,9 @@ export function recordCommand(args: string[], now: number): CommandResult {
       const direction = readDirectionOutput(dir, project, from, options['--direction']!, byPath, snapshots, now);
       const seamProblem = finding ?? (policy && directionLoopSeamFindings(dir, policy, byPath, from, direction.report, direction.takeDuration)[0]);
       if (seamProblem) refuse(seamProblem.code, seamProblem.message);
+      if (direction.motion_seams === undefined && now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE)) {
+        throw missingDirectionMotionSeamsError();
+      }
       stagedDirectionSeam = policy !== undefined || direction.motion_seams !== undefined;
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {

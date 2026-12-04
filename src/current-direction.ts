@@ -11,7 +11,7 @@ import { currentFileBinding, currentRigFileBinding, outputRoot, sha256 } from '.
 import { citedAnswerValues, citedValues, COMPOSE_CAMERA_REPORT_SPEC, composeDeclarationMismatch, composeGreenRemedy, composeSceneMismatch, compositionChoiceRef, formatCompositionChoiceRef, isTiledTimingCitation, readComposeRun, refuseComposeChoiceMismatch, requireCompositionCitation, validateComposeCameraModel, validateComposeCitations, validateComposeDuration, validateComposeRunInputs, type CompositionChoiceRef } from './direction-compose.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { MOTION_SEAMS_FRAMES, MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT, motionSeamsIdleFps, readDirectionMotionSeams } from './direction-motion-seams.ts';
-import { closed, DirectionError, directionBytes, directionFail, directionJson, hex, objects, validateCurrentCompositionPlan, validateDirectionCitations } from './direction.ts';
+import { closed, DirectionError, directionBytes, directionFail, directionFinding, directionJson, hex, objects, validateCurrentCompositionPlan, validateDirectionCitations } from './direction.ts';
 import { replacedTiledTiming, sourceIdlePeriod, TILED_TIMING_SOURCE } from './post-timing.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unmetChecks } from './rig-check-report.ts';
@@ -24,6 +24,7 @@ export const CURRENT_DIRECTION_PATH = 'specs/direction/direction.json';
 export const CURRENT_DIRECTION_SPEC = 'rig-create/direction@4';
 export const COMPOSE_RUN_PATH = 'compose-run.json';
 const MOTION_SEAMS_BINDING = 'DIRECTION_MOTION_SEAMS_BINDING';
+export const DIRECTION_MOTION_SEAMS_SINCE = '2026-12-04T10:00:00Z';
 /** Next whole UTC hour after the Create 2.4.1 tag; earlier recorded takes WARN. */
 export const DIRECTION_TIMING_DERIVED_SINCE = '2026-11-30T05:00:00Z';
 export { COMPOSE_CHECK_PATH } from './direction-loop-seam.ts';
@@ -33,6 +34,12 @@ type Binding = { path: string; sha256: string };
 export function missingComposeRunError(from: string): DirectionError {
   return new DirectionError('DIRECTION_COMPOSE_RUN', `${from}/${COMPOSE_RUN_PATH}`, 'the Parts compose run is missing',
     'stage the recorded inputs with rig-create scene stage-compose --compose-scene <Parts scene file>, then run rig-parts compose into a fresh output before recording direction');
+}
+
+export function missingDirectionMotionSeamsError(): DirectionError {
+  return new DirectionError('DIRECTION_MOTION_SEAMS_MISSING', 'current.direction.motion_seams',
+    'the composed take has no bound Parts motion-seams report and frame inventory',
+    'follow rig-create next to recompose in a fresh output with --motion-seams at the recorded motion fps, verify the bundle and record direction again');
 }
 
 /** Parts retains the check on a completed red compose and only stamps a green run. */
@@ -477,15 +484,18 @@ export function readComposedMotionSeams(dir: string, from: string, destination: 
 export function checkCurrentDirectionMotionSeams(dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[]): void {
   const node = isObject(project.current) ? project.current.direction : undefined;
   if (!isObject(node) || node.adopted !== undefined) return;
+  // OUTPUT_STALE already directs the operator to rebuild from the changed inputs.
+  if (warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.direction')) return;
   const root = outputRoot('direction');
   const inventory = new Map(objects(node.files).flatMap(({ path, sha256 }) =>
     typeof path === 'string' && hex(sha256) ? [[path, sha256] as const] : []));
-  if (!Object.hasOwn(node, 'motion_seams') && !inventory.has(`${root}/${MOTION_SEAMS_REPORT}`)
-    && !inventory.has(`${root}/${MOTION_SEAMS_INVENTORY}`)) return;
-  if (warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === 'current.direction')) return;
+  const hasEvidence = Object.hasOwn(node, 'motion_seams') || inventory.has(`${root}/${MOTION_SEAMS_REPORT}`)
+    || inventory.has(`${root}/${MOTION_SEAMS_INVENTORY}`);
   const where = 'current.direction.motion_seams';
+  const inputs = objects(node.built_from);
+  const specBinding = inputs.find(row => row.path === CURRENT_DIRECTION_PATH);
+  if (!hasEvidence && !specBinding) return;
   try {
-    const inputs = objects(node.built_from);
     function sealed(binding: unknown): JsonObject {
       if (!sceneBinding(binding) || !inputs.some(row => row.path === binding.path && row.sha256 === binding.sha256)) {
         return directionFail(MOTION_SEAMS_BINDING, where, 'retain the sealed direction and scene inputs; recompose and record direction');
@@ -496,7 +506,14 @@ export function checkCurrentDirectionMotionSeams(dir: string, project: JsonObjec
       }
       return directionJson(bytes, String(binding.path));
     }
-    const spec = sealed(inputs.find(row => row.path === CURRENT_DIRECTION_PATH));
+    const spec = sealed(specBinding);
+    if (!hasEvidence) {
+      if (spec.schema !== CURRENT_DIRECTION_SPEC) return;
+      const at = Date.parse(String(node.at));
+      const target = at < Date.parse(DIRECTION_MOTION_SEAMS_SINCE) ? warnings : refusals;
+      target.push(directionFinding(missingDirectionMotionSeamsError()));
+      return;
+    }
     const scene = sealed(spec.scene);
     const animation = isObject(scene.rig) ? scene.rig.animation : undefined;
     const frames = isObject(animation) ? animation.frames : undefined;
@@ -510,7 +527,8 @@ export function checkCurrentDirectionMotionSeams(dir: string, project: JsonObjec
     }
   } catch (error) {
     if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-    refusals.push({ code: error.code, path: error.path, message: error.message });
+    // Without seam evidence, only an intact current direction spec establishes this contract.
+    if (hasEvidence) refusals.push({ code: error.code, path: error.path, message: error.message });
   }
 }
 

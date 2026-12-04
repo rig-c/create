@@ -443,8 +443,11 @@ test.each([
     if (!from || (!repick && from === 'outputs/direction.next')) {
       throw new Error(`Expected Parts compose from next: ${JSON.stringify(ready.moves)}`);
     }
-    expect(command).toBe(`(cd ${dir} && rig-parts compose --scene ${scene} --out ${from} ${seamFlags.join(' ')})`);
-    parts('compose', '--scene', scene, '--out', from, ...seamFlags);
+    const request = `${from}.motion-seams-request.json`;
+    const seamRequest = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
+    expect(command).toBe(`(cd ${dir} && printf '%s\\n' '${seamRequest}' > ${request} && rig-parts compose --scene ${scene} --out ${from} ${seamFlags.join(' ')} --motion-seams ${request} && rig-parts compose --verify-motion-seams ${from} --motion-seams ${request})`);
+    put(request, `${seamRequest}\n`);
+    parts('compose', '--scene', scene, '--out', from, ...seamFlags, '--motion-seams', request);
     const directionSpec = 'specs/direction/direction.json';
     expect(next().moves).toContainEqual(expect.objectContaining({
       command: `rig-create record direction ${dir} --from ${from} --direction ${directionSpec}`,

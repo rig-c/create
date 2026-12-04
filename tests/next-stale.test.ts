@@ -6,6 +6,7 @@ import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-ti
 import { amendCommand } from '../src/amend-writer.ts';
 import { asArray, checkProject, isObject } from '../src/check.ts';
 import { currentRecordHash, outputSetHash, PARTS_REPLACEMENT_SPEC, sha256, treeFiles, type CurrentKind } from '../src/current.ts';
+import { MOTION_SEAMS_REPORT, MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC } from '../src/scene.ts';
 import { ledgerCommand } from '../src/fix-ledger.ts';
 import { shellWord } from '../src/job-acts.ts';
@@ -111,9 +112,13 @@ function motionReplayCommand(dir: string): string {
 }
 
 function directionWriters(dir: string, scene: string): string {
+  const target = 'outputs/direction.next';
+  const request = `${target}.motion-seams-request.json`;
   return `Run rig-create scene write ${dir} --compose-scene ${scene}, then rig-create direction write ${dir} --file '<intent.json>'. `
-    + 'Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh outputs/direction.next. '
-    + `After rebuilding, run rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json.`;
+    + `Read the idle fps from the frame manifest sealed by the new scene. Write ${request} with spec rig-parts-motion-seams-request/1, animation idle, and that numeric fps. `
+    + `Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target} with --motion-seams ${request}. `
+    + `Verify with rig-parts compose --verify-motion-seams ${target} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints "bound motion seams: SKIP" on stdout. For other verification failures, inspect the Parts diagnostics before recording. `
+    + `After rebuilding, run rig-create record direction ${dir} --from ${target} --direction specs/direction/direction.json.`;
 }
 
 function stageCompose(dir: string, scene: string, build?: string): string {
@@ -912,15 +917,16 @@ test('#1245 current rig producer move also names a rigging amendment config chan
   });
 });
 
-function exampleShell(dir: string, now: number): (command: string) => void {
+function exampleShell(dir: string, now: number): (command: string, expectedExit?: number) => string {
   const bin = tempDir('next-stale-bin-');
   const cli = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()];
   writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${cli.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
   const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
     PATH: [bin, join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter) };
-  return command => {
+  return (command, expectedExit = 0) => {
     const result = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
-    expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(expectedExit);
+    return result.stdout.toString();
   };
 }
 
@@ -983,9 +989,11 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   };
   const stage = command(/Run (rig-create scene stage-compose .+?) to verify/);
   const writeScene = command(/Run (rig-create scene write .+?), then/);
-  const writeDirection = command(/then (rig-create direction write .+?)\. Then/);
+  const writeDirection = command(/then (rig-create direction write .+?)\. Read the idle fps/);
   const compose = command(/and run (rig-parts compose) from the project root/);
-  const target = command(/into a fresh (outputs\/\S+)\. After rebuilding/);
+  const target = command(/into a fresh (outputs\/\S+) with --motion-seams/);
+  const request = command(/Write (outputs\/\S+) with spec rig-parts-motion-seams-request\/1/);
+  const verify = command(/Verify with (rig-parts compose .+?)\. Proceed to record/);
   const record = command(/After rebuilding, run (rig-create record direction .+)\.$/);
 
   const build = 'derived/compose-character';
@@ -995,9 +1003,12 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   run(writeScene);
   expect(writeDirection).toEndWith(" --file '<intent.json>'");
   run(writeDirection.replace("'<intent.json>'", 'specs/direction/intent.json'));
-  // The guidance leaves compose arguments to the operator. Use the public example's recipe.
-  run(`${compose} --scene specs/direction/compose-scene.json --out ${shellWord(target)} ${seam}`);
+  // The guidance leaves other compose arguments to the operator. Use the public example's recipe.
+  put(dir, request, { spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps: 2 });
+  run(`${compose} --scene specs/direction/compose-scene.json --out ${shellWord(target)} ${seam} --motion-seams ${shellWord(request)}`);
+  expect(run(verify, 1)).toMatch(/^bound motion seams: SKIP — /m);
   run(record);
+  expect(readObject(dir, `outputs/direction/${MOTION_SEAMS_REPORT}`)).toMatchObject({ fps: 2 });
 
   const direction = obj(obj(readProject(dir).current).direction);
   expect(direction.at).toBe(new Date(now).toISOString());

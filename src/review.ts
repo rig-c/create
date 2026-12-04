@@ -311,7 +311,7 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   if (invalid) refuse(invalid.code, invalid.message);
   const checked = checkProject(dir, project, { now, readOnly: true });
   if (now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) {
-    const open = openOutputCommentFinding(dir, checked.comments ?? [], now);
+    const open = openOutputCommentFinding(dir, checked.comments ?? []);
     if (open) refuse(open.code, open.message);
   }
   const finding = currentRigHandoffFinding(dir, project, checked, now);

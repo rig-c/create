@@ -1421,7 +1421,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
     const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
     const at = options.forwardWrite ? options.now : acceptedAt;
-    const open = openOutputCommentFinding(dir, comments, Number.isFinite(at) ? at : Infinity);
+    const through = !options.forwardWrite && Number.isFinite(acceptedAt) ? acceptedAt : Infinity;
+    const open = openOutputCommentFinding(dir, comments, through);
     if (open) {
       if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
       else warnings.push(open);

@@ -17,7 +17,7 @@ import { derivedStepKind } from './derived-plan.ts';
 import { producerBarFinding } from './plan-bar-amendments.ts';
 import { readVisibleSway } from './visible-sway.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -997,6 +997,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       files,
       files_sha256: outputSetHash(files),
       built_from: details.built_from.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
+      ...(kind === 'rig' ? { parts_publication_required: true } : {}),
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
       ...(details.visible_sway_required ? { visible_sway_required: true } : {}),
@@ -1070,7 +1071,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
       requireProducerBarsForOutput(dir, candidate, kind, now);
-      if (kind === 'rig' && now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE)) {
+      if (kind === 'rig') {
         // A prior rig can carry the same finding. The new write must resolve it
         // regardless of whether a stored advance already made it a refusal.
         const membership = [...report.refusals, ...report.warnings].find(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);

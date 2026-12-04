@@ -36,6 +36,7 @@ const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
 const PARTS_CONFIG = 'specs/rig/assemble.json';
 const PARTS_STAGING = 'outputs/parts.next';
 const PARTS_PUBLICATION = { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts' };
+const PARTS_MEMBERSHIP = { code: 'RIG_PARTS_MEMBERSHIP_CHANGED', path: 'current.rig' };
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
@@ -276,7 +277,10 @@ const currentCases: [string, (dir: string, project: JsonObject) => void, Finding
   ['open output comment after acceptance', (dir, project) => {
     retainComment(dir, project, 'rig', NOW);
   }, [OPEN_COMMENT]],
-  ['Parts membership', plantPartsMembership, [{ code: 'RIG_PARTS_MEMBERSHIP_CHANGED', path: 'current.rig' }]],
+  ['Parts membership on a stamped rig', (dir, project) => {
+    plantPartsMembership(dir, project);
+    obj(obj(project.current).rig).parts_publication_required = true;
+  }, [PARTS_MEMBERSHIP]],
 ];
 
 test.each(currentCases)('handoff refusal report matches interview --check for %s', (_name, plant, expected) => {
@@ -288,6 +292,22 @@ test.each(currentCases)('handoff refusal report matches interview --check for %s
   save(file, project);
   expectParity(dir, expected);
 }, 15_000);
+
+test('handoff and check warn on Parts membership for an unstamped 3.0.0 rig recorded after the former cutoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const rig = obj(obj(project.current).rig);
+  expect(Date.parse(String(rig.at))).toBeGreaterThan(Date.parse('2026-12-04T05:00:00Z'));
+  delete rig.parts_publication_required;
+  plantPartsMembership(dir, project);
+  save(file, project);
+
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const warning = { ...PARTS_MEMBERSHIP, message: expect.stringContaining('written by an earlier release. Nothing needs doing') };
+  expect(checkReport.warnings.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
+  expect(handoffReport.warnings?.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
+});
 
 const DIRECTION_ROOT = 'outputs/direction';
 const DIRECTION_REPORT = `${DIRECTION_ROOT}/check/check.json`;

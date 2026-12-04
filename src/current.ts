@@ -41,7 +41,6 @@ export const CURRENT_RIG_FILES_CHANGED = 'CURRENT_RIG_FILES_CHANGED';
 export const CURRENT_RIG_FILES_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
-export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
 export const CURRENT_PARTS_PUBLICATION_CHANGED = 'CURRENT_PARTS_PUBLICATION_CHANGED';
 export const CURRENT_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
@@ -748,7 +747,6 @@ export interface RigPartsMembership {
   canPublish: boolean;
   imageEvidenceUnavailable?: true;
   publication?: PartsPublication;
-  legacyClearance: boolean;
 }
 
 function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
@@ -1029,9 +1027,7 @@ function reviewedPartImages(
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
       message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
     };
-    // Receipt-only comparisons started with the record cutoff. Older consuming
-    // advances keep their warning unless independently covered by an owner act.
-    if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance: legacyClearance || served !== undefined };
+    if (info) info.partsMembership = { finding, canPublish, publication };
     return finding;
   }
   if (legacyClearance || manifestSha === built.sha256) return;
@@ -1105,7 +1101,7 @@ function rigPartsMembershipWarning(
     path: 'current.rig',
     message: `current.rig: recorded current.parts declares ${before.length} parts and the combined rig build declares ${after.length} parts. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels: unavailable because the bound part image inventories cannot be compared. ${RIG_PARTS_MEMBERSHIP_REMEDY}`,
   };
-  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true, legacyClearance: false };
+  if (info) info.partsMembership = { finding, canPublish: false, imageEvidenceUnavailable: true };
   return finding;
 }
 

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fsyncSync, mkdirSync, openSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync, realpathSync } from './check-reads.ts';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import type { Finding } from './check.ts';
@@ -481,6 +481,8 @@ export interface AcknowledgedPartsDisplay {
   beforePublishAt?: string;
 }
 
+export type PublishedPartsInventory = Pick<AcknowledgedPartsDisplay['parts'], 'manifest' | 'images'>;
+
 export function isPublicationTime(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(value) && Number.isFinite(Date.parse(value));
 }
@@ -582,20 +584,91 @@ export function currentPartsPublicationVersion(project: JsonObject): string | nu
 export function currentPartsPublications(root: string, project: JsonObject): AcknowledgedPublication[] {
   const versionHash = currentPartsPublicationVersion(project);
   if (versionHash === null) return [];
+  return retainedPartsPublications(root).filter(receipt => receipt.versionHash === versionHash);
+}
+
+/** Read across output versions so a later publication cannot erase the previous display. */
+export function retainedPartsPublications(root: string): AcknowledgedPublication[] {
   const directory = join(jobPrivateRoot(root), 'acknowledged-publications');
   try {
     return readdirSync(directory).flatMap(name => {
       if (!/^[a-f0-9]{64}\.json$/.test(name)) return [];
       try {
         const stub = privateJson(join(directory, name)) as AcknowledgedPublication;
-        if (typeof stub?.jobId !== 'string' || typeof stub.publicationId !== 'string'
+        if (!publicationIdentifier(stub?.jobId) || !publicationIdentifier(stub.publicationId)
           || basename(acknowledgedPath(root, stub.jobId, stub.publicationId)) !== name) return [];
         const receipt = readAcknowledgedPublication(root, stub.jobId, stub.publicationId);
         return receipt?.result.selector?.kind === 'current' && receipt.result.selector.output === 'parts'
-          && receipt.versionHash === versionHash ? [receipt] : [];
+          ? [receipt] : [];
       } catch { return []; }
     });
   } catch { return []; }
+}
+
+/** Verify the old served package against its exact acknowledged record and committed bytes. */
+export function legacyPartsPublicationInventory(
+  root: string, receipt: AcknowledgedPublication, manifestPath: string,
+): PublishedPartsInventory | undefined {
+  const { result, versionHash } = receipt;
+  const selector = result.selector;
+  if (receipt.partsDisplay || selector?.kind !== 'current' || selector.output !== 'parts'
+    || !/^[a-f0-9]{64}$/.test(selector.record) || result.path !== 'review-live.json') return;
+  const subject = `publish: current parts ${selector.record.slice(0, 12)}`;
+  const history = spawnGitSync(['log', '--no-show-signature', '--format=%H%x09%s', '--fixed-strings', `--grep=${subject}`, '--', result.path],
+    { cwd: root, encoding: 'utf8', optionalLocks: false, replaceObjects: false });
+  if (history.status !== 0) return;
+  const directory = posix.dirname(manifestPath);
+  for (const row of history.stdout.trimEnd().split('\n')) {
+    const [commit, title] = row.split('\t');
+    if (!commit || !/^[a-f0-9]{40}$/.test(commit) || title !== subject) continue;
+    const blob = (path: string): Buffer | undefined => {
+      const shown = spawnGitSync(['show', `${commit}:./${path}`], { cwd: root, optionalLocks: false, replaceObjects: false });
+      if (shown.status === 0) return shown.stdout;
+    };
+    const record = blob('project.json');
+    if (!record || jobHash(record) !== selector.record) continue;
+    try {
+      if (publicationVersionHash(record, result) !== versionHash) continue;
+      const project = JSON.parse(record.toString('utf8')) as {
+        current?: { parts?: { files?: { path: string; sha256: string }[] } };
+      };
+      const files = project.current?.parts?.files ?? [];
+      const hashes = new Map(files.map(file => [file.path, file.sha256]));
+      const packageBytes = blob(result.path);
+      if (!packageBytes || hashes.size !== files.length) continue;
+      const pack = JSON.parse(packageBytes.toString('utf8')) as {
+        schema?: string; id?: string; title?: string; revision?: string; references?: { type: string; path: string; label: string }[];
+        producer?: { parts?: string };
+      };
+      if (pack.schema !== 'rig-review/1' || pack.id !== 'create' || pack.title !== 'current parts'
+        || pack.revision !== selector.record.slice(0, 12) || !Array.isArray(pack.references)
+        || (pack.producer !== undefined && pack.producer?.parts !== directory)) continue;
+      const verifyFile = (path: string): string | undefined => {
+        const sha256 = hashes.get(path);
+        if (!sha256 || !/^[a-f0-9]{64}$/.test(sha256)) return;
+        const bytes = blob(path);
+        if (bytes && jobHash(bytes) === sha256) return sha256;
+      };
+      const manifestSha = verifyFile(manifestPath);
+      if (!manifestSha) continue;
+      const leafRoot = `${directory}/parts/`;
+      const leaves = pack.references.filter(reference => typeof reference?.path === 'string' && reference.path.startsWith(leafRoot));
+      const seen = new Set<string>();
+      const images: PublishedPartsInventory['images'][number][] = [];
+      for (const { type, path, label } of leaves) {
+        const relative = path.slice(directory.length + 1);
+        const role = label === `part ${relative}` ? 'part' : label === `alternate ${relative}` ? 'alternate' : undefined;
+        if (type !== 'image' || !role || !/^parts\/[^/\\\0\r\n]+\.png$/.test(relative) || seen.has(path)) break;
+        const sha256 = verifyFile(path);
+        if (!sha256) break;
+        seen.add(path);
+        images.push({ path: relative, role, sha256 });
+      }
+      if (!images.length || images.length !== leaves.length || files.some(file => file.path.startsWith(leafRoot)
+        && file.path.endsWith('.png') && !seen.has(file.path))) continue;
+      return { manifest: { path: manifestPath, sha256: manifestSha }, images };
+    } catch { /* Incomplete or malformed historical bytes do not establish a display. */ }
+  }
 }
 
 /** A later, acknowledged Parts display can supersede the manifest on an older act. */

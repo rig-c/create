@@ -272,12 +272,14 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
     enumeratorVersion: '2.72.0', manifest: { path, sha256: built },
     images: declaredPartsFiles(manifest).map(image => ({ ...image, sha256: sha256(readFileSync(join(dir, dirname(path), image.path))) })),
   };
-  const acknowledge = (id: string, generation: number, versionHash: string | null, clock?: 'published' | 'observed'): void => {
+  const acknowledge = (id: string, generation: number, versionHash: string | null, clock?: 'published' | 'observed',
+    { inventory = displayParts, at }: { inventory?: typeof displayParts; at?: string } = {},
+  ): void => {
     const name = jobHash(JSON.stringify([jobId, id]));
     writePrivateJson(join(dir, '.rig-create-review/acknowledged-publications', `${name}.json`), {
       schema: 'rig-create/job-acknowledged@1', jobId, publicationId: id, generation, requestId: id, result, versionHash,
-      ...(clock ? { partsDisplay: { sourceHash: sha256(id), parts: displayParts, observedAt: OBSERVED_AT,
-        ...(clock === 'published' ? { publishedAt: PUBLISHED_AT } : { beforePublishAt: PUBLISHED_AT }) } } : {}),
+      ...(clock ? { partsDisplay: { sourceHash: sha256(id), parts: inventory, observedAt: at ?? OBSERVED_AT,
+        ...(clock === 'published' ? { publishedAt: at ?? PUBLISHED_AT } : { beforePublishAt: at ?? PUBLISHED_AT }) } } : {}),
     });
   };
   return { dir, project, built, shown, changedName, addedName, publicationId, result, acknowledge, displayParts, actSha };
@@ -556,9 +558,13 @@ test('next withholds recording the mismatched staging rig and leaves the indepen
     ]);
 });
 
-test('record parts keeps the owner display and record rig refuses a part renamed without pixel changes', () => {
-  const { dir, project, publicationId, result, acknowledge } = seedSplitReview('unchanged');
+test.each(['comment', 'served'] as const)('record parts keeps the %s display and record rig refuses a part renamed without pixel changes', evidence => {
+  const { dir, project, publicationId, result, acknowledge, displayParts } = seedSplitReview('unchanged');
   setPreRenderStage(project, 'rigging');
+  if (evidence === 'served') {
+    delete project.comments;
+    delete project.review_acts;
+  }
   write(dir, 'project.json', project);
   const projectPath = join(dir, 'project.json');
   const partsRoot = 'outputs/parts/rig';
@@ -570,11 +576,15 @@ test('record parts keeps the owner display and record rig refuses a part renamed
   const imageBytes = readFileSync(join(dir, partsRoot, oldImage));
   const partNames = readPartsManifest(join(dir, manifestPath)).parts.map(part => part.name);
   const display = reviewedPartsAct(project, manifestPath);
-  expect(display).toMatchObject({ publicationId, authority: { actor: 'human' }, source: { parts: {
-    manifest: { path: manifestPath, sha256: sha256(readFileSync(join(dir, manifestPath))) },
-    images: expect.arrayContaining([{ role: 'part', path: oldImage, sha256: sha256(imageBytes) }]),
-  } } });
-  acknowledge(publicationId, 1, publicationVersionHash(readFileSync(projectPath), result));
+  if (evidence === 'comment') {
+    expect(display).toMatchObject({ publicationId, authority: { actor: 'human' }, source: { parts: {
+      manifest: { path: manifestPath, sha256: sha256(readFileSync(join(dir, manifestPath))) },
+      images: expect.arrayContaining([{ role: 'part', path: oldImage, sha256: sha256(imageBytes) }]),
+    } } });
+  } else {
+    expect(display).toBeUndefined();
+  }
+  acknowledge(publicationId, 1, publicationVersionHash(readFileSync(projectPath), result), evidence === 'served' ? 'published' : undefined);
   const acknowledgmentRoot = join(dir, '.rig-create-review/acknowledged-publications');
   const acknowledgments = treeDigest(acknowledgmentRoot);
 
@@ -619,11 +629,43 @@ test('record parts keeps the owner display and record rig refuses a part renamed
   const outputs = treeDigest(join(dir, 'outputs'));
   const refused = recordRigAt(dir, AT);
   expectMembershipRefusal(refused);
-  expect(refused.stderr.toString()).toContain(`the owner saw Parts manifest ${display?.source.parts?.manifest.sha256}`);
-  expect(refused.stderr.toString()).toContain(`Reviewed ${partNames.length} parts; the rig consumed ${partNames.length}. `
-    + `Added (1): ["${newName}"]. Removed (1): ["${oldName}"]. Changed pixels (0): [].`);
+  expect(refused.stderr.toString()).toContain(evidence === 'comment'
+    ? `the owner saw Parts manifest ${display?.source.parts?.manifest.sha256}`
+    : `the retained Parts publication ${publicationId} binds Parts manifest ${displayParts.manifest.sha256}`);
+  const changes = `Added (1): ["${newName}"]. Removed (1): ["${oldName}"]. Changed pixels (0): [].`;
+  const verb = evidence === 'comment' ? 'Reviewed' : 'Published';
+  expect(refused.stderr.toString()).toContain(`${verb} ${partNames.length} parts; the rig consumed ${partNames.length}. ${changes}`);
   expect(readFileSync(projectPath)).toEqual(before);
   expect(treeDigest(join(dir, 'outputs'))).toEqual(outputs);
+  if (evidence === 'served') {
+    const olderReceipt = join(acknowledgmentRoot, jobHash(JSON.stringify(['synthetic-parts-review', publicationId])) + '.json');
+    const olderBytes = readFileSync(olderReceipt);
+    const renamedPublicationId = 'renamed-parts-display';
+    acknowledge(renamedPublicationId, 2, publicationVersionHash(before, result), 'published', {
+      at: AT,
+      inventory: {
+        ...displayParts,
+        manifest: { path: manifestPath, sha256: sha256(readFileSync(join(dir, manifestPath))) },
+        images: declaredPartsFiles(renamed).map(image => ({
+          ...image, sha256: sha256(readFileSync(join(dir, partsRoot, image.path))),
+        })),
+      },
+    });
+    expectMembershipRefusal(recordRigAt(dir, AT));
+    expect(readFileSync(projectPath)).toEqual(before);
+    expect(treeDigest(join(dir, 'outputs'))).toEqual(outputs);
+    prepareWords(dir);
+    const signed = signPartsAt(dir, AT, renamedPublicationId);
+    expect(signed.exitCode, signed.stderr.toString()).toBe(0);
+    const cleared = recordRigAt(dir, AT);
+    expect(cleared.exitCode, cleared.stderr.toString()).toBe(0);
+    const next = invoke<NextReport>(dir, 'next');
+    expect(membership(next)).toEqual([]);
+    expect(next.warnings).toContainEqual(expect.objectContaining({
+      code: REPUBLISHED, message: expect.stringContaining(changes),
+    }));
+    expect(readFileSync(olderReceipt)).toEqual(olderBytes);
+  }
 });
 
 test('a combined rig cannot use an approval of different leaves under the same Parts manifest', () => {

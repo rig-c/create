@@ -17,7 +17,7 @@ import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolic
 import { compareMotionPlanFacts, recordedMotionPlanFacts, MOTION_PLAN_FACTS_SINCE } from './motion-plan.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
-import { currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, readAcknowledgedPublication, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication } from './job-outbox.ts';
+import { currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, legacyPartsPublicationInventory, readAcknowledgedPublication, retainedPartsPublications, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication, type PublishedPartsInventory } from './job-outbox.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { retainedPartsInputs } from './parts-check.ts';
 import { sourceIdlePeriodBinding } from './post-timing.ts';
@@ -724,12 +724,12 @@ function partImageName(path: string, role: string): string | undefined {
   if (stem && role === 'alternate') return `alternate:${stem}`;
 }
 
-type PartsDisplay = NonNullable<NonNullable<ReturnType<typeof reviewedPartsAct>>['source']['parts']>;
 type PartsPublication = Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'versionHash'> & { partsDisplay: AcknowledgedPartsDisplay };
 type RetainedPartsComparison = {
   manifestSha: string;
   images: Map<string, string>;
   reviewed?: NonNullable<ReturnType<typeof reviewedPartsAct>>;
+  served?: Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'partsDisplay'>;
 };
 
 export interface RigPartsMembership {
@@ -740,7 +740,7 @@ export interface RigPartsMembership {
   legacyClearance: boolean;
 }
 
-function displayedPartImages(display: PartsDisplay): Map<string, string> | undefined {
+function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
   const images = new Map<string, string>();
   for (const image of display.images ?? []) {
     if (image.role !== 'part' && image.role !== 'alternate') continue;
@@ -749,6 +749,25 @@ function displayedPartImages(display: PartsDisplay): Map<string, string> | undef
     images.set(name, image.sha256);
   }
   return images.size ? images : undefined;
+}
+
+function servedPartsComparison(dir: string, consumed: Map<string, string>): RetainedPartsComparison | undefined {
+  const receipts = retainedPartsPublications(dir).sort((a, b) => {
+    if (a.jobId === b.jobId) return b.generation - a.generation;
+    return (b.partsDisplay ? Date.parse(b.partsDisplay.publishedAt ?? b.partsDisplay.observedAt) : 0)
+      - (a.partsDisplay ? Date.parse(a.partsDisplay.publishedAt ?? a.partsDisplay.observedAt) : 0);
+  });
+  let matching: RetainedPartsComparison | undefined;
+  for (const served of receipts) {
+    const inventory = served.partsDisplay?.parts ?? legacyPartsPublicationInventory(dir, served, PARTS_MANIFEST);
+    if (!inventory || inventory.manifest.path !== PARTS_MANIFEST) continue;
+    const images = displayedPartImages(inventory);
+    if (!images) continue;
+    const comparison = { manifestSha: inventory.manifest.sha256, images, served };
+    if (!isDeepStrictEqual(images, consumed)) return comparison;
+    matching ??= comparison;
+  }
+  return matching;
 }
 
 function boundPartImages(manifest: PartsFile, consumedFile: (relative: string) => FileBinding | undefined): Map<string, string> | undefined {
@@ -834,10 +853,11 @@ function relayedPartsPublications(project: JsonObject, node: JsonObject, now: nu
 }
 
 function laterPartsDisplayCoversRig(
-  dir: string, project: JsonObject, parts: JsonObject, reviewed: RetainedPartsComparison['reviewed'],
+  dir: string, project: JsonObject, parts: JsonObject, prior: RetainedPartsComparison,
   assembled: FileBinding, built: FileBinding, consumed: Map<string, string>, now?: number,
 ): PartsPublication[] {
   if (built.sha256 !== assembled.sha256) return [];
+  const { reviewed, served } = prior;
   let previous: AcknowledgedPublication | null = null;
   try { if (reviewed) previous = readAcknowledgedPublication(dir, reviewed.jobId, reviewed.publicationId); }
   catch { /* A malformed acknowledgment cannot establish generation order. */ }
@@ -849,18 +869,20 @@ function laterPartsDisplayCoversRig(
     const publication: PartsPublication = { ...receipt, partsDisplay: display };
     // Generations order one job. Otherwise use Review's time or a verified
     // observation known to precede a fresh publication.
-    const later = !reviewed || (Date.parse(display.publishedAt ?? display.beforePublishAt ?? '') >= Date.parse(reviewed.at)
-      && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation));
+    const freshAt = Date.parse(display.publishedAt ?? display.beforePublishAt ?? '');
+    const later = reviewed
+      ? freshAt >= Date.parse(reviewed.at) && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation)
+      : !served || (receipt.jobId === served.jobId ? receipt.generation > served.generation
+        : served.partsDisplay !== undefined && freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt));
     return later ? [publication] : [];
   }).sort((a, b) => Date.parse(partsPublicationTime(b)) - Date.parse(partsPublicationTime(a)));
 }
 
 function reviewedPartImages(
   dir: string, project: JsonObject, parts: JsonObject, manifest: PartsFile, assembled: FileBinding, built: FileBinding, run: JsonObject,
-  prior: RetainedPartsComparison,
+  prior: RetainedPartsComparison | undefined,
   rigFile: (relative: string) => FileBinding | undefined, info?: CurrentFindingInfo,
 ): Finding | undefined {
-  let { reviewed, images: shown, manifestSha } = prior;
   const folder = posix.dirname(built.path);
   const split = run.spec === 'rig-run/1';
   const consumedFile = (relative: string): FileBinding | undefined => {
@@ -872,7 +894,7 @@ function reviewedPartImages(
   const consumed = boundPartImages(manifest, consumedFile);
   if (!consumed) return;
   // A comment on the matching new display does not replace the relayed words.
-  if (reviewed && isDeepStrictEqual(shown, consumed)) {
+  if (prior?.reviewed && isDeepStrictEqual(prior.images, consumed)) {
     const earlier = reviewedPartsAct(project, PARTS_MANIFEST, act => {
       const images = act.source.parts && displayedPartImages(act.source.parts);
       return !!images && !isDeepStrictEqual(images, consumed);
@@ -880,20 +902,25 @@ function reviewedPartImages(
     const earlierParts = earlier?.source.parts;
     const earlierImages = earlierParts && displayedPartImages(earlierParts);
     if (earlier && earlierParts && earlierImages) {
-      reviewed = earlier;
-      shown = earlierImages;
-      manifestSha = earlierParts.manifest.sha256;
+      prior = { reviewed: earlier, images: earlierImages, manifestSha: earlierParts.manifest.sha256 };
     }
   }
+  if (!prior?.reviewed || isDeepStrictEqual(prior.images, consumed)) {
+    const served = servedPartsComparison(dir, consumed);
+    if (served && (!prior || !isDeepStrictEqual(served.images, consumed))) prior = served;
+  }
+  if (!prior) return;
+  const { reviewed, served, images: shown, manifestSha } = prior;
   const { added, removed } = membershipDiff([...shown.keys()], [...consumed.keys()]);
   const changed = [...shown].flatMap(([name, digest]) => consumed.has(name) && consumed.get(name) !== digest ? [name] : []).sort();
-  const reference = reviewed ? 'the older retained Parts display' : 'the recorded current Parts assembly';
+  const reference = reviewed ? 'the older retained Parts display'
+    : served ? `the retained Parts publication ${served.publicationId}` : 'the recorded current Parts assembly';
   const hashes = `${reviewed ? 'the owner saw' : `${reference} binds`} Parts manifest ${manifestSha} and the recorded rig consumed ${built.sha256}.`;
   const legacyClearance = !!reviewed && built.sha256 === assembled.sha256
     && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project);
   if (added.length || removed.length || changed.length) {
     const changes = `Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels (${changed.length}): ${JSON.stringify(changed)}.`;
-    const publications = laterPartsDisplayCoversRig(dir, project, parts, reviewed, assembled, built, consumed, info?.now);
+    const publications = laterPartsDisplayCoversRig(dir, project, parts, prior, assembled, built, consumed, info?.now);
     const cleared = publications.find(receipt => publicationRelayed(project, parts, receipt, info?.now));
     if (cleared) {
       info?.onPartsDisplayNotice?.({ code: RIG_PARTS_MEMBERSHIP_REPUBLISHED, path: 'current.rig',
@@ -910,12 +937,14 @@ function reviewedPartImages(
     const guidance = publication
       ? `Review acknowledged publication ${publication.publicationId}. Relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId} at or after ${partsPublicationTime(publication)}.`
       : RIG_PARTS_MEMBERSHIP_REMEDY;
-    const count = reviewed ? `Reviewed ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
+    const count = reviewed ? `Reviewed ${shown.size} parts` : served ? `Published ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
     const finding: Finding = {
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
       message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
     };
-    if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance };
+    // Receipt-only comparisons started with the record cutoff. Older consuming
+    // advances keep their warning unless independently covered by an owner act.
+    if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance: legacyClearance || served !== undefined };
     return finding;
   }
   if (legacyClearance || manifestSha === built.sha256) return;
@@ -966,20 +995,14 @@ function rigPartsMembershipWarning(
     if (run.spec !== 'rig-run/3' || !rig || !producerOutputMatches(run, 'parts.json', built.sha256)
       || !producerOutputMatches(run, 'rig/rig.json', rig.sha256) || !readBoundFileBytes(dir, rig.path, rig.sha256)) return;
   }
-  if (reviewed?.source.parts) {
-    const shown = displayedPartImages(reviewed.source.parts);
-    const manifest = boundPartsManifest(dir, built);
-    return manifest && shown && reviewedPartImages(dir, project, parts, manifest, baseline, built, run,
-      { reviewed, manifestSha: reviewed.source.parts.manifest.sha256, images: shown }, rigFile, info);
-  }
-  // A split rig has already bound current Parts. A combined build supplies its own Parts set.
-  if (split) return;
-  const assembled = assembledPartComparison(dir, project, baseline);
-  const manifest = assembled && boundPartsManifest(dir, built);
-  if (assembled && manifest) {
-    const finding = reviewedPartImages(dir, project, parts, manifest, baseline, built, run, assembled, rigFile, info);
-    if (finding) return finding;
-  }
+  const shown = reviewed?.source.parts && displayedPartImages(reviewed.source.parts);
+  // Only the combined build supplies its own Parts set for the independent assembly comparison.
+  const prior = reviewed?.source.parts && shown
+    ? { reviewed, manifestSha: reviewed.source.parts.manifest.sha256, images: shown }
+    : split || reviewed ? undefined : assembledPartComparison(dir, project, baseline);
+  const manifest = boundPartsManifest(dir, built);
+  const comparisonFinding = manifest && reviewedPartImages(dir, project, parts, manifest, baseline, built, run, prior, rigFile, info);
+  if (comparisonFinding || split || reviewed) return comparisonFinding;
   if (baseline.sha256 === built.sha256) return;
   const before = boundPartsManifest(dir, baseline)?.parts.map(part => part.name);
   const after = boundPartsManifest(dir, built)?.parts.map(part => part.name);

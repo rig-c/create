@@ -542,9 +542,13 @@ function retainedNumberedRig() {
   return { version: { ...history, provenance: { sections: {} } }, path, bytes };
 }
 
+// Keep three idle repeats and two wind repeats landing on the same endpoint.
+const windIdleSeconds = 1;
+const windClipSeconds = 1.5;
+const windTakeSeconds = 3;
 const tiledActor = { idle_repeats: 3, with_idle: { wind: 2 } };
-const composeFields = { repeats: { idle: 3 }, idle: { duration: 12 } };
-const backdropHold = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: 4, v: [0, 0] }] }];
+const composeFields = { repeats: { idle: 3 }, idle: { duration: windTakeSeconds } };
+const backdropHold = [{ bone: 'backdrop', property: 'translate', keys: [{ t: 0, v: [0, 0] }, { t: windIdleSeconds, v: [0, 0] }] }];
 
 function windWalkProject(dir: string, start: number, citations: JsonObject) {
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -567,21 +571,25 @@ function windWalkProject(dir: string, start: number, citations: JsonObject) {
   const amend = (stage: string, kind: string, target: string, change: string, words: string) =>
     cli('amend', stage, '.', '--kind', kind, '--target', target, '--change', change, ...relay(`amend-${target}`, words));
   const putWind = (strength: number) => put(animations, { spec: 'rigc-motion/1', animations: { wind: {
-    duration: 6, loop: true, tracks: [{ physics: 'body_wind', property: 'wind',
-      keys: [{ t: 0, v: [0] }, { t: 3, v: [strength] }, { t: 6, v: [0] }] }],
+    duration: windClipSeconds, loop: true, tracks: [{ physics: 'body_wind', property: 'wind',
+      keys: [{ t: 0, v: [0] }, { t: windClipSeconds / 2, v: [strength] }, { t: windClipSeconds, v: [0] }] }],
   } } });
   const pick = (question: typeof postRows[number][1], run: string, selection = 'keep') => {
     const set = read(`evidence/interview/${question}.json`);
     set.id = `wind-${run}-${question.replaceAll('_', '-')}`;
     set.drafted_at = new Date(now).toISOString();
     set.context = optionContext(project(), 'post-interview', now, dir);
-    if (question === 'post_composition') {
-      const options = arr(obj(arr(set.asks)[0]).options).map(obj);
-      for (const option of options.filter(row => row.kind === 'value')) {
+    if (question === 'post_timing' || question === 'post_composition') {
+      const options = arr(obj(arr(set.asks)[0]).options).map(obj).filter(row => row.kind === 'value');
+      for (const option of options) {
+        if (question === 'post_timing') {
+          obj(option.fragment).seconds = option.id === 'keep' ? windIdleSeconds : 2 * windIdleSeconds;
+          continue;
+        }
         const compose = obj(obj(option.fragment).compose);
         Object.assign(obj(compose.character), tiledActor, { offset: [0, 0] });
         Object.assign(compose, composeFields);
-        option.reason = 'The tiled take lasts 12 seconds.';
+        option.reason = `The tiled take lasts ${windTakeSeconds} seconds.`;
         if (option.id === 'alternative') compose.idle_tracks = backdropHold;
       }
     }
@@ -598,9 +606,9 @@ function windWalkProject(dir: string, start: number, citations: JsonObject) {
     const scene = read(scenePath);
     Object.assign(obj(arr(scene.characters)[0]), tiledActor);
     scene.repeats = composeFields.repeats;
-    Object.assign(obj(obj(scene.animations).idle), { duration: 12, tracks });
+    Object.assign(obj(obj(scene.animations).idle), { duration: windTakeSeconds, tracks });
     put(scenePath, scene);
-    put(intentPath, { take: { duration: 12, loop: true }, citations });
+    put(intentPath, { take: { duration: windTakeSeconds, loop: true }, citations });
   };
   return { get now() { return now; }, tick, read, put, project, cli, next, relay, status, amend, putWind, pick, cite, authorScene };
 }
@@ -633,7 +641,12 @@ function buildWindPrefix() {
   const config = read('specs/rig/config.json');
   obj(arr(config.bones)[0]).tip = [64, 16];
   config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
-  obj(config.motion).animations_from = 'wind-animations.json';
+  const motion = obj(config.motion);
+  const originalPeriod = Number(motion.duration);
+  for (const track of arr(motion.tracks).map(obj)) {
+    track.period = Number(track.period) * windIdleSeconds / originalPeriod;
+  }
+  Object.assign(motion, { duration: windIdleSeconds, animations_from: 'wind-animations.json' });
   put(rigConfig, config);
   putWind(1);
   produce(dir, partsCli, 'rig', '--config', rigConfig, '--parts', partsRoot, '--out', 'outputs/rig.next');
@@ -695,7 +708,7 @@ function windAmendmentWalk(withReplacements: boolean) {
     failures: [], stats: expect.objectContaining({ physicsConstraints: 1 }),
   })]);
   const recordedTake = () => obj(arr(read('outputs/direction/scene.json').characters)[0]);
-  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: windIdleSeconds });
 
   for (const question of ['camera_depth', 'post_composition']) {
     amend('post-interview', 'interview-answer', question, `evidence/interview/wind-initial-${question.replaceAll('_', '-')}.json`,
@@ -704,7 +717,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const latestCamera = pick('camera_depth', 'current');
   cite('camera', 'camera_depth', latestCamera);
   cli('plan', 'revise', 'camera', '.', '--by', 'agent', '--reason', 'Keep the camera plan after the confirmed pick.');
-  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', 'Review the first selected twelve-second take.');
+  cli('plan', 'revise', 'composition', '.', '--by', 'agent', '--reason', `Review the first selected ${windTakeSeconds}-second take.`);
   const compositionDraft = step(project(), 'composition');
   const latestPick = pick('post_composition', 'current', 'alternative');
   cite('composition', 'post_composition', latestPick);
@@ -713,7 +726,7 @@ function windAmendmentWalk(withReplacements: boolean) {
   const { step_plans: priorPlans, ...priorInterview } = obj(beforeAmend.interview);
   const priorInterviewFiles = treeFiles(dir, 'evidence/interview');
   const directionPlanPath = 'plans/direction.md';
-  const directionPlan = Buffer.from('Keep the selected twelve-second take with the stationary backdrop.\n');
+  const directionPlan = Buffer.from(`Keep the selected ${windTakeSeconds}-second take with the stationary backdrop.\n`);
   const directionPlanAwait = 'interview.step_plans[step=direction]';
   expect(arr(priorPlans).some(plan => obj(plan).step === 'direction')).toBe(false);
   expect(existsSync(join(dir, directionPlanPath))).toBe(false);
@@ -928,9 +941,9 @@ function windAmendmentWalk(withReplacements: boolean) {
     action: 'revised', reason, step: compositionDraft,
   })]);
   expect(obj(after.current).direction).toMatchObject({ at: new Date(clock.now).toISOString() });
-  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: 4 });
-  expect(read(directionPath)).toMatchObject({ take: { duration: 12, loop: true },
-    citations: { timing: { derived_from: 'composition', seconds: 4, loop: true } } });
+  expect(recordedTake()).toMatchObject({ ...tiledActor, idle_duration: windIdleSeconds });
+  expect(read(directionPath)).toMatchObject({ take: { duration: windTakeSeconds, loop: true },
+    citations: { timing: { derived_from: 'composition', seconds: windIdleSeconds, loop: true } } });
   cli('interview', '--check', '.');
   const checked = next();
   const printed = formatNext(checked);

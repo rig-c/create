@@ -1985,7 +1985,7 @@ test('#679 a rig without a bust spec carries no chest field, and a spec without 
 test.each([
   ['no-bust', '../templates/example-current', 'specs/rig/config.json', 'outputs/rig/run.json'],
   ['adopted', 'fixtures/adopted-animations', 'evidence/v1/registration/config-source.json', undefined],
-] as const)('#1049 %s current rig retains no chest config', (_kind, fixture, configPath, runPath) => {
+] as const)('#1049 %s current rig config sealing is independent of chest landmarks', (_kind, fixture, configPath, runPath) => {
   const root = join(import.meta.dir, fixture);
   const bytes = readFileSync(join(root, 'project.json'));
   const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
@@ -1993,7 +1993,9 @@ test.each([
   expect(currentRigConfigBinding(root, project)?.path).toBe(runPath ? configPath : undefined);
   const inspection = inspectCurrentPublication(root, project, 'rig', jobHash(bytes));
   expect(inspection.chestLandmarks).toBeUndefined();
-  expect(inspection.closureFiles.some(file => file.path === configPath)).toBe(false);
+  expect(inspection.closureFiles.filter(file => file.path === configPath)).toEqual(runPath
+    ? [{ path: configPath, sha256: jobHash(readFileSync(join(root, configPath))) }]
+    : []);
 });
 
 test('#679 a draft publication carries no chest field, even when its config has a bust spec', () => {

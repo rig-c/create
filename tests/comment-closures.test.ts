@@ -7,7 +7,7 @@ import { commentCommand, ingestReviewComment, type CommentHooks } from '../src/c
 import { COMMENT_CLOSURE_AFTER_SINCE, COMMENT_CLOSURE_RESPONSE_SINCE, commentStatus } from '../src/comment-closures.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
-import { currentJobIdentity } from '../src/job-publication.ts';
+import { currentJobIdentity, prepareCurrentManifest, readPublished } from '../src/job-publication.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
@@ -806,7 +806,7 @@ test('#1064 multiple comments track independent closure and CLI option misuse re
   expect(invalidOpt.exitCode).toBe(2);
 });
 
-function currentExampleWithComment(): { dir: string; actSha: string } {
+function currentExampleForComments(): string {
   const dir = realpathSync(fixture(project => {
     project.review_job = { jobId: JOB, origin: ORIGIN };
   }, 'example-current/project.json'));
@@ -822,7 +822,11 @@ function currentExampleWithComment(): { dir: string; actSha: string } {
     origin: ORIGIN,
     fetchCapability: 'synthetic-read-grant',
   }, true);
+  return dir;
+}
 
+function currentExampleWithComment(): { dir: string; actSha: string } {
+  const dir = currentExampleForComments();
   const current = obj(load(dir).current);
   const rig = obj(current.rig);
   const parts = obj(current.parts);
@@ -860,6 +864,83 @@ function runCommentCli(args: string[]): ReturnType<typeof cli> {
     out.mockRestore();
   }
 }
+
+async function readExampleRigPublication(dir: string) {
+  const project = load(dir);
+  const record = { path: 'project.json', sha256: jobHash(readFileSync(join(dir, 'project.json'))) };
+  const prepared = prepareCurrentManifest(dir, project, 'rig', record.sha256);
+  const selector = { kind: 'current', output: 'rig', record: record.sha256 } as const;
+  const context = await readPublished({ root: dir, record, result: { path: prepared.path, selector } });
+  return { prepared, record, context };
+}
+
+const EXAMPLE_RIG_SPEC = 'specs/rig/config.json';
+
+test('#1421 a producer-backed current rig without chest landmarks seals its verified config', async () => {
+  const dir = currentExampleForComments();
+  const bytes = readFileSync(join(dir, EXAMPLE_RIG_SPEC));
+  const unbound = 'specs/unrelated/config.json';
+  writeDiskFile(dir, unbound, bytes.toString('utf8'));
+  const { prepared, context } = await readExampleRigPublication(dir);
+
+  expect(context.chestLandmarks).toBeUndefined();
+  expect(prepared.closurePaths).toContain(EXAMPLE_RIG_SPEC);
+  expect(context.files).toContainEqual({ path: EXAMPLE_RIG_SPEC, sha256: sha256(bytes) });
+  expect(prepared.closurePaths).not.toContain(unbound);
+  expect(context.files.map(file => file.path)).not.toContain(unbound);
+});
+
+test('#1421 a retained current rig comment without a config binding refuses the edited spec and accepts no-change', async () => {
+  const dir = currentExampleForComments();
+  const { prepared, record, context } = await readExampleRigPublication(dir);
+  const manifest = obj(JSON.parse(readFileSync(join(dir, prepared.path), 'utf8')));
+  const model = context.files.find(file => file.path === manifest.model);
+  if (!model) throw new Error('Current rig publication lacks its compiled model binding');
+  // Review's package comment act carries the reviewed model but omits the publication seals.
+  const actSha = ingestComment(dir, {
+    schema: JOB_COMMENT_ONLY_ACT_SCHEMA,
+    actId: 'unbound-current-rig-comment',
+    jobId: JOB,
+    publicationId: 'synthetic-publication',
+    kind: 'comments',
+    at: testClock.iso(),
+    authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'synthetic-owner', role: 'owner' } },
+    source: {
+      sourceHash: '1'.repeat(64),
+      projectHash: record.sha256,
+      package: { id: manifest.id!, revision: manifest.revision! },
+      selector: context.selector as unknown as JsonObject,
+      model: { path: model.path, sha256: model.sha256 },
+      direction: null,
+      optionSet: null,
+      appliedResult: null,
+      plan: null,
+      parts: null,
+    },
+    value: { comments: [{ text: 'Could the rig motion be adjusted?' }] },
+  });
+  expect(obj(arr(load(dir).comments)[0]).saw).toEqual([{ path: model.path, sha256: model.sha256 }]);
+
+  const spec = readFileSync(join(dir, EXAMPLE_RIG_SPEC), 'utf8');
+  const edited = writeDiskFile(dir, EXAMPLE_RIG_SPEC, spec.replace('"amp": 0.9', '"amp": 1.1'));
+  expect(edited).not.toBe(sha256(Buffer.from(spec)));
+  const args = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--json'];
+  testClock.set(testClock.now() + 1_000);
+  const recordFile = join(dir, record.path);
+  const before = readFileSync(recordFile);
+  const refused = runCommentCli([...args, '--after', `${EXAMPLE_RIG_SPEC}=${edited}`]);
+  expect(refused.code, refused.stdout).toBe(1);
+  expect(refused.stderr).toContain('COMMENT_CLOSURE_AFTER_UNRELATED');
+  expect(readFileSync(recordFile)).toEqual(before);
+
+  writeFileSync(join(dir, EXAMPLE_RIG_SPEC), spec);
+  const reason = 'Keep the recorded motion after reviewing the rig.';
+  const closed = runCommentCli([...args, '--no-change', '--reason', reason]);
+  expect(closed.code, closed.stderr).toBe(0);
+  expect(load(dir).comment_closures).toEqual([{
+    comment: 0, act_sha256: actSha, by: 'agent', at: testClock.iso(), after: [], no_change: true, reason,
+  }]);
+});
 
 test('#1354 no-change CLI closure checks clean and replays exactly', () => {
   const { dir, actSha } = currentExampleWithComment();

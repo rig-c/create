@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, expect, test } from 'bun:test';
 import { encodePng } from '@rig-c/core/plate';
 import { JOB_API_SCHEMA, startJobHost, type JobPublishedChestLandmark } from '@rig-c/review/job-host';
 import { createHash, randomUUID } from 'node:crypto';
@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -68,6 +69,27 @@ const CHEST_MODEL = 'outputs/rig/check/build/skeleton.model.json';
 const CHEST_BUST = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] } satisfies JobPublishedChestLandmark['bust'];
 const CHEST_SOURCE = 'inputs/painting.png';
 const CHEST_REQUIREMENTS = 'specs/rig/interview-requirements.json';
+const CHEST_LAYERS = 'derived/chest-layers';
+const CHEST_ASSEMBLE = 'specs/rig/chest-assemble.json';
+const CHEST_POINTS = 'specs/rig/chest-landmarks.json';
+const CHEST_PROPOSAL = 'scratch/chest-proposal';
+const PENDING_CHEST_PARTS = 'outputs/parts.next';
+const CHEST_PARTS_COMMANDS = [
+  `rig-parts assemble --source ${CHEST_SOURCE} --full ${CHEST_LAYERS} --config ${CHEST_ASSEMBLE} --out ${PENDING_CHEST_PARTS}`,
+  `rig-parts check-parts --parts ${PENDING_CHEST_PARTS}/rig --out ${PENDING_CHEST_PARTS}/check`,
+];
+const CHEST_PROPOSE = `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out ${CHEST_PROPOSAL} --write-config ${CHEST_CONFIG} --bust-landmarks ${CHEST_POINTS}`;
+const CHEST_RIG_COMMANDS = [
+  `rig-parts rig --config ${CHEST_CONFIG} --parts ${CHEST_PARTS} --out ${CHEST_RIG_NEXT}`,
+  `rig-parts check --rig ${CHEST_RIG_NEXT} --source ${CHEST_SOURCE} --requirements ${CHEST_REQUIREMENTS} --out ${CHEST_RIG_NEXT}/check --page-edges free --pack-shape polygon --no-extremes`,
+];
+const CHEST_PARTS_FIXTURE = [CHEST_LAYERS, CHEST_ASSEMBLE, PENDING_CHEST_PARTS];
+const CHEST_RIG_FIXTURE = [CHEST_CONFIG, CHEST_POINTS, CHEST_PROPOSAL, CHEST_RIG_NEXT];
+let chestCache: string | undefined;
+
+afterAll(() => {
+  if (chestCache) rmSync(chestCache, { recursive: true, force: true });
+});
 
 const roots: string[] = [];
 const opened: { proc: Bun.Subprocess; root: string }[] = [];
@@ -219,11 +241,7 @@ async function runChestParts(root: string, command: string): Promise<void> {
   expect(exit, `${command}\n${stdout}\n${stderr}`).toBe(0);
 }
 
-async function buildAndRecordChestRig(root: string): Promise<JsonObject> {
-  await runChestParts(root, `rig-parts rig --config ${CHEST_CONFIG} --parts ${CHEST_PARTS} --out ${CHEST_RIG_NEXT}`);
-  // Check the compiled model against the painting. The synthetic clothing
-  // overlay supplies geometry for propose and has no motion acceptance bar.
-  await runChestParts(root, `rig-parts check --rig ${CHEST_RIG_NEXT} --source ${CHEST_SOURCE} --requirements ${CHEST_REQUIREMENTS} --out ${CHEST_RIG_NEXT}/check --page-edges free --pack-shape polygon --no-extremes`);
+async function recordChestRig(root: string): Promise<JsonObject> {
   const recorded = await runCli(root, ['record', 'rig', root, '--from', CHEST_RIG_NEXT, '--config', CHEST_CONFIG, '--json']);
   expect(recorded.exit, recorded.stderr).toBe(0);
   const rig = (readJson(root, 'project.json').current as JsonObject).rig as JsonObject;
@@ -232,9 +250,40 @@ async function buildAndRecordChestRig(root: string): Promise<JsonObject> {
   return rig;
 }
 
-async function prepareChestRig(root: string): Promise<JsonObject> {
-  const layers = 'derived/chest-layers';
-  cpSync(join(root, 'derived/layers'), join(root, layers), {
+async function buildAndRecordChestRig(root: string): Promise<JsonObject> {
+  for (const command of CHEST_RIG_COMMANDS) await runChestParts(root, command);
+  return recordChestRig(root);
+}
+
+function chestFixtureKey(root: string): string {
+  const checkout = join(import.meta.dir, '..');
+  const hashFiles = (paths: string[], from: string) => paths.map(path => [path, jobHash(readFileSync(join(from, path)))]);
+  return jobHash(JSON.stringify({
+    inputFiles: hashFiles([
+      'project.json', CHEST_SOURCE, 'specs/rig/assemble.json', DEFAULT_RIG_CONFIG, CHEST_REQUIREMENTS,
+    ], root),
+    layers: treeFiles(root, 'derived/layers'),
+    pins: hashFiles([
+      'package.json', 'bun.lock', 'scripts/source-ci-pins.json',
+      'node_modules/@rig-c/parts/package.json', 'node_modules/@rig-c/core/package.json',
+    ], checkout),
+    implementation: jobHash(readFileSync(import.meta.path)),
+    commands: [...CHEST_PARTS_COMMANDS, CHEST_PROPOSE, ...CHEST_RIG_COMMANDS],
+    sourceDateEpoch: EXAMPLE_SOURCE_DATE_EPOCH,
+    runtime: [Bun.version, ...jobRuntimeExecArgv()],
+  }));
+}
+
+function copyChestFixture(from: string, to: string, paths: string[]): void {
+  for (const path of paths) {
+    const destination = join(to, path);
+    mkdirSync(dirname(destination), { recursive: true });
+    cpSync(join(from, path), destination, { recursive: true, force: false, errorOnExist: true });
+  }
+}
+
+async function produceChestParts(root: string): Promise<void> {
+  cpSync(join(root, 'derived/layers'), join(root, CHEST_LAYERS), {
     recursive: true, filter: path => basename(path) !== 'layers.json',
   });
   const index = readJson(root, 'derived/layers/layers.json');
@@ -242,26 +291,46 @@ async function prepareChestRig(root: string): Promise<JsonObject> {
   // inferred hip below the neck so the chest falls inside the topwear art.
   const skirt = new Uint8Array(48 * 55 * 4);
   for (let offset = 0; offset < skirt.length; offset += 4) skirt.set([64, 144, 192, 255], offset);
-  writeFileSync(join(root, layers, 'skirt.png'), encodePng(48, 55, skirt));
+  writeFileSync(join(root, CHEST_LAYERS, 'skirt.png'), encodePng(48, 55, skirt));
   (index.layers as JsonObject[]).push({
     name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
   });
-  writeFileSync(join(root, layers, 'layers.json'), JSON.stringify(index));
+  writeFileSync(join(root, CHEST_LAYERS, 'layers.json'), JSON.stringify(index));
   const assembly = readJson(root, 'specs/rig/assemble.json');
   ((assembly.assemble as JsonObject).plan as unknown[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
-  const assembleConfig = 'specs/rig/chest-assemble.json';
-  writeFileSync(join(root, assembleConfig), `${JSON.stringify(assembly, null, 2)}\n`);
-  await runChestParts(root, `rig-parts assemble --source ${CHEST_SOURCE} --full ${layers} --config ${assembleConfig} --out outputs/parts.next`);
-  await runChestParts(root, 'rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check');
-  const recorded = await runCli(root, ['record', 'parts', root, '--from', 'outputs/parts.next', '--config', assembleConfig]);
-  expect(recorded.exit, recorded.stderr).toBe(0);
+  writeFileSync(join(root, CHEST_ASSEMBLE), `${JSON.stringify(assembly, null, 2)}\n`);
+  for (const command of CHEST_PARTS_COMMANDS) await runChestParts(root, command);
+}
 
-  const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
-  writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
-  const points = 'specs/rig/chest-landmarks.json';
-  writeFileSync(join(root, points), `${JSON.stringify(CHEST_BUST)}\n`);
-  await runChestParts(root, `rig-parts propose --parts ${CHEST_PARTS} --source ${CHEST_SOURCE} --out scratch/chest-proposal --write-config ${CHEST_CONFIG} --bust-landmarks ${points}`);
-  return buildAndRecordChestRig(root);
+// Cache producer trees before each record command moves them. Every test still
+// records them in its own project and uses its own Git and Review state.
+async function prepareChestRig(root: string): Promise<JsonObject> {
+  chestCache ??= mkdtempSync(join(tmpdir(), 'create-chest-fixtures-'));
+  const cached = join(chestCache, chestFixtureKey(root));
+  const hit = existsSync(cached);
+  const building = hit ? cached : mkdtempSync(join(chestCache, 'building-'));
+  if (hit) copyChestFixture(cached, root, CHEST_PARTS_FIXTURE);
+  else {
+    await produceChestParts(root);
+    copyChestFixture(root, building, CHEST_PARTS_FIXTURE);
+  }
+
+  const parts = await runCli(root, ['record', 'parts', root, '--from', PENDING_CHEST_PARTS, '--config', CHEST_ASSEMBLE]);
+  expect(parts.exit, parts.stderr).toBe(0);
+
+  if (hit) copyChestFixture(cached, root, CHEST_RIG_FIXTURE);
+  else {
+    const assembly = readJson(root, CHEST_ASSEMBLE);
+    const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
+    writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
+    writeFileSync(join(root, CHEST_POINTS), `${JSON.stringify(CHEST_BUST)}\n`);
+    await runChestParts(root, CHEST_PROPOSE);
+    for (const command of CHEST_RIG_COMMANDS) await runChestParts(root, command);
+    copyChestFixture(root, building, CHEST_RIG_FIXTURE);
+  }
+  const rig = await recordChestRig(root);
+  if (!hit) renameSync(building, cached);
+  return rig;
 }
 
 async function openOwnerPage(root: string, url: URL) {
@@ -1028,7 +1097,14 @@ test(
 
 test('#1049 current rig publication binds chest seeds to its recorded non-default config', async () => {
   const root = cloneExampleCurrent();
+  const key = chestFixtureKey(root);
   await prepareChestRig(root);
+  const changed = cloneExampleCurrent();
+  expect(chestFixtureKey(changed)).toBe(key);
+  const source = join(changed, 'specs/rig/assemble.json');
+  writeFileSync(source, Buffer.concat([readFileSync(source), Buffer.from('\n')]));
+  expect(existsSync(join(chestCache!, key))).toBe(true);
+  expect(existsSync(join(chestCache!, chestFixtureKey(changed)))).toBe(false);
   const record = { path: 'project.json', sha256: jobHash(readFileSync(join(root, 'project.json'))) };
   const configSeal = { path: CHEST_CONFIG, sha256: jobHash(readFileSync(join(root, CHEST_CONFIG))) };
   const prepared = prepareCurrentManifest(root, readJson(root, record.path), 'rig', record.sha256);

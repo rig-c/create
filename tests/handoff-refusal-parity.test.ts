@@ -582,7 +582,10 @@ test('stored acceptance uses the publication citation to distinguish older write
   for (const args of [['interview', '--check', '--json'], ['handoff', '--json']]) {
     const result = cliAt(dir, later, {}, ...args);
     expect(result.code, result.stderr || result.stdout).toBe(0);
-    expect(findingKeys(JSON.parse(result.stdout).warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+    const warnings = JSON.parse(result.stdout).warnings as Finding[];
+    expect(findingKeys(warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+    expect(warnings.find(finding => finding.code === DIRECTION_UNPUBLISHED.code)!.message).toBe(
+      'current.direction: the acceptance was written by an earlier release, which did not record a publication of the direction. The acceptance stands; publishing the direction with rig-create job open --current direction and running rig-create advance accepted again binds one.');
   }
 
   acceptance.at = NOW;

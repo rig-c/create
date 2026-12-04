@@ -1,4 +1,4 @@
-import { collectBarAmendments } from './plan-bar-amendments.ts';
+import { activeOwnerRule, BAR_AMENDMENT_CHRONOLOGY, BAR_AMENDMENT_SUBJECT_GONE, BAR_AMENDMENT_CONFLICT, BAR_AMENDMENT_SUPERSEDES_INVALID, BAR_AMENDMENT_V1, BAR_AMENDMENT_V2, barRuleOutput, collectBarAmendments, entryReference, parseReferenceArgument, readBarPolicy, referenceArgument, type EntryReference } from './plan-bar-amendments.ts';
 import { derivedPlanFields, derivedStatusReader, isCompactPlanStep } from './derived-plan.ts';
 import { checkpointGeneration, planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
@@ -17,14 +17,18 @@ import { approvalStageOfStep, hasStageOrder } from './stages.ts';
 import { stepHash } from './step-hash.ts';
 import type { JsonObject } from './templates.ts';
 import { STEP_PLAN_HELP, stepPlanCommand } from './step-plans.ts';
+import { readVisibleSwayRule } from './visible-sway.ts';
 import { CURRENT_POST_QUESTION } from './waypoints.ts';
 
 export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --by <drafter> [--json]
   --phase rig|post --order <number> --does <text> --produces <text>
   --rests-on <id,id,...> --bar <text>
   --physics-required | --no-physics-required (declare true or false on the rig constraints row)
-  bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
-  Amend one execution bar without changing the signed step.
+  bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> [--rule-file <json>]
+    [--supersedes <step>:<sha256>:<generation>:<at> [--withdraw]]
+  Amend one execution bar without changing the signed step. An optional rule cites a bound Parts reading.
+  An owner rule stays with the step through revisions; --supersedes names it to replace it with a new rule file,
+  or with --withdraw to withdraw it, both with the owner's words.
   For routine rows in newly created projects use plan add or replace <id> [<dir>] --by <drafter>.
   Routine rows omit status. For authored rows, add and replace require the phase, order, does, produces, rests-on and bar fields.
   Revise preserves the id and can update individual authored fields, including --bar on authored rows.
@@ -52,17 +56,21 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   const positional: string[] = [];
   let json = false;
   let physicsRequired: boolean | undefined;
+  let withdraw = false;
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `plan.steps: ${why}; see plan help`, USAGE_EXIT);
   if (action === 'checkpoint-withdraw') usage('checkpoint-withdraw was removed; continue the step with step-status');
   if (!['add', 'revise', 'remove', 'replace', 'bar-amend'].includes(action ?? '')) usage('expected propose, feedback, add, revise, remove, replace or bar-amend');
-  const flags = ['--by', '--reason', '--reason-file', '--quote-file', '--bar-file', ...FIELDS.map(field => `--${field.replaceAll('_', '-')}`)];
+  const flags = ['--by', '--reason', '--reason-file', '--quote-file', '--bar-file', '--rule-file', '--supersedes', ...FIELDS.map(field => `--${field.replaceAll('_', '-')}`)];
   for (let index = 1; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === '--checkpoint-proposed' || arg.startsWith('--checkpoint-proposed=')) {
       usage('--checkpoint-proposed was removed; author the plan row without a checkpoint flag and record progress with step-status');
     }
     if (arg === '--json') json = true;
-    else if (arg === '--physics-required' || arg === '--no-physics-required') {
+    else if (arg === '--withdraw') {
+      if (withdraw) usage('--withdraw is given once');
+      withdraw = true;
+    } else if (arg === '--physics-required' || arg === '--no-physics-required') {
       if (physicsRequired !== undefined) usage('supply one physics requirement flag at most');
       physicsRequired = arg === '--physics-required';
     } else if (flags.includes(arg)) {
@@ -90,14 +98,27 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   if (opts['--reason'] && action !== 'revise') usage('--reason belongs only to revise');
   if (amendingBar && (Object.keys(patch).length || !opts['--reason-file'] || !opts['--quote-file'])) usage('bar-amend needs reason-file and quote-file and takes no authored step fields');
   if (amendingBar !== (opts['--bar-file'] !== undefined)) usage('bar-amend requires bar-file; other actions do not accept it');
-  if (!amendingBar && (opts['--reason-file'] || opts['--quote-file'])) usage('reason-file and quote-file belong only to bar-amend');
-  const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file'] : [];
+  const amendFlag = ['--reason-file', '--quote-file', '--rule-file', '--supersedes', ...(withdraw ? ['--withdraw'] : [])].find(flag => flag === '--withdraw' || opts[flag]);
+  if (!amendingBar && amendFlag) usage(`${amendFlag.slice(2)} belongs only to bar-amend`);
+  if (withdraw && (!opts['--supersedes'] || opts['--rule-file'])) usage('--withdraw needs --supersedes naming the owner rule and takes no rule file');
+  if (opts['--supersedes'] && !withdraw && !opts['--rule-file']) usage('--supersedes needs a replacement --rule-file or --withdraw');
+  let supersedes: EntryReference | undefined;
+  if (opts['--supersedes']) {
+    supersedes = parseReferenceArgument(opts['--supersedes']);
+    if (!supersedes) usage('--supersedes needs <step>:<sha256>:<generation>:<at>');
+  }
+  const inputFlags = amendingBar ? ['--reason-file', '--quote-file', '--bar-file', ...(opts['--rule-file'] ? ['--rule-file'] : [])] : [];
   if (inputFlags.some(flag => opts[flag] === '-')) usage('bar-amend needs retained files, not shared stdin');
   const inputs = inputFlags.map(flag => ({ file: opts[flag]!, text: readVerbatim(opts[flag]!) }));
   if (inputs.some(input => !input.text.trim())) usage('journal input files must contain nonempty text');
   const reason = inputs[0]?.text ?? '';
   const verbatim = inputs[1]?.text ?? '';
   const amendedBar = inputs[2]?.text ?? '';
+  let rule: ReturnType<typeof readVisibleSwayRule>;
+  if (inputs[3]) {
+    try { rule = readVisibleSwayRule(JSON.parse(inputs[3].text)); } catch { /* Refuse with the same named remedy. */ }
+    if (!rule) refuse('BAR_AMENDMENT_RULE_INVALID', 'plan.bar_amendments.rule: supply a supported Parts visible sway rule with an exact subject and threshold via --rule-file');
+  }
   if (action === 'remove' && Object.keys(patch).length) usage('remove takes no step fields');
   const completeRow = action === 'add' || action === 'replace';
   const authoredRow = ['does', 'produces', 'bar'].some(field => patch[field] !== undefined);
@@ -154,25 +175,79 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     }
     if (action === 'add' ? matches.length !== 0 : matches.length !== 1) refuse('PLAN_STEP_INVALID', `plan.steps[${id}]: ${action === 'add' ? 'id already exists' : 'no unique current step'}; use a distinct id for add or an existing id for revise/remove/replace`);
     const at = new Date(now).toISOString();
+    let carriedLine: string | undefined;
     if (amendingBar) {
       const findings: import('./check.ts').Finding[] = [];
-      const journal = collectBarAmendments(project, findings, now);
+      const policy = readBarPolicy(project, findings, now);
       if (findings[0]) refuse(findings[0].code, findings[0].message);
+      const journal = policy.entries;
       const generation = checkpointGeneration(project, id!);
-      const replay = journal.find(entry => isObject(entry.step) && entry.step.id === id
-        && entry.sha256 === stepHash(previous!) && entry.generation === generation);
-      if (replay) {
-        if (replay.by !== opts['--by'] || replay.reason !== reason || replay.verbatim !== verbatim || replay.amended_bar !== amendedBar) refuse('BAR_AMENDMENT_CONFLICT', `plan.bar_amendments: ${id} already has a different amendment; retain its original policy entry`);
-        return { stdout: json ? JSON.stringify(replay, null, 2) : `plan: bar ${id} already amended`, exit: 0 };
+      const typed = rule !== undefined || withdraw;
+      const atIdentity = (entry: JsonObject): boolean => isObject(entry.step) && entry.step.id === id
+        && entry.sha256 === stepHash(previous!) && entry.generation === generation;
+      const replay = journal.findLast(atIdentity);
+      const sameEntry = (entry: JsonObject): boolean => entry.by === opts['--by'] && entry.reason === reason && entry.verbatim === verbatim
+        && entry.amended_bar === amendedBar && JSON.stringify(entry.rule === null ? null : readVisibleSwayRule(entry.rule) ?? null) === JSON.stringify(withdraw ? null : rule ?? null)
+        && JSON.stringify(entry.supersedes ?? null) === JSON.stringify(supersedes ?? null) && (entry.schema === BAR_AMENDMENT_V2) === typed;
+      // An exact replay of a recorded command appends nothing, even when a later entry replaced or withdrew it.
+      const recorded = journal.findLast(entry => (typed ? entry.schema === BAR_AMENDMENT_V2 && isObject(entry.step) && entry.step.id === id : atIdentity(entry)) && sameEntry(entry));
+      if (recorded) {
+        const by = policy.superseded.get(recorded);
+        const state = by ? `; ${by.rule === null ? 'withdrawn' : 'replaced'} by ${referenceArgument(entryReference(by))}` : '';
+        return { stdout: json ? JSON.stringify(recorded, null, 2) : `plan: bar ${id} already recorded as ${referenceArgument(entryReference(recorded))}${state}`, exit: 0 };
       }
-      if (!previous || !['rig', 'post'].includes(String(previous.phase))
-        || planStepCompleted(project, previous) || derivedStatusReader(dir, project, now)(previous) === 'done'
-        || typeof previous.bar !== 'string' || !previous.bar.trim()) {
+      const active = previous && activeOwnerRule(project, previous, now, policy);
+      if (supersedes) {
+        const current = active && entryReference(active);
+        if (!current || referenceArgument(supersedes) !== referenceArgument(current)) {
+          refuse(BAR_AMENDMENT_SUPERSEDES_INVALID, `plan.bar_amendments: --supersedes ${opts['--supersedes']!} is not the active owner rule of ${id}; ${current ? `name ${referenceArgument(current)}` : 'the step has no active owner rule'}`);
+        }
+        if (Date.parse(at) <= Date.parse(String(active!.at))) {
+          refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the rule they replace or withdraw (${String(active!.at)}); record them after that time`);
+        }
+      } else if (replay && rule !== undefined && !withdraw && !active && replay.schema === BAR_AMENDMENT_V2 && replay.rule === null) {
+        // The owner withdrew the rule; new words start a new chain in the same generation.
+        if (Date.parse(at) <= Date.parse(String(replay.at))) {
+          refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the withdrawal (${String(replay.at)}); record them after that time`);
+        }
+      } else if (replay) {
+        refuse(BAR_AMENDMENT_CONFLICT, `plan.bar_amendments: ${id} already has a different amendment; retain its original policy entry`);
+      } else if (active) {
+        const current = entryReference(active);
+        refuse(BAR_AMENDMENT_CONFLICT, `plan.bar_amendments: ${id} has an active owner rule; replace or withdraw it with plan bar-amend ${id} --supersedes ${referenceArgument(current)} and the owner's words`);
+      }
+      const authoredDone = !!previous && planStepCompleted(project, previous);
+      const finished = authoredDone || (!!previous && derivedStatusReader(dir, project, now)(previous) === 'done');
+      if (!previous || !['rig', 'post'].includes(String(previous.phase)) || typeof previous.bar !== 'string' || !previous.bar.trim()) {
         refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
       }
-      plan.bar_amendments = [...journal, { schema: 'rig-create/bar-amendment@1', step: structuredClone(previous),
+      // A finished step takes the owner's withdrawal; a new rule waits until the step is reopened.
+      if (finished && typed && !withdraw) {
+        const reopen = authoredDone
+          ? `rig-create plan replace ${id} ${dir} --by <drafter> with every step field`
+          : `rig-create plan revise ${id} ${dir} --by <operator> --reason <text>`;
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: the step is finished; a finished step takes a withdrawal of the owner's rule but not a new rule. Reopen it with ${reopen}, then record the rule`);
+      }
+      if (finished && !typed) {
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
+      }
+      if (typed && (!hasStageOrder(project) || !barRuleOutput(previous))) {
+        refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: choose a current-path unfinished rig, motion or post step with a bound-check producer`);
+      }
+      plan.bar_amendments = [...journal, { schema: typed ? BAR_AMENDMENT_V2 : BAR_AMENDMENT_V1, step: structuredClone(previous),
+        ...(typed ? { rule: withdraw ? null : rule! } : {}), ...(supersedes ? { supersedes } : {}),
         sha256: stepHash(previous), generation, amended_bar: amendedBar, by: opts['--by']!, at, reason, verbatim }];
     } else {
+      // An owner rule stays with the step id: revise and replace carry it, and nothing here may drop its subject.
+      const ownerRule = previous && activeOwnerRule(project, previous, now);
+      const subjectGone = (detail: string, remedy?: string): never => {
+        const reference = entryReference(ownerRule!);
+        const subject = Object.values((ownerRule!.rule as JsonObject).subject as JsonObject).join('/');
+        return refuse(BAR_AMENDMENT_SUBJECT_GONE, `plan.steps[${id}]: the owner's rule names ${subject} on the ${String(barRuleOutput(ownerRule!.step as JsonObject))} output; ${detail}. ${remedy ?? `Replace or withdraw it first with plan bar-amend ${id} --supersedes ${referenceArgument(reference)} and the owner's words`}`);
+      };
+      if (ownerRule && action === 'remove') {
+        subjectGone('removing the step drops it', `Withdraw first with the owner's words: rig-create plan bar-amend ${id} ${dir} --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> --supersedes ${referenceArgument(entryReference(ownerRule))} --withdraw`);
+      }
       if (previous !== undefined) {
         if (previous.phase !== 'rig' && previous.phase !== 'post') refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: restore rig or post before drafting`);
         if (action === 'replace' && patch.phase !== previous.phase) refuse('PLAN_STEP_INVALID', `plan.steps[${id}].phase: replace keeps the phase ${String(previous.phase)}; use the same phase`);
@@ -197,6 +272,13 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }
       const updated = steps.find(step => isObject(step) && step.id === id);
+      if (ownerRule && updated) {
+        if (barRuleOutput(updated) !== barRuleOutput(ownerRule.step as JsonObject)) subjectGone(`the ${action}d step reads ${String(barRuleOutput(updated) ?? 'no Parts check')} instead`);
+        const reference = entryReference(ownerRule);
+        plan.bar_carries = [...asArray(plan.bar_carries), { step: id!, sha256: stepHash(updated), generation: checkpointGeneration(next, id!), carries: reference }];
+        const subject = Object.values((ownerRule.rule as JsonObject).subject as JsonObject).join('/');
+        carriedLine = `plan: carried the owner's rule on ${subject} (threshold ${String((ownerRule.rule as JsonObject).threshold_px)} output px, ${referenceArgument(reference)}); withdrawing or replacing it takes plan bar-amend ${id} --supersedes ${referenceArgument(reference)} with the owner's words`;
+      }
       if (updated && id === PHYSICS_PLAN_STEP && typeof updated.physics_required === 'boolean' && updated.phase !== 'rig') {
         usage('physics requirement flags belong to the rig constraints row');
       }
@@ -215,7 +297,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     // Refusals the record already carries stay; a new code/path pair, or one more copy of a carried one, refuses.
     const fresh = newFindings(baselineOf(checkProject(dir, project, { now })), checkProject(dir, next, { now }).refusals)[0];
     if (fresh !== undefined) refuse(fresh.code, fresh.message);
-    let stderr: string | undefined;
+    let stderr: string | undefined = json ? carriedLine : undefined;
     if (action === 'add' && id === 'composition' && patch.phase === 'post' && asArray(patch.rests_on).includes(CURRENT_POST_QUESTION)) {
       const items = collectItems(project, { collection: loadCollection(dir, project) });
       const basis = items.find(item => item.kind === 'post' && item.id === CURRENT_POST_QUESTION);
@@ -234,7 +316,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       renameSync(temporary, file);
     } finally { rmSync(temporary, { force: true }); }
     commitToolWrite(dir, `plan ${action}`, ['project.json'], original, toolSubject(`plan ${action}`, `row ${id!}`));
-    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}`,
+    return { stdout: json ? JSON.stringify(plan, null, 2) : `plan: ${action} ${id} by ${opts['--by']} at ${at}${carriedLine ? `\n${carriedLine}` : ''}`,
       exit: 0, ...(stderr === undefined ? {} : { stderr }) };
   } finally {
     closeSync(descriptor);

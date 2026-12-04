@@ -13,6 +13,9 @@ import { asArray, checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
 import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunError, missingDirectionMotionSeamsError, readDirectionOutput } from './current-direction.ts';
+import { derivedStepKind } from './derived-plan.ts';
+import { producerBarFinding } from './plan-bar-amendments.ts';
+import { readVisibleSway } from './visible-sway.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
@@ -324,6 +327,7 @@ interface RecordDetails {
   run?: JsonObject;
   report?: JsonObject;
   motion_seams?: JsonObject;
+  visible_sway_required?: true;
   rebuild?: JsonObject;
   motion_plan?: MotionPlanReference;
 }
@@ -490,6 +494,7 @@ function recordPartsOrRig(
   }
 
   let reportRel: string;
+  let visibleSwayRequired: true | undefined;
   const extraBound: FileHash[] = keypointsReceipt ? [keypointsReceipt.receipt, keypointsReceipt.keypoints] : [];
 
   if (kind === 'parts') {
@@ -507,6 +512,9 @@ function recordPartsOrRig(
     if (report.spec !== 'rig-parts-check/1' || !isObject(report.build) || report.build.model_sha256 !== model || model === undefined) {
       refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a rig-parts-check/1 report whose build.model_sha256 equals ${from}/${MODEL_FILE}; run rig-parts check on this build and record again`);
     }
+    const sway = readVisibleSway(report, `${reportPath}.visible_sway`, model);
+    if (sway.finding) refuse(sway.finding.code, sway.finding.message);
+    if (sway.reading) visibleSwayRequired = true;
     const reqFile = isObject(report.requirements) && isObject(report.requirements.file) ? report.requirements.file : undefined;
     if (reqFile && typeof reqFile.path === 'string' && typeof reqFile.sha256 === 'string' && /^[a-f0-9]{64}$/.test(reqFile.sha256)) {
       const resolvedReq = posix.normalize(posix.join(from, CHECK_DIR, reqFile.path));
@@ -592,6 +600,7 @@ function recordPartsOrRig(
     ...(keypointsReceipt ? { keypoints_receipt: keypointsReceipt } : {}),
     run: { path: `${root}/${primaryRunRel}`, sha256: byPath.get(`${root}/${primaryRunRel}`)! },
     report: { path: `${root}/${reportRel}`, sha256: byPath.get(`${root}/${reportRel}`)! },
+    ...(visibleSwayRequired ? { visible_sway_required: visibleSwayRequired } : {}),
     ...(rebuild ? { rebuild } : {}),
   };
 }
@@ -671,11 +680,22 @@ function recordMotion(dir: string, project: JsonObject, from: string, byPath: Ma
   };
 }
 
+function requireProducerBarsForOutput(dir: string, candidate: JsonObject, kind: RecordableKind, now: number): void {
+  const steps = asArray(isObject(candidate.plan) ? candidate.plan.steps : undefined).filter(isObject);
+  for (const step of steps) {
+    // A motion bar consumes the rig's reading when motion is recorded.
+    if (derivedStepKind(candidate, step) !== kind) continue;
+    const policy = producerBarFinding(dir, candidate, step, now);
+    if (policy) refuse(policy.code, policy.message);
+  }
+}
+
 function validateCandidate(dir: string, project: JsonObject, kind: RecordableKind, node: JsonObject, now: number): JsonObject {
   const current = isObject(project.current) ? project.current : {};
   const candidate: JsonObject = { ...project, current: { ...current, [kind]: node } };
   const shape = currentShapeFindings(kind, node, candidate)[0];
   if (shape) refuse(shape.code, shape.message);
+  requireProducerBarsForOutput(dir, candidate, kind, now);
   const baseline = baselineOf(checkProject(dir, undefined, { now }));
   const [fresh, ...more] = newFindings(baseline, checkProject(dir, candidate, { now }).refusals);
   if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
@@ -979,6 +999,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       built_from: details.built_from.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
+      ...(details.visible_sway_required ? { visible_sway_required: true } : {}),
       ...(details.motion_seams ? { motion_seams_required: true, motion_seams: details.motion_seams } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
       ...(details.motion_plan ? { motion_plan: details.motion_plan } : {}),
@@ -1048,6 +1069,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       finding.code === CURRENT_PARTS_PUBLICATION_CHANGED && finding.path === 'current.parts';
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
+      requireProducerBarsForOutput(dir, candidate, kind, now);
       if (kind === 'rig' && now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE)) {
         // A prior rig can carry the same finding. The new write must resolve it
         // regardless of whether a stored advance already made it a refusal.

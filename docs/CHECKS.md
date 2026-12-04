@@ -1518,7 +1518,7 @@ A nonempty recorded `not_applicable` list is returned separately in
 | --- | --- | --- |
 | `ADVANCE_ACCEPTED_INCOMPLETE` | current-path acceptance starts before direction, a post step remains open, or `current.direction` is absent or stale. If all post answers are not applicable, acceptance can start at motion. Check reads the historical move and its original direction cutoff, WARNs for an incomplete acceptance before `ADVANCE_ACCEPTED_SINCE` or without an advance entry, and refuses incomplete recorded acceptances from that date. The writer also verifies the live direction's bytes and input bindings | finish post steps with `step-status` and rebuild and `record direction` before `advance accepted`. For the no-post path, advance from motion |
 | `ADVANCE_ACCEPTED_PRODUCER_SKIP` | the SHA-256-bound `rig-parts-check/1` report for `current.direction` lists a per-character bar as `SKIP` with reason `no-parts`, regardless of its aggregate status. For reports without a character block, top-level `SEAM_OVER_MOTION` with `SKIP` and `no-parts` signals missing input and the finding lists every top-level bar with that status and reason. Legacy `no-root-gate` reports retain their receipt rows. The writer refuses the move. For a stored active acceptance, `check` considers direction recorded at or before the move, WARNs before `ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = 2026-12-04T01:00:00Z` and refuses from that instant | restore Parts inputs for the listed checks, rerun `rig-parts compose`, then `rig-create record direction` before `rig-create advance accepted` |
-| `ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED` | a current-path, post-required acceptance lacks a verified Review acknowledgment of the exact `current.direction` files and direction spec in the writer-bound job. `advance` copies the verified citation into `advances[].direction_publication`. For a stored active acceptance, `check` WARNs when there is no citation. With a citation, `check` reads only the project: it refuses a citation that is not the closed `direction_publication` shape (`subject`, `job_id`, `publication_id`, `generation`, `request_sha256`, `record_sha256`, `version_sha256`, and `seeded: true` only on a seeded receipt), or whose `version_sha256` differs from the version of the recorded `current.direction` (its output files, recorded inputs and the `specs/direction/direction.json` binding). A direction recorded after a stamped acceptance is not the cited direction, so it refuses until it is published and `advance accepted` runs again; no owner words are needed. While this refusal stands, the stored stage still says `accepted`, but the acceptance is not valid for the recorded direction. `record direction` can still install the repaired direction at `accepted`; this refusal is left to the acceptance. An acceptance written by an earlier release without a citation keeps the WARN at any date. The private receipt store is read only by the `advance` writer, because a clone does not carry it. `handoff` displays the historical WARN and uses the same refusals as `check` | publish with `rig-create job open --current direction`, then run `rig-create advance accepted` |
+| `ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED` | a current-path, post-required acceptance lacks a verified Review acknowledgment of the exact `current.direction` files and direction spec in the writer-bound job. `advance` copies the verified citation into `advances[].direction_publication`. For a stored active acceptance, `check` WARNs when there is no citation. With a citation, `check` reads only the project: it refuses a citation that is not the closed `direction_publication` shape (`subject`, `job_id`, `publication_id`, `generation`, `request_sha256`, `record_sha256`, `version_sha256`, and `seeded: true` only on a seeded receipt), or whose `version_sha256` differs from the version of the recorded `current.direction` (its output files, recorded inputs and the `specs/direction/direction.json` binding). A direction recorded after a stamped acceptance is not the cited direction, so it refuses until it is published and `advance accepted` runs again; no owner words are needed. While this refusal stands, the stored stage still says `accepted`, but the acceptance is not valid for the recorded direction. `record direction` can still install the repaired direction at `accepted`; this refusal is left to the acceptance. An acceptance written by an earlier release without a citation keeps the WARN at any date; that WARN says the acceptance stands and that publishing and accepting again binds a citation, and the refusal sentence is used only by the stamped refusal and the `advance` writer. The private receipt store is read only by the `advance` writer, because a clone does not carry it. `handoff` displays the historical WARN and uses the same refusals as `check` | publish with `rig-create job open --current direction`, then run `rig-create advance accepted` |
 | `ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED` | a direction receipt is marked seeded and the project lacks valid generator provenance for its currently registered painting | publish the recorded direction with a live Review job, or regenerate the worked example |
 | `ADVANCE_WORDS_REMOVED` | advance receives `--by` or `--verbatim-file` (exit 2). advance takes no mover or words of its own | run advance without those flags |
 | `ADVANCE_MALFORMED` | advances history is not a list, or an entry lacks `stage`, `from_stage` and `at`, a boolean event-time `post_not_passed`, a recorded `order` naming both stages, `signoff` as `null` or a `{stage,checkpoint,at}` identity naming one recorded signoff, `signoffs_before` identities, or `steps_before` with step ids, phases and statuses; an older entry carrying `by` or `verbatim` carries both as strings | retain the original move through advance |
@@ -2014,14 +2014,50 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | Code | Refuses when | Remedy |
 | --- | --- | --- |
 | `BAR_AMENDMENT_INVALID` | plan.bar_amendments contains malformed, duplicate, future, hash-mismatched, out-of-order or generation-unbound entries; the entire journal grants no effective bar | Restore the original journal and use plan bar-amend. |
-| `BAR_AMENDMENT_SCOPE` | the selected step is finished or lacks an original bar | Select one unfinished step with a bar. |
-| `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words or amended bar for the same step hash and generation | Preserve the original entry and replay its original input files. |
+| `BAR_AMENDMENT_RULE_INVALID` | The typed rule file is malformed or uses an unsupported producer metric, selector, comparator or threshold | Supply a `rig-parts-visible-sway/1` rule through `plan bar-amend --rule-file`. |
+| `BAR_AMENDMENT_SCOPE` | the selected step lacks an original bar, or is finished and the entry is not a withdrawal of its owner rule; a finished step takes a withdrawal but not a new rule, and the message names the command that reopens it (`plan revise --reason` for a routine row, `plan replace` for an authored row) | Select one unfinished step with a bar, or reopen the step with the named command and then record the rule. |
+| `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words, amended bar or typed rule for the same step hash and generation; a different rule for the same step and generation conflicts like different words. A stored or new entry that does not name an owner rule active for its step also conflicts | Preserve the original entry and replay its original input files. |
+| `BAR_AMENDMENT_SUPERSEDES_INVALID` | a typed entry's `supersedes` does not name the owner rule active for its step at its generation: the entry is missing, belongs to another step, or was already replaced or withdrawn | Name the active rule's `step`, `sha256`, `generation` and `at`, or restore the original journal. |
+| `BAR_AMENDMENT_CHRONOLOGY` | a typed entry that replaces or withdraws an owner rule was recorded at or before that rule | Record the owner's words with `plan bar-amend` after the rule they replace or withdraw. |
+| `BAR_AMENDMENT_CARRY_INVALID` | a `plan.bar_carries` reference is malformed, duplicates a step generation, does not match the step at that generation, or names a rule that was not active when the step was revised | Restore the references `plan revise` wrote. |
+| `BAR_AMENDMENT_CARRY_MISSING` | a typed owner rule that no later entry replaced or withdrew is not bound at its step's current generation: the step was revised or replaced and the `plan.bar_carries` reference `plan revise` wrote is missing; version-one entries are never carried and read as before | Restore the `plan.bar_carries` reference `plan revise` or `plan replace` wrote, or restore the original journal. |
+| `BAR_AMENDMENT_SUBJECT_GONE` | `plan revise` or `plan replace` would move a step with an active owner rule to an output whose Parts check does not read the rule's subject, or `plan remove` would drop the step; the message names the subject; `project.json` is unchanged | Replace or withdraw the rule with `plan bar-amend --supersedes` and the owner's words, then revise the step; for a remove the message gives the exact `--withdraw` command. |
 | `CHECKPOINT_WITHDRAWAL_INVALID` | plan.checkpoint_withdrawals has malformed, duplicate, future, hash-mismatched or generation-unbound entries | Restore the original journal and its exact recorded inputs. |
 | `CHECKPOINT_WITHDRAWAL_SCOPE` | Retired writer refusal. Older Create releases required an enabled unfinished checkpoint to withdraw. |
 | `CHECKPOINT_WITHDRAWAL_CONFLICT` | Retired writer refusal. Preserve the original withdrawal entry and exact words. |
 
 A valid retained withdrawal explains the original matching event snapshot.
 Use `step-status` to finish any legacy unfinished step.
+
+A typed (`rig-create/bar-amendment@2`) entry is written in the key order
+`schema`, `step`, `rule`, `supersedes`, `sha256`, `generation`,
+`amended_bar`, `by`, `at`, `reason`, `verbatim`. `supersedes` is optional
+and, when present, follows `rule`. It names the step's active owner rule
+by `step`, `sha256`, `generation` and `at`, in that key order; entries
+replaced within one generation share the first three, and no two entries
+share all four. With a rule the
+entry replaces that rule; with `rule: null` it withdraws it. A null rule
+without `supersedes` is `BAR_AMENDMENT_INVALID`, and a version-one entry
+never carries `supersedes`. After a withdrawal, a typed rule without
+`supersedes` starts a new chain, also within the same generation. The
+active rule of a step id is the latest rule in its chain that no later
+entry superseded. It binds the generation
+it was written at, and each later generation that `plan revise` or
+`plan replace` carried it to with a `plan.bar_carries` reference (`step`,
+`sha256`, `generation`, `carries`), where `carries` names the entry in the
+same four keys. Replaying a recorded `plan bar-amend` command appends
+nothing and names the entry that holds it and any entry that replaced or
+withdrew it. A carry copies nothing; the rule, the
+owner's words, the reason and the time stay in the original entry. A
+version-one entry is never carried and binds only its own step hash and
+generation. An active typed rule whose step moved to a later generation
+without a carry is `BAR_AMENDMENT_CARRY_MISSING`. `advance accepted`
+records `owner_rules`, one row per typed rule. Each row gives the rule,
+its entry, its words and its state. An `active` rule carries an
+`outcome` (`PASS`, `FAIL` or `SKIP`) or the finding `code`. A `replaced`
+rule names the entry in `replaced_by`. A `withdrawn` rule names
+`withdrawn_by` and cites the owner's words in `words`. An `inactive` rule
+is not bound to the step's current generation.
 
 ## Publication generations
 
@@ -2250,7 +2286,7 @@ the retained scene and every consumed character and plate to registered bytes.
 | `DIRECTION_COMPOSE_RUN_SCENE` | the producer scene SHA256 differs from the exact retained scene bytes | restore the retained scene bytes, or compose again and record with `scene write --compose-scene` and `record direction` |
 | `DIRECTION_COMPOSE_RUN_RIG` | a consumed character id/build differs from the scene; the accepted review_package.from or frozen inventory is absent; mandatory parts.json, rig/rig.json or rig/motion.json entries are missing or hash-mismatched in either direction; a consumed rig/images/* entry is absent or hash-mismatched in the frozen or sealed inventory; frozen outputs differ from the sealed package or their retained bytes | restore the accepted rig's frozen build and compose outputs; unused accepted images may be absent from the run because Parts records only distinct default-skin images it consumed; check/check.json is recorded by Parts but is not compared to the rig record |
 | `DIRECTION_COMPOSE_RUN_PLATE` | consumed named plate names, paths or hashes differ from the registered scene plates, a plate is missing or extra, or a nonnull legacy plate does not bind registered plate bytes | restore the registered plate bytes on the stored post, or compose again using the registered plates and record with `record direction` |
-| `DIRECTION_COMPOSE_GREEN` | the composed check does not report PASS:true and gate_spine_html_green:true, or a candidate compose refused or left contradictory success and refusal artifacts. Candidate recovery uses only a `rig-compose-refusal/1` report bound to the attempted scene | correct the scene and produce a green Parts compose. For wind, follow the Parts refusal, which names the fields and exact values to copy. See [Parts AUTHORING](https://github.com/rig-c/parts/blob/v2.76.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) and [the field mapping](PROJECT.md#physics-clips-in-current-direction). If Parts reports “No pair within 10,000 copies”, bring the off option with the retained refusal or the fallback of rebuilding a retimed rig and repeating the owner's rig step to the owner |
+| `DIRECTION_COMPOSE_GREEN` | the composed check does not report PASS:true and gate_spine_html_green:true, or a candidate compose refused or left contradictory success and refusal artifacts. Candidate recovery uses only a `rig-compose-refusal/1` report bound to the attempted scene | correct the scene and produce a green Parts compose. For wind, follow the Parts refusal, which names the fields and exact values to copy. See [Parts AUTHORING](https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615) and [the field mapping](PROJECT.md#physics-clips-in-current-direction). If Parts reports “No pair within 10,000 copies”, bring the off option with the retained refusal or the fallback of rebuilding a retimed rig and repeating the owner's rig step to the owner |
 | `DIRECTION_COMPOSE_CAMERA_MODEL` | a Parts `spine-parts-scene-report/2` lacks `camera.model_sha256` or its digest differs from the frozen packed model | retain the Parts camera report and packed model from the same compose run |
 | `DIRECTION_COMPOSE_PLATE_UNREGISTERED` | a scene plate has no matching registered input or complete prepared-input chain | register its bytes through input add or the prepared-input writers |
 | `DIRECTION_COMPOSE_CITATION` | the composition citation is missing or lacks a matching resolved pick, or new authoring cites a superseded pick. Retained three-citation documents also validate their stored timing authority | ask for a composition from the rendered options in chat, relay the pick with `--owner-chat`, and follow `next` for `scene write --from-composition` |
@@ -2591,6 +2627,26 @@ recording Parts, then re-applying the replacements in their recorded order.
 | Code | Finding and remedy |
 | --- | --- |
 | `POST_REBUILD_ANSWERS_CARRIED` | WARN from `next` after a rig rebuild. It names the recorded answers whose checks passed, the values or bindings compared, and which answers are carried pending compose. Complete the current motion and compose steps to verify the pending answers before recording direction. If Parts refuses, read the failure code in the terminal, register fresh option sets for `camera_depth` and `post_composition` with `interview-options`, and re-answer both with the owner. |
+
+### Visible sway readings
+
+`record rig` and `record direction` read the `visible_sway` block of the bound
+Parts check report (`rig-parts-visible-sway/1`). The block is held to the
+closed shape and key order Parts writes. A recorded reading stamps
+`visible_sway_required` on the output, and an owner rule recorded with
+`plan bar-amend --rule-file` is evaluated against the bound reading.
+
+| Code | Fires when | Remedy |
+| --- | --- | --- |
+| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
+| `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
+| `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
+| `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |
+| `VISIBLE_SWAY_STALE` | The reading cannot be tied to its recorded report and model SHA-256 | Restore the exact report and model or produce and record fresh evidence. |
+| `VISIBLE_SWAY_SUBJECT_MISMATCH` | The producer selected a different character, part, slot or attachment than the owner rule | Correct the Parts requirement selector and record a fresh report. |
+| `VISIBLE_SWAY_THRESHOLD_MISMATCH` | The producer used a different threshold than the owner rule | Use the threshold from the owner rule and record a fresh report. |
+| `VISIBLE_SWAY_UNMEASURED` | The required reading is a producer SKIP | Resolve the producer's reason and record a measured result. |
+| `VISIBLE_SWAY_FAILED` | The producer measured visible sway and issued FAIL on the active owner rule | Correct the output and record a passing Parts check. |
 
 ## Scratch folder bindings
 

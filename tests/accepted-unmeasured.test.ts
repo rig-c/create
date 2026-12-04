@@ -18,6 +18,7 @@ import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
+import { stepHash } from '../src/step-hash.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
@@ -223,7 +224,7 @@ test('Parts 2.75 acceptance keeps character readings and the bound direction SKI
   });
   // In this one-character scene, the top-level copy of an actor bar does not add a second reading.
   const scene = Object.fromEntries(Object.entries(obj(report.bar_outcomes)).filter(([name]) => !Object.hasOwn(character, name)));
-  const expected = [
+  const expected: JsonObject[] = [
     ...expectedPartsAndRig(dir, project),
     ...rows(character, 'characters.actor.bar_outcomes', 'SKIP').filter(row => row.name !== 'SEAM_OVER_MOTION'),
     ...rows(scene, 'bar_outcomes', 'SKIP'),
@@ -330,7 +331,7 @@ test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside th
     ART_JOINT_DISTANCE: 'undeclared', CUT_JOINT_MATERIAL: 'undeclared', SETUP_MATCHES_PAINTING: 'undeclared',
     BOUNDARY_COLOUR_STEP: 'undeclared', BEHIND_PART_SEAMS: 'undeclared',
   };
-  const expected = [
+  const expected: JsonObject[] = [
     ...expectedPartsAndRig(dir, project),
     ...Object.entries(directionSkips).map(([name, reason]) => ({
       name, status: 'SKIP', reason, ...direction, field: `bar_outcomes.${name}`,
@@ -397,7 +398,7 @@ test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam ve
   const bar_outcomes = { gate: pass, seam: skip('no-parts'), SEAM_OVER_MOTION: skip('no-root-gate') };
   const source = bindSyntheticDirectionReport(dir, project, { bar_outcomes });
   beforeAcceptance(dir, project, 'direction');
-  const expected = [
+  const expected: JsonObject[] = [
     ...expectedPartsAndRig(dir, project),
     { name: 'seam', ...bar_outcomes.seam, ...source, field: 'bar_outcomes.seam' },
     expectedBoundSkip(dir, project),
@@ -458,7 +459,7 @@ test('native class ii SKIPs keep their character fields and scene-wide rows in t
     },
   });
   beforeAcceptance(dir, project, 'direction');
-  const expected = [
+  const expected: JsonObject[] = [
     ...expectedPartsAndRig(dir, project),
     { name: 'BREATH_VISIBLE', ...skip('no-reading'), ...source, field: 'characters.actor.bar_outcomes.BREATH_VISIBLE' },
     { name: 'BLINK_NO_HOLE', ...skip('no-eye-parts'), ...source, field: 'characters.actor.bar_outcomes.BLINK_NO_HOLE' },
@@ -496,7 +497,7 @@ test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as 
   const row = (id: string, reason: string) => ({
     name: 'TIP_OVER_ROOT', ...skip(reason), ...source, field: `characters.${id}.bar_outcomes.TIP_OVER_ROOT`,
   });
-  const expected = [
+  const expected: JsonObject[] = [
     ...expectedPartsAndRig(dir, project),
     { ...row('bare', 'no-reading'), detail: 'No applicable reading.' },
     { ...row('declared', 'no-reading'), detail: 'The trim was declared not swinging.' },
@@ -649,7 +650,7 @@ test.each([
 });
 
 const UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
-const UNPUBLISHED_MESSAGE = 'current.direction: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.';
+const UNPUBLISHED_MESSAGE = 'current.direction: the acceptance was written by an earlier release, which did not record a publication of the direction. The acceptance stands; publishing the direction with rig-create job open --current direction and running rig-create advance accepted again binds one.';
 const STALE_MESSAGE = "current.direction: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.";
 
 /** Record a newly composed direction through the writer while the project stays at accepted. */
@@ -830,4 +831,91 @@ test('a changed bound direction report cannot mint an acceptance receipt', () =>
 
   expect(() => advanceCommand(['accepted', dir], EXAMPLE_NOW)).toThrow(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_INCOMPLETE' }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+});
+
+test.each([
+  { sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
+    physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'FAIL', excursion_px: 0 },
+  { sampling: null, frames_measured: 0, frames_excluded: 0, status: 'SKIP', reason: 'missing_idle' },
+] as JsonObject[])('acceptance and handoff retain the producer visible-sway outcome %j', reading => {
+  const { dir, project } = workedProject();
+  const path = reportPaths.rig;
+  const report = read(dir, path);
+  report.visible_sway = { spec: 'rig-parts-visible-sway/1', clip: 'idle', metric: 'peak_to_peak_tip_minus_root_x',
+    unit: 'output_px', comparator: 'gte', subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
+    model_sha256: obj(report.build).model_sha256!, ...reading };
+  const bytes = Buffer.from(partsJson(report));
+  const report_sha256 = sha(bytes);
+  writeFileSync(join(dir, path), bytes);
+  const rig = obj(obj(project.current).rig);
+  rig.report = { path, sha256: report_sha256 };
+  const files = arr(rig.files).map(obj);
+  Object.assign(files.find(file => file.path === path)!, { sha256: report_sha256, bytes: bytes.length });
+  rig.files_sha256 = outputSetHash(files.map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
+  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(rig), files_sha256: rig.files_sha256 });
+  beforeAcceptanceWithoutPost(dir, project);
+  const accepted = accept(dir);
+  const handoff = handoffJson(dir);
+  const common = { name: 'VISIBLE_SWAY', status: reading.status, report: path, report_sha256, field: 'visible_sway' };
+  const field = reading.status === 'SKIP' ? 'unmeasured' : 'measured';
+  const expected = reading.status === 'SKIP' ? { ...common, reason: reading.reason }
+    : { ...common, excursion_px: 0, threshold_px: 2, unit: 'output_px' };
+  expect(arr(accepted[field])).toContainEqual(expected);
+  expect(arr(handoff[field])).toContainEqual(expected);
+});
+
+test.each([false, true])('acceptance lists every owner rule with its state: active with its outcome, replaced by its entry, withdrawn with the words (carried by a revise: %p)', carried => {
+  const { dir, project } = workedProject();
+  const path = reportPaths.rig;
+  const report = read(dir, path);
+  report.visible_sway = { spec: 'rig-parts-visible-sway/1', clip: 'idle', metric: 'peak_to_peak_tip_minus_root_x',
+    unit: 'output_px', comparator: 'gte', subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
+    model_sha256: obj(report.build).model_sha256!,
+    sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
+      physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'PASS', excursion_px: 2 };
+  const bytes = Buffer.from(partsJson(report));
+  const report_sha256 = sha(bytes);
+  writeFileSync(join(dir, path), bytes);
+  const rig = obj(obj(project.current).rig);
+  rig.report = { path, sha256: report_sha256 };
+  const files = arr(rig.files).map(obj);
+  Object.assign(files.find(file => file.path === path)!, { sha256: report_sha256, bytes: bytes.length });
+  rig.files_sha256 = outputSetHash(files.map(file => ({ path: String(file.path), sha256: String(file.sha256) })));
+  const signoff = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  Object.assign(obj(signoff.target), { record_sha256: currentRecordHash(rig), files_sha256: rig.files_sha256 });
+  beforeAcceptanceWithoutPost(dir, project);
+  const plan = obj(project.plan);
+  const steps = arr(plan.steps).map(obj);
+  const rule = (threshold_px: number) => ({ spec: 'rig-parts-visible-sway/1', metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px',
+    comparator: 'gte', subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px });
+  const entry = (id: string, seconds: number, typed: { rule: JsonObject | null; supersedes?: JsonObject }): JsonObject => {
+    const step = steps.find(row => row.id === id)!;
+    return { schema: 'rig-create/bar-amendment@2', step: structuredClone(step), rule: typed.rule,
+      ...(typed.supersedes ? { supersedes: typed.supersedes } : {}), sha256: stepHash(step), generation: 0,
+      amended_bar: 'Measure the tip sway.', by: 'operator', at: new Date(EXAMPLE_NOW - seconds * 1000).toISOString(),
+      reason: 'Relay the owner.', verbatim: `Owner words ${seconds}.` };
+  };
+  const reference = (row: JsonObject) => ({ step: obj(row.step).id as string, sha256: row.sha256 as string, generation: 0, at: row.at });
+  const first = entry('motion', 40, { rule: rule(3) });
+  const bones = entry('bones', 30, { rule: rule(2) });
+  const replacement = entry('motion', 20, { rule: rule(2), supersedes: reference(first) });
+  const withdrawal = entry('bones', 10, { rule: null, supersedes: reference(bones) });
+  plan.bar_amendments = [first, bones, replacement, withdrawal];
+  if (carried) {
+    // What plan revise writes for the unchanged motion row: its retained version and a carry of the active rule.
+    const motion = steps.find(row => row.id === 'motion')!;
+    plan.replaced = [{ step: structuredClone(motion), sha256: stepHash(motion), action: 'revised', at: new Date(EXAMPLE_NOW - 5000).toISOString(),
+      by: 'agent', reason: 'Recheck the step against its answers.' }];
+    plan.bar_carries = [{ step: 'motion', sha256: stepHash(motion), generation: 1, carries: reference(replacement) }];
+  }
+  save(dir, project);
+  const cite = reference;
+  const expected: JsonObject[] = [
+    { step: 'motion', rule: rule(3), entry: cite(first), verbatim: 'Owner words 40.', state: 'replaced', replaced_by: cite(replacement) },
+    { step: 'bones', rule: rule(2), entry: cite(bones), verbatim: 'Owner words 30.', state: 'withdrawn', withdrawn_by: cite(withdrawal), words: 'Owner words 10.' },
+    { step: 'motion', rule: rule(2), entry: cite(replacement), verbatim: 'Owner words 20.', state: 'active', outcome: 'PASS' },
+  ];
+  const accepted = accept(dir);
+  expect(accepted.owner_rules).toEqual(expected);
 });

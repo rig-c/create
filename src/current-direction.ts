@@ -18,6 +18,7 @@ import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC, unme
 import { CURRENT_SCENE_PATH, SceneError, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, validateCurrentScene } from './scene.ts';
 import { validateAgentPlateRegistration } from './scene-authority.ts';
 import { supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
+import { readVisibleSway } from './visible-sway.ts';
 import type { JsonObject } from './templates.ts';
 
 export const CURRENT_DIRECTION_PATH = 'specs/direction/direction.json';
@@ -427,16 +428,18 @@ export function readDirectionOutput(dir: string, project: JsonObject, from: stri
       if (failure) throw failure;
       throw missingComposeRunError(from);
     }
-    const { run, check, rigFiles, partsVersion } = readComposedTake(dir, project, from, destination, {
+    const { run, check, model, rigFiles, partsVersion } = readComposedTake(dir, project, from, destination, {
       ...input, canvas: input.chosen.canvas,
     }, rig.model.sha256, inventory, snapshots);
+    const sway = readVisibleSway(parseRigCheckReport(check.bytes), `${check.binding.path}.visible_sway`, model.binding.sha256);
+    if (sway.finding) directionFail(sway.finding.code, sway.finding.path, sway.finding.message);
     const animation = (input.authoredScene.rig as { animation: { frames: Binding; motion: Binding } }).animation;
     const motionSeams = readComposedMotionSeams(dir, from, destination, animation.frames, input.takeDuration, inventory, snapshots);
     const bindings = [{ path: spec, sha256: sha256(bytes) }, doc.scene as Binding, input.source, rig.model, animation.frames, animation.motion,
       ...rigFiles, ...input.registered.map(({ path, sha256 }) => ({ path, sha256 }))];
     const builtWith: JsonObject = partsVersion === undefined ? {} : { '@rig-c/parts': partsVersion };
     return { built_with: builtWith, built_from: [...new Map(bindings.map(binding => [binding.path, binding])).values()], run: run.binding,
-      report: check.binding, takeDuration: input.takeDuration, ...(motionSeams ? { motion_seams: motionSeams } : {}) };
+      report: check.binding, takeDuration: input.takeDuration, ...(sway.reading ? { visible_sway_required: true as const } : {}), ...(motionSeams ? { motion_seams: motionSeams } : {}) };
   } catch (error) { return transitionError(error); }
 }
 

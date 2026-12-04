@@ -343,6 +343,7 @@ async function expectUnpublishedRefusal(root: string): Promise<void> {
   expect(result.exit, result.stderr || result.stdout).toBe(1);
   expect(result.stderr).toContain(`${DIRECTION_UNPUBLISHED}:`);
   expect(result.stderr).toContain('current.direction');
+  expect(result.stderr).toContain(`${DIRECTION_UNPUBLISHED}: current.direction: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.`);
   expect(readFileSync(file)).toEqual(before);
   expect(pendingPublications(root)).toEqual([]);
 }

@@ -41,7 +41,7 @@ import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { generatorProvenanceNotice } from './generator-provenance.ts';
-import { collectPassingBars, isNotApplicableRow, isUnmeasuredRow, type NotApplicableRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
+import { collectPassingBars, isNotApplicableRow, isUnmeasuredRow, liveUnmeasuredSway, measuredVisibleSway, type MeasuredSway, type NotApplicableRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
 
 /** The part of `interview --check`'s context this module reads and writes. */
 export interface ReviewCtx {
@@ -262,7 +262,7 @@ interface CurrentHandoff {
   readonly at: string;
   readonly files: readonly { readonly path: string; readonly sha256: string }[];
   readonly warnings?: readonly Finding[];
-  readonly measured?: readonly PassingBar[];
+  readonly measured?: readonly (PassingBar | MeasuredSway)[];
   readonly unmeasured?: readonly UnmeasuredRow[];
   readonly not_applicable?: readonly NotApplicableRow[];
 }
@@ -328,6 +328,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   if (changed) refuse(changed.code, changed.message);
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
+    || warning.code.startsWith('VISIBLE_SWAY_')
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
     || warning.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED
@@ -336,10 +337,18 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
-  const unmeasured = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
+  const stored = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
   const exclusions = acceptance?.not_applicable;
   const notApplicable = Array.isArray(exclusions) && exclusions.length > 0 && exclusions.every(isNotApplicableRow) ? exclusions : undefined;
-  const measured = collectPassingBars(dir, project, acceptance !== undefined && acceptance.post_not_passed !== true);
+  const includeDirection = acceptance !== undefined && acceptance.post_not_passed !== true;
+  const swaySkips = liveUnmeasuredSway(dir, project, includeDirection);
+  const visibleRow = (row: UnmeasuredRow) => row.name === 'VISIBLE_SWAY' && row.field === 'visible_sway';
+  const matchesSway = (a: UnmeasuredRow, b: UnmeasuredRow) => a.report === b.report
+    && a.report_sha256 === b.report_sha256 && a.reason === b.reason && visibleRow(a);
+  const storedRows = stored?.filter(row => !visibleRow(row) || swaySkips.some(skip => matchesSway(row, skip)));
+  const newSkips = swaySkips.filter(skip => !storedRows?.some(row => matchesSway(row, skip)));
+  const unmeasured = newSkips.length === 0 ? storedRows : [...(storedRows ?? []), ...newSkips];
+  const measured = [...collectPassingBars(dir, project, includeDirection), ...measuredVisibleSway(dir, project, includeDirection)];
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
     ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }),
     ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }) };
@@ -468,7 +477,8 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
       ...(h.warnings ?? []).map(warning => `  WARN ${warning.code}: ${warning.message}`),
       ...[...(h.measured ?? []), ...(h.unmeasured ?? [])].map(row => {
         const reason = row.reason === undefined ? '' : ` — ${row.reason}`;
-        const detail = row.status === 'SKIP' && typeof row.detail === 'string' ? ` — ${row.detail}` : '';
+        const detail = 'excursion_px' in row ? ` — ${row.excursion_px} output px (threshold ${row.threshold_px})`
+          : row.status === 'SKIP' && typeof row.detail === 'string' ? ` — ${row.detail}` : '';
         return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
       }),
       ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>

@@ -6,6 +6,7 @@ import { asArray, asString, collectItems, collectSignoffs, interpretProjectStage
 import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
+import { hasValidGeneratorProvenance } from './generator-provenance.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
 import { acknowledgedDirectionCitation, currentDirectionPublicationVersion, isDirectionPublicationCitation } from './job-outbox.ts';
 import { derivedStatusReader, derivedStepKind, isCompactPlanStep, usesDerivedPlan } from './derived-plan.ts';
@@ -634,4 +635,3 @@ export function checkProgressLinkage(ctx: Ctx): void {
     }
   }
 }
-import { hasValidGeneratorProvenance } from './generator-provenance.ts';

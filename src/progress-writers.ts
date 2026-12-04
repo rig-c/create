@@ -205,8 +205,11 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     const step = matches[0];
     if (matches.length !== 1 || step === undefined || (step.phase !== 'rig' && step.phase !== 'post')) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: no unique executable step; restore the plan before step-status`);
     const kind = derivedStepKind(project, step);
-    if (kind && (step.id !== 'turn' || opts['--note-file'] === undefined)) {
-      refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: routine status comes from record ${kind}; use step-status turn with --note-file for a turn exception`);
+    const isTurn = positional[0] === 'turn';
+    if (kind && (!isTurn || opts['--note-file'] === undefined)) {
+      const remedy = `Record a valid current.${kind} output with rig-create record ${kind} (see rig-create record --help for required inputs).`;
+      const exception = isTurn ? ' To record a turn exception, use rig-create step-status turn <next status> --by <operator> --note-file <file>.' : '';
+      refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: routine status is derived from the recorded output. ${remedy}${exception}`);
     }
     const entry = stepStatusEntry(step, positional[1]!, opts['--by']!, now);
     if (opts['--note-file'] !== undefined) {

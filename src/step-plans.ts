@@ -144,7 +144,7 @@ export function checkStepPlans(
       && isObject(binding) && typeof current?.sha256 === 'string' && binding.sha256 !== current.sha256) {
       const path = `${item.path}.step_plan`;
       warnings.push({ code: 'STEP_PLAN_VALUE_SUPERSEDED', path,
-        message: `${path}: the ${item.id} decision cites an earlier rigging proposal. Review the value against the current plan and use rig-create interview-decision ${item.id} with --value-file and --plan-quote-file to record a current decision and retain the earlier one in history.` });
+        message: `${path}: the ${item.id} decision cites an earlier rigging proposal. Review the value against the current plan. To record a current decision and retain the earlier one in history, run rig-create interview-decision ${item.id} <project-dir> --by agent --reasoning-file <why.md> --value-file <value.json> --plan-quote-file <plan sentence>` });
     }
     const quote = typeof item.state.answer.plan_quote === 'string' ? collapseWhitespace(item.state.answer.plan_quote) : '';
     const text = current && insidePath(current.path) ? planText(dir, current.path) : undefined;

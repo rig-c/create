@@ -491,13 +491,31 @@ test('#1495 re-proposing rigging warns on retained meshes and turn bindings even
   const revised = report();
   expect(revised.refusals).toEqual([]);
   expect(revised.warnings.map(warning => warning.code)).not.toContain('STEP_PLAN_VALUE_UNSAID');
-  expect(revised.warnings.filter(warning => warning.code === code).map(warning => warning.path)).toEqual([
+  const superseded = revised.warnings.filter(warning => warning.code === code);
+  expect(superseded.map(warning => warning.path)).toEqual([
     'interview.waypoints[meshes].guide.step_plan', 'interview.waypoints[turn].guide.step_plan',
   ]);
 
   testClock.set(testClock.now() + 1_000);
-  decide(dir, 'meshes', {}, meshesQuote);
-  decide(dir, 'turn', { mode: 'fixed' }, turnQuote);
+  for (const [question, value, quote] of [['meshes', {}, meshesQuote], ['turn', { mode: 'fixed' }, turnQuote]] as const) {
+    const warning = superseded.find(item => item.path === `interview.waypoints[${question}].guide.step_plan`);
+    const command = warning?.message.match(/\brig-create (interview-decision .+)$/)?.[1];
+    ok(command, `Expected a remedy command for ${question}`);
+    const reasoningFile = join(dir, 'evidence/why.md');
+    const valueFile = join(dir, 'evidence/value.json');
+    const quoteFile = join(dir, 'evidence/quote.txt');
+    writeFileSync(reasoningFile, 'The plan states this value.\n');
+    writeFileSync(valueFile, JSON.stringify(value));
+    writeFileSync(quoteFile, quote);
+    const placeholders: Record<string, string> = {
+      '<project-dir>': dir,
+      '<why.md>': reasoningFile,
+      '<value.json>': valueFile,
+      '<plan sentence>': quoteFile,
+    };
+    const argv = (command.match(/<[^>]+>|\S+/g) ?? []).map(arg => placeholders[arg] ?? arg);
+    expect(cli(argv).code).toBe(0);
+  }
   expect(report().warnings.map(warning => warning.code)).not.toContain(code);
   const refreshed = guides(read());
   expect(refreshed.map(item => item.id).sort()).toEqual(['meshes', 'turn']);

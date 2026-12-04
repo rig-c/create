@@ -1579,6 +1579,10 @@ keep their original receipt requirements.
 | `PARTS_CHECK_FAILED` | the bound report records a non-zero `exit_code` or any `refusals` row | fix the refused parts, rerun `rig-parts check-parts` and advance with the passing report |
 | `PARTS_CHECK_STALE` | at the move, the report's `inputs` do not match the files under `advances[].parts_check.parts` | rerun `rig-parts check-parts` on the parts as they are now and advance with that report |
 
+| Producer row | Meaning |
+| --- | --- |
+| `PARTS_PLATE_GHOST`, `PARTS_PLATE_STRUCTURE`, `PARTS_PLATE_SMEAR`, `PARTS_PLATE_STEPS` | On a `/2` layered-file route these rows live in `not_applicable` because there is no model-inpainted plate. They are producer row names and carry neither a measurement nor a Create finding. |
+
 ### Pausing and resuming
 
 `pause` and `resume` append `pauses[]` and set `stage` ([PROJECT.md §

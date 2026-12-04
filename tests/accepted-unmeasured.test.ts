@@ -16,6 +16,7 @@ import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { handoffCommand } from '../src/review.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
+import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';
 
@@ -252,8 +253,13 @@ test('a /2 layered-file acceptance records four bound exclusions apart from HOLE
   currentParts.files_sha256 = outputSetHash(files.map(row => ({ path: String(row.path), sha256: String(row.sha256) })));
   const rigParts = arr(obj(current.rig).built_from).map(obj).find(row => row.path === 'outputs/parts')!;
   rigParts.sha256 = currentParts.files_sha256;
-  const target = obj(arr(project.signoffs).map(obj).find(row => row.stage === 'parts-review')!.target);
-  Object.assign(target, { record_sha256: currentRecordHash(currentParts), files_sha256: currentParts.files_sha256 });
+  const partsSignoff = arr(project.signoffs).map(obj).find(row => row.stage === 'parts-review')!;
+  const record_sha256 = currentRecordHash(currentParts);
+  Object.assign(obj(partsSignoff.target), { record_sha256, files_sha256: currentParts.files_sha256 });
+  save(dir, project);
+  const structurePath = `evidence/structure/current-parts/${record_sha256}.json`;
+  expect(structureSnapshotCommand([dir, '--out', structurePath]).exit).toBe(0);
+  partsSignoff.structure = { path: structurePath, sha256: sha(readFileSync(join(dir, structurePath))) };
   beforeAcceptance(dir, project, 'direction');
   const acceptance = accept(dir);
   expect(acceptance.not_applicable).toEqual(plate.map((name, index) => ({

@@ -30,7 +30,7 @@ Feedback and approval never gate writes.
 
 1. **Parts and meshes (`parts`).** Prepare layers, assemble and check via
    next, then `rig-create record parts --from <dir> --config <file>`. Keep the
-   report (`rig-parts-parts-check/1` or `/2`) in evidence for
+   report in evidence for
    `rig-create advance rigging --parts-check <report> --parts <assembled-dir>`
    ({{PARTS_CHECK_LINK}}). Run `rig-create structure-snapshot` when next asks.
    Use {{RETOUCH_HANDOFF_LINK}} for retouches; keep `assemble.edited_parts` in config.

@@ -131,7 +131,7 @@ Read installed docs at the pins in `package.json` and run named remedies; for `C
 
 Project docs:
 
-- [docs/PROJECT.md](https://github.com/rig-c/create/blob/main/docs/PROJECT.md): project layout, current outputs, stage markers and retained history.
-- [docs/INTERVIEW.md](https://github.com/rig-c/create/blob/main/docs/INTERVIEW.md): step plans and the composition choice recorded from chat.
-- [docs/CRAFT.md](https://github.com/rig-c/create/blob/main/docs/CRAFT.md): the default to propose at each waypoint.
-- [docs/COLLECTIONS.md](https://github.com/rig-c/create/blob/main/docs/COLLECTIONS.md): when this project is a member of a collection.
+- [docs/PROJECT.md](node_modules/@rig-c/create/docs/PROJECT.md): project layout, current outputs, stage markers and retained history.
+- [docs/INTERVIEW.md](node_modules/@rig-c/create/docs/INTERVIEW.md): step plans and the composition choice recorded from chat.
+- [docs/CRAFT.md](node_modules/@rig-c/create/docs/CRAFT.md): the default to propose at each waypoint.
+- [docs/COLLECTIONS.md](node_modules/@rig-c/create/docs/COLLECTIONS.md): when this project is a member of a collection.

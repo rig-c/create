@@ -61,9 +61,9 @@ when `motion` advances directly to `accepted`.
   the export with `rig-create derived add --source <PSD> --file <folder>`.
   For an existing export, bind the actual source file identified by its export
   provenance. The flattened painting passed to Parts `assemble --source` is
-  the assembly reference. See Parts 2.73.0's
-  [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.73.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
-  and [The correction loop](https://github.com/rig-c/parts/blob/v2.73.0/docs/AUTHORING.md#the-correction-loop-issue-359).
+  the assembly reference. See Parts 2.74.0's
+  [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  and [The correction loop](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#the-correction-loop-issue-359).
   A PSD-bound export records the authored-layer run. A planned `seethrough`
   row still requires a run from one of the two painting sources above.
   Keep the run folder under `inputs/` when a clone must carry it.

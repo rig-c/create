@@ -19,6 +19,7 @@ import {
   READ_FIRST,
   packageDocPath,
   renderAgentGuide,
+  renderProjectAgentGuide,
 } from '../src/agent-guide.ts';
 import { renderCollectionGuide } from '../src/collection.ts';
 import { RETIRED_NUMBERED_COMMANDS } from '../src/cli.ts';
@@ -45,8 +46,7 @@ const GUIDE_HEADINGS = [
 /**
  * The guide points at documentation; it does not carry it. Kept well under any one linked document.
  * Raised from 8 000 when it took on its own procedures (rig-c/create#23), which no linked document holds,
- * and from 9 000 for the ordered entry point (rig-c/create#24): its links to create's sections are
- * absolute, about 75 bytes of URL each, because create is not installed in a project.
+ * and from 9 000 for the ordered entry point (rig-c/create#24).
  */
 const GUIDE_MAX_BYTES = 10_000;
 
@@ -115,6 +115,16 @@ function markdownLinks(text: string): string[] {
   return [...text.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1] as string);
 }
 
+test('Project docs link to the installed Create package from both project locations', () => {
+  const paths = ['PROJECT', 'INTERVIEW', 'CRAFT', 'COLLECTIONS'].map(name => `node_modules/@rig-c/create/docs/${name}.md`);
+  for (const [member, prefix] of [[false, ''], [true, '../../']] as const) {
+    const guide = renderProjectAgentGuide({ member });
+    const projectDocs = guide.slice(guide.indexOf('\nProject docs:\n'));
+    expect(markdownLinks(projectDocs)).toEqual(paths.map(path => `${prefix}${path}`));
+    expect(Buffer.byteLength(guide)).toBeLessThan(GUIDE_MAX_BYTES);
+  }
+});
+
 /** GitHub's heading anchor: lower case, punctuation dropped, spaces to hyphens. */
 function anchorsOf(markdown: string): Set<string> {
   const anchors = new Set<string>();
@@ -180,7 +190,7 @@ describe('init --no-install writes the agent guide', () => {
 
   test('the package links are exactly the data table', () => {
     const local = markdownLinks(agents).filter((href) => href.startsWith('node_modules/'));
-    expect(local).toEqual(PACKAGE_DOCS.map(packageDocPath));
+    expect(local).toEqual([...PACKAGE_DOCS.map(packageDocPath), ...CREATE_DOCS.map(doc => `node_modules/@rig-c/create/${doc.path}`)]);
     for (const href of local) expect(href).toStartWith('node_modules/@rig-c/');
   });
 
@@ -188,7 +198,6 @@ describe('init --no-install writes the agent guide', () => {
     const remote = markdownLinks(`${agents}\n${reference}`).filter((href) => href.startsWith('https://'));
     expect(remote.length).toBeGreaterThan(0);
     for (const href of remote) expect(href).toStartWith(CREATE_DOCS_BASE);
-    for (const doc of CREATE_DOCS) expect(remote).toContain(`${CREATE_DOCS_BASE}${doc.path}`);
     for (const href of remote) {
       const [path, anchor] = href.slice(CREATE_DOCS_BASE.length).split('#') as [string, string | undefined];
       const file = join(REPO, path);
@@ -303,7 +312,7 @@ test.skipIf(process.env.RIG_CREATE_NETWORK !== '1')(
 
     const agents = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
     const local = markdownLinks(agents).filter((href) => href.startsWith('node_modules/'));
-    expect(local.length).toBe(PACKAGE_DOCS.length);
+    expect(local.length).toBe(PACKAGE_DOCS.length + CREATE_DOCS.length);
     const docs: string[] = [];
     for (const href of local) {
       const file = join(dir, href);

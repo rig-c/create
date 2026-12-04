@@ -2,15 +2,10 @@ import { writeFileSync } from 'node:fs';
 import { readFileSync } from './check-reads.ts';
 import { join } from 'node:path';
 
-import { PINNED_PACKAGES } from './pins.ts';
+import { CREATE_PACKAGE, PINNED_PACKAGES } from './pins.ts';
 import { TEMPLATES_DIR } from './templates.ts';
 
-/**
- * create's own docs are linked on GitHub at `main`: create is not installed in
- * a project, it has no published version or tag to pin to, and init already
- * points at `main` for the interview (init.ts). A commit pin would send every
- * new project to docs that were already stale when it was made.
- */
+/** Base for the GitHub links outside the project guide's installed Create docs list. */
 export const CREATE_DOCS_BASE = 'https://github.com/rig-c/create/blob/main/';
 
 export type PinnedPackage = keyof typeof PINNED_PACKAGES;
@@ -152,9 +147,8 @@ function createLink(label: string, path: string, anchor?: string): string {
 
 /**
  * The one ordered entry point (rig-c/create#24): what to read before each step,
- * naming the page and the section. create's pages are absolute links (create is
- * not installed in a project); the parts and core sections are named, not
- * linked, because the package links below are exactly PACKAGE_DOCS.
+ * naming the page and the section. Create's section links are absolute here.
+ * The Parts and Core sections are named alongside the PACKAGE_DOCS list below.
  */
 export const READ_FIRST = [
   '1. **Before the interview**: INTERVIEW.md; CRAFT.md (waypoint defaults);',
@@ -215,7 +209,7 @@ export function renderAgentGuide(): string {
     PARTS_CHECK_LINK: `[${PARTS_CHECK_CODES.map((code) => `\`${code}\``).join(', ')}](${createDocUrl(PARTS_CHECK_LINK.path, PARTS_CHECK_LINK.anchor)})`,
     READ_FIRST,
     PACKAGE_DOCS: [...packageLinks, '', ...sectionLinks].join('\n'),
-    CREATE_DOCS: CREATE_DOCS.map((doc) => linkLine(doc.path, createDocUrl(doc.path), doc.why)).join('\n'),
+    CREATE_DOCS: CREATE_DOCS.map((doc) => linkLine(doc.path, `node_modules/${CREATE_PACKAGE}/${doc.path}`, doc.why)).join('\n'),
   };
   const template = readFileSync(join(TEMPLATES_DIR, GUIDE_TEMPLATE), 'utf8');
   return template.replace(/\{\{([A-Z_]+)\}\}/g, (marker, key: string) => {

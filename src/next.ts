@@ -65,6 +65,7 @@ import {
 import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
+import { authoredLayersSource } from './prepared-inputs.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
@@ -986,12 +987,46 @@ function candidateStepStatus(
   return `rig-create step-status ${shellWord(stepId)} ${nextStatus} ${shellWord(dir)} --by agent`;
 }
 
-function layersBinding(dir: string, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
+function layersBindingCommand(dir: string, folder: string, source: string): string {
+  return `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`;
+}
+
+/** These paths are suggestions for the operator to verify against the export invocation. */
+function layerPsdCandidates(dir: string, project: JsonObject): string[] {
+  const paths = new Set(asArray(project.inputs).filter(isObject).flatMap(input =>
+    typeof input.path === 'string' ? [input.path] : []));
+  try {
+    for (const input of readdirSync(join(dir, 'inputs'), { withFileTypes: true })) {
+      if (input.isFile()) paths.add(`inputs/${input.name}`);
+    }
+  } catch { /* A project may have no inputs folder yet. */ }
+  return [...paths].filter(path => {
+    if (!/\.psd$/i.test(path)) return false;
+    try { literalFile(dir, path); return true; } catch { return false; }
+  });
+}
+
+function paintingLayersBinding(dir: string, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
   const source = flattenedPainting === undefined ? original : shellWord('<layer-source>');
   const act = flattenedPainting === undefined
     ? `Use this command only if ${original} was the PNG used to prepare these layers.`
     : `Replace ${source} with the PNG actually used to prepare the layers, either ${original} or ${shellWord(flattenedPainting)}.`;
-  return { command: `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`, act };
+  return { command: layersBindingCommand(dir, folder, source), act };
+}
+
+function layersBinding(dir: string, project: JsonObject, folder: string, original: string, flattenedPainting?: string): { command: string; act: string } {
+  const candidates = layerPsdCandidates(dir, project);
+  if (candidates.length === 0) {
+    const painting = paintingLayersBinding(dir, folder, original, flattenedPainting);
+    return { ...painting, act: `${painting.act} For a PSD export, use the actual PSD path for --source.` };
+  }
+  const candidate = candidates.length === 1 ? candidates[0] : undefined;
+  const source = shellWord(candidate?.startsWith('--') ? `./${candidate}` : candidate ?? '<actual-layer-source>');
+  const confirm = candidate === undefined
+    ? `Replace ${source} with the PSD actually exported or the PNG actually used by See-through.`
+    : `Use this command only if ${source} is the PSD actually exported. Otherwise replace --source with the PSD actually exported or the PNG actually used by See-through.`;
+  return { command: layersBindingCommand(dir, folder, source),
+    act: `The Layers export does not record its source. ${confirm}` };
 }
 
 function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string, partsVersion?: string): NextMove {
@@ -1002,19 +1037,24 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     entry.kind === 'run' && typeof entry.path === 'string' && !isAbsolute(entry.path) ? [resolve(dir, entry.path)] : []));
   const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
   if (folder && !runs.has(join(dir, folder))) {
-    const binding = layersBinding(dir, folder, original, flattenedPainting);
+    const binding = layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
       act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
   }
   const target = existsSync(join(dir, retained)) || runs.has(join(dir, retained)) ? '<new-layer-folder>' : retained;
   const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
-  const binding = layersBinding(dir, target, original, flattenedPainting);
+  const binding = paintingLayersBinding(dir, target, original, flattenedPainting);
+  const psdBinding = layersBindingCommand(dir, target, shellWord('<authored-psd>'));
   const authored = authoredLayerConfigHint(partsVersion);
   return { role: 'producer', field, awaits: field,
     command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
     act: [
-      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. ${binding.act}`,
-      ...(authored ? [authored] : []), binding.command,
+      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first.`,
+      ...(authored ? [authored] : []),
+      'For an authored PSD, use its path as the layered input above and bind that same PSD:',
+      psdBinding,
+      binding.act,
+      binding.command,
     ].join('\n') };
 }
 
@@ -1029,6 +1069,7 @@ function restoreRecordedLayersMove(dir: string, project: JsonObject, refusals: r
     const match = /^derived\[(\d+)\]\./.exec(finding.path);
     const entry = match ? entries[Number(match[1])] : undefined;
     if (!isObject(entry) || entry.kind !== 'run') return false;
+    if (authoredLayersSource(entry) !== undefined) return true;
     const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
     return sources.some(source => isObject(source) && typeof source.path === 'string' && allowed.has(resolve(dir, source.path)));
   });
@@ -1605,7 +1646,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const binding = layersBinding(dir, retainedLayers, original, flattenedPainting);
+      const binding = layersBinding(dir, project, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;
     }

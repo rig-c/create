@@ -239,6 +239,20 @@ interface PreparedInputs {
   layerInputPaths?: readonly string[];
 }
 
+/** A PSD export has one declared source. Parts' wrapper has no source receipt. */
+export function authoredLayersSource(entry: JsonObject): FileBinding | undefined {
+  if (entry.kind !== 'run' || (entry.source !== undefined && entry.sources !== undefined)) return;
+  const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+  const source = sources[0];
+  if (sources.length === 1 && isObject(source) && nonempty(source.path) && /\.psd$/i.test(source.path) && hex(source.sha256)) {
+    return { path: source.path, sha256: source.sha256.toLowerCase() };
+  }
+}
+
+function hasPsdHeader(bytes: Buffer): boolean {
+  return bytes.length >= 26 && bytes.toString('ascii', 0, 4) === '8BPS' && bytes.readUInt16BE(4) === 1;
+}
+
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */
 export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'>, readLayers: boolean,
   transparent?: CanvasSize & { sha256: string }, readLayerInputs = false): PreparedInputs {
@@ -270,14 +284,21 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
     const isLayerInputFolder = readLayerInputs && folder === 'inputs/layers';
     if (!readLayers && !isLayerInputFolder) continue;
     const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
-    if (!sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
-      && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase())) continue;
+    const fromPainting = sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
+      && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase());
+    const psd = authoredLayersSource(entry);
+    if (!fromPainting && psd === undefined) continue;
+    const psdPath = psd && relative(ctx.dir, resolve(ctx.dir, psd.path)).split(sep).join('/');
     // The existing run check binds every member, including this report. Read its
     // wrapper shape only; Parts owns interpretation of layers and measurements.
     const members = new Map(asArray(entry.members).filter(isObject).map(member => [member.path, member.sha256]));
     const digest = members.get('layers.json');
     if (typeof digest !== 'string') continue;
     try {
+      if (!fromPainting && psd && psdPath) {
+        const bytes = readFileSync(literalFile(ctx.dir, psdPath));
+        if (!hasPsdHeader(bytes) || hash(bytes) !== psd.sha256) continue;
+      }
       const file = joinMember(folder, 'layers.json');
       const bytes = readFileSync(literalFile(ctx.dir, file));
       if (hash(bytes) !== digest.toLowerCase()) continue;
@@ -290,7 +311,10 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
           && nonempty(layer.name) && memberPath(layer.filename)
           && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)))) {
         if (readLayers) boundLayers = folder;
-        if (isLayerInputFolder) layerInputPaths = [...members.keys()].filter(memberPath).map(path => joinMember(folder, path));
+        if (isLayerInputFolder) {
+          const paths = [...members.keys()].filter(memberPath).map(path => joinMember(folder, path));
+          layerInputPaths = psdPath === undefined ? paths : [...paths, psdPath];
+        }
       }
     } catch { /* The done row needs a readable, bound report. */ }
   }

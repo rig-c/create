@@ -27,7 +27,7 @@ import { assertFigureMaskApproval } from './figure-mask.ts';
 import { existsSync, readFileSync } from './check-reads.ts';
 import { join, resolve } from 'node:path';
 
-import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
+import { checkProject, collectItems, isCurrentPathProject, loadCollection, PLANNED_SEETHROUGH_LAYERS_MISSING, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
 import { isStandingReviewCommentFinding } from './check-review-comments.ts';
@@ -329,6 +329,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
     || warning.code === PLANNED_RIG_PHYSICS_UNDECLARED
+    || warning.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || warning.code.startsWith('VISIBLE_SWAY_')
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || warning.code === DIRECTION_OUTPUT_INTEGRITY

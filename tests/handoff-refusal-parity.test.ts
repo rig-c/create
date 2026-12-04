@@ -110,38 +110,43 @@ function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnT
   return report;
 }
 
-test('handoff keeps the shared warning for unstamped constraints completed after the old cutoff', () => {
+test.each([
+  ['constraints', 'physics_declaration_required', 'PLANNED_RIG_PHYSICS_UNDECLARED', 'plan.steps[constraints].physics_required'],
+  ['seethrough', 'bound_layers_required', 'PLANNED_SEETHROUGH_LAYERS_MISSING', 'plan.steps[seethrough]'],
+] as const)('handoff keeps the shared warning for unstamped %s completed after the old cutoff', (id, stamp, code, path) => {
   const dir = currentProject();
   const file = join(dir, 'project.json');
   const project = load(file);
   retainMotionBoundary(project);
-  const row = step(project, 'constraints');
-  const rigAt = Date.parse(String(obj(obj(project.current).rig).at));
-  const doneAt = rigAt + 2;
+  const row = step(project, id);
+  const current = obj(project.current);
+  const doneAt = id === 'constraints' ? Date.parse(String(obj(current.rig).at)) + 2 : Date.parse(String(obj(current.parts).at)) - 1;
   expect(doneAt).toBeGreaterThan(Date.parse('2026-12-03T18:00:00Z'));
-  delete row.physics_required;
+  if (id === 'constraints') delete row.physics_required;
+  else project.derived = [];
   Object.assign(row, {
-    does: 'Prepare synthetic constraints.',
-    produces: 'Synthetic constraints evidence.',
+    does: `Prepare synthetic ${id}.`,
+    produces: `Synthetic ${id} evidence.`,
     status: 'done',
     status_history: [
       { schema: 'rig-create/step-status@2', from_status: 'pending', status: 'in-progress',
-        by: 'agent', at: new Date(rigAt + 1).toISOString() },
+        by: 'agent', at: new Date(doneAt - 1).toISOString() },
       { schema: 'rig-create/step-status@2', from_status: 'in-progress', status: 'done',
         by: 'agent', at: new Date(doneAt).toISOString() },
     ],
   });
   save(file, project);
   const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
-  const key = { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' };
+  const key = { code, path };
   const warning = checkReport.warnings.find(({ code }) => code === key.code);
   expect(warning).toMatchObject({ ...key, message: expect.stringContaining('No action is needed.') });
   expect(handoffReport.warnings).toContainEqual(warning);
 
-  obj(arr(row.status_history).at(-1)).physics_declaration_required = true;
+  obj(arr(row.status_history).at(-1))[stamp] = true;
   save(file, project);
   expectParity(dir, [key]);
 
+  if (id !== 'constraints') return;
   row.physics_required = 'false';
   save(file, project);
   expectParity(dir, [key]);

@@ -137,6 +137,10 @@ function dateCompletion(row: JsonObject, at: number): void {
   completed!.at = new Date(at).toISOString();
 }
 
+function stampLayers(project: JsonObject): void {
+  obj(arr(step(project, 'seethrough').status_history).at(-1)).bound_layers_required = true;
+}
+
 function useOldDirectionMoves(project: JsonObject): void {
   const [parts, rig, post, accept] = arr(project.advances).map(obj);
   project.advances = [parts!,
@@ -321,6 +325,7 @@ test.each(['direction', 'accepted'])('a retained missing render blocks advance t
 test('a recorded motion digest mismatch and an unbound layer run are both durable refusals', () => {
   const dir = motionProject(project => {
     step(project, 'constraints').physics_required = false;
+    stampLayers(project);
     project.derived = [];
   });
   writeFileSync(join(dir, 'outputs/motion/frames.json'), '{}');
@@ -330,28 +335,25 @@ test('a recorded motion digest mismatch and an unbound layer run are both durabl
   ]));
 });
 
-test.each([-1, 0, 1])('retained output findings use the completion timestamp at cutoff offset %i ms', offset => {
+test.each([-1, 0, 1])('only the motion output finding uses the completion timestamp at cutoff offset %i ms', offset => {
   const dir = motionProject(project => {
     step(project, 'constraints').physics_required = true;
     project.derived = [];
     delete obj(project.current).motion;
     for (const id of ['seethrough', 'constraints', 'motion']) dateCompletion(step(project, id), cutoff + offset);
   });
-  const fields = [
-    { code: missingLayers, path: 'plan.steps[seethrough]' },
-    { code: missingMotion, path: 'plan.steps[motion]' },
-  ];
   const report = check(dir);
   const advice = next(dir);
+  const layers = expect.objectContaining({ code: missingLayers, path: 'plan.steps[seethrough]' });
+  expect(report.warnings).toContainEqual(layers);
+  expect(report.refusals).not.toContainEqual(layers);
   expect(report.refusals).toContainEqual(expect.objectContaining({ code, path }));
   expect(advice.refusals).toContainEqual(expect.objectContaining({ code, field: path }));
-  for (const field of fields) {
-    const finding = expect.objectContaining(field);
-    expect(report[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(finding);
-    expect(report[offset < 0 ? 'refusals' : 'warnings']).not.toContainEqual(finding);
-    expect(advice[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(expect.objectContaining(
-      offset < 0 ? field : { code: field.code, field: field.path }));
-  }
+  const motion = { code: missingMotion, path: 'plan.steps[motion]' };
+  expect(report[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(expect.objectContaining(motion));
+  expect(report[offset < 0 ? 'refusals' : 'warnings']).not.toContainEqual(expect.objectContaining(motion));
+  expect(advice[offset < 0 ? 'warnings' : 'refusals']).toContainEqual(expect.objectContaining(
+    offset < 0 ? motion : { code: motion.code, field: motion.path }));
 });
 
 test.each([false, true])('historical numbered steps keep their output semantics after adoption=%s', adopted => {
@@ -379,6 +381,9 @@ function partsProject(): string {
 
 test('current parts needs the layer folder bound to its painting before seethrough is done', () => {
   const dir = partsProject();
+  const project = read(dir);
+  stampLayers(project);
+  write(dir, 'project.json', project);
   const refuseLayers = expect.objectContaining({ code: missingLayers, path: 'plan.steps[seethrough]' });
   expect(check(dir).refusals).toContainEqual(refuseLayers);
   expectRefusedWrite(dir, missingLayers, () => advance(dir, 'rigging'));
@@ -393,6 +398,7 @@ test('current parts needs the layer folder bound to its painting before seethrou
   expect(derivedCommand(['add', dir, '--source', 'inputs/painting.png', '--file', 'derived/layers'], TEST_NOW + 2).exit).toBe(0);
   expect(next(dir).moves.some(move => move.command?.startsWith('rig-create step-status seethrough done '))).toBe(true);
   expect(status(dir, 'seethrough', 'done', TEST_NOW + 3).exit).toBe(0);
+  expect(arr(step(read(dir), 'seethrough').status_history).at(-1)).toMatchObject({ bound_layers_required: true });
   expect(check(dir).refusals).not.toContainEqual(refuseLayers);
   rmSync(join(dir, 'derived/layers/layers.json'));
   expect(check(dir).refusals).toContainEqual(refuseLayers);
@@ -459,21 +465,21 @@ test.each(['verified', 'unrecorded', 'edited', 'unrelated', 'mixed sources', 'or
   },
 );
 
-test('step-status dates a new completion, including a rerun of a historical completion', () => {
+test('step-status requires Layers for a rerun of a historical completion at any date', () => {
   const dir = partsProject();
   const project = read(dir);
   retimeFixture(project, cutoff - 5_000, false);
   dateCompletion(step(project, 'seethrough'), cutoff - 4);
   write(dir, 'project.json', project);
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: missingLayers }));
   expect(status(dir, 'seethrough', 'in-progress', cutoff - 2).exit).toBe(0);
   const offered = (now: number) => next(dir, now).moves.some(move =>
     move.command?.startsWith('rig-create step-status seethrough done '));
-  expect(offered(cutoff - 1)).toBe(true);
+  expect(offered(cutoff - 1)).toBe(false);
   expect(offered(cutoff)).toBe(false);
   expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', cutoff));
   expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', cutoff + 1));
-  expect(status(dir, 'seethrough', 'done', cutoff - 1).exit).toBe(0);
-  expect(check(dir).warnings).toContainEqual(expect.objectContaining({ code: missingLayers }));
+  expectRefusedWrite(dir, missingLayers, () => status(dir, 'seethrough', 'done', cutoff - 1));
 });
 
 test('advance dates the candidate and rechecks pre-cutoff motion at direct acceptance', () => {
@@ -872,6 +878,7 @@ test('next restores a missing PSD Layers run with a historical painting binding'
 
 test('next on accepted current history repairs Layers and leaves the unstamped constraints complete', () => {
   const dir = explicitProject(project => {
+    stampLayers(project);
     project.derived = [];
     delete step(project, 'constraints').physics_required;
     useOldDirectionMoves(project);

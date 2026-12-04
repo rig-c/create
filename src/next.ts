@@ -3167,7 +3167,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     && (derivedStepKind(project, step) === 'parts' || ['in-progress', 'at-checkpoint'].includes(String(step.status))));
   const derivedLayers = steps.some(step => step.id === 'seethrough' && derivedStepKind(project, step) === 'parts');
   const needsLayerOutput = stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
-    || ((stage === 'parts' || derivedLayers) && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
+    || (derivedLayers && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
     || (layersStep && !report.bound_layers));
   const missingLayerRuns = needsLayerOutput ? report.warnings.filter(finding => finding.code === 'DERIVED_RESULT_MISSING') : [];
   const restoreLayers = currentPath && stage !== PAUSED_STAGE

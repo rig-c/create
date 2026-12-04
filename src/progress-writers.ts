@@ -3,7 +3,6 @@ import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { isOpenOutputCommentFinding } from './comment-closures.ts';
-import { PHYSICS_PLAN_STEP } from './current.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance, retainAdvanceDirectionPublication } from './job-advance.ts';
@@ -262,7 +261,6 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     if (entry.status === 'done') {
       const policy = producerBarFinding(dir, project, step, now);
       if (policy) refuse(policy.code, policy.message);
-      if (step.id === PHYSICS_PLAN_STEP && step.phase === 'rig') entry.physics_declaration_required = true;
     }
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;

@@ -1304,7 +1304,12 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
   if (!options.recordPublication && layersOutput) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
-    if (finding) outputFindings(layersOutput.step, layersOutput.at).push(finding);
+    if (finding) {
+      const completion = asArray(layersOutput.step.record.status_history).at(-1);
+      const stamped = isObject(completion) && Object.hasOwn(completion, 'bound_layers_required');
+      if (derivedKind(layersOutput.step) !== undefined || stamped) refusals.push(finding);
+      else warnings.push({ ...finding, message: `${finding.path}: the See-through completion was written by an earlier release, which did not require a Layers binding. The completion stands. No action is needed.` });
+    }
   } else if (!options.recordPublication && cursor === 'parts' && derivedLayers && !boundLayers) {
     const path = 'plan.steps[seethrough]';
     warnings.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,

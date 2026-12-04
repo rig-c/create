@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
 import { asArray, asString, collectItems, collectSignoffs, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type Ctx, type Finding } from './check.ts';
-import { currentShapeFindings, isCurrentProject } from './current.ts';
+import { currentShapeFindings, isCurrentProject, PHYSICS_PLAN_STEP } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { hasValidGeneratorProvenance } from './generator-provenance.ts';
@@ -439,7 +439,12 @@ export function nextStepStatus(from: string): StepStatus | undefined {
 }
 
 export function stepStatusEntry(step: JsonObject, status: string, by: string, now: number): JsonObject {
-  return { schema: STEP_STATUS_SCHEMA, from_status: step.status ?? 'pending', status, by, at: new Date(now).toISOString() };
+  const entry: JsonObject = { schema: STEP_STATUS_SCHEMA, from_status: step.status ?? 'pending', status, by, at: new Date(now).toISOString() };
+  if (status === 'done' && step.phase === 'rig') {
+    if (step.id === PHYSICS_PLAN_STEP) entry.physics_declaration_required = true;
+    if (step.id === 'seethrough') entry.bound_layers_required = true;
+  }
+  return entry;
 }
 
 /** Shared transition validation for the public writer and retained status history. */

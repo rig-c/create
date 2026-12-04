@@ -11,6 +11,7 @@ import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { resolveAnswerValue } from '../src/scene-authority.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
@@ -274,7 +275,8 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   // 2. A stored set without a recommended option refuses a delegated pick with POST_DELEGATION_NO_RECOMMENDED and leaves project.json unchanged.
   const recordPath = join(dir, 'project.json');
   const words = join(dir, 'owner.txt');
-  writeFileSync(words, 'You decide.\n');
+  const ownerWords = '  You decide.\r\n';
+  writeFileSync(words, ownerWords);
   const noRecPath = 'evidence/interview/post_composition-no-rec.json';
   const noRecSet = structuredClone(set);
   noRecSet.id = 'current-post-composition-no-rec';
@@ -334,7 +336,8 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
       '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));
   expect(delegated.delegated).toBe(false);
   expect(delegated.owner_delegated).toBe(true);
-  expect(delegated.owner_words).toBe('You decide.\n');
+  expect(delegated.owner_words).toBe(ownerWords);
+  expect(delegated.verbatim).toBe(ownerWords);
   expect(arr(obj(delegated.choice).picks)).toEqual([{
     ask: 'post_composition',
     option_id: 'keep',
@@ -347,6 +350,24 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
 
   // 5. Check accepts owner_delegated only as true on post_composition with the recommended option id.
   const afterDelegated = read();
+  const item = collectItems(afterDelegated, { collection: null }).find(item => item.id === 'post_composition')!;
+  expect(item.raw).toEqual(delegated);
+  const citation = { guide: 'post_composition', asks: ['post_composition'], quote: ownerWords };
+  const resolved = { value: delegated.value, valuePath: `${item.path}.value` };
+  expect(resolveAnswerValue(dir, item.path, obj(item.raw), citation)).toEqual(resolved);
+
+  const legacy = structuredClone(afterDelegated);
+  const legacyItem = collectItems(legacy, { collection: null }).find(item => item.id === 'post_composition')!;
+  const legacyGuide = obj(legacyItem.raw);
+  const legacyQuote = 'Keep the proposed post_composition\nUse the proposed value.';
+  legacyGuide.verbatim = legacyQuote;
+  expect(checkProject(dir, legacy, { now: now + 5, readOnly: true })).toMatchObject({
+    ok: true, refusals: [], warnings: [],
+  });
+  expect(resolveAnswerValue(dir, item.path, legacyGuide, { ...citation, quote: legacyQuote })).toEqual(resolved);
+  expect(() => resolveAnswerValue(dir, item.path, { ...delegated, verbatim: ownerWords.trim() }, citation))
+    .toThrow(expect.objectContaining({ code: 'SCENE_CHOICE_MISSING' }));
+
   const nonRecCandidate = structuredClone(afterDelegated);
   const nonRecGuide = obj(arr(obj(obj(nonRecCandidate.interview).post).items).map(obj).find(i => i.id === 'post_composition')!.guide);
   const altOption = arr(obj(arr(set.asks)[0]).options).map(obj).find(o => o.id === 'alternative')!;
@@ -401,6 +422,7 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
     ['post_composition', dir, '--set', customAutoPath, '--sha256', customAutoSha, '--pick', 'post_composition=let_agent_pick',
       '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));
   expect(reDelegated.owner_delegated).toBe(true);
+  expect(reDelegated.verbatim).toBe(ownerWords);
   expect(arr(obj(reDelegated.choice).picks).map(obj)[0]?.option_id).toBe('keep');
 
   // 6. Downstream readers (next answers, currentCompositionChoice, scene write, direction write, record direction) see only the concrete id.

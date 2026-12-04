@@ -1,10 +1,11 @@
 import { afterEach, expect, test } from 'bun:test';
+import { ok } from 'node:assert/strict';
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
 import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
-import { freshProjectRecord } from '../src/init.ts';
+import { freshProjectRecord, writePackageJson } from '../src/init.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { interviewCommand as interviewRead } from '../src/interview.ts';
@@ -263,6 +264,12 @@ const DERIVED_METADATA_READS: Record<string, string[]> = {
     "return rows.some(row => row.id === 'bones' && derivedStepKind(project, row) === 'rig') ? 'rig' : undefined;",
     "const turnStatus = (step: JsonObject) => step.id === 'turn' && step.phase === 'rig' ? journalStatus(step, 'rigging') : undefined;",
   ],
+  'progress-writers.ts': [
+    "const remedy = step.id === 'seethrough'",
+  ],
+  'step-plans.ts': [
+    "&& step === 'rigging' && (item.id === 'meshes' || item.id === 'turn')",
+  ],
 };
 
 function valueReadSites(file: string, lines: string[]): string[] {
@@ -273,10 +280,18 @@ function valueReadSites(file: string, lines: string[]): string[] {
 }
 
 test('#1373 a metadata exclusion does not hide a new value read of the same question', () => {
-  const metadata = DERIVED_METADATA_READS['derived-plan.ts']![1]!;
-  expect(valueReadSites('derived-plan.ts', [metadata])).toEqual([]);
-  expect(valueReadSites('derived-plan.ts', [metadata, "const value = resolvedValue(itemFor(ctx, 'turn'));"]))
-    .toEqual(['derived-plan.ts turn']);
+  for (const [file, line, question] of [
+    ['derived-plan.ts', 1, 'turn'],
+    ['progress-writers.ts', 0, 'seethrough'],
+    ['step-plans.ts', 0, 'meshes'],
+    ['step-plans.ts', 0, 'turn'],
+  ] as const) {
+    const metadata = DERIVED_METADATA_READS[file]?.[line];
+    ok(metadata, `Expected the metadata exclusion for ${file} ${question}`);
+    expect(valueReadSites(file, [metadata])).toEqual([]);
+    expect(valueReadSites(file, [metadata, `const value = resolvedValue(itemFor(ctx, '${question}'));`]))
+      .toEqual([`${file} ${question}`]);
+  }
 });
 
 test('#983 every source site that reads an interview value is listed in INTERVIEW_VALUE_READERS', () => {
@@ -311,7 +326,7 @@ const PARTS_PLAN = `${PLAN_TEXT}This is a standing character with an idle loop.
 The parts are projected from their core masks on a plain ground.
 `;
 
-test('#1379 next shows how to relay a plan-covered reference question from chat without waiting for it', () => {
+test('#1379/#1495 next offers plan chat until feedback is recorded on that proposal', () => {
   const dir = freshProject();
   const text = `${PARTS_PLAN}I will ask the owner whether they have reference material.\n`;
   proposeParts(dir, text);
@@ -335,9 +350,15 @@ test('#1379 next shows how to relay a plan-covered reference question from chat 
     '--said-at', saidAt, '--relayed-by', 'operator']).exit).toBe(0);
   expect(stepPlans(dir)[0]?.feedback).toMatchObject([{ source: 'owner chat, relayed', owner_words: ownerWords,
     by: 'owner', said_at: saidAt, relayed_by: 'operator' }]);
+  expect(nextProject(dir, testClock.now()).moves.some(move => move.field === field)).toBe(false);
 
   writeFileSync(join(dir, 'plans/parts.md'), PARTS_PLAN);
   expect(nextProject(dir, testClock.now()).moves.some(move => move.field === field)).toBe(false);
+  testClock.set(testClock.now() + 1_000);
+  proposeParts(dir, `${text}Keep the synthetic reference in the same folder.\n`);
+  expect(nextProject(dir, testClock.now()).moves.find(move => move.command?.startsWith('rig-create plan feedback parts ')))
+    .toMatchObject({ field: 'interview.step_plans[1].feedback' });
+  expect(stepPlans(dir)[0]?.feedback).toMatchObject([{ owner_words: ownerWords }]);
 });
 
 test('a current plan stops offering a covered question with a retained pending set', () => {
@@ -426,6 +447,67 @@ test('#983 an absent plan quote warns and re-recording a matching quote clears i
   expect(arr(arr(obj(project.interview).framing).map(obj).find(f => f.id === 'rig_type')?.history)).toHaveLength(1);
 });
 
+test('#1495 re-proposing rigging warns on retained meshes and turn bindings even when their quotes still match', () => {
+  const dir = freshProject();
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1_000);
+  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
+  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  const recordPath = join(dir, 'project.json');
+  const read = (): JsonObject => JSON.parse(readFileSync(recordPath, 'utf8'));
+  const rigging = read();
+  rigging.stage = 'rigging-interview';
+  writeFileSync(recordPath, JSON.stringify(rigging));
+  const propose = (id: string, text: string, stage = 'rigging'): void => {
+    const file = `plans/${id}.md`;
+    writeFileSync(join(dir, file), text);
+    testClock.set(testClock.now() + 1_000);
+    expect(planCommand(['propose', stage, dir, '--file', file, '--by', 'agent']).exit).toBe(0);
+  };
+  propose('motion', 'Keep a short synthetic idle loop.\n', 'motion');
+  const meshesQuote = 'Keep the synthetic mesh rigid.';
+  const turnQuote = 'Keep the painted view fixed.';
+  const original = `${meshesQuote}\n${turnQuote}\n`;
+  propose('rigging-v1', original);
+  testClock.set(testClock.now() + 1_000);
+  decide(dir, 'meshes', {}, meshesQuote);
+  decide(dir, 'turn', { mode: 'fixed' }, turnQuote);
+  const guides = (record: JsonObject) => arr(obj(record.interview).waypoints).map(obj)
+    .filter(item => item.id === 'meshes' || item.id === 'turn');
+  const initial = guides(read());
+  expect(initial.map(item => item.id).sort()).toEqual(['meshes', 'turn']);
+  const code = 'STEP_PLAN_VALUE_SUPERSEDED';
+  const report = () => checkProject(dir, undefined, { now: testClock.now() });
+  expect(report().warnings.map(warning => warning.code)).not.toContain(code);
+
+  propose('rigging-v2', `${original}Retain the narrow side margin.\n`);
+  const oldSha = stepPlans(dir).find(plan => plan.path === 'plans/rigging-v1.md')?.sha256;
+  const newSha = stepPlans(dir).find(plan => plan.path === 'plans/rigging-v2.md')?.sha256;
+  ok(typeof oldSha === 'string' && oldSha.length > 0, 'Expected the original rigging plan hash');
+  ok(typeof newSha === 'string' && newSha.length > 0, 'Expected the revised rigging plan hash');
+  expect(oldSha).not.toBe(newSha);
+  expect(guides(read())).toEqual(initial);
+  for (const item of initial) expect(obj(obj(item.guide).step_plan).sha256).toBe(oldSha);
+  const revised = report();
+  expect(revised.refusals).toEqual([]);
+  expect(revised.warnings.map(warning => warning.code)).not.toContain('STEP_PLAN_VALUE_UNSAID');
+  expect(revised.warnings.filter(warning => warning.code === code).map(warning => warning.path)).toEqual([
+    'interview.waypoints[meshes].guide.step_plan', 'interview.waypoints[turn].guide.step_plan',
+  ]);
+
+  testClock.set(testClock.now() + 1_000);
+  decide(dir, 'meshes', {}, meshesQuote);
+  decide(dir, 'turn', { mode: 'fixed' }, turnQuote);
+  expect(report().warnings.map(warning => warning.code)).not.toContain(code);
+  const refreshed = guides(read());
+  expect(refreshed.map(item => item.id).sort()).toEqual(['meshes', 'turn']);
+  for (const item of refreshed) {
+    expect(obj(obj(item.guide).step_plan).sha256).toBe(newSha);
+    const oldGuide = obj(initial.find(previous => previous.id === item.id)?.guide);
+    expect(arr(item.history)).toContainEqual(oldGuide);
+  }
+});
+
 function cli(argv: string[]): { code: number; stderr: string } {
   let stderr = '';
   const err = process.stderr.write.bind(process.stderr);
@@ -465,6 +547,31 @@ function preparePartsPlan(dir: string): void {
       '--rests-on', id, '--bar', 'the parts check passes']).code).toBe(0);
   }
 }
+
+test('#1495 pending compact seethrough warns until its prepared Layers are bound', () => {
+  const dir = freshProject();
+  writePackageJson(dir, 'synthetic-fresh');
+  expect(cli(['owner-language', 'set', 'en', dir]).code).toBe(0);
+  expect(cli(['input', 'painting', 'inputs/painting.png', dir, '--projects-root', join(dir, '..')]).code).toBe(0);
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1_000);
+  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
+  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  testClock.set(testClock.now() + 1_000);
+  expect(planCommand(['add', 'seethrough', dir, '--by', 'agent']).exit).toBe(0);
+
+  const check = () => checkProject(dir, undefined, { now: testClock.now(), readOnly: true });
+  const pending = check();
+  const warning = expect.objectContaining({ code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' });
+  expect(pending).toMatchObject({ ok: true, stage: 'parts', refusals: [], warnings: [warning] });
+  expect(pending.bound_layers).toBeUndefined();
+
+  cpSync(join(REPO, 'templates/example-current/inputs/layers'), join(dir, 'inputs/layers'), { recursive: true });
+  expect(check().warnings).toEqual([warning]);
+  testClock.set(testClock.now() + 1_000);
+  expect(cli(['derived', 'add', dir, '--source', 'inputs/painting.png', '--file', 'inputs/layers']).code).toBe(0);
+  expect(check()).toMatchObject({ ok: true, stage: 'parts', refusals: [], warnings: [], bound_layers: 'inputs/layers' });
+});
 
 test('#1423 compact add, revise and replace omit status and explicit progress refuses without writing', () => {
   testClock.set(Date.parse(DERIVED_PLAN_SINCE) + 1000);

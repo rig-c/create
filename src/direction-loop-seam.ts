@@ -1,6 +1,7 @@
 import { readFileSync } from './check-reads.ts';
 import { isObject, type Finding } from './check.ts';
 import { literalFile, sha256 } from './choices.ts';
+import { matchesPackedDuration } from './direction-clock.ts';
 import type { MotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { withProjectRestore } from './project-carry.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -10,8 +11,8 @@ export const COMPOSE_MODEL_PATH = 'check/build/skeleton.model.json';
 const idleRoot = 'check/idle_frames';
 const frameIndexPath = `${idleRoot}/frames.json`;
 const idleFps = 12;
-// Parts allows rounding between Core's exact period and the last sample on its idle frame grid.
-const timeSlack = 1e-9;
+// Parts checks that the final idle grid sample reaches the declared duration.
+const gridTimeSlack = 1e-9;
 const remedy = 'compose again with --loop-seam-bar and --loop-seam-cap using Parts and Core versions that retain the judged evidence, then record direction';
 
 const whole = (value: Json | undefined): value is number =>
@@ -93,9 +94,15 @@ export function directionLoopSeamFindings(
   }
   const period = seam.period;
   if (seam.animation !== 'idle' || set.animation !== 'idle' || seam.fps !== idleFps || set.fps !== idleFps
-    || !positive(period) || !positive(duration) || !positive(set.duration) || Math.abs(period - duration) > timeSlack
-    || Math.abs(period - set.duration) > timeSlack || Math.abs(set.duration - duration) > timeSlack) {
-    return invalid(seamPath, 'expected a positive idle period matching the composed take and retained idle frames at 12 fps');
+    || !positive(period) || !positive(duration) || !positive(set.duration)) {
+    return invalid(seamPath, 'expected an idle report and frame set at 12 fps with positive durations');
+  }
+  // The seam period comes from the packed animation. The frame sidecar carries the last grid time.
+  if (!matchesPackedDuration(duration, period)) {
+    return invalid(seamPath, 'the packed idle period does not match the declared take duration');
+  }
+  if (Math.abs(set.duration - duration) > gridTimeSlack) {
+    return invalid(seamPath, 'the last retained idle grid time does not match the declared take duration');
   }
   const warmup = seam.warmup;
   const recordedWarmup = seam.status === 'unjudged' ? (set.preroll ?? frames.preroll ?? 0) : set.preroll;

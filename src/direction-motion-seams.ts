@@ -1,4 +1,5 @@
 import { asArray, isObject } from './check.ts';
+import { matchesPackedDuration } from './direction-clock.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_MODEL_PATH } from './direction-loop-seam.ts';
 import { closed, directionFail, directionHash, hex } from './direction.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -95,14 +96,24 @@ export function readDirectionMotionSeams(input: {
   if (body.inventory_sha256 !== inventorySha256) return bad(inventoryPath, 'inventory bytes differ from the report SHA-256 digest');
 
   const inventory = readJson(inventoryBytes, projectPath(inventoryPath));
-  const count = Math.round(duration * fps) + 1;
-  if (!Number.isFinite(fps) || fps < 1 || !Number.isFinite(duration) || duration < 0 || count >= 0xffffffff
+  const packedDuration = inventory.duration;
+  if (!Number.isFinite(fps) || fps < 1 || !Number.isFinite(duration) || duration < 0
     || animation.trim() === '' || body.fps !== fps || body.animation !== animation) {
     return bad(reportPath, 'expected the recorded motion fps and composed animation with a valid sample schedule');
   }
-  if (inventory.spec !== inventorySpec || inventory.fps !== fps || inventory.duration !== duration || inventory.animation !== animation
-    || body.frame_count !== count || inventory.frame_count !== count || !Array.isArray(inventory.frames) || inventory.frames.length !== count) {
-    return bad(inventoryPath, `expected ${inventorySpec} for ${animation}, ${duration}s at ${fps} fps with ${count} frames`);
+  if (inventory.spec !== inventorySpec || inventory.fps !== fps || inventory.animation !== animation
+    || !finite(packedDuration) || packedDuration < 0) {
+    return bad(inventoryPath, `expected ${inventorySpec} for ${animation} at ${fps} fps with a finite nonnegative packed duration`);
+  }
+  const matchesDuration = Object.hasOwn(inventory, 'declared_duration')
+    ? inventory.declared_duration === duration
+    : matchesPackedDuration(duration, packedDuration);
+  if (!matchesDuration) return bad(inventoryPath, `expected a producer duration compatible with the declared take of ${duration}s`);
+  // Parts schedules from Core's packed timeline, even when the inventory also carries the declaration.
+  const count = Math.round(packedDuration * fps) + 1;
+  if (count >= 0xffffffff || body.frame_count !== count || inventory.frame_count !== count
+    || !Array.isArray(inventory.frames) || inventory.frames.length !== count) {
+    return bad(inventoryPath, `expected ${count} frames for ${animation}, ${packedDuration}s at ${fps} fps`);
   }
   const roster = input.framePaths === undefined ? undefined : new Set(input.framePaths);
   for (const [index, row] of inventory.frames.entries()) {

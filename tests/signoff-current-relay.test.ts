@@ -93,7 +93,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
   const canonical = { ...node, rebuild: { note: 'synthetic fixture', recorded: false } };
   const signed = {
     stage, checkpoint: null, by: 'owner', at: writtenAt, verbatim: words,
-    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator',
+    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator', relay_chronology_checked: true,
     target: { subject: `current.${kind}`, record_sha256: createHash('sha256').update(JSON.stringify(canonical)).digest('hex'), files_sha256: node.files_sha256 },
   };
   expect(JSON.parse(result.stdout)).toEqual(signed);

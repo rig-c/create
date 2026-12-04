@@ -129,7 +129,7 @@ test('plan feedback attaches relayed chat and Review comments to the plan it was
   testClock.set(testClock.now() + 1_000);
   expect(planCommand(['feedback', 'parts', dir, '--words-file', words, '--by', 'owner', '--said-at', saidAt, '--relayed-by', 'synthetic-relay']).exit).toBe(0);
   expect(stepPlans(dir)[0]!.feedback).toEqual([{ source: 'owner chat, relayed', owner_words: 'Keep the sleeves separate from the arms.',
-    by: 'owner', said_at: saidAt, relayed_by: 'synthetic-relay', at: testClock.iso() }]);
+    by: 'owner', said_at: saidAt, relayed_by: 'synthetic-relay', at: testClock.iso(), relay_chronology_checked: true }]);
 
   // A comment on the earlier plan stays with it after a new proposal.
   writeFileSync(join(dir, 'plans/parts.md'), `${PLAN_TEXT}Sleeves are their own parts.\n`);

@@ -10,7 +10,7 @@ import { collectBarAmendments, effectiveBar } from './plan-bar-amendments.ts';
 import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkCommentClosures, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
@@ -1417,6 +1417,16 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
+  if (comments.length > 0 && stage === 'accepted') {
+    const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
+    const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
+    const at = options.forwardWrite ? options.now : acceptedAt;
+    const open = openOutputCommentFinding(dir, comments, Number.isFinite(at) ? at : Infinity);
+    if (open) {
+      if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
+      else warnings.push(open);
+    }
+  }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {
     if (!isObject(raw) || raw.stage !== PARTS_REVIEW || isCurrentPartsSignoff(raw) || typeof raw.draft_id !== 'string') continue;

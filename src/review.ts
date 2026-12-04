@@ -30,6 +30,7 @@ import { join, resolve } from 'node:path';
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { literalFile } from './choices.ts';
+import { openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
 import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
@@ -309,6 +310,10 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
   const checked = checkProject(dir, project, { now, readOnly: true });
+  if (now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) {
+    const open = openOutputCommentFinding(dir, checked.comments ?? [], now);
+    if (open) refuse(open.code, open.message);
+  }
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
   const files = (node.files as JsonObject[]).map(file => {

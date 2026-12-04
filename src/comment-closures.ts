@@ -22,6 +22,7 @@ import { isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, reviewActBy } from './review-act.ts';
+import { shellWord } from './shell-word.ts';
 import { PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -31,6 +32,7 @@ const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
 export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
+export const OUTPUT_COMMENT_DISPOSITION_SINCE = '2026-12-04T04:00:00Z';
 
 export type CommentStatus = 'current' | 'earlier';
 
@@ -474,6 +476,34 @@ export interface CommentActMove {
   readonly act: string;
 }
 
+function commentCloseMoves(dir: string, view: NextComment, quote: (value: string) => string): CommentActMove[] {
+  if (view.closed || view.act_sha256 === null) return [];
+  if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
+  const field = `comments[${view.comment}]`;
+  const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
+  const move = { role: 'agent' as const, field, awaits: field };
+  return [{
+    ...move,
+    command: `${command} --after '<path>=<sha256>'`,
+    act: view.status === 'earlier'
+      ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
+      : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+  }, {
+    ...move,
+    command: `${command} --no-change --reason '<reason>'`,
+    act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
+  }];
+}
+
+export function openOutputCommentFinding(dir: string, comments: readonly NextComment[], through = Infinity): Finding | undefined {
+  const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && clock(view.at) <= through
+    ? commentCloseMoves(dir, view, shellWord) : []);
+  if (moves.length === 0) return;
+  const remedies = moves.map(move => `  project.json.${move.field}: ${move.command}`);
+  return { code: 'OUTPUT_COMMENT_OPEN', path: moves[0]!.field,
+    message: `Open recorded-output comments need a disposition. Run one close command for each comment:\n${remedies.join('\n')}` };
+}
+
 /**
  * Attach `comments` status views and moves for open output comments beside `next`'s progression moves.
  * Never removes or reorders advance or producer moves, and adds no human gate.
@@ -496,24 +526,7 @@ export function withCurrentComments<Report extends {
   const comments = projectCommentViews(dir, project, closed, true);
   if (comments.length === 0) return next;
 
-  const actMoves: CommentActMove[] = next.stage === PAUSED_STAGE ? [] : comments.flatMap((view): CommentActMove[] => {
-    if (view.closed || view.act_sha256 === null) return [];
-    if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
-    const field = `comments[${view.comment}]`;
-    const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
-    const move = { role: 'agent' as const, field, awaits: field };
-    return [{
-      ...move,
-      command: `${command} --after '<path>=<sha256>'`,
-      act: view.status === 'earlier'
-        ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
-        : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
-    }, {
-      ...move,
-      command: `${command} --no-change --reason '<reason>'`,
-      act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
-    }];
-  });
+  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => commentCloseMoves(dir, view, quote));
 
   const awaits = [...next.awaits];
   for (const move of actMoves) {

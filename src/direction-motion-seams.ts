@@ -105,9 +105,9 @@ export function readDirectionMotionSeams(input: {
     || !finite(packedDuration) || packedDuration < 0) {
     return bad(inventoryPath, `expected ${inventorySpec} for ${animation} at ${fps} fps with a finite nonnegative packed duration`);
   }
-  const matchesDuration = Object.hasOwn(inventory, 'declared_duration')
-    ? inventory.declared_duration === duration
-    : matchesPackedDuration(duration, packedDuration);
+  // A reported declaration must be the take's exactly, and the packed timeline must still cover it.
+  const matchesDuration = (!Object.hasOwn(inventory, 'declared_duration') || inventory.declared_duration === duration)
+    && matchesPackedDuration(duration, packedDuration);
   if (!matchesDuration) return bad(inventoryPath, `expected a producer duration compatible with the declared take of ${duration}s`);
   // Parts schedules from Core's packed timeline, even when the inventory also carries the declaration.
   const count = Math.round(packedDuration * fps) + 1;

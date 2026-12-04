@@ -114,5 +114,11 @@ test('#1517 allows a float32 step late and one 60 Hz frame early, and trusts the
   expect(bindModeledInventory(3.5, Math.fround(3.5 - 1 / 60), 43)).toBeDefined();
   expect(() => bindModeledInventory(3.5, Math.fround(3.5 - 1 / 60 - 2 * packedStepAt), 43)).toThrow(refused);
   expect(() => bindModeledInventory(3.5, Math.fround(3.5 - 1 / 12), 42)).toThrow(refused);
-  expect(bindModeledInventory(3.5, Math.fround(3.5 - 1 / 12), 42, 3.5)).toBeDefined();
+  // The exact declared field does not excuse a packed timeline outside the window.
+  expect(() => bindModeledInventory(3.5, Math.fround(3.5 - 1 / 12), 42, 3.5)).toThrow(refused);
+  expect(bindModeledInventory(3.5, Math.fround(3.5 - 1 / 60), 43, 3.5)).toBeDefined();
+});
+
+test('#1517 a declared 4 s take with a packed 2 s inventory is refused', () => {
+  expect(() => bindModeledInventory(4, 2, 25, 4)).toThrow(expect.objectContaining({ code: 'DIRECTION_MOTION_SEAMS_BINDING' }));
 });

@@ -575,6 +575,7 @@ test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FI
   const pending = nextProject(dir, now).moves;
   expect(pending).toContainEqual(expect.objectContaining({
     command: expect.stringContaining(`candidate open ${dir} --question post_composition --set ${optionSet.id}`),
+    act: expect.stringContaining('It runs until answered, so start it in the background.'),
   }));
   expect(pending).toContainEqual(expect.objectContaining({ role: 'human', act: expect.stringContaining('Fixed camera · 4 s') }));
   expect(pending).toContainEqual(expect.objectContaining({
@@ -619,7 +620,7 @@ test('#1235 Motion before direction and Parts scene after entry name only requir
   expect(withoutSeam.command).toBe(`(cd ${dir} && rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps '<frames-per-second>')`);
   expect(withoutSeam.command).not.toContain('--max');
   expect(withoutSeam.command).not.toContain('--poser');
-  expect(withoutSeam.act).not.toContain('--max');
+  expect(withoutSeam.act).toContain('--max defaults to 256 pixels on the long side');
   expect(withoutSeam.act).not.toContain('--poser');
   expect(withoutSeam.act).toContain('specs/motion/loop-seam.json');
   expect(withoutSeam.act).toContain('--loop-seam-bar');
@@ -630,7 +631,7 @@ test('#1235 Motion before direction and Parts scene after entry name only requir
   const withSeam = nextProject(dir, now).moves.find(move => move.field === 'current.motion')!;
   expect(withSeam.command).toBe(`(cd ${dir} && rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps '<frames-per-second>' --loop-seam-bar 8,0 --loop-seam-cap 12)`);
   expect(withSeam.act).toContain('with --loop-seam-bar and --loop-seam-cap from specs/motion/loop-seam.json');
-  expect(withSeam.act).not.toContain('--max');
+  expect(withSeam.act).toContain('--max defaults to 256 pixels on the long side');
   expect(withSeam.act).not.toContain('--poser');
 
   // Restore current.motion to reach the Parts scene authoring move (#1235.3).

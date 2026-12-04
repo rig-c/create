@@ -3588,5 +3588,7 @@ test('#773 a reopened rigging reports retired draft review and registration with
     field: 'current.rig', role: 'producer', command: expect.stringContaining('rig-parts rig --config'),
     act: expect.stringContaining('Draft bones, meshes, regions, motion with rig-parts propose'),
   }));
+  expect(withCurrent.moves.find(move => move.field === 'current.rig')?.act)
+    .toContain('With --cloth, --write-config must name a new file');
   expect(withCurrent.moves.some(move => move.command?.startsWith('rig-create rig-version '))).toBe(false);
 });

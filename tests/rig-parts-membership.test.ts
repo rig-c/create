@@ -6,7 +6,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { currentRecordHash, currentRigRun, isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
@@ -217,7 +217,10 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
   const dir = tempDir('rig-parts-split-review-');
   cpSync(EXAMPLE, dir, { recursive: true });
   const project = read(dir, 'project.json');
-  (project.current as Record<string, JsonObject>).rig!.parts_publication_required = true;
+  const rig = (project.current as Record<string, JsonObject>).rig!;
+  rig.parts_publication_required = true;
+  const signature = (project.signoffs as JsonObject[]).find(row => row.stage === 'rig-review')!;
+  (signature.target as JsonObject).record_sha256 = currentRecordHash(rig);
   const path = 'outputs/parts/rig/parts.json';
   const built = sha256(readFileSync(join(dir, path)));
   // A changed PNG can leave the manifest bytes themselves identical.
@@ -481,6 +484,7 @@ test('record rig and advance require both the publication and the owner relay', 
   expect(membership(stagedNext)).toEqual([expect.objectContaining({ path: RIG_STAGE,
     message: expect.stringContaining('the staged rig consumed') })]);
   expect(stagedNext.moves.some(move => move.command?.startsWith('rig-create advance motion '))).toBe(true);
+  rmSync(staged, { recursive: true });
   current.rig = legacyRig;
   write(dir, 'project.json', project);
   expect(membership(readCheck())).toEqual([expect.objectContaining({ code: CODE, path: 'current.rig' })]);
@@ -490,6 +494,7 @@ test('record rig and advance require both the publication and the owner relay', 
   expectMembershipRefusal(invokeAt(dir, AT, 'advance', 'motion'));
   expect(retainedNext.moves.some(move => move.command?.startsWith('rig-create advance '))).toBe(false);
 
+  stage();
   writeFileSync(join(root, 'retained.txt'), 'Only in the canonical tree.');
   let original = readFileSync(projectPath);
   const outputsBefore = treeDigest(join(dir, 'outputs'));

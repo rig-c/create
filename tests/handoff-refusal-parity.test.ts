@@ -11,7 +11,7 @@ import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
 import { choiceVerbatim, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
+import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, currentRecordHash, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { openCreateJob, openCurrentPublication } from '../src/job-host.ts';
 import { currentPartsPublicationVersion, JOB_BINDING_FILE, jobHash, jobPrivateRoot, publicationVersionHash, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
@@ -262,6 +262,14 @@ function plantPostPickChronology(dir: string, project: JsonObject, historical: b
   item.guide = historical ? valid : early;
 }
 
+function setPartsMembershipStamp(project: JsonObject, stamped: boolean): void {
+  const rig = obj(obj(project.current).rig);
+  if (stamped) rig.parts_publication_required = true;
+  else delete rig.parts_publication_required;
+  const signature = arr(project.signoffs).map(obj).find(row => row.stage === 'rig-review')!;
+  obj(signature.target).record_sha256 = currentRecordHash(rig);
+}
+
 const currentCases: [string, (dir: string, project: JsonObject) => void, FindingKey[]][] = [
   ['current post-composition pick chronology', (dir, project) => plantPostPickChronology(dir, project, false),
     [{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` }]],
@@ -279,7 +287,7 @@ const currentCases: [string, (dir: string, project: JsonObject) => void, Finding
   }, [OPEN_COMMENT]],
   ['Parts membership on a stamped rig', (dir, project) => {
     plantPartsMembership(dir, project);
-    obj(obj(project.current).rig).parts_publication_required = true;
+    setPartsMembershipStamp(project, true);
   }, [PARTS_MEMBERSHIP]],
 ];
 
@@ -299,7 +307,7 @@ test('handoff and check warn on Parts membership for an unstamped 3.0.0 rig reco
   const project = load(file);
   const rig = obj(obj(project.current).rig);
   expect(Date.parse(String(rig.at))).toBeGreaterThan(Date.parse('2026-12-04T05:00:00Z'));
-  delete rig.parts_publication_required;
+  setPartsMembershipStamp(project, false);
   plantPartsMembership(dir, project);
   save(file, project);
 

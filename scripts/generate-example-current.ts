@@ -11,6 +11,7 @@ import { CURRENT_EXAMPLE_GENERATOR } from '../src/generator-provenance.ts';
 import { initProject } from '../src/init.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { jobHostStateRoot } from '../src/job-outbox.ts';
+import { CURRENT_LIVE_MANIFEST } from '../src/job-publication.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
@@ -47,7 +48,9 @@ function jsonBytes(value: Json): string {
 function files(dir: string, root = dir): Map<string, Buffer> {
   const result = new Map<string, Buffer>();
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (dir === root && ['.git', 'scratch'].includes(entry.name)) continue;
+    // The live manifest points to the pre-acceptance record. The completed
+    // example retains its verified publication citation in project.json.
+    if (dir === root && ['.git', 'scratch', CURRENT_LIVE_MANIFEST].includes(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) for (const [name, bytes] of files(path, root)) result.set(name, bytes);
     else result.set(relative(root, path), readFileSync(path));

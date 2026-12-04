@@ -1532,7 +1532,6 @@ A nonempty recorded `not_applicable` list is returned separately in
 | `STEP_STATUS_UNLINKED` | a `status_history[]` entry's `from_status` is not the previous entry's `status` (`pending` for the first, or after a reopen or amendment that reset the step), an entry is dated before the one before it, or the step's `status` is not the last recorded status | preserve the history; record transitions through step-status (a reopen copies a hand-set status into `steps_before`, where `REOPEN_STEP_UNLINKED` reports it) |
 | `REOPEN_STEP_UNLINKED` | a `reopens[]` entry's `steps_before[]` status (`pending` when omitted) is not the status the step's `status_history[]` chain held at the reopen's `at`; steps with no history entry dated before the reopen, a malformed entry or reordered entries are not judged, and an entry tied with the reopen may fall on either side | restore the status the historical reopen recorded and use step-status for later transitions |
 
-The init writer records `generator_provenance` only for the generated worked example, to identify the generator and bind its registered painting digest; ordinary projects have no such record.
 `next`, `interview --check` and `handoff` print `generated example: publications are seeded` on stderr in both text and JSON modes when the record is present. JSON output and finding counts keep the same shape.
 A hand edit to `project.json` can add the record. That is a bypass like any hand edit and the commit history shows it. The record makes the claim named and checkable.
 

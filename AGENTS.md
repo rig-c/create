@@ -136,6 +136,9 @@ that comment exists. Codex's own review of it does not count.
    - The 0-warnings rule applies to `templates/example-current/`; the frozen
      numbered fixtures check at 0 refusals and only WARN `CREATE_PIN_MISMATCH`
      when running Create 2.x.
+   - The init writer records `generator_provenance` for the generated worked
+     example to identify the generator and bind its registered painting digest;
+     ordinary projects have no such record.
 6. **Writers refuse before they write.** A command that records into
    `project.json` validates with the same function the check uses, and a
    refused write leaves the file byte-identical.

@@ -11,6 +11,7 @@ import { commentEntry } from '../src/comment-record.ts';
 import { sha256 } from '../src/current.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE } from '../src/stage-progress.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
 import { run, tempDir } from './helpers.ts';
@@ -20,6 +21,7 @@ const RIG_CONFIG = 'specs/rig/config.json';
 const RIG_MODEL = 'outputs/rig/check/build/skeleton.model.json';
 const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
+const DIRECTION_UNPUBLISHED = { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' };
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -42,11 +44,13 @@ function checkedWithoutRefusals(dir: string): CheckReport {
   return report;
 }
 
-function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): void {
-  checkedWithoutRefusals(dir);
+function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []) {
+  const checkReport = checkedWithoutRefusals(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
-  expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
+  const handoffReport = JSON.parse(handedOff.stdout) as { ok: boolean; warnings?: Finding[] };
+  expect(handoffReport).toMatchObject({ ok: true, ...expectedHandoff });
+  return { checkReport, handoffReport };
 }
 
 function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): void {
@@ -143,6 +147,25 @@ test.each(currentCases)('handoff refusal report matches interview --check for %s
   plant(dir, project);
   save(file, project);
   expectParity(dir, expected);
+}, 15_000);
+
+test('stored unpublished current acceptance warns before the cutoff and refuses at it in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const acceptance = obj(arr(project.advances).at(-1));
+  expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted', post_not_passed: false });
+  const cutoff = Date.parse(ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE);
+
+  acceptance.at = new Date(cutoff - 1).toISOString();
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+  expect(findingKeys(handoffReport.warnings ?? [])).toContainEqual(DIRECTION_UNPUBLISHED);
+
+  acceptance.at = new Date(cutoff).toISOString();
+  save(file, project);
+  expectParity(dir, [DIRECTION_UNPUBLISHED]);
 }, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {

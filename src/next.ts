@@ -29,7 +29,7 @@ import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIR
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
+import { currentAdvanceOutputFinding, isPublishAdvanceStage, retainAdvanceDirectionPublication } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
 import { latestRigDraftVerdict } from './rig-draft-verdict.ts';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -67,7 +67,7 @@ import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-act
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs.ts';
-import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
+import { acknowledgedDirectionCitation, pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -88,6 +88,7 @@ import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
 import { bustLandmarkCommands, currentUsesBustVersion } from './review-bust.ts';
 import {
+  ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED,
   furthestStageSignoff,
   isSignoffIdentity,
   nextStepStatus,
@@ -940,6 +941,7 @@ function candidateAdvance(
   } else if (partsCheck) {
     return null;
   }
+  retainAdvanceDirectionPublication(dir, project, entry);
   clone.advances = [...asArray(clone.advances), entry];
   clone.stage = target;
   clone.stage_values = [...STAGE_VALUES];
@@ -1407,17 +1409,19 @@ function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string,
   };
 }
 
-function optionalCurrentOpenMove(
+function currentOpenMove(
   dir: string,
   project: JsonObject,
   report: CheckReport,
   kind: CurrentPublicationOutput,
+  required = false,
 ): NextMove | undefined {
   const path = `current.${kind}`;
   const node = isObject(project.current) ? project.current[kind] : undefined;
   if (!isObject(node)) return;
   if (kind === 'direction' && !asArray(node.built_from).filter(isObject).some(entry => entry.path === CURRENT_DIRECTION_PATH)) return;
-  if (report.refusals.some(r => r.path === path || r.path.startsWith(`${path}.`))) return;
+  if (report.refusals.some(r => r.code !== ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
+    && (r.path === path || r.path.startsWith(`${path}.`)))) return;
   if (report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === path)) return;
   const guidance = kind === 'rig'
     ? 'run the first open in the background; later opens publish into the running host and exit. Check the owner chat for this rig’s link and send it once if it has not already been shared. Continue without waiting for a reply.'
@@ -1427,7 +1431,8 @@ function optionalCurrentOpenMove(
     field: path,
     awaits: path,
     command: currentOpenCommand(dir, kind),
-    act: `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
+    act: required ? `Publish the recorded direction to Review before advancing to accepted. ${guidance}.`
+      : `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
   };
 }
 
@@ -3034,6 +3039,16 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
     const moves = [...layersMoves, ...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
+    if (stage === 'accepted' && currentPath && blockingHoles.length === 0
+      && blockingRefusals.every(finding => finding.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED)) {
+      const command = candidateAdvance(dir, project, 'accepted', now);
+      if (command) moves.push({ role: 'agent', field: 'stage', awaits: 'project.stage', command,
+        act: 'Record the accepted boundary again with the verified direction publication.' });
+      else if (!acknowledgedDirectionCitation(dir, project)) {
+        const publish = currentOpenMove(dir, project, report, 'direction', true);
+        if (publish) moves.push(publish);
+      }
+    }
     if (currentPath && stage !== PAUSED_STAGE && (stage === 'motion' || stageIndex(effectiveStage) >= stageIndex('post'))
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
@@ -3713,7 +3728,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           }
           const snapshot = currentPartsSnapshotMove(dir, project, now);
           if (snapshot) moves.push(snapshot);
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'parts');
+          const lookMove = currentOpenMove(dir, project, report, 'parts');
           if (lookMove) moves.push(lookMove);
         }
       } else if (hasLiveStageSignoff('parts-review')) {
@@ -3779,7 +3794,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (!hasOpenRigSteps && (!needsDraftVerdict || hasHistoryRig)) {
       if (currentPath && effectiveStage === 'rigging' && stage !== 'motion') {
         pushCurrentStageProgression();
-        const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+        const lookMove = currentOpenMove(dir, project, report, 'rig');
         if (lookMove) moves.push(lookMove);
       } else if (numberedReadOnly && effectiveStage === 'rigging' && stage !== 'motion' && rigN !== null) {
         const advCmd = candidateAdvance(dir, project, 'motion', now);
@@ -3797,7 +3812,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
       if (currentPath) {
         if (effectiveStage === 'rig-review') {
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+          const lookMove = currentOpenMove(dir, project, report, 'rig');
           if (lookMove && stage === 'motion') moves.push(lookMove);
           pushCurrentStageProgression();
           if (lookMove && stage !== 'motion') moves.push(lookMove);
@@ -3884,7 +3899,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
             act: 'advance stage from motion to direction',
           });
           if (currentPath) {
-            const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
+            const lookMove = currentOpenMove(dir, project, report, 'direction');
             if (lookMove) moves.push(lookMove);
           }
         }
@@ -3893,8 +3908,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (currentPath) {
         if (effectiveStage === 'direction-review' || stage === 'direction' && postNotPassed({ items: allItems })) {
           pushCurrentStageProgression();
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
-          if (lookMove) moves.push(lookMove);
+          const required = !postNotPassed({ items: allItems }) && !acknowledgedDirectionCitation(dir, project);
+          const lookMove = currentOpenMove(dir, project, report, 'direction', required);
+          if (lookMove) {
+            if (required) addAwait(lookMove.awaits);
+            moves.push(lookMove);
+          }
         }
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'direction-review') addCurrentReviewSignoff('direction-review');

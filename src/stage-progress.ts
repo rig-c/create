@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
 import { asArray, asString, collectItems, collectSignoffs, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type Ctx, type Finding } from './check.ts';
 import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
+import { acknowledgedDirectionCitation, currentDirectionPublicationVersion, isDirectionPublicationCitation } from './job-outbox.ts';
 import { derivedStatusReader, derivedStepKind, isCompactPlanStep, usesDerivedPlan } from './derived-plan.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, STAGE_VALUES, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
@@ -25,6 +27,10 @@ export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
 
 /** Dates missing stage-owned direction checks by the acceptance's own `at`. */
 export const ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = '2026-12-04T01:00:00Z';
+
+/** Dates the required current-direction publication by the acceptance's own `at`. */
+export const ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE = '2026-12-04T10:00:00Z';
+export const ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
 
 /** Dates the required painting declaration by the move into production rigging. */
 export const RIGGING_INTERVIEW_PAINTING_SINCE = '2026-11-22T00:00:00Z';
@@ -369,11 +375,31 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
       }
     }
   }
-  if (missing.length === 0) return;
-  const path = 'project.json.stage';
-  const finding = { code: 'ADVANCE_ACCEPTED_INCOMPLETE', path, message: `${path}: ${missing.join('. ')}.` };
-  if (forwardWrite) ctx.refusals.unshift(finding);
-  else if (at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
+  if (missing.length > 0) {
+    const path = 'project.json.stage';
+    const finding = { code: 'ADVANCE_ACCEPTED_INCOMPLETE', path, message: `${path}: ${missing.join('. ')}.` };
+    if (forwardWrite) ctx.refusals.unshift(finding);
+    else if (at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
+    else ctx.warnings.push(finding);
+  }
+  if (noPost) return;
+
+  const citation = move?.direction_publication;
+  if (isDirectionPublicationCitation(citation)) {
+    const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
+    if (forwardWrite) {
+      const verified = acknowledgedDirectionCitation(ctx.dir, ctx.project, citation.publication_id);
+      if (isDeepStrictEqual(citation, verified)) return;
+    } else if (isObject(direction) && (Date.parse(String(direction.at)) > at
+      || citation.version_sha256 === currentDirectionPublicationVersion(ctx.project))) {
+      // A newer direction does not replace the version the writer verified at acceptance.
+      return;
+    }
+  }
+  const path = 'current.direction';
+  const finding = { code: ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, path,
+    message: `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.` };
+  if (forwardWrite || at >= Date.parse(ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE)) ctx.refusals.push(finding);
   else ctx.warnings.push(finding);
 }
 

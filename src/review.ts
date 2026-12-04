@@ -37,6 +37,7 @@ import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget
 import { checkPreInterview } from './pre-interview.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { collectPassingBars, isUnmeasuredRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
@@ -332,6 +333,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     return { path, sha256: file.sha256 as string };
   });
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
+    || warning.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;

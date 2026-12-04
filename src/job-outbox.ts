@@ -4,7 +4,7 @@ import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import type { Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { JobModelSourceBinding, JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
 
@@ -30,11 +30,12 @@ export interface PackagePublicationResult {
 import { refuse } from './refusal.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
 import { isInterviewPublication, publicationIdentifier, type InterviewPublication, type PublishedInterviewSet } from './interview-publication.ts';
-import type { JsonObject } from './templates.ts';
+import type { Json, JsonObject } from './templates.ts';
 
 export const JOB_BINDING_FILE = '.rig-create-review-binding.json';
 export const JOB_OUTBOX_DIRECTORY = JOB_PRIVATE_DIRECTORY;
 const PRIVATE_TEMP_ROOT = realpathSync(tmpdir());
+const DIRECTION_SPEC_PATH = 'specs/direction/direction.json';
 export const jobHash = (bytes: string | Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 
 export interface JobIdentity {
@@ -194,17 +195,21 @@ export function ensureJobPrivateIgnores(root: string): Finding | undefined {
 
 export function privateDirectory(path: string): void {
   if (existsSync(path)) {
-    const info = lstatSync(path);
-    if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(path) !== path || (info.mode & 0o077)
-      || process.getuid && info.uid !== process.getuid()) {
-      refuse('JOB_PRIVATE_STORAGE_INVALID', 'project.json: private publication storage is unsafe; restore its owner-only real directory');
-    }
+    assertPrivateDirectory(path);
     return;
   }
   const parent = dirname(path);
   if (parent !== PRIVATE_TEMP_ROOT && basename(path) !== JOB_OUTBOX_DIRECTORY) privateDirectory(parent);
   mkdirSync(path, { mode: 0o700 });
   syncDirectory(parent);
+}
+
+function assertPrivateDirectory(path: string): void {
+  const info = lstatSync(path);
+  if (!info.isDirectory() || info.isSymbolicLink() || realpathSync(path) !== path || (info.mode & 0o077)
+    || process.getuid && info.uid !== process.getuid()) {
+    refuse('JOB_PRIVATE_STORAGE_INVALID', 'project.json: private publication storage is unsafe; restore its owner-only real directory');
+  }
 }
 
 function assertPrivateFile(path: string): void {
@@ -312,7 +317,7 @@ export function publicationVersionHash(bytes: Buffer, result: PublicationResult)
       const directionSpec = Array.isArray(node.built_from)
         ? node.built_from.find(
             (entry): entry is { path: string; sha256?: unknown } =>
-              entry !== null && typeof entry === 'object' && (entry as { path?: unknown }).path === 'specs/direction/direction.json',
+              entry !== null && typeof entry === 'object' && (entry as { path?: unknown }).path === DIRECTION_SPEC_PATH,
           )
         : undefined;
       return jobHash(JSON.stringify([selector.output, node.files, directionSpec ?? null]));
@@ -572,6 +577,71 @@ export function acknowledgedInterviewCitation(root: string, jobId: string, publi
   return { job_id: jobId, publication_id: publicationId, question: shown.questionId, set_id: shown.setId,
     option_set: { path: shown.path, sha256: shown.sha256 },
     ...(evidence?.publishedAt === undefined ? {} : { published_at: evidence.publishedAt }) };
+}
+
+export function currentDirectionPublicationVersion(project: JsonObject): string | null {
+  const direction = isObject(project.current) ? project.current.direction : undefined;
+  if (!isObject(direction)) return null;
+  const spec = asArray(direction.built_from).filter(isObject).find(entry => entry.path === DIRECTION_SPEC_PATH);
+  if (!isSha256(spec?.sha256)) return null;
+  return publicationVersionHash(Buffer.from(JSON.stringify({ current: { direction } })), {
+    path: 'review-live.json', selector: { kind: 'current', output: 'direction', record: '' },
+  });
+}
+
+function isSha256(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+type DirectionPublicationCitation = JsonObject & { publication_id: string; generation: number; version_sha256: string };
+
+export function isDirectionPublicationCitation(value: Json | undefined): value is DirectionPublicationCitation {
+  return isObject(value) && Object.keys(value).length === 7 && value.subject === 'current.direction'
+    && publicationIdentifier(value.job_id) && publicationIdentifier(value.publication_id)
+    && typeof value.generation === 'number' && Number.isSafeInteger(value.generation) && value.generation >= 0
+    && isSha256(value.request_sha256) && isSha256(value.record_sha256) && isSha256(value.version_sha256);
+}
+
+/** Resolve an acknowledgment only in the writer-bound job for this canonical project. */
+export function acknowledgedDirectionCitation(root: string, project: JsonObject, publicationId?: string): DirectionPublicationCitation | undefined {
+  const version = currentDirectionPublicationVersion(project);
+  if (version === null) return;
+  try {
+    root = realpathSync(root);
+    const binding = readWriterBinding(root);
+    if (!binding || binding.identity.root !== root || !publicationIdentifier(binding.jobId)) return;
+    const { jobId } = binding;
+    const privateRoot = jobPrivateRoot(root);
+    const directory = join(privateRoot, 'acknowledged-publications');
+    assertPrivateDirectory(privateRoot);
+    assertPrivateDirectory(directory);
+
+    const citationFor = (id: string): DirectionPublicationCitation | undefined => {
+      const receipt = readAcknowledgedPublication(root, jobId, id);
+      const selector = receipt?.result.selector;
+      if (!receipt || isRecordResult(receipt.result) || receipt.result.path !== 'review-live.json'
+        || selector?.kind !== 'current' || selector.output !== 'direction' || Object.keys(selector).length !== 3
+        || receipt.versionHash !== version) return;
+      const citation = { subject: 'current.direction', job_id: jobId, publication_id: id,
+        generation: receipt.generation, request_sha256: receipt.requestId,
+        record_sha256: selector.record, version_sha256: receipt.versionHash };
+      return isDirectionPublicationCitation(citation) ? citation : undefined;
+    };
+    if (publicationId !== undefined) return publicationIdentifier(publicationId) ? citationFor(publicationId) : undefined;
+
+    let latest: DirectionPublicationCitation | undefined;
+    for (const name of readdirSync(directory).sort()) {
+      if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+      try {
+        const stub = privateJson(join(directory, name)) as Partial<AcknowledgedPublication> | null;
+        if (stub?.jobId !== jobId || !publicationIdentifier(stub.publicationId)
+          || basename(acknowledgedPath(root, jobId, stub.publicationId)) !== name) continue;
+        const citation = citationFor(stub.publicationId);
+        if (citation && (!latest || citation.generation > latest.generation)) latest = citation;
+      } catch { /* An unreadable receipt cannot establish a publication. */ }
+    }
+    return latest;
+  } catch { return undefined; }
 }
 
 /** Retained current Parts publications, including older receipts that lack source evidence. */

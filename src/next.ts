@@ -1,4 +1,7 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
+import { readPartsManifest, type PartsFile } from '@rig-c/parts/src/parts.ts';
+import { readRequirements } from '@rig-c/parts/src/requirements.ts';
+import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
 import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
@@ -17,8 +20,8 @@ import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, type CurrentKind } from './current.ts';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
+import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, currentFileBinding, partsConfigPath, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
@@ -1519,8 +1522,37 @@ function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): st
   return amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
 }
 
+function buildRequirements(dir: string, config: string, spec: JsonObject): BuildRequirements | undefined {
+  const name = spec.requirements;
+  if (name === undefined) return {};
+  if (typeof name !== 'string' || !name.trim() || posix.isAbsolute(name)) return;
+  const path = posix.join(posix.dirname(config), name);
+  if (path === '.' || path === '..' || path.startsWith('../')) return;
+  if (!retouchPathExists(dir, path)) return { path };
+  try {
+    const file = literalFile(dir, path);
+    readFileSync(file);
+    return { path, value: withExternalCheckRead(() => readRequirements(file)) };
+  } catch { /* A bound file that cannot be read does not establish a missing declaration. */ }
+}
+
+function rigRequirementsParts(dir: string, project: JsonObject): PartsFile | undefined {
+  const path = `${outputRoot('parts')}/rig/parts.json`;
+  const binding = currentFileBinding(project, 'parts', path);
+  if (!binding || !producerHashMatches(dir, path, binding.sha256)) return;
+  try {
+    const file = literalFile(dir, path);
+    const manifest = withExternalCheckRead(() => readPartsManifest(file));
+    if (producerHashMatches(dir, path, binding.sha256)) return manifest;
+  } catch { /* Only the recorded producer manifest can establish Parts subjects. */ }
+}
+
+// Keep advice with its producer move until upstream and staging selection is done.
+const BUILD_ADVICE = Symbol('build requirements advice');
+type BuildMove = NextMove & { [BUILD_ADVICE]?: NextMove[] };
+
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
-  { flattenedPainting, splitOnly = false, partsVersion }: { flattenedPainting?: string; splitOnly?: boolean; partsVersion?: string } = {}): NextMove {
+  { flattenedPainting, splitOnly = false, partsVersion }: { flattenedPainting?: string; splitOnly?: boolean; partsVersion?: string } = {}): BuildMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1531,10 +1563,23 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     role: 'producer', field, awaits: field, command: null,
     act: `Preserve the combined build in ${from} at an unused path before staging a split rig from outputs/parts/rig.`,
   };
-  if (staged && hasStagedBuildCheck(dir, kind, from, now)) return {
-    ...currentOutputMove(dir, kind, shellWord, staged.config),
-    act: `Record the checked ${kind} in ${from} using its bound config.`,
+  const withAdvice = (move: NextMove, config: string, spec: JsonObject, requirements = buildRequirements(dir, config, spec)): BuildMove => {
+    const painting = asArray(project.inputs).filter(isObject).find(input => input.path === project.painting);
+    const recordedPainting = typeof project.painting === 'string' && producerHashMatches(dir, project.painting, painting?.sha256)
+      ? project.painting : undefined;
+    const parts = kind === 'rig' && isObject(project.current) && isObject(project.current.parts) ? project.current.parts : undefined;
+    const manifest = parts && rigRequirementsParts(dir, project);
+    const assembleConfig = manifest && parts && partsConfigPath(dir, parts);
+    const advice = requirementsDeclarationMoves({ kind, config, assembleConfig, spec, requirements, manifest,
+      painting: recordedPainting, staged: staged !== undefined });
+    return advice.length === 0 ? move : { ...move, [BUILD_ADVICE]: advice };
   };
+  if (staged && hasStagedBuildCheck(dir, kind, from, now)) {
+    const move = { ...currentOutputMove(dir, kind, shellWord, staged.config),
+      act: `Record the checked ${kind} in ${from} using its bound config.` };
+    const spec = staged.packed ? undefined : projectConfig(dir, staged.config);
+    return spec ? withAdvice(move, staged.config, spec) : move;
+  }
   if ((!staged && retouchPathExists(dir, from)) || staged?.packed) return {
     role: 'producer', field, awaits: field, command: null,
     act: `Inspect and preserve the incomplete or changed output in ${from}. Restore its matching run, config and green check or set it aside before building a fresh staging tree.`,
@@ -1564,7 +1609,10 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;
     }
-    return producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')} --out ${from}`, act);
+    const requirements = spec && config ? buildRequirements(dir, config, spec) : undefined;
+    const material = requirements?.value?.cut_material && requirements.path ? ` --requirements ${shellWord(requirements.path)}` : '';
+    const move = producer(`rig-parts assemble --source ${source} --full ${shellWord(full ?? '<full-layers>')}${headArg} --config ${shellWord(config ?? '<assemble-config.json>')}${material} --out ${from}`, act);
+    return spec && config ? withAdvice(move, config, spec, requirements) : move;
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
@@ -1573,18 +1621,20 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
     const spec = compatible ? projectConfig(dir, candidate) : undefined;
     const config = spec ? candidate : '<rig-config.json>';
-    return producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
+    const move = producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       splitOnly && config !== candidate
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
         : rigPreparation(spec).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
+    return spec ? withAdvice(move, candidate, spec) : move;
   }
   const spec = projectConfig(dir, staged.config);
   const requirements = spec?.requirements;
   const requirementsPath = typeof requirements === 'string' && !posix.isAbsolute(requirements)
     ? posix.join(posix.dirname(staged.config), requirements) : '<requirements-file>';
   const flag = requirements === undefined ? '' : ` --requirements ${shellWord(requirementsPath.startsWith('../') ? '<requirements-file>' : requirementsPath)}`;
-  return producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
+  const move = producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
     `Check the staged rig against ${flattenedPainting === undefined ? 'the recorded painting' : 'the opaque working copy of the recorded painting'} and the requirements named by its spec. Supply any requested check options that the spec leaves open.`);
+  return spec ? withAdvice(move, staged.config, spec) : move;
 }
 
 function rigPartsMembershipMoves(dir: string, project: JsonObject, report: CheckReport, now: number, flattenedPainting?: string): NextMove[] {
@@ -2576,6 +2626,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
   const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
   if (planChat) result = { ...result, moves: [...result.moves, planChat] };
+  result.moves = result.moves.flatMap(({ [BUILD_ADVICE]: advice, ...move }: BuildMove) => advice ? [...advice, move] : [move]);
   if (hasForwardRoute) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {

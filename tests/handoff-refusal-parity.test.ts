@@ -1001,6 +1001,7 @@ async function expectReviewAwait(dir: string, actId: string): Promise<void> {
   const report = JSON.parse(next.stdout) as NextReport;
   expect(report).toMatchObject({ stage: 'accepted', accepted: false });
   expect(report.awaits).toContain(`review_comments[${actId}]`);
+  expect(report.moves.map(move => move.command)).toContain(`rig-create job acts ${shellWord(dir)} --json --omit-images`);
   expect(report.moves.some(move => move.command?.includes(`--from-review ${actId}`))).toBe(true);
   expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
 }

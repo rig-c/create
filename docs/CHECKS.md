@@ -2136,13 +2136,15 @@ are never discounted.
 
 ### Listing finalized Review acts
 
-`job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
+`job acts [<dir>] [--json [--omit-images]] [--wait [--timeout-ms N]]` reads the bound live host's agent `next` events,
 using the same reader as publication ask reconciliation. It lists finalized
 acts absent from `project.json.review_acts` and signoff source identities,
 with their exact writer arguments/POSIX-quoted command. It never ingests, advances,
 creates a host or writes the project/binding/outbox. Empty lists succeed.
-By default, JSON uses the existing job-relative `path` and `sha256` references
-for comment crops. Use `job acts --json --include-images` to include inline PNGs.
+JSON includes inline comment crop PNGs by default. Use `job acts --json --omit-images`
+to replace the PNG bodies with `png_omitted: true` and keep the existing crop
+metadata, including any job-relative `path` and `sha256`. The old `--include-images`
+flag is still accepted with `--json` and has no effect.
 It also lists, as `ingested` in `--json` and as "already recorded" lines in
 text, the acts on the current publication's asks that `project.json` already
 holds: ask id, act id, kind, question or stage, `at`, and the `recorded` path

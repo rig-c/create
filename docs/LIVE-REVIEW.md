@@ -29,7 +29,7 @@ an optional signoff. Work proceeds through the checks and writers.
 
 ```sh
 rig-create job open [<dir>] --reviewer <id> --role owner|delegate --current <parts|rig|direction>
-rig-create job acts [<dir>] [--json [--include-images]] [--wait [--timeout-ms <ms>]]
+rig-create job acts [<dir>] [--json [--omit-images]] [--wait [--timeout-ms <ms>]]
 rig-create comment --from-review <actId> [<dir>]
 rig-create comment --close <index> [<dir>] --act-sha256 <hash> --after <path>=<hash>
 rig-create comment --close <index> [<dir>] --act-sha256 <hash> --no-change --reason <text> \
@@ -57,9 +57,10 @@ Waiting for a new act can return `JOB_NEXT_TIMEOUT` (exit 3). The JSON listing
 still shows the words and comments of historical acts whose ingestion
 writers have retired. See the [act codes](CHECKS.md#finalized-review-acts).
 
-By default, `job acts --json` reports comment crops using their existing
-`path` and `sha256` references, with paths relative to the Review job. Use
-`job acts --json --include-images` for the full legacy payload with inline PNGs.
+By default, `job acts --json` includes inline comment crop PNGs. `next` suggests
+`job acts --json --omit-images` for a smaller listing. It marks each omitted
+PNG with `png_omitted: true` and keeps the existing crop metadata, including any
+Review job-relative `path` and `sha256`. `--include-images` is a compatibility no-op.
 
 The versioned `review_job` stores the job ID and origin. The host installs
 its fetch grant in the private `.rig-create-review-binding.json` and checks

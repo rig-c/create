@@ -4293,7 +4293,7 @@ function boundJob(dir: string): boolean {
 
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
-  const readCommand = `rig-create job acts ${shellWord(dir)}`;
+  const readCommand = `rig-create job acts ${shellWord(dir)} --json --omit-images`;
   const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
   // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
   const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)

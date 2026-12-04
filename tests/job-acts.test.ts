@@ -1350,16 +1350,19 @@ test('#860 act@6 interview feedback preserves a rig point and check refuses an e
   expect(decoded.kind).toBe('interview-picks');
   expect(decoded.value).toMatchObject({ comments: [comment] });
   const beforeListing = snapshot(root);
-  const compact = await cli(root, ['job', 'acts', root, '--json']);
+  const compact = await cli(root, ['job', 'acts', root, '--json', '--omit-images']);
   expectExit0(compact);
   const submittedMark = comment.anchor.context.comment;
   const { png: inlinePng, ...crop } = submittedMark.crop;
   expect(compact.stdout.includes(inlinePng)).toBe(false);
-  const full = await cli(root, ['job', 'acts', root, '--json', '--include-images']);
+  const full = await cli(root, ['job', 'acts', root, '--json']);
   expectExit0(full);
   const fullResult = JSON.parse(full.stdout) as { acts: PendingJobAct[] };
   expect(fullResult.acts).toHaveLength(1);
   expect(JSON.stringify(fullResult.acts[0]!.value)).toBe(JSON.stringify(decoded.value));
+  const compatible = await cli(root, ['job', 'acts', root, '--json', '--include-images']);
+  expectExit0(compatible);
+  expect(compatible.stdout).toBe(full.stdout);
   const compactComment = { ...comment, anchor: { ...comment.anchor, context: { comment: {
     ...submittedMark, crop: { ...crop, png_omitted: true },
   } } } };
@@ -1481,7 +1484,7 @@ test('#1374 job acts summarizes ingested acts and keeps pending comments and com
   ].join('\n'));
 });
 
-test('#1374 job acts JSON adds no path for inline-only PNGs and leaves metadata-only crops unchanged', () => {
+test('#1515 job acts JSON keeps both PNGs by default and omits only their bodies on request', () => {
   const text = 'The quoted prefix data:image/png;base64, is owner text.';
   const sha256 = 'a'.repeat(64);
   const nativeCrop = { path: `comment-crops/${sha256}.png`, sha256, width: 4, height: 4 };
@@ -1491,14 +1494,18 @@ test('#1374 job acts JSON adds no path for inline-only PNGs and leaves metadata-
     args: ['comment', '--from-review', 'pending-act'], command: 'rig-create comment --from-review pending-act' } as const;
   const listing = (value: JsonObject) => ({ acts: [{ ...pending, args: [...pending.args], value: value as PendingJobAct['value'] }], asked: 0 });
   const metadataOnly = listing({ comments: [comment] });
-  expect(jobActsJson(metadataOnly)).toBe(JSON.stringify(metadataOnly));
+  expect(jobActsJson(metadataOnly, true)).toBe(JSON.stringify(metadataOnly));
 
   const inlinePng = 'data:image/png;base64,iVBORw0KGgo=';
-  const withImage = listing({ comments: [{ ...comment, anchor: { ...comment.anchor, crop: { ...crop, png: inlinePng } } }] });
-  expect(jobActsJson(withImage)).toBe(JSON.stringify(listing({ comments: [{
-    ...comment, anchor: { ...comment.anchor, crop: { ...crop, png_omitted: true } },
+  const withImage = listing({ comments: [{ ...comment, anchor: {
+    ...comment.anchor, crop: { ...crop, png: inlinePng }, nativeCrop: { ...nativeCrop, png: inlinePng },
+  } }] });
+  expect(jobActsJson(withImage)).toBe(JSON.stringify(withImage));
+  expect(jobActsJson(withImage, true)).toBe(JSON.stringify(listing({ comments: [{
+    ...comment, anchor: {
+      ...comment.anchor, crop: { ...crop, png_omitted: true }, nativeCrop: { ...nativeCrop, png_omitted: true },
+    },
   }] })));
-  expect(jobActsJson(withImage, true)).toBe(JSON.stringify(withImage));
 });
 
 test('merged record-mode host lists finalized picks and its printed writer command ingests them', async () => {

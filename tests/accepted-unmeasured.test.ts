@@ -538,8 +538,8 @@ test.each([
   expect(handoff.exit).toBe(outcome === 'refuse' ? 1 : 0);
   const report = obj(JSON.parse(handoff.stdout));
   expect(report.ok).toBe(checked.ok);
-  expect(report.warnings ?? []).toEqual(checked.warnings);
-  expect(report.refusals ?? []).toEqual(checked.refusals);
+  expect<unknown>(report.warnings ?? []).toEqual(checked.warnings);
+  expect<unknown>(report.refusals ?? []).toEqual(checked.refusals);
 
   const text = handoffCommand([dir], now);
   expect(text.exit).toBe(handoff.exit);

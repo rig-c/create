@@ -1334,7 +1334,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
     for (const step of steps) {
       const finding = producerBarFinding(dir, project, step.record, options.now);
-      if (!finding) continue;
+      // An unavailable reading is already the current output's own finding at the same path.
+      if (!finding || [...refusals, ...warnings].some(seen => seen.code === finding.code && seen.path === finding.path)) continue;
       const stageBound = step.phase === 'post' ? 'direction' : step.id === 'motion' ? 'motion' : 'rigging';
       const crossed = cursor !== undefined && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) > STAGE_VALUES.indexOf(stageBound);
       if (step.record.status === 'done' || crossed) refusals.push(finding);

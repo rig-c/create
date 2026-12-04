@@ -179,3 +179,38 @@ test('typed bar replay is idempotent, conflicting replay refuses, and a new gene
   }];
   expect(producerBarFinding(dir, p, step, EXAMPLE_NOW)).toBeUndefined();
 });
+
+/** A motion-stage project whose motion step carries a typed owner rule; returns the bar-amend arguments. */
+function ruledMotion(dir: string): string[] {
+  const draft = project(dir);
+  draft.stage = 'motion';
+  delete obj(draft.current).motion;
+  delete obj(draft.current).direction;
+  draft.advances = arr(draft.advances).filter(row => ['rigging', 'motion'].includes(String(obj(row).stage)));
+  write(dir, 'project.json', draft);
+  for (const [name, text] of [['reason', 'Use a numeric producer bar.'], ['quote', 'Use two output pixels.'], ['bar', 'Measure the tip sway.']]) {
+    writeFileSync(join(dir, name!), text!);
+  }
+  write(dir, 'rule.json', rule);
+  const args = ['bar-amend', 'motion', dir, '--by', 'operator', '--reason-file', join(dir, 'reason'),
+    '--quote-file', join(dir, 'quote'), '--bar-file', join(dir, 'bar'), '--rule-file', join(dir, 'rule.json'), '--json'];
+  expect(planCommand(args, EXAMPLE_NOW).exit).toBe(0);
+  return args;
+}
+
+test('an unavailable reading under an active owner rule is one finding in check and one move in next', () => {
+  const dir = copy();
+  ruledMotion(dir);
+  stageReport(dir, { ...samples, status: 'PASS', excursion_px: 2 });
+  expect(record(dir).exit).toBe(0);
+  const reportPath = `${RIG}/${REPORT}`;
+  const report = read(dir, reportPath);
+  delete report.visible_sway;
+  write(dir, reportPath, report);
+  const field = 'current.rig.report.visible_sway';
+  const checked = check(dir);
+  const sway = [...checked.refusals, ...checked.warnings].filter(finding => finding.code.startsWith('VISIBLE_SWAY_'));
+  expect(sway).toEqual([expect.objectContaining({ code: 'VISIBLE_SWAY_STALE', path: field })]);
+  const next = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout);
+  expect(arr(next.moves).map(obj).filter(move => move.field === field)).toHaveLength(1);
+});

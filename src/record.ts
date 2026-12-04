@@ -1008,6 +1008,11 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(replacement ? { replacement: replacement.replacement } : {}),
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
+    // An identical re-record of an earlier-release rig keeps the stored node, so a signoff bound to it stays valid.
+    if (kind === 'rig' && priorNode && !Object.hasOwn(priorNode, 'parts_publication_required')) {
+      const { parts_publication_required: _stamp, ...unstamped } = node;
+      if (isDeepStrictEqual(unstamped, priorNode)) delete node.parts_publication_required;
+    }
     const ledgerReport = options['--ledger-report'];
     const verifyLedger = kind === 'parts' ? recordCurrentPartsLedger(dir, project, node, ledgerReport, now) : undefined;
     const previousBuiltFrom = priorNode && Array.isArray(priorNode.built_from)

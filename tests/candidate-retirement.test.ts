@@ -565,6 +565,34 @@ test('#1171 identical rig and motion re-records preserve live candidate links an
   }
 }, TIMEOUT_MS);
 
+test('an identical re-record keeps an unstamped earlier-release rig node and its signoff', async () => {
+  const { root } = candidateFixture({ legacyTiming: true });
+  const before = obj(obj(record(root).current).rig);
+  expect(Object.hasOwn(before, 'parts_publication_required')).toBe(false);
+  const at = Date.parse(String(before.at));
+  const findings = () => {
+    const { refusals, warnings } = checkProject(root, undefined, { now: at });
+    return { refusals, warnings };
+  };
+  const checked = findings();
+  const result = await runCli(root, stageRecord(root, 'rig', undefined, String(before.built_by)), undefined, undefined, at);
+  expect(result.exit, result.stderr).toBe(0);
+  const after = obj(obj(record(root).current).rig);
+  expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+  expect(findings()).toEqual(checked);
+}, TIMEOUT_MS);
+
+test('a changed re-record of an unstamped earlier-release rig still stales its signoff', async () => {
+  const { root } = candidateFixture({ legacyTiming: true });
+  const before = obj(obj(record(root).current).rig);
+  expect(Object.hasOwn(before, 'parts_publication_required')).toBe(false);
+  const bytes = readFileSync(join(root, 'project.json'));
+  const result = await runCli(root, stageRecord(root, 'rig', 'model', String(before.built_by)), undefined, undefined, Date.parse(String(before.at)));
+  expect(result.exit).not.toBe(0);
+  expect(result.stderr).toContain('SIGNOFF_TARGET_STALE');
+  expect(readFileSync(join(root, 'project.json'))).toEqual(bytes);
+}, TIMEOUT_MS);
+
 test('#1171 record motion refuses during candidate compose and retry drains both live batches', async () => {
   const f = retirementProject(true);
   const { root } = f;

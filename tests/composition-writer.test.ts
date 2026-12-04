@@ -334,9 +334,11 @@ test('public next commands seal the pick, stage and compose with Parts, then rec
   const execute = (fragment: string, expectedSkip = false) => {
     const move = next().find(entry => entry.command?.includes(fragment));
     expect(move).toBeDefined();
-    const result = run(['sh', '-c', move!.runnable_command ?? move!.command!], f.dir, env);
-    expect(result.code, result.stdout + result.stderr).toBe(expectedSkip ? 1 : 0);
-    if (expectedSkip) expect(result.stdout).toMatch(/^bound motion seams: SKIP — /m);
+    const command = move!.runnable_command ?? move!.command!;
+    const result = run(['sh', '-c', command], f.dir, env);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    if (expectedSkip) expect(result.stdout).toMatch(/^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/m);
+    return command;
   };
   execute('--from-composition');
   expect(next().some(move => move.command?.includes('scene stage-compose') && move.command.includes(' && rig-parts compose '))).toBe(true);
@@ -347,11 +349,15 @@ test('public next commands seal the pick, stage and compose with Parts, then rec
   expect(next().some(move => move.command?.includes('rig-create record direction '))).toBe(false);
   expect(treeDigest(staged)).toEqual(stale);
   rmSync(staged, { recursive: true });
-  execute('rig-parts compose ', true);
+  const compose = execute('rig-parts compose ', true);
   const bundle = join(staged, 'motion-seams');
   const heldBundle = join(f.dir, 'scratch/motion-seams');
   renameSync(bundle, heldBundle);
   const unattested = treeDigest(staged);
+  const guard = compose.indexOf(' && (status=0; receipt=$(');
+  expect(guard).toBeGreaterThan(0);
+  const refused = run(['sh', '-ec', compose.slice(guard + ' && '.length, -1)], f.dir, env);
+  expect(refused).toMatchObject({ code: 1, stdout: expect.stringContaining('COMPOSE_MOTION_SEAMS_BINDING'), stderr: '' });
   const holds = next().filter(move => move.command === null).map(move => move.act);
   expect(holds).toContainEqual(expect.stringMatching(/DIRECTION_MOTION_SEAMS_MISSING:.*Preserve outputs\/direction\.next/));
   expect(treeDigest(staged)).toEqual(unattested);

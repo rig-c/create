@@ -599,7 +599,7 @@ function directionRebuildSteps(dir: string, target: string, quote: ShellWord, no
   const seamFlag = requireMotionSeams ? ` with --motion-seams ${request}` : '';
   steps.push(`Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target}${seamFlag}.`);
   if (requireMotionSeams) {
-    steps.push(`Verify with rig-parts compose --verify-motion-seams ${quote(target)} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints "bound motion seams: SKIP" on stdout. For other verification failures, inspect the Parts diagnostics before recording.`);
+    steps.push(`Verify with rig-parts compose --verify-motion-seams ${quote(target)} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints the "bound motion seams: SKIP" receipt with its reason, verified frame count and binding SHA-256 on stdout. For other verification failures, inspect the Parts diagnostics before recording.`);
   }
   return steps.join(' ');
 }

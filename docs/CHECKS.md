@@ -2232,6 +2232,9 @@ acceptance and handoff without a check warning. A bound PASS
 judges only the composed PNG inventory. It supplies no verdict for the
 separate Core motion render. With a Parts build that supports the bundle,
 `next` prints the compose and verify commands using the recorded motion fps.
+The issued command succeeds on a bound PASS or when the verifier exits 1
+with a complete bound SKIP receipt on stdout. Other producer failures retain
+their exit status. The verifier's stdout and stderr are preserved.
 For composition-specific requirements, prepare
 `specs/direction/requirements.json` with composed slot names. `next`
 passes this file to Parts when present. The rig-stage requirements can

@@ -117,7 +117,7 @@ function directionWriters(dir: string, scene: string): string {
   return `Run rig-create scene write ${dir} --compose-scene ${scene}, then rig-create direction write ${dir} --file '<intent.json>'. `
     + `Read the idle fps from the frame manifest sealed by the new scene. Write ${request} with spec rig-parts-motion-seams-request/1, animation idle, and that numeric fps. `
     + `Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target} with --motion-seams ${request}. `
-    + `Verify with rig-parts compose --verify-motion-seams ${target} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints "bound motion seams: SKIP" on stdout. For other verification failures, inspect the Parts diagnostics before recording. `
+    + `Verify with rig-parts compose --verify-motion-seams ${target} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints the "bound motion seams: SKIP" receipt with its reason, verified frame count and binding SHA-256 on stdout. For other verification failures, inspect the Parts diagnostics before recording. `
     + `After rebuilding, run rig-create record direction ${dir} --from ${target} --direction specs/direction/direction.json.`;
 }
 
@@ -1006,7 +1006,7 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   // The guidance leaves other compose arguments to the operator. Use the public example's recipe.
   put(dir, request, { spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps: 2 });
   run(`${compose} --scene specs/direction/compose-scene.json --out ${shellWord(target)} ${seam} --motion-seams ${shellWord(request)}`);
-  expect(run(verify, 1)).toMatch(/^bound motion seams: SKIP — /m);
+  expect(run(verify, 1)).toMatch(/^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/m);
   run(record);
   expect(readObject(dir, `outputs/direction/${MOTION_SEAMS_REPORT}`)).toMatchObject({ fps: 2 });
 

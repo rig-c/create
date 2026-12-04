@@ -457,7 +457,10 @@ test('#1111 next routes an adopted direction redo and its offered writer closes 
     expectDirectionOnly(compose);
     const composeCommand = compose.moves.find(move => move.field === 'current.direction')?.command;
     expect(composeCommand).toContain(JSON.stringify(request));
-    expect(composeCommand).toEndWith(` --motion-seams ${requestPath} && rig-parts compose --verify-motion-seams ${from} --motion-seams ${requestPath})`);
+    expect(composeCommand).toEndWith(` --motion-seams ${requestPath}`
+      + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${from} --motion-seams ${requestPath}; status=$?; printf .; exit "$status") || status=$?; `
+      + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
+      + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
     expect(compose.moves).toContainEqual(expect.objectContaining({ field: 'current.direction',
       command: expect.stringContaining(`rig-parts compose --scene ${composeScene} --out outputs/direction.next`),
       act: expect.stringContaining('project.json.versions[v4].verdicts[0]') }));

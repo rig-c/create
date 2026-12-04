@@ -196,7 +196,7 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   expect(compose).toContain('rig-parts compose --scene specs/direction/compose-scene.json --out outputs/direction.next');
   expect(compose).not.toContain('--loop-seam');
   const requestFlag = ` --motion-seams ${directionFrom}.motion-seams-request.json`;
-  expect(compose).toContain(`--out ${directionFrom}${requestFlag} && rig-parts compose --verify-motion-seams `);
+  expect(compose).toContain(`--out ${directionFrom}${requestFlag} && (status=0; receipt=$(rig-parts compose --verify-motion-seams `);
   const judgedCompose = compose.replace(requestFlag, directionSeamArgs);
   put(dir, `${directionFrom}/scene.json`, { partial: true });
   expect(outputMove(dir, 'direction').command).toBe(compose);
@@ -282,7 +282,7 @@ test('#1449 next offers optional physics-on seam guidance for an unbudgeted curr
 
   put(dir, budgetPath, { channel_delta: 8, pixels_above: 0, warmup_cap: 12 });
   const budgeted = outputMove(dir, 'direction');
-  expect(budgeted.command).toContain(`--out ${directionFrom}${directionSeamArgs} && rig-parts compose --verify-motion-seams `);
+  expect(budgeted.command).toContain(`--out ${directionFrom}${directionSeamArgs} && (status=0; receipt=$(rig-parts compose --verify-motion-seams `);
   expect(budgeted.act).not.toContain(leadIn);
   expect(budgeted.act).not.toContain(budgetPath);
 });
@@ -331,7 +331,7 @@ test('#1073 next offers a replacement compose when recorded direction is refused
   const next = nextProject(dir, EXAMPLE_NOW);
   expect(next.refusals.map(finding => finding.code)).toEqual(['DIRECTION_LOOP_SEAM_MISSING']);
   expect(next.moves.find(move => move.field === 'current.direction')?.command)
-    .toContain(`--out ${directionFrom}${directionSeamArgs} && rig-parts compose --verify-motion-seams `);
+    .toContain(`--out ${directionFrom}${directionSeamArgs} && (status=0; receipt=$(rig-parts compose --verify-motion-seams `);
 });
 
 test('#1386 next offers a replacement compose when recorded direction lacks motion-seams evidence', () => {

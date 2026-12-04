@@ -29,6 +29,7 @@ const build = 'derived/compose-character';
 const seamFlags = ['--loop-seam-bar', '8,0', '--loop-seam-cap', '12'];
 const partsCli = Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/bin/rig-parts.cjs'));
 const idleSeamRequest = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
+const verifiedSkip = /^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/m;
 
 function legacyFixture(mutate?: Mutate, root = tempDir('rig-create-test-')) {
   const dir = join(root, 'project');
@@ -151,7 +152,10 @@ function prepare(dir: string) {
   const from = /--out (outputs\/direction\.next-[a-f0-9]{64}) /.exec(command ?? '')?.[1];
   expect(from, JSON.stringify(ready.moves)).toBeDefined();
   const request = `${from}.motion-seams-request.json`;
-  expect(command).toBe(`(cd ${dir} && printf '%s\\n' '${idleSeamRequest}' > ${request} && rig-parts compose --scene ${scenePath} --out ${from} ${seamFlags.join(' ')} --motion-seams ${request} && rig-parts compose --verify-motion-seams ${from} --motion-seams ${request})`);
+  expect(command).toBe(`(cd ${dir} && printf '%s\\n' '${idleSeamRequest}' > ${request} && rig-parts compose --scene ${scenePath} --out ${from} ${seamFlags.join(' ')} --motion-seams ${request}`
+    + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${from} --motion-seams ${request}; status=$?; printf .; exit "$status") || status=$?; `
+    + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
+    + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
   return from!;
 }
 
@@ -192,8 +196,8 @@ test('a strength-only rebuild carries timing, verifies the pair through real Par
   const command = composeMove(nextProject(dir, EXAMPLE_NOW))?.command;
   expect(command).toBeString();
   const result = printedMoveRunner(dir)(command!, EXAMPLE_NOW);
-  expect(result.exitCode, `${result.stdout}${result.stderr}`).toBe(1);
-  expect(result.stdout.toString()).toMatch(/^bound motion seams: SKIP — /m);
+  expect(result.exitCode, `${result.stdout}${result.stderr}`).toBe(0);
+  expect(result.stdout.toString()).toMatch(verifiedSkip);
   const green = nextProject(dir, EXAMPLE_NOW);
   expect(reasks(green)).toEqual([]);
   expect(warning(green)).toContain('camera_depth carried (');
@@ -900,8 +904,8 @@ function windAmendmentWalk(withReplacements: boolean) {
       .replace("'<frames-per-second>'", '1');
     const run = runPrinted(filled, tick());
     if (composing) {
-      expect(run.exitCode, `${filled}\n${run.stdout}${run.stderr}`).toBe(1);
-      expect(run.stdout.toString()).toMatch(/^bound motion seams: SKIP — /m);
+      expect(run.exitCode, `${filled}\n${run.stdout}${run.stderr}`).toBe(0);
+      expect(run.stdout.toString()).toMatch(verifiedSkip);
     } else if (run.exitCode !== 0) {
       throw new Error(`Wind amendment walk failed at ${report.effective_stage}: ${filled} (exit ${run.exitCode})\n${run.stdout}${run.stderr}\n${printed}`);
     }
@@ -1005,9 +1009,9 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
     .filter(row => row.code === 'OUTPUT_STALE').map(row => row.path);
   const execute = (command: string, report: ReturnType<typeof nextProject>) => {
     const run = runPrinted(command, now += 1000);
-    const composing = command.includes(' && rig-parts compose --verify-motion-seams ');
-    expect(run.exitCode, `${command}\n${run.stdout}${run.stderr}\n${formatNext(report)}`).toBe(composing ? 1 : 0);
-    if (composing) expect(run.stdout.toString()).toMatch(/^bound motion seams: SKIP — /m);
+    const composing = command.includes(' && rig-parts compose --scene ');
+    expect(run.exitCode, `${command}\n${run.stdout}${run.stderr}\n${formatNext(report)}`).toBe(0);
+    if (composing) expect(run.stdout.toString()).toMatch(verifiedSkip);
   };
   const accepted = (report: ReturnType<typeof nextProject>) => {
     expect(report, formatNext(report)).toMatchObject({

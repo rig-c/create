@@ -2147,8 +2147,15 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       const request = shellWord(`${from}.motion-seams-request.json`);
       const json = JSON.stringify({ spec: MOTION_SEAMS_REQUEST_SPEC, animation: 'idle', fps });
       const requirementFlag = requirements ? ` --requirements ${shellWord(requirements)}` : '';
-      compose = `printf '%s\\n' ${shellWord(json)} > ${request} && ${compose}${requirementFlag} --motion-seams ${request} && rig-parts compose --verify-motion-seams ${shellWord(from)} --motion-seams ${request}`;
-      motionSeamsNote = ` Verify the composed idle at ${fps} fps. Run next after a bound PASS to get the record command. If verification exits 1 and prints "bound motion seams: SKIP" on stdout, run next to record the reason as unmeasured. For other verification failures, inspect the Parts diagnostics before recording.`;
+      const verify = `rig-parts compose --verify-motion-seams ${shellWord(from)} --motion-seams ${request}`;
+      const verifiedSkip = '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$';
+      // Leave stderr live. The sentinel keeps command substitution from stripping stdout's trailing newlines.
+      // Leave the assignment unquoted so the project command renderer can qualify the nested Parts tool.
+      const verifyCommand = `(status=0; receipt=$(${verify}; status=$?; printf .; exit "$status") || status=$?; `
+        + 'receipt=${receipt%.}; printf \'%s\' "$receipt"; '
+        + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '${verifiedSkip}'; printf .)" ]; then exit 0; fi; exit "$status")`;
+      compose = `printf '%s\\n' ${shellWord(json)} > ${request} && ${compose}${requirementFlag} --motion-seams ${request} && ${verifyCommand}`;
+      motionSeamsNote = ` Verify the composed idle at ${fps} fps. After a bound PASS or verified SKIP, run next to get the record command. A verified SKIP records the reason as unmeasured. If the command fails, inspect the Parts diagnostics before recording.`;
     } catch (error) {
       if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
       return { role: 'producer', field, awaits: field, command: null, act: `${error.code}: ${error.message}.` };

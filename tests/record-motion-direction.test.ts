@@ -885,13 +885,17 @@ describe('#992 real compose from next in two folders', () => {
     );
     expect(producerMove?.command).toBeDefined();
     const composeCommand = producerMove!.command!;
-    expect(composeCommand).toContain(' --motion-seams outputs/direction.next.motion-seams-request.json');
-    expect(composeCommand).toContain(' && rig-parts compose --verify-motion-seams outputs/direction.next ');
-    const verification = run(['sh', '-c', composeCommand], repo, env);
-    expect(verification.code, `${verification.stdout}\n${verification.stderr}`).toBe(1);
-    expect(verification.stdout).toMatch(
-      /^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}$/m,
+    const request = `${directionFrom}.motion-seams-request.json`;
+    expect(composeCommand).toContain(` --motion-seams ${request}`);
+    expect(composeCommand).toContain(`receipt=$(rig-parts compose --verify-motion-seams ${directionFrom} --motion-seams ${request};`);
+    const composed = run(['sh', '-ec', composeCommand], repo, env);
+    expect(composed.code, `${composed.stdout}\n${composed.stderr}`).toBe(0);
+    const rawVerification = run(['rig-parts', 'compose', '--verify-motion-seams', directionFrom, '--motion-seams', request], targetDir, env);
+    expect(rawVerification.code, `${rawVerification.stdout}\n${rawVerification.stderr}`).toBe(1);
+    expect(rawVerification.stdout).toMatch(
+      /^bound motion seams: SKIP — (?:NO_DECLARED_PAIRS|INCOMPLETE), \d+ verified frame\(s\); binding SHA-256 [a-f0-9]{64}\n$/,
     );
+    expect(composed.stdout).toEndWith(rawVerification.stdout);
 
     const afterCompose = nextProject(targetDir, now);
     expect(afterCompose.refusals).toEqual([]);

@@ -445,7 +445,10 @@ test.each([
     }
     const request = `${from}.motion-seams-request.json`;
     const seamRequest = '{"spec":"rig-parts-motion-seams-request/1","animation":"idle","fps":1}';
-    expect(command).toBe(`(cd ${dir} && printf '%s\\n' '${seamRequest}' > ${request} && rig-parts compose --scene ${scene} --out ${from} ${seamFlags.join(' ')} --motion-seams ${request} && rig-parts compose --verify-motion-seams ${from} --motion-seams ${request})`);
+    expect(command).toBe(`(cd ${dir} && printf '%s\\n' '${seamRequest}' > ${request} && rig-parts compose --scene ${scene} --out ${from} ${seamFlags.join(' ')} --motion-seams ${request}`
+      + ` && (status=0; receipt=$(rig-parts compose --verify-motion-seams ${from} --motion-seams ${request}; status=$?; printf .; exit "$status") || status=$?; `
+      + `receipt=\${receipt%.}; printf '%s' "$receipt"; `
+      + `if [ "$status" -eq 1 ] && [ -n "$receipt" ] && [ "$receipt." = "$(printf '%s' "$receipt" | LC_ALL=C grep -E '^bound motion seams: SKIP — (NO_DECLARED_PAIRS|INCOMPLETE), [0-9]+ verified frame[(]s[)]; binding SHA-256 [a-f0-9]{64}$'; printf .)" ]; then exit 0; fi; exit "$status"))`);
     put(request, `${seamRequest}\n`);
     parts('compose', '--scene', scene, '--out', from, ...seamFlags, '--motion-seams', request);
     const directionSpec = 'specs/direction/direction.json';

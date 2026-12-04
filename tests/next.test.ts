@@ -1519,7 +1519,7 @@ function authorBuildPlan(dir: string, phase: 'parts' | 'rigging',
     ...(id === 'constraints' ? ['--no-physics-required'] : [])]));
 }
 
-test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
+function unlayeredPartsProject(): { dir: string; source: string } {
   const dir = join(tempDir(), 'synthetic-project');
   const source = 'inputs/source.svg';
   mkdirSync(join(dir, 'inputs'), { recursive: true });
@@ -1530,6 +1530,81 @@ test('#1342 next advises retaining and binding prepared full layers before assem
   authorBuildPlan(dir, 'parts', splitPartsDecisions, splitPartsSteps, args => {
     expect(runMainCapture(args, CHAIN_NOW)).toMatchObject({ code: 0, stderr: '' });
   });
+  return { dir, source };
+}
+
+test('#1378 next offers a resolution-only authored config when installed Parts accepts it', () => {
+  const { dir } = unlayeredPartsProject();
+  const parts = join(dir, 'node_modules/@rig-c/parts');
+  mkdirSync(join(parts, 'src'), { recursive: true });
+  // Vary the selected install's version while sharing its waypoint declaration.
+  const load = createRequire(import.meta.url);
+  const config = join(dirname(load.resolve('@rig-c/parts/package.json')), 'src/config.ts');
+  writeFileSync(join(parts, 'src/config.ts'), `export { CONFIG_SECTIONS } from ${JSON.stringify(config)};\n`);
+  const minimal = 'For an authored layered file, use seethrough: { "resolution": N }';
+  const guide = 'node_modules/@rig-c/parts/docs/AUTHORING.md, “For artists: your own layered file (issue #359)”';
+
+  function nextMove(field: string) {
+    const text = runMainCapture(['next', dir], CHAIN_NOW);
+    const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW);
+    expect([text.code, json.code]).toEqual([0, 0]);
+    const report = JSON.parse(json.stdout) as NextReport;
+    expect(report.refusals).toEqual([]);
+    const move = report.moves.find(move => move.field === field)!;
+    for (const line of move.act.split('\n')) expect(text.stdout).toContain(`    ${line}\n`);
+    return move;
+  }
+
+  for (const version of ['2.72.0', '2.73.0', '2.74.0']) {
+    writeFileSync(join(parts, 'package.json'), JSON.stringify({ name: '@rig-c/parts', version }));
+    const move = nextMove('current.parts');
+    expect(move.command).toContain("--full '<full-layers>'");
+    expect(move.act).toContain('rig-parts inputs and the full See-through pass');
+    expect(move.act).toContain(guide);
+    const runFields = 'seethrough.resolution, seethrough.steps, seethrough.seed, seethrough.offload';
+    if (version === '2.72.0') {
+      expect(move.act).toContain(`Set ${runFields}`);
+      expect(move.act).not.toContain(minimal);
+    } else {
+      expect(move.act).toContain(`For a See-through run, set ${runFields}`);
+      const authored = move.act.split('\n').find(line => line.startsWith(minimal));
+      expect(authored).toContain('at least the longer side of the layered file in pixels and omit --head');
+      expect(authored).not.toMatch(/steps|seed|offload/);
+    }
+  }
+
+  expect(runMainCapture(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent'], CHAIN_NOW + 1000))
+    .toMatchObject({ code: 0, stderr: '' });
+  for (const version of ['2.72.0', '2.73.0']) {
+    writeFileSync(join(parts, 'package.json'), JSON.stringify({ name: '@rig-c/parts', version }));
+    const text = runMainCapture(['next', dir], CHAIN_NOW + 1000);
+    const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW + 1000);
+    expect([text.code, json.code]).toEqual([0, 0]);
+    const report = JSON.parse(json.stdout) as NextReport;
+    expect(report.refusals).toEqual([]);
+    const move = report.moves.find(move => move.field === 'plan.steps[seethrough]')!;
+    expect(move.command).toContain('rig-parts layers --export');
+    expect(move.act).toContain('rig-create derived add');
+    const printed = text.stdout.split('\n');
+    const exported = printed.findIndex(line => line.includes('rig-parts layers --export'));
+    expect(exported).toBeGreaterThanOrEqual(0);
+    expect(text.stdout).not.toContain('Restore any missing previously bound files first.');
+    expect(text.stdout).not.toContain('rig-create derived add');
+    if (version === '2.72.0') {
+      expect(move.act).not.toContain(minimal);
+      expect(text.stdout).not.toContain(minimal);
+      expect(printed[exported + 1] ?? '').not.toMatch(/^    /);
+    } else {
+      const hint = move.act.split('\n').find(line => line.startsWith(minimal));
+      expect(hint).toContain(guide);
+      expect(printed[exported + 1]).toBe(`    ${hint}`);
+      expect(printed[exported + 2] ?? '').not.toMatch(/^    /);
+    }
+  }
+});
+
+test('#1342 next advises retaining and binding prepared full layers before assembly', () => {
+  const { dir, source } = unlayeredPartsProject();
 
   function nextAssembly(fullArg: string) {
     const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW);

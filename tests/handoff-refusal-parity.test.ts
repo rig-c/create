@@ -698,10 +698,11 @@ test.each([['before', LIVE_REVIEW_CUTOFF - 1], ['after', LIVE_NOW + 1]] as const
 );
 
 describe('#1490 recorded Review comment closure', () => {
+  const root = tempDir('rig-create-review-closure-', { scope: 'suite' });
   let dir: string;
 
   beforeAll(async () => {
-    dir = copyAcceptedProject(tempDir(undefined, { scope: 'suite' }));
+    dir = copyAcceptedProject(root);
     const current = join(dir, 'outputs/direction');
     const staged = join(dir, 'outputs/direction.next');
     cpSync(current, staged, { recursive: true });

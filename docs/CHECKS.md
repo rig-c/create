@@ -659,9 +659,22 @@ rig-create handoff [<project dir>] [--rig <n>] [--json]
 
 What post-production tooling runs before it runs
 ([PROJECT.md § The hand-off to post-production](PROJECT.md#the-hand-off-to-post-production)).
-On the current path, exit `0` prints `current.rig`, its recording time and `recorded files: N`. Use `--json` for the verified file paths and SHA-256 hashes. Numbered JSON retains `rig_version`, `accepted` and optional `still`. Exit `1` prints the first refusal on stderr as
-`rig-create: CODE: message`; exit `2` on a usage error (`HANDOFF_RIG_INVALID`,
-`HANDOFF_TOO_MANY_ARGUMENTS`, `UNKNOWN_OPTION`).
+On the current path, handoff reads the project check report and exits `1`
+when that report has any refusals. It prints every report refusal
+with its code and path on stderr. With `--json`, it also returns `ok: false`
+and the report's `refusals` and `warnings` arrays. The current path has three
+additional readiness refusals: `OUTPUT_STALE` on `current.rig`,
+`OUTPUT_COMMENT_OPEN` before acceptance, and `HANDOFF_RIG_STEP_PENDING`.
+An open output comment on a stored pre-cutoff acceptance remains a warning
+in both commands and allows handoff to succeed.
+The retired numbered path is exempt because it has frozen fixtures and a
+stored record must have a cutoff before a new rule can refuse it.
+
+On the current path, exit `0` prints `current.rig`, its recording time and
+`recorded files: N`. Use `--json` for the verified file paths and SHA-256
+hashes. Numbered JSON retains `rig_version`, `accepted` and optional `still`.
+Usage errors exit `2` (`HANDOFF_RIG_INVALID`, `HANDOFF_TOO_MANY_ARGUMENTS`,
+`UNKNOWN_OPTION`).
 
 | Code | Fires when |
 | --- | --- |

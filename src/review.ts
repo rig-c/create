@@ -35,7 +35,7 @@ import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './c
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
-import { refuse, USAGE_EXIT } from './refusal.ts';
+import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -267,6 +267,12 @@ interface CurrentHandoff {
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
   (CurrentHandoff & { readonly rig_version?: undefined });
 
+class HandoffCheckRefusal extends Refusal {
+  constructor(readonly report: CheckReport, first: Finding) {
+    super(first.code, first.message);
+  }
+}
+
 function activeAcceptance(project: JsonObject): JsonObject | undefined {
   if (project.stage !== 'accepted') return;
   const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
@@ -300,8 +306,8 @@ function currentRigHandoffFinding(dir: string, project: JsonObject, report: Chec
   }
 }
 
-function currentHandoff(dir: string, project: JsonObject, rig: number | null, now: number, includeInputCoverageWarnings: boolean): CurrentHandoff {
-  if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
+function currentHandoff(dir: string, project: JsonObject, now: number, checked: CheckReport,
+  includeInputCoverageWarnings: boolean): CurrentHandoff {
   const node = isObject(project.current) ? project.current.rig : undefined;
   if (!isObject(node)) refuse('RIG_VERSION_UNACCEPTED', 'current.rig: record the rig with rig-create record rig and advance to motion before handoff');
   const stage = String(project.stage);
@@ -310,9 +316,8 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   }
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
-  const checked = checkProject(dir, project, { now, readOnly: true });
-  const open = stage === 'accepted' ? checked.refusals.find(isOpenOutputCommentFinding)
-    : now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE) ? openOutputCommentFinding(dir, checked.comments ?? []) : undefined;
+  const open = stage !== 'accepted' && now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)
+    ? openOutputCommentFinding(dir, checked.comments ?? []) : undefined;
   if (open) refuse(open.code, open.message);
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
@@ -353,7 +358,11 @@ export function handoff(projectDirArg: string, rig: number | null, now: number, 
   if (!isObject(project as Json)) refuse('PROJECT_JSON_INVALID', `${file}: not a JSON object`);
   const record = project as JsonObject;
   if (isCurrentPathProject(record, collectItems(record, { collection: loadCollection(dir, record) }))) {
-    return currentHandoff(dir, record, rig, now, includeInputCoverageWarnings);
+    if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
+    const checked = checkProject(dir, record, { now, readOnly: true });
+    const first = checked.refusals[0];
+    if (first) throw new HandoffCheckRefusal(checked, first);
+    return currentHandoff(dir, record, now, checked, includeInputCoverageWarnings);
   }
   assertDraftHasRig(assembleOnlyDraftTarget(record, rig), 'project.json.versions');
   assertCorrectionApproval(dir, record, RIG_REVIEW, now);
@@ -407,7 +416,7 @@ export const HANDOFF_HELP = `handoff:
   Numbered projects hand off the accepted rig version. Exit 1 is a named refusal
   (RIG_VERSION_UNACCEPTED, POST_ON_UNACCEPTED_RIG, POST_ON_SUPERSEDED_RIG).`;
 
-export function handoffCommand(args: string[], now: number): { stdout: string; exit: number } {
+export function handoffCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   let json = false;
   let requested: string | undefined;
   const positional: string[] = [];
@@ -428,7 +437,18 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
     assertDraftHasRig(readAssembleOnlyDraftTarget(dir, requested), 'project.json.versions');
     refuse('HANDOFF_RIG_INVALID', `--rig takes a rig version number, got ${requested}`, USAGE_EXIT);
   }
-  const h = handoff(dir, rig, now, json);
+  let h: Handoff;
+  try {
+    h = handoff(dir, rig, now, json);
+  } catch (error) {
+    if (!(error instanceof HandoffCheckRefusal)) throw error;
+    const { project_dir, refusals, warnings } = error.report;
+    const stderr = [
+      ...refusals.map(finding => `rig-create: ${finding.code}: ${finding.message}\n  path: ${finding.path}`),
+      ...warnings.map(warning => `  WARN ${warning.code}: ${warning.message}`),
+    ].join('\n');
+    return { stdout: json ? JSON.stringify({ ok: false, project_dir, refusals, warnings }, null, 2) : '', stderr, exit: error.exitCode };
+  }
   if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0 };
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,

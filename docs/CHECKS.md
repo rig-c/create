@@ -2195,11 +2195,13 @@ For composition-specific requirements, prepare
 passes this file to Parts when present. The rig-stage requirements can
 depend on the source painting and the uncomposed slot names.
 
-| Code | Outcome | Remedy |
+| Code or producer label | Outcome | Remedy |
 | --- | --- | --- |
 | `DIRECTION_MOTION_SEAMS_BINDING` | Refuses incomplete or inconsistent evidence, including a different fps from the sealed idle motion manifest, or a digest that disagrees with the composed build, frame inventory, or recorded bundle | restore the matching producer files or follow `next` to regenerate the bundle at the bound fps and record direction again |
 | `DIRECTION_MOTION_SEAMS_FAILED` | Refuses a bound Parts FAIL verdict | fix the reported seam failure and regenerate the composed take and verdict |
 | `DIRECTION_MOTION_SEAMS_UNMEASURED` | Records a bound Parts SKIP and its reason as unmeasured in acceptance and handoff | inspect the producer's reason and regenerate with measurable declared seams when evidence is needed |
+| `SEAM_OVER_MOTION` (Parts bar) | Names the seam check in acceptance. A bound composed verdict takes precedence over the composed check's bar; the standalone rig bar retains its own evidence | inspect the report path in handoff for the specific output and verdict |
+| `NO_DECLARED_PAIRS` (Parts verdict reason) | Parts found no declared pair in the composed check and could not judge the composed render | declare the relevant pairs in the composition requirements and run compose again |
 
 ## Step plans
 

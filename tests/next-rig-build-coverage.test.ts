@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import partsPackage from '@rig-c/parts/package.json';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray, isObject } from '../src/check.ts';
@@ -19,6 +20,7 @@ const CONFIG = 'specs/rig/config.json';
 const RIG = 'outputs/rig';
 const STAGE = 'outputs/rig.next';
 const RUN = `${RIG}/build-run.json`;
+const CHECK_REPORT = `${RIG}/check/check.json`;
 const PRODUCER_TIMEOUT = 75_000;
 const partsBin = join(dirname(Bun.fileURLToPath(import.meta.resolve('@rig-c/parts/package.json'))), partsPackage.bin['rig-parts']);
 const toolDirs = [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin')];
@@ -123,7 +125,7 @@ test.each(classes)('%s next replays the real build and clears %s', (spec, code) 
   expect(text.exit).toBe(0);
   expect(text.stdout).toContain(command);
 
-  const payloadBefore = spec === 'rig-run/3' ? rigPayload(dir) : undefined;
+  const protectedBefore = spec === 'rig-run/3' ? { files: rigPayload(dir), report: readJson(dir, CHECK_REPORT) } : undefined;
   requireSuccess(['/bin/sh', '-c', command], dir, env, 'printed next command');
   const after = next(dir);
   expect(after.stage).toBe(before.stage);
@@ -148,9 +150,14 @@ test.each(classes)('%s next replays the real build and clears %s', (spec, code) 
     expect(leaf.sha256).toBe(sha256(readFileSync(join(dir, path))));
     expect(rig.built_from).toContainEqual({ path, sha256: leaf.sha256 });
   }
-  if (payloadBefore !== undefined) {
-    expect(payloadBefore.map(file => file.path)).toContain(`${RIG}/check/check.json`);
-    expect(rigPayload(dir)).toEqual(payloadBefore);
+  if (protectedBefore !== undefined) {
+    expect(protectedBefore.files.map(file => file.path)).toContain(CHECK_REPORT);
+    const reportAfter = readJson(dir, CHECK_REPORT);
+    const beforeKeys = Object.keys(protectedBefore.report);
+    const afterKeys = Object.keys(reportAfter);
+    const changedKeys = [...new Set([...beforeKeys, ...afterKeys])]
+      .filter(key => !isDeepStrictEqual(protectedBefore.report[key], reportAfter[key]));
+    expect(rigPayload(dir), `Check report keys ${JSON.stringify({ beforeKeys, afterKeys, changedKeys })}`).toEqual(protectedBefore.files);
   }
 }, PRODUCER_TIMEOUT + 5_000);
 
@@ -207,4 +214,19 @@ test('a same-byte source alias disagrees with the v3 receipt path', () => {
   });
   cpSync(join(dir, 'inputs/painting.png'), join(dir, 'inputs/alias.png'));
   expectBlocked(dir, 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', 'exact path/hash bindings');
+});
+
+test('the v3 check report must remain hash-bound before and during replay', () => {
+  const dir = historicalProject('rig-run/3');
+  const move = next(dir).moves.find(entry => entry.field === FIELD);
+  const command = move?.runnable_command ?? move?.command;
+  if (command == null) throw new Error(`No runnable build command: ${move?.act}`);
+  // Keep valid JSON while changing the producer report bytes after next.
+  const report = join(dir, CHECK_REPORT);
+  writeFileSync(report, readFileSync(report, 'utf8') + '\n');
+  const replay = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 5_000 });
+  expect(replay.exitCode).toBe(1);
+  expect(replay.stderr.toString()).toContain(`${CHECK_REPORT} changed since next`);
+  expect(existsSync(join(dir, STAGE))).toBe(false);
+  expectBlocked(dir, 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', 'the check report differs from its bound SHA-256');
 });

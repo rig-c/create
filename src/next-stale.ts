@@ -20,6 +20,7 @@ import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { partsReplacementApi } from './record-replacement.ts';
+import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord } from './run-record.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -1073,12 +1074,14 @@ const BUILD_INPUT_ROLES = new Set(['source', 'full', 'head', 'requirements', 'en
 const BUILD_VALUE_FLAGS = new Set(['config', 'out', 'alt', 'seam', 'page-edges', 'pack-shape', 'page-size', 'idle-keys', 'lead-in', 'set']);
 const BUILD_SWITCH_FLAGS = new Set(['--loop', '--seam-pairs', '--keep-stills', '--all-sets', '--no-extremes']);
 
-function retainedRigBuildInputs(root: string, receipt: string, argv: string[]): Map<string, string> {
+function retainedRigBuildInputs(root: string, receipt: string, argv: string[]) {
   const paths = new Map<string, string>();
+  const rootArgv = [...argv];
   const flags = new Set<string>();
   const alternatives = new Set<string>();
-  const bind = (role: string, value: string): void => {
-    let path = receiptInputPath(posix.dirname(receipt), value);
+  const bind = (role: string, value: string): string => {
+    const operand = receiptInputPath(posix.dirname(receipt), value);
+    let path = operand;
     if (!builtFromNameAllowed(path) || [RIG_ROOT, RIG_STAGE, 'scratch'].some(out => within(path, out))) {
       throw new Error(`--${role} names an input in a producer output or scratch directory: ${path}`);
     }
@@ -1090,6 +1093,8 @@ function retainedRigBuildInputs(root: string, receipt: string, argv: string[]): 
     }
     literalFile(root, path);
     paths.set(role, path);
+    // Keep a wrapper directory operand as a directory. Only the binding names its manifest.
+    return assemblePathArg(operand);
   };
   for (let i = 1; i < argv.length; i++) {
     const flag = argv[i]!;
@@ -1111,17 +1116,49 @@ function retainedRigBuildInputs(root: string, receipt: string, argv: string[]): 
       }
       const prefix = `alt[${alternatives.size}]`;
       alternatives.add(name);
-      bind(`${prefix}.source`, source);
-      bind(`${prefix}.full`, full);
-      if (head !== undefined) bind(`${prefix}.head`, head);
+      const operands = [bind(`${prefix}.source`, source), bind(`${prefix}.full`, full)];
+      if (head !== undefined) operands.push(bind(`${prefix}.head`, head));
+      rootArgv[i] = `${name}=${operands.join(':')}`;
     } else if (role === 'config' || BUILD_INPUT_ROLES.has(role)) {
-      bind(role, value);
+      rootArgv[i] = bind(role, value);
+    } else if (role === 'out') {
+      rootArgv[i] = RIG_STAGE;
     }
   }
   if (!hasStagedOut(argv, 'rig-run/3') || !paths.has('config') || !paths.has('source') || !paths.has('full')) {
     throw new Error('the build recipe requires --config, --source, --full and one effective --out .');
   }
-  return paths;
+  return { paths, rootArgv };
+}
+
+function retainedRigBuildSpelling(root: string, node: JsonObject, run: JsonObject, config: string, configDigest: Json | undefined) {
+  const rel = `check/${RIG_CHECK_REPORT_FILE}`;
+  const path = `${RIG_ROOT}/${rel}`;
+  const binding = node.report;
+  if (!isObject(binding) || binding.path !== path || typeof binding.sha256 !== 'string'
+    || !asArray(node.files).some(file => isObject(file) && file.path === path && file.sha256 === binding.sha256)
+    || !asArray(run.outputs).some(file => isObject(file) && file.path === rel && file.sha256 === binding.sha256)) {
+    throw new Error(`${path}: the check report is not bound by current.rig.report, the rig inventory and build-run.json.`);
+  }
+  const bytes = readFileSync(literalFile(root, path));
+  if (sha256(bytes) !== binding.sha256) throw new Error(`${path}: the check report differs from its bound SHA-256.`);
+  const report = parseRigCheckReport(bytes);
+  if (report.spec !== RIG_CHECK_REPORT_SPEC || !isObject(report.config) || report.config.sha256 !== configDigest
+    || typeof report.config.path !== 'string') {
+    throw new Error(`${path}: the check report has no original --config spelling for the bound rig config.`);
+  }
+
+  // Parts' build report keeps raw --config. Its build argv stores paths from --out.
+  const argv = run.argv as string[];
+  const configIndex = argv.indexOf('--config') + 1;
+  const spelling = report.config.path;
+  const evidence = { path, sha256: binding.sha256 };
+  if (spelling === argv[configIndex]) return { evidence };
+  if (spelling.startsWith('--') || /[\\:\0]/.test(spelling) || spelling.split('/').includes('..')
+    || posix.normalize(spelling) !== config) {
+    throw new Error(`${path}: the original --config spelling does not identify the bound config from the project root or output directory.`);
+  }
+  return { evidence, rootConfig: { index: configIndex, spelling } };
 }
 
 function verifyBuildConfigInputs(root: string, config: string, explicitRequirements: string | undefined,
@@ -1196,7 +1233,7 @@ function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Finding, q
       return pending('Recover the complete standalone build recipe with its original bound receipt. Additional producer runs require their own verified replay.');
     }
 
-    const inputs = retainedRigBuildInputs(root, receipt, run.argv as string[]);
+    const { paths: inputs, rootArgv } = retainedRigBuildInputs(root, receipt, run.argv as string[]);
     const config = receiptInputPath(posix.dirname(receipt), String(run.config.path));
     const configDigest = run.config.sha256;
     const bindings = new Map(asArray(node.built_from).filter(isObject).map(row => [String(row.path), row.sha256]));
@@ -1247,6 +1284,14 @@ function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Finding, q
 
     const { runs, missing } = replayRuns(root, 'rig', node, stage, quote, [], launcher);
     if (runs.length !== 1 || runs[0]?.command !== 'build' || missing.length) return pending(missing.join(' ') || 'No verified build argv.');
+    const original = legacy ? undefined : retainedRigBuildSpelling(root, node, run, config, configDigest);
+    let build = runs[0].step;
+    if (original?.rootConfig) {
+      const { index, spelling } = original.rootConfig;
+      rootArgv[index] = spelling;
+      const runFromRoot = inDirectory(root, [...launcher, ...rootArgv].map(quote).join(' '), quote);
+      build = `${inDirectory(stage, ':', quote)} && ${runFromRoot}`;
+    }
     const prepare = inDirectory(parent, `mkdir -- ${quote(basename(stage))}`, quote);
     // Keep record on the calling Create so an older project-local bin cannot drop the new bindings.
     const record = ['bun', ...runtime, join(import.meta.dir, 'cli.ts'), 'record', 'rig', root, '--from', RIG_STAGE, '--config', config].map(quote).join(' ');
@@ -1255,7 +1300,8 @@ function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Finding, q
       : 'The old receipt identifies the manifests but does not establish the historical PNG bytes.';
     const evidence = [...bindings].map(([path, digest]) => ({ path, sha256: String(digest) }));
     evidence.push({ path: receipt, sha256: sha256(bytes) });
-    return withRecoveryHashes(root, { role: 'producer', field, awaits: field, command: `${prepare} && ${runs[0].step} && ${record}`,
+    if (original) evidence.push(original.evidence);
+    return withRecoveryHashes(root, { role: 'producer', field, awaits: field, command: `${prepare} && ${build} && ${record}`,
       act: `Optionally rebuild from the current files named by the retained argv and record the successful build. ${coverage}` }, evidence, quote);
   } catch (error) {
     const why = error instanceof RunRecordError ? error.why : error instanceof Error ? error.message : String(error);

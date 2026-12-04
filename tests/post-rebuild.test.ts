@@ -1153,7 +1153,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
     expect(read('outputs/rig/check/check.json').PASS).toBe(true);
   };
 
-  const rebuildTake = async (pass: string, previousMotion: JsonObject): Promise<JsonObject> => {
+  const rebuildTake = async (pass: string, previousMotion: JsonObject): Promise<{ acceptance: JsonObject; reviewJob: JsonObject }> => {
     const afterRig = next();
     const printed = formatNext(afterRig);
     expect(stale(afterRig), printed).toEqual(['current.motion', 'current.direction']);
@@ -1223,27 +1223,33 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
     const acceptance = obj(arr(project().advances).at(-1));
     expect(acceptance).toMatchObject({ from_stage: 'accepted', stage: 'accepted' });
     expect(obj(acceptance.direction_publication).seeded).toBeUndefined();
-    return acceptance;
+    // job open records the Review job it published through; closing the job keeps the reference.
+    const reviewJob = obj(project().review_job);
+    expect(Object.keys(reviewJob).sort()).toEqual(['jobId', 'origin']);
+    expect(reviewJob.jobId).toBe(obj(acceptance.direction_publication).job_id);
+    expect(String(reviewJob.origin)).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    return { acceptance, reviewJob };
   };
 
   // Establish an accepted turn-compatible baseline before reapplying depth.
   const seedConfig = recordDepth('seed', 14);
   rebuildRig('seed', seedConfig);
-  const seedAcceptance = await rebuildTake('seed', obj(original.motion));
+  const { acceptance: seedAcceptance, reviewJob: seedJob } = await rebuildTake('seed', obj(original.motion));
   const before = current();
   const seedSheet = binding(sheet);
   const seedReceipt = obj(obj(before.parts).run);
-  expect(project()).toEqual({ ...prior, current: before, advances: [...arr(prior.advances), seedAcceptance] });
+  expect(project()).toEqual({ ...prior, current: before, advances: [...arr(prior.advances), seedAcceptance], review_job: seedJob });
 
   const revisedConfig = recordDepth('revision', 15);
   expect(binding(sheet).sha256).not.toBe(seedSheet.sha256);
   expect<JsonObject>(binding(String(seedReceipt.path))).toEqual(seedReceipt);
   expect(bytes(revisedConfig)).toEqual(bytes(seedConfig));
   rebuildRig('revision', revisedConfig, seedConfig);
-  const revisionAcceptance = await rebuildTake('revision', obj(before.motion));
+  const { acceptance: revisionAcceptance, reviewJob: revisionJob } = await rebuildTake('revision', obj(before.motion));
   const after = current();
   for (const kind of ['rig', 'motion', 'direction']) expect(obj(after[kind]).at).not.toBe(obj(before[kind]).at);
-  expect(project()).toEqual({ ...prior, current: after, advances: [...arr(prior.advances), seedAcceptance, revisionAcceptance] });
+  expect(project()).toEqual({ ...prior, current: after, advances: [...arr(prior.advances), seedAcceptance, revisionAcceptance],
+    review_job: revisionJob });
   expect(treeFiles(dir, 'evidence')).toEqual(priorEvidence);
 }, 240_000);
 

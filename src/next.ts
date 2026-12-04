@@ -67,7 +67,8 @@ import {
 import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
-import { authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs.ts';
+import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
+import { isScratchBindingPath } from './scratch-bindings.ts';
 import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
@@ -1029,6 +1030,50 @@ function layersBinding(dir: string, project: JsonObject, folder: string, origina
     act: `The Layers export does not record its source. Replace ${source} with the PSD path from the actual export invocation or the PNG actually used by See-through. Register a PSD with rig-create input add before binding.` };
 }
 
+function readLayersExportSource(dir: string, folder: string): ReturnType<typeof layersExportSource> {
+  try { return layersExportSource(readFileSync(literalFile(dir, `${folder}/layers.json`))); }
+  catch { return undefined; }
+}
+
+function psdLayersBinding(dir: string, project: JsonObject, folder: string,
+  source: Exclude<ReturnType<typeof layersExportSource>, { kind: 'wrapper' } | undefined>): Pick<NextMove, 'command' | 'act'> {
+  const manifest = `${folder}/layers.json`;
+  if (source.kind === 'invalid-psd') {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: ${manifest} has invalid PSD source metadata. Restore the producer manifest or export the PSD again.` };
+  }
+  // Parts preserves the invocation spelling. Resolve it for the project-relative writers.
+  const path = relative(dir, resolve(dir, source.path)).split(sep).join('/');
+  if (!/\.psd$/i.test(path) || isAbsolute(path) || path.startsWith('../') || isScratchBindingPath(path)
+      || path.startsWith(`${folder}/`)) {
+    return { command: null, act: `${manifest} names PSD ${shellWord(source.path)}. Retain the PSD inside the project outside scratch/ and export it again from the project root.` };
+  }
+  const input = asArray(project.inputs).find(entry => isObject(entry) && entry.path === path);
+  const recordedHash = isObject(input) ? input.sha256 : undefined;
+  if (input !== undefined && (typeof recordedHash !== 'string' || recordedHash.toLowerCase() !== source.sha256)) {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: registered PSD ${shellWord(path)} has sha256 ${String(recordedHash)}, but ${manifest} records ${source.sha256}. Export again from the registered PSD or retain the intended PSD under a new registered path and export from that path.` };
+  }
+  let actualHash: string;
+  try { actualHash = sha256(readFileSync(literalFile(dir, path))); }
+  catch {
+    return { command: null, act: `${manifest} names PSD ${shellWord(path)}. Restore that project file with sha256 ${source.sha256}, then rerun next.` };
+  }
+  if (actualHash !== source.sha256) {
+    return { command: null, act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: PSD ${shellWord(path)} has sha256 ${actualHash}, but ${manifest} records ${source.sha256}. Restore the exported PSD bytes or export again from the intended registered PSD.` };
+  }
+  const word = shellWord(path.startsWith('-') ? `./${path}` : path);
+  if (input === undefined) {
+    return { command: `rig-create input add ${word} ${shellWord(dir)} --origin '<origin>'`,
+      act: `Register the PSD named by ${manifest} with its source origin, then rerun next to bind the Layers export.` };
+  }
+  return { command: layersBindingCommand(dir, folder, word), act: `Bind ${folder} to the registered PSD and sha256 named by ${manifest}.` };
+}
+
+function wrapperLayersBinding(dir: string, folder: string, manifest: string, original: string, flattenedPainting?: string) {
+  const painting = paintingLayersBinding(dir, folder, original, flattenedPainting);
+  return { ...painting,
+    act: `This export reads the Layers wrapper ${shellWord(manifest)}. Confirm that wrapper's painting lineage before binding. ${painting.act} For an authored PSD, use its direct export.` };
+}
+
 function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string, partsVersion?: string): NextMove {
   const field = 'plan.steps[seethrough]';
   const retained = 'inputs/layers';
@@ -1037,7 +1082,12 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     entry.kind === 'run' && typeof entry.path === 'string' && !isAbsolute(entry.path) ? [resolve(dir, entry.path)] : []));
   const folder = [retained, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
   if (folder && !runs.has(join(dir, folder))) {
-    const binding = layersBinding(dir, project, folder, original, flattenedPainting);
+    const source = readLayersExportSource(dir, folder);
+    if (source && source.kind !== 'wrapper') {
+      return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, folder, source) };
+    }
+    const binding = source ? wrapperLayersBinding(dir, folder, source.manifest, original, flattenedPainting)
+      : layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
       act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
   }
@@ -1644,8 +1694,13 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     let act = assemblePreparation(project, full === undefined, head, spec, partsVersion).join('\n') || 'Assemble the prepared layers before checking and recording the parts.';
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
+      const exportSource = readLayersExportSource(dir, full);
+      if (exportSource && exportSource.kind !== 'wrapper') {
+        return { role: 'agent', field, awaits: field, ...psdLayersBinding(dir, project, full, exportSource) };
+      }
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
-      const binding = layersBinding(dir, project, retainedLayers, original, flattenedPainting);
+      const binding = exportSource ? wrapperLayersBinding(dir, retainedLayers, exportSource.manifest, original, flattenedPainting)
+        : layersBinding(dir, project, retainedLayers, original, flattenedPainting);
       act += `\nIf these layers are already prepared and cannot be regenerated, ${retain}record them with the command below and rerun next for assembly.`;
       act += `\n${binding.act}\n${binding.command}`;
     }

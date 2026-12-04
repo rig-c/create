@@ -57,7 +57,7 @@ function readHash(dir: string, path: string): string {
   return hash(readFileSync(resolve(dir, path)));
 }
 
-export function hashRunFolder(dir: string, folder: string): { members: FileBinding[]; sha256: string } {
+export function hashRunFolder(dir: string, folder: string, readLayersManifest?: (bytes: Buffer) => void): { members: FileBinding[]; sha256: string } {
   const root = resolve(dir, folder);
   if (!lstatSync(root).isDirectory()) throw new Error(`${folder} is not a directory`);
   const members: FileBinding[] = [];
@@ -77,7 +77,11 @@ export function hashRunFolder(dir: string, folder: string): { members: FileBindi
       catch { throw new RunMemberUnreadable(folder, rel); }
       if (info.isDirectory()) walk(rel);
       else if (info.isFile()) {
-        try { members.push({ path: rel, sha256: hash(readFileSync(target)) }); }
+        try {
+          const bytes = readFileSync(target);
+          members.push({ path: rel, sha256: hash(bytes) });
+          if (rel === 'layers.json') readLayersManifest?.(bytes);
+        }
         catch { throw new RunMemberUnreadable(folder, rel); }
       } else {
         throw new RunMemberUnreadable(folder, rel);
@@ -90,6 +94,30 @@ export function hashRunFolder(dir: string, folder: string): { members: FileBindi
 }
 
 type CheckedFile = { record: JsonObject; at: string; optional: boolean };
+
+export const DERIVED_LAYERS_SOURCE_MISMATCH = 'DERIVED_LAYERS_SOURCE_MISMATCH';
+
+type LayersExportSource =
+  | ({ kind: 'psd' } & FileBinding)
+  | { kind: 'wrapper'; manifest: string }
+  | { kind: 'invalid-psd' };
+
+export function layersExportSource(bytes: Buffer): LayersExportSource | undefined {
+  let manifest: Json;
+  try { manifest = JSON.parse(bytes.toString('utf8')) as Json; } catch { return undefined; }
+  if (!isObject(manifest) || !isObject(manifest.source)) return undefined;
+  const source = manifest.source;
+  if (!nonempty(source.path) || !hex(source.sha256)
+      || source.sha256 !== source.sha256.toLowerCase() || !nonempty(source.parts_version)
+      || source.command !== 'rig-parts layers --export') {
+    if (source.format === 'psd') return { kind: 'invalid-psd' };
+    return undefined;
+  }
+  if (source.format === 'psd') return { kind: 'psd', path: source.path, sha256: source.sha256 };
+  // The wrapper receipt hashes its manifest. It carries no painting binding.
+  if (source.format === 'wrapper-directory') return { kind: 'wrapper', manifest: joinMember(source.path, 'layers.json') };
+  if (source.format === 'layers.json') return { kind: 'wrapper', manifest: source.path };
+}
 
 /** Return the optional prepared result's bytes only when its hash matches. */
 function verifySourceFiles(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, files: CheckedFile[], entry: JsonObject): Buffer | undefined {
@@ -239,7 +267,7 @@ interface PreparedInputs {
   layerInputPaths?: readonly string[];
 }
 
-/** A PSD export has one declared source. Parts' wrapper has no source receipt. */
+/** Read the PSD binding on a derived record, including runs written before producer receipts. */
 export function authoredLayersSource(entry: JsonObject): FileBinding | undefined {
   if (entry.kind !== 'run' || (entry.source !== undefined && entry.sources !== undefined)) return;
   const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
@@ -389,14 +417,27 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
       try { return { path: p, sha256: readHash(dir, p) }; } catch { refuse('DERIVED_FILE_UNREADABLE', `cannot read '${p}'; no record written`); }
     });
     const toRel = (p: string) => relative(dir, resolve(dir, p)).split(sep).join('/');
+    const entries = asArray(project.derived);
+    const path = `derived[${entries.length}]`;
     let entry: JsonObject;
     let outputPaths: string[];
     if (isRun) {
       let run: { members: FileBinding[]; sha256: string };
-      try { run = hashRunFolder(dir, output); }
+      let producerSource: ReturnType<typeof layersExportSource>;
+      try { run = hashRunFolder(dir, output, bytes => { producerSource = layersExportSource(bytes); }); }
       catch (error) {
         const failed = error instanceof RunMemberUnreadable ? error.memberPath : output;
         refuse('DERIVED_FILE_UNREADABLE', `cannot read '${failed}'; no record written`);
+      }
+      const manifest = joinMember(output, 'layers.json');
+      if (producerSource?.kind === 'invalid-psd') {
+        refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.path: '${manifest}' has invalid producer source metadata. Restore it or rerun rig-parts layers --export before binding.`);
+      }
+      const [input] = inputs;
+      if (producerSource?.kind === 'psd'
+          && (inputs.length !== 1 || input?.sha256 !== producerSource.sha256 || !/\.psd$/i.test(input.path))) {
+        const supplied = inputs.map(input => `${input.path} (${input.sha256})`).join(', ');
+        refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' requires one --source matching '${producerSource.path}' (sha256 ${producerSource.sha256}); received ${supplied}. Restore and bind the exact file used for export, or export again from the intended source.`);
       }
       const outRel = toRel(output);
       outputPaths = run.members.map(member => joinMember(outRel, member.path));
@@ -424,8 +465,6 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     }
     const instant = new Date(now);
     entry.at = Number.isFinite(instant.getTime()) ? instant.toISOString() : null;
-    const entries = asArray(project.derived);
-    const path = `derived[${entries.length}]`;
     const ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'> = { dir, refusals: [], warnings: [] };
     checkPreparedInput(ctx, entry, path);
     const finding = ctx.refusals[0];

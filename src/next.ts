@@ -21,7 +21,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, currentFileBinding, partsConfigPath, type CurrentKind } from './current.ts';
+import { CURRENT_KINDS, currentHash, currentRigConfigBinding, currentRigFileBinding, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, verifiedLegacyMotionProvenance, currentFileBinding, partsConfigPath, currentRigPhysicsConstraintCount, type CurrentKind } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, missingComposeRunFinding, readComposeSceneInputs } from './current-direction.ts';
@@ -1796,7 +1796,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const root = outputRoot(kind);
   const from = kind === 'direction' && rebuild ? rebuild.from : `${root}.next`;
   const field = `current.${kind}`;
-  const { policy: seam } = readMotionLoopSeamPolicy(dir);
+  const { policy: seam, finding: seamProblem } = readMotionLoopSeamPolicy(dir);
   const flags = seam ? ` --loop-seam-bar ${seam.channel_delta},${seam.pixels_above} --loop-seam-cap ${seam.warmup_cap}` : '';
   const preserveStaging = (reason: string, followUp = ''): NextMove => ({
     role: 'producer', field, awaits: field, command: null,
@@ -1991,11 +1991,18 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
+  // currentDirectionSource has already validated that the take loops.
+  const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0
+    ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics.'
+      + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
+      + ' A positive warmup_cap lets compose try lead-in periods.'
+      + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
+    : '';
   return { role: 'producer', field: 'current.direction', awaits: 'current.direction',
     command: inProject(!buildReady ? `${stage} && ${compose}` : compose),
     act: rebuild
       ? `Compose the scene bound by the direction spec. After Parts succeeds, run next to verify the receipt and get the record command. ${POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE}${clip}`
-      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}` };
+      : `Compose the scene bound by the direction spec, then record the staged direction. To restage the character build, run ${stage}.${clip}${seamGuidance}` };
 }
 
 /** An occupied path is never a fresh producer destination, including dangling links. */

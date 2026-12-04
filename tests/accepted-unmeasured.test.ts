@@ -833,17 +833,16 @@ test('a changed bound direction report cannot mint an acceptance receipt', () =>
 });
 
 test.each([
-  { status: 'FAIL', excursion_px: 0, frames_measured: 2, frames_excluded: 0,
-    sampling: { start_s: 0, end_s: 1, fps: 2, physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64),
-      viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 } } },
-  { status: 'SKIP', reason: 'missing_idle', frames_measured: 0, frames_excluded: 0, sampling: null },
+  { sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
+    physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'FAIL', excursion_px: 0 },
+  { sampling: null, frames_measured: 0, frames_excluded: 0, status: 'SKIP', reason: 'missing_idle' },
 ] as JsonObject[])('acceptance and handoff retain the producer visible-sway outcome %j', reading => {
   const { dir, project } = workedProject();
   const path = reportPaths.rig;
   const report = read(dir, path);
   report.visible_sway = { spec: 'rig-parts-visible-sway/1', clip: 'idle', metric: 'peak_to_peak_tip_minus_root_x',
-    unit: 'output_px', comparator: 'gte', threshold_px: 2, model_sha256: obj(report.build).model_sha256!,
-    subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, ...reading };
+    unit: 'output_px', comparator: 'gte', subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
+    model_sha256: obj(report.build).model_sha256!, ...reading };
   const bytes = Buffer.from(partsJson(report));
   const report_sha256 = sha(bytes);
   writeFileSync(join(dir, path), bytes);

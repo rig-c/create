@@ -12,7 +12,7 @@ import { handoffCommand } from '../src/review.ts';
 import { stepHash } from '../src/step-hash.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { collectAcceptanceOutcomes, measuredVisibleSway } from '../src/unmeasured.ts';
-import { VISIBLE_SWAY_SPEC } from '../src/visible-sway.ts';
+import { readVisibleSway, VISIBLE_SWAY_SPEC } from '../src/visible-sway.ts';
 import { arr, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
@@ -25,11 +25,11 @@ const rule = {
   spec: VISIBLE_SWAY_SPEC, metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px', comparator: 'gte',
   subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
 };
-const reasons = { status: 'SKIP', reason: 'missing_idle', frames_measured: 0, frames_excluded: 0, sampling: null };
+const reasons = { sampling: null, frames_measured: 0, frames_excluded: 0, status: 'SKIP', reason: 'missing_idle' };
 const samples = {
+  sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
+    physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) },
   frames_measured: 2, frames_excluded: 0,
-  sampling: { start_s: 0, end_s: 1, fps: 2, physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64),
-    viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 } },
 };
 const project = (dir: string): JsonObject => read(dir, 'project.json');
 const read = (dir: string, path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
@@ -49,7 +49,8 @@ function stageReport(dir: string, reading: JsonObject) {
   cpSync(join(dir, RIG), join(dir, STAGED), { recursive: true });
   const reportPath = `${STAGED}/${REPORT}`;
   const report = read(dir, reportPath);
-  report.visible_sway = { ...rule, clip: 'idle', model_sha256: obj(report.build).model_sha256!, ...reading };
+  report.visible_sway = { spec: rule.spec, clip: 'idle', metric: rule.metric, unit: rule.unit, comparator: rule.comparator,
+    subject: rule.subject, threshold_px: rule.threshold_px, model_sha256: obj(report.build).model_sha256!, ...reading };
   write(dir, reportPath, report);
   const runPath = `${STAGED}/${RUN}`;
   const run = read(dir, runPath);
@@ -102,6 +103,38 @@ test.each([
   expect(() => record(dir)).toThrow(expect.objectContaining({ code }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
 });
+
+test.each([
+  ['an extra key', { ...samples, status: 'PASS', excursion_px: 2, note: 'extra' }],
+  ['a reordered top level', { ...samples, excursion_px: 2, status: 'PASS' }],
+  ['a reordered subject', { subject: { slot: 'tip', part: 'tip', attachment: 'tip' }, ...samples, status: 'PASS', excursion_px: 2 }],
+  ['a reordered sampling', { ...samples, sampling: { start_s: 0, end_s: 1, fps: 2, physics: 'off', viewport: samples.sampling.viewport,
+    preroll: 0, frames_sha256: 'a'.repeat(64) }, status: 'PASS', excursion_px: 2 }],
+] as const)('record refuses a visible sway reading with %s outside the shape Parts publishes', (_name, reading) => {
+  const dir = copy();
+  stageReport(dir, reading as JsonObject);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  expect(() => record(dir)).toThrow(expect.objectContaining({ code: 'VISIBLE_SWAY_INVALID' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
+
+test('a reading written by the installed Parts check is accepted in the order Parts writes it', () => {
+  const dir = copy();
+  const requirements = read(dir, 'specs/rig/interview-requirements.json');
+  requirements.visible_sway = { part: 'lantern', slot: 'lantern', attachment: 'lantern', threshold_px: 1 };
+  write(dir, 'req-sway.json', requirements);
+  const partsBin = join(import.meta.dir, '../node_modules/@rig-c/parts/bin/rig-parts.cjs');
+  Bun.spawnSync([process.execPath, partsBin, 'check', '--rig', '.', '--out', '../../probe-check', '--parts', '../parts/rig',
+    '--source', '../../inputs/painting.png', '--page-edges', 'free', '--pack-shape', 'polygon',
+    '--requirements', '../../req-sway.json', '--no-extremes'], { cwd: join(dir, RIG), stdout: 'pipe', stderr: 'pipe' });
+  const report = read(dir, 'probe-check/check.json');
+  const raw = obj(report.visible_sway);
+  expect(Object.keys(raw)).toEqual(['spec', 'clip', 'metric', 'unit', 'comparator', 'subject', 'threshold_px', 'model_sha256',
+    'sampling', 'frames_measured', 'frames_excluded', 'status', raw.status === 'SKIP' ? 'reason' : 'excursion_px']);
+  const resolved = readVisibleSway(report, 'current.rig.report.visible_sway', obj(report.build).model_sha256);
+  expect(resolved.finding).toBeUndefined();
+  expect(resolved.reading).toMatchObject({ subject: { part: 'lantern', slot: 'lantern', attachment: 'lantern' }, threshold_px: 1, status: raw.status });
+}, 120_000);
 
 test('typed bar replay is idempotent, conflicting replay refuses, and a new generation clears the bar', () => {
   const dir = copy();

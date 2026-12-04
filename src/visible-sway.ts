@@ -50,6 +50,29 @@ export function readVisibleSwayRule(value: Json | undefined): VisibleSwayRule | 
   if (selection) return { spec: VISIBLE_SWAY_SPEC, metric: METRIC, unit: UNIT, comparator: COMPARATOR, ...selection };
 }
 
+/**
+ * Parts publishes the reading as a closed object in one key order (measureVisibleSway and finishVisibleSway in
+ * @rig-c/parts src/check.ts; the subject is normalized by its requirements reader). The order is held the way
+ * src/parts-check.ts and src/plate-receipt.ts hold their producer reports: by comparing the joined key lists.
+ */
+const READING_KEYS = ['spec', 'clip', 'metric', 'unit', 'comparator', 'subject', 'threshold_px', 'model_sha256',
+  'sampling', 'frames_measured', 'frames_excluded', 'status'] as const;
+const SUBJECT_KEYS = ['part', 'slot', 'attachment'] as const;
+const SAMPLING_KEYS = ['start_s', 'end_s', 'fps', 'viewport', 'physics', 'preroll', 'frames_sha256'] as const;
+const VIEWPORT_KEYS = ['x', 'y', 'width', 'height', 'scale', 'pixelWidth', 'pixelHeight'] as const;
+
+function ordered(value: JsonObject, keys: readonly string[]): boolean {
+  return Object.keys(value).join(',') === keys.join(',');
+}
+
+function publishedShape(raw: JsonObject): boolean {
+  const { subject, sampling } = raw;
+  return ordered(raw, [...READING_KEYS, raw.status === 'SKIP' ? 'reason' : 'excursion_px'])
+    && isObject(subject) && ordered(subject, [...('character' in subject ? ['character'] : []), ...SUBJECT_KEYS])
+    && (sampling === null || (isObject(sampling) && ordered(sampling, SAMPLING_KEYS)
+      && isObject(sampling.viewport) && ordered(sampling.viewport, VIEWPORT_KEYS)));
+}
+
 function validSampling(raw: Json | undefined): boolean {
   if (!isObject(raw) || !isObject(raw.viewport)) return false;
   const { start_s, end_s, fps, viewport, physics, preroll, frames_sha256 } = raw;
@@ -73,7 +96,7 @@ export function readVisibleSway(report: JsonObject, path: string, modelSha: Json
     return { finding: visibleSwayFinding('VISIBLE_SWAY_SPEC_UNSUPPORTED', path, `expected ${VISIBLE_SWAY_SPEC}, got ${JSON.stringify(raw.spec)}`) };
   }
   const invalid = (): { finding: Finding } => ({ finding: visibleSwayFinding('VISIBLE_SWAY_INVALID', path, 'the Parts reading is malformed') });
-  if (!isObject(raw) || !declaredMetric(raw) || raw.clip !== 'idle' || !digest(raw.model_sha256)) return invalid();
+  if (!isObject(raw) || !publishedShape(raw) || !declaredMetric(raw) || raw.clip !== 'idle' || !digest(raw.model_sha256)) return invalid();
   const selection = basis(raw);
   if (!selection || ![raw.frames_measured, raw.frames_excluded].every(n => finite(n) && Number.isSafeInteger(n) && n >= 0)) return invalid();
   const { status, reason, excursion_px, frames_measured, frames_excluded, sampling } = raw;

@@ -4,7 +4,7 @@ import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import { asArray, isObject, type Finding } from './check.ts';
+import type { Finding } from './check.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { JobModelSourceBinding, JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
 
@@ -579,10 +579,14 @@ export function acknowledgedInterviewCitation(root: string, jobId: string, publi
     ...(evidence?.publishedAt === undefined ? {} : { published_at: evidence.publishedAt }) };
 }
 
+function isJsonObject(value: Json | undefined): value is JsonObject {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
 export function currentDirectionPublicationVersion(project: JsonObject): string | null {
-  const direction = isObject(project.current) ? project.current.direction : undefined;
-  if (!isObject(direction)) return null;
-  const spec = asArray(direction.built_from).filter(isObject).find(entry => entry.path === DIRECTION_SPEC_PATH);
+  const direction = isJsonObject(project.current) ? project.current.direction : undefined;
+  if (!isJsonObject(direction) || !Array.isArray(direction.built_from)) return null;
+  const spec = direction.built_from.filter(isJsonObject).find(entry => entry.path === DIRECTION_SPEC_PATH);
   if (!isSha256(spec?.sha256)) return null;
   return publicationVersionHash(Buffer.from(JSON.stringify({ current: { direction } })), {
     path: 'review-live.json', selector: { kind: 'current', output: 'direction', record: '' },
@@ -596,7 +600,7 @@ function isSha256(value: unknown): value is string {
 type DirectionPublicationCitation = JsonObject & { publication_id: string; generation: number; version_sha256: string };
 
 export function isDirectionPublicationCitation(value: Json | undefined): value is DirectionPublicationCitation {
-  return isObject(value) && Object.keys(value).length === 7 && value.subject === 'current.direction'
+  return isJsonObject(value) && Object.keys(value).length === 7 && value.subject === 'current.direction'
     && publicationIdentifier(value.job_id) && publicationIdentifier(value.publication_id)
     && typeof value.generation === 'number' && Number.isSafeInteger(value.generation) && value.generation >= 0
     && isSha256(value.request_sha256) && isSha256(value.record_sha256) && isSha256(value.version_sha256);

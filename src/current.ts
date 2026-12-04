@@ -18,7 +18,7 @@ import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, readAcknowledgedPublication, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication } from './job-outbox.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
-import { isPartsCheckMove, partsCheckFindings, readPartsCheckBytes, retainedPartsInputs } from './parts-check.ts';
+import { retainedPartsInputs } from './parts-check.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
@@ -727,7 +727,6 @@ type RetainedPartsComparison = {
   manifestSha: string;
   images: Map<string, string>;
   reviewed?: NonNullable<ReturnType<typeof reviewedPartsAct>>;
-  liveAssemble?: true;
 };
 
 export interface RigPartsMembership {
@@ -768,38 +767,7 @@ function assembledPartComparison(dir: string, project: JsonObject, assembled: Fi
     const binding = currentFileBinding(project, 'parts', path);
     return binding && readBoundFileBytes(dir, path, binding.sha256) ? binding : undefined;
   });
-  if (images) return { manifestSha: assembled.sha256, images, liveAssemble: true };
-}
-
-/** A combined build can change Parts before a Review act exists. Keep the
- * validated Parts boundary as comparison evidence across a later parts write. */
-function handedOffParts(dir: string, project: JsonObject): RetainedPartsComparison | undefined {
-  const move = asArray(project.advances).filter(isObject).findLast(isPartsCheckMove);
-  const receipt = move?.parts_check;
-  if (!isObject(receipt) || receipt.parts !== posix.dirname(PARTS_MANIFEST)) return;
-  const bytes = readPartsCheckBytes(dir, receipt.path, 'advances.parts_check.path');
-  if (!Buffer.isBuffer(bytes) || partsCheckFindings(dir, receipt, 'advances.parts_check', false, () => bytes).length) return;
-  const report = JSON.parse(bytes.toString('utf8')) as JsonObject;
-  const stored = report.parts;
-  if (!isObject(stored) || !Array.isArray(stored.primary) || !Array.isArray(stored.alternates)) return;
-  const inputs = new Map(asArray(report.inputs).filter(isObject).filter(row => row.status === 'read').map(row => [row.path, row.sha256]));
-  const manifestSha = inputs.get('parts.json');
-  if (!hex64(manifestSha)) return;
-  const images = new Map<string, string>();
-  function add(stem: Json | undefined, set?: string): boolean {
-    if (typeof stem !== 'string' || !stem || stem.includes('/')) return false;
-    const name = set === undefined ? stem : `alternate:${set}_${stem}`;
-    const digest = inputs.get(`parts/${set === undefined ? stem : `${set}_${stem}`}.png`);
-    if (!hex64(digest) || images.has(name)) return false;
-    images.set(name, digest);
-    return true;
-  }
-  if (!stored.primary.every(name => add(name))) return;
-  for (const set of stored.alternates) {
-    if (!isObject(set) || typeof set.name !== 'string' || !Array.isArray(set.records)
-      || !set.records.every(part => isObject(part) && add(part.name, String(set.name)))) return;
-  }
-  if (images.size) return { manifestSha, images };
+  if (images) return { manifestSha: assembled.sha256, images };
 }
 
 export function partsPublicationTime(receipt: PartsPublication): string {
@@ -912,19 +880,11 @@ function reviewedPartImages(
       reviewed = earlier;
       shown = earlierImages;
       manifestSha = earlierParts.manifest.sha256;
-    } else {
-      const handoff = handedOffParts(dir, project);
-      if (handoff && !isDeepStrictEqual(handoff.images, consumed)) {
-        reviewed = undefined;
-        shown = handoff.images;
-        manifestSha = handoff.manifestSha;
-      }
     }
   }
   const { added, removed } = membershipDiff([...shown.keys()], [...consumed.keys()]);
   const changed = [...shown].flatMap(([name, digest]) => consumed.has(name) && consumed.get(name) !== digest ? [name] : []).sort();
-  const reference = reviewed ? 'the older retained Parts display'
-    : prior.liveAssemble ? 'the recorded current Parts assembly' : 'the earlier retained Parts handoff';
+  const reference = reviewed ? 'the older retained Parts display' : 'the recorded current Parts assembly';
   const hashes = `${reviewed ? 'the owner saw' : `${reference} binds`} Parts manifest ${manifestSha} and the recorded rig consumed ${built.sha256}.`;
   const legacyClearance = !!reviewed && built.sha256 === assembled.sha256
     && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project);
@@ -947,9 +907,10 @@ function reviewedPartImages(
     const guidance = publication
       ? `Review acknowledged publication ${publication.publicationId}. Relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId} at or after ${partsPublicationTime(publication)}.`
       : RIG_PARTS_MEMBERSHIP_REMEDY;
+    const count = reviewed ? `Reviewed ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
     const finding: Finding = {
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
-      message: `current.rig: ${hashes} Reviewed ${shown.size} parts; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
+      message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
     };
     if (info) info.partsMembership = { finding, canPublish, publication, legacyClearance };
     return finding;
@@ -1008,13 +969,14 @@ function rigPartsMembershipWarning(
     return manifest && shown && reviewedPartImages(dir, project, parts, manifest, baseline, built, run,
       { reviewed, manifestSha: reviewed.source.parts.manifest.sha256, images: shown }, rigFile, info);
   }
-  const handoff = handedOffParts(dir, project) ?? (!split ? assembledPartComparison(dir, project, baseline) : undefined);
-  const manifest = handoff && boundPartsManifest(dir, built);
-  if (handoff && manifest) {
-    const finding = reviewedPartImages(dir, project, parts, manifest, baseline, built, run, handoff, rigFile, info);
+  // A split rig has already bound current Parts. A combined build supplies its own Parts set.
+  if (split) return;
+  const assembled = assembledPartComparison(dir, project, baseline);
+  const manifest = assembled && boundPartsManifest(dir, built);
+  if (assembled && manifest) {
+    const finding = reviewedPartImages(dir, project, parts, manifest, baseline, built, run, assembled, rigFile, info);
     if (finding) return finding;
   }
-  if (split) return;
   if (baseline.sha256 === built.sha256) return;
   const before = boundPartsManifest(dir, baseline)?.parts.map(part => part.name);
   const after = boundPartsManifest(dir, built)?.parts.map(part => part.name);

@@ -164,10 +164,8 @@ test.each(classes)('%s next replays the real build and clears %s', (spec, code) 
 
 function expectBlocked(dir: string, code: string, blocker: string): void {
   const report = next(dir);
-  expect(report.warnings?.map(finding => finding.code)).toContain(code);
-  const move = report.moves.find(move => move.field === FIELD);
-  expect(move).toMatchObject({ command: null, act: expect.stringContaining(blocker) });
-  expect(move?.runnable_command).toBeUndefined();
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code, path: FIELD, message: expect.stringContaining(blocker) }));
+  expect(report.moves.some(move => move.field === FIELD)).toBe(false);
 }
 
 test('a v2 rebuild mirror without its original receipt has no runnable coverage move', () => {
@@ -191,16 +189,13 @@ test('a distinct tied config path blocks the standalone build alongside its conf
   writeFileSync(join(dir, 'project.json'), JSON.stringify(project));
 
   const report = next(dir);
-  expect(report.warnings?.map(finding => finding.code)).toEqual(expect.arrayContaining([
-    'RIG_BUILD_INPUTS_UNATTESTED', 'CURRENT_RIG_CONFIG_AMBIGUOUS',
+  expect(report.warnings).toEqual(expect.arrayContaining([
+    expect.objectContaining({ code: 'RIG_BUILD_INPUTS_UNATTESTED', path: FIELD,
+      message: expect.stringMatching(/config-alias\.json.*Resolve the tie before offering the combined rebuild/) }),
+    expect.objectContaining({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS', path: 'current.rig.built_from',
+      message: expect.stringContaining(alias) }),
   ]));
-  const repairs = report.moves.filter(move => move.field === FIELD || move.field === 'current.rig.built_from');
-  expect(repairs).toHaveLength(2);
-  for (const repair of repairs) {
-    expect(repair.command).toBeNull();
-    expect(repair.runnable_command).toBeUndefined();
-    expect(repair.act).toContain(alias);
-  }
+  expect(report.moves.filter(move => move.field === FIELD || move.field === 'current.rig.built_from')).toEqual([]);
 });
 
 test('an occupied rig stage has no runnable wrapper coverage move', () => {

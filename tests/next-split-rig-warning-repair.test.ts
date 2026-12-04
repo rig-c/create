@@ -139,13 +139,11 @@ test.each(['accepted', 'direction'] as const)('next repairs a bound canonical un
 }, 60_000);
 
 function expectBlocked(report: NextReport, finding: typeof unstamped, reason: string) {
-  const move = report.moves.find(entry => entry.field === finding.path);
-  if (!move) throw new Error(`Expected a blocker for ${finding.code}, got ${JSON.stringify(report)}`);
-  expect(move.command).toBeNull();
-  expect(move.act).toContain(finding.code);
-  expect(move.act).toContain(reason);
-  expect(move.runnable_command).toBeUndefined();
+  const warning = report.warnings?.find(row => row.code === finding.code && row.path === finding.path);
+  expect(warning?.message).toContain(reason);
+  expect(report.moves.some(entry => entry.field === finding.path)).toBe(false);
   expect(report.moves.some(entry => entry.command?.includes('rig-create record rig '))).toBe(false);
+  return warning;
 }
 
 test('canonical check argv alone cannot identify the unstamped Parts bytes', () => {
@@ -211,10 +209,9 @@ test('re-recording the same tied producer inputs keeps the config ambiguity', ()
   produce(dir, working, parts);
   record(dir, working);
   const report = warnOnly(dir, ambiguous);
-  expectBlocked(report, ambiguous, 'tied across');
-  const move = report.moves.find(entry => entry.field === ambiguous.path);
-  expect(move?.act).toContain(working);
-  expect(move?.act).toContain(alias);
+  const warning = expectBlocked(report, ambiguous, 'tied across');
+  expect(warning?.message).toContain(working);
+  expect(warning?.message).toContain(alias);
   produce(dir, working, parts);
   record(dir, working);
   expectBlocked(warnOnly(dir, ambiguous), ambiguous, 'tied across');

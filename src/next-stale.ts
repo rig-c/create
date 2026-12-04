@@ -1465,18 +1465,28 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     return moves.some(({ field, command }) => command?.includes(`rig-create record ${kind} `)
       || (field === `current.${kind}` && command?.includes(stage)));
   }));
+  const coverageBlockers = new Map<Finding, string>();
   for (const finding of warnings) {
     const kind = CURRENT_KINDS.find(kind => finding.path === `current.${kind}` || finding.path.startsWith(`current.${kind}.`));
     const node = kind && current[kind];
     if (!kind || blocked(kind) || !isObject(node)) continue;
     const repair = inputCoverageRepairMove(dir, project, node, finding, quote, now, partsStale);
     if (!repair) continue;
-    if (repair.command !== null) {
-      if (occupied.has(kind)) continue;
-      occupied.add(kind);
+    if (repair.command === null) {
+      coverageBlockers.set(finding, repair.act);
+      continue;
     }
+    if (occupied.has(kind)) continue;
+    occupied.add(kind);
     moves.push(repair);
   }
+  const reportWarnings = coverageBlockers.size || replayWarnings.length ? { warnings: [
+    ...(next.warnings ?? []).map(warning => {
+      const blocker = coverageBlockers.get(warning);
+      return blocker === undefined ? warning : { ...warning, message: `${warning.message} ${blocker}` };
+    }),
+    ...replayWarnings,
+  ] } : {};
   // The answer view can also offer option preparation for already recorded picks.
   const answerView = blockPostOptions && next.effective_stage === 'post-interview' && next.answers
     ? { answers: next.answers.map(answer => {
@@ -1485,6 +1495,6 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
         return recorded;
       }) }
     : {};
-  return { ...next, ...answerView, ...(replayWarnings.length ? { warnings: [...(next.warnings ?? []), ...replayWarnings] } : {}),
+  return { ...next, ...answerView, ...reportWarnings,
     moves, awaits: [...new Set([...outputs.map(move => move.awaits), ...awaits])] };
 }

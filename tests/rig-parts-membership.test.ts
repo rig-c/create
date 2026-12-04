@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
@@ -100,8 +100,18 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   const rigDigest = sha256(readFileSync(join(dir, 'outputs/rig/rig/rig.json')));
   const digest = write(dir, RIG_MANIFEST, produced);
   const assemble = read(dir, PARTS_RUN);
+  const inputs = assemble.inputs as { role: string; path: string; sha256: string }[];
+  // The combined fixture reads the same wrapper leaves as assemble, in receipt order.
+  const wrapperReads = spec === 'rig-run/3'
+    ? (assemble.wrapper_pngs as { role: string; path: string }[]).map(({ role, path }) => {
+        const input = inputs.find(row => row.role === role)!;
+        const projectPath = posix.join(posix.dirname(BUILD_RUN), posix.dirname(input.path), path);
+        return { role, path, projectPath, sha256: sha256(readFileSync(join(dir, projectPath))) };
+      })
+    : [];
   const run = write(dir, BUILD_RUN, {
-    ...split, spec, command: 'build', ...(spec === 'rig-run/3' ? { inputs: assemble.inputs! } : {}),
+    ...split, spec, command: 'build',
+    ...(spec === 'rig-run/3' ? { inputs, wrapper_pngs: wrapperReads.map(({ role, path, sha256 }) => ({ role, path, sha256 })) } : {}),
     outputs: [{ path: 'parts.json', sha256: digest }, { path: 'rig/rig.json', sha256: rigDigest }],
     argv: ['build', '--config', '../../specs/rig/config.json', '--source', '../../inputs/painting.png',
       '--full', '../../derived/layers', '--out', '.'],
@@ -110,7 +120,10 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   const files = treeFiles(dir, 'outputs/rig');
   (nextProject.current as JsonObject).rig = {
     ...originalRig, files, files_sha256: outputSetHash(files.filter(file => !isRunRecordFile(file.path))),
-    built_from: (originalRig.built_from as JsonObject[]).filter(row => row.path !== 'outputs/parts'),
+    built_from: [
+      ...wrapperReads.map(({ projectPath, sha256 }) => ({ path: projectPath, sha256 })),
+      ...(originalRig.built_from as JsonObject[]).filter(row => row.path !== 'outputs/parts'),
+    ],
     run: { path: BUILD_RUN, sha256: run }, rebuild: { recorded: false, note: 'Synthetic combined receipt.' },
   };
   write(dir, 'project.json', nextProject);

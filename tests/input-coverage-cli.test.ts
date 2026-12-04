@@ -120,21 +120,21 @@ test('an adopted rig with no run shows its coverage warning once and keeps the a
   const code = 'ADOPTED_OUTPUT_INPUTS_UNBOUND';
   const warnings = checked.warnings.filter(finding => finding.code === code);
   expect(warnings).toEqual([expect.objectContaining({ code, path: expect.stringMatching(/^current\.rig(?:\.|$)/) })]);
+  const blockedMessage = `${warnings[0]!.message} REBUILD_ARGS_UNRECORDED: current.rig needs a producer-backed Parts basis`;
 
   const text = run('next', dir);
   expect(text).toMatchObject({ exit: 0, stderr: '' });
-  const warningLine = `  WARN [${code}]: ${warnings[0]!.message}`;
-  expect(text.stdout.split('\n').filter(line => line.includes(code))).toEqual([warningLine]);
+  expect(text.stdout.split('\n').filter(line => line.includes(code)))
+    .toEqual([expect.stringContaining(`  WARN [${code}]: ${blockedMessage}`)]);
 
   const json = run('next', dir, '--json');
   expect(json).toMatchObject({ exit: 0, stderr: '' });
   const next = JSON.parse(json.stdout) as NextReport;
   expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [],
     awaits: ['current.parts', 'current.motion', 'current.direction'] });
-  expect((next.warnings ?? []).filter(finding => finding.code === code)).toEqual(warnings);
-  expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction', 'current.rig', 'current.rig']);
-  expect(next.moves.at(-2)).toMatchObject({ field: 'current.rig', awaits: 'current.rig', command: null,
-    act: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.rig needs a producer-backed Parts basis') });
+  expect((next.warnings ?? []).filter(finding => finding.code === code))
+    .toEqual([{ ...warnings[0], message: expect.stringContaining(blockedMessage) }]);
+  expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction', 'current.rig']);
   expect(next.moves.at(-1)?.command).toBe(`rig-create handoff ${dir} --json`);
 
   const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));

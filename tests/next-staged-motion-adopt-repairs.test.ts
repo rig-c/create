@@ -31,6 +31,14 @@ function next(dir: string): NextReport {
   return report;
 }
 
+function expectBlocked(report: NextReport, code: string, path: string, reason: string | RegExp): void {
+  const message = typeof reason === 'string' ? expect.stringContaining(reason) : expect.stringMatching(reason);
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code, path, message }));
+  const moves = report.moves.filter(move => move.field === path.replace(/\.run$/, ''));
+  expect(moves.some(move => (move.runnable_command ?? move.command) !== null)).toBe(false);
+  expect(moves).not.toContainEqual(expect.objectContaining({ act: message }));
+}
+
 function writerEnv(dir: string, now: number): NodeJS.ProcessEnv {
   const bin = join(dir, 'test-bin');
   mkdirSync(bin, { recursive: true });
@@ -89,10 +97,7 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
 
   const unbound = next(dir);
   expect(unbound.stage).toBe(stage);
-  expect(unbound.warnings).toContainEqual(expect.objectContaining({ code: MOTION }));
-  const blocked = unbound.moves.find(move => move.field === 'current.motion' && move.act.includes('REBUILD_ARGS_UNRECORDED'));
-  expect(blocked).toMatchObject({ command: null, act: expect.stringContaining('no verified staged render') });
-  expect(blocked?.runnable_command).toBeUndefined();
+  expectBlocked(unbound, MOTION, 'current.motion.run', 'REBUILD_ARGS_UNRECORDED: current.motion.run has no verified staged render');
   const retained = treeFiles(dir, 'outputs/motion');
 
   // The original Core producer directory is exact evidence for the unstamped copy.
@@ -100,21 +105,18 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
   if (stage === 'accepted') {
     const changed = join(staged, 'idle@1fps/f0000.png');
     appendFileSync(changed, 'changed');
-    expect(next(dir).moves).toContainEqual(expect.objectContaining({ field: 'current.motion', command: null,
-      act: expect.stringContaining('differs from the retained motion payload') }));
+    expectBlocked(next(dir), MOTION, 'current.motion.run', 'differs from the retained motion payload');
     cpSync(join(example, 'outputs/motion/idle@1fps/f0000.png'), changed);
     const wrongRig = readJson(join(staged, leaf));
     const skeleton = arr(wrongRig.inputs).map(obj).find(input => input.role === 'skeleton')!;
     skeleton.sha256 = '0'.repeat(64);
     writeFileSync(join(staged, leaf), JSON.stringify(wrongRig));
-    expect(next(dir).moves).toContainEqual(expect.objectContaining({ field: 'current.motion', command: null,
-      act: expect.stringMatching(/^RECORD_RUN_INVALID: .*does not match the receipt's skeleton input/) }));
+    expectBlocked(next(dir), MOTION, 'current.motion.run', /RECORD_RUN_INVALID: .*does not match the receipt's skeleton input/);
     writeFileSync(join(staged, leaf), receipt);
     const invalid = readJson(join(staged, leaf));
     invalid.argv = [...arr(invalid.argv), '--out=other'];
     writeFileSync(join(staged, leaf), JSON.stringify(invalid));
-    expect(next(dir).moves).toContainEqual(expect.objectContaining({ field: 'current.motion', command: null,
-      act: expect.stringContaining('repeats --out') }));
+    expectBlocked(next(dir), MOTION, 'current.motion.run', 'repeats --out');
     writeFileSync(join(staged, leaf), receipt);
   }
 
@@ -182,18 +184,15 @@ test('records a staged assembly carrying the exact adopted v1 Parts payload', ()
   const numbered = treeFiles(dir, 'outputs/v1');
   const isPartsWarning = expect.objectContaining({ code: ADOPTED, path: 'current.parts' });
   const before = next(dir);
-  expect(before.warnings).toContainEqual(isPartsWarning);
-  expect(before.moves).toContainEqual(expect.objectContaining({ field: 'current.parts', command: null,
-    act: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.parts does not establish a runnable assemble recipe') }));
-  expect(before.moves).toContainEqual(expect.objectContaining({ field: 'current.rig', command: null,
-    act: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.rig needs a producer-backed Parts basis') }));
+  expectBlocked(before, ADOPTED, 'current.parts', 'REBUILD_ARGS_UNRECORDED: current.parts does not establish a runnable assemble recipe');
+  expect(before.warnings).toContainEqual(expect.objectContaining({ code: ADOPTED, path: 'current.rig',
+    message: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.rig needs a producer-backed Parts basis') }));
 
   stageAssembly(dir);
   const config = join(dir, 'specs/rig/assemble.json');
   const original = readFileSync(config);
   appendFileSync(config, '\n');
-  expect(next(dir).moves).toContainEqual(expect.objectContaining({ field: 'current.parts', command: null,
-    act: expect.stringContaining('must match the staged assemble config binding') }));
+  expectBlocked(next(dir), ADOPTED, 'current.parts', 'must match the staged assemble config binding');
   writeFileSync(config, original);
   const ready = next(dir);
   const move = ready.moves.find(move => move.field === 'current.parts' && move.act.includes('byte-identical numbered Parts payload'));
@@ -248,12 +247,7 @@ test('a real colour replacement with an adopted root requires a replay recipe be
   assertExit(execute(dir, `rig-create record parts ${shellWord(dir)} --from ${from} --replacement-record ${shellWord(`${from}/rig/${String(receipt)}`)}`, env));
   stageAssembly(dir);
   const report = next(dir);
-  expect(report.warnings).toContainEqual(expect.objectContaining({ code: ADOPTED, path: 'current.parts' }));
-  const moves = report.moves.filter(move => move.field === 'current.parts');
-  expect(moves).toContainEqual(expect.objectContaining({
-    command: null, act: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.parts.replacement'),
-  }));
-  expect(moves.every(move => move.command === null && move.runnable_command === undefined)).toBeTrue();
+  expectBlocked(report, ADOPTED, 'current.parts', 'REBUILD_ARGS_UNRECORDED: current.parts.replacement');
 });
 
 test('records matching numbered motion from a staged render of the exact adopted rig', () => {
@@ -263,10 +257,7 @@ test('records matching numbered motion from a staged render of the exact adopted
   const numbered = treeFiles(dir, 'outputs/v1');
   const warning = expect.objectContaining({ code: ADOPTED, path: 'current.motion' });
   const before = next(dir);
-  expect(before.warnings).toContainEqual(warning);
-  expect(before.moves).toContainEqual(expect.objectContaining({
-    field: 'current.motion', command: null, act: expect.stringContaining('REBUILD_ARGS_UNRECORDED:'),
-  }));
+  expectBlocked(before, ADOPTED, 'current.motion', 'REBUILD_ARGS_UNRECORDED: current.motion has no verified staged render');
 
   // The numbered fixture's receipt describes the pre-registration layout. Let
   // Core produce a new receipt with the actual retained build path.
@@ -312,9 +303,5 @@ test('a numbered direction inventory leaves its current scene and compose inputs
   }, 'example-numbered/example-project.json', compose);
   assertExit(execute(dir, `rig-create record direction ${shellWord(dir)} --adopt`, writerEnv(dir, EXAMPLE_NOW)));
   const report = next(dir);
-  expect(report.warnings).toContainEqual(expect.objectContaining({ code: ADOPTED, path: 'current.direction' }));
-  const moves = report.moves.filter(move => move.field === 'current.direction');
-  expect(moves).toContainEqual(expect.objectContaining({ command: null,
-    act: expect.stringContaining('REBUILD_ARGS_UNRECORDED: current.direction needs a current scene and direction binding') }));
-  expect(moves.every(move => move.command === null && move.runnable_command === undefined)).toBeTrue();
+  expectBlocked(report, ADOPTED, 'current.direction', 'REBUILD_ARGS_UNRECORDED: current.direction needs a current scene and direction binding');
 });

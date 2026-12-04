@@ -28,6 +28,7 @@ import type { Json, JsonObject } from './templates.ts';
 export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
+export const RIG_BUILD_WRAPPER_PNGS_SINCE = '2026-12-04T02:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 const CURRENT_INPUT_COVERAGE_CODES = new Set([
@@ -812,7 +813,27 @@ function rigPartsMembershipWarning(dir: string, project: JsonObject, rigNode: Js
   };
 }
 
-function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObject, parts: JsonObject | undefined, warnings: Finding[]): void {
+/** Classify wrapper coverage on an already validated build receipt. */
+export function rigBuildWrapperPngCoverage(
+  run: JsonObject, receiptPath: string, recordedAt: string,
+): { finding: Finding; refusal: boolean } | undefined {
+  if (run.spec !== 'rig-run/3' || run.command !== 'build' || Object.hasOwn(run, 'wrapper_pngs')) return;
+  const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
+    /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(String(input.role)) && posix.basename(String(input.path)) === 'layers.json');
+  if (wrappers.length === 0) return;
+  const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
+  const refusal = !(Date.parse(recordedAt) < Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE));
+  const path = 'current.rig.run';
+  const guidance = refusal
+    ? `Rigs recorded from ${RIG_BUILD_WRAPPER_PNGS_SINCE} require the leaf PNG inventory.`
+    : 'rig-create next can offer optional replay with a complete rig-run/3 recipe, matching manifest bindings, and a Parts producer that stamps the leaf PNGs. The old receipt cannot attest the historical leaf bytes.';
+  return { refusal, finding: { code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path,
+    message: `${path}: ${receiptPath} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. ${guidance}` } };
+}
+
+function rigInputCoverageWarnings(
+  dir: string, project: JsonObject, rig: JsonObject, parts: JsonObject | undefined, warnings: Finding[], refusals: Finding[],
+): void {
   if (rig.adopted !== undefined || !isObject(rig.run)) return;
   const { path: runPath, sha256: runDigest } = rig.run;
   const primary = currentRigRun(dir, project);
@@ -841,15 +862,8 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
       message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig. Historical payload equality after rebuilding is unverified. rig-create next can offer optional build and record moves from the complete bound original receipt and literal current inputs. If evidence is missing, recover the recipe and verify the inputs before rebuilding.` });
   }
 
-  if (primary && run?.spec === 'rig-run/3' && !Object.hasOwn(run, 'wrapper_pngs')) {
-    const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
-      /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(String(input.role)) && posix.basename(String(input.path)) === 'layers.json');
-    if (wrappers.length) {
-      const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
-      warnings.push({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path: at,
-        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. rig-create next can offer optional replay with a complete rig-run/3 recipe, matching manifest bindings, and a Parts producer that stamps the leaf PNGs. The old receipt cannot attest the historical leaf bytes.` });
-    }
-  }
+  const coverage = primary && rigBuildWrapperPngCoverage(primary.record, primary.path, String(rig.at));
+  if (coverage) (coverage.refusal ? refusals : warnings).push(coverage.finding);
 
   if (isObject(run?.config) && hex64(run.config.sha256)) {
     const matches = rigConfigMatches(rig, run.config.sha256);
@@ -1023,7 +1037,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   const partsInputs = replacedParts ? partsUpstreamBindings(partsChain) : asArray(parts?.built_from);
   const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
-  if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings);
+  if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals);
   if (motion && motion.adopted === undefined && motion.run === undefined
     && isObject(motion.rebuild) && motion.rebuild.recorded === false) {
     const path = 'current.motion.run';

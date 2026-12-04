@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { asArray, isObject, type Finding } from '../src/check.ts';
-import { currentFindings, currentRigConfigBinding, isCurrentInputCoverageWarning, outputSetHash, PARTS_REPLACEMENT_SPEC,
+import { currentFindings, currentRigConfigBinding, isCurrentInputCoverageWarning, outputSetHash, PARTS_REPLACEMENT_SPEC, RIG_BUILD_WRAPPER_PNGS_SINCE,
   sha256, treeFiles } from '../src/current.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
@@ -147,6 +147,20 @@ test.each(wrapperRoles)('modern build warns for a wrapper manifest in the %s rol
   expect(warning?.message).toContain('The old receipt cannot attest the historical leaf bytes');
   write(f.dir, f.run.path, '{}');
   expect(f.warnings()).toEqual([]);
+});
+
+test.each([
+  [-1, false],
+  [0, true],
+  [1, true],
+] as const)('check classifies an unstamped wrapper build %i ms from the cutoff', (offset, refused) => {
+  const f = rigFixture('rig-run/3', { recordBuild: true, wrapper: 'full' });
+  f.rig.at = new Date(Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE) + offset).toISOString();
+  const warnings: Finding[] = [];
+  const refusals = currentFindings(f.dir, f.project, warnings);
+  const codes = ['RIG_BUILD_WRAPPER_PNGS_UNBOUND'];
+  expect(refusals.map(finding => finding.code)).toEqual(refused ? codes : []);
+  expect(warnings.filter(isCurrentInputCoverageWarning).map(finding => finding.code)).toEqual(refused ? [] : codes);
 });
 
 test.each(wrapperRoles)('modern build with a bound wrapper PNG in the %s role has no wrapper coverage warning', role => {

@@ -14,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { missingComposeRunError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -432,7 +432,11 @@ function recordPartsOrRig(
     const parts = bindRigPartsInput(dir, project, from, run, checkRun);
     if (parts) builtFrom.push(parts);
   }
-  if (run.spec === 'rig-run/3') recordRigBuildInputs(dir, from, root, run, builtFrom);
+  if (run.spec === 'rig-run/3') {
+    recordRigBuildInputs(dir, from, root, run, builtFrom);
+    const coverage = rigBuildWrapperPngCoverage(run, receipt, at);
+    if (coverage?.refusal) refuse(coverage.finding.code, coverage.finding.message);
+  }
   const configRefs: NonNullable<RecordDetails['config_refs']> = [];
   if (kind === 'rig') {
     const projectRoot = realpathSync(dir);

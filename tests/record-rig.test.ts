@@ -5,7 +5,7 @@ import { delimiter, dirname, join, relative, sep } from 'node:path';
 import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject as checkProjectAt } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
-import { currentRigConfigBinding, isRunRecordFile, outputSetHash, treeFiles } from '../src/current.ts';
+import { currentRigConfigBinding, isRunRecordFile, outputSetHash, RIG_BUILD_WRAPPER_PNGS_SINCE, treeFiles } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { inputCommand } from '../src/inputs.ts';
 import { nextProject } from '../src/next.ts';
@@ -692,7 +692,7 @@ test.each([
 test('record rig binds /3 build inputs and argv, and main, auxiliary, and alternate edits make dependents stale', () => {
   const dir = project();
   const { bindings, buildArgv } = buildLayoutV3Out(dir);
-  expect(record(dir).exit).toBe(0);
+  expect(recordCommand(args(dir), Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE) - 1).exit).toBe(0);
   const node = rig(dir);
   expect(node.built_from).toEqual([
     ...bindings.map(({ path, sha256 }) => ({ path, sha256 })),
@@ -719,6 +719,32 @@ test('record rig binds /3 build inputs and argv, and main, auxiliary, and altern
     expect(codes(checkProject(dir).warnings, 'OUTPUT_STALE')).toBe(0);
   }
   expect(treeDigest(join(dir, 'outputs/rig'))).toEqual(installed);
+});
+
+test('record rig refuses a new unstamped wrapper build even when the installed rig has the same refusal', () => {
+  const dir = project();
+  const cutoff = Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE);
+  const now = cutoff + 1;
+  const code = 'RIG_BUILD_WRAPPER_PNGS_UNBOUND';
+  buildLayoutV3Out(dir);
+  expect(recordCommand(args(dir), cutoff - 1).exit).toBe(0);
+
+  // Date the disposable installed record at the cutoff to exercise a carried refusal.
+  const planted = read(dir);
+  ((planted.current as JsonObject).rig as JsonObject).at = new Date(cutoff).toISOString();
+  write(dir, 'project.json', JSON.stringify(planted));
+  const gate = expect.objectContaining({ code, path: 'current.rig.run' });
+  expect(checkProjectAt(dir, undefined, { now }).refusals).toContainEqual(gate);
+
+  producerOut(dir);
+  buildLayoutV3Out(dir);
+  const projectBytes = readFileSync(join(dir, 'project.json'));
+  const installed = treeDigest(join(dir, 'outputs/rig'));
+  const staged = treeDigest(join(dir, NEXT));
+  refused(() => recordCommand(args(dir), now), code);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(projectBytes);
+  expect(treeDigest(join(dir, 'outputs/rig'))).toEqual(installed);
+  expect(treeDigest(join(dir, NEXT))).toEqual(staged);
 });
 
 test.each([

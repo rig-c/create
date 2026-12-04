@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import partsPackage from '@rig-c/parts/package.json';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray, isObject } from '../src/check.ts';
-import { isRunRecordFile, sha256, treeFiles } from '../src/current.ts';
+import { isRunRecordFile, RIG_BUILD_WRAPPER_PNGS_SINCE, sha256, treeFiles } from '../src/current.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
@@ -86,7 +86,8 @@ function historicalProject(spec: 'rig-run/2' | 'rig-run/3', adjustArgv?: (argv: 
   const dir = join(realpathSync(tempDir("rig build's replay-")), 'project');
   cpSync(seed, dir, { recursive: true });
   stageHistoricalBuildOut(baseline, join(dir, STAGE), spec, adjustArgv);
-  const written = recordCommand(['rig', dir, '--from', STAGE, '--config', CONFIG], EXAMPLE_NOW);
+  const recordedAt = spec === 'rig-run/3' ? Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE) - 1 : EXAMPLE_NOW;
+  const written = recordCommand(['rig', dir, '--from', STAGE, '--config', CONFIG], recordedAt);
   expect(written.exit, written.stderr).toBe(0);
   return dir;
 }

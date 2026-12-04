@@ -108,16 +108,16 @@ export function checkStepPlans(
     if (item.state.state !== 'delegated' || !stepPlanValue(project, item, item.state.answer)) continue;
     const step = planStepOfGuide(item.id, item.kind === 'post');
     const current = currentStepPlan(project, step);
-    const quote = typeof item.state.answer.plan_quote === 'string' ? squash(item.state.answer.plan_quote) : '';
+    const quote = typeof item.state.answer.plan_quote === 'string' ? collapseWhitespace(item.state.answer.plan_quote) : '';
     const text = current && insidePath(current.path) ? planText(dir, current.path) : undefined;
-    if (quote !== '' && text !== undefined && squash(text).includes(quote)) continue;
+    // Only whitespace is normalized. The substring must match case and punctuation.
+    if (quote !== '' && text !== undefined && collapseWhitespace(text).includes(quote)) continue;
     warnings.push({ code: 'STEP_PLAN_VALUE_UNSAID', path: item.path,
-      message: `${item.path}: the ${item.id} value's plan_quote is not in the current ${step} plan${current ? ` (${String(current.path)})` : ''}; say the value in plain words in the plan, propose it again, and record the value with interview-decision ${item.id} --value-file <json> --plan-quote-file <the sentence>` });
+      message: `${item.path}: the ${item.id} value's plan_quote does not match text in the current ${step} plan${current ? ` (${String(current.path)})` : ''}. Copy the plan's wording with the same case and punctuation into --plan-quote-file when re-recording with interview-decision ${item.id}. If the value is missing, state it in the plan and propose the plan again first.` });
   }
 }
 
-/** The documented rule (docs/INTERVIEW.md § Step plans): the quote appears in the plan text, whitespace collapsed. */
-function squash(text: string): string { return text.replace(/\s+/g, ' ').trim(); }
+function collapseWhitespace(text: string): string { return text.replace(/\s+/g, ' ').trim(); }
 function planText(dir: string, path: string): string | undefined {
   try { return readFileSync(join(dir, path), 'utf8'); } catch { return undefined; }
 }

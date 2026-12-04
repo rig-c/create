@@ -164,8 +164,10 @@ silent plan-covered value from that stage onward as `INTERVIEW_VALUE_UNANSWERED`
 `GUIDE_ASK_UNANSWERED` refuses missing projection and visible ground asks once an
 `assemble` guide exists). The
 check warns `STEP_PLAN_VALUE_UNSAID` when `plan_quote` does not appear in the
-current plan file of that step; the rule is a plain substring match after
-collapsing runs of whitespace to one space. For `turn`, the accepted values are
+current plan file of that step. It uses a case-sensitive substring match after
+collapsing whitespace runs to one space and trimming both texts. Copy the
+plan's wording with the same case and punctuation. For `turn`, the accepted
+values are
 `{ "mode": "fixed" }`, `{ "mode": "depth" }` and `{ "mode": "depth", "body": true }`
 (`TURN_VALUE_UNKNOWN` otherwise). For `meshes`, the value must be an object whose
 only read key is `bust` (`{}` for the default bust, `"bust": "default"`, or

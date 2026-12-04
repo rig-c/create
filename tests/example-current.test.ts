@@ -308,7 +308,7 @@ test('#1506 a revised plan on an accepted project whose earlier direction lacks 
     const report = nextProject(dir, now + 1000);
     expect(report).toMatchObject({ stage: 'accepted', accepted: false, refusals: [], awaits: ['current.direction'] });
     expect(report.moves).toEqual([expect.objectContaining({
-      role: 'agent', field: 'current.direction', awaits: 'current.direction',
+      role: 'producer', field: 'current.direction', awaits: 'current.direction',
       act: expect.stringMatching(/^ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED: current\.direction does not bind specs\/direction\/direction\.json\. Compose the scene bound by the direction spec\./),
     })]);
     expect(report.moves.some(move => move.field === 'signoffs')).toBe(false);

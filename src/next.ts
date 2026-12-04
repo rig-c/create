@@ -4346,7 +4346,8 @@ function withVisibleSwayRemedies(report: NextReport): NextReport {
     const field = 'path' in finding ? finding.path : finding.field;
     return { role: 'agent', command: null, field, awaits: field, act: finding.message };
   });
-  return { ...report, moves: [...moves, ...report.moves] };
+  const fields = [...new Set(moves.map(move => move.field))].filter(field => !report.awaits.includes(field));
+  return { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] };
 }
 
 /**

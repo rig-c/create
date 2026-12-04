@@ -214,3 +214,17 @@ test('an unavailable reading under an active owner rule is one finding in check 
   const next = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout);
   expect(arr(next.moves).map(obj).filter(move => move.field === field)).toHaveLength(1);
 });
+
+test('next names the field of a visible sway move in awaits', () => {
+  const dir = copy();
+  stageReport(dir, reasons);
+  expect(record(dir).exit).toBe(0);
+  const reportPath = `${RIG}/${REPORT}`;
+  const report = read(dir, reportPath);
+  delete report.visible_sway;
+  write(dir, reportPath, report);
+  const next = JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NOW).stdout);
+  const field = 'current.rig.report.visible_sway';
+  expect(arr(next.moves).map(obj).filter(move => move.field === field)).toHaveLength(1);
+  expect(arr(next.awaits).filter(name => name === field)).toHaveLength(1);
+});

@@ -69,6 +69,7 @@ import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedb
 import { assertPartsActSource } from './parts-act.ts';
 import { pausedFrom } from './pause.ts';
 import { projectCommandRenderer } from './project-command.ts';
+import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { collectionDirOf, inspectCollection } from './pins-check.ts';
 import { carriedRefusals, findingKey, newFindings } from './refusal-baseline.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
@@ -990,7 +991,7 @@ function layersBinding(dir: string, folder: string, original: string, flattenedP
   return { command: `rig-create derived add ${shellWord(dir)} --source ${source} --file ${shellWord(folder)}`, act };
 }
 
-function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string): NextMove {
+function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: string, partsVersion?: string): NextMove {
   const field = 'plan.steps[seethrough]';
   const retained = 'inputs/layers';
   const original = shellWord(typeof project.painting === 'string' ? project.painting : '<registered-painting>');
@@ -1005,9 +1006,13 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
   const target = existsSync(join(dir, retained)) || runs.has(join(dir, retained)) ? '<new-layer-folder>' : retained;
   const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
   const binding = layersBinding(dir, target, original, flattenedPainting);
+  const authored = authoredLayerConfigHint(partsVersion);
   return { role: 'producer', field, awaits: field,
     command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
-    act: `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. ${binding.act}\n${binding.command}` };
+    act: [
+      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. ${binding.act}`,
+      ...(authored ? [authored] : []), binding.command,
+    ].join('\n') };
 }
 
 function restoreRecordedLayersMove(dir: string, project: JsonObject, refusals: readonly Finding[], flattenedPainting?: string): NextMove | undefined {
@@ -1435,8 +1440,14 @@ function projectConfig(dir: string, path: string): JsonObject | undefined {
 }
 
 const PARTS_AUTHORING = 'node_modules/@rig-c/parts/docs/AUTHORING.md';
+const PARTS_AUTHORED_LAYERS = `${PARTS_AUTHORING}, “For artists: your own layered file (issue #359)”`;
 
-function assemblePreparation(project: JsonObject, fullMissing: boolean, head: boolean, spec?: JsonObject): string[] {
+function authoredLayerConfigHint(partsVersion?: string): string | undefined {
+  if (!exactVersion(partsVersion) || compareVersions(partsVersion, '2.73.0') < 0) return undefined;
+  return `For an authored layered file, use seethrough: { "resolution": N } in the assembly config. Set N to at least the longer side of the layered file in pixels and omit --head. See ${PARTS_AUTHORED_LAYERS}.`;
+}
+
+function assemblePreparation(project: JsonObject, fullMissing: boolean, head: boolean, spec?: JsonObject, partsVersion?: string): string[] {
   const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
   const seethrough = isObject(spec?.seethrough) ? spec.seethrough : undefined;
   const plan = Array.isArray(assemble?.plan) ? assemble.plan : undefined;
@@ -1445,18 +1456,24 @@ function assemblePreparation(project: JsonObject, fullMissing: boolean, head: bo
     steps.push('Register the source painting with rig-create input add --painting (rig-create input add --help).');
   }
   if (spec?.key === undefined) steps.push(`Set the assembly config key to identify this rig (${PARTS_AUTHORING}, §3).`);
+  const authored = authoredLayerConfigHint(partsVersion);
+  const twoPass = head || seethrough?.head_box !== undefined;
   const runSettings = ['resolution', 'steps', 'seed', 'offload'].filter(field => seethrough?.[field] === undefined);
-  if (runSettings.length > 0) {
-    steps.push(`Set ${runSettings.map(field => `seethrough.${field}`).join(', ')} from the layer-run settings (${PARTS_AUTHORING}, §3).`);
+  if (runSettings.length > 0 && (!authored || fullMissing || twoPass)) {
+    const lead = authored ? 'For a See-through run, set' : 'Set';
+    steps.push(`${lead} ${runSettings.map(field => `seethrough.${field}`).join(', ')} from the layer-run settings (${PARTS_AUTHORING}, §3).`);
+  } else if (seethrough?.resolution === undefined) {
+    steps.push(`Set seethrough.resolution for the prepared layers (${PARTS_AUTHORING}, §3).`);
   }
   if (assemble?.rig_scale === undefined) {
     steps.push(`Set assemble.rig_scale in rig pixels per source pixel before preparing the assembly plan (${PARTS_AUTHORING}, §3).`);
   }
   if (fullMissing) {
-    steps.push(`Prepare full layers from the registered painting: use rig-parts inputs and the full See-through pass, or supply an authored layered file (${PARTS_AUTHORING}, §4).`);
+    steps.push(`Prepare full layers from the registered painting with rig-parts inputs and the full See-through pass (${PARTS_AUTHORING}, §4).`);
+    if (!twoPass) steps.push(authored ?? `For an authored layered file, see ${PARTS_AUTHORED_LAYERS}.`);
   }
-  if (head || seethrough?.head_box !== undefined || !plan) {
-    const condition = head || seethrough?.head_box !== undefined ? '' : 'For a two-pass split, ';
+  if (twoPass || !plan) {
+    const condition = twoPass ? '' : 'For a two-pass split, ';
     if (seethrough?.head_box === undefined) {
       steps.push(`${condition}set seethrough.head_box using rig-parts propose --head-box from the full layers (rig-parts propose --help).`);
     }
@@ -1501,7 +1518,7 @@ function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): st
 }
 
 function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig', now: number,
-  { flattenedPainting, splitOnly = false }: { flattenedPainting?: string; splitOnly?: boolean } = {}): NextMove {
+  { flattenedPainting, splitOnly = false, partsVersion }: { flattenedPainting?: string; splitOnly?: boolean; partsVersion?: string } = {}): NextMove {
   const from = `${outputRoot(kind)}.next`;
   const field = `current.${kind}`;
   const producer = (command: string, act: string): NextMove => ({
@@ -1537,7 +1554,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const plan = spec?.assemble;
     const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head');
     const headArg = head ? ` --head ${shellWord('<head-layers>')}` : '';
-    let act = assemblePreparation(project, full === undefined, head, spec).join('\n') || 'Assemble the prepared layers before checking and recording the parts.';
+    let act = assemblePreparation(project, full === undefined, head, spec, partsVersion).join('\n') || 'Assemble the prepared layers before checking and recording the parts.';
     if (full !== undefined && !asArray(project.derived).some(entry => isObject(entry) && entry.kind === 'run'
       && typeof entry.path === 'string' && !isAbsolute(entry.path) && resolve(dir, entry.path) === join(dir, full))) {
       const retain = full === retainedLayers ? '' : `store the contents of ${full} in ${retainedLayers} first, then `;
@@ -2341,7 +2358,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
           if (derived.effective_stage === (kind === 'parts' ? 'parts' : 'rigging')
             && !(kind === 'parts' && derived.moves.some(move => move.field === 'plan.steps[seethrough]'))
             && !(kind === 'rig' && derived.moves.some(move => move.command?.endsWith(' --physics-required')))) {
-            producer = currentBuildMove(dir, project, kind, now, { flattenedPainting });
+            producer = currentBuildMove(dir, project, kind, now, { flattenedPainting, partsVersion: report.parts?.version });
           }
         } else if (kind === 'motion' && currentPath && needsPost && (derived.effective_stage === 'post-interview' || rebuild)) {
           producer = currentPostOutputMove(dir, project, kind);
@@ -2809,7 +2826,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const restoreLayers = currentPath && stage !== PAUSED_STAGE ? restoreRecordedLayersMove(dir, project, report.refusals, flattenedPainting) : undefined;
   const layersMoves = restoreLayers ? [restoreLayers] : stage !== PAUSED_STAGE && (report.refusals.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING)
     || ((stage === 'parts' || derivedLayers) && warnings.some(finding => finding.code === PLANNED_SEETHROUGH_LAYERS_MISSING))
-    || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project, flattenedPainting)] : [];
+    || (layersStep && !report.bound_layers)) ? [layersOutputMove(dir, project, flattenedPainting, report.parts?.version)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
   const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);

@@ -255,6 +255,22 @@ test('a bound positive count allows done and advance', () => {
   expect(advance(dir).exit).toBe(0);
 });
 
+test.each([true, false])('the optional declaration clears the legacy constraints warning for physics_required=%s', required => {
+  const dir = motionProject();
+  if (required) bindReport(dir, reportWithCount(dir, 2));
+  const flag = required ? '--physics-required' : '--no-physics-required';
+  const legacy = check(dir);
+  expect(legacy.refusals).toEqual([]);
+  expect(legacy.warnings).toContainEqual(expect.objectContaining({ code: undeclared, path,
+    message: expect.stringContaining(`rig-create plan revise constraints ${flag} --by agent`) }));
+  const completion = step(read(dir), 'constraints').status_history;
+  revise(dir, [flag]);
+  expect(step(read(dir), 'constraints')).toMatchObject({ status: 'done', status_history: completion!, physics_required: required });
+  const checked = check(dir);
+  expect(checked.refusals).toEqual([]);
+  expect(checked.warnings.map(finding => finding.code)).not.toContain(undeclared);
+});
+
 test.each([undefined, '0'] as const)('an unusable count %s refuses done separately from zero', count => {
   const dir = motionProject();
   expect(status(dir, 'constraints', 'in-progress').exit).toBe(0);
@@ -605,6 +621,25 @@ function exportPsdLayers(dir: string, folder: string, source: string): void {
   const result = Bun.spawnSync(['rig-parts', 'layers', '--export', folder, source], { cwd: dir, env: { ...process.env, PATH: searchPath } });
   expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
 }
+
+test('the optional PSD export and binding clear the legacy See-through warning', () => {
+  const dir = motionProject(project => { project.derived = []; });
+  const legacy = check(dir);
+  expect(legacy.refusals).toEqual([]);
+  expect(legacy.warnings).toContainEqual(expect.objectContaining({ code: missingLayers, path: 'plan.steps[seethrough]',
+    message: expect.stringContaining('rig-parts layers --export <run-folder> <PSD>, then run rig-create derived add --source <PSD> --file <run-folder>') }));
+  const completion = step(read(dir), 'seethrough').status_history;
+  const art = 'inputs/synthetic.psd';
+  const folder = 'derived/legacy-layers';
+  writeLayeredPsd(join(dir, art));
+  expect(main(['input', 'add', art, dir, '--origin', 'Synthetic authored PSD'], TEST_NOW)).toBe(0);
+  exportPsdLayers(dir, folder, art);
+  expect(derivedCommand(['add', dir, '--source', art, '--file', folder], TEST_NOW + 1).exit).toBe(0);
+  expect(step(read(dir), 'seethrough')).toMatchObject({ status: 'done', status_history: completion! });
+  const checked = check(dir);
+  expect(checked).toMatchObject({ bound_layers: folder, refusals: [] });
+  expect(checked.warnings.map(finding => finding.code)).not.toContain(missingLayers);
+});
 
 test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %s layers run and moves on through the public CLI', (kind) => {
   const { scratch, dir, source, cli, create, runCommand, runShown } = plannedLayersProject();

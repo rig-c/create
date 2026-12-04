@@ -1276,7 +1276,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       const completion = asArray(layersOutput.step.record.status_history).at(-1);
       const stamped = isObject(completion) && Object.hasOwn(completion, 'bound_layers_required');
       if (derivedKind(layersOutput.step) !== undefined || stamped) refusals.push(finding);
-      else warnings.push({ ...finding, message: `${finding.path}: the See-through completion was written by an earlier release, which did not require a Layers binding. The completion stands. No action is needed.` });
+      else warnings.push({ ...finding, message: `${finding.path}: the See-through completion was written by an earlier release, which did not record a Layers binding. The completion stands. To bind one, use an authored PSD registered with rig-create input add <PSD> --origin <origin>, run rig-parts layers --export <run-folder> <PSD>, then run rig-create derived add --source <PSD> --file <run-folder>.` });
     }
   } else if (!options.recordPublication && cursor === 'parts' && derivedLayers && !boundLayers) {
     const path = 'plan.steps[seethrough]';
@@ -1352,7 +1352,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         requireDeclaration: completed || reopened || (rigWork && current.rig !== undefined),
       });
       if (finding) {
-        if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. No action is needed.` });
+        if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. To record one, run rig-create plan revise constraints --physics-required --by agent if the plan requires physics and the recorded rig attests to it. If the plan does not call for physics, use rig-create plan revise constraints --no-physics-required --by agent.` });
         else (completed ? refusals : warnings).push(finding);
       }
     }

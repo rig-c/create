@@ -140,7 +140,11 @@ test.each([
   const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
   const key = { code, path };
   const warning = checkReport.warnings.find(({ code }) => code === key.code);
-  expect(warning).toMatchObject({ ...key, message: expect.stringContaining('No action is needed.') });
+  expect(warning?.path).toBe(path);
+  expect(warning?.message).toContain('The completion stands.');
+  expect(warning?.message).toContain(id === 'constraints'
+    ? 'To record one, run rig-create plan revise constraints --physics-required --by agent'
+    : 'To bind one, use an authored PSD');
   expect(handoffReport.warnings).toContainEqual(warning);
 
   obj(arr(row.status_history).at(-1))[stamp] = true;

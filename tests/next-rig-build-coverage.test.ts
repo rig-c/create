@@ -1,5 +1,6 @@
-import { beforeAll, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import partsPackage from '@rig-c/parts/package.json';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -9,7 +10,7 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, fixture, obj } from './fixtures.ts';
+import { arr, materializeFixture, obj } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { stageHistoricalBuildOut } from './rig-producer-fixture.ts';
 
@@ -24,12 +25,13 @@ const toolDirs = [dirname(process.execPath), join(import.meta.dir, '../node_modu
 const env = { ...process.env, PATH: [...toolDirs, process.env.PATH ?? ''].join(delimiter), SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
 const source = jobRuntimeExecArgv()[0];
 const baselineEnv = source === undefined ? env : { ...env, BUN_OPTIONS: source };
+let suiteRoot: string | undefined;
 let seed: string;
 let baseline: string;
 
-function publicMotionFixture(): string {
+function publicMotionFixture(dir: string): string {
   // Same pre-rig boundary and step snapshot as next-motion-parts-rebuild.
-  const project = fixture(record => {
+  const project = materializeFixture(dir, record => {
     record.current = { parts: obj(record.current).parts };
     record.stage = 'motion';
     record.advances = arr(record.advances).slice(0, 2).map(move => ({ ...obj(move), signoffs_before: [], signoff: null }));
@@ -51,7 +53,7 @@ function publicMotionFixture(): string {
       item.guide = null;
       item.history = [];
     }
-  }, 'example-current/project.json', {}, false, { scope: 'suite' });
+  }, 'example-current/project.json');
   for (const kind of ['rig', 'motion', 'direction']) rmSync(join(project, 'outputs', kind), { recursive: true, force: true });
   return realpathSync(project);
 }
@@ -61,9 +63,14 @@ function requireSuccess(command: string[], cwd: string, environment: NodeJS.Proc
   expect(proc.exitCode, `${label}\n${proc.stdout}\n${proc.stderr}`).toBe(0);
 }
 
+afterAll(() => {
+  if (suiteRoot !== undefined) rmSync(suiteRoot, { recursive: true, force: true });
+});
+
 beforeAll(() => {
-  seed = publicMotionFixture();
-  baseline = join(tempDir('rig-build-baseline-', { scope: 'suite' }), 'build');
+  suiteRoot = mkdtempSync(join(tmpdir(), 'rig-build-coverage-'));
+  seed = publicMotionFixture(join(suiteRoot, 'project'));
+  baseline = join(suiteRoot, 'build');
   // One real producer run shared by both legacy cohorts and every negative.
   // Requirements are deliberately implicit, via the bound config file.
   requireSuccess([process.execPath, partsBin, 'build', '--config', CONFIG,

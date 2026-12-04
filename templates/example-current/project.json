@@ -28,12 +28,12 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "49fa5da309414726d27869cc0b23a1bf23bbedce1186de401f2f98d472240928",
+        "record_sha256": "9307edf3e98aa2af29c16a91b8139169db7f63c26dee3e4fd0d38d1eb89a7afa",
         "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/49fa5da309414726d27869cc0b23a1bf23bbedce1186de401f2f98d472240928.json",
-        "sha256": "664086dd720bfc389d0f8e13d01ee50d7429fe5e2bcfe9d4012ad782eb084abc"
+        "path": "evidence/structure/current-parts/9307edf3e98aa2af29c16a91b8139169db7f63c26dee3e4fd0d38d1eb89a7afa.json",
+        "sha256": "30ee58602623f2366bef6aeed9ccc84f9d12b6d45d478fce8884b712b4bc9cc5"
       }
     },
     {
@@ -47,7 +47,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "c640962809e60715a84264e516470293778fbda8a87e2408575eac12b195b84a",
+        "record_sha256": "a4c8fe388390468a41c8b1458ff53bbf1275747c4d44123685d7f1cebd692b15",
         "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
       }
     },
@@ -68,7 +68,7 @@
     }
   ],
   "interview": {
-    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.74.0)",
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.75.0)",
     "turn_question": "rig-create/turn-question@1",
     "held": false,
     "date": null,
@@ -387,7 +387,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "cdd88519cdd7fee3bca6a79926dc3feeafdc1944b8919479042d39a7c45f68da"
+                "sha256": "efdf03353278be79b3c47aa1e490a5170e9390ab8014c7e81a64e3a1952f028c"
               },
               "picks": [
                 {
@@ -678,7 +678,7 @@
       "at": "2026-12-04T05:00:08.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.74.0"
+        "@rig-c/parts": "2.75.0"
       },
       "files": [
         {
@@ -748,7 +748,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "ece5cb88d9520513775bac48a2b2fb868c5a9868789771f472d7cc8d41df8701",
+          "sha256": "e88503cb00124987463681286186151b628149a4e18ef4dc5fedfed361d16d31",
           "bytes": 3012
         }
       ],
@@ -793,7 +793,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "ece5cb88d9520513775bac48a2b2fb868c5a9868789771f472d7cc8d41df8701"
+        "sha256": "e88503cb00124987463681286186151b628149a4e18ef4dc5fedfed361d16d31"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -804,7 +804,7 @@
       "at": "2026-12-04T05:00:21.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.74.0",
+        "@rig-c/parts": "2.75.0",
         "@rig-c/core": "3.12.0"
       },
       "files": [
@@ -840,7 +840,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "a5a1fe50f83003d1e37df28e039e037e22d60690ae1dc5a58ac8c3b916219676",
+          "sha256": "fe9ac9f191b15ee28cd1371e7c01910c3d43353cc6ad1ce9bc66c6f4f803c33e",
           "bytes": 8493
         },
         {
@@ -1175,7 +1175,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "b3c823b29a25fd0fd1a5a2d7e40c315335a66ffd6dd182fbde9e0ecc3f742d17",
+          "sha256": "ff4907169a9c685c86dd22c75d6a413537743c61e3522f210ba97409f2ece1c7",
           "bytes": 1551
         }
       ],
@@ -1196,7 +1196,7 @@
       ],
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "b3c823b29a25fd0fd1a5a2d7e40c315335a66ffd6dd182fbde9e0ecc3f742d17"
+        "sha256": "ff4907169a9c685c86dd22c75d6a413537743c61e3522f210ba97409f2ece1c7"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -1207,7 +1207,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "a5a1fe50f83003d1e37df28e039e037e22d60690ae1dc5a58ac8c3b916219676",
+            "sha256": "fe9ac9f191b15ee28cd1371e7c01910c3d43353cc6ad1ce9bc66c6f4f803c33e",
             "spec": "rig-run/2",
             "argv": [
               "check",

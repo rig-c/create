@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { startJobHost, type JobSubject } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { acknowledgePublication, enqueuePublication, jobHash, jobHostStateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding, reconcilePublication } from '../src/job-outbox.ts';
 import { openCreateJob } from '../src/job-host.ts';
 import { draftPackageIdentity, prepareDraftManifest, publishedSourcePainting, readPublished } from '../src/job-publication.ts';
@@ -418,25 +419,32 @@ test.each(['identical', 'changed', 'historical still'] as const)('#712 retained 
 
 test('#803 check refuses a carried verdict with a pending correction and next leaves numbered registration read-only', async () => {
   const root = checkpoint('3-rig-review');
-  const check = () => checkProject(root, undefined, { now: Date.now() + 2000, readOnly: true });
+  const check = (now = Date.now() + 2000) => checkProject(root, undefined, { now, readOnly: true });
+  const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+  // Keep the amendment and draft before the historical capture, then let Review stamp its act live.
+  const captureAt = Math.min(fixtureNow, cutoff - 1);
   const initial = read(root);
   const historyRig = (initial.versions as JsonObject[])[0]!;
   const citations = (historyRig.provenance as JsonObject).sections;
   const words = join(root, 'owner-words.txt');
   writeFileSync(words, 'Revise the synthetic rig.\n');
-  const amendAt = fixtureNow - 2000;
+  const amendAt = captureAt - 2000;
   cpSync(join(root, 'derived/drafts/chain/config.json'), join(root, 'revised-config.json'));
   assertSuccess(await cli(root, ['amend', 'rigging', root, '--kind', 'config-field', '--target', 'motion',
     '--change', 'revised-config.json', '--by', 'synthetic-owner', '--owner-chat', words,
     '--said-at', new Date(amendAt).toISOString(), '--relayed-by', 'synthetic-operator'], undefined, undefined, amendAt));
   expect(check().effective_stage).toBe('rigging');
-  prepareDraft(root, citations, fixtureNow - 1000);
+  prepareDraft(root, citations, captureAt - 1000);
   const beforeCorrection = check();
   expect(beforeCorrection.refusals.map(f => f.code)).toEqual([]);
   expect(retainedCorrectionCommand(['record', root, '--stage', 'rig-review', '--version', '1',
-    '--path', 'described', '--id', 'revise-motion', '--by', 'synthetic-owner', '--verbatim-file', words], undefined, Date.now()).exit).toBe(0);
+    '--path', 'described', '--id', 'revise-motion', '--by', 'synthetic-owner', '--verbatim-file', words], undefined, captureAt).exit).toBe(0);
   const afterCorrection = check();
   expect(afterCorrection.refusals.map(f => f.code)).toEqual([]);
+  expect(check(captureAt).warnings.map(f => f.code)).not.toContain('CORRECTION_LEGACY_PENDING');
+  expect(check(cutoff).warnings).toContainEqual(expect.objectContaining({
+    code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]', message: expect.stringContaining('revise-motion'),
+  }));
   const url = await openLegacyVerdict(root);
   await submit(root, url, 'approved');
 

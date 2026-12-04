@@ -15,7 +15,7 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { assertReviewActSource, decodeReviewAct, decodeReviewResponse, fetchReviewAct, REVIEW_ACT_FETCH_TIMEOUT_MS, reviewActFindings, reviewActTransport, reviewActVerbatim, setReviewActFetchTimeoutMs } from '../src/review-act.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { directionPin, existingShapes, framedRigPin, HISTORICAL_DIRECTION_VALUE, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
-import { pendingMeshDeltaRevision } from '../src/corrections.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE, pendingMeshDeltaRevision } from '../src/corrections.ts';
 import { commentCommand } from '../src/comment-act.ts';
 import { recordCommand } from '../src/record.ts';
 import { readVersions } from '../src/review.ts';
@@ -39,6 +39,8 @@ import { EXAMPLE_NOW, EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 
 const directories: string[] = [];
 const hosts: JobOwnerHost[] = [];
+const legacyMeshCutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+const historicalMeshAt = new Date(legacyMeshCutoff - 2_000).toISOString();
 afterEach(() => {
   for (const host of hosts.splice(0)) host.stop();
   for (const root of directories.splice(0)) {
@@ -162,7 +164,7 @@ async function published(checkpoint = '3-rig-review', n = 1, role: 'owner' | 'de
   return { root, host, act, hidden, n, agent, uiRequest, publication };
 }
 
-async function command(root: string, actId: string, n = 1, guarded = false, flags = ['--json'], preload?: string) {
+async function command(root: string, actId: string, n = 1, guarded = false, flags = ['--json'], preload?: string, historicalAt?: string) {
   const guard = join(root, 'fs-guard.ts');
   if (guarded) writeFileSync(guard, `import {mock} from 'bun:test';
 import fs from 'node:fs';
@@ -198,7 +200,9 @@ Bun.spawnSync = (args, options) => original([args[0], '--preload', import.meta.p
     try {
       const release = acquireBoundJobWrite(targetRoot);
       try {
-        const bytes = fetchReviewActBytes(reviewActTransport(targetRoot, targetActId));
+        const exported = fetchReviewActBytes(reviewActTransport(targetRoot, targetActId));
+        const historicalAt = ${JSON.stringify(historicalAt ?? null)};
+        const bytes = historicalAt === null ? exported : JSON.stringify({ ...JSON.parse(exported), at: historicalAt });
         const res = seedStoredReviewVerdictAct(targetRoot, Number(nStr), bytes, {
           now: Number(nowStr),
           foldSignoff: true,
@@ -860,10 +864,12 @@ test('#664 ingests Review mesh-only Request changes with a sized provenance conf
     return { meshEdits: sent };
   });
   expect(act.schema).toBe('rig-review/act@8');
-  const bytes = host.session.readActExport(act.actId, false).toString('utf8');
+  const exported = host.session.readActExport(act.actId, false).toString('utf8');
+  const bytes = JSON.stringify({ ...JSON.parse(exported), at: historicalMeshAt });
   const decoded = decodeReviewAct(bytes);
   expect(decoded.value).toMatchObject({ verdict: 'changes-requested', meshEdits: sent, comments: [] });
-  const result = await command(root, act.actId);
+  testClock.set(legacyMeshCutoff - 1);
+  const result = await command(root, act.actId, 1, false, ['--json'], undefined, historicalMeshAt);
   expect(result.stderr).toBe('');
   expect(result.exit).toBe(0);
   expect(JSON.parse(result.stdout).bust_landmark_commands).toBeUndefined();
@@ -887,7 +893,8 @@ test('#664 ingests Review mesh-only Request changes with a sized provenance conf
   expect(reviewActFindings({ ...project, corrections: [] }).map(finding => finding.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
   const before = readFileSync(join(root, 'project.json'));
   const dirs = readdirSync(join(root, 'derived'));
-  expect((await command(root, act.actId)).exit).toBe(0);
+  testClock.set(legacyMeshCutoff);
+  expect((await command(root, act.actId, 1, false, ['--json'], undefined, historicalMeshAt)).exit).toBe(0);
   expect(readFileSync(join(root, 'project.json'))).toEqual(before);
   expect(readdirSync(join(root, 'derived'))).toEqual(dirs);
 }, 90_000);
@@ -1160,19 +1167,22 @@ test('#774 requires an explicit independent working config and refuses escapes a
 
 test('#774 mixed act@9 keeps the act@8 mesh correction path and validates both in the receipt', async () => {
   const { root, act, host } = await publishedChest(true);
-  const result = await command(root, act.actId, 1, false, ['--config', workingConfig, '--json']);
+  testClock.set(legacyMeshCutoff - 1);
+  const result = await command(root, act.actId, 1, false, ['--config', workingConfig, '--json'], undefined, historicalMeshAt);
   expect(result.stderr).toBe('');
   expect(result.exit).toBe(0);
   const project = projectAt(root);
   const receipt = reviewVerdictReceipts(project)[0]!;
-  expect(receipt.bytes).toBe(host.session.readActExport(act.actId, false).toString('utf8'));
+  const exported = host.session.readActExport(act.actId, false).toString('utf8');
+  expect(receipt.bytes).toBe(JSON.stringify({ ...JSON.parse(exported), at: historicalMeshAt }));
   const revision = pendingMeshDeltaRevision(project)!;
   expect(revision.sourceVersion).toBe(1);
   expect(readFileSync(join(root, revision.revision, 'rig.json'))).not.toEqual(readFileSync(join(root, 'derived/review/v1/out/rig/rig.json')));
   expect(reviewActFindings(project)).toEqual([]);
   expect(reviewActFindings({ ...project, corrections: [] }).map(finding => finding.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
   const before = treeSnapshot(root);
-  expect((await command(root, act.actId)).exit).toBe(0);
+  testClock.set(legacyMeshCutoff);
+  expect((await command(root, act.actId, 1, false, ['--json'], undefined, historicalMeshAt)).exit).toBe(0);
   expect(treeSnapshot(root)).toEqual(before);
 }, 90_000);
 
@@ -1883,7 +1893,7 @@ test('#1136 the scalar label for every existing comment shape is unchanged', () 
 function commentOnlyAct(view: { act: { jobId: string; publicationId: string; at: string; authority: unknown; source: unknown } }, actId: string, carriers: JsonObject[]): JsonObject {
   return { schema: JOB_COMMENT_ONLY_ACT_SCHEMA, actId, jobId: view.act.jobId, publicationId: view.act.publicationId, kind: 'comments',
     authority: view.act.authority as JsonObject, at: view.act.at, source: view.act.source as JsonObject,
-    value: { comments: [{ text: 'Move the torso hull out a little.' }], carriers } };
+    value: { comments: [{ text: 'Move the torso hull out a little.' }], ...(carriers.length ? { carriers } : {}) } };
 }
 
 test('#982 a comment act carrying mesh edits records the corrections with no verdict', async () => {
@@ -1899,9 +1909,15 @@ test('#982 a comment act carrying mesh edits records the corrections with no ver
   const source = view.act.source as unknown as JsonObject;
   const edits = meshEdits(root, source);
   const act = commentOnlyAct(view, 'comment-mesh', [{ kind: 'mesh-edits', file: source.model as JsonObject, meshEdits: edits }]);
+  act.at = historicalMeshAt;
   const verdictsBefore = (projectAt(root).versions as JsonObject[])[0]!.verdicts;
   const bytes = JSON.stringify(act);
-  const result = commentCommand(['--from-review', 'comment-mesh', root, '--json'], testClock.now(), { fetch: () => ({ bytes }) });
+  const ingest = (now: number, raw = bytes) => commentCommand(['--from-review', 'comment-mesh', root, '--json'], now, { fetch: () => ({ bytes: raw }) });
+  const unrecorded = treeSnapshot(root);
+  expect(() => ingest(legacyMeshCutoff)).toThrow(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY',
+    message: expect.stringContaining('project.json.review_acts.source.selector') }));
+  expect(treeSnapshot(root)).toEqual(unrecorded);
+  const result = ingest(legacyMeshCutoff - 1);
   const project = projectAt(root);
   const entry = (project.comments as JsonObject[])[0]!;
   expect(result.exit).toBe(0);
@@ -1918,6 +1934,15 @@ test('#982 a comment act carrying mesh edits records the corrections with no ver
   expect((project.comments as JsonObject[])[0]!.carriers).toEqual([{ kind: 'mesh-edits', file: source.model, edits: 1 }]);
   expect(checkProject(root, project).refusals).toEqual([]);
   expect(reviewActFindings({ ...project, corrections: [] }).map(finding => finding.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
+  const recorded = treeSnapshot(root);
+  expect(ingest(legacyMeshCutoff)).toMatchObject({ exit: 0, stdout: JSON.stringify({ comment: 'comments[0]', replayed: true }, null, 2) });
+  expect(() => ingest(legacyMeshCutoff, `${bytes}\n`)).toThrow(expect.objectContaining({ code: 'REVIEW_ACT_REPLAY_CONFLICT' }));
+  expect(treeSnapshot(root)).toEqual(recorded);
+  const plain = { ...commentOnlyAct(view, 'comment-plain', []), at: historicalMeshAt };
+  expect(commentCommand(['--from-review', 'comment-plain', root, '--json'], legacyMeshCutoff, {
+    fetch: () => ({ bytes: JSON.stringify(plain) }),
+  }).exit).toBe(0);
+  expect(projectAt(root).corrections).toEqual(project.corrections);
   // The verdict writer refuses the comment act by name.
   expect(() => decodeReviewAct(bytes)).toThrow(expect.objectContaining({ code: 'REVIEW_ACT_KIND_MISMATCH' }));
 }, 90_000);

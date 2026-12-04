@@ -3,6 +3,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import { checkProject as checkCandidate, collectItems, interpretProjectStage } from '../src/check.ts';
 import { optionContext } from '../src/choices.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { sha256, treeFiles } from '../src/current.ts';
 import type { OpenDirectionComment } from '../src/feedback.ts';
 import { closeCreateJob, openCreateJob } from '../src/job-host.ts';
@@ -108,13 +109,16 @@ test('#1106 next routes a live numbered direction bounce through current outputs
     expect(adopted).toMatchObject({ versions: beforeAdoption.versions, current: { rig: { adopted: { version: 1 } } } });
 
     const model = 'derived/review/v1/out/check/build/skeleton.model.json';
+    const captureAt = new Date(Date.parse(CORRECTION_LEGACY_VIEW_SINCE) - 1).toISOString();
     const pending = { ...adopted, corrections: [{ schema: 'rig-create/correction@1', id: 'legacy-open', path: 'described',
-      stage: 'rig-review', at: testClock.iso(), by: 'user', verbatim: 'Review the retained rig.',
+      stage: 'rig-review', at: captureAt, by: 'user', verbatim: 'Review the retained rig.',
       on: { kind: 'rig', n: 1, config: obj(obj(arr(adopted.versions)[0]).provenance).config!, model: { path: model, sha256: sha256(readFileSync(join(dir, model))) } },
       artifact: { kind: 'description' }, outcome: null, resolves: null }] };
-    expect(checkProject(dir, pending).refusals).toContainEqual(expect.objectContaining({
+    const pendingReport = checkProject(dir, pending);
+    expect(pendingReport.refusals).toContainEqual(expect.objectContaining({
       code: 'CORRECTION_PENDING', path: 'corrections[legacy-open]',
     }));
+    expect(pendingReport.warnings).toContainEqual(expect.objectContaining({ code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]' }));
     const current = expectDeferredDirectionFeedback(dir, 3, 0);
     expect(current.moves.some(move => move.field === 'current.rig')).toBe(false);
     expect(current.moves).toContainEqual(expect.objectContaining({ field: 'current.motion',

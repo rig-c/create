@@ -4,7 +4,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, sym
 import { createRequire } from 'node:module';
 import { join, posix } from 'node:path';
 import { tmpdir } from 'node:os';
-import { CORRECTION_SPEC, CorrectionError, correctionBinding, correctionApplied, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, validateCorrectionPatch } from '../src/corrections.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE, CORRECTION_SPEC, CorrectionError, correctionBinding, correctionApplied, checkUnrecordedPartRepaints, correctionApprovalFindings, correctionHash, currentDirectionIdentity, isLegacyCorrectionIdentity, validateCorrectionPatch } from '../src/corrections.ts';
 import { arr, obj, plantHistoricalAdvance, plantLegacyReopen, fixture as projectFixture } from './fixtures.ts';
 import { recordPartsReceipt, seedPartsCliReceipt } from './parts-receipt-fixture.ts';
 import { seedStoredPartsSignoff } from './historical-review-fixture.ts';
@@ -27,6 +27,7 @@ import { nextProject } from '../src/next.ts';
 
 const requireCore = createRequire(import.meta.url);
 const { encodePng } = requireCore('@rig-c/core/plate') as { encodePng: (width: number, height: number, data: Uint8Array) => Buffer };
+const legacyViewSince = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
 const roots:string[]=[];
 afterEach(()=>{testClock.reset();for(const d of roots.splice(0))rmSync(d,{recursive:true,force:true});});
 function fixture(kind:'post'|'rig'|'parts'='post'){const dir=mkdtempSync(join(tmpdir(),'correction-'));roots.push(dir);return{dir,...correctionFixture(dir,kind)};}
@@ -69,11 +70,116 @@ test('stored described post correction preserves exact words and resolves the hi
     'resolve', 'response', f.dir, '--by', 'agent', '--reasoning-file', join(f.dir, 'reasoning.txt'),
   ]));
 });
+
+test('retired-view cutoff preserves normally validated stored closures on both sides', () => {
+  const f = retainedCorrection('post');
+  const file = join(f.dir, 'project.json');
+  const before = readFileSync(file);
+  testClock.set(legacyViewSince);
+  expect(check(f.dir)).toMatchObject({ refusals: [], warnings: [] });
+
+  // Stored evidence can represent work finalized on either side of the write cutoff.
+  const closure = obj(f.correction.closure);
+  closure.at = CORRECTION_LEGACY_VIEW_SINCE;
+  expect(check(f.dir, f.project)).toMatchObject({ refusals: [], warnings: [] });
+  f.correction.at = CORRECTION_LEGACY_VIEW_SINCE;
+  obj(arr(f.project.versions)[1]).at = CORRECTION_LEGACY_VIEW_SINCE;
+  expect(check(f.dir, f.project)).toMatchObject({ refusals: [], warnings: [] });
+
+  writeFileSync(join(f.dir, 'evidence/outcome.model.json'), 'tampered retained output');
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_HASH']);
+  expect(readFileSync(file)).toEqual(before);
+});
+
+test('retired correction identity classifier selects the three historical kinds', () => {
+  for (const kind of ['draft', 'rig', 'post']) expect(isLegacyCorrectionIdentity({ kind })).toBe(true);
+  for (const value of [undefined, null, [], {}, { kind: 'parts' }, { kind: 'current.direction' }, { kind: 'mesh-delta' }]) {
+    expect(isLegacyCorrectionIdentity(value)).toBe(false);
+  }
+});
+
+test('a finalized mesh receipt keeps its validated evidence across the retired-view cutoff', () => {
+  const f = fixture('rig');
+  const versions = arr(f.project.versions).map(obj);
+  f.project.versions = versions.slice(0, 1);
+  const revision = 'derived/mesh-revision';
+  const path = join(f.dir, revision);
+  mkdirSync(path, { recursive: true });
+  const outputs = ['rig.json', 'motion.json'].map(name => {
+    const bytes = Buffer.from('{}\n');
+    writeFileSync(join(path, name), bytes);
+    return { path: name, sha256: correctionHash(bytes), bytes: bytes.length };
+  });
+  const actId = 'synthetic-act';
+  const sourceHash = 'a'.repeat(64);
+  const payloadSha256 = 'b'.repeat(64);
+  const edit = { skin: 'default', slot: 'torso', attachment: 'torso' };
+  const provenance = { spec: 'rig-parts-remesh/1', request: {
+    act_id: actId, act_source_hash: sourceHash, payload_sha256: payloadSha256, part: 'torso', edit,
+  }, revision: outputs };
+  writeFileSync(join(path, 'remesh.json'), JSON.stringify(provenance));
+  const closure = { by: 'agent', at: new Date(legacyViewSince - 1).toISOString(), reasoning: 'Retained synthetic Parts result.' };
+  f.project.corrections = [{
+    schema: CORRECTION_SPEC, id: 'mesh', path: 'made', by: 'user', at: '2026-11-04T09:10:00Z',
+    verbatim: null, stage: 'rig-review', resolves: null, closure,
+    on: { kind: 'rig', n: 1, config: obj(versions[0]!.provenance).config!,
+      model: correctionBinding(f.dir, 'derived/review/v1/out/check/build/skeleton.model.json') },
+    artifact: { kind: 'mesh-delta', actId, sourceHash, payloadSha256, ...edit },
+    outcome: { kind: 'mesh-delta', revision, code: null, object: null, provenance,
+      written: ['rig.json', 'motion.json', 'remesh.json'].map(name => correctionBinding(f.dir, `${revision}/${name}`)) },
+  }];
+  testClock.set(legacyViewSince);
+  expect(check(f.dir, f.project)).toMatchObject({ refusals: [], warnings: [] });
+  closure.at = CORRECTION_LEGACY_VIEW_SINCE;
+  expect(check(f.dir, f.project)).toMatchObject({ refusals: [], warnings: [] });
+  expect(correctionApprovalFindings(f.project, 'rig-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
+
+  writeFileSync(join(path, 'rig.json'), '{}');
+  expect(check(f.dir, f.project).refusals.map(finding => finding.code)).toEqual(['CORRECTION_HASH']);
+});
+
+test('an open authored numbered direction correction still needs an explicit current outcome', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'correction-direction-migration-'));
+  roots.push(dir);
+  cpSync(join(import.meta.dir, '../templates/example-numbered/example-direction'), dir, { recursive: true });
+  const project = load(dir);
+  const stored = obj(arr(project.corrections)[0]);
+  const open = openCorrection(stored);
+  project.corrections = [open];
+  const current = load(join(import.meta.dir, 'fixtures/correction-current-direction'));
+  project.current = current.current!;
+  const direction = obj(obj(project.current).direction);
+  direction.at = new Date(legacyViewSince).toISOString();
+  const outcome = currentDirectionIdentity(project);
+  expect(obj(outcome.direction).sha256).not.toBe(obj(obj(open.on).direction).sha256);
+
+  testClock.set(legacyViewSince);
+  const pending = check(dir, project);
+  expect(pending.refusals).toEqual([]);
+  expect(pending.warnings).toContainEqual(expect.objectContaining({
+    code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]',
+    message: expect.stringContaining('rig-create correction resolve frame --by agent --reasoning-file <file>'),
+  }));
+  expect(correctionApprovalFindings(project, 'direction-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
+  expect(open.outcome).toBeNull();
+
+  open.outcome = outcome;
+  open.closure = { ...obj(stored.closure), at: CORRECTION_LEGACY_VIEW_SINCE };
+  expect(check(dir, project)).toMatchObject({ refusals: [], warnings: [] });
+  expect(correctionApprovalFindings(project, 'direction-review')).toEqual([]);
+
+  const currentRequest = { ...openCorrection(open), id: 'current-frame', at: CORRECTION_LEGACY_VIEW_SINCE, on: outcome };
+  expect(check(dir, { ...project, corrections: [currentRequest] })).toMatchObject({
+    refusals: [], warnings: [expect.objectContaining({ code: 'CORRECTION_OPEN' })],
+  });
+});
+
 test('#1319 a retained described rig correction is readable in motion and blocks the move to direction while open', () => {
   const dir = mkdtempSync(join(tmpdir(), 'correction-motion-'));
   roots.push(dir);
   cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review'), dir, { recursive: true });
 
+  testClock.set(legacyViewSince - 1000);
   const historical = load(dir);
   expect(historical.stage).toBe('rig-review');
   expect(checkProject(dir).refusals).toEqual([]);
@@ -84,7 +190,7 @@ test('#1319 a retained described rig correction is readable in motion and blocks
   expect(advances.slice(0, -1)).toEqual(arr(historical.advances));
   expect(advances.at(-1)).toMatchObject({ stage: 'motion', from_stage: 'rigging', order: PROJECT_STAGE_ORDER });
 
-  testClock.set(testClock.now() + 1000);
+  testClock.set(legacyViewSince - 1);
   const words = join(dir, 'words.txt');
   writeFileSync(words, 'Adjust the synthetic rig before continuing.\n');
   rejected(dir, 'CORRECTION_USAGE', () => correctionCommand(['record', dir, '--id', 'rig-fix', '--path', 'described',
@@ -107,12 +213,36 @@ test('#1319 a retained described rig correction is readable in motion and blocks
   expect((recorded.corrections as JsonObject[]).at(-1)).toMatchObject({
     id: 'rig-fix', stage: 'rig-review', outcome: null, on: { kind: 'rig', n: 1 },
   });
-  const report = checkProject(dir);
-  expect(report.refusals).toEqual([]);
-  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'CORRECTION_OPEN' }));
-
-  testClock.set(testClock.now() + 1000);
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+  const beforeCutoff = checkProject(dir);
+  expect(beforeCutoff.refusals).toEqual([]);
+  expect(beforeCutoff.warnings.filter(w => w.path === 'corrections[0]').map(w => w.code)).toEqual(['CORRECTION_OPEN']);
   rejected(dir, 'CORRECTION_PENDING', () => advanceCommand(['direction', dir]));
+
+  testClock.set(legacyViewSince);
+  const atCutoff = checkProject(dir);
+  expect(atCutoff.refusals).toEqual([]);
+  expect(atCutoff.warnings.filter(w => w.code === 'CORRECTION_LEGACY_PENDING')).toEqual([
+    expect.objectContaining({ path: 'corrections[0]', message: expect.stringMatching(/rig-fix.*Preserve its evidence and owner's words.*rig-create next.*actual owner amendment/) }),
+  ]);
+  expect(nextProject(dir, testClock.now()).moves.some(move => /^rig-create advance direction\b/.test(move.command ?? ''))).toBe(false);
+  rejected(dir, 'CORRECTION_PENDING', () => advanceCommand(['direction', dir]));
+
+  const fresh = { ...recorded, corrections: [{ ...obj(corrections[0]), at: CORRECTION_LEGACY_VIEW_SINCE }] };
+  const freshReport = checkProject(dir, fresh);
+  expect(freshReport.refusals).toContainEqual(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY', path: 'corrections[0]' }));
+  expect(freshReport.warnings.some(w => w.code === 'CORRECTION_LEGACY_PENDING')).toBe(false);
+  expect(readFileSync(file)).toEqual(before);
+
+  const crossed = { ...recorded, stage: 'direction', advances: [...advances, {
+    ...obj(advances.at(-1)), stage: 'direction', from_stage: 'motion', at: CORRECTION_LEGACY_VIEW_SINCE,
+  }] };
+  writeFileSync(file, JSON.stringify(crossed));
+  const crossedBytes = readFileSync(file);
+  expect(checkProject(dir).refusals).toContainEqual(expect.objectContaining({ code: 'CORRECTION_PENDING', path: 'corrections[rig-fix]' }));
+  expect(nextProject(dir, testClock.now()).refusals).toContainEqual(expect.objectContaining({ code: 'CORRECTION_PENDING', field: 'corrections[rig-fix]' }));
+  expect(readFileSync(file)).toEqual(crossedBytes);
 });
 
 
@@ -227,6 +357,8 @@ test('valid reopen supersedes pending corrections; a narrower later reopen never
   expect(correctionApprovalFindings(p, 'direction-review')).toEqual([]);
   writeFileSync(join(f.dir, 'project.json'), JSON.stringify(p));
   rejected(f.dir, 'CORRECTION_SOURCE', () => correctionCommand(['resolve', 'response', f.dir]));
+  testClock.set(legacyViewSince);
+  expect(check(f.dir, p)).toMatchObject({ refusals: [], warnings: [] });
 });
 
 test('malformed reopen supersedes nothing and does not clear a pending correction', () => {
@@ -235,6 +367,8 @@ test('malformed reopen supersedes nothing and does not clear a pending correctio
   project.reopens = [{ stage: 'direction-review', from_stage: 'direction-review', by: 'agent',
     at: '2026-11-04T09:20:00Z', verbatim: 'bad', steps_before: [] }];
   expect(correctionApprovalFindings(project, 'direction-review').map(finding => finding.code)).toEqual(['CORRECTION_PENDING']);
+  testClock.set(legacyViewSince);
+  expect(check(f.dir, project).warnings.map(finding => finding.code)).toEqual(['CORRECTION_OPEN', 'CORRECTION_LEGACY_PENDING']);
 });
 
 test('a live approval blocks new capture until the human reopens it', () => {
@@ -372,7 +506,7 @@ function mixedStageOne(source:'parts'|'draft', target:'parts'|'draft', partsChan
   retainedCorrectionCommand(['record',dir,'--id','mixed-fix','--path','described','--stage','parts-review','--by','reviewer','--verbatim-file',join(dir,'words.txt'),...(source==='parts'?['--parts-file',before]:['--draft','before'])]);
   const after=draft('after','10',partsChanged?'synthetic changed part':'synthetic original part',modelChanged?'{}':'{"synthetic":"original model"}');
   const resolve=()=>{testClock.set(new Date('2026-12-01T11:00:00Z'));return retainedCorrectionCommand(['resolve','mixed-fix',dir,'--by','agent','--reasoning-file',join(dir,'reasoning.txt'),...(target==='parts'?['--parts-file',after]:['--draft','after'])]);};
-  return{dir,resolve};
+  return { dir, resolve, afterInventory: after };
 }
 
 test.each([['parts','draft'],['draft','parts']] as const)('%s → %s with identical inventories refuses closure and leaves approval pending',(source,target)=>{
@@ -382,6 +516,25 @@ test.each([['parts','draft'],['draft','parts']] as const)('%s → %s with identi
 });
 test.each([['parts','draft'],['draft','parts']] as const)('%s → %s with a changed part closes',(source,target)=>{
   const f=mixedStageOne(source,target,true,false);f.resolve();expect(check(f.dir).refusals).toEqual([]);
+});
+test('public draft correction closure and Parts replacement refuse at the retired-view cutoff', () => {
+  const { dir, afterInventory } = mixedStageOne('draft', 'parts', true, false);
+  const parts = ['--parts-file', afterInventory];
+  testClock.set(legacyViewSince);
+
+  rejected(dir, 'CORRECTION_LEGACY_VIEW_READ_ONLY', () => closePartsCorrection(dir, parts, 'mixed-fix'));
+  rejected(dir, 'CORRECTION_LEGACY_VIEW_READ_ONLY', () => recordPartsCorrection(dir, parts, 'current-fix', ['--resolves', 'mixed-fix']));
+});
+
+test('public draft correction can close onto standalone Parts before the retired-view cutoff', () => {
+  const { dir, afterInventory } = mixedStageOne('draft', 'parts', true, false);
+  testClock.set(legacyViewSince - 1);
+
+  expect(closePartsCorrection(dir, ['--parts-file', afterInventory], 'mixed-fix').exit).toBe(0);
+  expect(load(dir).corrections).toEqual([expect.objectContaining({
+    id: 'mixed-fix', on: expect.objectContaining({ kind: 'draft' }), outcome: expect.objectContaining({ kind: 'parts' }),
+    closure: expect.objectContaining({ at: testClock.iso() }),
+  })]);
 });
 test('draft → draft with identical model and parts refuses closure',()=>{const f=mixedStageOne('draft','draft',false,false);rejected(f.dir,'CORRECTION_OUTCOME',f.resolve);});
 test('draft → draft with a different model closes',()=>{const f=mixedStageOne('draft','draft',false,true);f.resolve();expect(check(f.dir).refusals).toEqual([]);});
@@ -588,6 +741,10 @@ test('part-image positive control and round trip: masked repaint records, resolv
   const beforeUnfixed = readFileSync(join(dir, 'project.json'));
   writeDraft('unfixed', '03', pngs.before);
   expect(checkProject(dir).refusals.map(f => f.code)).toContain('CORRECTION_PENDING');
+  testClock.set(legacyViewSince);
+  const unfixed = checkProject(dir);
+  expect(unfixed.refusals.map(f => f.code)).toContain('CORRECTION_PENDING');
+  expect(unfixed.warnings.filter(w => w.code === 'CORRECTION_LEGACY_PENDING')).toHaveLength(1);
   writeFileSync(join(dir, 'project.json'), beforeUnfixed);
 
   // Registering the new draft with the repainted part resolves the correction and makes check clean (0 refusals, 0 warnings).
@@ -597,6 +754,8 @@ test('part-image positive control and round trip: masked repaint records, resolv
   expect(report.warnings).toEqual([]);
   expect(correctionApprovalFindings(load(dir), 'parts-review', { draft_id: 'parent', at: '2026-11-06T03:30:00Z' }).map(f => f.code)).toEqual(['CORRECTION_OUTCOME']);
   expect(correctionApprovalFindings(load(dir), 'parts-review', { draft_id: 'repainted', at: '2026-11-06T03:30:00Z' })).toEqual([]);
+  testClock.set(legacyViewSince);
+  expect(check(dir).warnings.some(w => w.code === 'CORRECTION_LEGACY_PENDING')).toBe(false);
 
   // The release writer resolves to the matching draft and refuses the parent.
   writeFileSync(join(dir, 'reasoning.txt'), 'Applied masked repaint to torso and rebuilt draft.');

@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { AMENDMENT_APPROVAL_GAPS, collectAmendments, keepByBinding, liveRecordedSignoff } from '../src/amend.ts';
 import { checkProject as rawCheckProject, collectSignoffs, formatReport } from '../src/check.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { collectReopens, liveSignoff } from '../src/reopen.ts';
 import { latestAccepted, readVersions } from '../src/review.ts';
@@ -389,12 +390,17 @@ describe('forward human amendments', () => {
 
   test('the retained stage permits a new pending correction while its approval is lapsed', () => {
     const dir = fixture(() => {}, 'example-numbered/example-project.json');
+    const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+    testClock.set(cutoff - 2_000);
     amend(dir, 'rig-review');
-    testClock.set(EXAMPLE_NOW + 86_400_000);
+    testClock.set(cutoff - 1_000);
     correctionCommand(['--adopt', dir]);
     retainedCorrectionCommand(['record', dir, '--id', 'panel-fix', '--path', 'described', '--stage', 'rig-review', '--version', '2', '--by', 'owner', '--verbatim-file', words(dir)]);
-    expect(checkProject(dir).refusals).toEqual([]);
-    expect(checkProject(dir).warnings.map(w => w.code)).toContain('CORRECTION_OPEN');
+    testClock.set(EXAMPLE_NOW);
+    const report = checkProject(dir);
+    expect(report.refusals).toEqual([]);
+    expect(report.warnings.map(w => w.code)).toContain('CORRECTION_OPEN');
+    expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'CORRECTION_LEGACY_PENDING', path: 'corrections[0]' }));
     expect(read(dir).stage).toBe('accepted');
     const before = readFileSync(join(dir, 'project.json'));
     refusal(() => signoffCommand(['rig-review', dir, '--by', 'owner', '--verbatim-file', words(dir)]), 'NUMBERED_WRITER_REMOVED');

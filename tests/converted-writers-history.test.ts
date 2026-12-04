@@ -6,6 +6,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA, startJobHost, type JobOwnerHost } from '@r
 import { asArray, isObject } from '../src/check.ts';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { commentCommand } from '../src/comment-act.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { historyCommand } from '../src/history.ts';
 import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
 import { jobEvents } from '../src/job-acts.ts';
@@ -33,7 +34,6 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { commitToolWrite } from '../src/project-step-commit.ts';
 import { HISTORICAL_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
@@ -679,22 +679,38 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
     }));
     if (!submitted.ok) throw new Error(submitted.error.code);
     const meshActId = submitted.value.actId;
-    const meshAt = Math.max(Date.parse(EXAMPLE_REOPEN_AT) + 5_000, Date.parse(submitted.value.at) + 1_000);
+    const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+    const meshActAt = new Date(cutoff - 2_000).toISOString();
+    const meshReceiptAt = new Date(cutoff - 1).toISOString();
+    // Serve the finalized fixture act with its historical date over the live CLI fetch route.
+    const execute = host.session.execute.bind(host.session);
+    host.session.execute = async (input, signal) => {
+      const value = await execute(input, signal);
+      if (input.verb === 'fetch-act' && input.actId === meshActId) {
+        return { ...(value as typeof submitted.value), at: meshActAt };
+      }
+      return value;
+    };
 
     const meshUnrelated = plantUnrelated(meshRepo);
     const meshParent = head(meshRepo);
     const beforeCorrections = asArray((JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject).corrections).length;
 
     const { stdout: meshStdout, stderr: meshStderr, code: meshExit } = await runChild(
-      [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, new Date(meshAt).toISOString(), 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
+      [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, meshReceiptAt, 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
       { cwd: meshDir, env: meshRepo.env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS },
     );
     expect({ exit: meshExit, stderr: meshStderr, ok: meshStdout.length > 0 }).toEqual({ exit: 0, stderr: '', ok: true });
 
     const afterMeshProject = JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject;
     const lastReceipt = asArray(afterMeshProject.review_acts).filter(isObject).at(-1)!;
+    expect(lastReceipt).toMatchObject({ actId: meshActId, bytes: JSON.stringify({ ...submitted.value, at: meshActAt }) });
     const evidencePath = `evidence/v1/${String(lastReceipt.sha256)}.act.json`;
-    const meshFiles = asArray(afterMeshProject.corrections).slice(beforeCorrections).filter(isObject).flatMap(row =>
+    const meshCorrections = asArray(afterMeshProject.corrections).slice(beforeCorrections).filter(isObject);
+    for (const correction of meshCorrections) {
+      expect(correction).toMatchObject({ at: meshActAt, closure: { at: meshReceiptAt } });
+    }
+    const meshFiles = meshCorrections.flatMap(row =>
       isObject(row.outcome) ? asArray(row.outcome.written).filter(isObject).map(w => String(w.path)) : []);
     expect(meshFiles.length).toBeGreaterThan(0);
 

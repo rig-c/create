@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyMeshDeltaCorrections, recordMeshDeltaCorrections, type MeshDeltaCorrectionAct } from '../src/correction-writers.ts';
-import { checkCorrections, correctionApprovalFindings, correctionHash, pendingMeshDeltaRevision } from '../src/corrections.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE, checkCorrections, correctionApprovalFindings, correctionHash, pendingMeshDeltaRevision } from '../src/corrections.ts';
 import { applyMeshEdits, type MeshEditEntry } from '../src/mesh-edit.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { correctionFixture } from './correction-fixture.ts';
@@ -127,6 +127,51 @@ test('a future mesh act is refused before applying or recording its edits', () =
   expect(readdirSync(f.derived)).toEqual(dirs);
 });
 
+test('#1309 a predated act cannot start a mesh write at the cutoff through either correction API', () => {
+  const f = fixture(entry('left'));
+  const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+  expect(Date.parse(f.act.at)).toBeLessThan(cutoff);
+  const results = applyMeshEdits(f.dir, f.act, () => ({ ...f.paths, out: join(f.derived, 'preexisting-parts-result') }));
+  expect(results.map(result => result.status)).toEqual(['applied']);
+  const before = readFileSync(f.record);
+  const dirs = readdirSync(f.derived);
+  // Even for a caller with a staged Parts result, the writer must refuse before it can load or invoke Parts.
+  const unavailable = join(f.dir, 'node_modules/@rig-c/parts/src/remesh-api.ts');
+  rmSync(unavailable);
+  const refusal = expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY' });
+  expect(() => applyMeshDeltaCorrections(f.dir, f.act, f.paths, cutoff)).toThrow(refusal);
+  expect(() => recordMeshDeltaCorrections(f.dir, f.act, results, cutoff)).toThrow(refusal);
+  expect(readFileSync(f.record)).toEqual(before);
+  expect(readdirSync(f.derived)).toEqual(dirs);
+});
+
+test('#1309 a retained mesh revision replays byte-identically at the cutoff and cannot carry a fresh edit', () => {
+  const f = fixture(entry('left'));
+  const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+  const [result] = applyMeshDeltaCorrections(f.dir, f.act, f.paths, cutoff - 1);
+  expect(result?.status).toBe('applied');
+  if (result?.status !== 'applied') throw Error('expected a completed correction');
+  const revision = String((result.correction.outcome as JsonObject).revision);
+  const paths = { ...f.paths, rig: join(f.dir, revision) };
+  const copiedRig = join(f.derived, 'copied-revision');
+  cpSync(paths.rig, copiedRig, { recursive: true });
+  const before = readFileSync(f.record);
+  const receipt = readFileSync(join(paths.rig, 'remesh.json'));
+  const dirs = readdirSync(f.derived);
+  const replayed = [{ status: 'replayed', code: null, object: null }];
+  expect(applyMeshDeltaCorrections(f.dir, f.act, paths, cutoff)).toEqual(replayed);
+  expect(applyMeshDeltaCorrections(f.dir, f.act, { ...paths, rig: copiedRig }, cutoff)).toEqual(replayed);
+  expect(() => applyMeshDeltaCorrections(f.dir, f.act, f.paths, cutoff)).toThrow(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY' }));
+  const results = applyMeshEdits(f.dir, f.act, () => ({ ...paths, out: join(f.derived, 'unexpected-write') }));
+  expect(recordMeshDeltaCorrections(f.dir, f.act, results, cutoff)).toEqual(replayed);
+  const mixed = { ...f.act, value: { ...f.act.value, meshEdits: [...f.act.value.meshEdits, entry('right')] } };
+  expect(() => applyMeshDeltaCorrections(f.dir, mixed, paths, cutoff))
+    .toThrow(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY' }));
+  expect(readFileSync(f.record)).toEqual(before);
+  expect(readFileSync(join(paths.rig, 'remesh.json'))).toEqual(receipt);
+  expect(readdirSync(f.derived)).toEqual(dirs);
+});
+
 test.each([
   ['missing path', { path: undefined }, 'CORRECTION_MALFORMED'],
   ['missing SHA', { sha256: undefined }, 'CORRECTION_MALFORMED'],
@@ -200,10 +245,12 @@ test('mesh-only act records both attachments once and adopts their final chained
   expect(pendingMeshDeltaRevision(project)).toBeNull();
   expect(correctionApprovalFindings(project, 'rig-review')).toEqual([]);
   const before = readFileSync(f.record);
-  expect(applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig: revision }, now)).toEqual([
+  const replay = [
     { status: 'superseded', code: 'REMESH_DELTA_ACT_SUPERSEDED', object: join(f.dir, revision, 'remesh.json'), detail: 'the current revision moved past that edit' },
     { status: 'replayed', code: null, object: null },
-  ]);
+  ];
+  expect(applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig: revision }, now)).toEqual(replay);
+  expect(applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig: revision }, Date.parse(CORRECTION_LEGACY_VIEW_SINCE))).toEqual(replay);
   expect(readFileSync(f.record)).toEqual(before);
 });
 

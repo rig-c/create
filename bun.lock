@@ -6,7 +6,7 @@
       "name": "@rig-c/create",
       "dependencies": {
         "@rig-c/core": "3.13.0",
-        "@rig-c/parts": "2.76.0",
+        "@rig-c/parts": "2.77.0",
         "@rig-c/review": "5.6.0",
       },
       "devDependencies": {
@@ -76,7 +76,7 @@
 
     "@rig-c/core": ["@rig-c/core@3.13.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-zQ1JdHYKhQtDveGnR44dR8tseBBcpSB0FS5aOvU4359CUogp0GoVzepMKsMq9nAng8E64Dxd3jIC5lld584tDA=="],
 
-    "@rig-c/parts": ["@rig-c/parts@2.76.0", "", { "dependencies": { "@rig-c/core": "3.13.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-4t9p+12ztgvSKyw5lIjFKOatyZ5CmCm5TX3Fn2MpYW1I6n9hL4aI8dsxkGKkSLveH83Rp3SydTwnJigoFP2BlQ=="],
+    "@rig-c/parts": ["@rig-c/parts@2.77.0", "", { "dependencies": { "@rig-c/core": "3.13.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-5zXm0KQ6zPSyIR0M/qr16743ES1s8xnF7dNabCphSfAalLnzcOkYF3tOxQ6LDIFXGLpIJLASgmHJAu5+jf9aXw=="],
 
     "@rig-c/play": ["@rig-c/play@1.28.0", "", {}, "sha512-R52yiuBi6fj6/2OAgC5mb4qKKVTRVTJMCkAvrx+pPprScIaYWu0nv5UVSvSRMgpVX13GjEQ8ZdpEcFwn5CNvhQ=="],
 

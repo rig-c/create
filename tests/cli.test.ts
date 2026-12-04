@@ -42,6 +42,14 @@ for (const args of [
   expect(result.stderr).toBe('');
 });
 
+test('plan revise help directs derived routine bar changes to plan bar-amend', () => {
+  const result = cli(['plan', 'revise', '--help'], tempDir(), gitEnv());
+  expect(result.code).toBe(0);
+  expect(result.stdout).toContain('--bar on authored rows');
+  expect(result.stdout).toContain('For a derived routine row (such as constraints), revise refuses --does, --produces and --bar.');
+  expect(result.stdout).toContain("Use plan bar-amend to record owner changes to a derived routine row's execution bar.");
+});
+
 test('a bad plan option retains its refusal code and usage exit', () => {
   const result = cli(['plan', 'bar-amend', '--unknown'], tempDir(), gitEnv());
   expect(result.code).toBe(2);

@@ -273,6 +273,7 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
   const next = () => nextProject(dir, testClock.now() + 3000);
   const rebuilt = next();
   expect(rebuilt.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: false }]);
+  expect(rebuilt.refusals).toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', field: 'comments[0]' }));
   expect(rebuilt.awaits).toContain('current.motion');
   expect(rebuilt.awaits.filter(field => field === 'comments[0]')).toEqual(['comments[0]']);
   expect(rebuilt.moves.filter(move => move.field === 'comments[0]').map(move => move.command)).toEqual([
@@ -283,6 +284,7 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
     testClock.now() + 2000).exit).toBe(0);
   const closed = next();
   expect(closed.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: true }]);
+  expect(closed.refusals).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN' }));
   expect(closed.awaits).toEqual(rebuilt.awaits.filter(field => field !== 'comments[0]'));
   expect(closed.moves.some(move => move.field === 'comments[0]')).toBe(false);
 }, 120_000);
@@ -1035,7 +1037,10 @@ test('#1354 invalid no-change closures refuse without writing project.json', () 
   expect(check.code, check.stderr || check.stdout).toBe(1);
   expect(JSON.parse(check.stdout)).toMatchObject({
     ok: false,
-    refusals: [expect.objectContaining({ code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' })],
+    refusals: [
+      expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' }),
+      expect.objectContaining({ code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' }),
+    ],
   });
   expect(readFileSync(file)).toEqual(retainedBytes);
   const refusal = runCommentCli([...close, '--reason', reason]);
@@ -1067,14 +1072,50 @@ function expectOutputCommentRefusal(dir: string, args: string[], index: number, 
   const result = runCommentCli(args);
   expect(result.code, result.stderr || result.stdout).toBe(1);
   expect(result.stderr).toContain(`${openCommentCode}:`);
-  expect(result.stderr).toContain(`comments[${index}]`);
+  expect(result.stderr).toContain(`project.json.comments[${index}]:`);
   const close = `rig-create comment --close ${index} ${shellWord(dir)} --act-sha256 ${actSha}`;
   expect(result.stderr).toContain(`${close} --after '<path>=<sha256>'`);
   expect(result.stderr).toContain(`${close} --no-change --reason '<reason>'`);
   expect(readFileSync(file)).toEqual(before);
 }
 
-test('#1446 open recorded rig feedback blocks advance and handoff until closure', () => {
+function outputCommentFinding(index: number) {
+  return expect.objectContaining({ code: openCommentCode, path: `comments[${index}]` });
+}
+
+function expectAcceptedOutputCommentWarning(dir: string, index: number): void {
+  const finding = outputCommentFinding(index);
+  const check = checkProject(dir);
+  expect(check).toMatchObject({ stage: 'accepted', ok: true, refusals: [] });
+  expect(check.warnings.filter(warning => warning.code === openCommentCode)).toEqual([finding]);
+
+  const handoffJson = runCommentCli(['handoff', dir, '--json']);
+  expect(handoffJson.code, handoffJson.stderr).toBe(0);
+  expect(JSON.parse(handoffJson.stdout)).toMatchObject({
+    ok: true, record: 'current.rig', warnings: expect.arrayContaining([finding]),
+  });
+  const handoffText = runCommentCli(['handoff', dir]);
+  expect(handoffText.code, handoffText.stderr).toBe(0);
+  expect(handoffText.stdout).toContain('handoff: post work is on current.rig');
+  expect(handoffText.stdout + handoffText.stderr).toContain(`${openCommentCode}:`);
+  expect(handoffText.stdout + handoffText.stderr).toContain(`project.json.comments[${index}]:`);
+
+  const checkText = runCommentCli(['interview', '--check', dir]);
+  expect(checkText.code, checkText.stderr).toBe(0);
+  expect(checkText.stdout).toMatch(/^open output comments: /m);
+  expect(checkText.stdout).not.toMatch(/^clean: /m);
+}
+
+function expectAcceptedOutputCommentRefusal(dir: string, index: number, actSha: string): void {
+  const check = runCommentCli(['interview', '--check', dir, '--json']);
+  expect(check.code, check.stderr || check.stdout).toBe(1);
+  expect(JSON.parse(check.stdout)).toMatchObject({ stage: 'accepted', ok: false, refusals: [outputCommentFinding(index)] });
+  for (const args of [['handoff', dir], ['handoff', dir, '--json']]) {
+    expectOutputCommentRefusal(dir, args, index, actSha);
+  }
+}
+
+test('#1446 direction-stage handoff and a new acceptance still refuse open recorded feedback', () => {
   const dir = readyForAcceptance();
   const advance = ['advance', 'accepted', dir];
   const handoff = ['handoff', dir, '--json'];
@@ -1127,7 +1168,7 @@ test('#1446 informational feedback needs a no-change disposition and candidate f
   expect(handedOff.code, handedOff.stderr).toBe(0);
 });
 
-test('#1446 stored acceptance uses its own time while live operations require dispositions for earlier and later comments', () => {
+test('#1446 a pre-cutoff acceptance warns on open recorded feedback whether it predates or follows acceptance', () => {
   const dir = join(realpathSync(tempDir()), 'project');
   copyLegacyCurrentExample(dir);
   const historical = load(dir);
@@ -1136,7 +1177,6 @@ test('#1446 stored acceptance uses its own time while live operations require di
   bindCurrentExampleCommentJob(dir);
 
   const advance = ['advance', 'accepted', dir, '--json'];
-  const handoff = ['handoff', dir, '--json'];
   const acceptance = obj(arr(historical.advances).at(-1));
   expect(acceptance.stage).toBe('accepted');
   const acceptedAt = Date.parse(String(acceptance.at));
@@ -1154,41 +1194,77 @@ test('#1446 stored acceptance uses its own time while live operations require di
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: false })]);
 
   testClock.set(dispositionCutoff - 1);
-  const historicalHandoff = runCommentCli(handoff);
-  expect(historicalHandoff.code, historicalHandoff.stderr).toBe(0);
+  expectAcceptedOutputCommentWarning(dir, 0);
 
   testClock.set(dispositionCutoff);
-  const finding = expect.objectContaining({ code: openCommentCode, path: 'comments[0]' });
-  const checked = checkProject(dir);
-  expect(checked).toMatchObject({ ok: true, refusals: [] });
-  expect(checked.warnings).toContainEqual(finding);
-  // Move only the synthetic acceptance timestamp to the cutoff for the stored-check refusal control.
+  expectAcceptedOutputCommentWarning(dir, 0);
+  expectOutputCommentRefusal(dir, advance, 0, earlierSha);
+
+  // Move only the synthetic acceptance timestamp to exercise the inclusive boundary on disk.
+  const beforeCutoff = load(dir);
   const atCutoff = load(dir);
   obj(arr(atCutoff.advances).at(-1)).at = testClock.iso();
-  const checkedAtCutoff = checkProject(dir, atCutoff);
-  expect(checkedAtCutoff).toMatchObject({ ok: false, refusals: [finding] });
-  expect(checkedAtCutoff.warnings).not.toContainEqual(finding);
-  expectOutputCommentRefusal(dir, advance, 0, earlierSha);
-  expectOutputCommentRefusal(dir, handoff, 0, earlierSha);
+  save(dir, atCutoff);
+  expectAcceptedOutputCommentRefusal(dir, 0, earlierSha);
+  save(dir, beforeCutoff);
 
   testClock.set(EXAMPLE_NOW);
   const closedEarlier = runCommentCli(['comment', '--close', '0', dir, '--act-sha256', earlierSha, '--after', rebuiltModel]);
   expect(closedEarlier.code, closedEarlier.stderr).toBe(0);
-  const beforeLaterComment = checkProject(dir);
   const laterSha = ingestComment(dir, buildRecordedRigComment(dir, 'after-acceptance', 'The head now looks right.'));
-  expect(checkProject(dir)).toMatchObject({ ok: true, refusals: [], warnings: beforeLaterComment.warnings, comments: [
+  expect(checkProject(dir).comments).toEqual([
     expect.objectContaining({ comment: 0, status: 'earlier', closed: true }),
     expect.objectContaining({ comment: 1, closed: false }),
-  ] });
+  ]);
+  expectAcceptedOutputCommentWarning(dir, 1);
   expectOutputCommentRefusal(dir, advance, 1, laterSha);
-  expectOutputCommentRefusal(dir, handoff, 1, laterSha);
 
   const closedLater = runCommentCli(['comment', '--close', '1', dir, '--act-sha256', laterSha, '--no-change',
     '--reason', 'The owner confirmed the rebuilt head placement.']);
   expect(closedLater.code, closedLater.stderr).toBe(0);
-  const advancedAgain = runCommentCli(advance);
-  expect(advancedAgain.code, advancedAgain.stderr).toBe(0);
-  expect(JSON.parse(advancedAgain.stdout)).toMatchObject({ from_stage: 'accepted', stage: 'accepted', at: testClock.iso() });
-  const handedOff = runCommentCli(handoff);
+  const cleared = checkProject(dir);
+  expect(cleared).toMatchObject({ stage: 'accepted', ok: true, refusals: [] });
+  expect(cleared.warnings.some(warning => warning.code === openCommentCode)).toBe(false);
+  const handedOff = runCommentCli(['handoff', dir, '--json']);
   expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(handedOff.stdout).not.toContain(openCommentCode);
+});
+
+test('#1446 the Review comment writer can ingest after post-cutoff acceptance; each open comment still blocks check and handoff', () => {
+  const dir = readyForAcceptance();
+  testClock.set(EXAMPLE_NOW);
+  expect(testClock.now()).toBeGreaterThan(dispositionCutoff);
+  const advance = ['advance', 'accepted', dir, '--json'];
+  const accepted = runCommentCli(advance);
+  expect(accepted.code, accepted.stderr).toBe(0);
+  expect(JSON.parse(accepted.stdout)).toMatchObject({ from_stage: 'direction', stage: 'accepted', at: testClock.iso() });
+
+  testClock.set(EXAMPLE_NOW + 1_000);
+  const firstSha = ingestComment(dir, buildRecordedRigComment(dir, 'first-late-comment', 'Please check the face alignment.'));
+  expectAcceptedOutputCommentRefusal(dir, 0, firstSha);
+  testClock.set(EXAMPLE_NOW + 2_000);
+  const secondSha = ingestComment(dir, buildRecordedRigComment(dir, 'second-late-comment', 'Please check the head placement.'));
+  expectAcceptedOutputCommentRefusal(dir, 0, firstSha);
+
+  testClock.set(EXAMPLE_NOW + 3_000);
+  const close = (index: number, actSha: string, reason: string) => {
+    const result = runCommentCli(['comment', '--close', String(index), dir, '--act-sha256', actSha, '--no-change', '--reason', reason]);
+    expect(result.code, result.stderr).toBe(0);
+  };
+  close(0, firstSha, 'The face already aligns with the painting.');
+  expectAcceptedOutputCommentRefusal(dir, 1, secondSha);
+  expectOutputCommentRefusal(dir, advance, 1, secondSha);
+
+  close(1, secondSha, 'The head already matches the requested placement.');
+  expect(checkProject(dir)).toMatchObject({ stage: 'accepted', ok: true, refusals: [], warnings: [], comments: [
+    expect.objectContaining({ comment: 0, closed: true }),
+    expect.objectContaining({ comment: 1, closed: true }),
+  ] });
+  const handoffJson = runCommentCli(['handoff', dir, '--json']);
+  expect(handoffJson.code, handoffJson.stderr).toBe(0);
+  expect(JSON.parse(handoffJson.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+  expect(handoffJson.stdout).not.toContain(openCommentCode);
+  const handoffText = runCommentCli(['handoff', dir]);
+  expect(handoffText.code, handoffText.stderr).toBe(0);
+  expect(handoffText.stdout + handoffText.stderr).not.toContain(openCommentCode);
 });

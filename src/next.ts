@@ -131,7 +131,7 @@ import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './ri
 import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
 import { DirectionError, directionBytes, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
-import { type NextComment, withCurrentComments } from './comment-closures.ts';
+import { isOpenOutputCommentFinding, type NextComment, withCurrentComments } from './comment-closures.ts';
 import { adoptedRigInventoryMatches, amendedRigConfig, currentOutputMove, withStaleOutputs } from './next-stale.ts';
 
 export const NEXT_SCHEMA = 'rig-create/next@1';
@@ -2961,6 +2961,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
     : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
+      && !isOpenOutputCommentFinding(r)
       && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const physicsMoves: NextMove[] = [];

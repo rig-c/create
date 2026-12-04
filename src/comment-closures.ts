@@ -495,8 +495,12 @@ function commentCloseMoves(dir: string, view: NextComment, quote: (value: string
   }];
 }
 
-export function openOutputCommentFinding(dir: string, comments: readonly NextComment[], through = Infinity): Finding | undefined {
-  const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && clock(view.at) <= through
+export function isOpenOutputCommentFinding(finding: Finding): boolean {
+  return finding.code === 'OUTPUT_COMMENT_OPEN';
+}
+
+export function openOutputCommentFinding(dir: string, comments: readonly NextComment[]): Finding | undefined {
+  const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && Number.isFinite(clock(view.at))
     ? commentCloseMoves(dir, view, shellWord) : []);
   if (moves.length === 0) return;
   const remedies = moves.map(move => `  project.json.${move.field}: ${move.command}`);

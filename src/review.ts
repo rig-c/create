@@ -30,7 +30,7 @@ import { join, resolve } from 'node:path';
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { literalFile } from './choices.ts';
-import { openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
+import { isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
 import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
@@ -311,10 +311,9 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
   const checked = checkProject(dir, project, { now, readOnly: true });
-  if (now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) {
-    const open = openOutputCommentFinding(dir, checked.comments ?? []);
-    if (open) refuse(open.code, open.message);
-  }
+  const open = stage === 'accepted' ? checked.refusals.find(isOpenOutputCommentFinding)
+    : now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE) ? openOutputCommentFinding(dir, checked.comments ?? []) : undefined;
+  if (open) refuse(open.code, open.message);
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
   const files = (node.files as JsonObject[]).map(file => {
@@ -327,7 +326,8 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
     if (!matches) refuse('RIG_VERSION_UNACCEPTED', `current.rig.files: ${path} is missing or differs from the record; restore it or rebuild and record the current rig`);
     return { path, sha256: file.sha256 as string };
   });
-  const warnings = includeInputCoverageWarnings ? checked.warnings.filter(isCurrentInputCoverageWarning) : [];
+  const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
+    || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
   const unmeasured = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
@@ -433,6 +433,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
       `  recorded files: ${h.files.length} (use --json for paths and SHA-256 hashes)`,
+      ...(h.warnings ?? []).map(warning => `  WARN ${warning.code}: ${warning.message}`),
       ...[...(h.measured ?? []), ...(h.unmeasured ?? [])].map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
     exit: 0,
   };

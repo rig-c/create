@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
-import { prepareCommentClosure } from './comment-closures.ts';
+import { isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
 import { assertNewReviewMeshCorrectionAllowed, stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
@@ -144,7 +144,9 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     }
     const next: JsonObject = structuredClone(project);
     next.comment_closures = [...asArray(next.comment_closures), row as unknown as Json];
-    const problem = newRefusals(root, project, next, { now, verifyingCommentClosure: index })[0];
+    // Closing the first comment can move the open-comment finding to the next one.
+    const problem = newRefusals(root, project, next, { now, verifyingCommentClosure: index })
+      .find(finding => !isOpenOutputCommentFinding(finding));
     if (problem) refuse(problem.code, problem.message);
     const changedPaths = row.after.map(entry => entry.path);
     const assets = eligibleBoundPaths(changedPaths);
@@ -340,7 +342,9 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     next.review_acts = nextReceipts;
     const priorCorrections = asArray(project.corrections).length;
     if (mesh) discardMesh = stageReviewMeshDeltaCorrections(root, project, next, mesh, now);
-    const problem = reviewActFindings(next)[0] ?? newRefusals(root, project, next, { now })[0];
+    // A valid arriving comment must be retained even when it makes an accepted output need disposition.
+    const problem = reviewActFindings(next)[0]
+      ?? newRefusals(root, project, next, { now }).find(finding => !isOpenOutputCommentFinding(finding));
     if (problem) refuse(problem.code, problem.message);
     const meshPaths = asArray(next.corrections).slice(priorCorrections).filter(isObject).flatMap(row =>
       isObject(row.outcome) ? asArray(row.outcome.written).filter(isObject).flatMap(file =>

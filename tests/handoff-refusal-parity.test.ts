@@ -511,7 +511,7 @@ test('#1486 handoff and check key an unapproved no-change closure on its writer,
   expectParity(dir, [OPEN_COMMENT, finding]);
 
   // The earlier writer's row (agent, no reply fields), dated after the cutoff hour, still warns.
-  expect(earlier.by).toBe('agent');
+  expect((earlier as Record<string, unknown>).by).toBe('agent');
   expect(Date.parse(earlier.at)).toBeGreaterThan(Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE));
   project.comment_closures = [earlier];
   save(file, project);

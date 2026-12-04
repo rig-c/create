@@ -312,7 +312,7 @@ test('a /2 layered-file acceptance records four bound exclusions apart from HOLE
   expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain('NOT APPLICABLE — stored acceptance reason');
 });
 
-test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside the bound verdict', () => {
+test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside the bound verdict', async () => {
   const { dir, project } = workedProject();
   // Preserve the current bundle while replaying the check outcome shape from the Parts 2.72 worked example at cfd9dc99.
   const legacy = read(join(import.meta.dir, 'fixtures'), 'parts-2.72-direction-outcomes.json');
@@ -467,12 +467,12 @@ test('native class ii SKIPs keep their character fields and scene-wide rows in t
   ];
   await withPublishedCurrentDirection(dir, EXAMPLE_NOW, () => {
     expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
-    expect((await publishAndAccept(dir)).unmeasured).toEqual(expected);
+    expect(accept(dir).unmeasured).toEqual(expected);
   });
   expect(handoffJson(dir).unmeasured).toEqual(expected);
 }, 70_000);
 
-test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as optional detail', () => {
+test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as optional detail', async () => {
   const { dir, project } = workedProject();
   const noReading = { TIP_OVER_ROOT: skip('no-reading') };
   const source = bindSyntheticDirectionReport(dir, project, {
@@ -665,7 +665,7 @@ test('record direction refuses a missing bundle at the cutoff and preserves the 
   expect(direction).not.toHaveProperty('motion_seams_required');
 });
 
-test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound composed motion-seams %s', status => {
+test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound composed motion-seams %s', async status => {
   const { dir, project } = workedProject();
   beforeAcceptance(dir, project, 'direction');
   const { report_sha256, inventory_sha256, reason } = syntheticMotionSeams(dir, status, 1);
@@ -679,7 +679,7 @@ test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound compos
     verdict: { status, reason },
   });
   expect(checkProject(dir, undefined, { now: EXAMPLE_NOW }).refusals).toEqual([]);
-  const seamRows = arr(accept(dir).unmeasured).map(obj).filter(row => row.name === 'SEAM_OVER_MOTION');
+  const seamRows = arr((await publishAndAccept(dir)).unmeasured).map(obj).filter(row => row.name === 'SEAM_OVER_MOTION');
   const rigSkip = expect.objectContaining({ report: reportPaths.rig, reason: 'no-root-gate' });
   expect(seamRows).toEqual(status === 'SKIP' ? [rigSkip, {
     name: 'SEAM_OVER_MOTION', status: 'SKIP', reason, report, report_sha256, field: 'verdict', code: MOTION_SEAMS_UNMEASURED,

@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { interviewCommand } from '../src/interview.ts';
-import { nextCommand } from '../src/next.ts';
+import { shellWord } from '../src/job-acts.ts';
+import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 
 const example = join(import.meta.dir, '../templates/example-current');
@@ -49,16 +50,16 @@ function expectConfigFindings(dir: string, edited: string, stale: string[], unaf
   return warningsByCommand;
 }
 
+function runParts(dir: string, args: string[]): void {
+  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
+  const result = Bun.spawnSync([process.execPath, partsBin, ...args], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+  expect(result.exitCode, `${result.stderr.toString()}\n${result.stdout.toString()}`).toBe(0);
+}
+
 function assembleWithSharedConfig(dir: string): string {
   const stage = 'outputs/parts.next';
-  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
-  for (const args of [
-    ['assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers', '--config', rigConfig, '--out', stage],
-    ['check-parts', '--parts', `${stage}/rig`, '--out', `${stage}/check`],
-  ]) {
-    const result = Bun.spawnSync([process.execPath, partsBin, ...args], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
-    expect(result.exitCode, `${result.stderr.toString()}\n${result.stdout.toString()}`).toBe(0);
-  }
+  runParts(dir, ['assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers', '--config', rigConfig, '--out', stage]);
+  runParts(dir, ['check-parts', '--parts', `${stage}/rig`, '--out', `${stage}/check`]);
   const recorded = recordCommand(['parts', dir, '--from', stage, '--config', rigConfig], EXAMPLE_NOW);
   expect(recorded.exit, recorded.stdout).toBe(0);
   const run = JSON.parse(readFileSync(join(dir, 'outputs/parts/run.json'), 'utf8')) as { config: { sha256: string } };
@@ -106,5 +107,71 @@ test('#1448 split configs compare each recorded path to its own digest', () => {
     writeFileSync(assemble, JSON.stringify(assembly));
     // The example's historical Parts signoff independently seals this config's bytes.
     expectConfigFindings(dir, partsConfig, [], allOutputs, ['STRUCTURE_DECISIONS_INVALID']);
+  });
+});
+
+test('#1494 next offers record for the checked rig staged from the edited config', () => {
+  fixture(dir => {
+    const stage = 'outputs/rig.next';
+    const parts = 'outputs/parts/rig';
+    const projectPath = join(dir, 'project.json');
+    const before = readFileSync(projectPath);
+    const configPath = join(dir, rigConfig);
+    const config = JSON.parse(readFileSync(configPath, 'utf8')) as {
+      meshes: Record<string, unknown>; regions: Record<string, string>; bones: { at: number[] }[];
+    };
+    const meshExample = JSON.parse(readFileSync(join(example, '../example-composed-clip/inputs/rig/config.json'), 'utf8')) as typeof config;
+    config.meshes.torso = meshExample.meshes.torso;
+    delete config.regions.torso;
+    const edited = JSON.stringify(config);
+    writeFileSync(configPath, edited);
+
+    const next = () => {
+      const result = nextCommand([dir, '--json'], EXAMPLE_NOW);
+      expect(result.exit, result.stderr).toBe(0);
+      return JSON.parse(result.stdout) as NextReport;
+    };
+    const rigMove = () => next().moves.find(move => move.field === 'current.rig');
+    const expectPreserved = () => expect(rigMove()).toMatchObject({ command: null,
+      act: expect.stringContaining(`Inspect and preserve the occupied ${stage}`) });
+    expect(rigMove()?.act).toContain('Obtain the missing rig build arguments');
+
+    runParts(dir, ['rig', '--config', rigConfig, '--parts', parts, '--out', stage]);
+    expectPreserved();
+    runParts(dir, ['check', '--rig', stage, '--parts', parts, '--source', 'inputs/painting.png',
+      '--requirements', 'specs/rig/interview-requirements.json', '--out', `${stage}/check`,
+      '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes']);
+
+    const checkPath = join(dir, stage, 'check');
+    const retainedCheck = join(dir, 'outputs', 'checked-edited-rig');
+    renameSync(checkPath, retainedCheck);
+    cpSync(join(dir, 'outputs/rig/check'), checkPath, { recursive: true });
+    expectPreserved();
+    rmSync(checkPath, { recursive: true });
+    renameSync(retainedCheck, checkPath);
+
+    const unrelated = join(dir, stage, 'unrelated.json');
+    cpSync(join(dir, stage, 'rig.json'), unrelated);
+    expectPreserved();
+    rmSync(unrelated);
+
+    config.bones[0]!.at[0] = config.bones[0]!.at[0]! + 1;
+    writeFileSync(configPath, JSON.stringify(config));
+    expectPreserved();
+    writeFileSync(configPath, edited);
+
+    expect(next().warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+    expect(rigMove()).toMatchObject({
+      command: `rig-create record rig ${shellWord(dir)} --from ${stage} --config ${rigConfig}`,
+      act: expect.stringContaining(`Record the checked rig in ${stage}`),
+    });
+    expect(readFileSync(projectPath)).toEqual(before);
+
+    const recorded = recordCommand(['rig', dir, '--from', stage, '--config', rigConfig], EXAMPLE_NOW);
+    expect(recorded.exit, recorded.stderr).toBe(0);
+    expect(existsSync(join(dir, stage))).toBe(false);
+    expect(next().warnings).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+    const project = JSON.parse(readFileSync(projectPath, 'utf8')) as { current: { rig: { built_from: unknown[] } } };
+    expect(project.current.rig.built_from).toContainEqual({ path: rigConfig, sha256: sha256(readFileSync(configPath)) });
   });
 });

@@ -29,9 +29,8 @@ import { join, resolve } from 'node:path';
 
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
-import { literalFile } from './choices.ts';
-import { isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
-import { currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, sha256 } from './current.ts';
+import { isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
+import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -318,20 +317,13 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
   const open = stage !== 'accepted' && now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)
-    ? openOutputCommentFinding(dir, checked.comments ?? []) : undefined;
+    ? checked.warnings.find(isOpenOutputCommentFinding) : undefined;
   if (open) refuse(open.code, open.message);
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
-  const files = (node.files as JsonObject[]).map(file => {
-    const path = file.path as string;
-    let matches = false;
-    try {
-      const bytes = readFileSync(literalFile(dir, path));
-      matches = bytes.length === file.bytes && sha256(bytes) === file.sha256;
-    } catch { /* The same remedy applies to missing, unreadable and changed files. */ }
-    if (!matches) refuse('RIG_VERSION_UNACCEPTED', `current.rig.files: ${path} is missing or differs from the record; restore it or rebuild and record the current rig`);
-    return { path, sha256: file.sha256 as string };
-  });
+  const changed = checked.warnings.find(warning => warning.code === CURRENT_RIG_FILES_CHANGED);
+  if (changed) refuse(changed.code, changed.message);
+  const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
     || warning.code === DIRECTION_OUTPUT_INTEGRITY

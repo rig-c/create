@@ -8,20 +8,23 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
+import { CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
 import { run, tempDir } from './helpers.ts';
 
-const NOW = new Date(EXAMPLE_NOW).toISOString();
+const RIG_FILES_CUTOFF = Date.parse(CURRENT_RIG_FILES_SINCE);
+const COMMAND_NOW = Math.max(EXAMPLE_NOW, RIG_FILES_CUTOFF + 1000);
+const NOW = new Date(COMMAND_NOW).toISOString();
 const RIG_CONFIG = 'specs/rig/config.json';
 const RIG_MODEL = 'outputs/rig/check/build/skeleton.model.json';
 const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
+const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -31,6 +34,17 @@ const binding = (dir: string, path: string) => ({ path, sha256: sha256(readFileS
 const cliAt = (dir: string, at: string, ...args: string[]) => run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, {});
 const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, ...args);
 const check = (dir: string) => cli(dir, 'interview', '--check', '--json');
+
+function retainMotionBoundary(project: JsonObject): void {
+  project.stage = 'motion';
+  project.advances = arr(project.advances).filter(move => !['direction', 'accepted'].includes(String(obj(move).stage)));
+  retainSignoffs(project, signoff => signoff.stage !== 'direction-review');
+  delete obj(project.current).direction;
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).filter(row => obj(row).phase === 'rig');
+  const interview = obj(project.interview);
+  interview.step_plans = arr(interview.step_plans).filter(row => obj(row).step !== 'direction');
+}
 
 function findingKeys(findings: FindingKey[]): FindingKey[] {
   return findings.map(({ code, path }) => ({ code, path }))
@@ -233,12 +247,46 @@ test('the retired numbered handoff keeps its result when the project check refus
   expect(cli(dir, 'handoff', '--json', ...rigArgs)).toEqual(cleanHandoff);
 }, 15_000);
 
-function expectHandoffOnlyRefusal(dir: string, code: string, detail: string): void {
-  const handedOff = cli(dir, 'handoff');
+function expectHandoffOnlyRefusal(dir: string, code: string, detail: string, ...args: string[]): void {
+  const handedOff = cli(dir, 'handoff', ...args);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(1);
   expect(handedOff.stderr).toContain(`rig-create: ${code}:`);
   expect(handedOff.stderr).toContain(detail);
 }
+
+test('#1489 substituted rig files warn before the rig cutoff and refuse check and JSON handoff at the cutoff', () => {
+  const dir = fixture(project => {
+    retainMotionBoundary(project);
+    retainSignoffs(project, signoff => signoff.stage !== 'rig-review');
+    const current = obj(project.current);
+    delete current.motion;
+    obj(current.rig).at = new Date(RIG_FILES_CUTOFF - 1).toISOString();
+    for (const item of arr(obj(obj(project.interview).post).items).map(obj)) {
+      item.guide = null;
+      item.history = [];
+    }
+  }, 'example-current/project.json');
+  expectClean(dir, { record: 'current.rig' });
+
+  // Substitute two real producer files while leaving the recorded rig inventory intact.
+  const checkedDirection = join(dir, 'outputs/direction/check');
+  expect(load(join(checkedDirection, 'check.json'))).toMatchObject({ PASS: true });
+  for (const name of ['skeleton.json', 'skeleton.model.json']) {
+    const original = join(dir, 'outputs/rig/check/build', name);
+    const alternate = join(checkedDirection, 'build', name);
+    expect(sha256(readFileSync(alternate))).not.toBe(sha256(readFileSync(original)));
+    cpSync(alternate, original);
+  }
+  const historical = checkedWithoutRefusals(dir);
+  expect(findingKeys(historical.warnings.filter(({ code }) => code === CHANGED_RIG_FILES.code))).toEqual([CHANGED_RIG_FILES]);
+  expectHandoffOnlyRefusal(dir, CHANGED_RIG_FILES.code, `${CHANGED_RIG_FILES.path}:`, '--json');
+
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  obj(obj(project.current).rig).at = new Date(RIG_FILES_CUTOFF).toISOString();
+  save(file, project);
+  expectParity(dir, [CHANGED_RIG_FILES]);
+}, 15_000);
 
 test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check warning', () => {
   const dir = currentProject();
@@ -249,21 +297,36 @@ test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check
   expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
 }, 15_000);
 
-test('documented handoff-only exception: OUTPUT_COMMENT_OPEN before acceptance leaves check clean of that code', () => {
-  const dir = fixture(project => {
-    project.stage = 'direction';
-    project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
-  }, 'example-current/project.json');
+test('#1489 an open output comment warns on check and direction advance while handoff refuses', () => {
+  // Keep the answered post choice so check can isolate the open comment after the move.
+  const dir = fixture(retainMotionBoundary, 'example-current/project.json');
   expectClean(dir, { record: 'current.rig' });
   const file = join(dir, 'project.json');
   const project = load(file);
-  retainComment(dir, project, 'rig', NOW);
+  retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString());
   save(file, project);
-  const report = checkedWithoutRefusals(dir);
-  expect(report.stage).toBe('direction');
-  expect(report.warnings.map(({ code }) => code)).not.toContain(OPEN_COMMENT.code);
-  expect(report.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+
+  const motion = checkedWithoutRefusals(dir);
+  expect(motion.stage).toBe('motion');
+  expect(findingKeys(motion.warnings)).toContainEqual(OPEN_COMMENT);
+  expect(motion.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+  const text = cli(dir, 'interview', '--check');
+  expect(text.code, text.stderr || text.stdout).toBe(0);
+  expect(text.stdout).toMatch(/^open output comments: /m);
   expectHandoffOnlyRefusal(dir, OPEN_COMMENT.code, 'project.json.comments[0]:');
+
+  const advanced = cli(dir, 'advance', 'direction', '--json');
+  expect(advanced.code, advanced.stderr || advanced.stdout).toBe(0);
+  expect(advanced.stderr).toContain('WARN OUTPUT_COMMENT_OPEN');
+  const receipt = JSON.parse(advanced.stdout) as JsonObject;
+  expect(receipt).toMatchObject({ from_stage: 'motion', stage: 'direction' });
+  const persisted = load(file);
+  expect(persisted.stage).toBe('direction');
+  expect(arr(persisted.advances).at(-1)).toEqual(receipt);
+  const direction = checkedWithoutRefusals(dir);
+  expect(direction.stage).toBe('direction');
+  expect(findingKeys(direction.warnings)).toContainEqual(OPEN_COMMENT);
+  expect(direction.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
 }, 15_000);
 
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {

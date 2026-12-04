@@ -214,7 +214,7 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
 
   const checkEarlier = checkProject(dir);
   expect(checkEarlier.refusals.filter(r => r.path.startsWith('comments') || r.path.startsWith('comment_closures'))).toEqual([]);
-  expect(checkEarlier.warnings.filter(w => w.path.startsWith('comments'))).toEqual([]);
+  expect(checkEarlier.warnings.filter(w => w.path.startsWith('comments'))).toEqual([outputCommentFinding(0)]);
   expect(checkEarlier.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: false })]);
 
   const nextEarlier = nextProject(dir, testClock.now());
@@ -1176,7 +1176,7 @@ test('#1446 direction-stage handoff and a new acceptance still refuse open recor
   const handoff = ['handoff', dir, '--json'];
   testClock.set(EXAMPLE_NOW - 1_000);
   const actSha = ingestComment(dir, buildRecordedRigComment(dir, 'rig-change', 'Please clarify the planned face adjustment.'));
-  expect(checkProject(dir)).toMatchObject({ stage: 'direction', refusals: [], warnings: [],
+  expect(checkProject(dir)).toMatchObject({ stage: 'direction', refusals: [], warnings: [outputCommentFinding(0)],
     comments: [expect.objectContaining({ comment: 0, status: 'current', closed: false })] });
 
   testClock.set(EXAMPLE_NOW);

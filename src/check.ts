@@ -1421,15 +1421,15 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
-  if (comments.length > 0 && stage === 'accepted') {
-    const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-    const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
-    const at = options.forwardWrite ? options.now : acceptedAt;
-    const open = openOutputCommentFinding(dir, comments);
-    if (open) {
+  const open = openOutputCommentFinding(dir, comments);
+  if (open) {
+    if (stage === 'accepted') {
+      const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
+      const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
+      const at = options.forwardWrite ? options.now : acceptedAt;
       if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
       else warnings.push(open);
-    }
+    } else warnings.push(open);
   }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {
@@ -1562,7 +1562,7 @@ export function formatReport(report: CheckReport): string {
   const warningCount = n(report.warnings.length, 'warning');
   if (!report.ok) {
     lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
-  } else if (report.stage === 'accepted' && report.warnings.some(isOpenOutputCommentFinding)) {
+  } else if (report.warnings.some(isOpenOutputCommentFinding)) {
     lines.push(`open output comments: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {
     lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);

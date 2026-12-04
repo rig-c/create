@@ -13,6 +13,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
 import { asArray, isObject, type Finding, type Step } from './check.ts';
 import { successfulBuildReportGates } from './build-report.ts';
+import { literalFile } from './choices.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, recordedMotionPlanFacts, MOTION_PLAN_FACTS_SINCE } from './motion-plan.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
@@ -32,6 +33,10 @@ export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
 export const RIG_BUILD_WRAPPER_PNGS_SINCE = '2026-12-04T02:00:00Z';
+export const CURRENT_RIG_FILES_CHANGED = 'CURRENT_RIG_FILES_CHANGED';
+// The gate train will include this cutoff in the shared example anchor when it regenerates the example.
+const CURRENT_RIG_FILES_SINCE = '2026-12-04T10:00:00Z';
+export { CURRENT_RIG_FILES_SINCE };
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
 export const RIG_PARTS_MEMBERSHIP_RECORD_SINCE = '2026-12-04T05:00:00Z';
@@ -1218,7 +1223,7 @@ function currentDirectionOutputFinding(dir: string, direction: JsonObject): Find
 }
 
 /**
- * Check `current`: validate records, their live output where required, and warn about stale inputs (§2.2).
+ * Check `current` shape, recorded rig and direction files, and stale inputs (`OUTPUT_STALE`).
  * A record without `current` (an old-process project) gets nothing from here.
  */
 export function currentFindings(dir: string, project: JsonObject, warnings: Finding[], info?: CurrentFindingInfo): Finding[] {
@@ -1308,7 +1313,20 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   const inputsOf = (kind: CurrentKind) => (kind === 'parts' ? partsInputs : asArray(nodes.get(kind)?.built_from)).filter(isObject);
   const wrapperWarning = partsRoot && partsWrapperPngWarning(dir, partsRoot, replacedParts);
   if (wrapperWarning) warnings.push(wrapperWarning);
-  if (rig) rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals, info);
+  if (rig) {
+    rigInputCoverageWarnings(dir, project, rig, parts, warnings, refusals, info);
+    const changed = (rig.files as JsonObject[]).find(file => {
+      try {
+        const bytes = readFileSync(literalFile(dir, String(file.path)));
+        return bytes.length !== file.bytes || sha256(bytes) !== file.sha256;
+      } catch { return true; }
+    });
+    if (changed) {
+      const findings = Date.parse(String(rig.at)) < Date.parse(CURRENT_RIG_FILES_SINCE) ? warnings : refusals;
+      findings.push({ code: CURRENT_RIG_FILES_CHANGED, path: 'current.rig.files',
+        message: `current.rig.files: ${String(changed.path)} is missing or differs from the record; restore the recorded file or rebuild and run rig-create record rig` });
+    }
+  }
   if (motion && motion.adopted === undefined && motion.run === undefined
     && isObject(motion.rebuild) && motion.rebuild.recorded === false) {
     const path = 'current.motion.run';

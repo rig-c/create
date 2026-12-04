@@ -8,7 +8,7 @@ import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextProject } from '../src/next.ts';
 import { handoff, handoffCommand } from '../src/review.ts';
-import { outputSetHash, sha256 } from '../src/current.ts';
+import { CURRENT_RIG_FILES_SINCE, outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -89,6 +89,9 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     expect(drift.exit).toBe(1);
     expect(JSON.parse(drift.stdout).refusals).toEqual([
       expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[1].target' }),
+      ...(Date.parse(String(rig.at)) >= Date.parse(CURRENT_RIG_FILES_SINCE)
+        ? [expect.objectContaining({ code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' })]
+        : []),
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

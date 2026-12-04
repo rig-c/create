@@ -346,9 +346,9 @@ export function checkCommentClosures(
         if (detail) {
           const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
           const message = noChangeOwnerMessage(path, detail, `rig-create comment --close ${row.comment} ${shellWord(dir)} --act-sha256 ${row.act_sha256}`);
-          // Only the owner-reply writer stamps these fields. Earlier writers could not,
-          // so a closure without them warns at any date.
-          if (writing || ownerReplyFields.some(key => key in row)) refuse(code, message);
+          // Only the owner-reply writer stamps these fields or a `by` other than agent. Earlier writers
+          // stored `by: 'agent'` and no reply fields, so such a closure warns at any date.
+          if (writing || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
           legacyWarnings.push({ code, path, message });
         }
       }

@@ -503,6 +503,20 @@ test('#1486 handoff and check key an unapproved no-change closure on its writer,
   stamped.said_at = new Date(commentAt + 1_000).toISOString();
   save(file, project);
   expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // A non-agent actor is also the owner-reply writer's stamp: without any reply field it still refuses.
+  for (const key of ['answers_comment', 'owner_words', 'said_at', 'relayed_by', 'source']) delete stamped[key];
+  expect(stamped.by).toBe('owner');
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // The earlier writer's row (agent, no reply fields), dated after the cutoff hour, still warns.
+  expect(earlier.by).toBe('agent');
+  expect(Date.parse(earlier.at)).toBeGreaterThan(Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE));
+  project.comment_closures = [earlier];
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
+  expect(cli(dir, 'handoff', '--json').code).toBe(0);
 }, 15_000);
 
 test('#1487 a stored composition pick is keyed on the options writer stamp, not its date', () => {

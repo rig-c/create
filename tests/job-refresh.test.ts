@@ -26,6 +26,7 @@ import { USAGE_EXIT } from '../src/refusal.ts';
 import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredPartsSignoff, seedStoredPartsVerdictAct, seedStoredReviewVerdictAct, seedStoredSignoffAct } from './historical-review-fixture.ts';
 import { seedRetainedDraft } from './numbered-seed.ts';
 import { runRetainedPlan } from './retained-plan-runtime.ts';
+import { shellWord } from '../src/shell-word.ts';
 
 const WORDS = '  Synthetic owner review words.\r\n';
 // Measured 2.59s–3.67s per multi-spawn CLI + live host flow locally; 15_000ms tier avoids 5s default timeout flakes under load.
@@ -849,7 +850,10 @@ test('#467 source-linked direction verdict then record sign-off ingests and adva
     const later = structuredClone(saved);
     (later.versions as JsonObject[]).push({ ...(later.versions as JsonObject[]).find(version => version.n === 2)!, n: 99 });
     expect(reviewActFindings(later)).toEqual([]);
-    expectExit0(await cli(root, ['advance', 'accepted', root, '--json']));
+    // Accepting on the bound job names the job close before handoff.
+    const acceptedRun = await cli(root, ['advance', 'accepted', root, '--json']);
+    expect({ exit: acceptedRun.exit, stderr: acceptedRun.stderr }).toEqual({ exit: 0,
+      stderr: `next: rig-create job close ${shellWord(root)} ends the Review job; the acceptance's direction publication citation stays valid. Then run rig-create handoff ${shellWord(root)}.\n` });
     const accepted = readFileSync(join(root, 'project.json'));
     seedStoredSignoffAct(root, 'direction-review', signed, { now: testClock.now(), checkProjectHash: true });
     expect(readFileSync(join(root, 'project.json'))).toEqual(accepted);

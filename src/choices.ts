@@ -38,9 +38,7 @@ export const SCENE_CONTEXT_SINCE = '2026-11-08T00:00:00Z';
 /** Source option sets drafted earlier keep input record order. */
 export const INTERVIEW_PAINTING_FIRST_SINCE = '2026-11-24T00:00:00Z';
 export const INTERVIEW_PICK_TIME_SINCE = '2026-12-04T04:00:00Z';
-// The gate train sets the shared example anchor when it regenerates the example.
-export const POST_COMPOSITION_PICK_SINCE =
-  '2026-12-04T12:00:00Z';
+export const POST_COMPOSITION_PICK_SINCE = '2026-12-04T12:00:00Z';
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const date = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;

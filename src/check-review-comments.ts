@@ -6,7 +6,7 @@ import { shellWord } from './shell-word.ts';
 import type { JsonObject } from './templates.ts';
 
 // This dates live observations. The offline worked example has no bound listener.
-export const OUTPUT_COMMENT_UNINGESTED_SINCE: string = '2026-12-04T11:00:00Z';
+export const OUTPUT_COMMENT_UNINGESTED_SINCE = '2026-12-04T12:00:00Z';
 const cutoff = Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE);
 const pendingCode = 'OUTPUT_COMMENT_UNINGESTED';
 const unreadableCode = 'JOB_ACTS_READ_REFUSED';

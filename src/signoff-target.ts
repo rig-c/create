@@ -23,7 +23,7 @@ import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
 export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T20:00:00Z';
-export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T10:00:00Z';
+export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 
 export function outputsHash(outputs: Json[]): string {
   return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');

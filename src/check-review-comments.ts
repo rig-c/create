@@ -10,6 +10,10 @@ export const OUTPUT_COMMENT_UNINGESTED_SINCE = '2026-12-04T12:00:00Z';
 const cutoff = Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE);
 const pendingCode = 'OUTPUT_COMMENT_UNINGESTED';
 const unreadableCode = 'JOB_ACTS_READ_REFUSED';
+// The child attaches to the bound host and reads its acts, each Review fetch bounded by
+// REVIEW_ACT_FETCH_TIMEOUT_MS (10 s). A loaded machine must not turn a live host into a read refusal;
+// a stopped host fails on connection refusal well before this bound.
+const STANDING_ACTS_READ_TIMEOUT_MS = 15_000;
 
 export type StandingReviewComment = Pick<PendingJobAct, 'actId' | 'at' | 'command' | 'runnable_command'> & {
   recordedOutput?: CurrentPublicationOutput;
@@ -26,7 +30,7 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
     bindingCreatedAt = binding.createdAt;
     const projectHash = project === undefined ? undefined : jobHash(JSON.stringify(project));
     const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
-      stdin: Buffer.from(JSON.stringify({ root: dir, projectHash })), stdout: 'pipe', stderr: 'ignore', timeout: 4_000,
+      stdin: Buffer.from(JSON.stringify({ root: dir, projectHash })), stdout: 'pipe', stderr: 'ignore', timeout: STANDING_ACTS_READ_TIMEOUT_MS,
     });
     if (child.success) {
       const acts: unknown = JSON.parse(child.stdout.toString());

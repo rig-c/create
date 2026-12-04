@@ -1418,7 +1418,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
-  const open = openOutputCommentFinding(dir, comments);
+  const open = openOutputCommentFinding(dir, comments, commentClosures.repairable);
   if (open) {
     if (stage === 'accepted') {
       const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');

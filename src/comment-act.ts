@@ -29,7 +29,7 @@ import { readVersions } from './review.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
-const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256>';
+const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256> [--replaces <closure-index>]';
 const CHANGED_FILES_USAGE = `${CLOSE_USAGE} --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]`;
 const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) ${COMMENT_NO_CHANGE_RELAY} [--json]`;
 
@@ -44,7 +44,7 @@ export const COMMENT_HELP = `comment:
     the comment is kept with record.commit null.
   ${CHANGED_FILES_USAGE}
     Records a comment_closures[] entry binding comments[<index>], its retained act sha256, and the
-    content hashes of the files changed in response.
+    content hashes of the files changed in response. Use --replaces to replace a refused stamped closure.
   ${NO_CHANGE_USAGE}
     Relays the owner's reply to this exact comment and records the reason for keeping the output as is.`;
 
@@ -93,6 +93,7 @@ function readReasonFile(path: string): string {
 function closeCommentCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   let closeRaw: string | undefined;
   let actSha256: string | undefined;
+  let replaces: number | undefined;
   let by: string | undefined;
   let reason: string | undefined;
   let reasonFile: string | undefined;
@@ -111,6 +112,11 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     if (arg === '--json') { if (json) usage(); json = true; }
     else if (arg === '--close') { if (closeRaw !== undefined) usage(); closeRaw = args[++i]; if (!closeRaw || closeRaw.startsWith('--')) usage(); }
     else if (arg === '--act-sha256') { if (actSha256 !== undefined) usage(); actSha256 = args[++i]; if (!actSha256 || actSha256.startsWith('-')) usage(); }
+    else if (arg === '--replaces') {
+      const value = args[++i];
+      if (replaces !== undefined || !value || !/^\d+$/.test(value) || !Number.isSafeInteger(Number(value))) usage();
+      replaces = Number(value);
+    }
     else if (arg === '--after') { const val = args[++i]; if (!val || val.startsWith('-')) usage(); afterSpecs.push(val); }
     else if (arg === '--no-change') { if (noChange) usage(); noChange = true; }
     else if (arg === '--by') { if (by !== undefined) usage(); by = args[++i]; if (!by || by.startsWith('-')) usage(); }
@@ -141,6 +147,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       afterSpecs,
       noChange,
       ownerOptions,
+      ...(replaces === undefined ? {} : { replaces }),
       ...(resolvedReason === undefined ? {} : { reason: resolvedReason }),
     });
     if (replay) {

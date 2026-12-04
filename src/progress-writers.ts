@@ -191,7 +191,9 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       if (ownerRules.length > 0) entry.owner_rules = ownerRules;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
       // Always stamp the acceptance, even when there are no comment dispositions to retain.
-      const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)
+      const closures = asArray(project.comment_closures);
+      const superseded = new Set(closures.filter(isObject).map(closure => closure.replaces));
+      const dispositions = closures.flatMap((closure, index) => isObject(closure) && !superseded.has(index)
         ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
           disposition: closure.no_change === true ? 'no-change' : 'changed' }]
         : []);

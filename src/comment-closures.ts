@@ -48,6 +48,7 @@ export interface CommentClosure {
   readonly at: string;
   readonly after: CommentFileBinding[];
   readonly response_scope_required?: true;
+  readonly replaces?: number;
   readonly no_change?: true;
   readonly reason?: string;
 }
@@ -221,6 +222,17 @@ function invalidNoChange(path: string, detail: string): never {
   refuse(invalidCode, `project.json.${path}: ${detail}; use --no-change with a nonblank --reason or --reason-file and omit --after, or use --after for changed files and omit --no-change`);
 }
 
+function closeCommand(dir: string, comment: number, digest: string, replaces?: number, quote = shellWord): string {
+  return `rig-create comment --close ${comment} ${quote(dir)} --act-sha256 ${digest}${replaces === undefined ? '' : ` --replaces ${replaces}`}`;
+}
+
+function closureCommands(command: string, digest: string): [string, string] {
+  return [
+    `${command} --after '<path>=<sha256>'`,
+    `${command} --no-change --reason '<reason>' --answers-comment ${digest} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`,
+  ];
+}
+
 function noChangeOwnerMessage(path: string, detail: string, close: string): string {
   return `project.json.${path}: ${detail}; relay the owner's answer with ${close} --no-change --reason '<reason>' ${COMMENT_NO_CHANGE_RELAY}`;
 }
@@ -263,6 +275,19 @@ function parseAfterArray(value: unknown, path: string): CommentFileBinding[] {
   return out;
 }
 
+function replacesClosure(row: JsonObject, raw: Json | undefined, previous: number | undefined): boolean {
+  return previous !== undefined && row.replaces === previous
+    && isObject(raw) && raw.response_scope_required === true && raw.no_change === undefined
+    && row.act_sha256 === raw.act_sha256 && clock(row.at) >= clock(raw.at);
+}
+
+interface CommentClosureCheck {
+  findings: Finding[];
+  warnings: Finding[];
+  closed: Set<number>;
+  repairable: Map<number, number>;
+}
+
 /**
  * Validate `project.json.comment_closures[]`. Shared by `check` and the `comment --close` writer
  * (AGENTS.md invariant 6). When `verifyingCommentClosure` names a candidate index at write time,
@@ -274,39 +299,48 @@ export function checkCommentClosures(
   now: number,
   verifyingCommentClosure?: number,
   writingNewClosure = false,
-): { findings: Finding[]; warnings: Finding[]; closed: Set<number> } {
+): CommentClosureCheck {
   const findings: Finding[] = [];
   const warnings: Finding[] = [];
   const closed = new Set<number>();
+  const repairable = new Map<number, number>();
   const raw = project[fieldName];
-  if (raw === undefined) return { findings, warnings, closed };
+  if (raw === undefined) return { findings, warnings, closed, repairable };
 
-  const collect = (path: string, validate: () => void): void => {
+  const collect = (path: string, validate: () => void, remedy?: () => string | undefined): void => {
     try { validate(); }
     catch (error) {
       if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode, COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED].includes(error.code)) throw error;
-      findings.push({ code: error.code, path, message: error.message });
+      const command = remedy?.();
+      findings.push({ code: error.code, path, message: command ? `${error.message}\n${command}` : error.message });
     }
   };
 
   if (!Array.isArray(raw)) {
     collect(fieldName, () => invalid(fieldName, 'expected an array of comment closures'));
-    return { findings, warnings, closed };
+    return { findings, warnings, closed, repairable };
   }
 
-  const counts = new Map<number, number>();
-  for (const row of raw) {
-    if (isObject(row) && typeof row.comment === 'number' && Number.isSafeInteger(row.comment)) {
-      counts.set(row.comment, (counts.get(row.comment) ?? 0) + 1);
+  const latest = new Map<number, number>();
+  const previous = new Map<number, number>();
+  const superseded = new Set<number>();
+  for (const [index, row] of raw.entries()) {
+    if (!isObject(row) || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment)) continue;
+    const prior = latest.get(row.comment);
+    if (prior !== undefined) {
+      previous.set(index, prior);
+      if (replacesClosure(row, raw[prior], prior)) superseded.add(prior);
     }
+    latest.set(row.comment, index);
   }
 
   const comments = asArray(project.comments);
   for (const [index, row] of raw.entries()) {
     const path = `${fieldName}[${index}]`;
+    let repair: { comment: number; digest: string } | undefined;
     collect(path, () => {
       if (!isObject(row)) invalid(path, 'expected a closure object');
-      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', 'response_scope_required', ...ownerReplyFields]);
+      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', 'response_scope_required', 'replaces', ...ownerReplyFields]);
       if (Object.keys(row).some(key => !allowed.has(key))
         || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment) || row.comment < 0
         || !hex64(row.act_sha256) || !(clock(row.at) <= now)
@@ -323,8 +357,17 @@ export function checkCommentClosures(
       if (!(clock(entry.at) <= clock(row.at))) {
         invalid(path, 'closure must not predate its source comment');
       }
-      if (counts.get(row.comment) !== 1) {
-        invalid(path, `multiple closures claim comments[${row.comment}]`);
+      const prior = previous.get(index);
+      if ((prior !== undefined || 'replaces' in row) && !replacesClosure(row, prior === undefined ? undefined : raw[prior], prior)) {
+        invalid(path, `comments[${row.comment}] already has a closure or the replacement does not name its preceding stamped closure`);
+      }
+      if (prior !== undefined && row.no_change === undefined && row.response_scope_required !== true) {
+        invalid(path, 'a changed-file replacement must carry response_scope_required: true');
+      }
+      // Keep the retired identity and link checks. Only the active closure attests evidence.
+      if (superseded.has(index)) return;
+      if (row.response_scope_required === true && latest.get(row.comment) === index && index !== verifyingCommentClosure) {
+        repair = { comment: row.comment, digest: row.act_sha256 };
       }
       const after = closureBindings(row, path);
       const writing = writingNewClosure && verifyingCommentClosure === index;
@@ -344,10 +387,10 @@ export function checkCommentClosures(
         const detail = noChangeOwnerProblem(row, entry);
         if (detail) {
           const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
-          const message = noChangeOwnerMessage(path, detail, `rig-create comment --close ${row.comment} ${shellWord(dir)} --act-sha256 ${row.act_sha256}`);
+          const message = noChangeOwnerMessage(path, detail, closeCommand(dir, row.comment, row.act_sha256, prior));
           // Only the owner-reply writer stamps these fields or a `by` other than agent. Earlier writers
           // stored `by: 'agent'` and no reply fields, so such a closure warns at any date.
-          if (writing || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
+          if (writing || prior !== undefined || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
           legacyWarnings.push({ code, path, message });
         }
       }
@@ -383,10 +426,15 @@ export function checkCommentClosures(
           message: `project.json.${bindingPath}: an earlier release recorded ${binding.path} as closure evidence for comments[${row.comment}]. Nothing needs doing.` });
       }
       warnings.push(...legacyWarnings);
-      closed.add(row.comment);
+      if (latest.get(row.comment) === index) closed.add(row.comment);
+    }, () => {
+      if (!repair) return;
+      repairable.set(repair.comment, index);
+      const [changed, kept] = closureCommands(closeCommand(dir, repair.comment, repair.digest, index), repair.digest);
+      return `Replace project.json.${path} with one of:\n  ${changed}\n  ${kept}`;
     });
   }
-  return { findings, warnings, closed };
+  return { findings, warnings, closed, repairable };
 }
 
 export function parseAfterFlag(spec: string): CommentFileBinding {
@@ -412,6 +460,7 @@ export function prepareCommentClosure(
     by: string;
     afterSpecs: readonly string[];
     noChange?: boolean;
+    replaces?: number;
     reason?: string;
     ownerOptions: Record<string, string>;
   },
@@ -439,13 +488,22 @@ export function prepareCommentClosure(
     }
   }
 
-  const priorProblem = checkCommentClosures(dir, project, now).findings[0];
-  if (priorProblem) refuse(priorProblem.code, priorProblem.message);
+  const rows = asArray(project[fieldName]);
+  const existingIndex = rows.findLastIndex(row => isObject(row) && row.comment === input.comment);
+  const existing = rows[existingIndex];
+  const replay = isObject(existing) && existing.replaces === input.replaces;
+  const prior = checkCommentClosures(dir, project, now);
+  const existingPath = existingIndex < 0 ? fieldName : `${fieldName}[${existingIndex}]`;
+  if (input.replaces === undefined || replay) {
+    const problem = prior.findings.find(finding => input.replaces === undefined || finding.path === existingPath);
+    if (problem) refuse(problem.code, problem.message);
+  } else if (prior.repairable.get(input.comment) !== input.replaces) {
+    invalid(existingPath, `--replaces must name the active refused stamped closure for comments[${input.comment}]; run check for its replacement command`);
+  }
 
-  const existingIndex = asArray(project[fieldName]).findIndex(row => isObject(row) && row.comment === input.comment);
-  const index = existingIndex < 0 ? asArray(project[fieldName]).length : existingIndex;
+  const index = replay ? existingIndex : rows.length;
   const path = `${fieldName}[${index}]`;
-  const close = `rig-create comment --close ${input.comment} ${shellWord(dir)} --act-sha256 ${input.actSha256}`;
+  const close = closeCommand(dir, input.comment, input.actSha256, input.replaces);
   let relay: JsonObject = {};
   if (input.noChange) {
     let chat: JsonObject | undefined;
@@ -462,32 +520,34 @@ export function prepareCommentClosure(
     relay = { ...record, answers_comment: input.ownerOptions['--answers-comment'] ?? null };
   }
 
-  const existing = asArray(project[fieldName])[existingIndex];
+  const responseScopeRequired = !input.noChange && (!replay || existing.response_scope_required === true);
   const semantic = {
     comment: input.comment,
     act_sha256: input.actSha256,
     by: input.by,
     ...relay,
     after: parsed,
-    ...(!input.noChange && (existingIndex < 0 || (isObject(existing) && existing.response_scope_required === true))
-      ? { response_scope_required: true as const } : {}),
+    ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
+    ...(responseScopeRequired ? { response_scope_required: true as const } : {}),
     ...(input.noChange ? { no_change: true as const } : {}),
     ...(input.reason === undefined ? {} : { reason: input.reason }),
   };
 
-  if (existingIndex >= 0) {
-    const { at, ...previous } = existing as JsonObject;
+  if (replay) {
+    const { at, ...previous } = existing;
     if (!equal(previous, semantic)) {
       invalid(`${fieldName}[${existingIndex}]`, `comments[${input.comment}] already has a different closure`);
     }
-    const verifyProblem = checkCommentClosures(dir, project, now, existingIndex, input.noChange === true).findings[0];
+    const verifyProblem = checkCommentClosures(dir, project, now, existingIndex, input.noChange === true).findings
+      .find(finding => input.replaces === undefined || finding.path === existingPath);
     if (verifyProblem) refuse(verifyProblem.code, verifyProblem.message);
     return { row: { ...semantic, at: String(at) }, index: existingIndex, replay: true };
   }
 
   const row: CommentClosure = { ...semantic, at: new Date(now).toISOString() };
-  const candidate: JsonObject = { ...project, [fieldName]: [...asArray(project[fieldName]), row as unknown as Json] };
-  const problem = checkCommentClosures(dir, candidate, now, index, true).findings[0];
+  const candidate: JsonObject = { ...project, [fieldName]: [...rows, row as unknown as Json] };
+  const problem = checkCommentClosures(dir, candidate, now, index, true).findings
+    .find(finding => input.replaces === undefined || finding.path === path || finding.path === existingPath);
   if (problem) refuse(problem.code, problem.message);
   return { row, index, replay: false };
 }
@@ -528,21 +588,21 @@ export interface CommentActMove {
   readonly act: string;
 }
 
-function commentCloseMoves(dir: string, view: NextComment, quote: (value: string) => string): CommentActMove[] {
+function commentCloseMoves(dir: string, view: NextComment, quote: (value: string) => string, replaces?: number): CommentActMove[] {
   if (view.closed || view.act_sha256 === null) return [];
   if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
   const field = `comments[${view.comment}]`;
-  const command = `rig-create comment --close ${view.comment} ${quote(dir)} --act-sha256 ${view.act_sha256}`;
+  const [changed, kept] = closureCommands(closeCommand(dir, view.comment, view.act_sha256, replaces, quote), view.act_sha256);
   const move = { role: 'agent' as const, field, awaits: field };
   return [{
     ...move,
-    command: `${command} --after '<path>=<sha256>'`,
+    command: changed,
     act: view.status === 'earlier'
       ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
       : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
   }, {
     ...move,
-    command: `${command} --no-change --reason '<reason>' --answers-comment ${view.act_sha256} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`,
+    command: kept,
     act: `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it.`,
   }];
 }
@@ -555,9 +615,11 @@ export function isCommentClosureWarning(finding: Finding): boolean {
   return finding.code === unrelatedCode || finding.code === unattestedCode || finding.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
 }
 
-export function openOutputCommentFinding(dir: string, comments: readonly NextComment[]): Finding | undefined {
+export function openOutputCommentFinding(
+  dir: string, comments: readonly NextComment[], repairable: ReadonlyMap<number, number>,
+): Finding | undefined {
   const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && Number.isFinite(clock(view.at))
-    ? commentCloseMoves(dir, view, shellWord) : []);
+    ? commentCloseMoves(dir, view, shellWord, repairable.get(view.comment)) : []);
   if (moves.length === 0) return;
   const remedies = moves.map(move => `  project.json.${move.field}: ${move.command}`);
   return { code: 'OUTPUT_COMMENT_OPEN', path: moves[0]!.field,
@@ -582,11 +644,11 @@ export function withCurrentComments<Report extends {
   enabled = usesCurrentComments(project),
 ): Report {
   if (!enabled || !Array.isArray(project.comments) || project.comments.length === 0) return next;
-  const { closed } = checkCommentClosures(dir, project, now);
-  const comments = projectCommentViews(dir, project, closed, true);
+  const checked = checkCommentClosures(dir, project, now);
+  const comments = projectCommentViews(dir, project, checked.closed, true);
   if (comments.length === 0) return next;
 
-  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => commentCloseMoves(dir, view, quote));
+  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment)));
 
   const awaits = [...next.awaits];
   for (const move of actMoves) {

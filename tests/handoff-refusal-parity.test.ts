@@ -162,7 +162,7 @@ test.each([
 });
 
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
-function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null): string {
+function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
   const projectHash = binding(dir, 'project.json').sha256;
   const bytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA, kind: 'comments', at,
@@ -173,6 +173,7 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
       selector: { kind: 'current', output, record: projectHash },
       model: output === 'rig' ? binding(dir, RIG_MODEL) : null,
       direction: null, optionSet: null, appliedResult: null, plan: null, parts,
+      ...(shown ? { files: [shown] } : {}),
     },
     value: { comments: [{ text: 'Keep the displayed synthetic pose.' }] },
   });
@@ -942,6 +943,84 @@ test.each([
     expectParity(dir, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: finding.path }]);
   }
 });
+
+test.each([
+  ['removed', '', 'COMMENT_CLOSURE_INVALID', false],
+  ['unrelated', 'response.txt', 'COMMENT_CLOSURE_AFTER_UNRELATED', false],
+  ['unattested', 'evidence/comments/response.txt', 'COMMENT_CLOSURE_RESPONSE_UNATTESTED', true],
+] as const)('#1512 repairs %s evidence using the command printed by check and handoff', (_name, path, code, noChange) => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  obj(arr(project.advances).at(-1)).comment_dispositions = [];
+  const shownPath = 'shown-response.txt';
+  writeFileSync(join(dir, shownPath), 'Shown in the synthetic Review publication.');
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString(), null, binding(dir, shownPath));
+  save(file, project);
+  writeFileSync(join(dir, shownPath), 'Changed in response to the comment.');
+  const after = `${shownPath}=${binding(dir, shownPath).sha256}`;
+  const close = ['comment', '--close', '0', '--act-sha256', actSha];
+  const first = cli(dir, ...close, '--after', after, '--json');
+  expect(first.code, first.stderr).toBe(0);
+  const original = obj(arr(load(file).comment_closures)[0]);
+  expect(original.response_scope_required).toBe(true);
+  expectClean(dir, { record: 'current.rig' });
+  const validBytes = readFileSync(file);
+  const premature = cli(dir, ...close, '--replaces', '0', '--after', after);
+  expect(premature.code, premature.stderr).toBe(1);
+  expect(premature.stderr).toContain('COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(validBytes);
+
+  const damaged = load(file);
+  if (path) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), 'Unrelated evidence.');
+  }
+  const refused = obj(arr(damaged.comment_closures)[0]);
+  refused.after = path ? [binding(dir, path)] : [];
+  save(file, damaged);
+  const finding = { code, path: 'comment_closures[0]' };
+  const checked = expectParity(dir, [OPEN_COMMENT, finding]);
+  const handedOff = JSON.parse(cli(dir, 'handoff', '--json').stdout) as { refusals: Finding[] };
+  const command = `rig-create comment --close 0 ${shellWord(dir)} --act-sha256 ${actSha} --replaces 0`;
+  const printed = noChange
+    ? `${command} --no-change --reason '<reason>' --answers-comment ${actSha} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`
+    : `${command} --after '<path>=<sha256>'`;
+  for (const report of [checked, handedOff]) {
+    expect(report.refusals.find(row => row.code === code)?.message).toContain(printed);
+    expect(report.refusals.find(row => row.code === OPEN_COMMENT.code)?.message).toContain(printed);
+  }
+  const words = 'owner-reply.txt';
+  writeFileSync(join(dir, words), 'Keep the displayed result.');
+  const authority = ['--no-change', '--reason', 'The owner confirmed the result.', '--answers-comment', actSha,
+    '--by', 'owner', '--owner-chat', words, '--said-at', NOW, '--relayed-by', 'operator'];
+  const repairArgs = noChange ? authority : ['--after', after];
+  const bytes = readFileSync(file);
+  const blocked = cli(dir, ...close, ...repairArgs);
+  expect(blocked.code, blocked.stderr).toBe(1);
+  expect(blocked.stderr).toContain(code);
+  const badRepair = noChange ? ['--no-change', '--reason', 'No owner reply.'] : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
+  const rejected = cli(dir, ...close, '--replaces', '0', ...badRepair);
+  expect(rejected.code, rejected.stderr).toBe(1);
+  expect(rejected.stderr).toContain(noChange ? 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' : 'COMMENT_CLOSURE_INVALID');
+  expect(readFileSync(file)).toEqual(bytes);
+  const repaired = cli(dir, ...close, '--replaces', '0', ...repairArgs, '--json');
+  expect(repaired.code, repaired.stderr).toBe(0);
+  const repairedClosures = arr(load(file).comment_closures);
+  expect(repairedClosures[0]).toEqual(arr((JSON.parse(bytes.toString()) as JsonObject).comment_closures)[0]);
+  expect(repairedClosures[1]).toMatchObject({ comment: 0, act_sha256: actSha, replaces: 0 });
+  const clean = expectClean(dir, { record: 'current.rig' });
+  expect(clean.checkReport.warnings).toEqual([]);
+  expect(clean.handoffReport.warnings).toBeUndefined();
+  const repairedBytes = readFileSync(file);
+  expect(JSON.parse(cli(dir, ...close, '--replaces', '0', ...repairArgs, '--json').stdout).replayed).toBe(true);
+  expect(readFileSync(file)).toEqual(repairedBytes);
+
+  const brokenLink = load(file);
+  obj(arr(brokenLink.comment_closures)[1]).replaces = 1;
+  save(file, brokenLink);
+  expectParity(dir, [OPEN_COMMENT, finding, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[1]' }]);
+}, 30_000);
 
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {
   const dir = join(tempDir(), 'project');

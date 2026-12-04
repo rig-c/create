@@ -2,12 +2,20 @@
   "schema": "rig-create/structure-decisions@0",
   "target": {
     "subject": "current.parts",
+<<<<<<<< HEAD:templates/example-current/evidence/structure/current-parts/8e498c5df78322ee1e61082bb962a9851eb26a2ce0911729209dcdef66a2aa8f.json
     "record_sha256": "8e498c5df78322ee1e61082bb962a9851eb26a2ce0911729209dcdef66a2aa8f",
+========
+    "record_sha256": "ec9432726c7628a13aa7d5f1ae4ec74e70ff0af404900a0b0999080f9fd6db21",
+>>>>>>>> origin/naru/1307-next-major-refuse-handoff-for-the-six-un:templates/example-current/evidence/structure/current-parts/ec9432726c7628a13aa7d5f1ae4ec74e70ff0af404900a0b0999080f9fd6db21.json
     "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
   },
   "run": {
     "path": "outputs/parts/run.json",
+<<<<<<<< HEAD:templates/example-current/evidence/structure/current-parts/8e498c5df78322ee1e61082bb962a9851eb26a2ce0911729209dcdef66a2aa8f.json
     "sha256": "25de15c42f7e203b2a00e3541325875ee6bde60fbe91ae57a3c0831ab2fe1696"
+========
+    "sha256": "fca0185a6b884d7e65e9cc302277b91db6a2594b9df39b6683a2453748ee028c"
+>>>>>>>> origin/naru/1307-next-major-refuse-handoff-for-the-six-un:templates/example-current/evidence/structure/current-parts/ec9432726c7628a13aa7d5f1ae4ec74e70ff0af404900a0b0999080f9fd6db21.json
   },
   "config": {
     "path": "specs/rig/assemble.json",

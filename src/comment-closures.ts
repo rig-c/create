@@ -28,7 +28,9 @@ import type { Json, JsonObject } from './templates.ts';
 const fieldName = 'comment_closures';
 const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
+const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
+export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
 
 export type CommentStatus = 'current' | 'earlier';
 
@@ -265,7 +267,7 @@ export function checkCommentClosures(
   const collect = (path: string, validate: () => void): void => {
     try { validate(); }
     catch (error) {
-      if (!(error instanceof Refusal) || (error.code !== invalidCode && error.code !== unrelatedCode)) throw error;
+      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode].includes(error.code)) throw error;
       findings.push({ code: error.code, path, message: error.message });
     }
   };
@@ -317,8 +319,8 @@ export function checkCommentClosures(
       const source = after.length === 0 ? undefined : receiptSource(receipt);
       const marked = markedPartPaths(entry, source, sawByPath);
       const kind = marked ? undefined : viewedCurrentOutput(source);
-      const legacy = !writing && clock(row.at) < Date.parse(COMMENT_CLOSURE_AFTER_SINCE);
-      const unrelated: Finding[] = [];
+      const closureAt = clock(row.at);
+      const legacyWarnings: Finding[] = [];
       for (const [bindingIndex, binding] of after.entries()) {
         const beforeSha = sawByPath.get(binding.path);
         if (beforeSha !== undefined && binding.sha256 === beforeSha) {
@@ -336,17 +338,21 @@ export function checkCommentClosures(
         // Candidate paths are relative to their published package, not the project.
         const inOutput = kind !== undefined && binding.path.startsWith(`${outputRoot(kind)}/`);
         // Only the write can check the rebuild's inventory. A later record may replace it.
-        const rebuilt = inOutput && (!writing || isRecordedRebuild(project, kind, binding, clock(entry.at), clock(row.at)));
+        const rebuilt = inOutput && (!writing || isRecordedRebuild(project, kind, binding, clock(entry.at), closureAt));
         const shown = !candidate && beforeSha !== undefined
           && binding.path !== 'project.json' && binding.path !== 'review-live.json'
           && (!marked || marked.has(binding.path));
-        if (shown || binding.path.startsWith('evidence/comments/') || rebuilt) continue;
+        if (shown || rebuilt) continue;
         const bindingPath = `${path}.after[${bindingIndex}]`;
-        const message = `project.json.${bindingPath}: ${binding.path} is unrelated to comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or a response under evidence/comments/`;
-        if (!legacy) refuse(unrelatedCode, message);
-        unrelated.push({ code: unrelatedCode, path: bindingPath, message });
+        const unattested = binding.path.startsWith('evidence/comments/');
+        const code = unattested ? unattestedCode : unrelatedCode;
+        const since = unattested ? COMMENT_CLOSURE_RESPONSE_SINCE : COMMENT_CLOSURE_AFTER_SINCE;
+        const detail = unattested ? 'has only an evidence/comments/ path as closure evidence for' : 'is unrelated to';
+        const message = `project.json.${bindingPath}: ${binding.path} ${detail} comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or use --no-change with a reason if kept as is`;
+        if (writing || closureAt >= Date.parse(since)) refuse(code, message);
+        legacyWarnings.push({ code, path: bindingPath, message });
       }
-      warnings.push(...unrelated);
+      warnings.push(...legacyWarnings);
       closed.add(row.comment);
     });
   }

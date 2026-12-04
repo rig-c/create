@@ -5,8 +5,8 @@
   "version": "2.74.0"
  },
  "command": "check",
- "started_at": "2026-12-04T05:00:00.000Z",
- "finished_at": "2026-12-04T05:00:00.000Z",
+ "started_at": "2026-12-04T04:00:00.000Z",
+ "finished_at": "2026-12-04T04:00:00.000Z",
  "parts_input": {
   "path": "../../parts/rig",
   "sha256": "ca8c539775c303b558dcf77111c8998189edbeb58e99a43ef66b3ca2015b68ed"

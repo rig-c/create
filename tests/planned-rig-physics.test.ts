@@ -581,13 +581,19 @@ function plannedLayersProject() {
   return { scratch, dir, source, cli, create, runCommand, runShown };
 }
 
-function writeLayeredPsd(file: string): void {
+function writeLayeredPsd(file: string, red = 190): void {
   const { writePsd } = createRequire(new URL(import.meta.resolve('@rig-c/parts/package.json')))('ag-psd');
   const data = new Uint8ClampedArray(16 * 16 * 4);
-  for (let i = 0; i < data.length; i += 4) data.set([190, 70, 60, 255], i);
+  for (let i = 0; i < data.length; i += 4) data.set([red, 70, 60, 255], i);
   writeFileSync(file, new Uint8Array(writePsd({ width: 128, height: 128, children: [
     { name: 'topwear', left: 48, top: 48, imageData: { width: 16, height: 16, data } },
   ] }, { noBackground: true })));
+}
+
+function exportPsdLayers(dir: string, folder: string, source: string): void {
+  const searchPath = `${join(import.meta.dir, '../node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`;
+  const result = Bun.spawnSync(['rig-parts', 'layers', '--export', folder, source], { cwd: dir, env: { ...process.env, PATH: searchPath } });
+  expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
 }
 
 test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %s layers run and moves on through the public CLI', (kind) => {
@@ -630,14 +636,33 @@ test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %
     const scratchPsd = 'scratch/unregistered.psd';
     cpSync(join(dir, art), join(dir, scratchPsd));
     expectRefusedWrite(dir, 'SCRATCH_BINDING_FORBIDDEN', () => bind(scratchPsd));
-    writeFileSync(join(dir, art), Buffer.concat([artBytes, Buffer.from([0])]));
+    const mismatchedRun = join(scratch, 'mismatched-layers');
+    const matchingRun = join(scratch, 'matching-layers');
+    writeLayeredPsd(join(dir, art), 100);
+    const changedHash = sha256(readFileSync(join(dir, art)));
     try {
-      const changed = next(dir, TEST_NOW + 2).moves.find(move => move.field === 'plan.steps[seethrough]');
-      expect(changed).toMatchObject({ command: null, act: expect.stringContaining(layersSourceMismatch) });
-      expect(changed?.act).toContain(sha256(artBytes));
+      const drift = next(dir, TEST_NOW + 2);
+      expect(drift.refusals).toContainEqual(expect.objectContaining({ code: 'INPUT_FILE_CHANGED' }));
+      expect(drift.moves.some(move => move.command?.startsWith('rig-create derived add '))).toBe(false);
       expectRefusedWrite(dir, layersSourceMismatch, () => bind(art));
+      exportPsdLayers(dir, mismatchedRun, input);
     } finally {
       writeFileSync(join(dir, art), artBytes);
+    }
+    // The input record is intact again. Only the active export names different source bytes.
+    renameSync(join(dir, folder), matchingRun);
+    renameSync(mismatchedRun, join(dir, folder));
+    try {
+      const report = next(dir, TEST_NOW + 2);
+      expect(report.refusals).toEqual([]);
+      const mismatch = report.moves.find(move => move.field === 'plan.steps[seethrough]');
+      expect(mismatch?.command).toBeNull();
+      expect(mismatch?.act ?? '').toContain(layersSourceMismatch);
+      expect(mismatch?.act ?? '').toContain(sha256(artBytes));
+      expect(mismatch?.act ?? '').toContain(changedHash);
+    } finally {
+      renameSync(join(dir, folder), mismatchedRun);
+      renameSync(matchingRun, join(dir, folder));
     }
     const other = 'inputs/other.psd';
     writeFileSync(join(dir, other), Buffer.concat([artBytes, Buffer.from([0])]));
@@ -737,9 +762,7 @@ test('Parts staging binds the existing PSD export at derived/layers before assem
 
   writeLayeredPsd(join(dir, art));
   create(['input', 'add', art, dir, '--origin', 'Synthetic authored PSD']);
-  const searchPath = `${join(import.meta.dir, '../node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}`;
-  const produced = Bun.spawnSync(['rig-parts', 'layers', '--export', folder, art], { cwd: dir, env: { ...process.env, PATH: searchPath } });
-  expect(produced.exitCode, `${produced.stdout}\n${produced.stderr}`).toBe(0);
+  exportPsdLayers(dir, folder, art);
   const move = next(dir, TEST_NOW + 1).moves.find(move => move.field === 'current.parts');
   expect(move?.command).toBe(`rig-create derived add ${shellWord(dir)} --source ${shellWord(art)} --file ${folder}`);
   runCommand(move!.command!, TEST_NOW + 1);

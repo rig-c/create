@@ -435,15 +435,16 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
       }
       if (producerSource) {
         const [input] = inputs;
+        const expectedHash = producerSource.sha256;
         const mismatch = producerSource.kind === 'psd'
-          ? inputs.length !== 1 || input?.sha256 !== producerSource.sha256 || !/\.psd$/i.test(input.path)
-          : inputs.some(input => /\.psd$/i.test(input.path) && input.sha256 !== producerSource.sha256);
+          ? inputs.length !== 1 || input?.sha256 !== expectedHash || !/\.psd$/i.test(input.path)
+          : inputs.some(input => /\.psd$/i.test(input.path) && input.sha256 !== expectedHash);
         if (mismatch) {
           const supplied = inputs.map(input => `${input.path} (${input.sha256})`).join(', ');
           const remedy = producerSource.kind === 'psd'
             ? 'Restore and bind the single registered PSD used for export, or export again from the intended PSD.'
             : 'Bind the run through its verified painting lineage, or export directly from the intended PSD.';
-          refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' records producer input '${producerSource.path}' (sha256 ${producerSource.sha256}), which does not match the supplied source list ${supplied}. ${remedy}`);
+          refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' records producer input '${producerSource.path}' (sha256 ${expectedHash}), which does not match the supplied source list ${supplied}. ${remedy}`);
         }
       }
       const outRel = toRel(output);

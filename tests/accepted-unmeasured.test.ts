@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
@@ -302,6 +302,93 @@ test('the earlier accepted record hands off without an unmeasured field', () => 
   delete acceptance.unmeasured;
   save(dir, project);
   expect(handoffJson(dir)).not.toHaveProperty('unmeasured');
+});
+
+const composeFrom = 'outputs/direction.next';
+const bundle = 'motion-seams';
+const motionSeamsReport = `${bundle}/report.json`;
+const motionSeamsInventory = `${bundle}/inventory.json`;
+const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
+const partsJson = (value: JsonObject) => `${JSON.stringify(value, null, 1)}\n`;
+
+function syntheticMotionSeams(dir: string, status: 'PASS' | 'SKIP' | 'FAIL', fps: number) {
+  cpSync(join(dir, 'outputs/direction'), join(dir, composeFrom), { recursive: true });
+  mkdirSync(join(dir, composeFrom, bundle, 'frames'), { recursive: true });
+  const put = (path: string, value: string | Buffer) => {
+    writeFileSync(join(dir, composeFrom, path), value);
+    return sha(value);
+  };
+  const digest = (path: string) => sha(readFileSync(join(dir, composeFrom, path)));
+  const sample = readFileSync(join(dir, 'outputs/motion/idle@1fps/f0000.png'));
+  const frame_count = 4 * fps + 1;
+  const frames = Array.from({ length: frame_count }, (_, index) => {
+    const path = `frames/f${String(index).padStart(4, '0')}.png`;
+    return { index, time: index * (1 / fps), viewport: { minX: 0, minY: 0, maxX: 32, maxY: 32, scale: 1, width: 32, height: 32 },
+      path, sha256: put(`${bundle}/${path}`, sample) };
+  });
+  const animation = 'idle';
+  const inventory_sha256 = put(motionSeamsInventory, partsJson({
+    spec: 'rig-parts-motion-seams-frames/1', animation, fps, duration: 4, frame_count, frames,
+  }));
+  const build = 'check/build';
+  const { pages } = read(dir, `${composeFrom}/${build}/skeleton.model.json`);
+  const reason = status === 'PASS' ? 'COMPLETE' : status === 'SKIP' ? 'NO_DECLARED_PAIRS' : 'OPENING';
+  const body = {
+    spec: 'rig-parts-motion-seams/1', core: '3.12.0', animation, fps, frame_count,
+    request_sha256: sha(partsJson({ spec: 'rig-parts-motion-seams-request/1', animation, fps })),
+    sources: {
+      model_sha256: digest(`${build}/skeleton.model.json`), skeleton_sha256: digest(`${build}/skeleton.json`),
+      atlas_sha256: digest(`${build}/skeleton.atlas`), pages: arr(pages).map(value => String(obj(value).name)).sort()
+        .map(path => ({ path, sha256: digest(`${build}/${path}`) })),
+      check_sha256: digest('check/check.json'), scene_sha256: digest('scene.json'),
+    },
+    inventory_sha256, required: false, unmeasured_roots: [], pairs: [],
+    verdict: { status, reason, measured: status === 'SKIP' ? 0 : frame_count,
+      skipped: 0, warning_frames: 0, failing_frames: status === 'FAIL' ? 1 : 0 },
+  };
+  const report_sha256 = put(motionSeamsReport, partsJson({ ...body, binding_sha256: sha(partsJson(body)) }));
+  return { report_sha256, inventory_sha256, reason };
+}
+
+const recordComposedDirection = (dir: string) =>
+  recordCommand(['direction', dir, '--from', composeFrom, '--direction', 'specs/direction/direction.json'], EXAMPLE_NOW);
+
+test.each(['PASS', 'SKIP'] as const)('record and acceptance use the bound composed motion-seams %s', status => {
+  const { dir, project } = workedProject();
+  beforeAcceptance(dir, project, 'direction');
+  const { report_sha256, inventory_sha256, reason } = syntheticMotionSeams(dir, status, 1);
+  expect(recordComposedDirection(dir).exit).toBe(0);
+  const report = `outputs/direction/${motionSeamsReport}`;
+  const recorded = obj(obj(read(dir).current).direction);
+  expect(recorded.motion_seams).toEqual({
+    report: { path: report, spec: 'rig-parts-motion-seams/1', sha256: report_sha256 },
+    inventory: { path: `outputs/direction/${motionSeamsInventory}`, spec: 'rig-parts-motion-seams-frames/1', sha256: inventory_sha256 },
+    verdict: { status, reason },
+  });
+  expect(checkProject(dir, undefined, { now: EXAMPLE_NOW }).refusals).toEqual([]);
+  const seamRows = arr(accept(dir).unmeasured).map(obj).filter(row => row.name === 'SEAM_OVER_MOTION');
+  const rigSkip = expect.objectContaining({ report: reportPaths.rig, reason: 'no-root-gate' });
+  expect(seamRows).toEqual(status === 'SKIP' ? [rigSkip, {
+    name: 'SEAM_OVER_MOTION', status: 'SKIP', reason, report, report_sha256, field: 'verdict', code: 'DIRECTION_MOTION_SEAMS_UNMEASURED',
+  }] : [rigSkip]);
+  if (status === 'SKIP') {
+    expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain('DIRECTION_MOTION_SEAMS_UNMEASURED');
+  }
+});
+
+test.each([
+  ['wrong fps', 'PASS', 2, 'DIRECTION_MOTION_SEAMS_BINDING'],
+  ['changed frame', 'PASS', 1, 'DIRECTION_MOTION_SEAMS_BINDING'],
+  ['bound red', 'FAIL', 1, 'DIRECTION_MOTION_SEAMS_FAILED'],
+] as const)('refused compose motion seams leave the record byte-identical (%s)', (control, status, fps, code) => {
+  const { dir, project } = workedProject();
+  beforeAcceptance(dir, project, 'direction');
+  syntheticMotionSeams(dir, status, fps);
+  if (control === 'changed frame') appendFileSync(join(dir, composeFrom, bundle, 'frames/f0000.png'), 'changed frame');
+  const path = join(dir, 'project.json');
+  const original = readFileSync(path);
+  expect(() => recordComposedDirection(dir)).toThrow(expect.objectContaining({ code }));
+  expect(readFileSync(path)).toEqual(original);
 });
 
 test('accepting from motion without post work uses the Parts and rig bindings only', () => {

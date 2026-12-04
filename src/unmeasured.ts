@@ -2,6 +2,7 @@ import { isObject } from './check.ts';
 import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFileBinding, sha256, type CurrentKind } from './current.ts';
+import { MOTION_SEAMS_UNMEASURED } from './direction-motion-seams.ts';
 import { PARTS_CHECK_SPEC } from './parts-check.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -10,6 +11,7 @@ type ProducerRow<Status extends string> = {
   name: string;
   status: Status;
   reason?: string;
+  code?: typeof MOTION_SEAMS_UNMEASURED;
   report: string;
   report_sha256: string;
   field: string;
@@ -102,11 +104,24 @@ export function collectUnmeasured(dir: string, project: JsonObject, noPost: bool
     const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
     if (!bound) { complete = false; continue; }
     const skips = barRows(bound, kind === 'direction', 'SKIP');
-    rows.push(...skips.rows);
+    const seam = kind === 'direction' ? recordedDirectionMotionSeam(project) : undefined;
+    rows.push(...skips.rows.filter(row => !seam || row.name !== 'SEAM_OVER_MOTION'));
     complete &&= skips.complete;
+    if (seam?.verdict.status === 'SKIP') {
+      rows.push({ name: 'SEAM_OVER_MOTION', status: 'SKIP', ...reasonOf(seam.verdict),
+        code: MOTION_SEAMS_UNMEASURED, report: String(seam.report.path), report_sha256: String(seam.report.sha256), field: 'verdict' });
+    }
   }
   // A known empty result means every applicable source was read.
   return rows.length > 0 || complete ? rows : undefined;
+}
+
+function recordedDirectionMotionSeam(project: JsonObject) {
+  const node = isObject(project.current) ? project.current.direction : undefined;
+  const seam = isObject(node) ? node.motion_seams : undefined;
+  if (isObject(seam) && isObject(seam.report) && isObject(seam.verdict)) {
+    return { report: seam.report, verdict: seam.verdict };
+  }
 }
 
 function reasonOf(row: JsonObject): { reason?: string } {
@@ -116,6 +131,7 @@ function reasonOf(row: JsonObject): { reason?: string } {
 export function isUnmeasuredRow(row: Json): row is UnmeasuredRow {
   return isObject(row) && typeof row.name === 'string' && row.name.length > 0
     && (row.status === 'SKIP' || row.status === 'HOLE') && (row.reason === undefined || typeof row.reason === 'string')
+    && (row.code === undefined || row.code === MOTION_SEAMS_UNMEASURED)
     && typeof row.report === 'string' && typeof row.report_sha256 === 'string' && /^[a-f0-9]{64}$/.test(row.report_sha256)
     && typeof row.field === 'string';
 }

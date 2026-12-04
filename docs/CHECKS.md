@@ -2220,6 +2220,22 @@ the retained scene and every consumed character and plate to registered bytes.
 | `DIRECTION_COMPOSE_LOOP` | the take, the bound keyed scene idle in `scene write --from-composition`, or a retained timing citation is declared nonlooping | author a looping composition and take; restore the original timing evidence when validating a retained direction |
 | `DIRECTION_COMPOSE_DURATION` | the candidate, scene, take, compiled idle or Parts report disagree on duration, or the model lacks a single compiled idle animation. The composition supplies the take clock from its bound camera scene or fixed-camera duration, tracks or rig idle. Retained three-citation directions also validate their original timing. The finding carries the figures it compared | align the scene and take with the picked candidate, reseal the scene with `rig-create scene write --compose-scene <Parts-scene.json>`, and refresh the spec with `rig-create direction write --file <direction-intent.json>`. Compose again and record it with `rig-create record direction --from <compose-output> --direction specs/direction/direction.json`. For retained directions, restore their matching evidence |
 
+### Bound composed motion seams
+
+`current.direction.motion_seams` binds Parts' `motion-seams/report.json`
+(`rig-parts-motion-seams/1`) and `motion-seams/inventory.json`
+(`rig-parts-motion-seams-frames/1`) by literal path, spec and SHA-256.
+Create checks the bindings and reads the producer verdict. A bound PASS
+judges only the composed PNG inventory. It supplies no verdict for the
+separate Core motion render. With a Parts build that supports the bundle,
+`next` prints the compose and verify commands using the recorded motion fps.
+
+| Code | Outcome | Remedy |
+| --- | --- | --- |
+| `DIRECTION_MOTION_SEAMS_BINDING` | Refuses incomplete or inconsistent evidence, including a different fps from the sealed idle motion manifest, or a digest that disagrees with the composed build, frame inventory, or recorded bundle | restore the matching producer files or follow `next` to regenerate the bundle at the bound fps and record direction again |
+| `DIRECTION_MOTION_SEAMS_FAILED` | Refuses a bound Parts FAIL verdict | fix the reported seam failure and regenerate the composed take and verdict |
+| `DIRECTION_MOTION_SEAMS_UNMEASURED` | Records a bound Parts SKIP and its reason as unmeasured in acceptance and handoff | inspect the producer's reason and regenerate with measurable declared seams when evidence is needed |
+
 ## Step plans
 
 One plan per user step, proposed at once ([INTERVIEW.md § Step plans](INTERVIEW.md#step-plans)).

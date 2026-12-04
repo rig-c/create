@@ -65,7 +65,7 @@ import {
   validateDiffMapRecord,
 } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
-import { readStandingReviewComments } from './check-review-comments.ts';
+import { readStandingReviewComments, standingReadEnforced } from './check-review-comments.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
@@ -4196,13 +4196,28 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
   const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
   const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
+  // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
   const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
-    || (unavailable !== undefined && report.moves.some(isHandoff)));
+    || (unavailable !== undefined && standingReadEnforced(unavailable.bindingCreatedAt) && report.moves.some(isHandoff)));
   if (blocked) {
     report = { ...report, accepted: false, moves: report.moves.filter(move => !isHandoff(move)) };
   }
-  if (unavailable) {
+  if (unavailable && report.stage !== 'accepted') {
     return { ...report, warnings: [...(report.warnings ?? []), unavailable.finding] };
+  }
+  if (unavailable) {
+    // At accepted the read gates handoff, so the moves that resolve it come first.
+    const field = 'review_comments';
+    const { reopen, close } = unavailable.resolution;
+    const resolving: NextMove[] = [
+      ...(reopen === undefined ? [] : [{ role: 'agent' as const, field, awaits: field, command: reopen,
+        act: `Reopen the bound Review host, then read its pending comments with ${readCommand}.` }]),
+      { role: 'agent', field, awaits: field, command: close, act: 'Or close the Review job, which removes the binding.' },
+    ];
+    return {
+      ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],
+      warnings: [...(report.warnings ?? []), unavailable.finding],
+    };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {
@@ -4221,11 +4236,22 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
   return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
 }
 
+/**
+ * An accepted current project ends either finished (accepted, no move, no refusal) or with a move or a refusal
+ * to resolve. A report with none of these would leave the agent at a dead end.
+ */
+function acceptedHasMove(report: NextReport): NextReport {
+  if (report.stage === 'accepted' && !report.accepted && report.moves.length === 0 && report.refusals.length === 0) {
+    throw new Error('next: an unfinished accepted project has no move and no refusal');
+  }
+  return report;
+}
+
 export function nextCommand(args: string[], now: number = Date.now()): { stdout: string; stderr?: string; exit: number } {
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now));
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now)));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

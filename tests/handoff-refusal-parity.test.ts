@@ -21,6 +21,7 @@ import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import type { NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
@@ -815,12 +816,32 @@ test.each([
       expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
     }
 
+    // next never ends at a dead end: it first offers the moves that resolve the unreadable host.
+    const reopen = `rig-create job open ${shellWord(dir)} --reviewer ${shellWord(stored.identity.reviewer.id)} --role ${stored.identity.reviewer.role}`;
+    const close = `rig-create job close ${shellWord(dir)}`;
+    const enforced = at === LIVE_REVIEW_CUTOFF;
     const next = await liveCli(dir, ['next']);
     expect(next.code, next.stderr || next.stdout).toBe(0);
     const report = JSON.parse(next.stdout) as NextReport;
-    expect(report).toMatchObject({ stage: 'accepted', accepted: false });
+    expect(report.stage).toBe('accepted');
     expect(report.warnings).toContainEqual(expect.objectContaining(unavailable));
-    expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+    const commands = report.moves.map(move => move.command ?? '');
+    expect(commands.slice(0, 2)).toEqual([reopen, close]);
+    expect(commands.some(command => command.startsWith('rig-create handoff '))).toBe(!enforced);
+    if (enforced) {
+      expect(commands).toEqual([reopen, close]);
+      const refusal = (JSON.parse(handedOff.stdout) as { refusals: Finding[] }).refusals;
+      expect(refusal).toEqual([expect.objectContaining({ ...unavailable, message: expect.stringContaining(reopen) })]);
+      expect(refusal[0]!.message).toContain(close);
+    } else {
+      expect(handedOff.code).toBe(0);
+    }
+    const text = await liveCommand(dir, [process.execPath, ...jobRuntimeExecArgv(), LIVE_CLI, new Date(LIVE_NOW).toISOString(), 'next', dir]);
+    expect(text.code, text.stderr || text.stdout).toBe(0);
+    expect(text.stdout).toContain(`WARN [JOB_ACTS_READ_REFUSED]`);
+    expect(text.stdout).toContain(`job open ${shellWord(dir)} --reviewer ${shellWord(stored.identity.reviewer.id)}`);
+    expect(text.stdout).toContain(`job close ${shellWord(dir)}`);
+    expect(text.stdout.includes(`handoff ${shellWord(dir)}`)).toBe(!enforced);
   },
   15_000,
 );

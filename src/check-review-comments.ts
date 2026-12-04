@@ -19,15 +19,29 @@ export type StandingReviewComment = Pick<PendingJobAct, 'actId' | 'at' | 'comman
   recordedOutput?: CurrentPublicationOutput;
 };
 
+/** The moves that resolve an unreadable bound host: reopen it (the form job close prints), or close the job. */
+export interface StandingReadResolution {
+  readonly reopen?: string;
+  readonly close: string;
+}
+
+/** A binding created at or after the cutoff refuses an unreadable host; an earlier or undated binding warns. */
+export function standingReadEnforced(bindingCreatedAt: string | undefined): boolean {
+  return isPublicationTime(bindingCreatedAt) && Date.parse(bindingCreatedAt) >= cutoff;
+}
+
 export function readStandingReviewComments(dir: string, project?: JsonObject): {
   acts: StandingReviewComment[];
-  unavailable?: { finding: Finding; bindingCreatedAt?: string };
+  unavailable?: { finding: Finding; bindingCreatedAt?: string; resolution: StandingReadResolution };
 } {
   let bindingCreatedAt: string | undefined;
+  let reopen: string | undefined;
   try {
     const binding = readWriterBinding(dir);
     if (!binding) return { acts: [] };
     bindingCreatedAt = binding.createdAt;
+    const reviewer = binding.identity.reviewer;
+    reopen = `rig-create job open ${shellWord(dir)} --reviewer ${shellWord(reviewer.id)} --role ${reviewer.role}`;
     const projectHash = project === undefined ? undefined : jobHash(JSON.stringify(project));
     const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
       stdin: Buffer.from(JSON.stringify({ root: dir, projectHash })), stdout: 'pipe', stderr: 'ignore', timeout: STANDING_ACTS_READ_TIMEOUT_MS,
@@ -37,11 +51,14 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
       if (Array.isArray(acts)) return { acts: acts as StandingReviewComment[] };
     }
   } catch { /* Report the read failure without exposing private host state. */ }
+  const resolution: StandingReadResolution = { ...(reopen === undefined ? {} : { reopen }), close: `rig-create job close ${shellWord(dir)}` };
+  const reopenStep = reopen === undefined ? 'reopen the bound host with rig-create job open' : `reopen the bound host with ${reopen}`;
   return { acts: [], unavailable: {
     bindingCreatedAt,
+    resolution,
     finding: {
       code: unreadableCode, path: 'project.json',
-      message: `project.json: could not read pending comments from the bound Review host; restore the host and run rig-create job acts ${shellWord(dir)}`,
+      message: `project.json: could not read pending comments from the bound Review host; ${reopenStep} and read them with rig-create job acts ${shellWord(dir)}, or close the job with ${resolution.close}, which removes the binding`,
     },
   } };
 }
@@ -52,8 +69,7 @@ export function checkStandingReviewComments(
   const { acts, unavailable } = readStandingReviewComments(dir, project);
   if (unavailable) {
     const { bindingCreatedAt, finding } = unavailable;
-    const enforce = isPublicationTime(bindingCreatedAt) && Date.parse(bindingCreatedAt) >= cutoff;
-    (enforce ? refusals : warnings).push(finding);
+    (standingReadEnforced(bindingCreatedAt) ? refusals : warnings).push(finding);
   }
   for (const act of acts) {
     if (act.recordedOutput === undefined) continue;

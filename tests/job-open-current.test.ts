@@ -991,7 +991,7 @@ test('#1370 job acts and next show the pending comment and next drops it after i
   }
 }, 30_000);
 
-test('#1370 next warns and withholds only handoff when the Review host for an accepted project is unreachable', async () => {
+test('#1370 next warns, offers the resolving moves and withholds handoff when the Review host for an accepted project is unreachable', async () => {
   const root = cloneExampleCurrent({ git: true });
   await openBackground(root, ['--current', 'parts']);
   writeFileSync(join(root, 'package.json'), '\n', { flag: 'a' });
@@ -1019,8 +1019,16 @@ test('#1370 next warns and withholds only handoff when the Review host for an ac
     code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
   }));
   expect(text.stdout).toContain('WARN [JOB_ACTS_READ_REFUSED]');
-  expect(report.moves).toEqual(liveReport.moves.filter((move: { command: string | null }) => !isHandoff(move)));
-  expect(report.awaits).toEqual(liveReport.awaits);
+  // The binding was created after the cutoff, so the read refuses: next first offers the resolving moves and withholds handoff.
+  const binding = readWriterBinding(root)!;
+  const resolving = [
+    `rig-create job open ${shellWord(root)} --reviewer ${shellWord(binding.identity.reviewer.id)} --role ${binding.identity.reviewer.role}`,
+    `rig-create job close ${shellWord(root)}`,
+  ];
+  expect(report.moves.slice(0, 2).map((move: { command: string | null }) => move.command)).toEqual(resolving);
+  expect(report.moves.slice(2)).toEqual(liveReport.moves.filter((move: { command: string | null }) => !isHandoff(move)));
+  expect(report.awaits).toEqual([...liveReport.awaits, 'review_comments']);
+  expect(text.stdout).toContain(`job close ${shellWord(root)}`);
 }, 15_000);
 
 test(

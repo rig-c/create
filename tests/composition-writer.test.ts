@@ -5,7 +5,7 @@ import { delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
-import { optionContext } from '../src/choices.ts';
+import { choiceVerbatim, optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
 import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
@@ -25,7 +25,7 @@ const words = '  이번에는 중앙으로 해 주세요.\nUse the centered take
 const example = resolve(import.meta.dir, '../templates/example-current');
 const atCli = join(import.meta.dir, 'cli-at.ts');
 
-function fixture(at?: number) {
+function fixture(at?: number, historical = false) {
   const dir = join(tempDir(), 'project with spaces');
   cpSync(example, dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
@@ -42,9 +42,22 @@ function fixture(at?: number) {
   const comp = step(project, 'composition');
   const item = obj(arr(obj(obj(project.interview).post).items)[0]);
   const answer = obj(item.guide);
+  expect(answer.owner_words).not.toBe(words);
   answer.owner_words = words;
-  expect(answer.verbatim).not.toBe(words);
+  const choice = obj(answer.choice);
+  expect(choice.registered_at).toBeDefined();
+  if (historical) {
+    // An earlier release stored the displayed contributions and no registration time.
+    delete choice.registered_at;
+    answer.verbatim = choiceVerbatim(arr(choice.picks).map(obj), choice.note);
+  } else {
+    // A relay of registered options keeps the owner's words as its verbatim.
+    answer.verbatim = words;
+  }
   put('project.json', project);
+  const intent = read(manualIntent);
+  obj(obj(intent.citations).composition).quote = answer.verbatim;
+  put(manualIntent, intent);
   for (const path of [CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH, 'outputs/direction']) rmSync(join(dir, path), { recursive: true });
 
   const now = at ?? Date.parse(String(comp.at ?? answer.at)) + 300_000;
@@ -230,7 +243,7 @@ test('composition writer keeps a keyed scene at its original path and hash', () 
 });
 
 test('hand-written scene and intent still seal with the historical rendered choice citation', () => {
-  const f = fixture();
+  const f = fixture(undefined, true);
   const scene = readFileSync(join(f.dir, manualScene));
   const intent = readFileSync(join(f.dir, manualIntent));
   expect(sceneCommand(['write', f.dir, '--compose-scene', manualScene], f.now).exit).toBe(0);

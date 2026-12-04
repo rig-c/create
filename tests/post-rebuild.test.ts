@@ -1001,10 +1001,10 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
   let now = EXAMPLE_NOW;
   const cli = (...args: string[]) => create(dir, now += 1000, ...args);
   const runPrinted = printedMoveRunner(dir);
-  const nextWith = (refusals: { code: string; path: string }[]) => {
+  const nextWith = (refusals: { code: string; field: string }[]) => {
     const report = JSON.parse(cli('next', '.', '--json')) as ReturnType<typeof nextProject>;
     const printed = formatNext(report);
-    expect(report.refusals.map(({ code, path }) => ({ code, path })), printed).toEqual(refusals);
+    expect(report.refusals.map(({ code, field }) => ({ code, field })), printed).toEqual(refusals);
     expect(report.moves.filter(move => move.role === 'human' || move.unanswered_by_record
       || /^rig-create (?:interview(?:-| )|signoff )/.test(move.command ?? '')), printed).toEqual([]);
     return report;
@@ -1203,7 +1203,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
     expect(read(directionPath).citations).toEqual(priorCitations);
 
     // The acceptance cites the earlier direction: publish the new one and accept again, with no owner words.
-    const unpublished = [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }];
+    const unpublished = [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', field: 'current.direction' }];
     const advance = `rig-create advance accepted ${shellWord(dir)}`;
     const toPublish = nextWith(unpublished);
     expect(toPublish.moves.map(move => move.command), formatNext(toPublish)).toEqual([directionPublicationMove(dir), advance]);

@@ -277,6 +277,7 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     const prepared = preview ? recordCheckReads(dir, prepare) : { value: prepare(), reads: [] };
     const timing = currentSignoffTimingFinding(dir, project, signoff, `signoffs[${project.signoffs.length}]`);
     if (timing) refuse(timing.code, timing.message);
+    if (chat && currentTarget) signoff.relay_chronology_checked = true;
     project.signoffs.push(signoff);
     const pair = signoffPairFinding(project, signoff, `signoffs[${project.signoffs.length - 1}]`, true);
     if (pair) refuse(pair.code, pair.message);

@@ -22,7 +22,6 @@ import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } fr
 import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
-export const SIGNOFF_OUTPUT_TIME_SINCE = '2026-12-03T20:00:00Z';
 export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 
 export function outputsHash(outputs: Json[]): string {
@@ -209,7 +208,11 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
   if (!reason) {
     if (current) {
       const timing = currentSignoffTimingFinding(dir, project, signoff, path);
-      if (timing) (signedAt < Date.parse(SIGNOFF_OUTPUT_TIME_SINCE) ? warnings : refusals).push(timing);
+      if (timing) {
+        if (signoff.relay_chronology_checked !== undefined) refusals.push(timing);
+        else warnings.push({ ...timing,
+          message: `${timing.path}: this signoff was relayed by an earlier release without this chronology check. The signoff stands; no action is needed.` });
+      }
     }
     if (currentParts) {
       const authority = ownerChatAuthorityFinding(signoff, path, signoff.verbatim);

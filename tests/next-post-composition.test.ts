@@ -3,7 +3,7 @@ import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
-import { optionContext, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
+import { optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
 import { currentCompositionChoice } from '../src/direction-compose.ts';
 import { directionCommand } from '../src/direction-writers.ts';
@@ -97,13 +97,13 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
   });
 });
 
-test('#1487 dates retained chronology findings by the relay clock, including the cutoff instant', () => {
+test('#1514 keys retained chronology findings on registration evidence', () => {
   const dir = join(tempDir(), 'project');
   copyLegacyCurrentExample(dir);
   const project = obj(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')));
   const original = obj(compositionItem(project).guide);
   const set = obj(JSON.parse(readFileSync(join(dir, String(obj(obj(original.choice).set).path)), 'utf8')));
-  const cutoff = Date.parse(POST_COMPOSITION_PICK_SINCE);
+  const cutoff = Date.parse('2026-12-04T12:00:00Z');
   const finding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.said_at` };
   const stampFinding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.choice.registered_at` };
   const historyStampFinding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.history[0].choice.registered_at` };
@@ -139,12 +139,10 @@ test('#1487 dates retained chronology findings by the relay clock, including the
   expect(legacy).toMatchObject({ ok: true, refusals: [] });
   expect(chronologyWarnings(legacy)).toEqual([historyStampFinding, finding]);
   const current = replay(cutoff);
-  expect(current.ok).toBe(false);
-  expect(current.refusals).toContainEqual(expect.objectContaining(finding));
-  expect(chronologyWarnings(current)).toEqual([historyStampFinding]);
+  expect(current).toMatchObject({ ok: true, refusals: [] });
+  expect(chronologyWarnings(current)).toEqual([historyStampFinding, finding]);
 
-  // Only the current options writer stamps registration, so a relay through an
-  // earlier writer warns at any date when the stamp is all it lacks.
+  // Relays on an earlier writer's set warn even after the former cutoff.
   for (const at of [cutoff, cutoff + 60_000]) {
     const earlierWriter = replay(at, undefined, false);
     expect(earlierWriter).toMatchObject({ ok: true, refusals: [] });

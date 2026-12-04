@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, symlinkSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems } from '../src/check.ts';
 import { intakeCommand, intakeWarnings, intakeItem, intakeContext } from '../src/intake.ts';
-import { INTERVIEW_PICK_TIME_SINCE, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
+import { OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { Refusal } from '../src/refusal.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { fixture, obj, arr } from './fixtures.ts';
@@ -77,8 +77,8 @@ test('each #90 choice state stays advisory; exact words and explicit delegation 
   }
 });
 
-test('check applies the recorded-time cutoff to an intake relay while the intake report remains advisory', () => {
-  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+test('check enforces stamped intake chronology while the intake report remains advisory', () => {
+  const boundary = Date.parse('2026-12-04T04:00:00Z');
   const { dir } = setup(true, boundary - 1_000);
   const hash = offer(dir);
   const words = join(dir, 'words.txt');
@@ -88,10 +88,14 @@ test('check applies the recorded-time cutoff to an intake relay while the intake
   const imported = load(dir);
   const answer = obj(intakeItem(imported)?.raw);
   answer.said_at = new Date(boundary - 1_001).toISOString();
+  expect(answer.relay_chronology_checked).toBe(true);
+  delete answer.relay_chronology_checked;
   testClock.set(boundary);
   const finding = expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: 'intake.choice.answer.said_at' });
   expect(checkProject(dir, imported).warnings).toContainEqual(finding);
   answer.at = testClock.iso();
+  expect(checkProject(dir, imported).warnings).toContainEqual(finding);
+  answer.relay_chronology_checked = true;
   const report = checkProject(dir, imported);
   expect(report.refusals).toContainEqual(finding);
   expect(report.warnings).not.toContainEqual(finding);

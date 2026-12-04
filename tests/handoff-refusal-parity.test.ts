@@ -9,7 +9,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
-import { choiceVerbatim, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
+import { choiceVerbatim } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
@@ -250,7 +250,7 @@ function plantPostPickChronology(dir: string, project: JsonObject, historical: b
   const set = load(join(dir, String(obj(obj(original.choice).set).path)));
   const draftedAt = Date.parse(String(set.drafted_at));
   const registeredAt = Math.max(draftedAt + 1, Date.parse(String(original.said_at)));
-  const at = Math.max(Date.parse(POST_COMPOSITION_PICK_SINCE), Date.parse(String(original.at)) + 1);
+  const at = Date.parse(String(original.at)) + 1;
   const valid = structuredClone(original);
   valid.at = new Date(at + 1).toISOString();
   valid.said_at = new Date(registeredAt).toISOString();
@@ -599,7 +599,6 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   const stamped = obj(item.guide);
   const choice = obj(stamped.choice);
   expect(choice.registered_at).toBeDefined();
-  expect(Date.parse(String(stamped.at))).toBeGreaterThanOrEqual(Date.parse(POST_COMPOSITION_PICK_SINCE));
   const stampFinding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` };
 
   // An earlier options writer stored no stamp and the displayed contributions as verbatim.
@@ -628,6 +627,112 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
     // Only a stamped set's refusal carries the remedy.
     expect(refused.refusals[0]!.message).toContain("Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.");
   }
+}, 15_000);
+
+test('#1514 a release-era composition pick can name a plate without a registration time', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const background = arr(project.inputs).map(obj).find(row => row.path === 'inputs/background.png')!;
+  delete background.at;
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  expect(Date.parse(String(stamped.at))).toBeGreaterThan(Date.parse('2026-12-04T12:00:00Z'));
+  item.guide = { ...stamped, choice, verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  save(file, project);
+
+  const finding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` };
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings))
+    .toContainEqual(finding);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
+
+  item.guide = stamped;
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 a direction plan revised between the pick and its relay warns on a release-era pick', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  const plans = arr(obj(project.interview).step_plans);
+  const plan = obj(plans.find(row => obj(row).step === 'direction'));
+  plans.push({ ...plan, at: offset(String(stamped.at), -1) });
+  item.guide = { ...stamped, choice, verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  save(file, project);
+
+  const finding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` };
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  for (const warnings of [checkReport.warnings, handoffReport.warnings ?? []]) {
+    expect(warnings).toContainEqual(expect.objectContaining({
+      ...finding, message: expect.stringContaining('precedes the selected direction plan'),
+    }));
+  }
+
+  item.guide = stamped;
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 a release-era coarse pick time warns in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = structuredClone(obj(stamped.choice));
+  delete choice.registered_at;
+  const set = load(join(dir, String(obj(choice.set).path)));
+  const pick = { ...stamped, choice, said_at: offset(String(set.drafted_at), -1),
+    verbatim: choiceVerbatim(arr(choice.picks).map(obj), choice.note) };
+  item.guide = pick;
+  save(file, project);
+
+  const finding = { code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: `${POST_PICK_PATH}.said_at` };
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toContainEqual(finding);
+  expect(findingKeys(handoffReport.warnings ?? [])).toContainEqual(finding);
+
+  item.guide = { ...pick, relay_chronology_checked: true };
+  save(file, project);
+  expectParity(dir, [finding]);
+}, 15_000);
+
+test('#1514 coarse release-era signoff and plan feedback warn in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const index = arr(project.signoffs).findIndex(row => obj(row).stage === 'parts-review');
+  const signature = obj(arr(project.signoffs)[index]);
+  const parts = obj(obj(project.current).parts);
+  const run = load(join(dir, String(obj(parts.run).path)));
+  signature.said_at = offset(String(run.finished_at), -1);
+  const plan = obj(arr(obj(project.interview).step_plans)[0]);
+  const feedback: JsonObject = { source: OWNER_CHAT_SOURCE, by: 'owner', relayed_by: 'operator',
+    owner_words: 'Keep the proposed parts.', said_at: offset(String(plan.at), -1), at: offset(String(plan.at), 1) };
+  plan.feedback = [feedback];
+  save(file, project);
+
+  const findings = [
+    { code: 'SIGNOFF_PREDATES_OUTPUT', path: `signoffs[${index}].said_at` },
+    { code: 'STEP_PLAN_FEEDBACK_PREDATES_PLAN', path: 'interview.step_plans[0].feedback[0]' },
+  ];
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toEqual(findingKeys(findings));
+  expect(findingKeys(handoffReport.warnings ?? [])).toEqual(findingKeys(findings));
+
+  signature.relay_chronology_checked = true;
+  feedback.relay_chronology_checked = true;
+  save(file, project);
+  expectParity(dir, findings);
 }, 15_000);
 
 test('stored acceptance uses the publication citation to distinguish older writes from invalid evidence', () => {

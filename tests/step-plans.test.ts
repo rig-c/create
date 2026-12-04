@@ -11,7 +11,7 @@ import { PINNED_PACKAGES } from '../src/pins.ts';
 import { interviewCommand as interviewRead } from '../src/interview.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
-import { INTERVIEW_VALUE_UNANSWERED_SINCE, PLAN_FEEDBACK_TIME_SINCE } from '../src/step-plans.ts';
+import { INTERVIEW_VALUE_UNANSWERED_SINCE } from '../src/step-plans.ts';
 import { interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
@@ -152,7 +152,7 @@ test('plan feedback attaches relayed chat and Review comments to the plan it was
 });
 
 test('plan feedback always enforces owner chat chronology against the selected plan', () => {
-  const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
+  const since = Date.parse('2026-12-04T04:00:00Z');
   testClock.set(since - 30 * 60_000);
   const dir = freshProject();
   proposeParts(dir, PLAN_TEXT);
@@ -189,8 +189,8 @@ test('plan feedback always enforces owner chat chronology against the selected p
   expect(checkProject(dir, undefined, { now: testClock.now() }).warnings.map(w => w.code)).not.toContain('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
 });
 
-test('check dates plan feedback chronology by its recorded time', () => {
-  const since = Date.parse(PLAN_FEEDBACK_TIME_SINCE);
+test('check keys plan feedback chronology on the writer stamp', () => {
+  const since = Date.parse('2026-12-04T04:00:00Z');
   testClock.set(since - 1);
   const dir = freshProject();
   proposeParts(dir, PLAN_TEXT);
@@ -208,12 +208,15 @@ test('check dates plan feedback chronology by its recorded time', () => {
   const plan = obj(arr(obj(imported.interview).step_plans)[0]);
   const feedback = obj(arr(plan.feedback)[0]);
   feedback.said_at = saidAt;
+  expect(feedback.relay_chronology_checked).toBe(true);
+  delete feedback.relay_chronology_checked;
+  feedback.at = testClock.iso();
   const legacy = checkProject(dir, imported, { now: testClock.now() });
   expect(legacy.warnings.filter(w => w.code === code)).toMatchObject([{ code, path }]);
   expect(legacy.refusals.map(r => r.code)).not.toContain(code);
   expect(readFileSync(file)).toEqual(bytes);
 
-  feedback.at = PLAN_FEEDBACK_TIME_SINCE;
+  feedback.relay_chronology_checked = true;
   const report = checkProject(dir, imported, { now: testClock.now() });
   expect(report.refusals.filter(r => r.code === code)).toMatchObject([{ code, path }]);
   expect(report.warnings.map(w => w.code)).not.toContain(code);

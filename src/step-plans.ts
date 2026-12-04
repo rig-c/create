@@ -26,7 +26,6 @@ import type { JsonObject } from './templates.ts';
 
 export const REVIEW_COMMENT_SOURCE = 'review comment';
 export const INTERVIEW_VALUE_UNANSWERED_SINCE = '2026-12-03T00:00:00Z';
-export const PLAN_FEEDBACK_TIME_SINCE = '2026-12-04T04:00:00Z';
 const ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/;
 const HEX = /^[a-f0-9]{64}$/;
 const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
@@ -109,8 +108,9 @@ export function checkStepPlans(
       }
       const chronology = feedbackChronologyFinding(feedback, entry.at, feedbackPath);
       if (chronology) {
-        const recordedAt = feedback.at;
-        (iso(recordedAt) && Date.parse(recordedAt) >= Date.parse(PLAN_FEEDBACK_TIME_SINCE) ? refusals : warnings).push(chronology);
+        if (feedback.relay_chronology_checked !== undefined) refusals.push(chronology);
+        else warnings.push({ ...chronology,
+          message: `${feedbackPath}: this plan feedback was relayed by an earlier release without this chronology check. The feedback stands; no action is needed.` });
       }
     });
   });
@@ -325,6 +325,7 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       if (finding) refuse(finding.code, finding.message);
       const chronology = feedbackChronologyFinding(written, target!.at, feedbackPath);
       if (chronology) refuse(chronology.code, chronology.message);
+      if (written.source === OWNER_CHAT_SOURCE) written.relay_chronology_checked = true;
       target!.feedback = [...feedback, written];
     }
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.

@@ -333,6 +333,10 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
     || isCommentClosureWarning(warning)
     || warning.code === 'POST_COMPOSITION_PICK_CHRONOLOGY'
+    || warning.code === 'SIGNOFF_PREDATES_OUTPUT'
+    || warning.code === 'INTERVIEW_PICK_PREDATES_OPTIONS'
+    || warning.code === 'INTERVIEW_PICK_PREDATES_PUBLICATION'
+    || warning.code === 'STEP_PLAN_FEEDBACK_PREDATES_PLAN'
     || warning.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);

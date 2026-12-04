@@ -142,13 +142,17 @@ test('#1435 next rebuilds stale motion at the current planned rate before stagin
   expect(move?.command).toContain('--out outputs/motion.next --animation idle --fps 24');
   expect(move?.command).not.toContain('rig-create record motion ');
 
-  const withPlan = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
-  const rig = (withPlan.current as JsonObject).rig as JsonObject;
-  (rig.built_from as JsonObject[]).push({ path: 'inputs/previous-rig-source.json', sha256: 'b'.repeat(64) });
-  put(dir, 'project.json', withPlan);
-  const upstream = nextProject(dir, EXAMPLE_NOW).moves;
-  expect(upstream.some(entry => entry.field === 'current.rig')).toBe(true);
-  expect(upstream.some(entry => entry.field === 'current.motion')).toBe(false);
+  // Change one bound rig input while preserving the owner-signed rig record.
+  const requirements = 'specs/rig/interview-requirements.json';
+  const requirementsFile = join(dir, requirements);
+  writeFileSync(requirementsFile, `${readFileSync(requirementsFile, 'utf8')}\n`);
+  const upstream = nextProject(dir, EXAMPLE_NOW);
+  expect(upstream.refusals).toEqual([]);
+  expect(upstream.warnings).toContainEqual(expect.objectContaining({
+    code: 'OUTPUT_STALE', path: 'current.rig', message: expect.stringContaining(requirements),
+  }));
+  expect(upstream.moves.some(entry => entry.field === 'current.rig')).toBe(true);
+  expect(upstream.moves.some(entry => entry.field === 'current.motion')).toBe(false);
 });
 
 test('#1435 delayed next feedback targets the exact shown motion proposal with shared Markdown', () => {

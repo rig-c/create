@@ -69,7 +69,8 @@ export function missingDirectionProducerChecks(dir: string, project: JsonObject)
     return rows.filter(row => row.field.startsWith('characters.') && row.reason === 'no-parts');
   }
   // Before character outcomes, the motion seam bar distinguishes missing Parts from the older fallback.
-  if (!rows.some(row => row.name === 'SEAM_OVER_MOTION' && row.reason === 'no-parts')) return [];
+  const motionSeam = isObject(bound.data.bar_outcomes) ? bound.data.bar_outcomes.SEAM_OVER_MOTION : undefined;
+  if (!isObject(motionSeam) || motionSeam.status !== 'SKIP' || motionSeam.reason !== 'no-parts') return [];
   return rows.filter(row => row.reason === 'no-parts');
 }
 

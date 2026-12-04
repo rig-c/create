@@ -1575,10 +1575,32 @@ test('#1378 next offers a resolution-only authored config when installed Parts a
 
   expect(runMainCapture(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent'], CHAIN_NOW + 1000))
     .toMatchObject({ code: 0, stderr: '' });
-  const layers = runMainCapture(['next', dir], CHAIN_NOW + 1000);
-  expect(layers.code).toBe(0);
-  expect(layers.stdout).toContain('rig-parts layers --export');
-  expect(layers.stdout).toContain(minimal);
+  for (const version of ['2.72.0', '2.73.0']) {
+    writeFileSync(join(parts, 'package.json'), JSON.stringify({ name: '@rig-c/parts', version }));
+    const text = runMainCapture(['next', dir], CHAIN_NOW + 1000);
+    const json = runMainCapture(['next', dir, '--json'], CHAIN_NOW + 1000);
+    expect([text.code, json.code]).toEqual([0, 0]);
+    const report = JSON.parse(json.stdout) as NextReport;
+    expect(report.refusals).toEqual([]);
+    const move = report.moves.find(move => move.field === 'plan.steps[seethrough]')!;
+    expect(move.command).toContain('rig-parts layers --export');
+    expect(move.act).toContain('rig-create derived add');
+    const printed = text.stdout.split('\n');
+    const exported = printed.findIndex(line => line.includes('rig-parts layers --export'));
+    expect(exported).toBeGreaterThanOrEqual(0);
+    expect(text.stdout).not.toContain('Restore any missing previously bound files first.');
+    expect(text.stdout).not.toContain('rig-create derived add');
+    if (version === '2.72.0') {
+      expect(move.act).not.toContain(minimal);
+      expect(text.stdout).not.toContain(minimal);
+      expect(printed[exported + 1] ?? '').not.toMatch(/^    /);
+    } else {
+      const hint = move.act.split('\n').find(line => line.startsWith(minimal));
+      expect(hint).toContain(guide);
+      expect(printed[exported + 1]).toBe(`    ${hint}`);
+      expect(printed[exported + 2] ?? '').not.toMatch(/^    /);
+    }
+  }
 });
 
 test('#1342 next advises retaining and binding prepared full layers before assembly', () => {

@@ -1441,10 +1441,11 @@ function projectConfig(dir: string, path: string): JsonObject | undefined {
 
 const PARTS_AUTHORING = 'node_modules/@rig-c/parts/docs/AUTHORING.md';
 const PARTS_AUTHORED_LAYERS = `${PARTS_AUTHORING}, “For artists: your own layered file (issue #359)”`;
+const AUTHORED_LAYER_CONFIG_HINT = `For an authored layered file, use seethrough: { "resolution": N } in the assembly config. Set N to at least the longer side of the layered file in pixels and omit --head. See ${PARTS_AUTHORED_LAYERS}.`;
 
 function authoredLayerConfigHint(partsVersion?: string): string | undefined {
   if (!exactVersion(partsVersion) || compareVersions(partsVersion, '2.73.0') < 0) return undefined;
-  return `For an authored layered file, use seethrough: { "resolution": N } in the assembly config. Set N to at least the longer side of the layered file in pixels and omit --head. See ${PARTS_AUTHORED_LAYERS}.`;
+  return AUTHORED_LAYER_CONFIG_HINT;
 }
 
 function assemblePreparation(project: JsonObject, fullMissing: boolean, head: boolean, spec?: JsonObject, partsVersion?: string): string[] {
@@ -3860,6 +3861,10 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
       const note = followUp ? move.act.slice(0, followUp.index) : move.act;
       if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
       if (followUp) lines.push(`    ${followUp[1]}${renderCommand!(followUp[2]!)}`);
+    } else if (move.role === 'producer' && move.field === 'plan.steps[seethrough]' && move.command !== null
+      && move.act.split('\n').includes(AUTHORED_LAYER_CONFIG_HINT)) {
+      // Keep the export move compact while showing the authored config it needs.
+      lines.push(`    ${AUTHORED_LAYER_CONFIG_HINT}`);
     }
     if (move.value_shape !== undefined) lines.push(`    Accepted value for <value.json> — ${move.value_shape}.`);
     if (move.unanswered_by_record) {

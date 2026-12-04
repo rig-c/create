@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts';
+import { CURRENT_RIG_FILES_SINCE, outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { commitAdvance } from '../src/job-advance.ts';
 import { jobHostStateRoot, jobPrivateRoot, pendingPublications, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
@@ -293,20 +293,29 @@ test('bound current rig advance refuses missing, changed, or stale output before
   const record = read(root);
   record.current = {};
   write(root, record);
-  const refused = async (detail: string): Promise<void> => {
+  const refused = async (detail: string, prefix = 'JOB_PUBLICATION_INVALID: current.rig:'): Promise<void> => {
     const bytes = readFileSync(file);
     const result = await cli(root, ['advance', 'direction', root]);
     expect(result.exit).toBe(1);
-    expect(result.stderr).toContain('JOB_PUBLICATION_INVALID: current.rig:');
+    expect(result.stderr).toContain(prefix);
     expect(result.stderr).toContain(detail);
     expect(readFileSync(file)).toEqual(bytes);
     expect(pendingPublications(root)).toEqual([]);
   };
   await refused('record the current output');
   const { output, input } = recordedOutput(root, 'rig');
+  const recordedRig = read(root);
   const originalOutput = readFileSync(join(root, output));
   writeFileSync(join(root, output), 'modified compiled output');
+  // A changed recorded rig file refuses first since #1489, still before writing.
+  await refused(`${output} is missing or differs from the record`, 'CURRENT_RIG_FILES_CHANGED: current.rig.files:');
+  // The publication check still refuses the same change on a rig recorded before that rule, which only warns.
+  const earlier = read(root);
+  (earlier.current as JsonObject).rig = { ...(earlier.current as JsonObject).rig as JsonObject,
+    at: new Date(Date.parse(CURRENT_RIG_FILES_SINCE) - 1000).toISOString() };
+  write(root, earlier);
   await refused('differs from the recorded files_sha256');
+  write(root, recordedRig);
   writeFileSync(join(root, output), originalOutput);
   writeFileSync(join(root, input), 'modified producer input');
   await refused(input);

@@ -23,7 +23,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, compositionPickTimeFinding, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
@@ -258,8 +258,10 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
         if (retained.id === set.id && !equal(old,binding)) refuse('INTERVIEW_OPTIONS_FILE',`${item.path}: option id is already retained; use a new id/path for a redraft`);
       }
     }
-    if (equal(item.record.pending_options, binding)) return JSON.stringify(binding);
+    if (equal(item.record.pending_options, binding)
+      && (item.id !== CURRENT_POST_QUESTION || item.record.pending_options_registered_at !== undefined)) return JSON.stringify(binding);
     item.record.pending_options = binding;
+    if (item.id === CURRENT_POST_QUESTION) item.record.pending_options_registered_at = new Date(now).toISOString();
     const assets = [
       ...eligibleBoundPaths([binding.path]),
       ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path), ...windEvidence]),
@@ -322,7 +324,7 @@ function prepareInterviewAnswer(
   const offered = asArray(set.asks).filter(isObject);
   const selected = opts.many['--pick'] ?? new Map<string,string>();
   if (selected.size !== offered.length || [...selected.keys()].some(k => !offered.some(a => a.id === k))) throw new ChoiceError('INTERVIEW_CHOICE_INVALID','pick exactly once per applicable ask in questionnaire order');
-  let ownerDelegated = false;
+  let ownerDelegationReason: string | undefined;
   const picks: JsonObject[] = offered.map(ask => {
     const askOptions = asArray(ask.options).filter(isObject);
     const askId = String(ask.id);
@@ -336,7 +338,7 @@ function prepareInterviewAnswer(
     if (option.kind === 'auto' && item.id === CURRENT_POST_QUESTION) {
       // validateSet guarantees asks === ['post_composition'] with one recommended value option.
       option = recommendedValueOption(askOptions)!;
-      ownerDelegated = true;
+      ownerDelegationReason = String(option.reason);
     }
     const pick: JsonObject = {ask:ask.id as Json,option_id:option.id as Json,shown:{label:option.label as Json,effect:option.effect as Json}};
     if (option.kind === 'other') {
@@ -351,6 +353,10 @@ function prepareInterviewAnswer(
   for (const flag of ['--other','--other-fragment']) for (const ask of opts.many[flag]?.keys() ?? []) if (!picks.some(p => p.ask === ask && 'other_text' in p)) usage(`${flag} supplied for non-Other ask ${ask}`);
   const otherScenes = validateOtherCameraFragments(dir, item.id, picks);
   const choice: JsonObject = {spec:CHOICE_SPEC,set:binding,picks};
+  if (chat && item.id === CURRENT_POST_QUESTION && item.record.pending_options_registered_at !== undefined) {
+    choice.registered_at = item.record.pending_options_registered_at;
+  }
+  if (ownerDelegationReason !== undefined) choice.delegation_reason = ownerDelegationReason;
   if (opts.one['--publication'] !== undefined) {
     const publication = acknowledgedInterviewCitation(dir, opts.one['--job']!, opts.one['--publication'],
       { questionId: item.id, setId: String(set.id), ...binding }, original);
@@ -364,8 +370,9 @@ function prepareInterviewAnswer(
     const valueIds = askOptions.filter(o => o.kind === 'value' && typeof o.id === 'string').map(o => String(o.id));
     refusePostOwnerChoice(item.id, selected.get(item.id), valueIds, binding);
   }
-  const verbatim = chat && (ownerDelegated || result.autos.length > 0) ? chat.owner_words! : choiceVerbatim(picks, choice.note);
-  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegated ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
+  const ownerRelayVerbatim = choice.registered_at !== undefined || ownerDelegationReason !== undefined || result.autos.length > 0;
+  const verbatim = chat && ownerRelayVerbatim ? chat.owner_words! : choiceVerbatim(picks, choice.note);
+  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegationReason !== undefined ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
   if (chat) { answer.owner_words = chat.owner_words!; answer.said_at = chat.said_at!; answer.relayed_by = chat.relayed_by!; answer.source = chat.source!; }
   if (result.value !== undefined) answer.value = result.value;
   if (result.autos.length) answer.agent_decision = {covers:result.autos.join(',')};
@@ -394,7 +401,7 @@ function prepareInterviewAnswer(
     });
   }
   const checkedSet = validateChoice(dir,project,item,answer);
-  const timing = interviewPickTimeFinding(answer, checkedSet, item.path);
+  const timing = interviewPickTimeFinding(answer, checkedSet, item.path) ?? compositionPickTimeFinding(project, answer, checkedSet, item.path, true);
   if (timing) refuse(timing.code, timing.message);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
   const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
@@ -411,6 +418,7 @@ function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft)
   }
   item.record[item.kind === 'framing' ? 'answer' : 'guide'] = draft.answer;
   delete item.record.pending_options;
+  delete item.record.pending_options_registered_at;
 }
 
 function closeInterviewComment(args: string[], now: number): string {

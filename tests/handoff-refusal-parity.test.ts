@@ -9,6 +9,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
+import { POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
 import { COMMENT_NO_CHANGE_OWNER_REPLY_SINCE } from '../src/comment-closures.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
@@ -37,6 +38,8 @@ const PARTS_STAGING = 'outputs/parts.next';
 const PARTS_PUBLICATION = { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts' };
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
+const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
+const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -72,11 +75,12 @@ function checkedWithoutRefusals(dir: string): CheckReport {
   return report;
 }
 
-function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): void {
-  checkedWithoutRefusals(dir);
+function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): CheckReport {
+  const report = checkedWithoutRefusals(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
   expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
+  return report;
 }
 
 function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
@@ -183,7 +187,29 @@ function plantPartsPublicationTime(dir: string, project: JsonObject, beforeCutof
   return { code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field };
 }
 
+function plantPostPickChronology(dir: string, project: JsonObject, historical: boolean): void {
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const original = obj(item.guide);
+  const set = load(join(dir, String(obj(obj(original.choice).set).path)));
+  const draftedAt = Date.parse(String(set.drafted_at));
+  const registeredAt = Math.max(draftedAt + 1, Date.parse(String(original.said_at)));
+  const at = Math.max(Date.parse(POST_COMPOSITION_PICK_SINCE), Date.parse(String(original.at)) + 1);
+  const valid = structuredClone(original);
+  valid.at = new Date(at + 1).toISOString();
+  valid.said_at = new Date(registeredAt).toISOString();
+  // Preserve the retained direction citation when adding the choice stamp.
+  valid.owner_words = original.verbatim!;
+  obj(valid.choice).registered_at = new Date(registeredAt).toISOString();
+  const early = { ...valid, at: new Date(at).toISOString(), said_at: new Date(registeredAt - 1).toISOString() };
+  item.history = historical ? [original, early] : [original];
+  item.guide = historical ? valid : early;
+}
+
 const currentCases: [string, (dir: string, project: JsonObject) => void, FindingKey[]][] = [
+  ['current post-composition pick chronology', (dir, project) => plantPostPickChronology(dir, project, false),
+    [{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` }]],
+  ['historical post-composition pick chronology', (dir, project) => plantPostPickChronology(dir, project, true),
+    [{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.history[1].said_at` }]],
   ['plan chronology', (_dir, project) => {
     step(project, 'composition').drafted_at = obj(project.plan).drafted_at!;
   }, [{ code: 'PLAN_STEP_PREDATES_ANSWER', path: 'plan.steps[composition]' }]],
@@ -565,7 +591,9 @@ test('#1489 an open output comment warns on check and direction advance while ha
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {
   const dir = join(tempDir(), 'project');
   copyLegacyCurrentExample(dir);
-  expectClean(dir, { record: 'current.rig' });
+  const legacy = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(legacy.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
+    .toEqual([{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` }]);
   const file = join(dir, 'project.json');
   const project = load(file);
   const target = { stage: 'rigging', kind: 'interview-answer', id: 'bones' };

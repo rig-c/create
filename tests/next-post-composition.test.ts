@@ -3,12 +3,15 @@ import { cpSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
-import { optionContext } from '../src/choices.ts';
+import { optionContext, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
 import { currentCompositionChoice } from '../src/direction-compose.ts';
 import { directionCommand } from '../src/direction-writers.ts';
+import { inputCommand } from '../src/inputs.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { planCommand } from '../src/plan-writers.ts';
+import { derivedCommand } from '../src/prepared-inputs.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import { resolveAnswerValue } from '../src/scene-authority.ts';
@@ -19,6 +22,14 @@ import { stepStatusEntry } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
+
+const COMPOSITION_ANSWER = 'interview.post.items[post_composition].guide';
+const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
+const iso = (at: number): string => new Date(at).toISOString();
+
+function compositionItem(project: JsonObject): JsonObject {
+  return arr(obj(obj(project.interview).post).items).map(obj).find(item => item.id === 'post_composition')!;
+}
 
 function motionProject() {
   const dir = join(tempDir(), 'project');
@@ -76,11 +87,67 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
       { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
       { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
       { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
+      { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.choice.registered_at` },
     ],
   });
   expect(nextProject(dir, now)).toMatchObject({
     accepted: true, awaits: [], moves: [{ field: 'current.rig' }], refusals: [],
   });
+});
+
+test('#1487 dates retained chronology findings by the relay clock, including the cutoff instant', () => {
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  const project = obj(JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')));
+  const original = obj(compositionItem(project).guide);
+  const set = obj(JSON.parse(readFileSync(join(dir, String(obj(obj(original.choice).set).path)), 'utf8')));
+  const cutoff = Date.parse(POST_COMPOSITION_PICK_SINCE);
+  const finding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.said_at` };
+  const stampFinding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.choice.registered_at` };
+  const historyStampFinding = { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.history[0].choice.registered_at` };
+  const chronologyWarnings = ({ warnings }: ReturnType<typeof checkProject>) => warnings
+    .filter(({ code }) => code === PICK_CHRONOLOGY)
+    .map(({ code, path }) => ({ code, path }));
+
+  const replay = (at: number, registration?: string, earlyWords = true) => {
+    const candidate = structuredClone(project);
+    const item = compositionItem(candidate);
+    // Keep the original pick available at the time of the recorded direction output.
+    item.history = [original];
+    const answer = obj(item.guide);
+    answer.at = iso(at);
+    expect(obj(answer.choice)).not.toHaveProperty('registered_at');
+    if (registration !== undefined) {
+      obj(answer.choice).registered_at = registration;
+      answer.owner_words = answer.verbatim!;
+    }
+    if (earlyWords) {
+      answer.said_at = set.drafted_at!;
+      const background = arr(candidate.inputs).map(obj).find(input => input.path === 'inputs/background.png')!;
+      background.at = iso(Date.parse(String(set.drafted_at)) + 1);
+    }
+    return checkProject(dir, candidate, { now: cutoff + 1, readOnly: true });
+  };
+
+  const unstampedLegacy = replay(cutoff - 1, undefined, false);
+  expect(unstampedLegacy).toMatchObject({ ok: true, refusals: [] });
+  expect(chronologyWarnings(unstampedLegacy)).toEqual([historyStampFinding, stampFinding]);
+
+  const legacy = replay(cutoff - 1);
+  expect(legacy).toMatchObject({ ok: true, refusals: [] });
+  expect(chronologyWarnings(legacy)).toEqual([historyStampFinding, finding]);
+  const current = replay(cutoff);
+  expect(current.ok).toBe(false);
+  expect(current.refusals).toContainEqual(expect.objectContaining(finding));
+  expect(chronologyWarnings(current)).toEqual([historyStampFinding]);
+
+  for (const registration of [undefined, 'invalid']) {
+    const stampOnly = replay(cutoff, registration, false);
+    expect(stampOnly.ok).toBe(false);
+    expect(stampOnly.refusals.filter(({ code }) => code === PICK_CHRONOLOGY))
+      .toEqual([expect.objectContaining(stampFinding)]);
+    expect(chronologyWarnings(stampOnly)).toEqual([historyStampFinding]);
+  }
 });
 
 test('#1305 the rig publication move tells the agent to share the link once before advancing to direction', () => {
@@ -170,12 +237,13 @@ test('#1305 records motion before entering direction, then offers one compositio
 
   const path = 'evidence/interview/post_composition.json';
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
-  set.drafted_at = new Date(now + 4).toISOString();
+  set.drafted_at = iso(now + 3);
   set.context = optionContext(read(), 'post-interview', now + 4, dir);
   const bytes = JSON.stringify(set);
   writeFileSync(join(dir, path), bytes);
   expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], now + 4))).toEqual({ path, sha256: sha256(bytes) });
   expect(readFileSync(join(dir, path), 'utf8')).toBe(bytes);
+  expect(compositionItem(read()).pending_options_registered_at).toBe(iso(now + 4));
 
   const pending = nextProject(dir, now + 5);
   expect(nextCommand([dir], now + 5).stdout).not.toContain('post_option_context');
@@ -192,18 +260,31 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(pending.moves.some(move => /(?:camera_depth|post_timing)/.test(move.command ?? ''))).toBe(false);
 
   const words = join(dir, 'owner.txt');
-  writeFileSync(words, 'Keep the painted framing and use the idle loop.\n');
+  const ownerWords = 'Keep the painted framing and use the idle loop.\n';
+  writeFileSync(words, ownerWords);
+  const pick = ['post_composition', dir, '--set', path, '--sha256', sha256(bytes),
+    '--pick', 'post_composition=keep', '--by', 'owner'];
   const beforePick = readFileSync(recordPath);
-  expect(() => interviewAnswerCommand(
-    ['post_composition', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'post_composition=keep',
-      '--by', 'owner', ...ownerChatArgs(words, new Date(now + 3).toISOString())], now + 5))
+  expect(() => interviewAnswerCommand([...pick, ...ownerChatArgs(words, iso(now + 2))], now + 5))
     .toThrow(expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS' }));
   expect(readFileSync(recordPath)).toEqual(beforePick);
-  const picked = obj(JSON.parse(interviewAnswerCommand(
-    ['post_composition', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'post_composition=keep',
-      '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));
+  expect(() => interviewAnswerCommand([...pick, ...ownerChatArgs(words, iso(now + 3))], now + 5))
+    .toThrow(expect.objectContaining({ code: PICK_CHRONOLOGY, message: expect.stringContaining(`${COMPOSITION_ANSWER}.said_at:`) }));
+  expect(readFileSync(recordPath)).toEqual(beforePick);
+  const picked = obj(JSON.parse(interviewAnswerCommand([...pick, ...ownerChatArgs(words, iso(now + 5))], now + 5)));
+  expect(picked).toMatchObject({
+    by: 'owner', relayed_by: 'synthetic-relay', source: OWNER_CHAT_SOURCE,
+    owner_words: ownerWords, verbatim: ownerWords, said_at: iso(now + 5), delegated: false,
+    choice: { registered_at: iso(now + 4) },
+  });
   expect('owner_delegated' in picked).toBe(false);
-  expect(arr(obj(picked.choice).picks).map(obj)[0]?.option_id).toBe('keep');
+  expect(obj(picked.choice)).not.toHaveProperty('delegation_reason');
+  expect(obj(picked.choice).picks).toEqual([{
+    ask: 'post_composition', option_id: 'keep',
+    shown: { label: 'Keep the proposed post_composition', effect: 'Use the proposed value.' },
+  }]);
+  expect(compositionItem(read())).not.toHaveProperty('pending_options_registered_at');
+  expect(compositionItem(read()).guide).toEqual(picked);
 
   const workRows = (at: number) => nextProject(dir, at).moves
     .filter(move => move.command?.startsWith('rig-create plan add '));
@@ -234,6 +315,73 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(step(read(), 'composition')).toMatchObject({ phase: 'post', rests_on: ['post_composition'] });
   expect(directionCommand(['write', dir, '--file', intent], now + 9).exit).toBe(0);
 }, 10_000);
+
+test('#1487 the relayed pick checks the latest direction plan and all named inputs before writing', () => {
+  const { dir, now, read } = motionProject();
+  renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now + 2).exit).toBe(0);
+  expect(advanceCommand(['direction', dir], now + 2).exit).toBe(0);
+
+  const propose = (path: string, words: string, at: number) => {
+    writeFileSync(join(dir, path), words);
+    expect(planCommand(['propose', 'direction', dir, '--file', path, '--by', 'agent'], at).exit).toBe(0);
+  };
+  propose('plans/direction.md', 'Keep the painted framing.\n', now + 3);
+
+  const path = 'evidence/interview/post_composition.json';
+  const set = obj(JSON.parse(readFileSync(join(dir, path), 'utf8')));
+  set.drafted_at = iso(now + 4);
+  set.context = optionContext(read(), 'post-interview', now + 4, dir);
+  const alternative = arr(obj(arr(set.asks)[0]).options).map(obj).find(option => option.id === 'alternative')!;
+  const alternativePath = 'inputs/alternative-background.png';
+  const otherPath = 'inputs/other-background.png';
+  obj(arr(obj(obj(alternative.fragment).compose).plates)[0]).image = alternativePath;
+  const setBytes = JSON.stringify(set);
+  const setSha = sha256(setBytes);
+  writeFileSync(join(dir, path), setBytes);
+  expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], now + 4)))
+    .toEqual({ path, sha256: setSha });
+
+  const words = join(dir, 'owner.txt');
+  writeFileSync(words, 'Keep the proposed framing.\n');
+  const recordPath = join(dir, 'project.json');
+  const pick = (id: string, saidAt: number, at: number, extra: string[] = []) => interviewAnswerCommand([
+    'post_composition', dir, '--set', path, '--sha256', setSha, '--pick', `post_composition=${id}`,
+    '--by', 'owner', ...ownerChatArgs(words, iso(saidAt)), ...extra,
+  ], at);
+  const expectEarlyPick = (detail: string, relay: () => string) => {
+    const before = readFileSync(recordPath);
+    expect(relay).toThrow(expect.objectContaining({
+      code: PICK_CHRONOLOGY, message: expect.stringContaining(detail),
+    }));
+    expect(readFileSync(recordPath)).toEqual(before);
+  };
+
+  cpSync(join(dir, 'inputs/background.png'), join(dir, alternativePath));
+  expect(inputCommand(['add', alternativePath, dir, '--origin', 'Synthetic alternative plate'], now + 6).exit).toBe(0);
+  expectEarlyPick(alternativePath, () => pick('keep', now + 5, now + 6));
+
+  cpSync(join(dir, 'inputs/background.png'), join(dir, otherPath));
+  expect(derivedCommand(['add', dir, '--source', 'inputs/background.png', '--file', otherPath,
+    '--operation', 'Prepare the synthetic Other plate'], now + 8).exit).toBe(0);
+  const otherFragment = join(dir, 'other.json');
+  writeFileSync(otherFragment, JSON.stringify({
+    scene: { background: { path: otherPath, rect: { x: -64, y: 0, width: 128, height: 128 } } },
+  }));
+  writeFileSync(words, 'Use the prepared background instead.\n');
+  expectEarlyPick(otherPath, () => pick('other', now + 7, now + 8, [
+    '--other', `post_composition=${words}`, '--other-fragment', `post_composition=${otherFragment}`,
+  ]));
+
+  propose('plans/revised-direction.md', 'Keep the framing and use the idle loop.\n', now + 10);
+  writeFileSync(words, 'Keep the proposed framing.\n');
+  expectEarlyPick(iso(now + 10), () => pick('keep', now + 9, now + 11));
+  expect(JSON.parse(pick('keep', now + 10, now + 11))).toMatchObject({ said_at: iso(now + 10) });
+
+  propose('plans/later-direction.md', 'Retain the fixed camera.\n', now + 12);
+  expect(checkProject(dir, undefined, { now: now + 13, readOnly: true })).toMatchObject({ ok: true, refusals: [], warnings: [] });
+}, 15_000);
 
 test('#1324 hides auto from the owner option list, resolves delegated picks to recommended, refuses unrecommended sets, and feeds concrete id downstream', () => {
   const { dir, now, read } = motionProject();
@@ -335,10 +483,14 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   const delegated = obj(JSON.parse(interviewAnswerCommand(
     ['post_composition', dir, '--set', path, '--sha256', setSha, '--pick', 'post_composition=auto',
       '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));
-  expect(delegated.delegated).toBe(false);
-  expect(delegated.owner_delegated).toBe(true);
-  expect(delegated.owner_words).toBe(ownerWords);
-  expect(delegated.verbatim).toBe(ownerWords);
+  const recommended = arr(obj(arr(set.asks)[0]).options).map(obj).find(option => option.recommended === true)!;
+  expect(delegated).toMatchObject({
+    by: 'owner', relayed_by: 'synthetic-relay', source: OWNER_CHAT_SOURCE,
+    owner_words: ownerWords, verbatim: ownerWords, said_at: iso(now + 5),
+    delegated: false, owner_delegated: true,
+    choice: { registered_at: iso(now + 4), delegation_reason: recommended.reason },
+  });
+  expect(compositionItem(read()).guide).toEqual(delegated);
   expect(arr(obj(delegated.choice).picks)).toEqual([{
     ask: 'post_composition',
     option_id: 'keep',
@@ -374,10 +526,14 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   const altOption = arr(obj(arr(set.asks)[0]).options).map(obj).find(o => o.id === 'alternative')!;
   obj(arr(obj(nonRecGuide.choice).picks)[0]).option_id = 'alternative';
   obj(arr(obj(nonRecGuide.choice).picks)[0]).shown = { label: altOption.label!, effect: altOption.effect! };
-  nonRecGuide.verbatim = `${String(altOption.label)}\n${String(altOption.effect)}`;
   nonRecGuide.value = altOption.fragment!;
   expect(checkProject(dir, nonRecCandidate, { now: now + 5, readOnly: true }).refusals)
     .toContainEqual(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: 'interview.post.items[post_composition].guide' }));
+
+  const wrongReasonCandidate = structuredClone(afterDelegated);
+  obj(obj(compositionItem(wrongReasonCandidate).guide).choice).delegation_reason = 'A different reason.';
+  expect(checkProject(dir, wrongReasonCandidate, { now: now + 5, readOnly: true }).refusals)
+    .toContainEqual(expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: COMPOSITION_ANSWER }));
 
   const falseFlagCandidate = structuredClone(afterDelegated);
   obj(arr(obj(obj(falseFlagCandidate.interview).post).items).map(obj).find(i => i.id === 'post_composition')!.guide).owner_delegated = false;

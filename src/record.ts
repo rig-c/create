@@ -14,7 +14,7 @@ import { literalFile } from './choices.ts';
 import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunError, missingDirectionMotionSeamsError, readDirectionOutput } from './current-direction.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_RECORD_SINCE, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -1022,6 +1022,8 @@ export function recordCommand(args: string[], now: number): CommandResult {
       if (leaves.length > 0) node.leaves_feedback = leaves;
     }
     const baseline = baselineOf(before);
+    const pendingPartsPublication = (finding: { code: string; path: string }): boolean =>
+      finding.code === CURRENT_PARTS_PUBLICATION_CHANGED && finding.path === 'current.parts';
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
       if (kind === 'rig' && now >= Date.parse(RIG_PARTS_MEMBERSHIP_RECORD_SINCE)) {
@@ -1030,7 +1032,14 @@ export function recordCommand(args: string[], now: number): CommandResult {
         const membership = [...report.refusals, ...report.warnings].find(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
         if (membership) refuse(membership.code, membership.message);
       }
-      const [fresh, ...more] = newFindings(baseline, report.refusals);
+      if (kind === 'rig') {
+        const pending = report.refusals.find(pendingPartsPublication);
+        if (pending) refuse(pending.code, pending.message);
+      }
+      // Review can publish only a recorded Parts set. Leave its publication
+      // finding in the shared report while allowing this writer to install it.
+      const refusals = kind === 'parts' ? report.refusals.filter(finding => !pendingPartsPublication(finding)) : report.refusals;
+      const [fresh, ...more] = newFindings(baseline, refusals);
       if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
       return report;
     };

@@ -8,16 +8,17 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
+import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
-import { currentPartsPublicationVersion } from '../src/job-outbox.ts';
+import { currentPartsPublicationVersion, jobHash, jobPrivateRoot, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
+import { inspectCurrentPublication } from '../src/job-publication.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
-import { run, tempDir } from './helpers.ts';
+import { gitEnv, run, tempDir } from './helpers.ts';
 
 const RIG_FILES_CUTOFF = Date.parse(CURRENT_RIG_FILES_SINCE);
 const COMMAND_NOW = Math.max(EXAMPLE_NOW, RIG_FILES_CUTOFF + 1000);
@@ -25,6 +26,9 @@ const NOW = new Date(COMMAND_NOW).toISOString();
 const RIG_CONFIG = 'specs/rig/config.json';
 const RIG_MODEL = 'outputs/rig/check/build/skeleton.model.json';
 const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
+const PARTS_CONFIG = 'specs/rig/assemble.json';
+const PARTS_STAGING = 'outputs/parts.next';
+const PARTS_PUBLICATION = { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts' };
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 type FindingKey = Pick<Finding, 'code' | 'path'>;
@@ -33,8 +37,9 @@ const currentProject = () => fixture(undefined, 'example-current/project.json');
 const load = (file: string): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
 const save = (file: string, record: JsonObject): void => writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 const binding = (dir: string, path: string) => ({ path, sha256: sha256(readFileSync(join(dir, path))) });
-const cliAt = (dir: string, at: string, ...args: string[]) => run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, {});
-const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, ...args);
+const cliAt = (dir: string, at: string, env: Record<string, string>, ...args: string[]) =>
+  run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, env);
+const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, {}, ...args);
 const check = (dir: string) => cli(dir, 'interview', '--check', '--json');
 
 function retainMotionBoundary(project: JsonObject): void {
@@ -68,7 +73,7 @@ function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[]
   expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
 }
 
-function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): void {
+function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
   const checked = check(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(checked.code, checked.stderr || checked.stdout).toBe(1);
@@ -80,6 +85,7 @@ function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = [
   const handoffReport = JSON.parse(handedOff.stdout) as { ok: boolean; refusals: Finding[] };
   expect(handoffReport.ok).toBe(false);
   expect(findingKeys(handoffReport.refusals)).toEqual(findingKeys(report.refusals));
+  return report;
 }
 
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
@@ -209,7 +215,7 @@ test('handoff and check refuse a changed direction report, missing file or missi
   cpSync(join(dir, DIRECTION_ROOT), join(dir, staged), { recursive: true });
   writeFileSync(join(dir, staged, 'synthetic-evidence.txt'), 'Additional synthetic producer evidence.\n');
   const at = new Date(Math.max(Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE), Date.parse(String(directionRecord(dir).at)) + 1000)).toISOString();
-  const recorded = cliAt(dir, at, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
+  const recorded = cliAt(dir, at, {}, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
   expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
   expect(directionRecord(dir).at).toBe(at);
   expectClean(dir, { record: 'current.rig' });
@@ -275,6 +281,149 @@ test.each(['published_at', 'observed_at'] as const)('stored Parts publication us
   expect(checkedWithoutRefusals(dir).warnings).toEqual(baselineWarnings);
   expectClean(dir, { record: 'current.rig' });
 }, 15_000);
+
+// Build the same record, package and owner-only acknowledgment bindings that a
+// local Review publication leaves. No Review server or credentials are needed.
+function partsPublicationFixture(signed: boolean) {
+  const dir = currentProject();
+  const env = gitEnv({ name: 'Synthetic Parts owner', email: 'parts@example.invalid' });
+  const git = (...args: string[]): void => {
+    const result = run(['git', ...args], dir, env);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+  };
+  git('init', '-q');
+  git('add', '--', '.gitignore', 'evidence', 'inputs', 'outputs/parts', 'project.json', 'specs');
+  const publish = (generation: number, at: string): string => {
+    const bytes = readFileSync(join(dir, 'project.json'));
+    const digest = sha256(bytes);
+    const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record: digest } } as const;
+    const inspection = inspectCurrentPublication(dir, load(join(dir, 'project.json')), 'parts', digest);
+    expect(inspection.parts).toBeDefined();
+    writeFileSync(join(dir, result.path), inspection.manifestBytes);
+    git('add', '--', result.path);
+    git('commit', '-qm', `publish: current parts ${digest.slice(0, 12)}`);
+    const jobId = 'synthetic-parts-handoff';
+    const publicationId = `parts-display-${generation}`;
+    const key = jobHash(JSON.stringify([jobId, publicationId]));
+    writePrivateJson(join(jobPrivateRoot(dir), 'acknowledged-publications', `${key}.json`), {
+      schema: 'rig-create/job-acknowledged@1', jobId, publicationId, generation, requestId: publicationId, result,
+      versionHash: publicationVersionHash(bytes, result),
+      partsDisplay: { sourceHash: sha256(publicationId), parts: inspection.parts, publishedAt: at, observedAt: at },
+    });
+    return publicationId;
+  };
+  const write = (at: string, ...args: string[]) => cliAt(dir, at, env, ...args);
+  const sign = (at: string, saidAt: string, ...args: string[]) => write(at, 'signoff', 'parts-review', '--json', '--by', 'owner',
+    '--relayed-by', 'operator', '--owner-chat', 'parts-owner.txt', '--said-at', saidAt, ...args);
+  const project = load(join(dir, 'project.json'));
+  const publishedAt = offset(String(obj(arr(project.advances).at(-1)).at), 1_000);
+  publish(1, publishedAt);
+  writeFileSync(join(dir, 'parts-owner.txt'), 'The Parts set shown in Review is ready.\n');
+  if (signed) {
+    const original = sign(offset(publishedAt, 1_000), publishedAt);
+    expect(original.code, original.stderr).toBe(0);
+    const signoff = JSON.parse(original.stdout) as JsonObject;
+    expect(obj(arr(load(join(dir, 'project.json')).signoffs).at(-1))).toEqual(signoff);
+    expect(signoff.parts_publication).toBeUndefined();
+  }
+  return { dir, publish, write, sign };
+}
+
+function stagePartsChange(dir: string, change: 'names' | 'png' | 'manifest'): void {
+  const staged = join(dir, PARTS_STAGING);
+  cpSync(join(dir, 'outputs/parts'), staged, { recursive: true });
+  const manifestPath = join(staged, 'rig/parts.json');
+  const manifest = load(manifestPath);
+  const renamed = new Map([['lantern', 'renamed_lantern'], ['torso', 'renamed_torso']]);
+  const paths = new Map<string, string>();
+  if (change === 'names') {
+    for (const part of arr(manifest.parts).map(obj)) part.name = renamed.get(String(part.name)) ?? part.name!;
+    for (const [from, to] of renamed) {
+      paths.set(`parts/${from}.png`, `parts/${to}.png`);
+      renameSync(join(staged, `rig/parts/${from}.png`), join(staged, `rig/parts/${to}.png`));
+    }
+    save(manifestPath, manifest);
+  } else if (change === 'png') {
+    const lantern = arr(manifest.parts).map(obj).find(part => String(part.name).endsWith('lantern'))!;
+    cpSync(join(staged, 'rig/parts/face.png'), join(staged, `rig/parts/${String(lantern.name)}.png`));
+  } else appendFileSync(manifestPath, '\n');
+
+  // These receipt rows seal only the controlled fixture files. The report's
+  // passing status and producer measurement fields come from the fixture.
+  const runFile = join(staged, 'run.json');
+  const receipt = load(runFile);
+  for (const row of arr(receipt.outputs).map(obj)) {
+    const path = String(row.path);
+    const renamedPath = path.startsWith('rig/') ? paths.get(path.slice(4)) : undefined;
+    if (renamedPath) row.path = `rig/${renamedPath}`;
+    row.sha256 = binding(staged, String(row.path)).sha256;
+  }
+  save(runFile, receipt);
+  const reportPath = join(staged, 'check/parts-check.json');
+  const report = load(reportPath);
+  for (const row of arr(report.inputs).map(obj)) {
+    row.path = paths.get(String(row.path)) ?? row.path!;
+    if (row.status === 'read') row.sha256 = binding(staged, `rig/${String(row.path)}`).sha256;
+  }
+  if (change === 'names') {
+    const names = obj(report.parts);
+    names.primary = arr(names.primary).map(name => renamed.get(String(name)) ?? name);
+  }
+  save(reportPath, report);
+}
+
+const offset = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
+
+test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as const)('signed Parts publication parity for %s', change => {
+  const { dir, publish, write, sign } = partsPublicationFixture(change !== 'unsigned publication');
+  expectClean(dir, { record: 'current.rig' });
+  const cutoff = CURRENT_PARTS_PUBLICATION_SINCE;
+  const at = change === 'historical' ? offset(cutoff, -1) : cutoff;
+  stagePartsChange(dir, change === 'historical' || change === 'unsigned publication' ? 'names' : change);
+  const recorded = write(at, 'record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG);
+  expect(recorded.code, recorded.stderr).toBe(0);
+
+  if (change === 'manifest' || change === 'historical' || change === 'unsigned publication') {
+    const report = checkedWithoutRefusals(dir);
+    const findings = report.warnings.filter(finding => finding.code === PARTS_PUBLICATION.code);
+    expect(findingKeys(findings)).toEqual(change === 'historical' ? [PARTS_PUBLICATION] : []);
+    expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
+    return;
+  }
+  const finding = expectParity(dir, [PARTS_PUBLICATION]).refusals[0]!;
+  expect(finding.message).toContain(change === 'names'
+    ? 'Added (2): ["renamed_lantern","renamed_torso"]. Removed (2): ["lantern","torso"]. Changed pixels (0): [].'
+    : 'Added (0): []. Removed (0): []. Changed pixels (1): ["lantern"].');
+  if (change !== 'names') return;
+
+  const publishedAt = offset(at, 2_000);
+  const publication = publish(2, publishedAt);
+  const pending = expectParity(dir, [PARTS_PUBLICATION]).refusals[0]!;
+  expect(pending.message).toContain(`structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication ${publication}`);
+  const snapshot = write(offset(at, 3_000), 'structure-snapshot');
+  expect(snapshot.code, snapshot.stderr).toBe(0);
+  const standalone = sign(offset(at, 4_000), publishedAt);
+  expect(standalone.code, standalone.stderr).toBe(0);
+  expectParity(dir, [PARTS_PUBLICATION]);
+  const projectPath = join(dir, 'project.json');
+  const before = readFileSync(projectPath);
+  const early = sign(offset(at, 5_000), offset(publishedAt, -1), '--parts-publication', publication);
+  expect(early.code, early.stderr).toBe(1);
+  expect(early.stderr).toContain('SIGNOFF_PARTS_PUBLICATION_INVALID');
+  expect(readFileSync(projectPath)).toEqual(before);
+  const relayed = sign(offset(at, 5_000), publishedAt, '--parts-publication', publication);
+  expect(relayed.code, relayed.stderr).toBe(0);
+  checkedWithoutRefusals(dir);
+  expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
+
+  // A later edit is measured from the explicitly signed set, even in a clone
+  // whose owner-only publication receipts were left behind.
+  rmSync(jobPrivateRoot(dir), { recursive: true });
+  stagePartsChange(dir, 'png');
+  const later = write(offset(at, 6_000), 'record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG);
+  expect(later.code, later.stderr).toBe(0);
+  expect(expectParity(dir, [PARTS_PUBLICATION]).refusals[0]?.message).toContain(`signed Parts publication ${publication}`);
+}, 30_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');

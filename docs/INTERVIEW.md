@@ -57,14 +57,15 @@ when `motion` advances directly to `accepted`.
   the registered painting or its selected, verified opaque working copy,
   whichever produced the layers.
 
-  For authored layers, run `rig-parts layers --export <folder> <PSD>` and record
-  the export with `rig-create derived add --source <PSD> --file <folder>`.
-  Parts' `layers.json` carries no source path or hash. Use the PSD from the
-  export invocation, or export again to a fresh folder if the source cannot be
-  confirmed. The derived record binds the PSD and the run files by hash and
-  satisfies the planned step. The flattened painting passed to Parts
-  `assemble --source` is the assembly reference. See Parts 2.74.0's
-  [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  For authored layers, register the PSD with `rig-create input add <PSD>
+  --origin <origin>`, then run `rig-parts layers --export <folder> <PSD>` and
+  record the export with `rig-create derived add --source <PSD> --file <folder>`.
+  Parts' `layers.json` carries no source path, hash, or input format. Use the
+  PSD from the export invocation, or export again to a fresh folder if the
+  source cannot be confirmed. The PSD path and hash must match the input
+  registration. The derived record binds the run files by hash. The flattened
+  painting passed to Parts `assemble --source` is the assembly reference.
+  See Parts 2.74.0's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
   and [The correction loop](https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#the-correction-loop-issue-359).
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run

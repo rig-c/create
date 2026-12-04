@@ -249,6 +249,12 @@ export function authoredLayersSource(entry: JsonObject): FileBinding | undefined
   }
 }
 
+export function registeredLayersPsdPath(dir: string, project: JsonObject, source: FileBinding): string | undefined {
+  const path = relative(dir, resolve(dir, source.path)).split(sep).join('/');
+  if (asArray(project.inputs).some(input => isObject(input) && input.path === path
+    && hex(input.sha256) && input.sha256.toLowerCase() === source.sha256)) return path;
+}
+
 function hasPsdHeader(bytes: Buffer): boolean {
   return bytes.length >= 26 && bytes.toString('ascii', 0, 4) === '8BPS' && bytes.readUInt16BE(4) === 1;
 }
@@ -287,8 +293,8 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
     const fromPainting = sources.every(source => isObject(source) && typeof source.path === 'string' && hex(source.sha256)
       && paintings.get(resolve(ctx.dir, source.path)) === source.sha256.toLowerCase());
     const psd = authoredLayersSource(entry);
-    if (!fromPainting && psd === undefined) continue;
-    const psdPath = psd && relative(ctx.dir, resolve(ctx.dir, psd.path)).split(sep).join('/');
+    const psdPath = psd && registeredLayersPsdPath(ctx.dir, ctx.project, psd);
+    if (!fromPainting && psdPath === undefined) continue;
     // The existing run check binds every member, including this report. Read its
     // wrapper shape only; Parts owns interpretation of layers and measurements.
     const members = new Map(asArray(entry.members).filter(isObject).map(member => [member.path, member.sha256]));
@@ -419,10 +425,15 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const instant = new Date(now);
     entry.at = Number.isFinite(instant.getTime()) ? instant.toISOString() : null;
     const entries = asArray(project.derived);
+    const path = `derived[${entries.length}]`;
     const ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'> = { dir, refusals: [], warnings: [] };
-    checkPreparedInput(ctx, entry, `derived[${entries.length}]`);
+    checkPreparedInput(ctx, entry, path);
     const finding = ctx.refusals[0];
     if (finding) refuse(finding.code, finding.message);
+    const psd = authoredLayersSource(entry);
+    if (psd && registeredLayersPsdPath(dir, project, psd) === undefined) {
+      refuse('DERIVED_PSD_SOURCE_UNREGISTERED', `${path}.source.path: '${psd.path}' does not match a registered inputs path and sha256. Register the PSD with rig-create input add or restore the registered bytes before retrying.`);
+    }
     project.derived = [...entries, entry];
     const extraReceiptFiles = derivedReceiptExtraBindings(entry, receiptReport);
     const relSources = sources.map(toRel);

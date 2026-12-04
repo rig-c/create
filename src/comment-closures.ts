@@ -33,9 +33,6 @@ const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
 export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
-export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
-export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
-export const OUTPUT_COMMENT_DISPOSITION_SINCE = '2026-12-04T04:00:00Z';
 
 export type CommentStatus = 'current' | 'earlier';
 
@@ -50,6 +47,7 @@ export interface CommentClosure {
   readonly by: string;
   readonly at: string;
   readonly after: CommentFileBinding[];
+  readonly response_scope_required?: true;
   readonly no_change?: true;
   readonly reason?: string;
 }
@@ -308,10 +306,11 @@ export function checkCommentClosures(
     const path = `${fieldName}[${index}]`;
     collect(path, () => {
       if (!isObject(row)) invalid(path, 'expected a closure object');
-      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', ...ownerReplyFields]);
+      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', 'response_scope_required', ...ownerReplyFields]);
       if (Object.keys(row).some(key => !allowed.has(key))
         || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment) || row.comment < 0
         || !hex64(row.act_sha256) || !(clock(row.at) <= now)
+        || ('response_scope_required' in row && (row.response_scope_required !== true || row.no_change !== undefined))
         || (row.no_change === undefined && (row.by !== 'agent' || ownerReplyFields.some(key => key in row)))
         || (row.no_change === undefined && row.reason !== undefined && !nonblank(row.reason))) {
         invalid(path, 'invalid closure identity, actor, reason or clock');
@@ -377,11 +376,11 @@ export function checkCommentClosures(
         const bindingPath = `${path}.after[${bindingIndex}]`;
         const unattested = binding.path.startsWith('evidence/comments/');
         const code = unattested ? unattestedCode : unrelatedCode;
-        const since = unattested ? COMMENT_CLOSURE_RESPONSE_SINCE : COMMENT_CLOSURE_AFTER_SINCE;
         const detail = unattested ? 'has only an evidence/comments/ path as closure evidence for' : 'is unrelated to';
         const message = `project.json.${bindingPath}: ${binding.path} ${detail} comments[${row.comment}]; bind a changed file shown in its view or from a later recorded rebuild of the same output, or relay the owner's answer before closing without a change`;
-        if (writing || closureAt >= Date.parse(since)) refuse(code, message);
-        legacyWarnings.push({ code, path: bindingPath, message });
+        if (writing || row.response_scope_required === true) refuse(code, message);
+        legacyWarnings.push({ code, path: bindingPath,
+          message: `project.json.${bindingPath}: an earlier release recorded ${binding.path} as closure evidence for comments[${row.comment}]. Nothing needs doing.` });
       }
       warnings.push(...legacyWarnings);
       closed.add(row.comment);
@@ -463,19 +462,21 @@ export function prepareCommentClosure(
     relay = { ...record, answers_comment: input.ownerOptions['--answers-comment'] ?? null };
   }
 
+  const existing = asArray(project[fieldName])[existingIndex];
   const semantic = {
     comment: input.comment,
     act_sha256: input.actSha256,
     by: input.by,
     ...relay,
     after: parsed,
+    ...(!input.noChange && (existingIndex < 0 || (isObject(existing) && existing.response_scope_required === true))
+      ? { response_scope_required: true as const } : {}),
     ...(input.noChange ? { no_change: true as const } : {}),
     ...(input.reason === undefined ? {} : { reason: input.reason }),
   };
 
   if (existingIndex >= 0) {
-    const existing = asArray(project[fieldName])[existingIndex] as JsonObject;
-    const { at, ...previous } = existing;
+    const { at, ...previous } = existing as JsonObject;
     if (!equal(previous, semantic)) {
       invalid(`${fieldName}[${existingIndex}]`, `comments[${input.comment}] already has a different closure`);
     }
@@ -548,6 +549,10 @@ function commentCloseMoves(dir: string, view: NextComment, quote: (value: string
 
 export function isOpenOutputCommentFinding(finding: Finding): boolean {
   return finding.code === 'OUTPUT_COMMENT_OPEN';
+}
+
+export function isCommentClosureWarning(finding: Finding): boolean {
+  return finding.code === unrelatedCode || finding.code === unattestedCode || finding.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
 }
 
 export function openOutputCommentFinding(dir: string, comments: readonly NextComment[]): Finding | undefined {

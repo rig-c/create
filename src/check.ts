@@ -10,7 +10,7 @@ import { collectBarAmendments, effectiveBar, producerBarFinding } from './plan-b
 import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, projectCommentViews, type NextComment } from './comment-closures.ts';
 import { checkStandingReviewComments } from './check-review-comments.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
@@ -1422,10 +1422,9 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (open) {
     if (stage === 'accepted') {
       const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-      const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
-      const at = options.forwardWrite ? options.now : acceptedAt;
-      if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
-      else warnings.push(open);
+      if (options.forwardWrite || (isObject(acceptance) && 'comment_dispositions' in acceptance)) refusals.unshift(open);
+      else warnings.push({ ...open,
+        message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional. Nothing needs doing.` });
     } else warnings.push(open);
   }
   if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {

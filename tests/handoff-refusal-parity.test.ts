@@ -79,7 +79,7 @@ function findingKeys(findings: FindingKey[]): FindingKey[] {
 
 function checkedWithoutRefusals(dir: string): CheckReport {
   const checked = check(dir);
-  expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+  expect(checked.code, checked.stdout || checked.stderr).toBe(0);
   const report = JSON.parse(checked.stdout) as CheckReport;
   expect(report).toMatchObject({ ok: true, refusals: [] });
   return report;
@@ -273,10 +273,8 @@ const currentCases: [string, (dir: string, project: JsonObject) => void, Finding
   ['invalid comment closure', (dir, project) => {
     const actSha = retainComment(dir, project, 'rig', NOW);
     project.comment_closures = [{ ...keepComment(actSha), reason: '' }];
+    obj(arr(project.advances).at(-1)).comment_dispositions = [];
   }, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: 'comment_closures[0]' }]],
-  ['open output comment after acceptance', (dir, project) => {
-    retainComment(dir, project, 'rig', NOW);
-  }, [OPEN_COMMENT]],
   ['Parts membership on a stamped rig', (dir, project) => {
     plantPartsMembership(dir, project);
     setRigPartsPublicationStamp(dir, project, true);
@@ -561,6 +559,8 @@ test('#1486 handoff and check key an unapproved no-change closure on its writer,
   expect(handedOff.code, handedOff.stderr).toBe(0);
   expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
 
+  // A stamped acceptance also requires a disposition for the comment.
+  obj(arr(project.advances).at(-1)).comment_dispositions = [];
   // The owner-reply writer's fields without valid authority refuse at any date.
   project.comment_closures = [{
     ...earlier, by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
@@ -760,7 +760,7 @@ test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check
   expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
 }, 15_000);
 
-test('#1489 an open output comment warns on check and direction advance while handoff refuses', () => {
+test('#1489 #1512 an open output comment warns on check, direction advance and handoff', () => {
   // Keep the answered post choice so check can isolate the open comment after the move.
   const dir = fixture(retainMotionBoundary, 'example-current/project.json');
   expectClean(dir, { record: 'current.rig' });
@@ -776,7 +776,7 @@ test('#1489 an open output comment warns on check and direction advance while ha
   const text = cli(dir, 'interview', '--check');
   expect(text.code, text.stderr || text.stdout).toBe(0);
   expect(text.stdout).toMatch(/^open output comments: /m);
-  expectHandoffOnlyRefusal(dir, OPEN_COMMENT.code, 'project.json.comments[0]:');
+  expect(expectClean(dir, { record: 'current.rig' }).handoffReport.warnings).toContainEqual(expect.objectContaining(OPEN_COMMENT));
 
   const advanced = cli(dir, 'advance', 'direction', '--json');
   expect(advanced.code, advanced.stderr || advanced.stdout).toBe(0);
@@ -790,7 +790,45 @@ test('#1489 an open output comment warns on check and direction advance while ha
   expect(direction.stage).toBe('direction');
   expect(findingKeys(direction.warnings)).toContainEqual(OPEN_COMMENT);
   expect(direction.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+  expect(expectClean(dir, { record: 'current.rig' }).handoffReport.warnings).toContainEqual(expect.objectContaining(OPEN_COMMENT));
 }, 15_000);
+
+test.each([
+  ['open acceptance', '', OPEN_COMMENT],
+  ['unrelated closure', 'response.txt', { code: 'COMMENT_CLOSURE_AFTER_UNRELATED', path: 'comment_closures[0]' }],
+  ['unattested closure', 'evidence/comments/response.txt', { code: 'COMMENT_CLOSURE_RESPONSE_UNATTESTED', path: 'comment_closures[0]' }],
+] as const)('#1512 a 3.0.0 %s warns after the old cutoffs in check and handoff', (_name, path, finding) => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const acceptance = obj(arr(project.advances).at(-1));
+  delete acceptance.comment_dispositions;
+  expect(Date.parse(String(acceptance.at))).toBeGreaterThan(Date.parse('2026-12-04T04:00:00Z'));
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString());
+  if (path) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), 'Synthetic response.\n');
+    project.comment_closures = [{ comment: 0, act_sha256: actSha, by: 'agent', at: NOW, after: [binding(dir, path)] }];
+  }
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const warning = expect.objectContaining({ code: finding.code,
+    path: path ? `${finding.path}.after[0]` : finding.path });
+  expect(checkReport.warnings).toContainEqual(warning);
+  expect(handoffReport.warnings).toContainEqual(warning);
+  expect(checkReport.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: Boolean(path) }));
+  expect(checkReport.warnings.find(row => row.code === finding.code)?.message).toContain('Nothing needs doing.');
+
+  acceptance.comment_dispositions = [];
+  if (path) obj(arr(project.comment_closures)[0]).response_scope_required = true;
+  save(file, project);
+  expectParity(dir, path ? [OPEN_COMMENT, finding] : [OPEN_COMMENT]);
+  if (path) {
+    obj(arr(project.comment_closures)[0]).after = [];
+    save(file, project);
+    expectParity(dir, [OPEN_COMMENT, { code: 'COMMENT_CLOSURE_INVALID', path: finding.path }]);
+  }
+});
 
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {
   const dir = join(tempDir(), 'project');
@@ -982,6 +1020,10 @@ describe('#1490 recorded Review comment closure', () => {
 
   beforeAll(async () => {
     dir = copyAcceptedProject(root);
+    const file = join(dir, 'project.json');
+    const project = load(file);
+    obj(arr(project.advances).at(-1)).comment_dispositions = [];
+    save(file, project);
     const current = join(dir, 'outputs/direction');
     const staged = join(dir, 'outputs/direction.next');
     cpSync(current, staged, { recursive: true });

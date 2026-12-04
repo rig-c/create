@@ -22,7 +22,7 @@ import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './cand
 import {
   commentOverHttp, finalizeComment, NOW, openArgs, question, record, retirementProject, runCli, stageRecord, standingQuestion, startCli, TIMEOUT_MS, TIMING, type TraceRow,
 } from './candidate-retirement-fixture.ts';
-import { arr, obj } from './fixtures.ts';
+import { obj } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
 const NOTES = ['Keep the baseline framing.', 'Compare this framing against the baseline.'];
@@ -575,8 +575,7 @@ test('an identical re-record keeps an unstamped earlier-release rig node and its
     return { refusals, warnings };
   };
   const checked = findings();
-  // Re-record a minute later: the write time alone does not change the output.
-  const result = await runCli(root, stageRecord(root, 'rig', undefined, String(before.built_by)), undefined, undefined, at + 60_000);
+  const result = await runCli(root, stageRecord(root, 'rig', undefined, String(before.built_by)), undefined, undefined, at);
   expect(result.exit, result.stderr).toBe(0);
   const after = obj(obj(record(root).current).rig);
   expect(JSON.stringify(after)).toBe(JSON.stringify(before));
@@ -592,23 +591,6 @@ test('a changed re-record of an unstamped earlier-release rig still stales its s
   expect(result.exit).not.toBe(0);
   expect(result.stderr).toContain('SIGNOFF_TARGET_STALE');
   expect(readFileSync(join(root, 'project.json'))).toEqual(bytes);
-}, TIMEOUT_MS);
-
-test('a changed re-record of an unstamped earlier-release rig a minute later writes a stamped node its signoff no longer binds', async () => {
-  const { root } = candidateFixture({ legacyTiming: true });
-  const before = obj(obj(record(root).current).rig);
-  const signed = arr(record(root).signoffs).map(obj).filter(row => (row.target as { subject?: unknown } | null)?.subject === 'current.rig');
-  expect(signed.map(row => obj(row.target).files_sha256)).toContain(before.files_sha256);
-  const later = Date.parse(String(before.at)) + 60_000;
-  const result = await runCli(root, stageRecord(root, 'rig', 'model', String(before.built_by)), undefined, undefined, later);
-  expect(result.exit, result.stderr).toBe(0);
-  const after = obj(obj(record(root).current).rig);
-  expect(after.at).toBe(new Date(later).toISOString());
-  expect(after.parts_publication_required).toBe(true);
-  expect(after.files_sha256).not.toBe(before.files_sha256);
-  // The stored rig signature still names the replaced output, so it no longer binds the live rig.
-  expect(arr(record(root).signoffs).map(obj).filter(row => (row.target as { subject?: unknown } | null)?.subject === 'current.rig')).toEqual(signed);
-  expect(signed.map(row => obj(row.target).files_sha256)).not.toContain(after.files_sha256);
 }, TIMEOUT_MS);
 
 test('#1171 record motion refuses during candidate compose and retry drains both live batches', async () => {

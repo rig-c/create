@@ -965,7 +965,7 @@ test('#1370 job acts and next show the pending comment and next drops it after i
     };
     expect(observed).toEqual({ jobActs: true, nextJson: true, nextText: true });
     const field = `review_comments[${actId}]`;
-    const read = `rig-create job acts ${shellWord(root)}`;
+    const read = `rig-create job acts ${shellWord(root)} --json --omit-images`;
     const nextReport = JSON.parse(nextJson.stdout);
     expect(nextReport.awaits).toContain(field);
     expect(nextReport.moves.filter((move: { field: string }) => move.field === field)).toEqual([

@@ -474,7 +474,8 @@ test.each([false, true])('historical checkpoint requirement survives reopen and 
   expect(step(read(dir), 'seethrough').status_history).toEqual(oldHistory);
   expect(obj(arr(oldHistory)[2]).checkpoint_required).toBe(false);
   status(dir, 'seethrough', 'in-progress');
-  status(dir, 'seethrough', 'done');
+  // This legacy project has no bound Layers; it completes See-through as an earlier release did.
+  completeSeethroughAsEarlierRelease(dir, testClock.now());
   expect(codes(dir)).toEqual([]);
   expect(obj(arr(step(read(dir), 'seethrough').status_history).at(-1))).toEqual({ schema: 'rig-create/step-status@2',
     from_status: 'in-progress', status: 'done', by: 'agent', at: testClock.iso() });

@@ -6,7 +6,7 @@ import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
-import { derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
+import { derivedStatusReader, derivedStepKind, isCompactPlanStep, usesDerivedPlan } from './derived-plan.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, STAGE_VALUES, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
 import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from './amend.ts';
@@ -465,9 +465,10 @@ const eventTime = (value: Json | undefined): number => Date.parse(String(value))
 
 /**
  * Advances and reopens must chain from the initial stage, and each step's status_history must chain from
- * pending through reopen and amendment resets to its current status. A reopen's steps_before must hold the
- * chained status at the reopen. A break is dated by the latest recorded event the unrecorded move must follow,
- * so a later writer entry does not turn an older hand move into a refusal.
+ * pending through reopen and amendment resets to the row's status. An omitted status on an explicitly
+ * tracked row means pending. A reopen's steps_before must hold the chained status at the reopen.
+ * A break is dated by the latest recorded event the unrecorded move must follow, so a later writer entry
+ * does not turn an older hand move into a refusal.
  */
 export function checkProgressLinkage(ctx: Ctx): void {
   const since = Date.parse(PROGRESS_HISTORY_SINCE);
@@ -568,7 +569,8 @@ export function checkProgressLinkage(ctx: Ctx): void {
       previous = Math.max(previous, at);
     }
     possible = reset(possible, previous, Infinity);
-    const current = step.record.status === undefined ? 'pending' : step.record.status;
+    const { status } = step.record;
+    const current = status === undefined && !isCompactPlanStep(ctx.project, step.record) ? 'pending' : status;
     if (typeof current === 'string' && RECORDED_STEP_STATUSES.includes(current as RecordedStepStatus) && !possible.has(current)) {
       push('STEP_STATUS_UNLINKED', `${step.path}.status`, `${current} is not the status its last status_history entry recorded (${[...possible].join(' or ')})`, after(Infinity, previous));
     }

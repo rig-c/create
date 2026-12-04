@@ -1,5 +1,5 @@
 import { collectBarAmendments } from './plan-bar-amendments.ts';
-import { derivedPlanFields, derivedStatusReader } from './derived-plan.ts';
+import { derivedPlanFields, derivedStatusReader, isCompactPlanStep } from './derived-plan.ts';
 import { checkpointGeneration, planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -24,8 +24,8 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   --physics-required | --no-physics-required (declare true or false on the rig constraints row)
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
-  For routine rows in newly created projects use plan add <id> [<dir>] --by <drafter>.
-  For authored rows, add and replace require the phase, order, does, produces, rests-on and bar fields.
+  For routine rows in newly created projects use plan add or replace <id> [<dir>] --by <drafter>.
+  Routine rows omit status. For authored rows, add and replace require the phase, order, does, produces, rests-on and bar fields.
   Revise preserves the id and can update individual authored fields, including --bar on authored rows.
   For a derived routine row (such as constraints), revise refuses --does, --produces and --bar.
   Use plan bar-amend to record owner changes to a derived routine row's execution bar.
@@ -182,11 +182,16 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         plan.replaced = [...asArray(plan.replaced), { step: structuredClone(previous), sha256: stepHash(previous),
           action: action === 'revise' ? 'revised' : 'removed', at, by: opts['--by']!, ...(action === 'revise' ? { reason: revisionReason } : {}) }];
         const index = steps.indexOf(previous);
-        // Revision carries any historical checkpoint bytes and status history on the row.
-        if (action === 'revise') steps[index] = { ...previous, ...patch, drafted_at: at };
-        else steps.splice(index, 1);
+        if (action === 'revise') {
+          // Keep checkpoint bytes and execution history, including the status of explicitly tracked rows.
+          const revised: JsonObject = { ...previous, ...patch, drafted_at: at };
+          if (isCompactPlanStep(next, revised)) delete revised.status;
+          steps[index] = revised;
+        } else steps.splice(index, 1);
       }
-      if (action === 'add' || action === 'replace') steps.push({ id: id!, ...patch, status: 'pending', drafted_at: at });
+      if (action === 'add' || action === 'replace') {
+        steps.push({ id: id!, ...patch, ...(derived ? {} : { status: 'pending' }), drafted_at: at });
+      }
       if (action === 'add' || action === 'replace' || (action === 'revise' && patch.order !== undefined)) {
         steps.sort((a, b) => Number(a.order) - Number(b.order));
       }

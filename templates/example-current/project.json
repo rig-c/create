@@ -2,7 +2,7 @@
   "schema": "rig-create/project@0",
   "corrections_contract": {
     "schema": "rig-create/corrections@1",
-    "adopted_at": "2026-12-04T05:00:01.000Z"
+    "adopted_at": "2026-12-04T02:00:01.000Z"
   },
   "corrections": [],
   "name": "example-current",
@@ -21,33 +21,33 @@
       "stage": "parts-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-12-04T05:00:10.000Z",
+      "at": "2026-12-04T02:00:10.000Z",
       "verbatim": "I approve the synthetic parts-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-12-04T05:00:09.000Z",
+      "said_at": "2026-12-04T02:00:09.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "49fa5da309414726d27869cc0b23a1bf23bbedce1186de401f2f98d472240928",
+        "record_sha256": "c61628e14ee9ecd5617459acb4fdfd435dd98d4e56db27222cd345d8bc5b0383",
         "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/49fa5da309414726d27869cc0b23a1bf23bbedce1186de401f2f98d472240928.json",
-        "sha256": "664086dd720bfc389d0f8e13d01ee50d7429fe5e2bcfe9d4012ad782eb084abc"
+        "path": "evidence/structure/current-parts/c61628e14ee9ecd5617459acb4fdfd435dd98d4e56db27222cd345d8bc5b0383.json",
+        "sha256": "add7cc1301191a74c2051eeb477502ecd270d449e0b19a58368b5a14f7345e3d"
       }
     },
     {
       "stage": "rig-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-12-04T05:00:22.000Z",
+      "at": "2026-12-04T02:00:22.000Z",
       "verbatim": "I approve the synthetic rig-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-12-04T05:00:21.000Z",
+      "said_at": "2026-12-04T02:00:21.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "c640962809e60715a84264e516470293778fbda8a87e2408575eac12b195b84a",
+        "record_sha256": "015e9c004eeb20a66ee4c9cd8646210df37ae3037b8dc81f6251c4dd5a97fff4",
         "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
       }
     },
@@ -55,14 +55,14 @@
       "stage": "direction-review",
       "checkpoint": null,
       "by": "owner",
-      "at": "2026-12-04T05:00:33.000Z",
+      "at": "2026-12-04T02:00:33.000Z",
       "verbatim": "I approve the synthetic direction-review work as presented.\n",
       "source": "owner chat, relayed",
-      "said_at": "2026-12-04T05:00:32.000Z",
+      "said_at": "2026-12-04T02:00:32.000Z",
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "75fcb6dec862c24090cddc9493294f67147c9eeea33ae6ae61fcddb57d3ae56b",
+        "record_sha256": "0fd46a1ca12b18f5649c6963b4c381d3f12befa6c6dba73ecea4e1141631e132",
         "files_sha256": "25bb018ba530768aac86ac3cf38378064c957a9d7a350ad59f58343c6ecbb72a"
       }
     }
@@ -85,7 +85,7 @@
         "answer": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-12-04T05:00:03.000Z",
+          "at": "2026-12-04T02:00:03.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "parts",
@@ -94,7 +94,7 @@
           "plan_quote": "Build a standing idle character.",
           "agent_decision": {
             "by": "agent",
-            "at": "2026-12-04T05:00:03.000Z",
+            "at": "2026-12-04T02:00:03.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": "character.idle"
           }
@@ -160,7 +160,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-12-04T05:00:04.000Z",
+          "at": "2026-12-04T02:00:04.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "parts",
@@ -199,7 +199,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-12-04T05:00:04.000Z",
+            "at": "2026-12-04T02:00:04.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {
               "project": "core"
@@ -245,7 +245,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-12-04T05:00:15.000Z",
+          "at": "2026-12-04T02:00:15.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "rigging",
@@ -268,7 +268,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-12-04T05:00:15.000Z",
+            "at": "2026-12-04T02:00:15.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {}
           }
@@ -314,7 +314,7 @@
         "guide": {
           "delegated": true,
           "by": "agent",
-          "at": "2026-12-04T05:00:14.000Z",
+          "at": "2026-12-04T02:00:14.000Z",
           "source": "step plan",
           "step_plan": {
             "step": "rigging",
@@ -329,7 +329,7 @@
           ],
           "agent_decision": {
             "by": "agent",
-            "at": "2026-12-04T05:00:14.000Z",
+            "at": "2026-12-04T02:00:14.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
             "value": {
               "mode": "fixed"
@@ -380,14 +380,14 @@
           "guide": {
             "delegated": false,
             "by": "owner",
-            "at": "2026-12-04T05:00:28.000Z",
+            "at": "2026-12-04T02:00:28.000Z",
             "verbatim": "Keep the proposed post_composition\nUse the proposed value.",
             "source": "owner chat, relayed",
             "choice": {
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "cdd88519cdd7fee3bca6a79926dc3feeafdc1944b8919479042d39a7c45f68da"
+                "sha256": "8de4bf1bd691d35b33304ebbada2156bd61237f7a9653a15376d2762a6e32c36"
               },
               "picks": [
                 {
@@ -407,7 +407,7 @@
               }
             ],
             "owner_words": "Choose the centered synthetic take.",
-            "said_at": "2026-12-04T05:00:27.000Z",
+            "said_at": "2026-12-04T02:00:27.000Z",
             "relayed_by": "example-agent",
             "value": {
               "compose": {
@@ -446,8 +446,8 @@
     },
     "order": {
       "spec": "rig-create/stage-order@2",
-      "adopted_at": "2026-12-04T05:00:01.000Z",
-      "choices_adopted_at": "2026-12-04T05:00:01.000Z"
+      "adopted_at": "2026-12-04T02:00:01.000Z",
+      "choices_adopted_at": "2026-12-04T02:00:01.000Z"
     },
     "step_plans": [
       {
@@ -463,7 +463,7 @@
           }
         ],
         "by": "agent",
-        "at": "2026-12-04T05:00:02.000Z",
+        "at": "2026-12-04T02:00:02.000Z",
         "feedback": []
       },
       {
@@ -479,7 +479,7 @@
           }
         ],
         "by": "agent",
-        "at": "2026-12-04T05:00:12.000Z",
+        "at": "2026-12-04T02:00:12.000Z",
         "feedback": []
       },
       {
@@ -495,7 +495,7 @@
           }
         ],
         "by": "agent",
-        "at": "2026-12-04T05:00:13.000Z",
+        "at": "2026-12-04T02:00:13.000Z",
         "feedback": []
       },
       {
@@ -511,14 +511,14 @@
           }
         ],
         "by": "agent",
-        "at": "2026-12-04T05:00:25.000Z",
+        "at": "2026-12-04T02:00:25.000Z",
         "feedback": []
       }
     ]
   },
   "plan": {
     "drafted_by": "agent",
-    "drafted_at": "2026-12-04T05:00:06.000Z",
+    "drafted_at": "2026-12-04T02:00:06.000Z",
     "steps": [
       {
         "id": "seethrough",
@@ -528,8 +528,7 @@
           "seethrough"
         ],
         "bar": "Record a valid current.parts output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:05.000Z"
+        "drafted_at": "2026-12-04T02:00:05.000Z"
       },
       {
         "id": "assemble",
@@ -539,8 +538,7 @@
           "assemble"
         ],
         "bar": "Record a valid current.parts output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:06.000Z"
+        "drafted_at": "2026-12-04T02:00:06.000Z"
       },
       {
         "id": "bones",
@@ -550,8 +548,7 @@
           "bones"
         ],
         "bar": "Record a valid current.rig output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:16.000Z"
+        "drafted_at": "2026-12-04T02:00:16.000Z"
       },
       {
         "id": "meshes",
@@ -561,8 +558,7 @@
           "meshes"
         ],
         "bar": "Record a valid current.rig output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:17.000Z"
+        "drafted_at": "2026-12-04T02:00:17.000Z"
       },
       {
         "id": "constraints",
@@ -573,8 +569,7 @@
           "constraints"
         ],
         "bar": "Record a valid current.rig output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:18.000Z"
+        "drafted_at": "2026-12-04T02:00:18.000Z"
       },
       {
         "id": "motion",
@@ -584,8 +579,7 @@
           "motion"
         ],
         "bar": "Record a valid current.motion output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:19.000Z"
+        "drafted_at": "2026-12-04T02:00:19.000Z"
       },
       {
         "id": "composition",
@@ -595,11 +589,10 @@
           "post_composition"
         ],
         "bar": "Record a valid current.direction output for this step.",
-        "status": "pending",
-        "drafted_at": "2026-12-04T05:00:29.000Z"
+        "drafted_at": "2026-12-04T02:00:29.000Z"
       }
     ],
-    "rigging_drafted_at": "2026-12-04T05:00:19.000Z"
+    "rigging_drafted_at": "2026-12-04T02:00:19.000Z"
   },
   "split": {
     "label_values": [
@@ -620,14 +613,14 @@
       "sha256": "02e6ea41dfec89a7eced0f66b98e0fea048846c6f4174fa1cc7631fe360e614f",
       "bytes": 421,
       "origin": "Synthetic geometric painting.",
-      "at": "2026-12-04T05:00:01.000Z"
+      "at": "2026-12-04T02:00:01.000Z"
     },
     {
       "path": "inputs/background.png",
       "sha256": "c180182b6666fb4d90d4f91e210bda103a4081f1ad7c45006db392fa6c4eaf36",
       "bytes": 300,
       "origin": "Synthetic backdrop from Parts assemble.",
-      "at": "2026-12-04T05:00:26.000Z"
+      "at": "2026-12-04T02:00:26.000Z"
     }
   ],
   "fix_ledger": [],
@@ -670,19 +663,19 @@
         }
       ],
       "sha256": "dfc3111754d02e77b34a8bdc65ab555d81e732ac56472cd8dfe45e1e67f0c6da",
-      "at": "2026-12-04T05:00:07.000Z"
+      "at": "2026-12-04T02:00:07.000Z"
     }
   ],
   "archive": null,
   "notes": [],
-  "created_at": "2026-12-04T05:00:01.000Z",
+  "created_at": "2026-12-04T02:00:01.000Z",
   "owner": {
     "language": "en"
   },
   "painting": "inputs/painting.png",
   "current": {
     "parts": {
-      "at": "2026-12-04T05:00:08.000Z",
+      "at": "2026-12-04T02:00:08.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/parts": "2.74.0"
@@ -755,7 +748,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "ece5cb88d9520513775bac48a2b2fb868c5a9868789771f472d7cc8d41df8701",
+          "sha256": "f8d20ca700c9fad39f421a231d6fc3be541956e63e7ac25efbd49116f9d7c64d",
           "bytes": 3012
         }
       ],
@@ -800,7 +793,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "ece5cb88d9520513775bac48a2b2fb868c5a9868789771f472d7cc8d41df8701"
+        "sha256": "f8d20ca700c9fad39f421a231d6fc3be541956e63e7ac25efbd49116f9d7c64d"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -808,7 +801,7 @@
       }
     },
     "rig": {
-      "at": "2026-12-04T05:00:21.000Z",
+      "at": "2026-12-04T02:00:21.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/parts": "2.74.0",
@@ -822,7 +815,7 @@
         },
         {
           "path": "outputs/rig/check/build/run.json",
-          "sha256": "8f679704456b573d87e216d6829251409fc9888ec4dfe1dbc2f8bd59b7272b10",
+          "sha256": "011681121c97b31269ebbd4b150936f69dd2231a4699ca5e25e7c146b5f2d59f",
           "bytes": 1198
         },
         {
@@ -847,7 +840,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "a5a1fe50f83003d1e37df28e039e037e22d60690ae1dc5a58ac8c3b916219676",
+          "sha256": "052e09889a7dc2e71579bdeb3adadbf7506b9f46bc1ed847de43fb7cfcc5f342",
           "bytes": 8493
         },
         {
@@ -1127,7 +1120,7 @@
         },
         {
           "path": "outputs/rig/check/idle_frames/render-run.json",
-          "sha256": "17a3af1f4ab6f08f05a239b4b9ce7ed082a29df519e36c49091dbdeac6b14e37",
+          "sha256": "8feffc14c6ccc032c00f10be890b78deef3a8c5b4004e064c86665ce37db1a43",
           "bytes": 7562
         },
         {
@@ -1182,7 +1175,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "b3c823b29a25fd0fd1a5a2d7e40c315335a66ffd6dd182fbde9e0ecc3f742d17",
+          "sha256": "0685f10bce55dc3de28c18dc43effa567e529b4cc873cf06c12995212fb4d6cf",
           "bytes": 1551
         }
       ],
@@ -1203,7 +1196,7 @@
       ],
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "b3c823b29a25fd0fd1a5a2d7e40c315335a66ffd6dd182fbde9e0ecc3f742d17"
+        "sha256": "0685f10bce55dc3de28c18dc43effa567e529b4cc873cf06c12995212fb4d6cf"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -1214,7 +1207,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "a5a1fe50f83003d1e37df28e039e037e22d60690ae1dc5a58ac8c3b916219676",
+            "sha256": "052e09889a7dc2e71579bdeb3adadbf7506b9f46bc1ed847de43fb7cfcc5f342",
             "spec": "rig-run/2",
             "argv": [
               "check",
@@ -1239,7 +1232,7 @@
       }
     },
     "motion": {
-      "at": "2026-12-04T05:00:23.000Z",
+      "at": "2026-12-04T02:00:23.000Z",
       "built_by": "agent",
       "built_with": {
         "@rig-c/core": "3.12.0"
@@ -1292,7 +1285,7 @@
         },
         {
           "path": "outputs/motion/render-run.json",
-          "sha256": "298f36078144c8298194374aca9b9a10043c92a70c3f675c7576f545f810223d",
+          "sha256": "6a5233dafca233fcfd1c291549f67bec5fdb43a0aeab7bdf04deacef391c57b5",
           "bytes": 2217
         }
       ],
@@ -1313,14 +1306,14 @@
       ],
       "run": {
         "path": "outputs/motion/render-run.json",
-        "sha256": "298f36078144c8298194374aca9b9a10043c92a70c3f675c7576f545f810223d"
+        "sha256": "6a5233dafca233fcfd1c291549f67bec5fdb43a0aeab7bdf04deacef391c57b5"
       },
       "rebuild": {
         "recorded": true,
         "runs": [
           {
             "path": "outputs/motion/render-run.json",
-            "sha256": "298f36078144c8298194374aca9b9a10043c92a70c3f675c7576f545f810223d",
+            "sha256": "6a5233dafca233fcfd1c291549f67bec5fdb43a0aeab7bdf04deacef391c57b5",
             "spec": "rigc-run/2",
             "argv": [
               "--candidate",
@@ -1345,7 +1338,7 @@
       }
     },
     "direction": {
-      "at": "2026-12-04T05:00:32.000Z",
+      "at": "2026-12-04T02:00:32.000Z",
       "built_by": "agent",
       "built_with": {},
       "files": [
@@ -1356,7 +1349,7 @@
         },
         {
           "path": "outputs/direction/check/build/run.json",
-          "sha256": "59bb8302f8abfa92d8e7e4e664218df09b7955345732a339e2d11e82b221c059",
+          "sha256": "07dd84a361981bb06eaa0b98a3bc7c384be4be01e50b3a68c30109ee3081fa7f",
           "bytes": 1206
         },
         {
@@ -1676,7 +1669,7 @@
         },
         {
           "path": "outputs/direction/check/idle_frames/render-run.json",
-          "sha256": "473f6511fb0ab3aeb6688fc3d218c10a83e9711d41adff33ede1c4dd1ee160b4",
+          "sha256": "2317d120b5832e6486cb8cd53764c36b19aac831c1861d538b369bc5ce731b20",
           "bytes": 7894
         },
         {
@@ -1821,20 +1814,20 @@
     {
       "stage": "rigging",
       "from_stage": "parts",
-      "at": "2026-12-04T05:00:11.000Z",
+      "at": "2026-12-04T02:00:11.000Z",
       "post_not_passed": false,
       "order": "steps",
       "signoffs_before": [
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:10.000Z"
+          "at": "2026-12-04T02:00:10.000Z"
         }
       ],
       "signoff": {
         "stage": "parts-review",
         "checkpoint": null,
-        "at": "2026-12-04T05:00:10.000Z"
+        "at": "2026-12-04T02:00:10.000Z"
       },
       "steps_before": [
         {
@@ -1904,20 +1897,20 @@
     {
       "stage": "motion",
       "from_stage": "rigging",
-      "at": "2026-12-04T05:00:20.000Z",
+      "at": "2026-12-04T02:00:20.000Z",
       "post_not_passed": false,
       "order": "steps",
       "signoffs_before": [
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:10.000Z"
+          "at": "2026-12-04T02:00:10.000Z"
         }
       ],
       "signoff": {
         "stage": "parts-review",
         "checkpoint": null,
-        "at": "2026-12-04T05:00:10.000Z"
+        "at": "2026-12-04T02:00:10.000Z"
       },
       "steps_before": [
         {
@@ -1955,25 +1948,25 @@
     {
       "stage": "direction",
       "from_stage": "motion",
-      "at": "2026-12-04T05:00:24.000Z",
+      "at": "2026-12-04T02:00:24.000Z",
       "post_not_passed": false,
       "order": "steps",
       "signoffs_before": [
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:10.000Z"
+          "at": "2026-12-04T02:00:10.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:22.000Z"
+          "at": "2026-12-04T02:00:22.000Z"
         }
       ],
       "signoff": {
         "stage": "rig-review",
         "checkpoint": null,
-        "at": "2026-12-04T05:00:22.000Z"
+        "at": "2026-12-04T02:00:22.000Z"
       },
       "steps_before": [
         {
@@ -2011,30 +2004,30 @@
     {
       "stage": "accepted",
       "from_stage": "direction",
-      "at": "2026-12-04T05:00:34.000Z",
+      "at": "2026-12-04T02:00:34.000Z",
       "post_not_passed": false,
       "order": "steps",
       "signoffs_before": [
         {
           "stage": "parts-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:10.000Z"
+          "at": "2026-12-04T02:00:10.000Z"
         },
         {
           "stage": "rig-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:22.000Z"
+          "at": "2026-12-04T02:00:22.000Z"
         },
         {
           "stage": "direction-review",
           "checkpoint": null,
-          "at": "2026-12-04T05:00:33.000Z"
+          "at": "2026-12-04T02:00:33.000Z"
         }
       ],
       "signoff": {
         "stage": "direction-review",
         "checkpoint": null,
-        "at": "2026-12-04T05:00:33.000Z"
+        "at": "2026-12-04T02:00:33.000Z"
       },
       "steps_before": [
         {

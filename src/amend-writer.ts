@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { amendedAnswerId, amendmentLapsedSteps, collectAmendments } from './amend.ts';
 import { asArray, checkProject, collectItems, collectSignoffs, loadCollection, type Finding } from './check.ts';
+import { isCompactPlanStep } from './derived-plan.ts';
 import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { refuseNumberedWriter } from './numbered-retirement.ts';
@@ -104,7 +105,10 @@ export function amendCommand(args: string[], now: number): { stdout: string; exi
     project.amendments = [...asArray(project.amendments), entry];
     const target = entry.target as JsonObject;
     const lapsed = amendmentLapsedSteps(project, target);
-    for (const step of lapsed) step.status = 'pending';
+    for (const step of lapsed) {
+      if (isCompactPlanStep(project, step)) delete step.status;
+      else step.status = 'pending';
+    }
     const asRead = checkProject(dir, before, { now });
     const fresh = newFindings(baselineOf(asRead), checkProject(dir, project, { now }).refusals);
     const staleSteps = new Set<string>();

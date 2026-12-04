@@ -90,8 +90,8 @@
   record direction. For hand-written specs, retain and reseal the source
   files with `scene write --compose-scene` and `direction write --file`.
 - **After an amendment.** Follow `next` to rebuild and record stale outputs
-  in dependency order. Use `step-status` to complete reset steps, including
-  steps from earlier stages. The recorded stage stays in place during this
+  in dependency order. Use `step-status` to complete explicitly tracked steps
+  that reset, including steps from earlier stages. The recorded stage stays in place during this
   work. Each redo row points to the amendment that reset the step.
   A hash-clean rig can be handed off from `motion` onward once any rig steps
   reset by an interview-answer amendment are done.

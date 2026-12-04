@@ -17,8 +17,9 @@ import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { main } from '../src/cli.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
+import { stepStatusEntry } from '../src/stage-progress.ts';
 import { advanceCommand, interviewCommand, planCommand, testClock } from './clock.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, fixture, obj, step } from './fixtures.ts';
 import { cli as spawnCli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
 import { withPartsCheck } from './parts-check-fixture.ts';
 
@@ -444,7 +445,7 @@ function preparePartsPlan(dir: string): void {
   }
 }
 
-test('#1373 next offers a compact plan row and an explicit progress write is refused for that row', () => {
+test('#1423 compact add, revise and replace omit status and explicit progress refuses without writing', () => {
   testClock.set(Date.parse(DERIVED_PLAN_SINCE) + 1000);
   const dir = freshProject();
   proposeParts(dir, PARTS_PLAN);
@@ -455,13 +456,72 @@ test('#1373 next offers a compact plan row and an explicit progress write is ref
   expect(move?.command).toBe(`rig-create plan add seethrough ${dir} --by agent`);
   expect(planCommand(['add', 'seethrough', dir, '--by', 'agent']).exit).toBe(0);
   const path = join(dir, 'project.json');
+  const read = (): JsonObject => JSON.parse(readFileSync(path, 'utf8'));
   const bytes = readFileSync(path);
-  expect(obj(arr(obj(JSON.parse(bytes.toString()).plan).steps)[0])).toMatchObject({
+  const stored = read();
+  const row = step(stored, 'seethrough');
+  expect(row).toMatchObject({
     id: 'seethrough', phase: 'rig', order: 1, rests_on: ['seethrough'],
   });
+  expect(row).not.toHaveProperty('status');
   expect(refusalOf(() => stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent'], testClock.now())).code)
     .toBe('STEP_STATUS_TRANSITION');
   expect(readFileSync(path)).toEqual(bytes);
+
+  // A retained scalar and its journal still validate and remain in the archived definition.
+  const baseline = checkProject(dir, stored, { now: testClock.now(), readOnly: true }).refusals;
+  row.status_history = [stepStatusEntry(row, 'in-progress', 'agent', testClock.now())];
+  row.status = 'in-progress';
+  writeFileSync(path, JSON.stringify(stored));
+  expect(checkProject(dir, stored, { now: testClock.now(), readOnly: true }).refusals).toEqual(baseline);
+  const unlinked = structuredClone(stored);
+  step(unlinked, 'seethrough').status = 'done';
+  expect(checkProject(dir, unlinked, { now: testClock.now(), readOnly: true }).refusals)
+    .toContainEqual(expect.objectContaining({ code: 'STEP_STATUS_UNLINKED', path: 'plan.steps[seethrough].status' }));
+  testClock.set(testClock.now() + 1000);
+  expect(planCommand(['revise', 'seethrough', dir, '--by', 'agent', '--reason', 'Keep the existing layer plan.']).exit).toBe(0);
+  const revised = read();
+  const revisedRow = step(revised, 'seethrough');
+  expect(revisedRow).not.toHaveProperty('status');
+  expect(revisedRow.status_history).toEqual(row.status_history!);
+  expect(obj(arr(obj(revised.plan).replaced)[0])).toMatchObject({ action: 'revised', step: row });
+
+  testClock.set(testClock.now() + 1000);
+  const prior = readFileSync(path);
+  const replace = ['replace', 'seethrough', dir, '--by', 'agent'];
+  expect(refusalOf(() => planCommand([...replace, '--phase', 'post'])).code).toBe('PLAN_OPTION_INVALID');
+  expect(readFileSync(path)).toEqual(prior);
+  expect(planCommand(replace).exit).toBe(0);
+  const replaced = read();
+  expect(step(replaced, 'seethrough')).not.toHaveProperty('status');
+  expect(step(replaced, 'seethrough')).not.toHaveProperty('status_history');
+  expect(obj(arr(obj(replaced.plan).replaced)[1])).toMatchObject({ action: 'removed', step: revisedRow });
+  expect(checkProject(dir, replaced, { now: testClock.now(), readOnly: true }).refusals).toEqual(baseline);
+});
+
+test('#1423 an authored turn in a compact plan keeps its explicit exception status and note journal', () => {
+  const dir = fixture(project => {
+    const rows = arr(obj(project.plan).steps);
+    const bones = step(project, 'bones');
+    rows.splice(rows.indexOf(bones), 0, {
+      id: 'turn', phase: 'rig', order: 2.5, rests_on: ['turn'], does: 'Review the turn recipe.',
+      produces: 'A reviewed turn recipe.', bar: 'Keep the chosen view.', drafted_at: bones.drafted_at!, status: 'pending',
+    });
+  }, 'example-current/project.json');
+  const path = join(dir, 'project.json');
+  const note = join(dir, 'turn-note.txt');
+  writeFileSync(note, 'The unused body dial stays in the turn recipe.\n');
+  const args = ['turn', 'in-progress', dir, '--by', 'agent'];
+  const bytes = readFileSync(path);
+  expect(refusalOf(() => stepStatusCommand(args, testClock.now())).code).toBe('STEP_STATUS_TRANSITION');
+  expect(readFileSync(path)).toEqual(bytes);
+  const result = stepStatusCommand([...args, '--note-file', note, '--json'], testClock.now());
+  expect(result.exit).toBe(0);
+  const entry = JSON.parse(result.stdout) as JsonObject;
+  const noteBytes = readFileSync(note);
+  expect(entry).toMatchObject({ from_status: 'pending', status: 'in-progress', note: noteBytes.toString('utf8'),
+    note_sha256: createHash('sha256').update(noteBytes).digest('hex') });
+  expect(step(JSON.parse(readFileSync(path, 'utf8')), 'turn')).toMatchObject({ status: 'in-progress', status_history: [entry] });
 });
 
 test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {

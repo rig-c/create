@@ -25,6 +25,10 @@ const retained = join(import.meta.dir, '../templates/example-current');
 
 test('the current-path example checks at acceptance', () => {
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
+  const project = JSON.parse(readFileSync(join(retained, 'project.json'), 'utf8')) as JsonObject;
+  const steps = arr(obj(project.plan).steps).map(obj);
+  expect(steps.map(step => step.id)).toEqual(['seethrough', 'assemble', 'bones', 'meshes', 'constraints', 'motion', 'composition']);
+  for (const step of steps) expect(step).not.toHaveProperty('status');
   const report = checkProject(retained, undefined, { now });
   expect(report.refusals.map(finding => finding.code)).toEqual([]);
   expect(report.warnings.map(finding => finding.code)).toEqual([]);

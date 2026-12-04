@@ -68,22 +68,24 @@ when `motion` advances directly to `accepted`.
   row still requires a run from one of the two painting sources above.
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
-  `rig-create record motion --from <render out>` before `step-status motion done`.
+  `rig-create record motion --from <render out>`. For an explicitly tracked
+  row, then run `step-status motion done`.
 - `constraints` needs an explicit physics declaration. Before the rig build,
   use `plan add`, `plan revise` or `plan replace` with `--physics-required` to
   store `true` or `--no-physics-required` to store `false`. A `true` declaration
   needs a positive count from the bound, successful packed Core build report.
   Zero and unreadable counts have distinct findings. Use `plan revise` if the
-  plan changes. To add required physics to a completed row, run `step-status
-  constraints in-progress`, revise the declaration, then build, check and
-  record the rig before marking the row done again.
+  plan changes, then build, check and record the rig. For a completed explicitly
+  tracked row, run `step-status constraints in-progress` before revising and
+  mark the row done after recording the rig.
 
 For projects created on or after `DERIVED_PLAN_SINCE`, follow the short
 `plan add <id> --by agent` moves from `next` for standard rows. Create
 supplies their phase, order and answer links. Describe the work and expected
-result once in the step plan. Record the current output to complete the
-covered rows. If an input change or a reset makes the output stale, rebuild
-and record it again. Earlier projects keep their recorded status workflow.
+result once in the step plan. Compact rows omit `status` when written. Record
+the current output to complete the covered rows. If an input change or a reset
+makes the output stale, rebuild and record it again. Earlier projects keep
+their recorded status workflow.
 
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...

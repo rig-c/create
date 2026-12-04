@@ -17,6 +17,21 @@ const gates = [
   { id: 'motion', kind: 'motion', target: 'direction', code: 'PLANNED_MOTION_RENDER_MISSING' },
 ] as const;
 
+test('#1423 accepted compact rows check with stored pending status or no status', () => {
+  const record = project();
+  const steps = arr(obj(record.plan).steps).map(obj);
+  expect(steps.map(step => step.id)).toEqual(['seethrough', 'assemble', 'bones', 'meshes', 'constraints', 'motion', 'composition']);
+  for (const step of steps) delete step.status;
+  const statusless = report(record);
+  expect(statusless).toMatchObject({ ok: true, stage: 'accepted', effective_stage: 'accepted', refusals: [], warnings: [] });
+  for (const step of steps) step.status = 'pending';
+  expect(report(record)).toEqual(statusless);
+  expect(advanceStepSnapshot(dir, record, EXAMPLE_NOW, true)).toEqual(steps.map(({ id, phase }) => ({ id, phase, status: 'done' })));
+
+  row(record, 'motion').status = 'unknown';
+  expect(report(record).refusals).toContainEqual(expect.objectContaining({ code: 'STEP_STATUS_UNKNOWN', path: 'plan.steps[motion].status' }));
+});
+
 test.each(gates)('compact $id refuses a broken output binding before its first completed advance', ({ id, kind, target, code }) => {
   const record = project();
   const advances = arr(record.advances).map(obj);
@@ -25,7 +40,7 @@ test.each(gates)('compact $id refuses a broken output binding before its first c
   record.stage = advances[crossing]!.from_stage;
   record.advances = advances.slice(0, crossing);
   expect(derivedStepKind(record, row(record, id))).toBe(kind);
-  expect(row(record, id).status).toBe('pending');
+  delete row(record, id).status;
   const gate = expect.objectContaining({ code, path: `plan.steps[${id}]` });
   const intact = report(record);
   expect([...intact.refusals, ...intact.warnings]).not.toContainEqual(gate);

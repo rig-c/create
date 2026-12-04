@@ -915,7 +915,9 @@ function assertCompositionRepick(withSignoff: boolean): void {
   expect(planCommand([...framing, '--does', 'Check the wider frame'], now += 1000).exit).toBe(0);
   const repaired = read('project.json');
   expect(arr(obj(repaired.plan).replaced)).toContainEqual(expect.objectContaining({ step: completed, action: 'revised', reason, at: revisedAt }));
-  expect(step(repaired, 'composition')).toEqual({ ...completed, drafted_at: revisedAt });
+  const revised: JsonObject = { ...completed, drafted_at: revisedAt };
+  delete revised.status;
+  expect(step(repaired, 'composition')).toEqual(revised);
   const fresh = nextProject(dir, now);
   expect(commands(fresh, 'rig-create plan revise composition')).toEqual([]);
   expect(commands(fresh, 'rig-create plan revise framing')).toEqual([]);

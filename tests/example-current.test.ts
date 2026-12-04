@@ -8,7 +8,7 @@ import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { handoff, handoffCommand } from '../src/review.ts';
-import { CURRENT_RIG_FILES_SINCE, outputSetHash, sha256 } from '../src/current.ts';
+import { CURRENT_RIG_FILES_SINCE, currentRecordHash, outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -296,6 +296,10 @@ test('#1506 a revised plan on an accepted project whose earlier direction lacks 
     // A direction recorded before the direction spec was bound.
     const direction = obj(obj(project.current).direction);
     direction.built_from = arr(direction.built_from).filter(entry => obj(entry).path !== 'specs/direction/direction.json');
+    // Its direction-review signoff signed that record.
+    const signed = arr(project.signoffs).map(obj).filter(row => row.stage === 'direction-review');
+    expect(signed).toHaveLength(1);
+    obj(signed[0]!.target).record_sha256 = currentRecordHash(direction);
     writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
     expect(checkProject(dir, undefined, { now, readOnly: true }).refusals).toEqual([]);
     writeFileSync(join(dir, 'plans/revised-direction.md'), 'Synthetic revised direction plan.\n');

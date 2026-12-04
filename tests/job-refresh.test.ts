@@ -17,7 +17,7 @@ import { optionContext } from '../src/choices.ts';
 import { clockedCli } from './helpers.ts';
 import { plantHistoricalAdvance, registerChainBackground } from './fixtures.ts';
 import { copyWithRunningPins } from './copied-create-pin.ts';
-import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { nextProject, type NextReport } from '../src/next.ts';
 import { locateParts } from '../src/parts-sections.ts';
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
@@ -624,9 +624,11 @@ test('#557 retained parts feedback leads to a real edited draft with independent
   const parts = realpathSync(locateParts(root)!);
   const scrub = (text: string) => text.replaceAll(root, '<synthetic>');
   const trace = (step: string): NextReport => {
-    const output = nextCommand([root, '--json'], testClock.now());
-    console.log('RETOUCH_NEXT', step, scrub(output.stdout));
-    return JSON.parse(output.stdout) as NextReport;
+    // This flow checks project moves. The in-process Review host cannot
+    // answer a synchronous standing-acts probe while next is reading.
+    const report = nextProject(root, testClock.now());
+    console.log('RETOUCH_NEXT', step, scrub(JSON.stringify(report, null, 2)));
+    return report;
   };
   const run = async (args: string[]) => {
     const result = await cli(root, args);

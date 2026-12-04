@@ -16,6 +16,7 @@ import type { NextReport } from '../src/next.ts';
 import { runningCreateVersion } from '../src/pins.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { gitEnv, run, stagedCreateRegistry, tempDir, treeDigest, type Run } from './helpers.ts';
@@ -221,12 +222,12 @@ function composition(repo: Repo, project = json(repo, PROJECT)): JsonObject {
 }
 
 function baselineMove(repo: Repo) {
-  const next = JSON.parse(success(cli(repo, 'next', repo.dir, '--json'))) as NextReport;
+  const next = JSON.parse(success(dispatchCli(['next', repo.dir, '--json'], repo.dir, TEST_NOW, repo.env))) as NextReport;
   return next.moves.find(move => move.field === 'git.baseline');
 }
 
 function historyEntries(repo: Repo): HistoryEntry[] {
-  return JSON.parse(success(cli(repo, 'history', repo.dir, '--json'))) as HistoryEntry[];
+  return JSON.parse(success(dispatchCli(['history', repo.dir, '--json'], repo.dir, TEST_NOW, repo.env))) as HistoryEntry[];
 }
 
 // `job open` keeps the runtime serving. Wait for a publication line before observing Git.

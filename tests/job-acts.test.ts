@@ -25,6 +25,7 @@ import { seedHistoricalVerdictAct, seedHistoricalPendingAsk, seedStoredInterview
 import type { Json, JsonObject } from '../src/templates.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { clockedCli } from './helpers.ts';
+import { dispatchCli } from './dispatch-cli.ts';
 import { runChild, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
 import { directionPin, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
 import { seedRetainedDraft, seedRetainedScene } from './numbered-seed.ts';
@@ -77,11 +78,10 @@ function copy(checkpoint: string, edit?: (project: JsonObject) => void): string 
   return root;
 }
 
-async function cli(root: string, args: string[], timeoutMs = TEST_CLI_CHILD_TIMEOUT_MS): Promise<{ stdout: string; stderr: string; exit: number }> {
+async function cli(root: string, args: string[], timeoutMs = TEST_CLI_CHILD_TIMEOUT_MS, setupOnly = false): Promise<{ stdout: string; stderr: string; exit: number }> {
   const before = jobHash(readFileSync(join(root, 'project.json')));
-  const { code: exit, stdout, stderr } = await runChild([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), ...args], {
-    cwd: root, timeoutMs,
-  });
+  const { code: exit, stdout, stderr } = setupOnly ? dispatchCli(args, root)
+    : await runChild([process.execPath, ...jobRuntimeExecArgv(), ...clockedCli(), ...args], { cwd: root, timeoutMs });
   receipt({ command: ['rig-create', ...args.map(arg => scrub(arg, root))], exit, before, after: jobHash(readFileSync(join(root, 'project.json'))), stdout: scrub(stdout, root), stderr: scrub(stderr, root) });
   return { stdout, stderr, exit };
 }
@@ -792,7 +792,8 @@ function riggingInterviewRoot(edit?: (project: JsonObject) => void): string {
 }
 
 /** Register a fresh pending option set for one rigging question; returns the page value that answers it. */
-async function registerQuestion(root: string, question: string, setId = `pending-acts-${question}`) {
+async function registerQuestion(root: string, question: string, options: { setId?: string; setupOnly?: boolean } = {}) {
+  const setId = options.setId ?? `pending-acts-${question}`;
   const project = read(root); const item = collectItems(project, { collection: null }).find(item => item.id === question)!;
   const retained = obj(obj(item.raw).choice).set as JsonObject;
   const set = JSON.parse(readFileSync(join(root, String(retained.path)), 'utf8')) as JsonObject;
@@ -800,7 +801,7 @@ async function registerQuestion(root: string, question: string, setId = `pending
   set.context = optionContext(project, 'rigging-interview', testClock.now() - 1000, root);
   const path = `evidence/interview/${setId}.json`;
   writeFileSync(join(root, path), JSON.stringify(set, null, 2) + '\n');
-  expectExit0(await cli(root, ['interview-options', question, root, '--file', path]));
+  expectExit0(await cli(root, ['interview-options', question, root, '--file', path], undefined, options.setupOnly));
   const selections = (set.asks as JsonObject[]).map(ask => ({
     itemId: ask.id, optionId: obj((ask.options as JsonObject[])[0]).id, otherText: null as string | null,
   }));
@@ -1047,7 +1048,7 @@ async function commentClosureFixture() {
   writeFileSync(reasonPath, reason);
   const sourceAt = EXAMPLE_NOW + 1000;
   testClock.set(sourceAt);
-  const source = ingestClosureFixturePicks(root, await registerQuestion(root, 'bones'), [{ text: 'Synthetic owner comment.' }]);
+  const source = ingestClosureFixturePicks(root, await registerQuestion(root, 'bones', { setupOnly: true }), [{ text: 'Synthetic owner comment.' }]);
   testClock.set(sourceAt + 2000);
   const args = [source.question, root, '--close-comment', '--job', source.jobId, '--act', source.actId, '--order', '1',
     '--by', 'agent', '--reason-file', reasonPath];
@@ -1064,7 +1065,7 @@ async function commentClosureFixture() {
 }
 
 async function recordClosureOwnerChatAnswer(root: string): Promise<JsonObject> {
-  const value = await registerQuestion(root, 'motion');
+  const value = await registerQuestion(root, 'motion', { setupOnly: true });
   const args = ownerChatAnswerArgs(root, value).slice(1);
   return JSON.parse(interviewAnswerCommand(args, testClock.now())) as JsonObject;
 }
@@ -1072,7 +1073,7 @@ async function recordClosureOwnerChatAnswer(root: string): Promise<JsonObject> {
 test.each(['proposed answer', 'pending pick', 'unresolved Other'] as const)(
   '#856 refuses closure by %s and preserves project bytes', async evidence => {
     const { root, refuses } = await commentClosureFixture();
-    const value = await registerQuestion(root, 'motion');
+    const value = await registerQuestion(root, 'motion', { setupOnly: true });
     const project = read(root);
     const item = collectItems(project, { collection: null }).find(item => item.id === 'motion')!;
     if (evidence === 'proposed answer') {
@@ -1095,7 +1096,7 @@ test.each(['proposed answer', 'pending pick', 'unresolved Other'] as const)(
 
 test('#856 enforces source, resolving answer and closure time order', async () => {
   const { root, source, reason, close, refuses, check } = await commentClosureFixture();
-  const target = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion'));
+  const target = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', { setupOnly: true }));
   const sourceTime = Date.parse(source.at);
   const targetTime = Date.parse(target.at);
   expect(targetTime).toBeGreaterThan(sourceTime);
@@ -1135,7 +1136,7 @@ test('#856 refuses duplicate retained closures for the same comment', async () =
 
 test('#856 refuses a conflicting closure and preserves project bytes', async () => {
   const { root, reasonPath, close, refuses } = await commentClosureFixture();
-  ingestClosureFixturePicks(root, await registerQuestion(root, 'motion'));
+  ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', { setupOnly: true }));
   close('motion');
   testClock.set(testClock.now() + 1000);
   refuses();
@@ -1145,7 +1146,7 @@ test('#856 refuses a conflicting closure and preserves project bytes', async () 
 
 test('#856 exact closure replay preserves the original project bytes', async () => {
   const { root, file, close } = await commentClosureFixture();
-  ingestClosureFixturePicks(root, await registerQuestion(root, 'motion'));
+  ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', { setupOnly: true }));
   const original = close('motion');
   const saved = readFileSync(file);
   testClock.set(testClock.now() + 1000);
@@ -1155,13 +1156,13 @@ test('#856 exact closure replay preserves the original project bytes', async () 
 
 test('#856 refuses an ambiguous resolving question with two eligible Review answers', async () => {
   const { root, file, close, refuses } = await commentClosureFixture();
-  const first = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion'));
+  const first = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', { setupOnly: true }));
   const beforeClosure = readFileSync(file);
   close('motion');
   writeFileSync(file, beforeClosure);
 
   testClock.set(testClock.now() + 2000);
-  const second = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', 'pending-acts-motion-follow-up'));
+  const second = ingestClosureFixturePicks(root, await registerQuestion(root, 'motion', { setId: 'pending-acts-motion-follow-up', setupOnly: true }));
   expect(Date.parse(second.at)).toBeGreaterThan(Date.parse(first.at));
   expect(reviewActFindings(read(root))).toEqual([]);
   refuses('motion');
@@ -1677,7 +1678,7 @@ test.each(['matching', 'different'])('#737 a %s owner-chat answer can be written
 
 test('#558 next at the rigging interview groups the question loop and prints one batch ingest', async () => {
   const root = riggingInterviewRoot();
-  for (const question of ['motion', 'bones']) await registerQuestion(root, question);
+  for (const question of ['motion', 'bones']) await registerQuestion(root, question, { setupOnly: true });
   const { moves } = nextProject(root);
   const prompts = moves.filter(move => move.role === 'human' && move.command === null);
   expect(prompts.map(move => move.act)).toEqual([

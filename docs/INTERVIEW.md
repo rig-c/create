@@ -1222,7 +1222,8 @@ writer retains generated pick text in `verbatim`, exact UTF-8 chat in
 `owner_words`, the owner's original `said_at`, the relay's `relayed_by`, and
 source `owner chat, relayed`. `at` remains the write time; no review act id is
 created. Empty or whitespace words, missing clocks or relay identity, and agent
-owners are refused.
+owners are refused. The owner's `said_at` must be at or after the retained option
+set's `drafted_at`. Check warns about an already stored pick with earlier words.
 
 Stage signoffs use the same flags, retaining the exact words in `verbatim`. On
 `current.<kind>`, `signoff parts-review|rig-review|direction-review` binds the

@@ -14,7 +14,7 @@ import { ComposeValueError, readComposeValue, type ComposeValueSpec } from './co
 import { DirectionError, directionJson } from './direction.ts';
 import { COMPOSE_WIND_COMMAND, COMPOSE_WIND_GUIDANCE, composeWindDeclaration, composeWindEnforced, composeWindOptionFindings, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, readComposeWindResult, undeclaredComposeWind, type PhysicsOnlyClips } from './compose-wind.ts';
 import { draftFileUnavailable } from './drafts.ts';
-import { ownerChatAuthorityFinding } from './owner-chat.ts';
+import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
@@ -36,6 +36,7 @@ export const CHOICE_ANSWERS_SINCE = '2026-11-06T00:00:00Z';
 export const SCENE_CONTEXT_SINCE = '2026-11-08T00:00:00Z';
 /** Source option sets drafted earlier keep input record order. */
 export const INTERVIEW_PAINTING_FIRST_SINCE = '2026-11-24T00:00:00Z';
+export const INTERVIEW_PICK_TIME_SINCE = '2026-12-04T03:00:00Z';
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const date = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -728,6 +729,13 @@ export function recommendedValueOption(options: readonly JsonObject[]): JsonObje
   return options.find(o => o.kind === 'value' && o.recommended === true);
 }
 
+export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, path: string): Finding | undefined {
+  if (answer.source !== OWNER_CHAT_SOURCE || !(date(answer.said_at) < date(set.drafted_at))) return;
+  const field = `${path}.said_at`;
+  return { code: 'INTERVIEW_PICK_PREDATES_OPTIONS', path: field,
+    message: `${field}: ${String(answer.said_at)} precedes drafted_at ${String(set.drafted_at)} of option set ${String(set.id)}. Show the retained options and relay a pick the owner made after seeing them, with the actual --said-at.` };
+}
+
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
   if (!('owner_delegated' in answer)) return true;
   const ask = objects(set.asks)[0];
@@ -959,6 +967,8 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
             ctx.warnings.push({ code: FRAMING_DECISION_MISSING, path: decisionPath,
               message: `${decisionPath}: the owner picked Auto; record the fragment and reasoning with rig-create interview-decision ${item.id} --by agent --reasoning-file <file> --fragment ${item.id}=<json>` });
           }
+          const timing = interviewPickTimeFinding(answer, set, path);
+          if (timing) ctx.warnings.push(timing);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

@@ -191,6 +191,12 @@ test('#1305 records motion before entering direction, then offers one compositio
 
   const words = join(dir, 'owner.txt');
   writeFileSync(words, 'Keep the painted framing and use the idle loop.\n');
+  const beforePick = readFileSync(recordPath);
+  expect(() => interviewAnswerCommand(
+    ['post_composition', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'post_composition=keep',
+      '--by', 'owner', ...ownerChatArgs(words, new Date(now + 3).toISOString())], now + 5))
+    .toThrow(expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS' }));
+  expect(readFileSync(recordPath)).toEqual(beforePick);
   const picked = obj(JSON.parse(interviewAnswerCommand(
     ['post_composition', dir, '--set', path, '--sha256', sha256(bytes), '--pick', 'post_composition=keep',
       '--by', 'owner', ...ownerChatArgs(words, new Date(now + 5).toISOString())], now + 5)));

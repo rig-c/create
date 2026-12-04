@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { cpSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
-import { CHOICE_SPEC, CHOICE_ORDER_SPEC, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
+import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
 import { FRAMING_IDS } from '../src/waypoints.ts';
 import { GUIDE_INTERVIEW, hasStageOrder, stageIndex } from '../src/stages.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPlanContext } from '../src/job-publication.ts';
@@ -27,7 +27,7 @@ const load=(dir:string):JsonObject=>JSON.parse(readFileSync(join(dir,'project.js
 const save=(dir:string,p:JsonObject):void=>writeFileSync(join(dir,'project.json'),JSON.stringify(p,null,2)+'\n');
 const current=(p:JsonObject,q:string)=>collectItems(p,{collection:null}).find(i=>i.id===q)!;
 function code(action:()=>unknown):string {try{action();return 'NO_REFUSAL';}catch(e){return (e as Refusal|ChoiceError).code;}}
-function working(question='motion'): {dir:string;set:JsonObject;path:string;hash:string} {
+function working(question='motion', draftedAt?: number): {dir:string;set:JsonObject;path:string;hash:string} {
   const source=['rig_type','reference','assemble','seethrough'].includes(question);
   const dir=fixture(p=>{
     p.stage=source?'interview':'rigging-interview';p.versions=[];p.scenes=[];delete p.direction_contract;
@@ -36,7 +36,7 @@ function working(question='motion'): {dir:string;set:JsonObject;path:string;hash
     for(const item of arr(obj(obj(p.interview).post).items).map(obj))item.guide=null;
     if(source)for(const id of ['bones','meshes','constraints','turn','motion'])waypoint(p,id).guide=null;
   },'example-numbered/example-project.json');
-  return registerReask(dir, question, `test-${question}`, source ? sourceDraftAt : riggingDraftAt);
+  return registerReask(dir, question, `test-${question}`, draftedAt ?? (source ? sourceDraftAt : riggingDraftAt));
 }
 function registerReask(dir: string, question: string, id: string, draftedAt: number, encode = (set: JsonObject) => JSON.stringify(set, null, 2)) {
   const p=load(dir);const item=current(p,question);const original=obj(obj(item.raw).choice).set as JsonObject;
@@ -792,6 +792,36 @@ test.each(['rig_type','motion'])('owner chat retains exact words beside checked 
   expect(record.verbatim).not.toBe(words);expect(record.source).toBe('owner chat, relayed');
   expect(record.actId).toBeUndefined();expect(record.act_id).toBeUndefined();
   expect(current(load(w.dir),question).raw).toEqual(record);
+});
+
+test('#1422 refuses a new pick before its draft and warns on the same stored pick', () => {
+  const boundary = Date.parse(INTERVIEW_PICK_TIME_SINCE);
+  const w = working('rig_type', boundary - 2_000);
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const before = readFileSync(join(w.dir, 'project.json'));
+  const args = ['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--said-at', new Date(boundary - 2_001).toISOString(), '--relayed-by', 'operator'];
+  expect(code(() => rawInterviewAnswer(args, boundary))).toBe('INTERVIEW_PICK_PREDATES_OPTIONS');
+  expect(readFileSync(join(w.dir, 'project.json'))).toEqual(before);
+
+  rawInterviewAnswer(args, boundary - 1);
+  testClock.set(boundary);
+  const report = checkProject(w.dir);
+  expect(report.refusals.map(finding => finding.code)).not.toContain('INTERVIEW_PICK_PREDATES_OPTIONS');
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'INTERVIEW_PICK_PREDATES_OPTIONS',
+    path: 'interview.framing[rig_type].answer.said_at' }));
+});
+
+test.each([0, 500])('#1422 accepts owner words at or after the option draft (+%i ms)', offset => {
+  const w = working('rig_type');
+  const words = join(w.dir, 'owner.txt');
+  writeFileSync(words, 'Keep the shown rig type.');
+  const said = new Date(Date.parse(String(w.set.drafted_at)) + offset).toISOString();
+  const answer = rawInterviewAnswer(['rig_type', w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner', '--pick', 'rig_type=keep',
+    '--owner-chat', words, '--said-at', said, '--relayed-by', 'operator'], testClock.now());
+  expect(JSON.parse(answer).said_at).toBe(said);
+  expect(checkProject(w.dir).warnings.map(finding => finding.code)).not.toContain('INTERVIEW_PICK_PREDATES_OPTIONS');
 });
 
 test.each(['','  \r\n'])('blank owner words refuse atomically: %j', words => {

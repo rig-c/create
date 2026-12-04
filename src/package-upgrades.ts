@@ -4,6 +4,7 @@ import { expectedAgentGuideFiles } from './agent-guide.ts';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isObject, readJsonObject, type Finding } from './check.ts';
 import { COLLECTION_SCHEMA, externalCollectionFile, isLiveMemberRoot } from './collection-binding-reader.ts';
+import { compareCreateTarballPin } from './create-tarball-identity.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { getUpgradeInstallRoot } from './upgrade-install-root.ts';
 import { CREATE_PACKAGE, runningCreateVersion } from './pins.ts';
@@ -55,10 +56,28 @@ export function assertProjectWriterVersion(dir: string): void {
 export function createPinWarning(
   dir: string,
   collection: JsonObject | null = null,
-  running = runningCreateVersion(),
+  running?: string,
   currentPath = true,
 ): Finding | undefined {
   const { root, read, declared } = readCreateManifest(dir);
+  const path = CREATE_PIN_PATH;
+  if (typeof declared === 'string' && declared.startsWith('file:') && declared.endsWith('.tgz')) {
+    const comparison = compareCreateTarballPin(root, declared);
+    if (comparison === 'equal') return undefined;
+    const reason = {
+      different: `The archive bytes differ from the running ${CREATE_PACKAGE} install. If the archive is damaged, restore it at the declared path.`,
+      'tarball-unreadable': 'The declared tarball could not be read. Restore it at the declared path.',
+      'running-unreadable': `The archive identity of the running ${CREATE_PACKAGE} install could not be verified.`,
+    }[comparison];
+    const install = `(cd ${shellWord(root)} && bun install --force)`;
+    const bin = shellWord(join(root, 'node_modules', '.bin', 'rig-create'));
+    return {
+      code: 'CREATE_PIN_MISMATCH',
+      path,
+      message: `${path}: declares ${JSON.stringify(declared)}. ${reason} Install the declared tarball with ${install}, then retry the command using ${bin}`,
+    };
+  }
+  running ??= runningCreateVersion();
   if (read === null) {
     if (collection !== null && collection.schema === COLLECTION_SCHEMA) return undefined;
     return {
@@ -74,7 +93,6 @@ export function createPinWarning(
       message: `package.json: ${read.error}; restore a valid manifest and run rig-create packages upgrade --by <operator> to pin ${CREATE_PACKAGE}`,
     };
   }
-  const path = CREATE_PIN_PATH;
   if (declared === undefined) {
     return {
       code: 'CREATE_PIN_MISSING',
@@ -82,8 +100,6 @@ export function createPinWarning(
       message: `${path}: ${CREATE_PACKAGE} is not declared (running ${CREATE_PACKAGE} ${running}); run rig-create packages upgrade --by <operator> to pin it`,
     };
   }
-  // An explicit local tarball pin does not declare a release version to compare.
-  if (typeof declared === 'string' && declared.startsWith('file:') && declared.endsWith('.tgz')) return undefined;
   if (declared !== running) {
     const mismatch = `${path}: declares ${JSON.stringify(declared)}, while the running ${CREATE_PACKAGE} is ${running}`;
     let remedy = `; run rig-create packages upgrade --by <operator> to move the pin, or run the project's declared ${CREATE_PACKAGE}`;

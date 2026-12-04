@@ -11,7 +11,6 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -54,6 +53,7 @@ import { nextCommand, nextProject } from '../src/next.ts';
 import { ownerLanguageCommand } from '../src/owner-language-writer.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { createFixtureStore } from './fixture-cache.ts';
 import { run, treeDigest } from './helpers.ts';
 import { interruptWriterCommit } from './history-recovery-fixture.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
@@ -85,11 +85,9 @@ const CHEST_RIG_COMMANDS = [
 ];
 const CHEST_PARTS_FIXTURE = [CHEST_LAYERS, CHEST_ASSEMBLE, PENDING_CHEST_PARTS];
 const CHEST_RIG_FIXTURE = [CHEST_CONFIG, CHEST_POINTS, CHEST_PROPOSAL, CHEST_RIG_NEXT];
-let chestCache: string | undefined;
+const chestCache = createFixtureStore();
 
-afterAll(() => {
-  if (chestCache) rmSync(chestCache, { recursive: true, force: true });
-});
+afterAll(chestCache.cleanup);
 
 const roots: string[] = [];
 const opened: { proc: Bun.Subprocess; root: string }[] = [];
@@ -274,14 +272,6 @@ function chestFixtureKey(root: string): string {
   }));
 }
 
-function copyChestFixture(from: string, to: string, paths: string[]): void {
-  for (const path of paths) {
-    const destination = join(to, path);
-    mkdirSync(dirname(destination), { recursive: true });
-    cpSync(join(from, path), destination, { recursive: true, force: false, errorOnExist: true });
-  }
-}
-
 async function produceChestParts(root: string): Promise<void> {
   cpSync(join(root, 'derived/layers'), join(root, CHEST_LAYERS), {
     recursive: true, filter: path => basename(path) !== 'layers.json',
@@ -305,32 +295,22 @@ async function produceChestParts(root: string): Promise<void> {
 // Cache producer trees before each record command moves them. Every test still
 // records them in its own project and uses its own Git and Review state.
 async function prepareChestRig(root: string): Promise<JsonObject> {
-  chestCache ??= mkdtempSync(join(tmpdir(), 'create-chest-fixtures-'));
-  const cached = join(chestCache, chestFixtureKey(root));
-  const hit = existsSync(cached);
-  const building = hit ? cached : mkdtempSync(join(chestCache, 'building-'));
-  if (hit) copyChestFixture(cached, root, CHEST_PARTS_FIXTURE);
-  else {
-    await produceChestParts(root);
-    copyChestFixture(root, building, CHEST_PARTS_FIXTURE);
-  }
+  return chestCache.withFixture(chestFixtureKey(root), root, async stage => {
+    await stage(CHEST_PARTS_FIXTURE, () => produceChestParts(root));
 
-  const parts = await runCli(root, ['record', 'parts', root, '--from', PENDING_CHEST_PARTS, '--config', CHEST_ASSEMBLE]);
-  expect(parts.exit, parts.stderr).toBe(0);
+    const parts = await runCli(root, ['record', 'parts', root, '--from', PENDING_CHEST_PARTS, '--config', CHEST_ASSEMBLE]);
+    expect(parts.exit, parts.stderr).toBe(0);
 
-  if (hit) copyChestFixture(cached, root, CHEST_RIG_FIXTURE);
-  else {
-    const assembly = readJson(root, CHEST_ASSEMBLE);
-    const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
-    writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
-    writeFileSync(join(root, CHEST_POINTS), `${JSON.stringify(CHEST_BUST)}\n`);
-    await runChestParts(root, CHEST_PROPOSE);
-    for (const command of CHEST_RIG_COMMANDS) await runChestParts(root, command);
-    copyChestFixture(root, building, CHEST_RIG_FIXTURE);
-  }
-  const rig = await recordChestRig(root);
-  if (!hit) renameSync(building, cached);
-  return rig;
+    await stage(CHEST_RIG_FIXTURE, async () => {
+      const assembly = readJson(root, CHEST_ASSEMBLE);
+      const config = { ...readJson(root, DEFAULT_RIG_CONFIG), assemble: assembly.assemble };
+      writeFileSync(join(root, CHEST_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
+      writeFileSync(join(root, CHEST_POINTS), `${JSON.stringify(CHEST_BUST)}\n`);
+      await runChestParts(root, CHEST_PROPOSE);
+      for (const command of CHEST_RIG_COMMANDS) await runChestParts(root, command);
+    });
+    return recordChestRig(root);
+  });
 }
 
 async function openOwnerPage(root: string, url: URL) {
@@ -1103,8 +1083,8 @@ test('#1049 current rig publication binds chest seeds to its recorded non-defaul
   expect(chestFixtureKey(changed)).toBe(key);
   const source = join(changed, 'specs/rig/assemble.json');
   writeFileSync(source, Buffer.concat([readFileSync(source), Buffer.from('\n')]));
-  expect(existsSync(join(chestCache!, key))).toBe(true);
-  expect(existsSync(join(chestCache!, chestFixtureKey(changed)))).toBe(false);
+  expect(chestCache.has(key)).toBe(true);
+  expect(chestCache.has(chestFixtureKey(changed))).toBe(false);
   const record = { path: 'project.json', sha256: jobHash(readFileSync(join(root, 'project.json'))) };
   const configSeal = { path: CHEST_CONFIG, sha256: jobHash(readFileSync(join(root, CHEST_CONFIG))) };
   const prepared = prepareCurrentManifest(root, readJson(root, record.path), 'rig', record.sha256);

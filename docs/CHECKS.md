@@ -576,7 +576,7 @@ completion puts that row under the current output checks.
 | `PLANNED_SEETHROUGH_LAYERS_MISSING` | a done current `plan.steps[seethrough]` has no verified `derived` folder with a readable `layers.json` bound to the registered painting, its verified opaque working copy, or the single registered authored PSD used for export. In `parts`, a pending derived `seethrough` row with missing Layers evidence gets a WARN | restore the bound source and folder, prepare See-through layers, or register an authored PSD with `input add` and export it with `rig-parts layers --export <run-folder> <PSD>`. Bind the actual PNG or PSD source with `rig-create derived add --source <actual-layer-source> --file <run-folder>` |
 | `PLANNED_STEP_INCOMPLETE` | a current advance crosses the boundary for a planned `seethrough`, `constraints` or `motion` row while that row is still open, including after reopening or replacing it | prepare and bind the row's output, then run `rig-create step-status` through `done` before advancing |
 | `PLANNED_MOTION_RENDER_MISSING` | a done current `plan.steps[motion]` has no verified `current.motion` inventory with a bound `rigc-frames/1` report, or the render is stale when advancing past motion | restore the recorded files, or render and use `rig-create record motion --from <render out>` |
-| `PLANNED_RIG_PHYSICS_UNDECLARED` | a done current `plan.steps[constraints]` lacks a boolean `physics_required` | if the plan calls for physics, use `step-status constraints in-progress --by agent`, declare `--physics-required` with `plan revise`, then rebuild, record and complete the step. For a plan without physics, use `plan revise constraints --no-physics-required --by agent` |
+| `PLANNED_RIG_PHYSICS_UNDECLARED` | a completed current `plan.steps[constraints]` with a `physics_declaration_required` completion stamp, a present declaration, or a derived status bound to a recorded rig lacks a boolean `physics_required`. An explicit completion without either field was written by an earlier release and warns regardless of date | the earlier completion stands and needs no action. Otherwise, if the plan calls for physics, reopen an explicit completion with `step-status constraints in-progress --by agent`, declare `--physics-required` with `plan revise`, then rebuild, record and complete the step. For a plan without physics, use `plan revise constraints --no-physics-required --by agent` |
 | `PLANNED_RIG_PHYSICS_MISSING` | `plan.steps[constraints].physics_required` is `true` and the packed gate of the bound, successful Core `check/build-report.json` (`build-report/1`) reports exactly zero `physicsConstraints` | build and record the rig with physics constraints, or use `rig-create plan revise constraints --by agent --no-physics-required` if the plan changes |
 | `PLANNED_RIG_PHYSICS_UNAVAILABLE` | a done current `plan.steps[constraints]` requires physics but the bound, successful packed Core report supplies no readable nonnegative integer `physicsConstraints` | check and record the rig with the producer report that attests the count |
 | `STEP_NOT_A_WAYPOINT` | a `rig` step's `id` is not a waypoint id | one step per waypoint, named after it |
@@ -949,11 +949,18 @@ are unchanged. No prepared files are silently registered or repaired.
 | `DERIVED_FILE_CHANGED` | a source, result or run member's bytes (or the run digest) differ from its recorded sha256 | restore the recorded bytes, or record the new preparation |
 | `AGENT_BOUNCE_MALFORMED` | a history entry dated on or after `AGENT_BOUNCE_SINCE` has a `bounce` other than `{ cause: "agent", failed, bar, replacement }` with non-empty text | write what failed, the bar, and its replacement |
 
-The planned step output findings refuse for current rows completed at or after
+The Layers and motion output findings refuse for current rows completed at or after
 `PLANNED_STEP_OUTPUTS_SINCE`, dated by the recorded `done` event. Earlier or
 undated completions warn. When proposing an advance across the applicable
 boundary, the candidate move’s timestamp dates the requirement to finish the
-row and to have its bound output, including after a reopen or replacement.
+row, including constraints, and to retain bound Layers or motion output, including
+after a reopen or replacement. Create 3.0.0 could bind Layers with
+`rig-create derived add --source <painting> --file <layers folder>` and motion
+with `rig-create record motion --from <render out>`. It could complete a
+constraints step but could not write a physics declaration. New explicit
+completions stamp `physics_declaration_required` on the completion event.
+Completed declared constraints are checked against their bound physics evidence
+regardless of date.
 
 From `ADVANCE_STALE_PARTS_SINCE`, a proposed motion → direction advance on
 a compact plan reports `OUTPUT_STALE` at `current.parts` ahead of the

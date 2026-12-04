@@ -1373,12 +1373,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       const constraintsDone = explicitDone(PHYSICS_PLAN_STEP);
       const transition = asArray(constraints.record.status_history).at(-1);
       const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
+      const boundDerivedRig = derivedKind(constraints) === 'rig' && isObject(current.rig);
+      const completed = constraintsDone !== undefined || boundDerivedRig;
+      const stamped = isObject(transition) && Object.hasOwn(transition, 'physics_declaration_required');
+      const legacy = constraintsDone !== undefined && !stamped && !Object.hasOwn(constraints.record, 'physics_required');
       const finding = declaredStepOutputFinding(dir, project, {
         id: PHYSICS_PLAN_STEP, step: constraints,
-        requireDeclaration: constraintsDone !== undefined || reopened || (rigWork && current.rig !== undefined)
-          || (derivedKind(constraints) === 'rig' && isObject(current.rig)),
+        requireDeclaration: completed || reopened || (rigWork && current.rig !== undefined),
       });
-      if (finding) outputFindings(constraintsDone).push(finding);
+      if (finding) {
+        if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. No action is needed.` });
+        else (completed ? refusals : warnings).push(finding);
+      }
     }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {

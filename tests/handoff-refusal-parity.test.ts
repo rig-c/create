@@ -110,6 +110,47 @@ function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnT
   return report;
 }
 
+test('handoff keeps the shared warning for unstamped constraints completed after the old cutoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  retainMotionBoundary(project);
+  const row = step(project, 'constraints');
+  const rigAt = Date.parse(String(obj(obj(project.current).rig).at));
+  const doneAt = rigAt + 2;
+  expect(doneAt).toBeGreaterThan(Date.parse('2026-12-03T18:00:00Z'));
+  delete row.physics_required;
+  Object.assign(row, {
+    does: 'Prepare synthetic constraints.',
+    produces: 'Synthetic constraints evidence.',
+    status: 'done',
+    status_history: [
+      { schema: 'rig-create/step-status@2', from_status: 'pending', status: 'in-progress',
+        by: 'agent', at: new Date(rigAt + 1).toISOString() },
+      { schema: 'rig-create/step-status@2', from_status: 'in-progress', status: 'done',
+        by: 'agent', at: new Date(doneAt).toISOString() },
+    ],
+  });
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const key = { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' };
+  const warning = checkReport.warnings.find(({ code }) => code === key.code);
+  expect(warning).toMatchObject({ ...key, message: expect.stringContaining('No action is needed.') });
+  expect(handoffReport.warnings).toContainEqual(warning);
+
+  obj(arr(row.status_history).at(-1)).physics_declaration_required = true;
+  save(file, project);
+  expectParity(dir, [key]);
+
+  row.physics_required = 'false';
+  save(file, project);
+  expectParity(dir, [key]);
+
+  row.physics_required = true;
+  save(file, project);
+  expectParity(dir, [{ ...key, code: 'PLANNED_RIG_PHYSICS_MISSING' }]);
+});
+
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
 function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null): string {
   const projectHash = binding(dir, 'project.json').sha256;

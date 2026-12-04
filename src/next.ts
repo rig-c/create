@@ -3141,8 +3141,9 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const physicsFindings = workingOnRig || reopened || derivedConstraints ? [...report.refusals, ...warnings] : report.refusals;
     const missing = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_MISSING);
     const unavailable = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE);
-    const undeclared = physicsFindings.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
-      || ((workingOnRig || reopened) && constraints !== undefined && typeof constraints.physics_required !== 'boolean');
+    const undeclared = report.refusals.some(finding => finding.code === PLANNED_RIG_PHYSICS_UNDECLARED)
+      || ((workingOnRig || reopened || derivedConstraints) && constraints !== undefined
+        && (derivedConstraints || constraints.status !== 'done') && typeof constraints.physics_required !== 'boolean');
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };

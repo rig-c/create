@@ -503,9 +503,17 @@ Record the current rig and inspect it at a fixed view before discussing
 direction. Share the recorded rig's Review link once in chat at the
 rig handoff. After recording fresh motion and advancing to `direction`, offer `post_composition`
 options in chat (`rig-create next` lists the concrete options and **Other**, leaving `auto` out of what it shows the owner). Each option describes the framing, background and what
-plays, including the camera and exact take length. Retain the option file
-and record its raw hash, the selected option ID and the owner's words. If
-the owner answers “you decide”, relay that delegation with `--pick post_composition=<auto-option-id>` and `--owner-chat`: the writer resolves the pick at record time to the set's `recommended` option, storing the concrete recommended `option_id` (and its `shown`, `verbatim`, `asks` and `value`) alongside `owner_delegated: true` (`POST_DELEGATION_NO_RECOMMENDED` refuses if the set has no `recommended` option). If
+plays, including the camera and exact take length. Register the inputs and
+options and retain the direction plan before showing the set. The pick's
+`said_at` must be at or after those records, including the tool's
+`interview-options` registration time. A set registered by an earlier
+release has no registration time: the pick is written with a WARN while its
+bytes are unchanged, and re-registering the set records the time. Retain the option file, its raw hash
+and the selected option ID. The writer stores the owner's words verbatim.
+If the owner answers “you decide”, relay that delegation with
+`--pick post_composition=<auto-option-id>` and `--owner-chat`. The writer
+records the recommended option's ID and reason with `owner_delegated: true`
+(`POST_DELEGATION_NO_RECOMMENDED` refuses if no recommendation exists). If
 the owner selects **Other**, use their words to draft concrete options,
 register a fresh set and relay the resulting pick. Keep reading `next`
 through the direction work. Option sets keep the `post-interview` stage
@@ -1057,8 +1065,11 @@ Picks are exactly one per ask, in set order. `shown` is copied exactly from the
 retained option. Other adds `other_text` and optionally `other_fragment`.
 `verbatim` is deterministic: each pick contributes label LF effect (LF
 other_text for Other); join picks with a blank line, then LF note if present,
-even for an explicitly empty note. Existing provenance quotes can match those
-exact words. Selecting a recommendation is a human answer, not delegation.
+even for an explicitly empty note. New relayed `post_composition` picks keep the
+exact `owner_words` in `verbatim`, and retain the displayed text in `shown`.
+The writer copies the tool's option registration time into
+`choice.registered_at` when it records the pick. An explicit recommendation
+pick records an owner choice.
 `value` is the assembly of user contributions; `asks[].state` is `user`,
 `delegated`, or `other-pending`. If any Other lacks a fragment, **value is null**,
 not an inferred value. Approval of that question refuses
@@ -1084,7 +1095,7 @@ a recommendation. Unadopted projects keep the earlier derived-answer rules.
 
 | Answer field | Writer and meaning |
 | --- | --- |
-| `owner_delegated` | Set to `true` by `interview-answer post_composition` when the owner delegates (`--pick post_composition=<auto-option-id>` with `--owner-chat --said-at --relayed-by`; without owner-chat evidence the writer refuses `POST_OWNER_CHOICE_REQUIRED`). The writer resolves `choice.picks[0]` (its `option_id` and `shown`), `verbatim`, `asks` and `value` to the set's `recommended` value option (`delegated` stays `false`), so downstream readers read only the concrete option id. `check` accepts `owner_delegated` only as `true` on `post_composition` together with relayed owner-chat fields (`owner_words`, `said_at`, `relayed_by`) and a concrete `option_id` equal to the retained set's `recommended` option id. Omitted on direct picks. |
+| `owner_delegated` | Set to `true` by `interview-answer post_composition` when the owner delegates (`--pick post_composition=<auto-option-id>` with `--owner-chat --said-at --relayed-by`; without owner-chat evidence the writer refuses `POST_OWNER_CHOICE_REQUIRED`). The writer resolves `choice.picks[0]`, `asks` and `value` to the set's recommended value option (`delegated` stays `false`). It stores the option's reason in `choice.delegation_reason` and the owner's words in `verbatim`. `check` accepts `owner_delegated` only as `true` on `post_composition` together with relayed owner-chat fields (`owner_words`, `said_at`, `relayed_by`) and a concrete `option_id` equal to the retained set's `recommended` option id. Omitted on direct picks. |
 | `refusal_baseline` | The answer writer records the pre-pending refusal multiset as `{code, path, count}[]` when auto or unresolved Other is selected. Entries have nonempty strings and positive integer counts. The record is retained when decided and in history. Each new pending answer gets a fresh baseline. Older pending answers without it keep the strict current-state comparison. |
 
 ### Public writers and review ingestion

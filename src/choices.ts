@@ -22,7 +22,7 @@ import { RunRecordError, validateRunRecord } from './run-record.ts';
 import { currentTargetFor, signoffTargetFormat } from './signoff-target.ts';
 import { sorted } from './step-hash.ts';
 import { assertCurrentPartsStructure, currentPartsApproval, currentPartsReviewContext, hasCurrentParts, latestPartsApproval, partsApprovalIdentity, readCurrentPartsContext, retainedCurrentPartsStructure, rigPartsApproval, structurePathIsIgnored } from './structure.ts';
-import { CHOICE_ORDER_SPEC, approvalStageOfGuide, hasStageOrder, interviewStageOfGuide, stageIndex, stepPlanValue } from './stages.ts';
+import { CHOICE_ORDER_SPEC, approvalStageOfGuide, currentStepPlan, hasStageOrder, interviewStageOfGuide, stageIndex, stepPlanValue } from './stages.ts';
 import { WAYPOINT_ASKS } from './waypoints.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { afterWriteTime } from './write-time.ts';
@@ -38,6 +38,7 @@ export const SCENE_CONTEXT_SINCE = '2026-11-08T00:00:00Z';
 /** Source option sets drafted earlier keep input record order. */
 export const INTERVIEW_PAINTING_FIRST_SINCE = '2026-11-24T00:00:00Z';
 export const INTERVIEW_PICK_TIME_SINCE = '2026-12-04T04:00:00Z';
+export const POST_COMPOSITION_PICK_SINCE = '2026-12-04T12:00:00Z';
 export const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
 const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
 const date = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
@@ -747,18 +748,108 @@ export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path
   if (finding) (refusals && date(answer.at) >= Date.parse(INTERVIEW_PICK_TIME_SINCE) ? refusals : warnings).push(finding);
 }
 
+/** Include every offered value and any additional input named by a relayed Other. */
+function compositionPickInputs(set: JsonObject, choice: JsonObject): Map<string, boolean> {
+  const fragments = objects(set.asks).flatMap(ask => objects(ask.options).map(option => option.fragment));
+  fragments.push(...objects(choice.picks).map(pick => pick.other_fragment));
+  const paths = new Map<string, boolean>();
+  for (const fragment of fragments) {
+    if (!isObject(fragment)) continue;
+    if (isObject(fragment.compose)) {
+      const camera = fragment.compose.camera_scene;
+      // A bound camera scene may be questionnaire evidence rather than a registered input.
+      if (isObject(camera) && text(camera.path) && !paths.has(camera.path)) paths.set(camera.path, false);
+      for (const plate of objects(fragment.compose.plates)) {
+        if (text(plate.image)) paths.set(plate.image, true);
+      }
+    }
+    if (isObject(fragment.scene)) {
+      for (const plate of [fragment.scene.background, fragment.scene.foreground]) {
+        if (isObject(plate) && text(plate.path)) paths.set(plate.path, true);
+      }
+    }
+  }
+  return paths;
+}
+
+export function compositionPickTimeFinding(project: JsonObject, answer: JsonObject, set: JsonObject, path: string, writing = false): Finding | undefined {
+  if (set.question !== 'post_composition' || answer.source !== OWNER_CHAT_SOURCE || !isObject(answer.choice)) return;
+  const { choice } = answer;
+  const answerAt = date(answer.at);
+  const saidAt = date(answer.said_at);
+  const registeredAt = date(choice.registered_at);
+  const currentContract = writing || answerAt >= Date.parse(POST_COMPOSITION_PICK_SINCE);
+  const problems: string[] = [];
+  const predates = (target: string, at: Json | undefined) => {
+    if (saidAt < date(at)) problems.push(`owner said_at ${String(answer.said_at)} precedes ${target} at ${String(at)}`);
+  };
+  if (Number.isFinite(registeredAt)) predates('option registration', choice.registered_at);
+  const plan = currentStepPlan(project, 'direction', answerAt);
+  if (plan) predates('the selected direction plan', plan.at);
+  const paths = compositionPickInputs(set, choice);
+  const checkInput = (entry: JsonObject, field: string) => {
+    if (!text(entry.path) || !paths.has(entry.path)) return;
+    predates(`${field} (${entry.path})`, entry.at);
+    if (Number.isFinite(date(entry.at))) paths.set(entry.path, false);
+  };
+  asArray(project.inputs).forEach((entry, index) => {
+    if (isObject(entry)) checkInput(entry, `inputs[${index}]`);
+  });
+  asArray(project.derived).forEach((entry, index) => {
+    if (isObject(entry) && entry.kind === 'prepared-input') checkInput(entry, `derived[${index}]`);
+  });
+  if (currentContract) {
+    for (const [input, required] of paths) {
+      if (required) problems.push(`input ${JSON.stringify(input)} has no recorded registration time`);
+    }
+  }
+  const invalidStamp = !Number.isFinite(registeredAt) || registeredAt > answerAt || registeredAt < date(set.drafted_at);
+  const field = problems.length ? `${path}.said_at` : `${path}.choice.registered_at`;
+  const earlierRelease = invalidStamp && choice.registered_at === undefined;
+  if (earlierRelease && problems.length === 0) {
+    // Nothing is wrong with the pick itself: say so instead of asking for it again.
+    return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
+      message: `${field}: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.` };
+  }
+  if (invalidStamp) {
+    problems.push(earlierRelease
+      ? 'the option set was registered by an earlier release, which did not record its registration time'
+      : 'invalid option registration time from interview-options');
+  }
+  if (problems.length) return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
+    message: `${field}: ${problems.join('. ')}. Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.` };
+}
+
+/**
+ * Only the current options writer stamps `choice.registered_at`, so a stored relay
+ * without it warns at any date when the stamp is its only problem. A stamped relay
+ * refuses; an unstamped one with another chronology problem refuses from the cutoff.
+ */
+export function compositionPickTimeRefuses(answer: JsonObject, finding: Finding): boolean {
+  const stamped = isObject(answer.choice) && answer.choice.registered_at !== undefined;
+  if (stamped) return true;
+  const stampOnly = finding.path.endsWith('.choice.registered_at');
+  return !stampOnly && date(answer.at) >= Date.parse(POST_COMPOSITION_PICK_SINCE);
+}
+
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
-  if (!('owner_delegated' in answer)) return true;
+  const choice = isObject(answer.choice) ? answer.choice : undefined;
+  if (!('owner_delegated' in answer)) return choice?.delegation_reason === undefined;
   const ask = objects(set.asks)[0];
   const recommended = recommendedValueOption(objects(ask?.options));
-  const pick = isObject(answer.choice) ? objects(answer.choice.picks)[0] : undefined;
+  const pick = objects(choice?.picks)[0];
   return itemId === 'post_composition' && answer.owner_delegated === true && !projected.delegated && projected.pending.length === 0
     && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
     && !ownerChatAuthorityFinding(answer, 'interview.post.items[post_composition].guide', answer.owner_words)
-    && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id;
+    && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id
+    && (choice?.registered_at === undefined || choice.delegation_reason === recommended.reason);
 }
 
-export function matchesChoiceVerbatim(answer: JsonObject, choice: JsonObject, projected: Selection, path: string): boolean {
+export function matchesChoiceVerbatim(question: string, answer: JsonObject, choice: JsonObject, projected: Selection, path: string): boolean {
+  // A relay of options registered by interview-options keeps the owner's exact words.
+  if (question === 'post_composition' && answer.source === OWNER_CHAT_SOURCE && choice.registered_at !== undefined) {
+    return text(answer.owner_words) && answer.verbatim === answer.owner_words;
+  }
   // Older relays stored the displayed contributions here, including Auto.
   if (answer.verbatim === choiceVerbatim(objects(choice.picks), choice.note)) return true;
   return (projected.autos.length > 0 || answer.owner_delegated === true)
@@ -778,7 +869,7 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   validateSet(answersAt(project, date(set.drafted_at),loadCollection(dir)), item, set); validateAnsweredContext(dir, project, set, date(answer.at), warn);
   if (!text(answer.by) || answer.by.toLowerCase() === 'agent' || !Number.isFinite(date(answer.at))) badChoice('a selection needs a human identity and valid clock');
   const projected = selection(set, choice);
-  if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || !matchesChoiceVerbatim(answer, choice, projected, item.path)
+  if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || !matchesChoiceVerbatim(item.id, answer, choice, projected, item.path)
     || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
   if (!ownerDelegationValid(item.id, set, answer, projected)) {
     badChoice("owner_delegated requires true on post_composition with relayed owner chat and the set's recommended value option");
@@ -991,6 +1082,8 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
               message: `${decisionPath}: the owner picked Auto; record the fragment and reasoning with rig-create interview-decision ${item.id} --by agent --reasoning-file <file> --fragment ${item.id}=<json>` });
           }
           checkInterviewPickTime(answer, set, path, ctx.warnings, ctx.refusals);
+          const compositionTime = compositionPickTimeFinding(ctx.project, answer, set, path);
+          if (compositionTime) (compositionPickTimeRefuses(answer, compositionTime) ? ctx.refusals : ctx.warnings).push(compositionTime);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

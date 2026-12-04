@@ -64,13 +64,14 @@ import {
   resolveDiffMapPartsFile,
   validateDiffMapRecord,
 } from './diff-map.ts';
-import { partsStructureSnapshot, shellWord, type PendingJobAct } from './job-acts.ts';
+import { partsStructureSnapshot, shellWord } from './job-acts.ts';
+import { readStandingReviewComments, standingReadEnforced } from './check-review-comments.ts';
 import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { isScratchBindingPath } from './scratch-bindings.ts';
-import { pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
-import { beginJobProgress, jobRuntimeCommand } from './job-writer.ts';
+import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
+import { beginJobProgress } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { assertPartsActSource } from './parts-act.ts';
@@ -2048,7 +2049,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
     input = currentDirectionSource(dir, project, document, snapshots, now);
     const citation = isObject(document.citations) ? document.citations.composition : undefined;
-    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words;
+    // A registered relay stores the owner's words as its verbatim, so a hand-written
+    // direction quotes them too. Writer output is a scene derived from the pick without
+    // a hand-written intent beside it, as for fromComposition.
+    exactChat = derivableChoice !== undefined && isObject(citation) && citation.quote === compChoice?.answer.owner_words
+      && sceneVariant() !== 'diverged'
+      && (!manualIntent || (sealedComposePath !== undefined && isGeneratedCompositionScene(sealedComposePath)));
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
     const variant = sceneVariant();
@@ -2850,7 +2856,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
       try {
-        handoff(dir, null, now);
+        handoff(dir, null, now, { includeLiveReviewComments: false });
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
         if (error.code === 'OUTPUT_STALE') return result;
@@ -4187,21 +4193,31 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
 }
 
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
-  let acts: PendingJobAct[];
+  const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
-  try {
-    if (!readWriterBinding(dir)) return report;
-    const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
-      stdin: Buffer.from(JSON.stringify({ root: dir })), stdout: 'pipe', stderr: 'ignore', timeout: 4_000,
-    });
-    if (!child.success) throw new Error('Review act listing failed');
-    acts = JSON.parse(child.stdout.toString()) as PendingJobAct[];
-  } catch {
-    const warning: Finding = {
-      code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
-      message: `project.json: could not read pending comments from the bound Review host; restore the host and run ${readCommand}`,
+  const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
+  // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
+  const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
+    || (unavailable !== undefined && standingReadEnforced(unavailable.bindingCreatedAt) && report.moves.some(isHandoff)));
+  if (blocked) {
+    report = { ...report, accepted: false, moves: report.moves.filter(move => !isHandoff(move)) };
+  }
+  if (unavailable && report.stage !== 'accepted') {
+    return { ...report, warnings: [...(report.warnings ?? []), unavailable.finding] };
+  }
+  if (unavailable) {
+    // At accepted the read gates handoff, so the moves that resolve it come first.
+    const field = 'review_comments';
+    const { reopen, close } = unavailable.resolution;
+    const resolving: NextMove[] = [
+      ...(reopen === undefined ? [] : [{ role: 'agent' as const, field, awaits: field, command: reopen,
+        act: `Reopen the bound Review host, then read its pending comments with ${readCommand}.` }]),
+      { role: 'agent', field, awaits: field, command: close, act: 'Or close the Review job, which removes the binding.' },
+    ];
+    return {
+      ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],
+      warnings: [...(report.warnings ?? []), unavailable.finding],
     };
-    return { ...report, warnings: [...(report.warnings ?? []), warning] };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {
@@ -4220,11 +4236,22 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
   return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
 }
 
+/**
+ * An accepted current project ends either finished (accepted, no move, no refusal) or with a move or a refusal
+ * to resolve. A report with none of these would leave the agent at a dead end.
+ */
+function acceptedHasMove(report: NextReport): NextReport {
+  if (report.stage === 'accepted' && !report.accepted && report.moves.length === 0 && report.refusals.length === 0) {
+    throw new Error('next: an unfinished accepted project has no move and no refusal');
+  }
+  return report;
+}
+
 export function nextCommand(args: string[], now: number = Date.now()): { stdout: string; stderr?: string; exit: number } {
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : withStandingReviewComments(dir, nextProject(dir, now));
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now)));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

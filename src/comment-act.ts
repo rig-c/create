@@ -7,12 +7,13 @@ import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
-import { isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
+import { COMMENT_NO_CHANGE_RELAY, isOpenOutputCommentFinding, prepareCommentClosure } from './comment-closures.ts';
 import { assertNewReviewMeshCorrectionAllowed, stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
 import { publicationFile } from './job-publication.ts';
+import { OWNER_CHAT_FLAGS } from './owner-chat.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -30,7 +31,7 @@ import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256>';
 const CHANGED_FILES_USAGE = `${CLOSE_USAGE} --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]`;
-const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) [--by agent] [--json]`;
+const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) ${COMMENT_NO_CHANGE_RELAY} [--json]`;
 
 export const COMMENT_HELP = `comment:
   rig-create comment --from-review <actId> [<dir>] [--config <path> | --candidate-job <id>] [--json]
@@ -45,7 +46,7 @@ export const COMMENT_HELP = `comment:
     Records a comment_closures[] entry binding comments[<index>], its retained act sha256, and the
     content hashes of the files changed in response.
   ${NO_CHANGE_USAGE}
-    Records a no-change closure with the reason for keeping the output as is.`;
+    Relays the owner's reply to this exact comment and records the reason for keeping the output as is.`;
 
 export interface CommentHooks {
   /** Test adapter for the finalized act fetch; decoding and identity checks still apply. */
@@ -98,6 +99,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
   let json = false;
   let noChange = false;
   const afterSpecs: string[] = [];
+  const ownerOptions: Record<string, string> = {};
   const positional: string[] = [];
   const usage = (): never => refuse(
     'COMMENT_OPTION_INVALID',
@@ -112,6 +114,11 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
     else if (arg === '--after') { const val = args[++i]; if (!val || val.startsWith('-')) usage(); afterSpecs.push(val); }
     else if (arg === '--no-change') { if (noChange) usage(); noChange = true; }
     else if (arg === '--by') { if (by !== undefined) usage(); by = args[++i]; if (!by || by.startsWith('-')) usage(); }
+    else if (arg === '--answers-comment' || OWNER_CHAT_FLAGS.includes(arg)) {
+      const value = args[++i];
+      if (arg in ownerOptions || value === undefined || value.startsWith('--')) usage();
+      ownerOptions[arg] = value!;
+    }
     else if (arg === '--reason') { if (reason !== undefined || reasonFile !== undefined) usage(); reason = args[++i]; if (reason === undefined) usage(); }
     else if (arg === '--reason-file') { if (reason !== undefined || reasonFile !== undefined) usage(); reasonFile = args[++i]; if (!reasonFile || reasonFile.startsWith('-')) usage(); }
     else if (arg === '--from-review' || arg === '--config' || arg.startsWith('-')) usage();
@@ -133,6 +140,7 @@ function closeCommentCommand(args: string[], now: number): { stdout: string; exi
       by: by ?? 'agent',
       afterSpecs,
       noChange,
+      ownerOptions,
       ...(resolvedReason === undefined ? {} : { reason: resolvedReason }),
     });
     if (replay) {

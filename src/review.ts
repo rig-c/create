@@ -29,9 +29,9 @@ import { join, resolve } from 'node:path';
 
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
-import { literalFile } from './choices.ts';
-import { isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
-import { currentShapeFindings, isCurrentInputCoverageWarning, sha256 } from './current.ts';
+import { COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, isOpenOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE } from './comment-closures.ts';
+import { isStandingReviewCommentFinding } from './check-review-comments.ts';
+import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -318,22 +318,18 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
   const open = stage !== 'accepted' && now >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)
-    ? openOutputCommentFinding(dir, checked.comments ?? []) : undefined;
+    ? checked.warnings.find(isOpenOutputCommentFinding) : undefined;
   if (open) refuse(open.code, open.message);
   const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
-  const files = (node.files as JsonObject[]).map(file => {
-    const path = file.path as string;
-    let matches = false;
-    try {
-      const bytes = readFileSync(literalFile(dir, path));
-      matches = bytes.length === file.bytes && sha256(bytes) === file.sha256;
-    } catch { /* The same remedy applies to missing, unreadable and changed files. */ }
-    if (!matches) refuse('RIG_VERSION_UNACCEPTED', `current.rig.files: ${path} is missing or differs from the record; restore it or rebuild and record the current rig`);
-    return { path, sha256: file.sha256 as string };
-  });
-  const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning)
+  const changed = checked.warnings.find(warning => warning.code === CURRENT_RIG_FILES_CHANGED);
+  if (changed) refuse(changed.code, changed.message);
+  const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
+  const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'
+    || warning.code === DIRECTION_OUTPUT_INTEGRITY
+    || warning.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED
+    || warning.code === 'POST_COMPOSITION_PICK_CHRONOLOGY'
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
   const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
@@ -350,7 +346,8 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
  * Read the current or numbered rig post work may run on.
  * A numbered caller can require a particular version with `rig`.
  */
-export function handoff(projectDirArg: string, rig: number | null, now: number, includeInputCoverageWarnings = false): Handoff {
+export function handoff(projectDirArg: string, rig: number | null, now: number,
+  { includeInputCoverageWarnings = false, includeLiveReviewComments = true } = {}): Handoff {
   const dir = resolve(projectDirArg);
   const file = join(dir, 'project.json');
   if (!existsSync(file)) refuse('PROJECT_JSON_MISSING', `${file} does not exist; run in a project folder or name one`);
@@ -364,7 +361,7 @@ export function handoff(projectDirArg: string, rig: number | null, now: number, 
   const record = project as JsonObject;
   if (isCurrentPathProject(record, collectItems(record, { collection: loadCollection(dir, record) }))) {
     if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
-    const checked = checkProject(dir, record, { now, readOnly: true });
+    const checked = checkProject(dir, record, { now, readOnly: true, includeLiveReviewComments });
     const first = checked.refusals[0];
     if (first) throw new HandoffCheckRefusal(checked, first);
     return currentHandoff(dir, record, now, checked, includeInputCoverageWarnings);
@@ -444,7 +441,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   }
   let h: Handoff;
   try {
-    h = handoff(dir, rig, now, json);
+    h = handoff(dir, rig, now, { includeInputCoverageWarnings: json });
   } catch (error) {
     if (!(error instanceof HandoffCheckRefusal)) throw error;
     const { project_dir, refusals, warnings } = error.report;

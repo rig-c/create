@@ -153,7 +153,7 @@ export function resolveAnswerValue(
       || !text(answer.at) || !Number.isFinite(Date.parse(answer.at))) throw Error('invalid human choice identity');
     selected = selection(set, answer.choice);
     if (answer.delegated !== selected.delegated || !equal(answer.asks, selected.asks)
-      || !matchesChoiceVerbatim(answer, answer.choice, selected, itemPath)) throw Error('choice projection differs');
+      || !matchesChoiceVerbatim('post_composition', answer, answer.choice, selected, itemPath)) throw Error('choice projection differs');
     if (!ownerDelegationValid('post_composition', set, answer, selected)) throw Error('invalid owner_delegated');
   } catch {
     return sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.choice`, 'post_composition choice does not match its retained option set', MISSING_REMEDY);

@@ -173,7 +173,7 @@ function pickArgs({ root, binding }: ReturnType<typeof retirementProject>) {
   writeFileSync(words, 'Use the baseline composition.');
   return ['interview-answer', CANDIDATE_QUESTION, root, '--set', CANDIDATE_SET_PATH, '--sha256', binding.sha256,
     '--pick', `${CANDIDATE_QUESTION}=keep`, '--by', 'owner', '--owner-chat', words,
-    '--said-at', new Date(NOW - 1000).toISOString(), '--relayed-by', 'synthetic-relay'];
+    '--said-at', new Date(NOW).toISOString(), '--relayed-by', 'synthetic-relay'];
 }
 
 function expectPicked({ root, binding }: ReturnType<typeof retirementProject>) {

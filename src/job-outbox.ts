@@ -58,6 +58,8 @@ export interface WriterBinding {
   origin: string;
   fetchCapability: string;
   listenerIncarnation: string;
+  /** First installation time for this job, absent on legacy bindings. */
+  createdAt?: string;
 }
 
 export type PublicationResult = PackagePublicationResult | (RecordResult & { readonly selector?: never; readonly path?: never });
@@ -605,13 +607,13 @@ export function retainedPartsPublications(root: string): AcknowledgedPublication
   } catch { return []; }
 }
 
-/** Verify the old served package against its exact acknowledged record and committed bytes. */
-export function legacyPartsPublicationInventory(
+/** Recover the exact published Parts node and its sealed PNG inventory. */
+export function committedPartsPublication(
   root: string, receipt: AcknowledgedPublication, manifestPath: string,
-): PublishedPartsInventory | undefined {
+): { node: JsonObject; inventory: PublishedPartsInventory } | undefined {
   const { result, versionHash } = receipt;
   const selector = result.selector;
-  if (receipt.partsDisplay || selector?.kind !== 'current' || selector.output !== 'parts'
+  if (selector?.kind !== 'current' || selector.output !== 'parts'
     || !/^[a-f0-9]{64}$/.test(selector.record) || result.path !== 'review-live.json') return;
   const subject = `publish: current parts ${selector.record.slice(0, 12)}`;
   const history = spawnGitSync(['log', '--no-show-signature', '--format=%H%x09%s', '--fixed-strings', `--grep=${subject}`, '--', result.path],
@@ -630,9 +632,11 @@ export function legacyPartsPublicationInventory(
     try {
       if (publicationVersionHash(record, result) !== versionHash) continue;
       const project = JSON.parse(record.toString('utf8')) as {
-        current?: { parts?: { files?: { path: string; sha256: string }[] } };
+        current?: { parts?: JsonObject & { files?: { path: string; sha256: string }[] } };
       };
-      const files = project.current?.parts?.files ?? [];
+      const node = project.current?.parts;
+      if (!node || !Array.isArray(node.files)) continue;
+      const files = node.files;
       const hashes = new Map(files.map(file => [file.path, file.sha256]));
       const packageBytes = blob(result.path);
       if (!packageBytes || hashes.size !== files.length) continue;
@@ -666,7 +670,7 @@ export function legacyPartsPublicationInventory(
       }
       if (!images.length || images.length !== leaves.length || files.some(file => file.path.startsWith(leafRoot)
         && file.path.endsWith('.png') && !seen.has(file.path))) continue;
-      return { manifest: { path: manifestPath, sha256: manifestSha }, images };
+      return { node, inventory: { manifest: { path: manifestPath, sha256: manifestSha }, images } };
     } catch { /* Incomplete or malformed historical bytes do not establish a display. */ }
   }
 }

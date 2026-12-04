@@ -508,8 +508,19 @@ test('a recorded rig check survives as a partial step when the preceding rig bui
   expect(move?.act).toContain(`rig-create record rig ${dir} --from outputs/rig.next --config ${CONFIG}`);
 });
 
+test('next refuses a changed recorded rig run before offering rebuild work', () => {
+  const dir = staleFixture();
+  const v2 = readObject(dir, RIG_RUN);
+  put(dir, RIG_RUN, { ...v2, argv: [...BUILD_ARGS.slice(0, -1), '../rig'] });
+  // The run is a recorded rig file, so check refuses it before any rebuild move (#1489).
+  const report = next(dir);
+  expect(report.refusals).toContainEqual(expect.objectContaining({
+    code: 'CURRENT_RIG_FILES_CHANGED', field: 'current.rig.files', message: expect.stringContaining(`${RIG_RUN} is missing or differs`),
+  }));
+  expect(report.moves.some(move => move.command?.includes('rig-parts build --'))).toBe(false);
+});
+
 test.each([
-  ['changed bytes', 'no longer matches its recorded sha256'],
   ['mismatched mirror', 'disagrees with the recorded rebuild spec or argv'],
   ['unsafe out', 'has no single effective --out . for safe staged replay'],
   ['Parts equals spelling', 'has no single effective --out . for safe staged replay'],
@@ -522,11 +533,8 @@ test.each([
     : mode === 'duplicate out' ? [...BUILD_ARGS, '--out', '../rig']
       : mode === 'out consumed as a value' ? [...BUILD_ARGS.slice(0, -2), '--head', '--out', '.']
         : [...BUILD_ARGS.slice(0, -1), '../rig'];
-  if (mode === 'changed bytes') put(dir, RIG_RUN, { ...v2, argv: unsafe });
-  else {
-    if (mode !== 'mismatched mirror') put(dir, RIG_RUN, { ...v2, argv: unsafe });
-    replaceRig(dir, RIG_RUN, { recorded: true, runs: [{ ...binding(dir, RIG_RUN), spec: 'rig-run/2', argv: unsafe }] });
-  }
+  if (mode !== 'mismatched mirror') put(dir, RIG_RUN, { ...v2, argv: unsafe });
+  replaceRig(dir, RIG_RUN, { recorded: true, runs: [{ ...binding(dir, RIG_RUN), spec: 'rig-run/2', argv: unsafe }] });
   const move = next(dir).moves[0];
   expect(move?.command).toBeNull();
   expect(move?.act).toContain(reason);

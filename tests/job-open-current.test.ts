@@ -991,11 +991,17 @@ test('#1370 job acts and next show the pending comment and next drops it after i
   }
 }, 30_000);
 
-test('#1370 next warns and keeps the ordinary moves when the bound Review host is unreachable', async () => {
+test('#1370 next warns, offers the resolving moves and withholds handoff when the Review host for an accepted project is unreachable', async () => {
   const root = cloneExampleCurrent({ git: true });
   await openBackground(root, ['--current', 'parts']);
+  writeFileSync(join(root, 'package.json'), '\n', { flag: 'a' });
   const live = await runCli(root, ['next', root, '--json']);
   expect(live.exit, live.stderr).toBe(0);
+  const liveReport = JSON.parse(live.stdout);
+  const isHandoff = (move: { command: string | null }) => move.command?.startsWith('rig-create handoff ');
+  expect(liveReport).toMatchObject({ stage: 'accepted', accepted: true });
+  expect(liveReport.moves.some(isHandoff)).toBe(true);
+  expect(liveReport.moves).toContainEqual(expect.objectContaining({ field: 'git.baseline' }));
   const { proc } = opened.find(entry => entry.root === root)!;
   proc.kill('SIGTERM');
   await proc.exited;
@@ -1008,12 +1014,21 @@ test('#1370 next warns and keeps the ordinary moves when the bound Review host i
   expect(json.exit, json.stderr).toBe(0);
   expect(text.exit, text.stderr).toBe(0);
   const report = JSON.parse(json.stdout);
+  expect(report).toMatchObject({ stage: 'accepted', accepted: false });
   expect(report.warnings).toContainEqual(expect.objectContaining({
     code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
   }));
   expect(text.stdout).toContain('WARN [JOB_ACTS_READ_REFUSED]');
-  expect(report.moves).toEqual(JSON.parse(live.stdout).moves);
-  expect(report.awaits).toEqual(JSON.parse(live.stdout).awaits);
+  // The binding was created after the cutoff, so the read refuses: next first offers the resolving moves and withholds handoff.
+  const binding = readWriterBinding(root)!;
+  const resolving = [
+    `rig-create job open ${shellWord(root)} --reviewer ${shellWord(binding.identity.reviewer.id)} --role ${binding.identity.reviewer.role}`,
+    `rig-create job close ${shellWord(root)}`,
+  ];
+  expect(report.moves.slice(0, 2).map((move: { command: string | null }) => move.command)).toEqual(resolving);
+  expect(report.moves.slice(2)).toEqual(liveReport.moves.filter((move: { command: string | null }) => !isHandoff(move)));
+  expect(report.awaits).toEqual([...liveReport.awaits, 'review_comments']);
+  expect(text.stdout).toContain(`job close ${shellWord(root)}`);
 }, 15_000);
 
 test(

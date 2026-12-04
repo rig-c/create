@@ -485,6 +485,8 @@ function historicalReplayWarnings(dir: string, project: JsonObject) {
     ...warnings,
     { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
     { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+    // The replayed pick was stored by an earlier release without a registration time.
+    { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: 'interview.post.items[post_composition].guide.choice.registered_at' },
     { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
   ];
 }

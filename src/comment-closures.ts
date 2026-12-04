@@ -20,6 +20,7 @@ import { asArray, isObject, type Finding } from './check.ts';
 import { commentEntryFinding } from './comment-record.ts';
 import { isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
+import { OWNER_CHAT_USAGE, ownerChatAuthorityFinding, readOwnerChat } from './owner-chat.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, reviewActBy } from './review-act.ts';
 import { shellWord } from './shell-word.ts';
@@ -30,6 +31,8 @@ const fieldName = 'comment_closures';
 const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
+export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
+export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
 export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
 export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
 export const OUTPUT_COMMENT_DISPOSITION_SINCE = '2026-12-04T04:00:00Z';
@@ -44,7 +47,7 @@ export interface CommentFileBinding {
 export interface CommentClosure {
   readonly comment: number;
   readonly act_sha256: string;
-  readonly by: 'agent';
+  readonly by: string;
   readonly at: string;
   readonly after: CommentFileBinding[];
   readonly no_change?: true;
@@ -220,6 +223,20 @@ function invalidNoChange(path: string, detail: string): never {
   refuse(invalidCode, `project.json.${path}: ${detail}; use --no-change with a nonblank --reason or --reason-file and omit --after, or use --after for changed files and omit --no-change`);
 }
 
+function noChangeOwnerMessage(path: string, detail: string, close: string): string {
+  return `project.json.${path}: ${detail}; relay the owner's answer with ${close} --no-change --reason '<reason>' ${COMMENT_NO_CHANGE_RELAY}`;
+}
+
+const ownerReplyFields = ['answers_comment', 'owner_words', 'said_at', 'relayed_by', 'source'];
+
+function noChangeOwnerProblem(row: JsonObject, comment: JsonObject): string | undefined {
+  if (ownerChatAuthorityFinding(row, 'owner reply', row.owner_words) || String(row.by).trim().toLowerCase() === 'agent') {
+    return 'no-change needs the owner’s attributed reply';
+  }
+  if (!(clock(row.said_at) > clock(comment.at))) return 'the owner must answer after the comment was made';
+  if (row.answers_comment !== row.act_sha256) return 'the owner reply must name the same retained comment receipt';
+}
+
 function closureBindings(row: JsonObject, path: string): CommentFileBinding[] {
   if (row.no_change === undefined) return parseAfterArray(row.after, path);
   if (row.no_change !== true || !Array.isArray(row.after) || row.after.length !== 0 || !nonblank(row.reason)) {
@@ -269,7 +286,7 @@ export function checkCommentClosures(
   const collect = (path: string, validate: () => void): void => {
     try { validate(); }
     catch (error) {
-      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode].includes(error.code)) throw error;
+      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode, COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED].includes(error.code)) throw error;
       findings.push({ code: error.code, path, message: error.message });
     }
   };
@@ -291,10 +308,11 @@ export function checkCommentClosures(
     const path = `${fieldName}[${index}]`;
     collect(path, () => {
       if (!isObject(row)) invalid(path, 'expected a closure object');
-      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change']);
+      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', ...ownerReplyFields]);
       if (Object.keys(row).some(key => !allowed.has(key))
         || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment) || row.comment < 0
-        || !hex64(row.act_sha256) || row.by !== 'agent' || !(clock(row.at) <= now)
+        || !hex64(row.act_sha256) || !(clock(row.at) <= now)
+        || (row.no_change === undefined && (row.by !== 'agent' || ownerReplyFields.some(key => key in row)))
         || (row.no_change === undefined && row.reason !== undefined && !nonblank(row.reason))) {
         invalid(path, 'invalid closure identity, actor, reason or clock');
       }
@@ -311,7 +329,7 @@ export function checkCommentClosures(
       }
       const after = closureBindings(row, path);
       const writing = writingNewClosure && verifyingCommentClosure === index;
-      if (writing && after.length > 0 && !verifiedCommentProjection(entry, receipt)) {
+      if (writing && !verifiedCommentProjection(entry, receipt)) {
         invalid(path, `comments[${row.comment}] differs from its retained Review act; restore the bound comment and its retained act`);
       }
       const sawByPath = new Map(asArray(entry.saw).filter(isObject)
@@ -323,6 +341,17 @@ export function checkCommentClosures(
       const kind = marked ? undefined : viewedCurrentOutput(source);
       const closureAt = clock(row.at);
       const legacyWarnings: Finding[] = [];
+      if (row.no_change === true) {
+        const detail = noChangeOwnerProblem(row, entry);
+        if (detail) {
+          const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
+          const message = noChangeOwnerMessage(path, detail, `rig-create comment --close ${row.comment} ${shellWord(dir)} --act-sha256 ${row.act_sha256}`);
+          // Only the owner-reply writer stamps these fields or a `by` other than agent. Earlier writers
+          // stored `by: 'agent'` and no reply fields, so such a closure warns at any date.
+          if (writing || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
+          legacyWarnings.push({ code, path, message });
+        }
+      }
       for (const [bindingIndex, binding] of after.entries()) {
         const beforeSha = sawByPath.get(binding.path);
         if (beforeSha !== undefined && binding.sha256 === beforeSha) {
@@ -350,7 +379,7 @@ export function checkCommentClosures(
         const code = unattested ? unattestedCode : unrelatedCode;
         const since = unattested ? COMMENT_CLOSURE_RESPONSE_SINCE : COMMENT_CLOSURE_AFTER_SINCE;
         const detail = unattested ? 'has only an evidence/comments/ path as closure evidence for' : 'is unrelated to';
-        const message = `project.json.${bindingPath}: ${binding.path} ${detail} comments[${row.comment}]; bind a changed file shown in its view, a file from a later recorded rebuild of the same output, or use --no-change with a reason if kept as is`;
+        const message = `project.json.${bindingPath}: ${binding.path} ${detail} comments[${row.comment}]; bind a changed file shown in its view or from a later recorded rebuild of the same output, or relay the owner's answer before closing without a change`;
         if (writing || closureAt >= Date.parse(since)) refuse(code, message);
         legacyWarnings.push({ code, path: bindingPath, message });
       }
@@ -385,15 +414,18 @@ export function prepareCommentClosure(
     afterSpecs: readonly string[];
     noChange?: boolean;
     reason?: string;
+    ownerOptions: Record<string, string>;
   },
 ): { row: CommentClosure; index: number; replay: boolean } {
-  if (input.by !== 'agent') invalid(fieldName, 'name the agent with --by agent');
+  if (!input.noChange && input.by !== 'agent') invalid(fieldName, 'name the agent with --by agent');
+  if (!input.noChange && Object.keys(input.ownerOptions).length) invalid(fieldName, 'owner reply flags are for --no-change');
   if (!Number.isSafeInteger(input.comment) || input.comment < 0 || !hex64(input.actSha256)) {
     invalid(fieldName, 'supply a non-negative comment index and a 64-hex --act-sha256');
   }
   if (input.noChange && input.afterSpecs.length !== 0) {
     invalidNoChange(fieldName, '--no-change cannot be combined with --after');
   }
+  if (input.noChange && !nonblank(input.reason)) invalidNoChange(fieldName, 'a no-change closure needs a nonblank reason');
   if (!input.noChange && input.reason !== undefined && !nonblank(input.reason)) {
     invalid(fieldName, 'closure reason must not be blank');
   }
@@ -411,29 +443,48 @@ export function prepareCommentClosure(
   const priorProblem = checkCommentClosures(dir, project, now).findings[0];
   if (priorProblem) refuse(priorProblem.code, priorProblem.message);
 
+  const existingIndex = asArray(project[fieldName]).findIndex(row => isObject(row) && row.comment === input.comment);
+  const index = existingIndex < 0 ? asArray(project[fieldName]).length : existingIndex;
+  const path = `${fieldName}[${index}]`;
+  const close = `rig-create comment --close ${input.comment} ${shellWord(dir)} --act-sha256 ${input.actSha256}`;
+  let relay: JsonObject = {};
+  if (input.noChange) {
+    let chat: JsonObject | undefined;
+    try {
+      chat = readOwnerChat(input.ownerOptions, input.by, now, path);
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      refuse(COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, noChangeOwnerMessage(path, error.message, close));
+    }
+    if (!chat) {
+      refuse(COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, noChangeOwnerMessage(path, 'no-change needs the owner’s attributed reply', close));
+    }
+    const { at: _writeTime, ...record } = chat;
+    relay = { ...record, answers_comment: input.ownerOptions['--answers-comment'] ?? null };
+  }
+
   const semantic = {
     comment: input.comment,
     act_sha256: input.actSha256,
-    by: 'agent' as const,
+    by: input.by,
+    ...relay,
     after: parsed,
     ...(input.noChange ? { no_change: true as const } : {}),
     ...(input.reason === undefined ? {} : { reason: input.reason }),
   };
 
-  const existingIndex = asArray(project[fieldName]).findIndex(row => isObject(row) && row.comment === input.comment);
   if (existingIndex >= 0) {
     const existing = asArray(project[fieldName])[existingIndex] as JsonObject;
     const { at, ...previous } = existing;
     if (!equal(previous, semantic)) {
       invalid(`${fieldName}[${existingIndex}]`, `comments[${input.comment}] already has a different closure`);
     }
-    const verifyProblem = checkCommentClosures(dir, project, now, existingIndex).findings[0];
+    const verifyProblem = checkCommentClosures(dir, project, now, existingIndex, input.noChange === true).findings[0];
     if (verifyProblem) refuse(verifyProblem.code, verifyProblem.message);
     return { row: { ...semantic, at: String(at) }, index: existingIndex, replay: true };
   }
 
   const row: CommentClosure = { ...semantic, at: new Date(now).toISOString() };
-  const index = asArray(project[fieldName]).length;
   const candidate: JsonObject = { ...project, [fieldName]: [...asArray(project[fieldName]), row as unknown as Json] };
   const problem = checkCommentClosures(dir, candidate, now, index, true).findings[0];
   if (problem) refuse(problem.code, problem.message);
@@ -490,8 +541,8 @@ function commentCloseMoves(dir: string, view: NextComment, quote: (value: string
       : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
   }, {
     ...move,
-    command: `${command} --no-change --reason '<reason>'`,
-    act: `If no change is needed, close comment ${view.comment} (project.json.${field}) with the reason.`,
+    command: `${command} --no-change --reason '<reason>' --answers-comment ${view.act_sha256} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`,
+    act: `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it.`,
   }];
 }
 

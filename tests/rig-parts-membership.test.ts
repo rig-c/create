@@ -342,11 +342,17 @@ test.each([false, true])('a checked handoff is not an older Parts display (match
   expect(advanced.exitCode, advanced.stderr.toString()).toBe(0);
 });
 
+function closePartsComment(dir: string, index: string, actSha: string): void {
+  const reason = 'Keep the displayed Parts. The comment requested no change.';
+  writeFileSync(join(dir, 'owner-comment-reply.txt'), 'Keep the displayed Parts.');
+  invoke(dir, 'comment', '--close', index, '--act-sha256', actSha, '--no-change', '--reason', reason,
+    '--answers-comment', actSha, '--by', 'owner', '--owner-chat', 'owner-comment-reply.txt', '--said-at', AT, '--relayed-by', 'operator');
+}
+
 test.each([[0, false], [1, true]] as const)('split rig review with %i changed part images', (_count, changedPixels) => {
   const { dir, built, shown, changedName, publicationId, result, acknowledge, actSha } = seedSplitReview(changedPixels ? 'pixels' : 'manifest');
   // Keep the owner's receipt for the membership comparison and resolve the separate comment obligation.
-  invoke(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change',
-    '--reason', 'Keep the displayed Parts. The comment requested no change.');
+  closePartsComment(dir, '0', actSha);
   const original = readFileSync(join(dir, 'project.json'));
   const next = invoke<NextReport>(dir, 'next');
   const checked = Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli-at.ts'), AT, 'interview', '--check', dir, '--json'],
@@ -389,8 +395,7 @@ test('next lists added, removed and changed Parts through publication and owner 
   const removedName = 'retired_part';
   const { dir, addedName, changedName, publicationId, result, acknowledge, displayParts, actSha } = seedSplitReview('pixels', removedName);
   // Keep the owner's receipt for the membership comparison and resolve the separate comment obligation.
-  invoke(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change',
-    '--reason', 'Keep the displayed Parts. The comment requested no change.');
+  closePartsComment(dir, '0', actSha);
   const projectPath = join(dir, 'project.json');
   const original = readFileSync(projectPath);
   const version = publicationVersionHash(original, result);
@@ -423,8 +428,7 @@ test('next lists added, removed and changed Parts through publication and owner 
   (project.comments as JsonObject[]).push(commentEntry(act, 'user', null));
   receipts.push({ ...receipts[0]!, actId: act.actId, comment: 1, bytes: latestBytes, sha256: jobHash(latestBytes) });
   write(dir, 'project.json', project);
-  invoke(dir, 'comment', '--close', '1', '--act-sha256', jobHash(latestBytes), '--no-change',
-    '--reason', 'Keep the displayed Parts. The comment requested no change.');
+  closePartsComment(dir, '1', jobHash(latestBytes));
   const afterComment = invoke<NextReport>(dir, 'next');
   expect([...afterComment.refusals, ...(afterComment.warnings ?? [])].map(finding => finding.code)).toContain(CODE);
   expect(afterComment.moves.some(move => move.command?.includes('--parts-publication part-display-current'))).toBe(true);

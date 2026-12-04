@@ -175,7 +175,13 @@ function expectBlocked(dir: string, code: string, blocker: string): void {
 test('a v2 rebuild mirror without its original receipt has no runnable coverage move', () => {
   const dir = historicalProject('rig-run/2');
   renameSync(join(dir, RUN), join(dir, 'saved-build-run.json'));
-  expectBlocked(dir, 'RIG_BUILD_INPUTS_UNATTESTED', 'missing or is not a literal file');
+  // The receipt is a recorded rig file, so its absence refuses first (#1489) and no coverage move is offered.
+  const report = next(dir);
+  expect(report.refusals).toContainEqual(expect.objectContaining({
+    code: 'CURRENT_RIG_FILES_CHANGED', field: 'current.rig.files', message: expect.stringContaining(`${RUN} is missing or differs`),
+  }));
+  expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'RIG_BUILD_INPUTS_UNATTESTED', path: FIELD }));
+  expect(report.moves.some(move => move.field === FIELD)).toBe(false);
 });
 
 test('an explicit projection override has no runnable coverage move', () => {

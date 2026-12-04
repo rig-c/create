@@ -11,6 +11,7 @@ import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINC
 import { partsActFindings } from './parts-act.ts';
 import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
 import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, OUTPUT_COMMENT_DISPOSITION_SINCE, projectCommentViews, type NextComment } from './comment-closures.ts';
+import { checkStandingReviewComments } from './check-review-comments.ts';
 import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
@@ -978,8 +979,9 @@ function checkPartsReviewEvidence(ctx: Ctx): void {
   const reviewIdx = stageIndex(PARTS_REVIEW);
   const riggingStarted =
     cur > reviewIdx || ctx.steps.some((s) => stageOfStep(s.phase, s.id) === 'rigging' && (asString(s.record.status) ?? 'pending') !== 'pending');
-  // The parts gate rigging until a rig version is accepted at rig-review; after that a part change is a new rig
-  // version, which RIG_VERSION_UNACCEPTED refuses (src/review.ts), and derived/ need not survive a clone.
+  // The parts gate rigging until a rig version is accepted at rig-review; after that a numbered part change is a new
+  // rig version, which RIG_VERSION_UNACCEPTED refuses (src/review.ts), and derived/ need not survive a clone. On the
+  // current path, handoff refuses a missing or changed recorded rig file with CURRENT_RIG_FILES_CHANGED.
   const gating = cur <= stageIndex('rigging') || latestAccepted(readVersions(ctx.project)) === null;
   if (!riggingStarted || !gating) return;
   const latest = latestSignoff(ctx, PARTS_REVIEW);
@@ -1038,6 +1040,8 @@ interface CheckOptions {
   /** Report bytes to publish with the final advance after candidate validation. */
   pendingPartsCheck?: PendingPartsCheck;
   readOnly?: boolean;
+  /** Reader entry points can check pending comments on the accepted project's bound Review job. */
+  includeLiveReviewComments?: boolean;
   recordReads?: boolean;
   recordPublication?: boolean;
   /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
@@ -1421,15 +1425,18 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   warnings.push(...commentClosures.warnings);
   const comments = options.recordPublication ? []
     : projectCommentViews(dir, project, commentClosures.closed, currentPath);
-  if (comments.length > 0 && stage === 'accepted') {
-    const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-    const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
-    const at = options.forwardWrite ? options.now : acceptedAt;
-    const open = openOutputCommentFinding(dir, comments);
-    if (open) {
+  const open = openOutputCommentFinding(dir, comments);
+  if (open) {
+    if (stage === 'accepted') {
+      const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
+      const acceptedAt = isObject(acceptance) ? Date.parse(String(acceptance.at)) : NaN;
+      const at = options.forwardWrite ? options.now : acceptedAt;
       if (at >= Date.parse(OUTPUT_COMMENT_DISPOSITION_SINCE)) refusals.unshift(open);
       else warnings.push(open);
-    }
+    } else warnings.push(open);
+  }
+  if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {
+    checkStandingReviewComments(dir, project, refusals, warnings);
   }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {
@@ -1458,11 +1465,12 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const checkChat = (value: Json | undefined, path: string): void => {
     if (Array.isArray(value)) value.forEach((entry, index) => checkChat(entry, `${path}[${index}]`));
     else if (isObject(value)) {
-      // Reopen, restart, amendment, derived pick signoff, feedback withdrawal and discard records validate their own relay fields.
+      // These records validate their own relay fields, including any date-gated findings.
       const checked = value.from === 'picks' && /^project\.json\.signoffs\[\d+\]\.evidence$/.test(path)
         || /^project\.json\.(reopens|restarts)\[\d+\]$/.test(path)
         || /^project\.json\.amendments\[\d+\]$/.test(path)
         || /^project\.json\.feedback_withdrawals\[\d+\]$/.test(path)
+        || /^project\.json\.comment_closures\[\d+\]$/.test(path)
         || /^project\.json\.interview\.step_plans\[\d+\]\.feedback\[\d+\]$/.test(path)
         || /^project\.json\.review_acts\[\d+\]$/.test(path) && isDiscardReceipt(value);
       const finding = checked ? undefined : ownerChatFinding(value, path);
@@ -1562,7 +1570,7 @@ export function formatReport(report: CheckReport): string {
   const warningCount = n(report.warnings.length, 'warning');
   if (!report.ok) {
     lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
-  } else if (report.stage === 'accepted' && report.warnings.some(isOpenOutputCommentFinding)) {
+  } else if (report.warnings.some(warning => isOpenOutputCommentFinding(warning) || warning.code === 'OUTPUT_COMMENT_UNINGESTED')) {
     lines.push(`open output comments: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {
     lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);

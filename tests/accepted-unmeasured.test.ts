@@ -365,6 +365,7 @@ test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside th
   expect(checked.ok).toBe(false);
   expect(checked.refusals.map(({ code, path }) => ({ code, path }))).toEqual([
     { code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' },
+    { code: 'DIRECTION_OUTPUT_INTEGRITY', path: 'current.direction.report' },
     { code: 'DIRECTION_LOOP_SEAM_INVALID', path: direction.report },
     { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: direction.report },
   ]);

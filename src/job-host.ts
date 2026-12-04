@@ -24,6 +24,7 @@ import { hasStageOrder, interviewStageOfGuide } from './stages.ts';
 import { pendingInterviewOptionsPath } from './choices.ts';
 import { isCurrentProject } from './current.ts';
 import { reviewInterviewPublication } from './interview-publication.ts';
+import type { StandingReviewComment } from './check-review-comments.ts';
 
 /** Shared for the binding and publication phases of one job open. */
 export interface JobOpenGitState {
@@ -177,11 +178,16 @@ export async function openCreateJob(
       // before the binding commit, then recheck the manifest under its own lock.
       if (changed && git.current && !git.warning) inspectCurrentManifestGit(root, git);
       if (host.attachment && writerGrant) {
+        // A new listener for the same job keeps the original clock, including its absence.
+        const createdAt = existing?.jobId === host.session.jobId
+          ? existing.createdAt
+          : host.reused ? undefined : new Date(now).toISOString();
         installBinding(identity.root, {
           schema: 'rig-create/job-binding@1',
           identity,
           ...writerGrant,
           listenerIncarnation: host.attachment.listenerIncarnation,
+          ...(createdAt === undefined ? {} : { createdAt }),
         }, git);
       } else if (changed) {
         checkOpenPrivateIgnores(root, git);
@@ -396,7 +402,8 @@ export async function listCreateJobActs(
   root: string,
   startHost: (options: JobHostOptions) => Promise<JobOwnerHost> = startJobHost,
   wait?: { timeoutMs: number; signal?: AbortSignal },
-): Promise<{ jobId: string; acts: PendingJobAct[]; ingested: IngestedJobAct[]; asked: number }> {
+  standing?: { projectHash?: string },
+): Promise<{ jobId: string; acts: (PendingJobAct & Pick<StandingReviewComment, 'recordedOutput'>)[]; ingested: IngestedJobAct[]; asked: number }> {
   try { root = realpathSync(root); }
   catch { refuse('JOB_HOST_ATTACH_REFUSED', 'project.json: project has no bound live host; open it with job open before job acts'); }
   const binding = readWriterBinding(root);
@@ -406,6 +413,17 @@ export async function listCreateJobActs(
     const list = async () => {
       const { acts, asks, cursor } = await readHostActsAndAsks(host);
       const project: JsonObject = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8'));
+      if (standing) {
+        // Grade the same record the caller checked, even if an ingestion writer raced this read.
+        if (standing.projectHash !== undefined && jobHash(JSON.stringify(project)) !== standing.projectHash) {
+          refuse('JOB_ACTS_READ_REFUSED', 'project.json: the record changed while reading Review comments; retry the check');
+        }
+        const comments = acts.filter(act => act.kind === 'comments');
+        const outputs = new Map(comments.flatMap(act => act.source.selector?.kind === 'current'
+          ? [[act.actId, act.source.selector.output] as const] : []));
+        const pending = pendingJobActs(project, comments, root).map(act => ({ ...act, recordedOutput: outputs.get(act.actId) }));
+        return { acts: pending, ingested: [], asked: 0, cursor };
+      }
       return { acts: pendingJobActs(project, acts, root), ingested: ingestedJobActs(project, asks, acts, root), asked: asks.length, cursor };
     };
     let listed = await list();

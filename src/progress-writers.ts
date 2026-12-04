@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
+import { isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance } from './job-advance.ts';
@@ -75,7 +76,7 @@ function save(
   assets: readonly string[] = [],
   stepSubject?: string,
   pendingPartsCheck?: PendingPartsCheck,
-): void {
+): Finding[] {
   const cursor = canonicalProjectStage(project.stage);
   if (cursor !== undefined) project.stage = cursor;
   project.stage_values = [...STAGE_VALUES];
@@ -104,7 +105,10 @@ function save(
   }
   const first = newFindings(allowed, checked.refusals)[0];
   if (first !== undefined) refuse(first.code, first.message);
-  if (forwardWrite) { commitAdvance(dir, file, project, undefined, assets, original, pendingPartsCheck); return; }
+  if (forwardWrite) {
+    commitAdvance(dir, file, project, undefined, assets, original, pendingPartsCheck);
+    return checked.warnings;
+  }
   assertCleanProjectStep(dir, ['project.json']);
   const preWrite = original ?? readFileSync(file);
   const tmp = join(dirname(file), `.step-status-${process.pid}-${randomUUID()}.tmp`);
@@ -115,6 +119,7 @@ function save(
     rmSync(tmp, { force: true });
   }
   commitToolWrite(dir, 'step-status', ['project.json'], preWrite, stepSubject!);
+  return checked.warnings;
 }
 
 export function advanceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
@@ -176,6 +181,12 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;
+      // The candidate check below validates these closures before acceptance can be written.
+      const dispositions = asArray(project.comment_closures).flatMap((closure, index) => isObject(closure)
+        ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
+          disposition: closure.no_change === true ? 'no-change' : 'changed' }]
+        : []);
+      if (dispositions.length !== 0) entry.comment_dispositions = dispositions;
     }
     project.advances = [...asArray(project.advances), entry];
     project.stage = target;
@@ -183,12 +194,14 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const assets = isObject(entry.parts_check) && typeof entry.parts_check.path === 'string'
       ? eligibleBoundPaths([entry.parts_check.path])
       : [];
-    save(dir, file, project, now, true, undefined, original, assets, undefined, pending);
+    const warnings = save(dir, file, project, now, true, undefined, original, assets, undefined, pending);
+    const open = target === 'direction' ? warnings.find(isOpenOutputCommentFinding) : undefined;
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : [`advance: ${recordedFrom} -> ${String(entry.stage)}`, ...lines].join('\n'),
       exit: 0,
+      ...(open ? { stderr: `WARN ${open.code}: ${open.message}` } : {}),
     };
   } finally {
     releaseJob();

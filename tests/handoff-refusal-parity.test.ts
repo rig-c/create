@@ -1,33 +1,72 @@
-import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
+import { randomUUID } from 'node:crypto';
+import { appendFileSync, cpSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
-import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
+import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
+import { choiceVerbatim, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
-import { sha256 } from '../src/current.ts';
+import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
+import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
+import { openCreateJob, openCurrentPublication } from '../src/job-host.ts';
+import { currentPartsPublicationVersion, JOB_BINDING_FILE, jobHash, jobPrivateRoot, publicationVersionHash, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
+import { inspectCurrentPublication } from '../src/job-publication.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
+import type { NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
+import { shellWord } from '../src/shell-word.ts';
+import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
-import { run, tempDir } from './helpers.ts';
+import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
+import { gitEnv, run, tempDir } from './helpers.ts';
 
-const NOW = new Date(EXAMPLE_NOW).toISOString();
+const RIG_FILES_CUTOFF = Date.parse(CURRENT_RIG_FILES_SINCE);
+const COMMAND_NOW = Math.max(EXAMPLE_NOW, RIG_FILES_CUTOFF + 1000);
+const NOW = new Date(COMMAND_NOW).toISOString();
 const RIG_CONFIG = 'specs/rig/config.json';
 const RIG_MODEL = 'outputs/rig/check/build/skeleton.model.json';
 const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
+const PARTS_CONFIG = 'specs/rig/assemble.json';
+const PARTS_STAGING = 'outputs/parts.next';
+const PARTS_PUBLICATION = { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts' };
 const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
+const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
+const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
+const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
 const load = (file: string): JsonObject => JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
 const save = (file: string, record: JsonObject): void => writeFileSync(file, `${JSON.stringify(record, null, 2)}\n`);
 const binding = (dir: string, path: string) => ({ path, sha256: sha256(readFileSync(join(dir, path))) });
-const cli = (dir: string, ...args: string[]) => run([process.execPath, join(import.meta.dir, 'cli-at.ts'), NOW, ...args], dir, {});
+const cliAt = (dir: string, at: string, env: Record<string, string>, ...args: string[]) =>
+  run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, env);
+const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, {}, ...args);
 const check = (dir: string) => cli(dir, 'interview', '--check', '--json');
+/** The worked example's events follow the shared cutoff, so a later write must follow them too. */
+function afterRecordedEvents(dir: string, floor: string): string {
+  const instants = [...readFileSync(join(dir, 'project.json'), 'utf8').matchAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g)]
+    .map(match => Date.parse(match[0]));
+  return new Date(Math.max(Date.parse(floor), ...instants.map(at => at + 1_000))).toISOString();
+}
+
+function retainMotionBoundary(project: JsonObject): void {
+  project.stage = 'motion';
+  project.advances = arr(project.advances).filter(move => !['direction', 'accepted'].includes(String(obj(move).stage)));
+  retainSignoffs(project, signoff => signoff.stage !== 'direction-review');
+  delete obj(project.current).direction;
+  const plan = obj(project.plan);
+  plan.steps = arr(plan.steps).filter(row => obj(row).phase === 'rig');
+  const interview = obj(project.interview);
+  interview.step_plans = arr(interview.step_plans).filter(row => obj(row).step !== 'direction');
+}
 
 function findingKeys(findings: FindingKey[]): FindingKey[] {
   return findings.map(({ code, path }) => ({ code, path }))
@@ -42,16 +81,19 @@ function checkedWithoutRefusals(dir: string): CheckReport {
   return report;
 }
 
-function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): void {
-  checkedWithoutRefusals(dir);
+function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): CheckReport {
+  const report = checkedWithoutRefusals(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
   expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
+  return report;
 }
 
-function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): void {
-  const checked = check(dir);
-  const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
+function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
+  return expectParityResults(check(dir), cli(dir, 'handoff', '--json', ...rigArgs), expected);
+}
+
+function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnType<typeof run>, expected: FindingKey[]): CheckReport {
   expect(checked.code, checked.stderr || checked.stdout).toBe(1);
   const report = JSON.parse(checked.stdout) as CheckReport;
   expect(report.ok).toBe(false);
@@ -61,6 +103,7 @@ function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = [
   const handoffReport = JSON.parse(handedOff.stdout) as { ok: boolean; refusals: Finding[] };
   expect(handoffReport.ok).toBe(false);
   expect(findingKeys(handoffReport.refusals)).toEqual(findingKeys(report.refusals));
+  return report;
 }
 
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
@@ -118,10 +161,61 @@ function plantPartsMembership(dir: string, project: JsonObject): void {
     enumeratorVersion: obj(partsOutput.built_with)['@rig-c/parts']!,
     manifest: { path: PARTS_MANIFEST, sha256: olderManifestSha }, images,
   });
-  project.comment_closures = [keepComment(actSha)];
+  project.comment_closures = [{
+    ...keepComment(actSha), by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
+    owner_words: 'Keep the displayed synthetic Parts.', said_at: NOW, relayed_by: 'operator',
+  }];
+}
+
+function plantPartsPublicationTime(dir: string, project: JsonObject, beforeCutoff: boolean, clock: 'published_at' | 'observed_at'): FindingKey {
+  const signoffs = arr(project.signoffs);
+  const original = obj(signoffs.find(signoff => obj(signoff).stage === 'parts-review'));
+  const cutoff = Date.parse(SIGNOFF_PARTS_PUBLICATION_SINCE);
+  const at = new Date(cutoff - (beforeCutoff ? 1 : 0)).toISOString();
+  const saidAt = new Date(Date.parse(at) - 1000).toISOString();
+  const manifest = readPartsManifest(join(dir, PARTS_MANIFEST));
+  const publication: JsonObject = {
+    job_id: 'synthetic-handoff-review', publication_id: 'synthetic-publication',
+    source_sha256: sha256('synthetic publication source'), generation: 1,
+    version_sha256: currentPartsPublicationVersion(project),
+    parts: {
+      enumeratorVersion: obj(obj(obj(project.current).parts).built_with)['@rig-c/parts']!,
+      manifest: binding(dir, PARTS_MANIFEST),
+      images: declaredPartsFiles(manifest).map(image => ({
+        ...image, sha256: binding(dir, join(dirname(PARTS_MANIFEST), image.path)).sha256,
+      })),
+    },
+    observed_at: at,
+    ...(clock === 'published_at' ? { published_at: at } : {}),
+  };
+  const field = `signoffs[${signoffs.length}].parts_publication`;
+  signoffs.push({ ...original, at, said_at: saidAt, verbatim: 'I approve the synthetic Parts publication.', parts_publication: publication });
+  return { code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field };
+}
+
+function plantPostPickChronology(dir: string, project: JsonObject, historical: boolean): void {
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const original = obj(item.guide);
+  const set = load(join(dir, String(obj(obj(original.choice).set).path)));
+  const draftedAt = Date.parse(String(set.drafted_at));
+  const registeredAt = Math.max(draftedAt + 1, Date.parse(String(original.said_at)));
+  const at = Math.max(Date.parse(POST_COMPOSITION_PICK_SINCE), Date.parse(String(original.at)) + 1);
+  const valid = structuredClone(original);
+  valid.at = new Date(at + 1).toISOString();
+  valid.said_at = new Date(registeredAt).toISOString();
+  // Preserve the retained direction citation when adding the choice stamp.
+  valid.owner_words = original.verbatim!;
+  obj(valid.choice).registered_at = new Date(registeredAt).toISOString();
+  const early = { ...valid, at: new Date(at).toISOString(), said_at: new Date(registeredAt - 1).toISOString() };
+  item.history = historical ? [original, early] : [original];
+  item.guide = historical ? valid : early;
 }
 
 const currentCases: [string, (dir: string, project: JsonObject) => void, FindingKey[]][] = [
+  ['current post-composition pick chronology', (dir, project) => plantPostPickChronology(dir, project, false),
+    [{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` }]],
+  ['historical post-composition pick chronology', (dir, project) => plantPostPickChronology(dir, project, true),
+    [{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.history[1].said_at` }]],
   ['plan chronology', (_dir, project) => {
     step(project, 'composition').drafted_at = obj(project.plan).drafted_at!;
   }, [{ code: 'PLAN_STEP_PREDATES_ANSWER', path: 'plan.steps[composition]' }]],
@@ -143,6 +237,326 @@ test.each(currentCases)('handoff refusal report matches interview --check for %s
   plant(dir, project);
   save(file, project);
   expectParity(dir, expected);
+}, 15_000);
+
+const DIRECTION_ROOT = 'outputs/direction';
+const DIRECTION_REPORT = `${DIRECTION_ROOT}/check/check.json`;
+const DIRECTION_CONTACT = `${DIRECTION_ROOT}/check/contact.png`;
+const directionRecord = (dir: string) => obj(obj(load(join(dir, 'project.json')).current).direction);
+
+function directionFileField(dir: string, filename: string): string {
+  const index = arr(directionRecord(dir).files).findIndex(file => obj(file).path === filename);
+  expect(index).toBeGreaterThanOrEqual(0);
+  return `current.direction.files[${index}]`;
+}
+
+test('handoff and check refuse a changed direction report, missing file or missing output tree under #1488', () => {
+  const dir = currentProject();
+  // The optional seam policy independently checks the report. Exercise the general output check.
+  rmSync(join(dir, MOTION_LOOP_SEAM_POLICY_PATH), { force: true });
+  const staged = `${DIRECTION_ROOT}.next`;
+  cpSync(join(dir, DIRECTION_ROOT), join(dir, staged), { recursive: true });
+  writeFileSync(join(dir, staged, 'synthetic-evidence.txt'), 'Additional synthetic producer evidence.\n');
+  const at = afterRecordedEvents(dir, DIRECTION_OUTPUT_INTEGRITY_SINCE);
+  const recorded = cliAt(dir, at, {}, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
+  expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+  expect(directionRecord(dir).at).toBe(at);
+  expectClean(dir, { record: 'current.rig' });
+
+  // The composed direction's motion-seams gate also binds the check report, so a
+  // changed report refuses there as well. Integrity still names the record path.
+  const seamsReport = { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/check/check.json' };
+  const controls: [string, (copy: string) => void, FindingKey[]][] = [
+    ['current.direction.report', copy => {
+      const file = join(copy, DIRECTION_REPORT);
+      const report = load(file);
+      expect(report.PASS).toBe(true);
+      report.PASS = false;
+      save(file, report);
+    }, [seamsReport]],
+    ['current.direction.report', copy => appendFileSync(join(copy, DIRECTION_REPORT), '\n'), [seamsReport]],
+    [directionFileField(dir, DIRECTION_CONTACT), copy => rmSync(join(copy, DIRECTION_CONTACT)), []],
+    ['current.direction.files[0]', copy => renameSync(join(copy, DIRECTION_ROOT), join(copy, 'unavailable-direction')),
+      [{ code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/motion-seams/report.json' }]],
+  ];
+  for (const [path, damage, alsoRefused] of controls) {
+    const copy = join(tempDir(), 'project');
+    cpSync(dir, copy, { recursive: true });
+    damage(copy);
+    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused]);
+  }
+});
+
+test('handoff keeps the shared direction integrity warning for a pre-cutoff recording', () => {
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  expect(Date.parse(String(directionRecord(dir).at))).toBeLessThan(Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE));
+  expectClean(dir, { record: 'current.rig' });
+  // Run records are excluded from files_sha256, so this leaves the historical target intact.
+  const receipt = `${DIRECTION_ROOT}/compose-run.json`;
+  const path = directionFileField(dir, receipt);
+  rmSync(join(dir, receipt));
+  const report = checkedWithoutRefusals(dir);
+  const finding = report.warnings.find(row => row.code === DIRECTION_OUTPUT_INTEGRITY);
+  expect(finding).toMatchObject({ code: DIRECTION_OUTPUT_INTEGRITY, path });
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(finding);
+});
+
+test.each(['published_at', 'observed_at'] as const)('stored Parts publication uses %s and the signoff write cutoff', clock => {
+  // This copy has fixed historical output times even after the current example is regenerated.
+  const dir = join(tempDir(), 'project');
+  copyLegacyCurrentExample(dir);
+  const baselineWarnings = checkedWithoutRefusals(dir).warnings;
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const legacy = structuredClone(project);
+  const warning = plantPartsPublicationTime(dir, legacy, true, clock);
+  save(file, legacy);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual(findingKeys([...baselineWarnings, warning]));
+  expectClean(dir, { record: 'current.rig' });
+
+  const refusal = plantPartsPublicationTime(dir, project, false, clock);
+  save(file, project);
+  expectParity(dir, [refusal]);
+
+  const signoff = obj(arr(project.signoffs).at(-1));
+  signoff.said_at = obj(signoff.parts_publication)[clock]!;
+  if (clock === 'published_at') obj(signoff.parts_publication).observed_at = NOW;
+  save(file, project);
+  expect(checkedWithoutRefusals(dir).warnings).toEqual(baselineWarnings);
+  expectClean(dir, { record: 'current.rig' });
+}, 15_000);
+
+// Build the same record, package and owner-only acknowledgment bindings that a
+// local Review publication leaves. No Review server or credentials are needed.
+function partsPublicationFixture(signed: boolean, legacy = false) {
+  // The retained legacy copy dates every event before the cutoff, so a record can precede it.
+  const dir = legacy ? join(tempDir(), 'project') : currentProject();
+  if (legacy) copyLegacyCurrentExample(dir);
+  const env = gitEnv({ name: 'Synthetic Parts owner', email: 'parts@example.invalid' });
+  const git = (...args: string[]): void => {
+    const result = run(['git', ...args], dir, env);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+  };
+  git('init', '-q');
+  git('add', '--', '.gitignore', 'evidence', 'inputs', 'outputs/parts', 'project.json', 'specs');
+  const publish = (generation: number, at: string): string => {
+    const bytes = readFileSync(join(dir, 'project.json'));
+    const digest = sha256(bytes);
+    const result = { path: 'review-live.json', selector: { kind: 'current', output: 'parts', record: digest } } as const;
+    const inspection = inspectCurrentPublication(dir, load(join(dir, 'project.json')), 'parts', digest);
+    expect(inspection.parts).toBeDefined();
+    writeFileSync(join(dir, result.path), inspection.manifestBytes);
+    git('add', '--', result.path);
+    git('commit', '-qm', `publish: current parts ${digest.slice(0, 12)}`);
+    const jobId = 'synthetic-parts-handoff';
+    const publicationId = `parts-display-${generation}`;
+    const key = jobHash(JSON.stringify([jobId, publicationId]));
+    writePrivateJson(join(jobPrivateRoot(dir), 'acknowledged-publications', `${key}.json`), {
+      schema: 'rig-create/job-acknowledged@1', jobId, publicationId, generation, requestId: publicationId, result,
+      versionHash: publicationVersionHash(bytes, result),
+      partsDisplay: { sourceHash: sha256(publicationId), parts: inspection.parts, publishedAt: at, observedAt: at },
+    });
+    return publicationId;
+  };
+  const write = (at: string, ...args: string[]) => cliAt(dir, at, env, ...args);
+  const sign = (at: string, saidAt: string, ...args: string[]) => write(at, 'signoff', 'parts-review', '--json', '--by', 'owner',
+    '--relayed-by', 'operator', '--owner-chat', 'parts-owner.txt', '--said-at', saidAt, ...args);
+  const project = load(join(dir, 'project.json'));
+  const publishedAt = offset(String(obj(arr(project.advances).at(-1)).at), 1_000);
+  publish(1, publishedAt);
+  writeFileSync(join(dir, 'parts-owner.txt'), 'The Parts set shown in Review is ready.\n');
+  if (signed) {
+    const original = sign(offset(publishedAt, 1_000), publishedAt);
+    expect(original.code, original.stderr).toBe(0);
+    const signoff = JSON.parse(original.stdout) as JsonObject;
+    expect(obj(arr(load(join(dir, 'project.json')).signoffs).at(-1))).toEqual(signoff);
+    expect(signoff.parts_publication).toBeUndefined();
+  }
+  return { dir, publish, write, sign };
+}
+
+function stagePartsChange(dir: string, change: 'names' | 'png' | 'manifest'): void {
+  const staged = join(dir, PARTS_STAGING);
+  cpSync(join(dir, 'outputs/parts'), staged, { recursive: true });
+  const manifestPath = join(staged, 'rig/parts.json');
+  const manifest = load(manifestPath);
+  const renamed = new Map([['lantern', 'renamed_lantern'], ['torso', 'renamed_torso']]);
+  const paths = new Map<string, string>();
+  if (change === 'names') {
+    for (const part of arr(manifest.parts).map(obj)) part.name = renamed.get(String(part.name)) ?? part.name!;
+    for (const [from, to] of renamed) {
+      paths.set(`parts/${from}.png`, `parts/${to}.png`);
+      renameSync(join(staged, `rig/parts/${from}.png`), join(staged, `rig/parts/${to}.png`));
+    }
+    save(manifestPath, manifest);
+  } else if (change === 'png') {
+    const lantern = arr(manifest.parts).map(obj).find(part => String(part.name).endsWith('lantern'))!;
+    cpSync(join(staged, 'rig/parts/face.png'), join(staged, `rig/parts/${String(lantern.name)}.png`));
+  } else appendFileSync(manifestPath, '\n');
+
+  // These receipt rows seal only the controlled fixture files. The report's
+  // passing status and producer measurement fields come from the fixture.
+  const runFile = join(staged, 'run.json');
+  const receipt = load(runFile);
+  for (const row of arr(receipt.outputs).map(obj)) {
+    const path = String(row.path);
+    const renamedPath = path.startsWith('rig/') ? paths.get(path.slice(4)) : undefined;
+    if (renamedPath) row.path = `rig/${renamedPath}`;
+    row.sha256 = binding(staged, String(row.path)).sha256;
+  }
+  save(runFile, receipt);
+  const reportPath = join(staged, 'check/parts-check.json');
+  const report = load(reportPath);
+  for (const row of arr(report.inputs).map(obj)) {
+    row.path = paths.get(String(row.path)) ?? row.path!;
+    if (row.status === 'read') row.sha256 = binding(staged, `rig/${String(row.path)}`).sha256;
+  }
+  if (change === 'names') {
+    const names = obj(report.parts);
+    names.primary = arr(names.primary).map(name => renamed.get(String(name)) ?? name);
+  }
+  save(reportPath, report);
+}
+
+const offset = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
+
+test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as const)('signed Parts publication parity for %s', change => {
+  const { dir, publish, write, sign } = partsPublicationFixture(change !== 'unsigned publication', change === 'historical');
+  expectClean(dir, { record: 'current.rig' });
+  const cutoff = CURRENT_PARTS_PUBLICATION_SINCE;
+  const at = change === 'historical' ? offset(cutoff, -1) : afterRecordedEvents(dir, cutoff);
+  stagePartsChange(dir, change === 'historical' || change === 'unsigned publication' ? 'names' : change);
+  const recorded = write(at, 'record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG);
+  expect(recorded.code, recorded.stderr).toBe(0);
+
+  if (change === 'manifest' || change === 'historical' || change === 'unsigned publication') {
+    const report = checkedWithoutRefusals(dir);
+    const findings = report.warnings.filter(finding => finding.code === PARTS_PUBLICATION.code);
+    expect(findingKeys(findings)).toEqual(change === 'historical' ? [PARTS_PUBLICATION] : []);
+    expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
+    return;
+  }
+  const finding = expectParity(dir, [PARTS_PUBLICATION]).refusals[0]!;
+  expect(finding.message).toContain(change === 'names'
+    ? 'Added (2): ["renamed_lantern","renamed_torso"]. Removed (2): ["lantern","torso"]. Changed pixels (0): [].'
+    : 'Added (0): []. Removed (0): []. Changed pixels (1): ["lantern"].');
+  if (change !== 'names') return;
+
+  const publishedAt = offset(at, 2_000);
+  const publication = publish(2, publishedAt);
+  const pending = expectParity(dir, [PARTS_PUBLICATION]).refusals[0]!;
+  expect(pending.message).toContain(`structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication ${publication}`);
+  const snapshot = write(offset(at, 3_000), 'structure-snapshot');
+  expect(snapshot.code, snapshot.stderr).toBe(0);
+  const standalone = sign(offset(at, 4_000), publishedAt);
+  expect(standalone.code, standalone.stderr).toBe(0);
+  expectParity(dir, [PARTS_PUBLICATION]);
+  const projectPath = join(dir, 'project.json');
+  const before = readFileSync(projectPath);
+  const early = sign(offset(at, 5_000), offset(publishedAt, -1), '--parts-publication', publication);
+  expect(early.code, early.stderr).toBe(1);
+  expect(early.stderr).toContain('SIGNOFF_PARTS_PUBLICATION_INVALID');
+  expect(readFileSync(projectPath)).toEqual(before);
+  const relayed = sign(offset(at, 5_000), publishedAt, '--parts-publication', publication);
+  expect(relayed.code, relayed.stderr).toBe(0);
+  checkedWithoutRefusals(dir);
+  expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
+
+  // A later edit is measured from the explicitly signed set, even in a clone
+  // whose owner-only publication receipts were left behind.
+  rmSync(jobPrivateRoot(dir), { recursive: true });
+  stagePartsChange(dir, 'png');
+  const later = write(offset(at, 6_000), 'record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG);
+  expect(later.code, later.stderr).toBe(0);
+  expect(expectParity(dir, [PARTS_PUBLICATION]).refusals[0]?.message).toContain(`signed Parts publication ${publication}`);
+}, 30_000);
+
+test('#1486 handoff and check key an unapproved no-change closure on its writer, not its date', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const commentAt = Date.parse(NOW) - 10_000;
+  const actSha = retainComment(dir, project, 'rig', new Date(commentAt).toISOString());
+  // An earlier writer stored no owner-reply fields; it warns even after any cutoff hour.
+  const earlier = { ...keepComment(actSha), at: new Date(commentAt + 5_000).toISOString() };
+  const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
+  project.comment_closures = [earlier];
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
+
+  // The owner-reply writer's fields without valid authority refuse at any date.
+  project.comment_closures = [{
+    ...earlier, by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
+    owner_words: 'Keep the displayed synthetic pose.', said_at: new Date(commentAt - 1_000).toISOString(), relayed_by: 'operator',
+  }];
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // The reply fields without the owner's words cannot stand in for the relay.
+  const stamped = obj(arr(project.comment_closures)[0]);
+  delete stamped.owner_words;
+  stamped.said_at = new Date(commentAt + 1_000).toISOString();
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // A non-agent actor is also the owner-reply writer's stamp: without any reply field it still refuses.
+  for (const key of ['answers_comment', 'owner_words', 'said_at', 'relayed_by', 'source']) delete stamped[key];
+  expect(stamped.by).toBe('owner');
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // The earlier writer's row (agent, no reply fields), dated after the cutoff hour, still warns.
+  expect((earlier as Record<string, unknown>).by).toBe('agent');
+  expect(Date.parse(earlier.at)).toBeGreaterThan(Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE));
+  project.comment_closures = [earlier];
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
+  expect(cli(dir, 'handoff', '--json').code).toBe(0);
+}, 15_000);
+
+test('#1487 a stored composition pick is keyed on the options writer stamp, not its date', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = obj(stamped.choice);
+  expect(choice.registered_at).toBeDefined();
+  expect(Date.parse(String(stamped.at))).toBeGreaterThanOrEqual(Date.parse(POST_COMPOSITION_PICK_SINCE));
+  const stampFinding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` };
+
+  // An earlier options writer stored no stamp and the displayed contributions as verbatim.
+  const earlierChoice = structuredClone(choice);
+  delete earlierChoice.registered_at;
+  delete earlierChoice.delegation_reason;
+  item.guide = { ...stamped, choice: earlierChoice, verbatim: choiceVerbatim(arr(earlierChoice.picks).map(obj), earlierChoice.note) };
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([stampFinding]);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+  const handoffWarnings = (JSON.parse(handedOff.stdout) as { warnings?: Finding[] }).warnings ?? [];
+  expect(findingKeys(handoffWarnings)).toEqual([stampFinding]);
+  // The stored honest pick needs nothing: the warning says so and carries no remedy.
+  expect(handoffWarnings[0]!.message).toBe(`${stampFinding.path}: the option set was registered by an earlier release, which did not record its registration time. The pick stands; no action is needed.`);
+
+  // A stamp whose registration evidence does not hold refuses at any date.
+  const controls: [string, FindingKey][] = [
+    [offset(String(stamped.at), 1_000), { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` }],
+    ['invalid', stampFinding],
+  ];
+  for (const [registeredAt, expected] of controls) {
+    item.guide = { ...stamped, choice: { ...choice, registered_at: registeredAt } };
+    save(file, project);
+    const refused = expectParity(dir, [expected]);
+    // Only a stamped set's refusal carries the remedy.
+    expect(refused.refusals[0]!.message).toContain("Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.");
+  }
 }, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
@@ -169,12 +583,46 @@ test('the retired numbered handoff keeps its result when the project check refus
   expect(cli(dir, 'handoff', '--json', ...rigArgs)).toEqual(cleanHandoff);
 }, 15_000);
 
-function expectHandoffOnlyRefusal(dir: string, code: string, detail: string): void {
-  const handedOff = cli(dir, 'handoff');
+function expectHandoffOnlyRefusal(dir: string, code: string, detail: string, ...args: string[]): void {
+  const handedOff = cli(dir, 'handoff', ...args);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(1);
   expect(handedOff.stderr).toContain(`rig-create: ${code}:`);
   expect(handedOff.stderr).toContain(detail);
 }
+
+test('#1489 substituted rig files warn before the rig cutoff and refuse check and JSON handoff at the cutoff', () => {
+  const dir = fixture(project => {
+    retainMotionBoundary(project);
+    retainSignoffs(project, signoff => signoff.stage !== 'rig-review');
+    const current = obj(project.current);
+    delete current.motion;
+    obj(current.rig).at = new Date(RIG_FILES_CUTOFF - 1).toISOString();
+    for (const item of arr(obj(obj(project.interview).post).items).map(obj)) {
+      item.guide = null;
+      item.history = [];
+    }
+  }, 'example-current/project.json');
+  expectClean(dir, { record: 'current.rig' });
+
+  // Substitute two real producer files while leaving the recorded rig inventory intact.
+  const checkedDirection = join(dir, 'outputs/direction/check');
+  expect(load(join(checkedDirection, 'check.json'))).toMatchObject({ PASS: true });
+  for (const name of ['skeleton.json', 'skeleton.model.json']) {
+    const original = join(dir, 'outputs/rig/check/build', name);
+    const alternate = join(checkedDirection, 'build', name);
+    expect(sha256(readFileSync(alternate))).not.toBe(sha256(readFileSync(original)));
+    cpSync(alternate, original);
+  }
+  const historical = checkedWithoutRefusals(dir);
+  expect(findingKeys(historical.warnings.filter(({ code }) => code === CHANGED_RIG_FILES.code))).toEqual([CHANGED_RIG_FILES]);
+  expectHandoffOnlyRefusal(dir, CHANGED_RIG_FILES.code, `${CHANGED_RIG_FILES.path}:`, '--json');
+
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  obj(obj(project.current).rig).at = new Date(RIG_FILES_CUTOFF).toISOString();
+  save(file, project);
+  expectParity(dir, [CHANGED_RIG_FILES]);
+}, 15_000);
 
 test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check warning', () => {
   const dir = currentProject();
@@ -185,27 +633,44 @@ test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check
   expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
 }, 15_000);
 
-test('documented handoff-only exception: OUTPUT_COMMENT_OPEN before acceptance leaves check clean of that code', () => {
-  const dir = fixture(project => {
-    project.stage = 'direction';
-    project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
-  }, 'example-current/project.json');
+test('#1489 an open output comment warns on check and direction advance while handoff refuses', () => {
+  // Keep the answered post choice so check can isolate the open comment after the move.
+  const dir = fixture(retainMotionBoundary, 'example-current/project.json');
   expectClean(dir, { record: 'current.rig' });
   const file = join(dir, 'project.json');
   const project = load(file);
-  retainComment(dir, project, 'rig', NOW);
+  retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString());
   save(file, project);
-  const report = checkedWithoutRefusals(dir);
-  expect(report.stage).toBe('direction');
-  expect(report.warnings.map(({ code }) => code)).not.toContain(OPEN_COMMENT.code);
-  expect(report.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+
+  const motion = checkedWithoutRefusals(dir);
+  expect(motion.stage).toBe('motion');
+  expect(findingKeys(motion.warnings)).toContainEqual(OPEN_COMMENT);
+  expect(motion.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
+  const text = cli(dir, 'interview', '--check');
+  expect(text.code, text.stderr || text.stdout).toBe(0);
+  expect(text.stdout).toMatch(/^open output comments: /m);
   expectHandoffOnlyRefusal(dir, OPEN_COMMENT.code, 'project.json.comments[0]:');
+
+  const advanced = cli(dir, 'advance', 'direction', '--json');
+  expect(advanced.code, advanced.stderr || advanced.stdout).toBe(0);
+  expect(advanced.stderr).toContain('WARN OUTPUT_COMMENT_OPEN');
+  const receipt = JSON.parse(advanced.stdout) as JsonObject;
+  expect(receipt).toMatchObject({ from_stage: 'motion', stage: 'direction' });
+  const persisted = load(file);
+  expect(persisted.stage).toBe('direction');
+  expect(arr(persisted.advances).at(-1)).toEqual(receipt);
+  const direction = checkedWithoutRefusals(dir);
+  expect(direction.stage).toBe('direction');
+  expect(findingKeys(direction.warnings)).toContainEqual(OPEN_COMMENT);
+  expect(direction.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: false }));
 }, 15_000);
 
 test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an interview-answer reset', () => {
   const dir = join(tempDir(), 'project');
   copyLegacyCurrentExample(dir);
-  expectClean(dir, { record: 'current.rig' });
+  const legacy = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(legacy.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
+    .toEqual([{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` }]);
   const file = join(dir, 'project.json');
   const project = load(file);
   const target = { stage: 'rigging', kind: 'interview-answer', id: 'bones' };
@@ -217,3 +682,221 @@ test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an inter
   checkedWithoutRefusals(dir);
   expectHandoffOnlyRefusal(dir, 'HANDOFF_RIG_STEP_PENDING', 'plan.steps[bones].status');
 }, 15_000);
+
+const LIVE_REVIEW_CUTOFF = Date.parse(OUTPUT_COMMENT_UNINGESTED_SINCE);
+const LIVE_NOW = LIVE_REVIEW_CUTOFF + 60_000;
+const LIVE_CLI = join(import.meta.dir, 'cli-at.ts');
+const LIVE_REVIEWER = { id: 'synthetic-owner', role: 'owner' } as const;
+const RENDER_RUN = 'check/idle_frames/render-run.json';
+
+async function liveCommand(cwd: string, command: string[], env = process.env) {
+  const child = Bun.spawn(command, { cwd, env, stdout: 'pipe', stderr: 'pipe' });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
+  ]);
+  return { stdout, stderr, code };
+}
+
+function liveCli(dir: string, args: string[], at = LIVE_NOW) {
+  return liveCommand(dir, [process.execPath, ...jobRuntimeExecArgv(), LIVE_CLI, new Date(at).toISOString(), ...args, dir, '--json']);
+}
+
+async function submitDirectionComment(host: JobOwnerHost, at: number): Promise<string> {
+  const { publication, generation } = host.session.status();
+  if (!publication) throw new Error('Review did not publish the direction output');
+  const { publicationId, source } = publication;
+  expect(source.selector).toMatchObject({ kind: 'current', output: 'direction' });
+  const url = `${host.origin}/jobs/${host.session.jobId}/ui`;
+  const headers = { origin: host.origin, 'X-Review-Capability': host.session.hostCredentials().ui, 'content-type': 'application/json' };
+  const post = async (route: string, body: object): Promise<JsonObject> =>
+    (await fetch(`${url}/${route}`, { method: 'POST', headers, body: JSON.stringify(body) })).json() as Promise<JsonObject>;
+  const pageId = randomUUID();
+  const displayed = await post('displayed', { publicationId, pageId, sourceHash: source.sourceHash });
+  expect(displayed.ok).toBe(true);
+  setSystemTime(new Date(at));
+  try {
+    const reply = await post('acts', {
+      publicationId, pageId, displayedNonce: obj(displayed.value).displayedNonce,
+      expectedGeneration: generation, submissionId: randomUUID(), kind: 'comments',
+      value: { comments: [{ text: 'Please rerender the synthetic direction frames from the retained build.' }] },
+    });
+    expect(reply).toMatchObject({ ok: true, value: { kind: 'comments', at: new Date(at).toISOString() } });
+    return String(obj(reply.value).actId);
+  } finally { setSystemTime(); }
+}
+
+async function expectReviewAwait(dir: string, actId: string): Promise<void> {
+  const next = await liveCli(dir, ['next']);
+  expect(next.code, next.stderr || next.stdout).toBe(0);
+  const report = JSON.parse(next.stdout) as NextReport;
+  expect(report).toMatchObject({ stage: 'accepted', accepted: false });
+  expect(report.awaits).toContain(`review_comments[${actId}]`);
+  expect(report.moves.some(move => move.command?.includes(`--from-review ${actId}`))).toBe(true);
+  expect(report.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+}
+
+function copyAcceptedProject(root: string): string {
+  const dir = join(realpathSync(root), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  return dir;
+}
+
+async function publishDirectionForReview(dir: string, at = LIVE_REVIEW_CUTOFF - 2): Promise<JobOwnerHost> {
+  const host = await openCreateJob(dir, LIVE_REVIEWER, at);
+  try {
+    await openCurrentPublication(dir, host, 'direction', at);
+    return host;
+  } catch (error) {
+    host.stop();
+    throw error;
+  }
+}
+
+test.each([['before', -1], ['at', 0]] as const)(
+  '#1490 shares live Review findings %s the cutoff and withholds the handoff move', async (_label, offset) => {
+    const dir = copyAcceptedProject(tempDir());
+    const host = await publishDirectionForReview(dir);
+    const projectFile = join(dir, 'project.json');
+    const finding = { code: 'OUTPUT_COMMENT_UNINGESTED', path: 'review_acts' };
+    try {
+      const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF + offset);
+      const before = readFileSync(projectFile);
+      const checked = await liveCli(dir, ['interview', '--check']);
+      const handedOff = await liveCli(dir, ['handoff']);
+      const severity = offset < 0 ? 'warnings' : 'refusals';
+      const { [severity]: findings } = JSON.parse(checked.stdout) as CheckReport;
+      expect(findings).toEqual([expect.objectContaining({
+        ...finding, message: expect.stringContaining(`comment --from-review ${actId}`),
+      })]);
+      if (offset < 0) {
+        expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+        expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+        expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, warnings: findings });
+      } else {
+        expectParityResults(checked, handedOff, [finding]);
+      }
+      await expectReviewAwait(dir, actId);
+      expect(readFileSync(projectFile)).toEqual(before);
+    } finally { host.stop(); }
+  },
+);
+
+test.each([
+  ['created before the cutoff', LIVE_REVIEW_CUTOFF - 1],
+  ['created at the cutoff', LIVE_REVIEW_CUTOFF],
+  ['with no stored time', null],
+] as const)(
+  '#1490 dates a stopped Review host by its writer binding %s', async (_label, at) => {
+    const dir = copyAcceptedProject(tempDir());
+    const openedAt = at ?? LIVE_REVIEW_CUTOFF;
+    const host = await publishDirectionForReview(dir, openedAt);
+    host.stop();
+
+    const stored = readWriterBinding(dir)!;
+    expect(stored.createdAt).toBe(new Date(openedAt).toISOString());
+    if (at === null) {
+      const { createdAt: _createdAt, ...legacyBinding } = stored;
+      writePrivateJson(join(dir, JOB_BINDING_FILE), legacyBinding, true);
+    }
+
+    const restarted = await openCreateJob(dir, LIVE_REVIEWER, LIVE_NOW);
+    try {
+      const rebound = readWriterBinding(dir)!;
+      expect(rebound.jobId).toBe(stored.jobId);
+      expect(rebound.listenerIncarnation).not.toBe(stored.listenerIncarnation);
+      expect(rebound.createdAt).toBe(at === null ? undefined : stored.createdAt);
+    } finally { restarted.stop(); }
+
+    const unavailable = { code: 'JOB_ACTS_READ_REFUSED', path: 'project.json' };
+    const checked = await liveCli(dir, ['interview', '--check']);
+    const handedOff = await liveCli(dir, ['handoff']);
+    if (at === LIVE_REVIEW_CUTOFF) {
+      expectParityResults(checked, handedOff, [unavailable]);
+    } else {
+      expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+      expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+      expect(JSON.parse(checked.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
+      expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(expect.objectContaining(unavailable));
+    }
+
+    // next never ends at a dead end: it first offers the moves that resolve the unreadable host.
+    const reopen = `rig-create job open ${shellWord(dir)} --reviewer ${shellWord(stored.identity.reviewer.id)} --role ${stored.identity.reviewer.role}`;
+    const close = `rig-create job close ${shellWord(dir)}`;
+    const enforced = at === LIVE_REVIEW_CUTOFF;
+    const next = await liveCli(dir, ['next']);
+    expect(next.code, next.stderr || next.stdout).toBe(0);
+    const report = JSON.parse(next.stdout) as NextReport;
+    expect(report.stage).toBe('accepted');
+    expect(report.warnings).toContainEqual(expect.objectContaining(unavailable));
+    const commands = report.moves.map(move => move.command ?? '');
+    expect(commands.slice(0, 2)).toEqual([reopen, close]);
+    expect(commands.some(command => command.startsWith('rig-create handoff '))).toBe(!enforced);
+    if (enforced) {
+      expect(commands).toEqual([reopen, close]);
+      const refusal = (JSON.parse(handedOff.stdout) as { refusals: Finding[] }).refusals;
+      expect(refusal).toEqual([expect.objectContaining({ ...unavailable, message: expect.stringContaining(reopen) })]);
+      expect(refusal[0]!.message).toContain(close);
+    } else {
+      expect(handedOff.code).toBe(0);
+    }
+    const text = await liveCommand(dir, [process.execPath, ...jobRuntimeExecArgv(), LIVE_CLI, new Date(LIVE_NOW).toISOString(), 'next', dir]);
+    expect(text.code, text.stderr || text.stdout).toBe(0);
+    expect(text.stdout).toContain(`WARN [JOB_ACTS_READ_REFUSED]`);
+    expect(text.stdout).toContain(`job open ${shellWord(dir)} --reviewer ${shellWord(stored.identity.reviewer.id)}`);
+    expect(text.stdout).toContain(`job close ${shellWord(dir)}`);
+    expect(text.stdout.includes(`handoff ${shellWord(dir)}`)).toBe(!enforced);
+  },
+  15_000,
+);
+
+describe('#1490 recorded Review comment closure', () => {
+  const root = tempDir('rig-create-review-closure-', { scope: 'suite' });
+  let dir: string;
+
+  beforeAll(async () => {
+    dir = copyAcceptedProject(root);
+    const current = join(dir, 'outputs/direction');
+    const staged = join(dir, 'outputs/direction.next');
+    cpSync(current, staged, { recursive: true });
+    const frames = join(staged, 'check/idle_frames');
+    rmSync(frames, { recursive: true });
+    mkdirSync(frames);
+    const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
+    const rendered = await liveCommand(frames, [process.execPath, core, 'render', '--candidate', '../build', '--animation', 'idle',
+      '--fps', '12', '--max', '640', '--geometry', '--out', '.', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
+    // A rebuild between the comment and the close, distinct from the example's own epoch.
+    { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor((LIVE_NOW - 1_000) / 1000)) });
+    expect(rendered.code, rendered.stderr || rendered.stdout).toBe(0);
+    expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
+  }, 30_000);
+
+  test('ingesting and closing with a changed after-hash restores check and handoff', async () => {
+    const host = await publishDirectionForReview(dir);
+    try {
+      const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF);
+      const ingested = await liveCli(dir, ['comment', '--from-review', actId]);
+      expect(ingested.code, ingested.stderr || ingested.stdout).toBe(0);
+      const receipt = obj(arr(load(join(dir, 'project.json')).review_acts).at(-1));
+      expect(receipt).toMatchObject({ actId, kind: 'comments', comment: 0 });
+      expectParityResults(
+        await liveCli(dir, ['interview', '--check']),
+        await liveCli(dir, ['handoff']),
+        [OPEN_COMMENT],
+      );
+
+      const recorded = await liveCli(dir, ['record', 'direction', '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json']);
+      expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
+      const after = binding(dir, `outputs/direction/${RENDER_RUN}`);
+      const closed = await liveCli(dir, ['comment', '--close', '0', '--act-sha256', String(receipt.sha256),
+        '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
+      expect(closed.code, closed.stderr || closed.stdout).toBe(0);
+      expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
+      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      expect(clear.code, clear.stderr || clear.stdout).toBe(0);
+      expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
+      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
+      expect(ready.code, ready.stderr || ready.stdout).toBe(0);
+      expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
+    } finally { host.stop(); }
+  });
+});

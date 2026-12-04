@@ -641,7 +641,9 @@ test('#1157 scene, compose, and discarded/record-target remedies name current CL
   const legacyBytes = Buffer.concat([pngBytes, Buffer.from('legacy')]);
   writeFileSync(join(dir, legacyPlate), legacyBytes);
   const pLegacy = load();
-  (pLegacy.inputs as JsonObject[]).push({ path: legacyPlate, sha256: sha256(legacyBytes) });
+  // A relayed pick needs each named input's record time (#1487). The entry predates INPUT_WRITER_SINCE and still lacks
+  // the writer's bytes and origin, so it stays a historical record.
+  (pLegacy.inputs as JsonObject[]).push({ path: legacyPlate, sha256: sha256(legacyBytes), at: '2026-11-01T00:00:00.000Z' });
   save(pLegacy);
   const legacySetRel = 'evidence/interview/post-legacy.json';
   const legacySetBytes = `${JSON.stringify({
@@ -678,10 +680,8 @@ test('#1157 scene, compose, and discarded/record-target remedies name current CL
   expect(receiptErr?.message).toContain('rig-create interview-answer post_composition --owner-chat');
   expectNoRetiredReview5Control(receiptErr!.message);
 
-  // Remove unreceipted legacy entry, register a fresh plate via input add, relay new choice via interview-answer --owner-chat, and run scene write -> exit 0.
-  const pCleanInputs = load();
-  pCleanInputs.inputs = (pCleanInputs.inputs as JsonObject[]).filter(entry => entry.path !== legacyPlate);
-  save(pCleanInputs);
+  // Register a fresh plate via input add, relay new choice via interview-answer --owner-chat, and run scene write -> exit 0.
+  // The legacy entry stays: the stored relay that named the legacy plate is bound to its record time (#1487).
   const distinctRel = 'inputs/distinct-bg.png';
   writeFileSync(join(dir, distinctRel), Buffer.concat([pngBytes, Buffer.from('distinct')]));
   expect(main(['input', 'add', distinctRel, dir, '--origin', 'Synthetic fresh background'], now + 6000)).toBe(0);

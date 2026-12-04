@@ -11,7 +11,7 @@ import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { sorted } from '../src/step-hash.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, obj, registerChainBackground } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
 const originalSet = 'evidence/interview/post_composition.json';
@@ -24,6 +24,7 @@ function adoptedProject() {
   const read = (): JsonObject => JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
   const rig = JSON.parse(recordCommand(['rig', dir, '--adopt', '--json'], EXAMPLE_NOW).stdout!) as JsonObject;
   expect(rig.adopted).toEqual({ version: 1 });
+  registerChainBackground(dir, EXAMPLE_NOW);
   const draft = JSON.parse(readFileSync(join(dir, originalSet), 'utf8')) as JsonObject;
   const context = { kind: 'adopted-rig', target: { subject: 'current.rig', record_sha256: sha256(Buffer.from(JSON.stringify(sorted(rig)))),
     files_sha256: rig.files_sha256! } };

@@ -23,7 +23,7 @@ import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
-import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
+import { CHOICE_ORDER_SPEC, CHOICE_SPEC, ChoiceError, assembleFragments, choiceAdoption, choiceVerbatim, compositionPickTimeFinding, currentRigOptionContext, interviewPickTimeFinding, literalFile, optionFile, postCompositionWindFindings, postOptionRigWasReplaced, recommendedValueOption, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isCurrentProject } from './current.ts';
 import { POST_TIMING_REASK } from './direction-compose.ts';
@@ -258,8 +258,10 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
         if (retained.id === set.id && !equal(old,binding)) refuse('INTERVIEW_OPTIONS_FILE',`${item.path}: option id is already retained; use a new id/path for a redraft`);
       }
     }
-    if (equal(item.record.pending_options, binding)) return JSON.stringify(binding);
+    if (equal(item.record.pending_options, binding)
+      && (item.id !== CURRENT_POST_QUESTION || item.record.pending_options_registered_at !== undefined)) return JSON.stringify(binding);
     item.record.pending_options = binding;
+    if (item.id === CURRENT_POST_QUESTION) item.record.pending_options_registered_at = new Date(now).toISOString();
     const assets = [
       ...eligibleBoundPaths([binding.path]),
       ...trackableBoundPaths(dir, [...cameraScenes.map(scene => scene.path), ...contextStructure.map(entry => entry.path), ...windEvidence]),
@@ -289,6 +291,7 @@ interface AnswerDraft {
   correction: boolean;
   assets: string[];
   validateTiming: () => void;
+  warning?: { code: string; message: string };
 }
 
 function prepareInterviewAnswer(
@@ -301,6 +304,14 @@ function prepareInterviewAnswer(
   const registered = item.record.pending_options;
   if (isObject(registered) && binding.sha256 !== registered.sha256) refuse('INTERVIEW_OPTIONS_STALE',`${item.path}: displayed set sha differs from the registered set; refresh the questionnaire`);
   if (!equal(registered,binding)) refuse('INTERVIEW_CHOICE_INVALID',`${item.path}: displayed set is not the registered pending set; register/refresh the shown options`);
+  if (item.id === CURRENT_POST_QUESTION && item.record.pending_options_registered_at === undefined) {
+    // Without a registration time, only the earlier release's unchanged bytes identify what the owner saw.
+    let unchanged = false;
+    try { unchanged = sha256(readFileSync(literalFile(dir, binding.path))) === binding.sha256; } catch { /* Refused below. */ }
+    if (!unchanged) {
+      refuse('INTERVIEW_OPTIONS_FILE', `${item.path}.pending_options: ${binding.path} changed after an earlier release registered it without a registration time; restore its original bytes and re-register it with rig-create interview-options ${item.id} <dir> --file ${binding.path}, which records the registration time, or register a fresh set`);
+    }
+  }
   const {set} = optionFile(dir,binding);
   if (item.id === CURRENT_POST_QUESTION) {
     const selectedId = opts.many['--pick']?.get(CURRENT_POST_QUESTION);
@@ -322,7 +333,7 @@ function prepareInterviewAnswer(
   const offered = asArray(set.asks).filter(isObject);
   const selected = opts.many['--pick'] ?? new Map<string,string>();
   if (selected.size !== offered.length || [...selected.keys()].some(k => !offered.some(a => a.id === k))) throw new ChoiceError('INTERVIEW_CHOICE_INVALID','pick exactly once per applicable ask in questionnaire order');
-  let ownerDelegated = false;
+  let ownerDelegationReason: string | undefined;
   const picks: JsonObject[] = offered.map(ask => {
     const askOptions = asArray(ask.options).filter(isObject);
     const askId = String(ask.id);
@@ -336,7 +347,7 @@ function prepareInterviewAnswer(
     if (option.kind === 'auto' && item.id === CURRENT_POST_QUESTION) {
       // validateSet guarantees asks === ['post_composition'] with one recommended value option.
       option = recommendedValueOption(askOptions)!;
-      ownerDelegated = true;
+      ownerDelegationReason = String(option.reason);
     }
     const pick: JsonObject = {ask:ask.id as Json,option_id:option.id as Json,shown:{label:option.label as Json,effect:option.effect as Json}};
     if (option.kind === 'other') {
@@ -351,6 +362,10 @@ function prepareInterviewAnswer(
   for (const flag of ['--other','--other-fragment']) for (const ask of opts.many[flag]?.keys() ?? []) if (!picks.some(p => p.ask === ask && 'other_text' in p)) usage(`${flag} supplied for non-Other ask ${ask}`);
   const otherScenes = validateOtherCameraFragments(dir, item.id, picks);
   const choice: JsonObject = {spec:CHOICE_SPEC,set:binding,picks};
+  if (chat && item.id === CURRENT_POST_QUESTION && item.record.pending_options_registered_at !== undefined) {
+    choice.registered_at = item.record.pending_options_registered_at;
+  }
+  if (ownerDelegationReason !== undefined) choice.delegation_reason = ownerDelegationReason;
   if (opts.one['--publication'] !== undefined) {
     const publication = acknowledgedInterviewCitation(dir, opts.one['--job']!, opts.one['--publication'],
       { questionId: item.id, setId: String(set.id), ...binding }, original);
@@ -364,8 +379,9 @@ function prepareInterviewAnswer(
     const valueIds = askOptions.filter(o => o.kind === 'value' && typeof o.id === 'string').map(o => String(o.id));
     refusePostOwnerChoice(item.id, selected.get(item.id), valueIds, binding);
   }
-  const verbatim = chat && (ownerDelegated || result.autos.length > 0) ? chat.owner_words! : choiceVerbatim(picks, choice.note);
-  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegated ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
+  const ownerRelayVerbatim = choice.registered_at !== undefined || ownerDelegationReason !== undefined || result.autos.length > 0;
+  const verbatim = chat && ownerRelayVerbatim ? chat.owner_words! : choiceVerbatim(picks, choice.note);
+  const answer: JsonObject = {delegated:result.delegated,...(ownerDelegationReason !== undefined ? {owner_delegated:true} : {}),by:opts.one['--by'],at:new Date(now).toISOString(),verbatim,source:opts.one['--source'] ?? 'review questionnaire',choice,asks:result.asks};
   if (chat) { answer.owner_words = chat.owner_words!; answer.said_at = chat.said_at!; answer.relayed_by = chat.relayed_by!; answer.source = chat.source!; }
   if (result.value !== undefined) answer.value = result.value;
   if (result.autos.length) answer.agent_decision = {covers:result.autos.join(',')};
@@ -394,12 +410,16 @@ function prepareInterviewAnswer(
     });
   }
   const checkedSet = validateChoice(dir,project,item,answer);
-  const timing = interviewPickTimeFinding(answer, checkedSet, item.path);
-  if (timing) refuse(timing.code, timing.message);
+  const timing = interviewPickTimeFinding(answer, checkedSet, item.path) ?? compositionPickTimeFinding(project, answer, checkedSet, item.path, true);
+  // An unstamped pending set was registered by an earlier release; its other times still bind the pick.
+  const earlierRegistration = timing?.code === 'POST_COMPOSITION_PICK_CHRONOLOGY' && choice.registered_at === undefined
+    && timing.path === `${item.path}.choice.registered_at`;
+  if (timing && !earlierRegistration) refuse(timing.code, timing.message);
   const timingValues = !result.pending.length && answer.value !== undefined ? [{ value: answer.value, path: `${item.path}.value` }] : [];
   const validateTiming = () => validateTiledTiming(dir, project, item.id, timingValues, now);
   validateTiming();
-  return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)), validateTiming };
+  return { item, answer, correction, assets: trackableBoundPaths(dir, otherScenes.map(scene => scene.path)), validateTiming,
+    ...(timing && earlierRegistration ? { warning: timing } : {}) };
 }
 
 function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft): void {
@@ -411,6 +431,7 @@ function applyInterviewAnswer(dir: string, next: JsonObject, draft: AnswerDraft)
   }
   item.record[item.kind === 'framing' ? 'answer' : 'guide'] = draft.answer;
   delete item.record.pending_options;
+  delete item.record.pending_options_registered_at;
 }
 
 function closeInterviewComment(args: string[], now: number): string {
@@ -539,6 +560,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     const answerSubject = toolListSubject('interview-answer', `${draft.item.id} = `, pickTokens, chat ? ' (relayed)' : '');
     commitToolWrite(dir, 'interview-answer', ['project.json', ...assets], original, answerSubject);
     answeredPostSet = draft.item.kind === 'post';
+    if (draft.warning) process.stderr.write(`rig-create: WARN ${draft.warning.code}: ${draft.warning.message}\n`);
     return JSON.stringify(draft.answer);
   } finally {
     releaseCandidates?.();

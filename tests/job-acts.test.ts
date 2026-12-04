@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { checkProject, collectItems, type Finding } from '../src/check.ts';
 import { optionContext } from '../src/choices.ts';
-import { plantLegacyReopen, fixture, retainSignoffs, arr, obj, step } from './fixtures.ts';
+import { plantLegacyReopen, fixture, registerChainBackground, retainSignoffs, arr, obj, step } from './fixtures.ts';
 import { stageIndex } from '../src/stages.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from '../src/numbered-retirement.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
@@ -1845,6 +1845,7 @@ test('#633 post composition Other leads to a cited scene through two Review pick
   const reopened = read(root);
   expect(obj(arr(reopened.reopens).at(-1)).steps_before).toContainEqual({ id: 'composition', status: 'done' });
   expect(step(reopened, 'composition')).toEqual({ ...completed, status: 'pending' });
+  registerChainBackground(root, testClock.now());
   const plate = readFileSync(join(import.meta.dir, '../templates/example-chain/inputs/background.png'));
   writeFileSync(join(root, 'background.png'), plate);
   writeFileSync(join(root, 'foreground.png'), Buffer.concat([plate, Buffer.from('\n')]));
@@ -2127,6 +2128,7 @@ test('#502 all post-interview picks and plan signoff execute next host and expor
       step.status = 'pending'; delete step.status_history;
     }
   });
+  registerChainBackground(root, testClock.now());
   for (const [question, step] of [['camera_depth', 'camera'], ['post_timing', 'timing'], ['post_composition', null]] as const) {
     const project = read(root);
     const item = collectItems(project, { collection: null }).find(item => item.id === question)!;

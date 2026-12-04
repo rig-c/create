@@ -307,7 +307,7 @@ test('handoff and check warn on Parts membership for an unstamped 3.0.0 rig reco
   save(file, project);
 
   const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
-  const warning = { ...PARTS_MEMBERSHIP, message: expect.stringContaining('written by an earlier release. Nothing needs doing') };
+  const warning = { ...PARTS_MEMBERSHIP, message: expect.stringContaining('This rig was written by an earlier release, so check and handoff only warn; advancing the project is refused until the repair above.') };
   expect(checkReport.warnings.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
   expect(handoffReport.warnings?.filter(finding => finding.code === PARTS_MEMBERSHIP.code)).toEqual([warning]);
 });
@@ -931,7 +931,9 @@ test.each([
   expect(checkReport.warnings).toContainEqual(warning);
   expect(handoffReport.warnings).toContainEqual(warning);
   expect(checkReport.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: Boolean(path) }));
-  expect(checkReport.warnings.find(row => row.code === finding.code)?.message).toContain('Nothing needs doing.');
+  // A closure WARN blocks no forward write; an open comment on an earlier acceptance blocks a new acceptance.
+  expect(checkReport.warnings.find(row => row.code === finding.code)?.message).toContain(path ? 'Nothing needs doing.'
+    : 'an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.');
 
   acceptance.comment_dispositions = [];
   if (path) obj(arr(project.comment_closures)[0]).response_scope_required = true;

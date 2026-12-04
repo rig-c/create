@@ -1326,7 +1326,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       } else {
         const finding = warnings[membership]!;
         warnings[membership] = { ...finding,
-          message: `${finding.message} This rig was written by an earlier release. Nothing needs doing for this record.` };
+          message: `${finding.message} This rig was written by an earlier release, so check and handoff only warn; advancing the project is refused until the repair above.` };
       }
     }
     const motionOutput = plannedOutput('motion', 'motion');
@@ -1424,7 +1424,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       const acceptance = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
       if (options.forwardWrite || (isObject(acceptance) && 'comment_dispositions' in acceptance)) refusals.unshift(open);
       else warnings.push({ ...open,
-        message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional. Nothing needs doing.` });
+        message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.` });
     } else warnings.push(open);
   }
   if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {

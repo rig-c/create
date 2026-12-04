@@ -32,7 +32,6 @@ const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
-export const COMMENT_NO_CHANGE_OWNER_REPLY_SINCE = '2026-12-04T12:00:00Z';
 export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
 export const COMMENT_CLOSURE_AFTER_SINCE = '2026-12-03T20:05:00Z';
 export const COMMENT_CLOSURE_RESPONSE_SINCE = '2026-12-04T04:00:00Z';
@@ -347,7 +346,9 @@ export function checkCommentClosures(
         if (detail) {
           const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
           const message = noChangeOwnerMessage(path, detail, `rig-create comment --close ${row.comment} ${shellWord(dir)} --act-sha256 ${row.act_sha256}`);
-          if (writing || closureAt >= Date.parse(COMMENT_NO_CHANGE_OWNER_REPLY_SINCE)) refuse(code, message);
+          // Only the owner-reply writer stamps these fields. Earlier writers could not,
+          // so a closure without them warns at any date.
+          if (writing || ownerReplyFields.some(key => key in row)) refuse(code, message);
           legacyWarnings.push({ code, path, message });
         }
       }

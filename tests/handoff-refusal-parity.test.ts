@@ -9,8 +9,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
-import { POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
-import { COMMENT_NO_CHANGE_OWNER_REPLY_SINCE } from '../src/comment-closures.ts';
+import { choiceVerbatim, POST_COMPOSITION_PICK_SINCE } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
 import { CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
@@ -50,6 +49,12 @@ const cliAt = (dir: string, at: string, env: Record<string, string>, ...args: st
   run([process.execPath, join(import.meta.dir, 'cli-at.ts'), at, ...args], dir, env);
 const cli = (dir: string, ...args: string[]) => cliAt(dir, NOW, {}, ...args);
 const check = (dir: string) => cli(dir, 'interview', '--check', '--json');
+/** The worked example's events follow the shared cutoff, so a later write must follow them too. */
+function afterRecordedEvents(dir: string, floor: string): string {
+  const instants = [...readFileSync(join(dir, 'project.json'), 'utf8').matchAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z/g)]
+    .map(match => Date.parse(match[0]));
+  return new Date(Math.max(Date.parse(floor), ...instants.map(at => at + 1_000))).toISOString();
+}
 
 function retainMotionBoundary(project: JsonObject): void {
   project.stage = 'motion';
@@ -251,7 +256,7 @@ test('handoff and check refuse a changed direction report, missing file or missi
   const staged = `${DIRECTION_ROOT}.next`;
   cpSync(join(dir, DIRECTION_ROOT), join(dir, staged), { recursive: true });
   writeFileSync(join(dir, staged, 'synthetic-evidence.txt'), 'Additional synthetic producer evidence.\n');
-  const at = new Date(Math.max(Date.parse(DIRECTION_OUTPUT_INTEGRITY_SINCE), Date.parse(String(directionRecord(dir).at)) + 1000)).toISOString();
+  const at = afterRecordedEvents(dir, DIRECTION_OUTPUT_INTEGRITY_SINCE);
   const recorded = cliAt(dir, at, {}, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
   expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
   expect(directionRecord(dir).at).toBe(at);
@@ -321,8 +326,10 @@ test.each(['published_at', 'observed_at'] as const)('stored Parts publication us
 
 // Build the same record, package and owner-only acknowledgment bindings that a
 // local Review publication leaves. No Review server or credentials are needed.
-function partsPublicationFixture(signed: boolean) {
-  const dir = currentProject();
+function partsPublicationFixture(signed: boolean, legacy = false) {
+  // The retained legacy copy dates every event before the cutoff, so a record can precede it.
+  const dir = legacy ? join(tempDir(), 'project') : currentProject();
+  if (legacy) copyLegacyCurrentExample(dir);
   const env = gitEnv({ name: 'Synthetic Parts owner', email: 'parts@example.invalid' });
   const git = (...args: string[]): void => {
     const result = run(['git', ...args], dir, env);
@@ -412,10 +419,10 @@ function stagePartsChange(dir: string, change: 'names' | 'png' | 'manifest'): vo
 const offset = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 
 test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as const)('signed Parts publication parity for %s', change => {
-  const { dir, publish, write, sign } = partsPublicationFixture(change !== 'unsigned publication');
+  const { dir, publish, write, sign } = partsPublicationFixture(change !== 'unsigned publication', change === 'historical');
   expectClean(dir, { record: 'current.rig' });
   const cutoff = CURRENT_PARTS_PUBLICATION_SINCE;
-  const at = change === 'historical' ? offset(cutoff, -1) : cutoff;
+  const at = change === 'historical' ? offset(cutoff, -1) : afterRecordedEvents(dir, cutoff);
   stagePartsChange(dir, change === 'historical' || change === 'unsigned publication' ? 'names' : change);
   const recorded = write(at, 'record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG);
   expect(recorded.code, recorded.stderr).toBe(0);
@@ -462,24 +469,69 @@ test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as 
   expect(expectParity(dir, [PARTS_PUBLICATION]).refusals[0]?.message).toContain(`signed Parts publication ${publication}`);
 }, 30_000);
 
-test('#1486 handoff and check date an unapproved no-change closure alike', () => {
+test('#1486 handoff and check key an unapproved no-change closure on its writer, not its date', () => {
   const dir = currentProject();
   const file = join(dir, 'project.json');
   const project = load(file);
-  const cutoff = Date.parse(COMMENT_NO_CHANGE_OWNER_REPLY_SINCE);
-  const actSha = retainComment(dir, project, 'rig', new Date(cutoff - 2_000).toISOString());
-  const legacy = { ...keepComment(actSha), at: new Date(cutoff - 1).toISOString() };
+  const commentAt = Date.parse(NOW) - 10_000;
+  const actSha = retainComment(dir, project, 'rig', new Date(commentAt).toISOString());
+  // An earlier writer stored no owner-reply fields; it warns even after any cutoff hour.
+  const earlier = { ...keepComment(actSha), at: new Date(commentAt + 5_000).toISOString() };
   const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
-  project.comment_closures = [legacy];
+  project.comment_closures = [earlier];
   save(file, project);
   expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
   const handedOff = cli(dir, 'handoff', '--json');
   expect(handedOff.code, handedOff.stderr).toBe(0);
   expect(findingKeys(JSON.parse(handedOff.stdout).warnings)).toEqual([finding]);
 
-  project.comment_closures = [{ ...legacy, at: new Date(cutoff).toISOString() }];
+  // The owner-reply writer's fields without valid authority refuse at any date.
+  project.comment_closures = [{
+    ...earlier, by: 'owner', source: OWNER_CHAT_SOURCE, answers_comment: actSha,
+    owner_words: 'Keep the displayed synthetic pose.', said_at: new Date(commentAt - 1_000).toISOString(), relayed_by: 'operator',
+  }];
   save(file, project);
   expectParity(dir, [OPEN_COMMENT, finding]);
+
+  // The reply fields without the owner's words cannot stand in for the relay.
+  const stamped = obj(arr(project.comment_closures)[0]);
+  delete stamped.owner_words;
+  stamped.said_at = new Date(commentAt + 1_000).toISOString();
+  save(file, project);
+  expectParity(dir, [OPEN_COMMENT, finding]);
+}, 15_000);
+
+test('#1487 a stored composition pick is keyed on the options writer stamp, not its date', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const item = arr(obj(obj(project.interview).post).items).map(obj).find(row => row.id === 'post_composition')!;
+  const stamped = obj(item.guide);
+  const choice = obj(stamped.choice);
+  expect(choice.registered_at).toBeDefined();
+  expect(Date.parse(String(stamped.at))).toBeGreaterThanOrEqual(Date.parse(POST_COMPOSITION_PICK_SINCE));
+  const stampFinding = { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` };
+
+  // An earlier options writer stored no stamp and the displayed contributions as verbatim.
+  const earlierChoice = structuredClone(choice);
+  delete earlierChoice.registered_at;
+  delete earlierChoice.delegation_reason;
+  item.guide = { ...stamped, choice: earlierChoice, verbatim: choiceVerbatim(arr(earlierChoice.picks).map(obj), earlierChoice.note) };
+  save(file, project);
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([stampFinding]);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+
+  // A stamp whose registration evidence does not hold refuses at any date.
+  const controls: [string, FindingKey][] = [
+    [offset(String(stamped.at), 1_000), { code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.said_at` }],
+    ['invalid', stampFinding],
+  ];
+  for (const [registeredAt, expected] of controls) {
+    item.guide = { ...stamped, choice: { ...choice, registered_at: registeredAt } };
+    save(file, project);
+    expectParity(dir, [expected]);
+  }
 }, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
@@ -767,7 +819,8 @@ describe('#1490 recorded Review comment closure', () => {
     const core = join(import.meta.dir, '../node_modules/@rig-c/core/bin/rigc.cjs');
     const rendered = await liveCommand(frames, [process.execPath, core, 'render', '--candidate', '../build', '--animation', 'idle',
       '--fps', '12', '--max', '640', '--geometry', '--out', '.', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12'],
-    { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(LIVE_REVIEW_CUTOFF / 1000)) });
+    // A rebuild between the comment and the close, distinct from the example's own epoch.
+    { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor((LIVE_NOW - 1_000) / 1000)) });
     expect(rendered.code, rendered.stderr || rendered.stdout).toBe(0);
     expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
   }, 30_000);

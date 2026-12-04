@@ -86,8 +86,8 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
       { code: 'QUESTION_SET_STALE', path: 'interview.question_set' },
       { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
       { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
-      { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
       { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.choice.registered_at` },
+      { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
     ],
   });
   expect(nextProject(dir, now)).toMatchObject({
@@ -141,13 +141,18 @@ test('#1487 dates retained chronology findings by the relay clock, including the
   expect(current.refusals).toContainEqual(expect.objectContaining(finding));
   expect(chronologyWarnings(current)).toEqual([historyStampFinding]);
 
-  for (const registration of [undefined, 'invalid']) {
-    const stampOnly = replay(cutoff, registration, false);
-    expect(stampOnly.ok).toBe(false);
-    expect(stampOnly.refusals.filter(({ code }) => code === PICK_CHRONOLOGY))
-      .toEqual([expect.objectContaining(stampFinding)]);
-    expect(chronologyWarnings(stampOnly)).toEqual([historyStampFinding]);
+  // Only the current options writer stamps registration, so a relay through an
+  // earlier writer warns at any date when the stamp is all it lacks.
+  for (const at of [cutoff, cutoff + 60_000]) {
+    const earlierWriter = replay(at, undefined, false);
+    expect(earlierWriter).toMatchObject({ ok: true, refusals: [] });
+    expect(chronologyWarnings(earlierWriter)).toEqual([historyStampFinding, stampFinding]);
   }
+  const stampedInvalid = replay(cutoff - 1, 'invalid', false);
+  expect(stampedInvalid.ok).toBe(false);
+  expect(stampedInvalid.refusals.filter(({ code }) => code === PICK_CHRONOLOGY))
+    .toEqual([expect.objectContaining(stampFinding)]);
+  expect(chronologyWarnings(stampedInvalid)).toEqual([historyStampFinding]);
 });
 
 test('#1305 the rig publication move tells the agent to share the link once before advancing to direction', () => {
@@ -514,8 +519,11 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   const legacyGuide = obj(legacyItem.raw);
   const legacyQuote = 'Keep the proposed post_composition\nUse the proposed value.';
   legacyGuide.verbatim = legacyQuote;
+  // An earlier writer stored neither the registration stamp nor the delegation reason.
+  delete obj(legacyGuide.choice).registered_at;
+  delete obj(legacyGuide.choice).delegation_reason;
   expect(checkProject(dir, legacy, { now: now + 5, readOnly: true })).toMatchObject({
-    ok: true, refusals: [], warnings: [],
+    ok: true, refusals: [], warnings: [{ code: PICK_CHRONOLOGY, path: `${item.path}.choice.registered_at` }],
   });
   expect(resolveAnswerValue(dir, item.path, legacyGuide, { ...citation, quote: legacyQuote })).toEqual(resolved);
   expect(() => resolveAnswerValue(dir, item.path, { ...delegated, verbatim: ownerWords.trim() }, citation))

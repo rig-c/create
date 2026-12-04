@@ -810,6 +810,18 @@ export function compositionPickTimeFinding(project: JsonObject, answer: JsonObje
     message: `${field}: ${problems.join('. ')}. Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.` };
 }
 
+/**
+ * Only the current options writer stamps `choice.registered_at`, so a stored relay
+ * without it warns at any date when the stamp is its only problem. A stamped relay
+ * refuses; an unstamped one with another chronology problem refuses from the cutoff.
+ */
+export function compositionPickTimeRefuses(answer: JsonObject, finding: Finding): boolean {
+  const stamped = isObject(answer.choice) && answer.choice.registered_at !== undefined;
+  if (stamped) return true;
+  const stampOnly = finding.path.endsWith('.choice.registered_at');
+  return !stampOnly && date(answer.at) >= Date.parse(POST_COMPOSITION_PICK_SINCE);
+}
+
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {
   const choice = isObject(answer.choice) ? answer.choice : undefined;
   if (!('owner_delegated' in answer)) return choice?.delegation_reason === undefined;
@@ -1061,9 +1073,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
           }
           checkInterviewPickTime(answer, set, path, ctx.warnings, ctx.refusals);
           const compositionTime = compositionPickTimeFinding(ctx.project, answer, set, path);
-          if (compositionTime) {
-            (date(answer.at) >= Date.parse(POST_COMPOSITION_PICK_SINCE) ? ctx.refusals : ctx.warnings).push(compositionTime);
-          }
+          if (compositionTime) (compositionPickTimeRefuses(answer, compositionTime) ? ctx.refusals : ctx.warnings).push(compositionTime);
           if (current && item.id === 'post_composition') {
             checkWindChoice(ctx, item, answer, set);
             if (item.state.state === 'user') picked = answer;

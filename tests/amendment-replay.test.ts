@@ -1,7 +1,7 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject, type CheckReport } from '../src/check.ts';
@@ -17,6 +17,7 @@ import type { JsonObject } from '../src/templates.ts';
 import { isUnmeasuredRow } from '../src/unmeasured.ts';
 import oldReplay from './fixtures/amendment-replay-before-1279.json';
 import { arr, copyLegacyCurrentExample, fixture, obj, step } from './fixtures.ts';
+import { createFixtureStore } from './fixture-cache.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
 const { decodePng, encodePng } = createRequire(import.meta.url)('@rig-c/core/plate') as {
@@ -75,9 +76,50 @@ function cliOnPath(dir: string) {
   });
 }
 
-// Only execute commands returned by next. The retained scene and intent supply the
+const rigFixtures = createFixtureStore();
+afterAll(() => rigFixtures.cleanup());
+const rigStage = 'outputs/rig.next';
+const rigParts = 'outputs/parts/rig';
+const painting = 'inputs/painting.png';
+const requirements = 'specs/rig/interview-requirements.json';
+const rigProducerSuffix = [
+  `rig-parts rig --config ${CONFIG} --parts ${rigParts} --out ${rigStage}`,
+  `rig-parts check --rig ${rigStage} --out ${rigStage}/check --parts ${rigParts} --source ${painting} --page-edges free --pack-shape polygon --requirements ${requirements} --no-extremes)`,
+].join(' && ');
+
+async function replayCommand(dir: string, command: string, now: number, run: ReturnType<typeof cliOnPath>) {
+  const writerAt = command.lastIndexOf(' && rig-create record rig ');
+  const producer = command.slice(0, writerAt);
+  if (writerAt < 0 || !producer.endsWith(rigProducerSuffix) || existsSync(join(dir, rigStage))) return run(command, now);
+
+  // This cache covers the inline animation and painting inputs in this fixture.
+  // A file-backed animation or setup plate goes through the original shell.
+  const config = obj(JSON.parse(readFileSync(join(dir, CONFIG), 'utf8')));
+  const setup = obj(obj(JSON.parse(readFileSync(join(dir, requirements), 'utf8'))).setup_painting);
+  if (config.animations_from !== undefined || setup.backdrop !== undefined || setup.figure_mask !== undefined) {
+    return run(command, now);
+  }
+  // The producers read the same explicit inputs even when the Parts record
+  // or amendment differs. The record command still runs against each project.
+  const digest = sha256(JSON.stringify({
+    command: producer.replaceAll(dir, '<project>'), epoch: EXAMPLE_SOURCE_DATE_EPOCH, bun: Bun.version,
+    tools: [partsCli, coreCli].map(cli => [sha256(readFileSync(cli)), sha256(readFileSync(join(dirname(cli), '../package.json')))]),
+    rig: [...treeDigest(join(dir, 'specs/rig'))],
+    parts: [...treeDigest(join(dir, rigParts))],
+    painting: sha256(readFileSync(join(dir, painting))),
+  }));
+  const hit = rigFixtures.has(digest);
+  await rigFixtures.withFixture(digest, dir, stage => stage([rigStage], () => {
+    const receipt = run(producer, now);
+    if (receipt.exitCode !== 0) throw new Error(`Rig replay producer failed (${receipt.exitCode})\n${producer}\n${receipt.stdout}\n${receipt.stderr}`);
+  }));
+  console.log('AMENDMENT_RIG_CACHE', hit ? 'hit' : 'miss', digest);
+  return run(command.slice(writerAt + ' && '.length), now);
+}
+
+// Follow commands returned by next. The retained scene and intent supply the
 // creative inputs. The shell adapters route commands to the installed producers.
-function walk(dir: string, since: number, { stopAtPartsAdvisory = false, requireFreshMotion = false } = {}) {
+async function walk(dir: string, since: number, { stopAtPartsAdvisory = false, requireFreshMotion = false } = {}) {
   const run = cliOnPath(dir);
   const executed = new Set<string>();
   const advances: string[] = [];
@@ -142,7 +184,7 @@ function walk(dir: string, since: number, { stopAtPartsAdvisory = false, require
     const filled = command.replace("'<frames-per-second>'", '1')
       .replace("'<plans/direction.md>'", DIRECTION_PLAN_PATH)
       .replace("'<intent.json>'", 'specs/direction/intent.json');
-    const receipt = run(filled, now);
+    const receipt = await replayCommand(dir, filled, now, run);
     expect(receipt.exitCode,
       `${command}\n${receipt.stdout}\n${receipt.stderr}\n${JSON.stringify({ advances, counts })}\n${printed}`).toBe(0);
     counts.moves++;
@@ -228,7 +270,7 @@ function expectFreshOutputs(dir: string, project: JsonObject, kinds: readonly Cu
   }
 }
 
-test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', () => {
+test('#1288 next walks a changed bound layer to the occupied Parts staging advisory', async () => {
   const dir = publicExample();
   expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   expect(handoff(dir, null, START).ok).toBe(true);
@@ -275,7 +317,7 @@ test('#1288 next walks a changed bound layer to the occupied Parts staging advis
   // Preserve this advisory case now that an unoccupied path admits a config-driven rebuild.
   mkdirSync(join(dir, PARTS_STAGE));
   const occupied = treeDigest(join(dir, PARTS_STAGE));
-  const { advances, recorded, counts } = walk(dir, START, { stopAtPartsAdvisory: true });
+  const { advances, recorded, counts } = await walk(dir, START, { stopAtPartsAdvisory: true });
   expect(advances).toEqual([]);
   expect(recorded).toEqual([]);
   expect(counts).toEqual({ moves: 0, status: 0, advance: 0, record: 0, producer: 0, prepare: 0 });
@@ -318,7 +360,7 @@ test('#1288 record parts refuses a changed wrapper PNG hash without writing', ()
   expect(treeDigest(staged)).toEqual(tampered);
 });
 
-test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning', () => {
+test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning', async () => {
   const dir = publicExample();
   expectCleanAccepted(checkProject(dir, undefined, { now: START, readOnly: true }));
   const before = readProject(dir);
@@ -338,7 +380,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   expect(current(rebound, 'parts').files_sha256).toEqual(current(before, 'parts').files_sha256!);
   const downstream = replayCases.part.outputs.slice(1);
   expectReplayPending(dir, START + 1000, downstream);
-  const { advances, recorded, counts, check } = walk(dir, START + 1000);
+  const { advances, recorded, counts, check } = await walk(dir, START + 1000);
   console.log(`#1288 legacy stamp replay ${JSON.stringify({ advances, recorded, counts })}`);
   expect(advances).toEqual([]);
   expect(recorded).toEqual(downstream);
@@ -357,7 +399,7 @@ test('#1288 an old assemble stamp replays to accepted with a wrapper PNG warning
   expectFreshOutputs(dir, after, downstream, START + 1000);
 }, 90_000);
 
-function amendmentWalk(kind: Exclude<Kind, 'part'>) {
+async function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   const dir = publicExample();
   const before = readProject(dir);
   if (kind === 'config-field') appendFileSync(join(dir, CONFIG), '\n');
@@ -367,7 +409,7 @@ function amendmentWalk(kind: Exclude<Kind, 'part'>) {
   expect(amended.current).toEqual(before.current!);
   expectReplayPending(dir, START, outputs);
   const requireFreshMotion = kind === 'motion-track';
-  const result = walk(dir, START, { requireFreshMotion });
+  const result = await walk(dir, START, { requireFreshMotion });
   console.log(`#1279 ${kind} replay ${JSON.stringify({ advances: result.advances, recorded: result.recorded, counts: result.counts })}`);
   expect(result.advances).toEqual([]);
   expect(result.recorded).toEqual([...outputs]);
@@ -446,7 +488,7 @@ test('#1279 a completed old replay still checks and detects a broken historical 
   );
 });
 
-test('#1279 an old mid-replay record resumes through next and detects a broken historical step link', () => {
+test('#1279 an old mid-replay record resumes through next and detects a broken historical step link', async () => {
   const dir = historicalReplay(false);
   const now = START + 10 * 60_000;
   const project = readProject(dir);
@@ -463,7 +505,7 @@ test('#1279 an old mid-replay record resumes through next and detects a broken h
   );
   // The retained rig's packed report counts zero physics constraints.
   expect(planCommand(['revise', 'constraints', dir, '--by', 'agent', '--no-physics-required'], now).exit).toBe(0);
-  expect(walk(dir, now).advances).toEqual(['direction', 'accepted']);
+  expect((await walk(dir, now)).advances).toEqual(['direction', 'accepted']);
   const after = readProject(dir);
   const expected = structuredClone(project);
   const interview = obj(expected.interview);

@@ -51,7 +51,7 @@ function publicMotionFixture(): string {
       item.guide = null;
       item.history = [];
     }
-  }, 'example-current/project.json');
+  }, 'example-current/project.json', {}, false, { scope: 'suite' });
   for (const kind of ['rig', 'motion', 'direction']) rmSync(join(project, 'outputs', kind), { recursive: true, force: true });
   return realpathSync(project);
 }
@@ -63,7 +63,7 @@ function requireSuccess(command: string[], cwd: string, environment: NodeJS.Proc
 
 beforeAll(() => {
   seed = publicMotionFixture();
-  baseline = join(tempDir('rig-build-baseline-'), 'build');
+  baseline = join(tempDir('rig-build-baseline-', { scope: 'suite' }), 'build');
   // One real producer run shared by both legacy cohorts and every negative.
   // Requirements are deliberately implicit, via the bound config file.
   requireSuccess([process.execPath, partsBin, 'build', '--config', CONFIG,

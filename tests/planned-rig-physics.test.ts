@@ -267,8 +267,10 @@ test('an unreadable bound report and changed report bytes cannot attest zero phy
   expect(check(dir).refusals.map(finding => finding.code)).toEqual([unavailable]);
 
   writeFileSync(join(dir, reportPath), zero);
-  expect(check(dir).refusals.map(finding => finding.code)).toEqual([unavailable]);
-  expectRefusedWrite(dir, unavailable, () => advance(dir));
+  // The changed report is also a recorded rig file (#1489).
+  expect(check(dir).refusals.map(finding => finding.code)).toEqual(['CURRENT_RIG_FILES_CHANGED', unavailable]);
+  // The writer throws the first refusal; the zero-physics refusal stays in the check above.
+  expectRefusedWrite(dir, 'CURRENT_RIG_FILES_CHANGED', () => advance(dir));
 });
 
 test('the plan writer binds explicit booleans and preserves undeclared hashes and history', () => {

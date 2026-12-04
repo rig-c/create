@@ -49,7 +49,8 @@ test('an accepted clone recovers its signed record by restoring the original bou
   const report = JSON.parse(next.stdout) as NextReport;
   expect(report.accepted).toBe(false);
   expect(report.refusals.map(finding => finding.code).sort()).toEqual([
-    'DIRECTION_LOOP_SEAM_INVALID', 'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
+    'CURRENT_RIG_FILES_CHANGED', 'DIRECTION_LOOP_SEAM_INVALID', 'DIRECTION_OUTPUT_INTEGRITY',
+    'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
     'PLANNED_MOTION_RENDER_MISSING',
     'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE',
   ]);
@@ -120,6 +121,7 @@ test('clean current next and handoff keep their output shapes', () => {
   const { refusals } = JSON.parse(driftedCheck.stdout) as CheckReport;
   expect(refusals).toEqual([
     expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[2].target' }),
+    expect.objectContaining({ code: 'DIRECTION_OUTPUT_INTEGRITY', path: 'current.direction.report' }),
     expect.objectContaining({ code: 'DIRECTION_LOOP_SEAM_INVALID', path: 'outputs/direction/check/check.json' }),
     expect.objectContaining({ code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/check/check.json' }),
   ]);

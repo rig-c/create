@@ -24,6 +24,7 @@ import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { retainedPartsInputs } from './parts-check.ts';
 import { sourceIdlePeriodBinding } from './post-timing.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
@@ -1296,8 +1297,9 @@ function currentDirectionOutputFinding(dir: string, direction: JsonObject): Find
     const filename = String(file.path);
     if (readBoundFileBytes(dir, filename, file.sha256)) continue;
     const path = filename === report?.path ? 'current.direction.report' : `current.direction.files[${index}]`;
-    return { code: DIRECTION_OUTPUT_INTEGRITY, path,
-      message: `${path}: ${filename} is missing, unreadable, or differs from the recorded SHA-256. Restore the recorded file or compose and run rig-create record direction again.` };
+    // A clone without outputs/ recovers by copying the bound files, as for the other bound-file findings.
+    return withProjectRestore(DIRECTION_OUTPUT_INTEGRITY, path, `${filename} is missing, unreadable, or differs from the recorded SHA-256`,
+      'Otherwise restore the recorded file, or compose and run rig-create record direction again.');
   }
 }
 
@@ -1407,8 +1409,8 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     });
     if (changed) {
       const findings = Date.parse(String(rig.at)) < Date.parse(CURRENT_RIG_FILES_SINCE) ? warnings : refusals;
-      findings.push({ code: CURRENT_RIG_FILES_CHANGED, path: 'current.rig.files',
-        message: `current.rig.files: ${String(changed.path)} is missing or differs from the record; restore the recorded file or rebuild and run rig-create record rig` });
+      findings.push(withProjectRestore(CURRENT_RIG_FILES_CHANGED, 'current.rig.files', `${String(changed.path)} is missing or differs from the record`,
+        'Otherwise restore the recorded file, or rebuild and run rig-create record rig.'));
     }
   }
   if (motion && motion.adopted === undefined && motion.run === undefined

@@ -215,65 +215,67 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
   const reader = child.stdout.getReader();
   const decoder = new TextDecoder();
   let openOut = '';
+  let boundJobId: string;
+  let publishedProjectBytes: Buffer;
   try {
     while (!openOut.includes('published (publication ')) {
       const chunk = await reader.read();
       if (chunk.done) break;
       openOut += decoder.decode(chunk.value, { stream: true });
     }
+    expect(openOut).toContain('published (publication ');
+    boundJobId = readWriterBinding(walkDir)!.jobId;
+
+    // 7. comment ingest & close, correction adopt/record/resolve, ledger add/retire, signoff, advance accepted
+    const commentActId = '8a1b2c3d-1111-4222-8333-444455556666';
+    const headCommit = git(walkRepo, 'rev-parse', 'HEAD^').trim();
+    publishedProjectBytes = Buffer.from(git(walkRepo, 'show', `${headCommit}:project.json`), 'utf8');
+    const targetPath = join(walkDir, commentTarget);
+    const beforeTargetSha = sha256(readFileSync(targetPath));
+    const commentActBytes = JSON.stringify({
+      schema: JOB_COMMENT_ONLY_ACT_SCHEMA,
+      jobId: boundJobId,
+      actId: commentActId,
+      publicationId: 'pub-walk-1',
+      at: nextIso(),
+      authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'owner', role: 'owner' } },
+      kind: 'comments',
+      source: {
+        sourceHash: '1'.repeat(64),
+        projectHash: jobHash(publishedProjectBytes),
+        package: { id: 'pkg', revision: '1' },
+        selector: null,
+        model: { path: commentTarget, sha256: beforeTargetSha },
+        direction: null,
+        optionSet: null,
+        appliedResult: null,
+        plan: null,
+        parts: null,
+        commit: headCommit,
+      },
+      value: { comments: [{ text: `${SENTINEL} check loop settle.` }] },
+    });
+    expect(commentCommand(['--from-review', commentActId, walkDir], (clock += 1_000), {
+      fetch: () => ({ bytes: commentActBytes }),
+    }).exit).toBe(0);
+
+    writeFileSync(targetPath, `${readFileSync(targetPath, 'utf8').trimEnd()}\n\n`);
+    const afterTargetSha = sha256(readFileSync(targetPath));
+    expect(main([
+      'comment', '--close', '0', walkDir, '--act-sha256', jobHash(commentActBytes),
+      '--after', `${commentTarget}=${afterTargetSha}`, '--reason', `${SENTINEL} settled.`, '--by', 'agent',
+    ], (clock += 1_000))).toBe(0);
+
+    runCli(walkRepo, 'correction', 'resolve', 'c-seam', walkDir, '--by', 'agent', '--reasoning-file', reasonRel);
+    runCli(walkRepo, 'ledger', 'retire', 'L-seam', walkDir, '--by', 'owner', '--reason-file', reasonRel);
+    runCli(walkRepo, 'signoff', 'direction-review', walkDir, '--by', 'owner', '--owner-chat', quoteRel, '--said-at', nextIso(), '--relayed-by', 'agent');
+    runCli(walkRepo, 'advance', 'accepted', walkDir);
   } finally {
     reader.releaseLock();
     child.kill('SIGTERM');
     await child.exited;
   }
-  expect(openOut).toContain('published (publication ');
-  const boundJobId = readWriterBinding(walkDir)!.jobId;
   const shortBoundJob = boundJobId.slice(0, 8);
-
-  // 7. comment ingest & close, correction adopt/record/resolve, ledger add/retire, signoff, advance accepted
-  const commentActId = '8a1b2c3d-1111-4222-8333-444455556666';
-  const headCommit = git(walkRepo, 'rev-parse', 'HEAD^').trim();
-  const publishedProjectBytes = Buffer.from(git(walkRepo, 'show', `${headCommit}:project.json`), 'utf8');
-  const targetPath = join(walkDir, commentTarget);
-  const beforeTargetSha = sha256(readFileSync(targetPath));
-  const commentActBytes = JSON.stringify({
-    schema: JOB_COMMENT_ONLY_ACT_SCHEMA,
-    jobId: boundJobId,
-    actId: commentActId,
-    publicationId: 'pub-walk-1',
-    at: nextIso(),
-    authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'owner', role: 'owner' } },
-    kind: 'comments',
-    source: {
-      sourceHash: '1'.repeat(64),
-      projectHash: jobHash(publishedProjectBytes),
-      package: { id: 'pkg', revision: '1' },
-      selector: null,
-      model: { path: commentTarget, sha256: beforeTargetSha },
-      direction: null,
-      optionSet: null,
-      appliedResult: null,
-      plan: null,
-      parts: null,
-      commit: headCommit,
-    },
-    value: { comments: [{ text: `${SENTINEL} check loop settle.` }] },
-  });
-  expect(commentCommand(['--from-review', commentActId, walkDir], (clock += 1_000), {
-    fetch: () => ({ bytes: commentActBytes }),
-  }).exit).toBe(0);
-
-  writeFileSync(targetPath, `${readFileSync(targetPath, 'utf8').trimEnd()}\n\n`);
-  const afterTargetSha = sha256(readFileSync(targetPath));
-  expect(main([
-    'comment', '--close', '0', walkDir, '--act-sha256', jobHash(commentActBytes),
-    '--after', `${commentTarget}=${afterTargetSha}`, '--reason', `${SENTINEL} settled.`, '--by', 'agent',
-  ], (clock += 1_000))).toBe(0);
-
-  runCli(walkRepo, 'correction', 'resolve', 'c-seam', walkDir, '--by', 'agent', '--reasoning-file', reasonRel);
-  runCli(walkRepo, 'ledger', 'retire', 'L-seam', walkDir, '--by', 'owner', '--reason-file', reasonRel);
-  runCli(walkRepo, 'signoff', 'direction-review', walkDir, '--by', 'owner', '--owner-chat', quoteRel, '--said-at', nextIso(), '--relayed-by', 'agent');
-  runCli(walkRepo, 'advance', 'accepted', walkDir);
 
   // 8. job withdraw-act and job close --discard-acts against the bound jobId
   const withdrawActId = '7f3a19c0-2222-4333-8444-555566667777';

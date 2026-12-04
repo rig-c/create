@@ -5,7 +5,7 @@ import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCol
 import { isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
-import { acquireAdvanceJobWrite, commitAdvance } from './job-advance.ts';
+import { acquireAdvanceJobWrite, commitAdvance, retainAdvanceDirectionPublication } from './job-advance.ts';
 import { acquireBoundJobWrite, beginJobProgress } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -25,7 +25,8 @@ export const PROGRESS_HELP = `advance:
   stage-level signoff exists, the entry records its stable identity, else signoff is null.
   Routine plan completion is derived from recorded evidence.
   On the current path, accepted requires completed post steps and a live current.direction
-  at direction. If every post answer is not applicable, advance from motion.
+  published with job open --current direction. If every post answer is not applicable,
+  advance from motion.
   advance takes no --by or words of its own.
   parts -> rigging requires both: a passing rig-parts check-parts report written
   with --out <project>/evidence (a clone does not carry derived/) and the
@@ -178,6 +179,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       entry.parts_check = read.record;
     }
     if (target === 'accepted') {
+      retainAdvanceDirectionPublication(dir, project, entry);
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
       if (notApplicable.length > 0) entry.not_applicable = notApplicable;

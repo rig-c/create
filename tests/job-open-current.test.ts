@@ -54,6 +54,7 @@ import { ownerLanguageCommand } from '../src/owner-language-writer.ts';
 import { commitCurrentPublication, resolvePublishedRecordCommit } from '../src/project-step-commit.ts';
 import { reviewedPartsAct } from '../src/review-act.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { createFixtureStore } from './fixture-cache.ts';
 import { run, treeDigest } from './helpers.ts';
 import { interruptWriterCommit } from './history-recovery-fixture.ts';
@@ -757,7 +758,7 @@ test('readPublished omits commit when a matching pending current entry has no co
   }
 });
 
-test('next offers optional job open --current moves beside advance after record parts, record rig and record direction, and leaves numbered projects unchanged', () => {
+test('next offers optional Parts and rig publications but requires a direction publication before acceptance, and leaves numbered projects unchanged', async () => {
   const root = cloneExampleCurrent();
   const recordPath = join(root, 'project.json');
   const full = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
@@ -837,7 +838,7 @@ test('next offers optional job open --current moves beside advance after record 
   });
   expect(readFileSync(recordPath, 'utf8')).toBe(motionRecord);
 
-  // A completed direction offers acceptance and an optional look at the take.
+  // A completed direction offers the look at the take before acceptance.
   const atDirection = structuredClone(full);
   atDirection.stage = stepped ? 'direction' : 'direction-review';
   atDirection.advances = through(String(atDirection.stage));
@@ -845,20 +846,22 @@ test('next offers optional job open --current moves beside advance after record 
 
   const directionReport = nextProject(root, NOW);
   expect(directionReport.refusals).toEqual([]);
-  expect(directionReport.awaits).toEqual(['project.stage']);
-  const directionMoves = stageAndOpen('direction', directionReport);
-  expect(directionMoves).toHaveLength(2);
-  expect(directionMoves[0]).toMatchObject({
-    role: 'agent',
-    field: 'stage',
-    command: `rig-create advance accepted ${root}`,
-  });
-  expect(directionMoves[1]).toEqual({
+  expect(directionReport.awaits).toContain('current.direction');
+  expect(directionReport.awaits).not.toContain('project.stage');
+  expect(stageAndOpen('direction', directionReport)).toEqual([{
     role: 'agent',
     field: 'current.direction',
     awaits: 'current.direction',
     command: `rig-create job open ${root} --current direction --reviewer '<reviewer>' --role owner`,
-    act: expect.stringMatching(/^optional: publish the recorded direction output to Review to look together and comment;/),
+    act: expect.stringMatching(/^Publish the recorded direction to Review before advancing to accepted/),
+  }]);
+  await withPublishedCurrentDirection(root, NOW, () => {
+    const published = nextProject(root, NOW);
+    expect(published.refusals).toEqual([]);
+    expect(published.awaits).toContain('project.stage');
+    expect(stageAndOpen('direction', published)).toContainEqual(expect.objectContaining({
+      role: 'agent', field: 'stage', command: `rig-create advance accepted ${root}`,
+    }));
   });
 
   // 4. Numbered project offers zero `--current` moves.
@@ -868,7 +871,7 @@ test('next offers optional job open --current moves beside advance after record 
   cpSync(join(import.meta.dir, '../templates/example-chain/checkpoints/3-rig-review'), numberedRoot, { recursive: true });
   const numberedReport = nextProject(numberedRoot, NOW);
   expect(numberedReport.moves.some(move => move.command?.includes('--current'))).toBe(false);
-});
+}, 70_000);
 
 test('numbered direction publication stays byte-unchanged', async () => {
   const container = realpathSync(mkdtempSync(join(tmpdir(), 'create-numbered-post-invariance-')));

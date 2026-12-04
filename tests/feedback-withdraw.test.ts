@@ -16,6 +16,7 @@ import { writeRecord } from '../src/record-input.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { amendCommand, correctionCommand, directionCommand, TEST_NOW, testClock } from './clock.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
 import { arr, obj } from './fixtures.ts';
@@ -172,7 +173,7 @@ function seedCurrentDirectionProject(
 }
 
 describe('#1181 feedback withdraw relays owner withdrawal of an open direction verdict', () => {
-  test('withdraws an open verdict, clears check and next, commits with its subject, and appears in history', () => {
+  test('withdraws an open verdict, clears check and next, commits with its subject, and appears in history', async () => {
     const { dir, env, wordsFile: scratchWords } = seedCurrentDirectionProject();
     const evidence = 'evidence/owner-withdraw.txt';
     const wordsFile = join(dir, evidence);
@@ -227,7 +228,7 @@ describe('#1181 feedback withdraw relays owner withdrawal of an open direction v
     expect(afterNext.open_direction_comments).toBeUndefined();
     expect((afterNext.warnings ?? []).some(w => w.path === 'versions[v8].verdicts[0]')).toBe(false);
     expect(afterNext.moves.some(m => m.act.includes('versions[v8].verdicts[0]'))).toBe(false);
-    expect(afterNext.moves.some(m => m.command?.startsWith('rig-create advance accepted '))).toBe(true);
+    expect(afterNext.moves.some(m => m.command === directionPublicationMove(dir))).toBe(true);
 
     // Git tree is clean and history shows the withdrawal commit with its exact subject.
     expect(run(['git', 'status', '--porcelain', '--', 'project.json', evidence], dir, env)).toMatchObject({ code: 0, stdout: '' });
@@ -253,12 +254,17 @@ describe('#1181 feedback withdraw relays owner withdrawal of an open direction v
     });
     expect(historyCommand([dir]).stdout).toContain('feedback withdraw: v8 verdict 0');
 
+    await withPublishedCurrentDirection(dir, NOW + 1_000, () => {
+      const published = JSON.parse(nextCommand([dir, '--json'], NOW + 1_000).stdout) as NextReport;
+      expect(published.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
+    });
+
     // A withdrawn verdict cannot later be answered again with --answers-feedback.
     cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });
     expect(() =>
       recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json', '--answers-feedback', '8:0'], NOW + 1_000),
     ).toThrow(expect.objectContaining({ code: 'DIRECTION_FEEDBACK_REF_INVALID' }));
-  });
+  }, 70_000);
 
   test('also closes an open bounce on an adopted chain project without rebuilding current.direction', () => {
     const dir = join(tempDir('feedback-withdraw-chain-'), 'project');
@@ -395,7 +401,7 @@ describe('#1181 feedback withdraw relays owner withdrawal of an open direction v
     expect(treeDigest(laterUnanswered.dir)).toEqual(digestLater);
   });
 
-  test('enforces current-path scope, usage, relay validation, PROJECT_COMMIT_DIRTY, journal validation and source-change guard', () => {
+  test('enforces current-path scope, usage, relay validation, PROJECT_COMMIT_DIRTY, journal validation and source-change guard', async () => {
     const { dir, env, wordsFile } = seedCurrentDirectionProject();
     const initial = treeDigest(dir);
 
@@ -505,9 +511,11 @@ describe('#1181 feedback withdraw relays owner withdrawal of an open direction v
 
     // After withdrawing 8:0, advance accepted succeeds cleanly.
     expect(feedbackCommand(['withdraw', '8:0', dir, ...relayFlags(wordsFile)], NOW).exit).toBe(0);
-    expect(advanceCommand(['accepted', dir], NOW + 1_000).exit).toBe(0);
+    await withPublishedCurrentDirection(dir, NOW + 1_000, () => {
+      expect(advanceCommand(['accepted', dir], NOW + 1_000).exit).toBe(0);
+    });
     expect(checkProject(dir, undefined, { now: NOW + 1_000 }).refusals).toEqual([]);
-  });
+  }, 70_000);
 
   test('shipped agent guide names feedback withdraw and stays under 10,000 bytes', () => {
     const guide = renderAgentGuide();

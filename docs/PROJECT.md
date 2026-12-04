@@ -192,9 +192,13 @@ approvals. An earlier re-signature leaves the later live stage target unchanged.
 
 An advance may name a canonical stage (#981). On the current path,
 `advance accepted` requires reaching `direction`, completing the direction
-work rows and recording a live `current.direction`. If every post answer
-is not applicable, the accepted boundary can start at `motion`.
-Advances need no signature.
+work rows, recording a live `current.direction` and publishing it with
+`rig-create job open --current direction`. Review must acknowledge the
+recorded files and direction spec in the project's writer-bound job.
+The advance keeps that acknowledgment in `advances[].direction_publication`
+so `check` and `handoff` can read it after the job closes or the private
+outbox is lost. If every post answer is not applicable, the accepted
+boundary can start at `motion`. Advances need no signature.
 
 For explicitly tracked steps, `step-status` runs in any stage and records one transition from `pending`
 (also the absent status) to `in-progress` to `done`. A `done` step may return

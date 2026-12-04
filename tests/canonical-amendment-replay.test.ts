@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { appendFileSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
+import { generateExampleCurrentLive } from '../scripts/generate-example-current.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { sha256 } from '../src/current.ts';
 import { formatNext, nextProject } from '../src/next.ts';
@@ -12,8 +12,8 @@ import type { JsonObject } from '../src/templates.ts';
 import { arr, obj } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
-test('#1319 next offers an upstream rebuild after a rigging config amendment at canonical direction', () => {
-  const dir = generateExampleCurrent(join(realpathSync(tempDir()), 'generated'), undefined, undefined, false);
+test('#1319 next offers an upstream rebuild after a rigging config amendment at canonical direction', async () => {
+  const dir = await generateExampleCurrentLive(join(realpathSync(tempDir()), 'generated'), { withSignoffs: false });
   const readProject = (): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
   const accepted = readProject();
   expect(accepted).toMatchObject({ stage: 'accepted', signoffs: [] });

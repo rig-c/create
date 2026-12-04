@@ -23,6 +23,7 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { SIGNOFF_PARTS_PUBLICATION_SINCE } from '../src/signoff-target.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE } from '../src/stage-progress.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, retainSignoffs, step } from './fixtures.ts';
 import { gitEnv, run, tempDir } from './helpers.ts';
@@ -40,6 +41,7 @@ const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
 const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
+const DIRECTION_UNPUBLISHED = { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' };
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -81,12 +83,13 @@ function checkedWithoutRefusals(dir: string): CheckReport {
   return report;
 }
 
-function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): CheckReport {
-  const report = checkedWithoutRefusals(dir);
+function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []) {
+  const checkReport = checkedWithoutRefusals(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
-  expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
-  return report;
+  const handoffReport = JSON.parse(handedOff.stdout) as { ok: boolean; warnings?: Finding[] };
+  expect(handoffReport).toMatchObject({ ok: true, ...expectedHandoff });
+  return { checkReport, handoffReport };
 }
 
 function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
@@ -559,6 +562,25 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   }
 }, 15_000);
 
+test('stored unpublished current acceptance warns before the cutoff and refuses at it in check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const acceptance = obj(arr(project.advances).at(-1));
+  expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted', post_not_passed: false });
+  const cutoff = Date.parse(ADVANCE_ACCEPTED_DIRECTION_PUBLICATION_SINCE);
+
+  acceptance.at = new Date(cutoff - 1).toISOString();
+  save(file, project);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(checkReport.warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+  expect(findingKeys(handoffReport.warnings ?? [])).toContainEqual(DIRECTION_UNPUBLISHED);
+
+  acceptance.at = new Date(cutoff).toISOString();
+  save(file, project);
+  expectParity(dir, [DIRECTION_UNPUBLISHED]);
+}, 15_000);
+
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');
   cpSync(join(TEMPLATES_DIR, 'example-numbered'), dir, { recursive: true });
@@ -669,7 +691,7 @@ test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an inter
   const dir = join(tempDir(), 'project');
   copyLegacyCurrentExample(dir);
   const legacy = expectClean(dir, { record: 'current.rig' });
-  expect(findingKeys(legacy.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
+  expect(findingKeys(legacy.checkReport.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
     .toEqual([{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` }]);
   const file = join(dir, 'project.json');
   const project = load(file);

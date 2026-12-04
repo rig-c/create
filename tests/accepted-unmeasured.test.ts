@@ -18,6 +18,7 @@ import { handoffCommand } from '../src/review.ts';
 import { ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE } from '../src/stage-progress.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, obj } from './fixtures.ts';
 
 const reportPaths = {
@@ -176,6 +177,10 @@ function accept(dir: string): JsonObject {
   return obj(arr(project.advances).at(-1));
 }
 
+/** Each report variant must be published with the exact output inventory it will accept. */
+const publishAndAccept = (dir: string) =>
+  withPublishedCurrentDirection(dir, EXAMPLE_NOW, () => accept(dir));
+
 function handoffJson(dir: string, now = EXAMPLE_NOW): JsonObject {
   const result = handoffCommand([dir, '--json'], now);
   expect(result.exit).toBe(0);
@@ -202,7 +207,7 @@ test('derived See-through status points to next and layer binding without writin
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 });
 
-test('Parts 2.75 acceptance keeps character readings and the bound direction SKIP in handoff', () => {
+test('Parts 2.75 acceptance keeps character readings and the bound direction SKIP in handoff', async () => {
   const { dir, project } = workedProject();
   expect(obj(obj(obj(project.current).rig).built_with)['@rig-c/parts']).toBe('2.75.0');
   const source = reportSource(dir, project, 'direction');
@@ -224,7 +229,7 @@ test('Parts 2.75 acceptance keeps character readings and the bound direction SKI
   ];
   expect(obj(arr(project.advances).at(-1)).unmeasured).toEqual(expected);
   beforeAcceptance(dir, project, 'direction');
-  expect(accept(dir).unmeasured).toEqual(expected);
+  expect((await publishAndAccept(dir)).unmeasured).toEqual(expected);
   expect(obj(arr(read(dir).advances).at(-1))).not.toHaveProperty('not_applicable');
   const handoff = handoffJson(dir);
   expect(handoff).not.toHaveProperty('not_applicable');
@@ -333,7 +338,7 @@ test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside th
 
   beforeAcceptance(dir, project, 'direction');
   expect(handoffJson(dir)).not.toHaveProperty('unmeasured');
-  const acceptance = accept(dir);
+  const acceptance = await publishAndAccept(dir);
   expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted' });
   expect(acceptance.unmeasured).toEqual(expected);
   const rigSource = reportSource(dir, project, 'rig');
@@ -383,9 +388,9 @@ test('Parts 2.72 check outcomes retain legacy SKIPs and Parts HOLEs alongside th
   expect(refusedText.exit).toBe(1);
   expect(refusedText.stdout).toBe('');
   expect(refusedText.stderr).toContain(`  path: ${direction.report}`);
-});
+}, 70_000);
 
-test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam verdict', () => {
+test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam verdict', async () => {
   const { dir, project } = workedProject();
   const bar_outcomes = { gate: pass, seam: skip('no-parts'), SEAM_OVER_MOTION: skip('no-root-gate') };
   const source = bindSyntheticDirectionReport(dir, project, { bar_outcomes });
@@ -395,9 +400,9 @@ test('synthetic Parts 2.73 top-level SKIPs use the bundle for the motion seam ve
     { name: 'seam', ...bar_outcomes.seam, ...source, field: 'bar_outcomes.seam' },
     expectedBoundSkip(dir, project),
   ];
-  expect(accept(dir).unmeasured).toEqual(expected);
+  expect((await publishAndAccept(dir)).unmeasured).toEqual(expected);
   expect(handoffJson(dir).unmeasured).toEqual(expected);
-});
+}, 70_000);
 
 test('a legacy direction with the no-parts motion seam marker lists every named no-parts check', () => {
   const { dir, project } = workedProject();
@@ -429,7 +434,7 @@ test('aggregate PASS cannot hide a character missing stage-owned direction check
   expectRefusedAcceptance(dir, ['characters.actor.bar_outcomes.seam', 'characters.actor.bar_outcomes.SEAM_OVER_MOTION']);
 });
 
-test('native class ii SKIPs keep their character fields and scene-wide rows in the receipt', () => {
+test('native class ii SKIPs keep their character fields and scene-wide rows in the receipt', async () => {
   const { dir, project } = workedProject();
   const source = bindSyntheticDirectionReport(dir, project, {
     bar_outcomes: {
@@ -460,10 +465,12 @@ test('native class ii SKIPs keep their character fields and scene-wide rows in t
     { name: 'TEXTURE_STRETCH', ...skip('no-meshes'), ...source, field: 'bar_outcomes.TEXTURE_STRETCH' },
     expectedBoundSkip(dir, project),
   ];
-  expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
-  expect(accept(dir).unmeasured).toEqual(expected);
+  await withPublishedCurrentDirection(dir, EXAMPLE_NOW, () => {
+    expect(nextProject(dir, EXAMPLE_NOW).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(true);
+    expect((await publishAndAccept(dir)).unmeasured).toEqual(expected);
+  });
   expect(handoffJson(dir).unmeasured).toEqual(expected);
-});
+}, 70_000);
 
 test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as optional detail', () => {
   const { dir, project } = workedProject();
@@ -497,7 +504,7 @@ test('TIP_OVER_ROOT no-reading keeps each character’s producer SKIP reason as 
     row('otherSkip', 'no-swing-parts'),
     expectedBoundSkip(dir, project),
   ];
-  expect(accept(dir).unmeasured).toEqual(expected);
+  expect((await publishAndAccept(dir)).unmeasured).toEqual(expected);
   expect(handoffJson(dir).unmeasured).toEqual(expected);
   const handoff = handoffCommand([dir], EXAMPLE_NOW);
   expect(handoff.exit).toBe(0);
@@ -717,10 +724,10 @@ test('accepting from motion without post work uses the Parts and rig bindings on
   expect(handoffJson(dir).unmeasured).toEqual(expected);
 });
 
-test('returning to motion leaves the acceptance receipt in history and out of handoff', () => {
+test('returning to motion leaves the acceptance receipt in history and out of handoff', async () => {
   const { dir, project } = workedProject();
   beforeAcceptance(dir, project, 'direction');
-  const acceptance = accept(dir);
+  const acceptance = await publishAndAccept(dir);
   expect(handoffJson(dir).unmeasured).toEqual(acceptance.unmeasured);
   expect(arr(acceptance.unmeasured).length).toBeGreaterThan(0);
 
@@ -739,7 +746,7 @@ test('returning to motion leaves the acceptance receipt in history and out of ha
   expect(reopened.stage).toBe('motion');
   expect(arr(reopened.advances)).toContainEqual(acceptance);
   expect(handoffJson(dir, now)).not.toHaveProperty('unmeasured');
-});
+}, 70_000);
 
 test('a changed bound direction report cannot mint an acceptance receipt', () => {
   const { dir, project } = workedProject();

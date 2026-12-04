@@ -20,6 +20,7 @@ import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { stepStatusEntry } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { ownerChatArgs, tempDir } from './helpers.ts';
 
@@ -87,6 +88,7 @@ test('#1305 a retained three-answer current project checks and stays accepted', 
       { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
       { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
       { code: PICK_CHRONOLOGY, path: `${COMPOSITION_ANSWER}.choice.registered_at` },
+      { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
       { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
     ],
   });
@@ -519,7 +521,7 @@ test('#1487 an earlier release set whose bytes changed refuses the pick until it
     .filter(finding => finding.code === PICK_CHRONOLOGY)).toEqual([]);
 }, 15_000);
 
-test('#1324 hides auto from the owner option list, resolves delegated picks to recommended, refuses unrecommended sets, and feeds concrete id downstream', () => {
+test('#1324 hides auto from the owner option list, resolves delegated picks to recommended, refuses unrecommended sets, and feeds concrete id downstream', async () => {
   const { dir, now, read } = motionProject();
   renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
   expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now + 1).exit).toBe(0);
@@ -741,8 +743,10 @@ test('#1324 hides auto from the owner option list, resolves delegated picks to r
   renameSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'));
   expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now + 10).exit).toBe(0);
   expect(stepStatusCommand(['composition', 'done', dir, '--by', 'agent'], now + 11).exit).toBe(0);
-  expect(advanceCommand(['accepted', dir], now + 12).exit).toBe(0);
+  await withPublishedCurrentDirection(dir, now + 11, () => {
+    expect(advanceCommand(['accepted', dir], now + 12).exit).toBe(0);
+  });
   expect(checkProject(dir, undefined, { now: now + 13, readOnly: true })).toMatchObject({
     ok: true, stage: 'accepted', refusals: [], warnings: [],
   });
-}, 15_000);
+}, 70_000);

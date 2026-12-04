@@ -13,6 +13,7 @@ import { shellWord } from '../src/shell-word.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { canonicalProjectStage, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES, PARTS_STEPS, PROJECT_STAGE_ORDER, STAGE_VALUES, stageIndex } from '../src/stages.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { run } from './helpers.ts';
 
 const now = EXAMPLE_NOW;
@@ -356,14 +357,16 @@ test('resume uses the latest pause at a tied clock time and refuses an unreadabl
   refuseWithoutWrite(dir, 'PAUSE_MALFORMED', () => resumeCommand(['parts', ...args], now));
 });
 
-test('acceptance normally requires direction', () => {
+test('acceptance normally requires direction', async () => {
   const { dir } = worked('motion');
   refuseWithoutWrite(dir, 'ADVANCE_ACCEPTED_INCOMPLETE', () => advanceCommand(['accepted', dir], now), 'advance direction');
   expect(advanceCommand(['direction', dir], now).exit).toBe(0);
-  expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+  await withPublishedCurrentDirection(dir, now, () => {
+    expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+  });
   expect(check(dir)).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
 
-});
+}, 70_000);
 
 test('the sealed historical direction boundary still requires its numbered evidence', () => {
   const historical = copyExample('example-numbered');

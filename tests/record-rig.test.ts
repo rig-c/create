@@ -1051,6 +1051,7 @@ test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted deriv
     { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
     // The pick kept in history was stored by an earlier release without a registration time.
     { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: 'interview.post.items[post_composition].guide.history[0].choice.registered_at' },
+    { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
     { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },
   ]);
 

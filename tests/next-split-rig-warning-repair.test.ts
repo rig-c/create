@@ -277,7 +277,14 @@ test('an inventory-bound check receipt may not be replaced by equivalent JSON by
   const path = join(dir, rig, checkRun);
   const receipt = readFileSync(path, 'utf8');
   writeFileSync(path, receipt + '\n');
-  expectBlocked(next(dir), unstamped, 'no longer matches its recorded sha256');
+  // The changed receipt is a recorded rig file, so check refuses it before any split repair (#1489).
+  const report = next(dir);
+  expect(report.refusals).toContainEqual(expect.objectContaining({
+    code: 'CURRENT_RIG_FILES_CHANGED', field: 'current.rig.files', message: expect.stringContaining(`${rig}/${checkRun} is missing or differs`),
+  }));
+  expect(report.warnings?.some(row => row.code === unstamped.code && row.path === unstamped.path)).toBe(true);
+  expect(report.moves.some(entry => entry.field === unstamped.path)).toBe(false);
+  expect(report.moves.some(entry => entry.command?.includes('rig-create record rig '))).toBe(false);
 });
 
 test('a changed split receipt stops the printed move before staging', () => {

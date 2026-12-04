@@ -209,7 +209,9 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     const kind = derivedStepKind(project, step);
     const isTurn = positional[0] === 'turn';
     if (kind && (!isTurn || opts['--note-file'] === undefined)) {
-      const remedy = `Record a valid current.${kind} output with rig-create record ${kind} (see rig-create record --help for required inputs).`;
+      const remedy = step.id === 'seethrough'
+        ? 'Run rig-create next for the See-through preparation or binding step. If the layers are ready and still unbound, bind them with rig-create derived add <project-dir> --source <registered-source> --file <layers-folder> using the actual source of the layers. Then follow next through rig-create record parts.'
+        : `Record a valid current.${kind} output with rig-create record ${kind} (see rig-create record --help for required inputs).`;
       const exception = isTurn ? ' To record a turn exception, use rig-create step-status turn <next status> --by <operator> --note-file <file>.' : '';
       refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: routine status is derived from the recorded output. ${remedy}${exception}`);
     }

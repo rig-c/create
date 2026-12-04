@@ -758,6 +758,15 @@ export function ownerDelegationValid(itemId: string, set: JsonObject, answer: Js
     && recommended !== undefined && pick !== undefined && pick.option_id === recommended.id;
 }
 
+export function matchesChoiceVerbatim(answer: JsonObject, choice: JsonObject, projected: Selection, path: string): boolean {
+  // Older relays stored the displayed contributions here, including Auto.
+  if (answer.verbatim === choiceVerbatim(objects(choice.picks), choice.note)) return true;
+  return (projected.autos.length > 0 || answer.owner_delegated === true)
+    && answer.source === OWNER_CHAT_SOURCE && text(answer.owner_words) && text(answer.said_at) && text(answer.relayed_by)
+    && answer.verbatim === answer.owner_words
+    && !ownerChatAuthorityFinding(answer, path, answer.verbatim);
+}
+
 export function validateChoice(dir: string, project: JsonObject, item: Item, answer: JsonObject, warn?: (why: string) => void): JsonObject {
   if (!isObject(answer.choice)) badChoice('choice must be an object');
   refusalBaseline(answer);
@@ -769,7 +778,7 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   validateSet(answersAt(project, date(set.drafted_at),loadCollection(dir)), item, set); validateAnsweredContext(dir, project, set, date(answer.at), warn);
   if (!text(answer.by) || answer.by.toLowerCase() === 'agent' || !Number.isFinite(date(answer.at))) badChoice('a selection needs a human identity and valid clock');
   const projected = selection(set, choice);
-  if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || answer.verbatim !== choiceVerbatim(objects(choice.picks), choice.note)
+  if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || !matchesChoiceVerbatim(answer, choice, projected, item.path)
     || (projected.value === undefined ? 'value' in answer : !sameChoiceValue(answer.value, projected.value))) badChoice('answer state, asks, value or verbatim differs from selected contributions');
   if (!ownerDelegationValid(item.id, set, answer, projected)) {
     badChoice("owner_delegated requires true on post_composition with relayed owner chat and the set's recommended value option");

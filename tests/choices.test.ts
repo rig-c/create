@@ -3,7 +3,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { cpSync, readFileSync, writeFileSync, mkdirSync, rmSync, renameSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { collectItems, type Finding } from '../src/check.ts';
-import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, optionContext, validateSet, assembleFragments, checkChoiceConstraints, type ChoiceError } from '../src/choices.ts';
+import { CHOICE_SPEC, CHOICE_ORDER_SPEC, INTERVIEW_PICK_TIME_SINCE, sha256, optionContext, validateSet, validateChoice, assembleFragments, checkChoiceConstraints, choiceVerbatim, type ChoiceError } from '../src/choices.ts';
 import { FRAMING_IDS } from '../src/waypoints.ts';
 import { GUIDE_INTERVIEW, hasStageOrder, stageIndex } from '../src/stages.ts';
 import { currentJobIdentity, readRecordPublished, type RecordPlanContext } from '../src/job-publication.ts';
@@ -99,7 +99,9 @@ test('#670 next names every current-stage set and offers one grouped question pa
   const w = working('reference');
   const { dir } = w;
   const priorValue = obj(current(load(dir), 'reference').raw).value;
-  answer(w, ['reference=auto']);
+  const unrelayed = obj(JSON.parse(answer(w, ['reference=auto'])));
+  expect(unrelayed.verbatim).toBe(choiceVerbatim(arr(obj(unrelayed.choice).picks).map(obj)));
+  expect(unrelayed.owner_words).toBeUndefined();
   const fragment = join(dir, 'reference-fragment.json');
   const reasoning = join(dir, 'reference-reasoning.txt');
   writeFileSync(fragment, JSON.stringify(priorValue));
@@ -789,9 +791,54 @@ test.each(['rig_type','motion'])('owner chat retains exact words beside checked 
   const record=JSON.parse(rawInterviewAnswer(args,testClock.now()));
   expect(record.owner_words).toBe(words);expect(record.said_at).toBe(said);expect(record.relayed_by).toBe('operator');
   expect(record.at).toBe(new Date(testClock.now()).toISOString());expect(record.at).not.toBe(said);
-  expect(record.verbatim).not.toBe(words);expect(record.source).toBe('owner chat, relayed');
+  const choice = obj(record.choice);
+  expect(record.verbatim).toBe(choiceVerbatim(arr(choice.picks).map(obj), choice.note));
+  expect(record.source).toBe('owner chat, relayed');
   expect(record.actId).toBeUndefined();expect(record.act_id).toBeUndefined();
   expect(current(load(w.dir),question).raw).toEqual(record);
+});
+
+test.each([
+  ['reference', 'reference'],
+  ['meshes', 'density'],
+] as const)('#1495 relayed Auto preserves exact owner words and reads the legacy projection: %s', (question, autoAsk) => {
+  const w = working(question);
+  const words = '  이 항목은 맡길게요.\r\n';
+  const wordsFile = join(w.dir, 'owner.txt');
+  const note = 'Keep this alongside the recorded picks.\n';
+  const noteFile = join(w.dir, 'note.txt');
+  writeFileSync(wordsFile, words);
+  writeFileSync(noteFile, note);
+  const picks = arr(w.set.asks).map(ask => {
+    const id = String(obj(ask).id);
+    return [id, id === autoAsk ? 'auto' : 'keep'] as const;
+  });
+  const record = obj(JSON.parse(rawInterviewAnswer([
+    question, w.dir, '--set', w.path, '--sha256', w.hash, '--by', 'owner',
+    ...picks.flatMap(([id, option]) => ['--pick', `${id}=${option}`]),
+    ...ownerChatArgs(wordsFile, new Date(testClock.now() - 500).toISOString()), '--note-file', noteFile,
+  ], testClock.now())));
+  expect(record).toMatchObject({
+    delegated: picks.length === 1, verbatim: words, owner_words: words, agent_decision: { covers: autoAsk },
+    choice: { note, picks: picks.map(([ask, option_id]) => ({ ask, option_id })) },
+  });
+  const stored = load(w.dir);
+  const item = current(stored, question);
+  expect(item.raw).toEqual(record);
+  const finding = expect.objectContaining({ code: 'INTERVIEW_CHOICE_INVALID', path: item.path });
+  expect(checkProject(w.dir, stored).refusals).not.toContainEqual(finding);
+
+  const legacy = structuredClone(stored);
+  const choice = obj(record.choice);
+  obj(current(legacy, question).raw).verbatim = choiceVerbatim(arr(choice.picks).map(obj), choice.note);
+  expect(checkProject(w.dir, legacy).refusals).not.toContainEqual(finding);
+
+  const altered = structuredClone(stored);
+  obj(current(altered, question).raw).verbatim = words.trim();
+  expect(checkProject(w.dir, altered).refusals).toContainEqual(finding);
+  const incomplete = { ...record };
+  delete incomplete.relayed_by;
+  expect(code(() => validateChoice(w.dir, stored, item, incomplete))).toBe('INTERVIEW_CHOICE_INVALID');
 });
 
 test('#1422 always refuses a new pick before its draft and dates stored findings by the record clock', () => {

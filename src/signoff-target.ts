@@ -2,9 +2,11 @@ import { acceptedReviewVerdict, readVersions } from './review.ts';
 import { checkFigureMask } from './figure-mask.ts';
 /** Review signatures bind a current output or a numbered review and its retained inputs. */
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { lstatSync, realpathSync } from './check-reads.ts';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
-import { currentDirectionRun, currentHash, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, outputRoot } from './current.ts';
+import { currentDirectionRun, currentHash, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, isRunRecordFile, outputRoot, treeFiles } from './current.ts';
 import { directionBinding } from './direction.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
@@ -49,6 +51,34 @@ export function isCurrentPartsSignoff(signoff: JsonObject): boolean {
   return signoff.stage === 'parts-review' && isObject(signoff.target) && signoff.target.subject === 'current.parts';
 }
 
+/** Explain an output hash mismatch using only the literal output tree and the recorded inventory. */
+function outputSetDrift(dir: string, root: string, node: JsonObject): string | undefined {
+  try {
+    const path = join(dir, root);
+    if (!lstatSync(path).isDirectory() || realpathSync(path) !== join(realpathSync(dir), root)) return;
+    const actual = new Map(treeFiles(dir, root).filter(file => !isRunRecordFile(file.path))
+      .map(file => [file.path, file.sha256]));
+    const changed: string[] = [];
+    const missing: string[] = [];
+    for (const file of asArray(node.files).filter(isObject)) {
+      const name = String(file.path);
+      if (isRunRecordFile(name)) continue;
+      const sha = actual.get(name);
+      if (sha === undefined) missing.push(name);
+      else if (sha !== file.sha256) changed.push(name);
+      actual.delete(name);
+    }
+    const differences = [
+      ['changed recorded files', changed],
+      ['missing recorded files', missing],
+      ['extra files', [...actual.keys()]],
+    ] as const;
+    const details = differences.filter(([, paths]) => paths.length > 0)
+      .map(([label, paths]) => `${label} [${paths.map(path => JSON.stringify(path)).join(', ')}]`);
+    if (details.length) return `${root} output set drifted (${details.join(', ')})`;
+  } catch { /* Keep the existing mismatch finding if the output tree cannot be inventoried. */ }
+}
+
 export function currentTargetFor(dir: string, project: JsonObject, kind: CurrentTargetKind, signedAt?: number) {
   const subject = `current.${kind}` as const;
   if (!isObject(project.current)) throw Error('current is missing or malformed');
@@ -59,7 +89,9 @@ export function currentTargetFor(dir: string, project: JsonObject, kind: Current
   if (!isObject(node) || !isSha256(node.files_sha256)) throw Error(`${subject}.files_sha256 is malformed`);
   if (signedAt !== undefined && !(Date.parse(String(node.at)) <= signedAt)) throw Error(`${subject} was recorded after the signing time or the signing time is invalid`);
   const root = outputRoot(kind);
-  if (currentHash(dir, root) !== node.files_sha256) throw Error(`${root} is missing or differs from ${subject}.files_sha256`);
+  if (currentHash(dir, root) !== node.files_sha256) {
+    throw Error(outputSetDrift(dir, root, node) ?? `${root} is missing or differs from ${subject}.files_sha256`);
+  }
   return { subject, record_sha256: currentRecordHash(node), files_sha256: node.files_sha256 };
 }
 

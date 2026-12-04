@@ -19,6 +19,7 @@ const nonDiagnosticLiterals: Readonly<Record<string, readonly string[]>> = {
   ],
   'src/parts-check.ts': ['PARTS_DRAW_ORDER_INVERTED', 'PARTS_INVENTED_MATERIAL'], // producer report row labels
   'src/rig-check-report.ts': ['SOURCE_EXPOSURE'], // source check ID
+  'src/unmeasured.ts': ['TIP_OVER_ROOT'], // Parts producer bar ID
 };
 
 function files(dir: string, suffix: RegExp): string[] {

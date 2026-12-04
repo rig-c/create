@@ -15,7 +15,8 @@ type ProducerRow<Status extends string> = {
   field: string;
 };
 
-export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'>;
+// Stored rows can carry extra fields. Handoff renders detail when it is a string.
+export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'> & { detail?: Json };
 export type PassingBar = ProducerRow<'PASS'>;
 
 type BoundReport = {
@@ -38,10 +39,11 @@ function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, sp
 }
 
 function barRows<Status extends 'PASS' | 'SKIP'>({ data, source }: BoundReport, perCharacter: boolean, status: Status) {
-  const rows: ProducerRow<Status>[] = [];
+  const rows: (ProducerRow<Status> & { detail?: string })[] = [];
   const characterBars = new Set<string>();
   let complete = true;
-  const collect = (bars: Json | undefined, field: string, character: boolean) => {
+  const collect = (entry: Json, field: string, character: boolean) => {
+    const bars = isObject(entry) ? entry.bar_outcomes : undefined;
     if (!isObject(bars) || Object.keys(bars).length === 0) { complete = false; return; }
     for (const [name, bar] of Object.entries(bars)) {
       if (name === '' || !isObject(bar) || (bar.status !== 'PASS' && bar.status !== 'FAIL' && bar.status !== 'SKIP')) {
@@ -50,16 +52,19 @@ function barRows<Status extends 'PASS' | 'SKIP'>({ data, source }: BoundReport, 
       }
       if (character) characterBars.add(name);
       if (bar.status === status && (character || !characterBars.has(name))) {
-        rows.push({ name, status, ...reasonOf(bar), ...source, field: `${field}.${name}` });
+        const tip = name === 'TIP_OVER_ROOT' && isObject(entry) ? entry.TIP_OVER_ROOT : undefined;
+        const detail = status === 'SKIP' && bar.reason === 'no-reading' && isObject(tip)
+          && tip.status === 'SKIP' && typeof tip.reason === 'string' ? { detail: tip.reason } : {};
+        rows.push({ name, status, ...reasonOf(bar), ...detail, ...source, field: `${field}.${name}` });
       }
     }
   };
   if (perCharacter && isObject(data.characters)) {
     for (const [id, entry] of Object.entries(data.characters)) {
-      collect(isObject(entry) ? entry.bar_outcomes : undefined, `characters.${id}.bar_outcomes`, true);
+      collect(entry, `characters.${id}.bar_outcomes`, true);
     }
   }
-  collect(data.bar_outcomes, 'bar_outcomes', false);
+  collect(data, 'bar_outcomes', false);
   return { rows, complete };
 }
 

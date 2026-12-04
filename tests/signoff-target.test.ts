@@ -108,9 +108,33 @@ test.each(currentStages)('%s target catches independent record, signed-files and
   const wrongFiles = { ...target, files_sha256: '0'.repeat(64) };
   expect(targetFindings(dir, project, { ...signature, target: wrongFiles }).refusals.map(f => f.code)).toEqual(['SIGNOFF_TARGET_STALE']);
   writeFileSync(join(dir, productPath), 'different bytes on disk');
-  expect(() => selectSignoffTarget(dir, project, stage)).toThrow(expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE' }));
+  const drift = `${root} output set drifted (changed recorded files ["${productPath}"])`;
+  expect(() => selectSignoffTarget(dir, project, stage)).toThrow(expect.objectContaining({
+    code: 'SIGNOFF_TARGET_STALE', message: expect.stringContaining(drift),
+  }));
   const { refusals } = targetFindings(dir, project, signature);
-  expect(refusals).toEqual([expect.objectContaining({ code: 'SIGNOFF_TARGET_STALE', message: expect.stringContaining(root) })]);
+  expect(refusals).toEqual([expect.objectContaining({
+    code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[0].target',
+    message: expect.stringContaining(`signoffs[0].target: ${drift}. Copy the original outputs/`),
+  })]);
+});
+
+test('signed output drift names missing and extra products in path order and ignores run records', () => {
+  const { dir, project, root, productPath, target } = currentFixture('rig');
+  const signature = { stage: 'rig-review', target, at: SIGNOFF_TARGET_SINCE };
+  writeFileSync(join(dir, root, 'run.json'), 'changed run receipt');
+  writeFileSync(join(dir, root, 'check-run.json'), 'new run receipt');
+  expect(selectSignoffTarget(dir, project, signature.stage)).toEqual(target);
+  expect(targetFindings(dir, project, signature)).toEqual({ refusals: [], warnings: [] });
+
+  rmSync(join(dir, productPath));
+  writeFileSync(join(dir, root, 'z.txt'), 'extra z');
+  writeFileSync(join(dir, root, 'a.txt'), 'extra a');
+  const drift = `${root} output set drifted (missing recorded files ["${productPath}"], extra files ["${root}/a.txt", "${root}/z.txt"])`;
+  expect(targetFindings(dir, project, signature).refusals).toEqual([expect.objectContaining({
+    code: 'SIGNOFF_TARGET_STALE', path: 'signoffs[0].target',
+    message: expect.stringContaining(drift),
+  })]);
 });
 
 test.each(currentStages)('%s target refuses malformed or missing bindings with the current remedy and legacy dates', (kind, stage) => {

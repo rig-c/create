@@ -1293,6 +1293,10 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication && layersOutput) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
     if (finding) outputFindings(layersOutput.step, layersOutput.at).push(finding);
+  } else if (!options.recordPublication && cursor === 'parts' && derivedLayers && !boundLayers) {
+    const path = 'plan.steps[seethrough]';
+    warnings.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
+      message: `${path}: the planned step still needs a verified Layers folder. Prepare the layers or restore the recorded folder, then bind it with rig-create derived add --source <actual-layer-source> --file <run-folder>.` });
   }
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);

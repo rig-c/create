@@ -8,7 +8,7 @@ import { readFileSync } from './check-reads.ts';
 import { asArray, isObject } from './check.ts';
 import { commentEntry, commentSource, type CommentOnlyAct } from './comment-record.ts';
 import { prepareCommentClosure } from './comment-closures.ts';
-import { stageReviewMeshDeltaCorrections } from './correction-writers.ts';
+import { assertNewReviewMeshCorrectionAllowed, stageReviewMeshDeltaCorrections } from './correction-writers.ts';
 import { discardReviewActOutputs, readProject, retainReviewSidecar } from './feedback.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { jobHash } from './job-outbox.ts';
@@ -265,6 +265,8 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     const receipts = asArray(project.review_acts);
     const existing = receipts.findIndex(row => isObject(row) && row.jobId === act.jobId && row.actId === act.actId);
     const receipt = existing >= 0 ? receipts[existing] as JsonObject : undefined;
+    const mesh = receipt ? undefined : commentMeshAct(act);
+    if (mesh) assertNewReviewMeshCorrectionAllowed(mesh, now);
     const hasChest = act.value.carriers?.some(carrier => carrier.kind === 'chest-landmarks');
     if (!hasChest && config !== undefined) usage();
     if (receipt) {
@@ -337,7 +339,6 @@ export function ingestReviewComment(root: string, { actId, config, json }: { act
     }
     next.review_acts = nextReceipts;
     const priorCorrections = asArray(project.corrections).length;
-    const mesh = receipt ? undefined : commentMeshAct(act);
     if (mesh) discardMesh = stageReviewMeshDeltaCorrections(root, project, next, mesh, now);
     const problem = reviewActFindings(next)[0] ?? newRefusals(root, project, next, { now })[0];
     if (problem) refuse(problem.code, problem.message);

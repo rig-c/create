@@ -8,16 +8,14 @@
    "status": "PASS"
   },
   "seam": {
-   "status": "SKIP",
-   "reason": "no-parts"
+   "status": "PASS"
   },
   "BREATH_VISIBLE": {
-   "status": "SKIP",
-   "reason": "no-parts"
+   "status": "PASS"
   },
   "BLINK_NO_HOLE": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-blink-track"
   },
   "CHAIN_LAG": {
    "status": "SKIP",
@@ -25,11 +23,10 @@
   },
   "TIP_OVER_ROOT": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-swing-parts"
   },
   "STILL_REGIONS_DARK": {
-   "status": "SKIP",
-   "reason": "no-parts"
+   "status": "PASS"
   },
   "TEXTURE_STRETCH": {
    "status": "SKIP",
@@ -40,19 +37,19 @@
   },
   "FEET_STAY_LEVEL": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-hanging-footwear"
   },
   "STRESS_OFF_CHAIN": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-handwear"
   },
   "LIMB_ONE_BONE": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-limb-segments"
   },
   "SEAM_OVER_RANGE": {
    "status": "SKIP",
-   "reason": "no-parts"
+   "reason": "no-joint-range"
   },
   "ART_JOINT_DISTANCE": {
    "status": "SKIP",
@@ -136,17 +133,199 @@
    }
   ]
  },
- "seam_mean": null,
- "seam_px_over_40": null,
- "seam_px_over_80": null,
- "seam_frame_scale": null,
+ "seam_mean": 0,
+ "seam_px_over_40": 0,
+ "seam_px_over_80": 0,
+ "seam_frame_scale": 1,
+ "seam_scope": {
+  "mode": "source-grid/base",
+  "domain": {
+   "viewport": {
+    "x": -69,
+    "y": -4,
+    "width": 138,
+    "height": 136,
+    "scale": 1,
+    "pixelWidth": 138,
+    "pixelHeight": 136
+   },
+   "authored": {
+    "x": -64,
+    "y": 0,
+    "width": 128,
+    "height": 128
+   },
+   "numerator": "whole-union",
+   "states": [
+    {
+     "row_scope": "rig",
+     "row_kind": "evidence",
+     "row_subjects": [],
+     "state": "base",
+     "frames": 2,
+     "pieces": 12,
+     "bounds": {
+      "minX": -68.00000464102067,
+      "minY": -3.999999999999986,
+      "maxX": 68.00000167076743,
+      "maxY": 131.99999999999994
+     },
+     "pose_sha256": "8aa2f81c782fb283c792edd610d992f22d6bbfaf10223d38277c204bd9df8a90"
+    }
+   ]
+  },
+  "denominator_px": 16384,
+  "auto_frame_raw": {
+   "mean": 0.0403594970703125,
+   "display_mean": 0.04,
+   "denominator_px": 16384,
+   "px_over_40": 0,
+   "px_over_80": 0,
+   "frame_scale": 0.8714596545444842,
+   "viewport": {
+    "x": -73.44000489349219,
+    "y": -9.44000025247151,
+    "width": 146.88000681673114,
+    "height": 146.88000050494298,
+    "scale": 0.8714596545444842,
+    "pixelWidth": 128,
+    "pixelHeight": 128
+   }
+  },
+  "whole": {
+   "mean": 0,
+   "display_mean": 0,
+   "denominator_px": 16384,
+   "px_over_40": 0,
+   "px_over_80": 0,
+   "frame_scale": 1,
+   "viewport": {
+    "x": -69,
+    "y": -4,
+    "width": 138,
+    "height": 136,
+    "scale": 1,
+    "pixelWidth": 138,
+    "pixelHeight": 136
+   }
+  },
+  "population": {
+   "basis": "reference-alpha/top-two-of-2x2",
+   "measured_sample_px": 18768,
+   "pair_count": 5,
+   "pairs": [
+    {
+     "parts": [
+      "actor:background",
+      "actor:torso"
+     ],
+     "whole_sample_px": 3185,
+     "scope_sample_px": 3185,
+     "inherited_sample_px": 0,
+     "row_scope": "pair",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:background",
+      "actor:torso"
+     ]
+    },
+    {
+     "parts": [
+      "actor:background",
+      "actor:lantern"
+     ],
+     "whole_sample_px": 425,
+     "scope_sample_px": 425,
+     "inherited_sample_px": 0,
+     "row_scope": "pair",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:background",
+      "actor:lantern"
+     ]
+    },
+    {
+     "parts": [
+      "actor:background",
+      "actor:face"
+     ],
+     "whole_sample_px": 1191,
+     "scope_sample_px": 1191,
+     "inherited_sample_px": 0,
+     "row_scope": "pair",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:background",
+      "actor:face"
+     ]
+    },
+    {
+     "parts": [
+      "actor:face",
+      "actor:eye_r"
+     ],
+     "whole_sample_px": 81,
+     "scope_sample_px": 81,
+     "inherited_sample_px": 0,
+     "row_scope": "pair",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:face",
+      "actor:eye_r"
+     ]
+    },
+    {
+     "parts": [
+      "actor:face",
+      "actor:eye_l"
+     ],
+     "whole_sample_px": 81,
+     "scope_sample_px": 81,
+     "inherited_sample_px": 0,
+     "row_scope": "pair",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:face",
+      "actor:eye_l"
+     ]
+    }
+   ],
+   "single_art": [
+    {
+     "part": "actor:background",
+     "whole_sample_px": 11678,
+     "scope_sample_px": 11678,
+     "inherited_sample_px": 0,
+     "row_scope": "part",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:background"
+     ]
+    }
+   ],
+   "no_reference_art": {
+    "whole_sample_px": 2127,
+    "scope_sample_px": 2127,
+    "inherited_sample_px": 0
+   }
+  },
+  "whole_pairs": []
+ },
  "BREATH_VISIBLE": {
-  "status": "SKIP",
-  "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  "status": "PASS",
+  "halves_measured": "1 of 2",
+  "torso_status": "PASS",
+  "torso_parts": [
+   "actor:torso"
+  ],
+  "torso_heat_mean": 4.259,
+  "torso_floor": 3.809,
+  "feet_status": "SKIP",
+  "feet_reason": "no part comes from a See-through \"footwear\" layer, so there are no feet to hold still"
  },
  "BLINK_NO_HOLE": {
   "status": "SKIP",
-  "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  "reason": "no idle \"scaley\" track on the bones of \"actor:eye_r\", \"actor:eye_l\" goes below its first key, so the idle has no blink"
  },
  "CHAIN_LAG": {
   "status": "SKIP",
@@ -154,11 +333,58 @@
  },
  "TIP_OVER_ROOT": {
   "status": "SKIP",
-  "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  "reason": "no part comes from a See-through \"handwear\" or \"bottomwear\" layer, so there is no hem or sleeve to swing"
  },
  "STILL_REGIONS_DARK": {
-  "status": "SKIP",
-  "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  "status": "PASS",
+  "face": {
+   "parts": [
+    "actor:face"
+   ],
+   "head_bone": "actor:body",
+   "instrument": "geometry",
+   "still_slots": [
+    {
+     "row_scope": "part",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:face"
+     ],
+     "slot": "actor:face",
+     "max_rig_px": 1.327e-14,
+     "rms_rig_px": 5.233e-15
+    },
+    {
+     "row_scope": "part",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:eye_r"
+     ],
+     "slot": "actor:eye_r",
+     "max_rig_px": 2.665e-15,
+     "rms_rig_px": 4.958e-16
+    },
+    {
+     "row_scope": "part",
+     "row_kind": "evidence",
+     "row_subjects": [
+      "actor:eye_l"
+     ],
+     "slot": "actor:eye_l",
+     "max_rig_px": 2.665e-15,
+     "rms_rig_px": 5.024e-16
+    }
+   ],
+   "max_rig_px": 1.327e-14,
+   "at": null,
+   "rms_rig_px": 4.991e-15,
+   "tolerance_rig_px": 1.407e-12,
+   "crossing": [],
+   "driven_slots": []
+  },
+  "feet": {
+   "unmeasured": "no part comes from a See-through \"footwear\" layer"
+  }
  },
  "TEXTURE_STRETCH": {
   "status": "SKIP",
@@ -177,11 +403,325 @@
   "bar": 0
  },
  "RECOMPOSITE_HOLES": {
-  "status": "SKIP",
-  "reason": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+  "status": "REPORTED",
+  "error_px": 0,
+  "uncovered_error_px": 0,
+  "hole_count": 0,
+  "largest": null
  },
- "skipped": {
-  "seam": "no parts.json: parts.json does not exist and no --parts was named, so there are no parts to composite and no See-through tags to choose regions by"
+ "figure_openings": {
+  "status": "CLEAR",
+  "fps": 12,
+  "cell": 0.5,
+  "pairs": 13,
+  "animations": [
+   "idle"
+  ],
+  "warnings": 0,
+  "openings": []
+ },
+ "characters": {
+  "actor": {
+   "offset": [
+    0,
+    0
+   ],
+   "bar_outcomes": {
+    "seam": {
+     "status": "PASS"
+    },
+    "BREATH_VISIBLE": {
+     "status": "PASS"
+    },
+    "BLINK_NO_HOLE": {
+     "status": "SKIP",
+     "reason": "no-blink-track"
+    },
+    "TIP_OVER_ROOT": {
+     "status": "SKIP",
+     "reason": "no-swing-parts"
+    },
+    "STILL_REGIONS_DARK": {
+     "status": "PASS"
+    },
+    "FEET_STAY_LEVEL": {
+     "status": "SKIP",
+     "reason": "no-hanging-footwear"
+    },
+    "STRESS_OFF_CHAIN": {
+     "status": "SKIP",
+     "reason": "no-handwear"
+    },
+    "LIMB_ONE_BONE": {
+     "status": "SKIP",
+     "reason": "no-limb-segments"
+    },
+    "SEAM_OVER_RANGE": {
+     "status": "SKIP",
+     "reason": "no-joint-range"
+    },
+    "SEAM_OVER_MOTION": {
+     "status": "SKIP",
+     "reason": "no-root-gate"
+    }
+   },
+   "seam_mean": 0,
+   "seam_px_over_40": 0,
+   "seam_px_over_80": 0,
+   "seam_frame_scale": 1,
+   "seam_scope": {
+    "mode": "source-grid/base",
+    "domain": {
+     "viewport": {
+      "x": -69,
+      "y": -4,
+      "width": 138,
+      "height": 136,
+      "scale": 1,
+      "pixelWidth": 138,
+      "pixelHeight": 136
+     },
+     "authored": {
+      "x": -64,
+      "y": 0,
+      "width": 128,
+      "height": 128
+     },
+     "numerator": "whole-union",
+     "states": [
+      {
+       "row_scope": "rig",
+       "row_kind": "evidence",
+       "row_subjects": [],
+       "state": "base",
+       "frames": 2,
+       "pieces": 12,
+       "bounds": {
+        "minX": -68.00000464102067,
+        "minY": -3.999999999999986,
+        "maxX": 68.00000167076743,
+        "maxY": 131.99999999999994
+       },
+       "pose_sha256": "8aa2f81c782fb283c792edd610d992f22d6bbfaf10223d38277c204bd9df8a90"
+      }
+     ]
+    },
+    "denominator_px": 16384,
+    "auto_frame_raw": {
+     "mean": 0.0403594970703125,
+     "display_mean": 0.04,
+     "denominator_px": 16384,
+     "px_over_40": 0,
+     "px_over_80": 0,
+     "frame_scale": 0.8714596545444842,
+     "viewport": {
+      "x": -73.44000489349219,
+      "y": -9.44000025247151,
+      "width": 146.88000681673114,
+      "height": 146.88000050494298,
+      "scale": 0.8714596545444842,
+      "pixelWidth": 128,
+      "pixelHeight": 128
+     }
+    },
+    "whole": {
+     "mean": 0,
+     "display_mean": 0,
+     "denominator_px": 16384,
+     "px_over_40": 0,
+     "px_over_80": 0,
+     "frame_scale": 1,
+     "viewport": {
+      "x": -69,
+      "y": -4,
+      "width": 138,
+      "height": 136,
+      "scale": 1,
+      "pixelWidth": 138,
+      "pixelHeight": 136
+     }
+    },
+    "population": {
+     "basis": "reference-alpha/top-two-of-2x2",
+     "measured_sample_px": 18768,
+     "pair_count": 5,
+     "pairs": [
+      {
+       "parts": [
+        "actor:background",
+        "actor:torso"
+       ],
+       "whole_sample_px": 3185,
+       "scope_sample_px": 3185,
+       "inherited_sample_px": 0,
+       "row_scope": "pair",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:background",
+        "actor:torso"
+       ]
+      },
+      {
+       "parts": [
+        "actor:background",
+        "actor:lantern"
+       ],
+       "whole_sample_px": 425,
+       "scope_sample_px": 425,
+       "inherited_sample_px": 0,
+       "row_scope": "pair",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:background",
+        "actor:lantern"
+       ]
+      },
+      {
+       "parts": [
+        "actor:background",
+        "actor:face"
+       ],
+       "whole_sample_px": 1191,
+       "scope_sample_px": 1191,
+       "inherited_sample_px": 0,
+       "row_scope": "pair",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:background",
+        "actor:face"
+       ]
+      },
+      {
+       "parts": [
+        "actor:face",
+        "actor:eye_r"
+       ],
+       "whole_sample_px": 81,
+       "scope_sample_px": 81,
+       "inherited_sample_px": 0,
+       "row_scope": "pair",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:face",
+        "actor:eye_r"
+       ]
+      },
+      {
+       "parts": [
+        "actor:face",
+        "actor:eye_l"
+       ],
+       "whole_sample_px": 81,
+       "scope_sample_px": 81,
+       "inherited_sample_px": 0,
+       "row_scope": "pair",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:face",
+        "actor:eye_l"
+       ]
+      }
+     ],
+     "single_art": [
+      {
+       "part": "actor:background",
+       "whole_sample_px": 11678,
+       "scope_sample_px": 11678,
+       "inherited_sample_px": 0,
+       "row_scope": "part",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:background"
+       ]
+      }
+     ],
+     "no_reference_art": {
+      "whole_sample_px": 2127,
+      "scope_sample_px": 2127,
+      "inherited_sample_px": 0
+     }
+    },
+    "whole_pairs": []
+   },
+   "BREATH_VISIBLE": {
+    "status": "PASS",
+    "halves_measured": "1 of 2",
+    "torso_status": "PASS",
+    "torso_parts": [
+     "actor:torso"
+    ],
+    "torso_heat_mean": 4.259,
+    "torso_floor": 3.809,
+    "feet_status": "SKIP",
+    "feet_reason": "no part comes from a See-through \"footwear\" layer, so there are no feet to hold still"
+   },
+   "BLINK_NO_HOLE": {
+    "status": "SKIP",
+    "reason": "no idle \"scaley\" track on the bones of \"actor:eye_r\", \"actor:eye_l\" goes below its first key, so the idle has no blink"
+   },
+   "TIP_OVER_ROOT": {
+    "status": "SKIP",
+    "reason": "no part comes from a See-through \"handwear\" or \"bottomwear\" layer, so there is no hem or sleeve to swing"
+   },
+   "STILL_REGIONS_DARK": {
+    "status": "PASS",
+    "face": {
+     "parts": [
+      "actor:face"
+     ],
+     "head_bone": "actor:body",
+     "instrument": "geometry",
+     "still_slots": [
+      {
+       "row_scope": "part",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:face"
+       ],
+       "slot": "actor:face",
+       "max_rig_px": 1.327e-14,
+       "rms_rig_px": 5.233e-15
+      },
+      {
+       "row_scope": "part",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:eye_r"
+       ],
+       "slot": "actor:eye_r",
+       "max_rig_px": 2.665e-15,
+       "rms_rig_px": 4.958e-16
+      },
+      {
+       "row_scope": "part",
+       "row_kind": "evidence",
+       "row_subjects": [
+        "actor:eye_l"
+       ],
+       "slot": "actor:eye_l",
+       "max_rig_px": 2.665e-15,
+       "rms_rig_px": 5.024e-16
+      }
+     ],
+     "max_rig_px": 1.327e-14,
+     "at": null,
+     "rms_rig_px": 4.991e-15,
+     "tolerance_rig_px": 1.407e-12,
+     "crossing": [],
+     "driven_slots": []
+    },
+    "feet": {
+     "unmeasured": "no part comes from a See-through \"footwear\" layer"
+    }
+   },
+   "RECOMPOSITE_HOLES": {
+    "status": "REPORTED",
+    "error_px": 0,
+    "uncovered_error_px": 0,
+    "hole_count": 0,
+    "largest": null
+   }
+  }
  },
  "PASS": true
 }

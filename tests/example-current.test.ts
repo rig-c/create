@@ -10,8 +10,9 @@ import { nextProject } from '../src/next.ts';
 import { handoff } from '../src/review.ts';
 import { outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
-import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -84,7 +85,9 @@ test('#1237 completing the motion reset preserves the hash-clean rig handoff', (
     cpSync(retained, dir, { recursive: true });
     const projectFile = join(dir, 'project.json');
     const read = () => JSON.parse(readFileSync(projectFile, 'utf8')) as JsonObject;
-    const rig = obj(obj(read().current).rig);
+    const current = obj(read().current);
+    const rig = obj(current.rig);
+    const motion = obj(current.motion);
     const change = 'evidence/motion-change.json';
     const words = join(dir, 'owner-words.txt');
     writeFileSync(join(dir, change), '{"wind":2}\n');
@@ -94,15 +97,24 @@ test('#1237 completing the motion reset preserves the hash-clean rig handoff', (
       '--relayed-by', 'agent'], now).exit).toBe(0);
     const amended = checkProject(dir, undefined, { now, readOnly: true });
     expect(amended).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', refusals: [] });
-    expect(nextProject(dir, now).moves).toContainEqual(expect.objectContaining({
-      command: `rig-create step-status motion in-progress ${dir} --by agent`,
+    const next = nextProject(dir, now);
+    expect(next.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.motion' }));
+    expect(next.moves).toContainEqual(expect.objectContaining({
+      role: 'producer', field: 'current.motion', awaits: 'current.motion',
+      command: expect.stringContaining(`rig-create record motion ${shellWord(dir)} --from outputs/motion.next`),
     }));
 
-    for (const status of ['in-progress', 'done']) {
-      expect(stepStatusCommand(['motion', status, dir, '--by', 'agent'], now += 1000).exit).toBe(0);
-    }
+    // Reuse the producer render bound to this rig to exercise the motion writer.
+    cpSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'), { recursive: true });
+    expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now += 1000).exit).toBe(0);
+    expect(obj(read().current).motion).toMatchObject({
+      at: new Date(now).toISOString(), files_sha256: motion.files_sha256, run: motion.run,
+    });
     expect(advanceCommand(['motion', dir], now += 1000).exit).toBe(0);
-    expect(obj(obj(read().current).rig)).toEqual(rig);
+    const resumed = read();
+    const advance = obj(arr(resumed.advances).at(-1));
+    expect(advance.steps_before).toContainEqual(expect.objectContaining({ id: 'motion', status: 'done' }));
+    expect(obj(obj(resumed.current).rig)).toEqual(rig);
     expect(handoff(dir, null, now)).toMatchObject({ ok: true, record: 'current.rig', at: rig.at });
   } finally {
     rmSync(dir, { recursive: true, force: true });

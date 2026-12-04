@@ -28,7 +28,7 @@ import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.
 import { generateExampleParts } from '../scripts/generate-example-parts.ts';
 import { planCommand, stepStatusCommand, amendCommand, signoffCommand, testClock } from './clock.ts';
 import { readHistoricalRigV1Approval, seedHistoricalPendingAsk, seedHistoricalVerdictAct, seedStoredPartsVerdictAct, seedStoredVerdict, seedStoredVersionSignoff, selectHistoricalSignoffTarget } from './historical-review-fixture.ts';
-import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, step, waypoint } from './fixtures.ts';
+import { plantHistoricalAdvance, plantLegacyReopen, arr, fixture, obj, retimeFixture, retainSignoffs, waypoint } from './fixtures.ts';
 import { cli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { stageDraftRigOut } from './rig-producer-fixture.ts';
 import { seedRetainedDirectionPost, seedRetainedDraft, seedRetainedRigVersion, seedRetainedScene } from './numbered-seed.ts';
@@ -2631,12 +2631,8 @@ test('#1340 next explains missing assembly inputs in text and JSON', () => {
   project.signoffs = [];
   const plan = obj(project.plan);
   plan.steps = arr(plan.steps).map(obj).filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
-  // Keep the writer-bound layer run and rewind assembly to its recorded start.
-  const assemble = step(project, 'assemble');
-  const start = obj(arr(assemble.status_history)[0]);
-  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
-  assemble.status = start.status!;
-  assemble.status_history = [start];
+  // The bound Layers feed assembly. Both compact rows stay pending until
+  // the Parts output is recorded.
   for (const item of arr(obj(obj(project.interview).post).items)) delete obj(item).guide;
   writeFileSync(path, JSON.stringify(project));
   expect(checkProject(dir, undefined, { now: CHAIN_NOW, readOnly: true })).toMatchObject({

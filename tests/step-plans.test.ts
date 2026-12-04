@@ -3,8 +3,11 @@ import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'nod
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { checkProject } from '../src/check.ts';
+import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { freshProjectRecord } from '../src/init.ts';
-import { nextProject, type NextReport } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
+import { interviewCommand as interviewRead } from '../src/interview.ts';
 import { Refusal } from '../src/refusal.ts';
 import { INTERVIEW_VALUE_READERS, STEP_PLAN_SCHEMA, VALUE_QUESTIONS } from '../src/stages.ts';
 import { INTERVIEW_VALUE_UNANSWERED_SINCE } from '../src/step-plans.ts';
@@ -13,6 +16,7 @@ import { optionContext } from '../src/choices.ts';
 import { selectAnswerHashes } from '../src/signoff-answers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { main } from '../src/cli.ts';
+import { stepStatusCommand } from '../src/progress-writers.ts';
 import { advanceCommand, interviewCommand, planCommand, testClock } from './clock.ts';
 import { arr, obj } from './fixtures.ts';
 import { cli as spawnCli, clockedCli, gitEnv, run, tempDir } from './helpers.ts';
@@ -177,15 +181,40 @@ const NOT_VALUE_READERS: Record<string, string> = {
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
+// Exact sites that map a step id or answer identity, without opening its value.
+const DERIVED_METADATA_READS: Record<string, string[]> = {
+  'check.ts': [
+    "&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')",
+    "if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {",
+    "const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');",
+  ],
+  'derived-plan.ts': [
+    "rests_on: [row.id === 'composition' ? 'post_composition' : row.id],",
+    "if (step.id === 'turn' && step.phase === 'rig') {",
+    "return rows.some(row => row.id === 'bones' && derivedStepKind(project, row) === 'rig') ? 'rig' : undefined;",
+    "const turnStatus = (step: JsonObject) => step.id === 'turn' && step.phase === 'rig' ? journalStatus(step, 'rigging') : undefined;",
+  ],
+};
+
+function valueReadSites(file: string, lines: string[]): string[] {
+  return lines.flatMap(line => {
+    if (!READ_SITE.test(line) || DERIVED_METADATA_READS[file]?.includes(line.trim())) return [];
+    return GUIDE_IDS.filter(id => line.includes(`'${id}'`)).map(id => `${file} ${id}`);
+  });
+}
+
+test('#1373 a metadata exclusion does not hide a new value read of the same question', () => {
+  const metadata = DERIVED_METADATA_READS['derived-plan.ts']![1]!;
+  expect(valueReadSites('derived-plan.ts', [metadata])).toEqual([]);
+  expect(valueReadSites('derived-plan.ts', [metadata, "const value = resolvedValue(itemFor(ctx, 'turn'));"]))
+    .toEqual(['derived-plan.ts turn']);
+});
 
 test('#983 every source site that reads an interview value is listed in INTERVIEW_VALUE_READERS', () => {
   const src = join(REPO, 'src');
   const found = new Set<string>();
   for (const file of readdirSync(src).filter(name => name.endsWith('.ts') && name !== 'stages.ts')) {
-    for (const line of readFileSync(join(src, file), 'utf8').split('\n')) {
-      if (!READ_SITE.test(line)) continue;
-      for (const id of GUIDE_IDS) if (line.includes(`'${id}'`)) found.add(`${file} ${id}`);
-    }
+    for (const site of valueReadSites(file, readFileSync(join(src, file), 'utf8').split('\n'))) found.add(site);
   }
   const listed = new Set(INTERVIEW_VALUE_READERS.map(reader => `${reader.file} ${reader.question}`));
   expect([...found].filter(site => !listed.has(site) && !(site in NOT_VALUE_READERS)).sort()).toEqual([]);
@@ -349,6 +378,67 @@ function preparePartsPlan(dir: string): void {
       '--rests-on', id, '--bar', 'the parts check passes']).code).toBe(0);
   }
 }
+
+test('#1373 next offers a compact plan row and an explicit progress write is refused for that row', () => {
+  testClock.set(Date.parse(DERIVED_PLAN_SINCE) + 1000);
+  const dir = freshProject();
+  proposeParts(dir, PARTS_PLAN);
+  testClock.set(testClock.now() + 1000);
+  decide(dir, 'rig_type', 'character.idle', 'This is a standing character with an idle loop.');
+  decide(dir, 'assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.');
+  const move = nextProject(dir, testClock.now()).moves.find(row => row.command?.startsWith('rig-create plan add seethrough '));
+  expect(move?.command).toBe(`rig-create plan add seethrough ${dir} --by agent`);
+  expect(planCommand(['add', 'seethrough', dir, '--by', 'agent']).exit).toBe(0);
+  const path = join(dir, 'project.json');
+  const bytes = readFileSync(path);
+  expect(obj(arr(obj(JSON.parse(bytes.toString()).plan).steps)[0])).toMatchObject({
+    id: 'seethrough', phase: 'rig', order: 1, rests_on: ['seethrough'],
+  });
+  expect(refusalOf(() => stepStatusCommand(['seethrough', 'in-progress', dir, '--by', 'agent'], testClock.now())).code)
+    .toBe('STEP_STATUS_TRANSITION');
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
+test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {
+  // Golden output from train 1, with only the temporary project path normalized.
+  testClock.set(Date.parse('2026-12-03T19:00:00Z'));
+  const root = tempDir();
+  const dir = join(root, 'synthetic');
+  expect(spawnCli(['init', dir, '--no-install', '--owner-language', 'en', '--painting',
+    join(REPO, 'templates/example-current/inputs/painting.png'), '--origin', 'Synthetic geometric painting.',
+    '--projects-root', root], root, gitEnv()).code).toBe(0);
+  const rigType = 'Build a standing idle character.';
+  const assemble = 'Use core projection and keep the synthetic painted outlines.';
+  proposeParts(dir, `${rigType} ${assemble}\n`);
+  testClock.set(testClock.now() + 1000);
+  decide(dir, 'rig_type', 'character.idle', rigType);
+  decide(dir, 'assemble', { project: 'core' }, assemble);
+  const at = Date.parse('2026-12-04T00:00:00Z');
+  const normalize = (value: string) => value.replaceAll(dir, '<project>');
+  const next = nextCommand([dir], at);
+  expect(next.exit).toBe(0);
+  expect(normalize(next.stderr ?? '')).toBe('');
+  expect(normalize(next.stdout)).toBe([
+    'next: synthetic — stage: parts',
+    'awaits: plan.steps',
+    'moves (3):',
+    "  [agent] (plan.steps -> plan.steps) rig-create plan add seethrough <project> --by agent --phase rig --order 1 --does '<work>' --produces '<result>' --rests-on seethrough --bar '<acceptance bar>'",
+    '    unanswered by record: plan.steps',
+    "  [agent] (plan.steps -> plan.steps) rig-create plan add assemble <project> --by agent --phase rig --order 2 --does '<work>' --produces '<result>' --rests-on assemble --bar '<acceptance bar>'",
+    '    unanswered by record: plan.steps',
+    "  [agent] (interview.step_plans[0].feedback -> interview.step_plans[0].feedback) rig-create plan feedback parts <project> --sha256 ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'",
+  ].join('\n'));
+  const check = interviewRead(['--check', dir], at);
+  expect(check.exit).toBe(0);
+  expect(normalize(check.stderr ?? '')).toBe('');
+  expect(normalize(check.stdout)).toBe([
+    'interview --check: <project>',
+    `  @rig-c/parts ${PINNED_PACKAGES['@rig-c/parts']} (CONFIG_SECTIONS): 7 waypoints (seethrough, assemble, bones, meshes, constraints, turn, motion), 1 post items`,
+    '  stage parts',
+    'clean: 0 warnings; the record is complete for stage parts',
+    'invariants: 0 entries, 12 gaps (translated from the guide; not a rig check)',
+  ].join('\n'));
+});
 
 function approvePartsPlan(dir: string): void {
   preparePartsPlan(dir);

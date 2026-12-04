@@ -859,8 +859,8 @@ bunx --no-install rigc render --candidate outputs/direction/check/build --animat
 Without `--viewport-from`, the on and off renders get different fitted boxes and
 cannot be compared pixel for pixel.
 
-[parts-compose]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.72.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-compose]: https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.74.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 
@@ -2618,7 +2618,7 @@ and hyphens, starting with a letter or digit. The reader identity is
 `rig-create/publication-reader/2`. Create opens new hosts in
 `record-and-package` mode. Package and record publications share the host
 identity and owner link. Record publications use the V3 symbols and types
-exported by the release-pinned Review 5.3.1.
+exported by the release-pinned Review 5.3.2.
 
 Eligibility comes from the one `checkProject` call with `readOnly: true`.
 Its effective stage must match the requested option set's stage. The plan
@@ -3165,5 +3165,5 @@ The rest of the frozen compose inventory (`scene.json`, `check/check.json`,
 published. Each published build file must match its recorded hash, and a
 declared build path that Review's `jobPath` rule refuses is
 `JOB_PUBLICATION_INVALID` before anything is written. It does not substitute
-the accepted character package. The release-pinned Review 5.3.1 reads
+the accepted character package. The release-pinned Review 5.3.2 reads
 direction@3.

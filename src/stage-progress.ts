@@ -6,11 +6,13 @@ import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
+import { derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, STAGE_VALUES, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
 import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from './amend.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { missingDirectionProducerChecks } from './unmeasured.ts';
 
 /** Dates a history link break by the earliest recorded event the unrecorded move must follow. */
 export const PROGRESS_HISTORY_SINCE = '2026-11-08T00:00:00Z';
@@ -20,6 +22,9 @@ export const DIRECTION_REVIEW_ADVANCE_SINCE = '2026-11-18T00:00:00Z';
 
 /** Dates completeness at the current-path accepted boundary by the move's own `at`. */
 export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
+
+/** Dates missing stage-owned direction checks by the acceptance's own `at`. */
+export const ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = '2026-12-04T01:00:00Z';
 
 /** Dates the required painting declaration by the move into production rigging. */
 export const RIGGING_INTERVIEW_PAINTING_SINCE = '2026-11-22T00:00:00Z';
@@ -326,11 +331,18 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
     missing.push(`effective stage is ${from}; complete the work and run rig-create advance ${requiredStage}`);
   }
   if (!noPost) {
+    const derived = usesDerivedPlan(ctx.project);
+    const statusOf = derived && (forwardWrite || move === undefined)
+      ? derivedStatusReader(ctx.dir, ctx.project, Number.isFinite(at) ? at : Infinity,
+        { items: ctx.items, checked: ctx, reopens, requirePostHistory: true }) : undefined;
     const steps = forwardWrite || move === undefined ? ctx.steps.map(step => step.record) : asArray(move.steps_before);
     for (const step of steps.filter(isObject)) {
-      if (step.phase === 'post' && step.status !== 'done') {
+      const status = statusOf ? statusOf(step) : step.status;
+      if (step.phase === 'post' && status !== 'done') {
         const id = String(step.id);
-        missing.push(`plan.steps[${id}].status is ${String(step.status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
+        missing.push(derivedStepKind(ctx.project, step)
+          ? `plan.steps[${id}].status is ${String(status ?? 'pending')}; rebuild and record the current direction for the plan`
+          : `plan.steps[${id}].status is ${String(status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
       }
     }
     const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
@@ -343,6 +355,18 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
         warnings: ctx.warnings,
       }))) {
       missing.push('current.direction is stale or invalid; rebuild and run rig-create record direction');
+    } else if (direction.adopted === undefined && (forwardWrite || Date.parse(String(direction.at)) <= at)) {
+      const skipped = missingDirectionProducerChecks(ctx.dir, ctx.project);
+      if (skipped.length > 0) {
+        const path = 'current.direction.report';
+        const checks = skipped.map(row => row.field).join(', ');
+        const report = skipped[0]!.report;
+        const finding = { code: 'ADVANCE_ACCEPTED_PRODUCER_SKIP', path,
+          message: `${path}: ${report} reports SKIP/no-parts for ${checks}. Restore the Parts inputs for the listed checks, rerun rig-parts compose, and use rig-create record direction before rig-create advance accepted.` };
+        if (forwardWrite) ctx.refusals.unshift(finding);
+        else if (at >= Date.parse(ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE)) ctx.refusals.push(finding);
+        else ctx.warnings.push(finding);
+      }
     }
   }
   if (missing.length === 0) return;

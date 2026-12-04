@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
@@ -9,6 +9,7 @@ import { commentEntry } from '../src/comment-record.ts';
 import { isRunRecordFile, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { jobHash, publicationVersionHash, writePrivateJson } from '../src/job-outbox.ts';
 import type { NextReport } from '../src/next.ts';
+import { PINNED_PACKAGES } from '../src/pins.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
@@ -100,8 +101,18 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   const rigDigest = sha256(readFileSync(join(dir, 'outputs/rig/rig/rig.json')));
   const digest = write(dir, RIG_MANIFEST, produced);
   const assemble = read(dir, PARTS_RUN);
+  const inputs = assemble.inputs as { role: string; path: string; sha256: string }[];
+  // The combined fixture reads the same wrapper leaves as assemble, in receipt order.
+  const wrapperReads = spec === 'rig-run/3'
+    ? (assemble.wrapper_pngs as { role: string; path: string }[]).map(({ role, path }) => {
+        const input = inputs.find(row => row.role === role)!;
+        const projectPath = posix.join(posix.dirname(BUILD_RUN), posix.dirname(input.path), path);
+        return { role, path, projectPath, sha256: sha256(readFileSync(join(dir, projectPath))) };
+      })
+    : [];
   const run = write(dir, BUILD_RUN, {
-    ...split, spec, command: 'build', ...(spec === 'rig-run/3' ? { inputs: assemble.inputs! } : {}),
+    ...split, spec, command: 'build',
+    ...(spec === 'rig-run/3' ? { inputs, wrapper_pngs: wrapperReads.map(({ role, path, sha256 }) => ({ role, path, sha256 })) } : {}),
     outputs: [{ path: 'parts.json', sha256: digest }, { path: 'rig/rig.json', sha256: rigDigest }],
     argv: ['build', '--config', '../../specs/rig/config.json', '--source', '../../inputs/painting.png',
       '--full', '../../derived/layers', '--out', '.'],
@@ -110,7 +121,10 @@ function seed(builtNames = [...BASE_NAMES, ...ADDED], spec = 'rig-run/3', produc
   const files = treeFiles(dir, 'outputs/rig');
   (nextProject.current as JsonObject).rig = {
     ...originalRig, files, files_sha256: outputSetHash(files.filter(file => !isRunRecordFile(file.path))),
-    built_from: (originalRig.built_from as JsonObject[]).filter(row => row.path !== 'outputs/parts'),
+    built_from: [
+      ...wrapperReads.map(({ projectPath, sha256 }) => ({ path: projectPath, sha256 })),
+      ...(originalRig.built_from as JsonObject[]).filter(row => row.path !== 'outputs/parts'),
+    ],
     run: { path: BUILD_RUN, sha256: run }, rebuild: { recorded: false, note: 'Synthetic combined receipt.' },
   };
   write(dir, 'project.json', nextProject);
@@ -131,7 +145,8 @@ test('both CLI readers warn once on 23 → 28 and next offers usable state-depen
   const parts = next.moves.find(move => move.field === 'current.parts');
   expect(parts?.command).toBeNull();
   expect(parts?.act).toContain(" --current parts --reviewer '<reviewer>' --role owner");
-  expect(next.moves.some(move => move.field === 'current.motion')).toBe(true);
+  // The fixture registers replacement Parts after the retained rig, so motion must wait for the rig rebuild.
+  expect(next.moves.some(move => move.field === 'current.motion')).toBe(false);
 });
 
 test('equal membership with different bytes is silent, and same-count substitutions identify removals', () => {
@@ -204,7 +219,7 @@ test.each([[0, false], [1, true]] as const)('split rig review with %i changed pa
     source: {
       sourceHash: sha256('synthetic source'), projectHash: projectSha, package: { id: 'create', revision: 'synthetic' },
       selector: result.selector, model: null, direction: null, optionSet: null, plan: null, appliedResult: null,
-      parts: { enumeratorVersion: '2.72.0', manifest: { path, sha256: shown }, images },
+      parts: { enumeratorVersion: PINNED_PACKAGES['@rig-c/parts'], manifest: { path, sha256: shown }, images },
     },
     value: { comments: [{ text: 'The displayed Parts are ready.' }] },
   });

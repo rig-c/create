@@ -1,4 +1,5 @@
 import { collectBarAmendments } from './plan-bar-amendments.ts';
+import { derivedPlanFields, derivedStatusReader } from './derived-plan.ts';
 import { checkpointGeneration, planStepCompleted } from './plan-history.ts';
 import { readVerbatim } from './record-input.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
@@ -10,7 +11,7 @@ import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, isObject } from './check.ts';
 import { PHYSICS_PLAN_STEP } from './current.ts';
 import { readProject } from './feedback.ts';
-import { refuse, USAGE_EXIT } from './refusal.ts';
+import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { approvalStageOfStep, hasStageOrder } from './stages.ts';
 import { stepHash } from './step-hash.ts';
@@ -23,6 +24,7 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   --physics-required | --no-physics-required (declare true or false on the rig constraints row)
   bar-amend <id> [<project dir>] --by <operator> --reason-file <file> --quote-file <file> --bar-file <file>
   Amend one execution bar without changing the signed step.
+  For routine rows in newly created projects use plan add <id> [<dir>] --by <drafter>.
   Add and replace require the phase, order, does, produces, rests-on and bar fields. Revise accepts individual fields and preserves the id.
   Replace removes the current step and adds its new definition with the same id and phase in one write.
   Revise also accepts --reason <text> alone to re-date the same definition after reviewing its answers.
@@ -93,7 +95,17 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
   const verbatim = inputs[1]?.text ?? '';
   const amendedBar = inputs[2]?.text ?? '';
   if (action === 'remove' && Object.keys(patch).length) usage('remove takes no step fields');
-  if ((action === 'add' || action === 'replace') && FIELDS.some(field => patch[field] === undefined)) usage(`${action} needs every step field`);
+  const completeRow = action === 'add' || action === 'replace';
+  const authoredRow = ['does', 'produces', 'bar'].some(field => patch[field] !== undefined);
+  const dir = resolve(positional[1] ?? process.cwd());
+  if (completeRow && FIELDS.some(field => patch[field] === undefined)) {
+    let compact = false;
+    if (!authoredRow) {
+      try { compact = derivedPlanFields(readProject(dir).project, id) !== undefined; }
+      catch (error) { if (!(error instanceof Refusal)) throw error; }
+    }
+    if (!compact) usage(`${action} needs every step field`);
+  }
   if (action === 'revise' && Object.keys(patch).length === 0 && !opts['--reason']) usage('revise needs at least one step field or --reason');
   if (patch.phase !== undefined && patch.phase !== 'rig' && patch.phase !== 'post') usage('--phase is rig or post');
   if (patch.order !== undefined) {
@@ -106,7 +118,6 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     if (ids.some(value => !value.trim()) || new Set(ids).size !== ids.length) usage('--rests-on needs distinct nonempty answer ids');
     patch.rests_on = ids;
   }
-  const dir = resolve(positional[1] ?? process.cwd());
   // Validate the target before creating a lock, then reload under the lock.
   readProject(dir);
   const releaseJob = acquireBoundJobWrite(dir, undefined, true);
@@ -125,6 +136,18 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     const steps = plan.steps as JsonObject[];
     const matches = steps.filter(step => isObject(step) && step.id === id);
     const previous = matches[0];
+    const derived = (completeRow ? !authoredRow : previous?.does === undefined && previous?.produces === undefined)
+      ? derivedPlanFields(project, id) : undefined;
+    if (derived && ['add', 'replace', 'revise'].includes(action!)) {
+      if (['does', 'produces', 'bar'].some(field => patch[field] !== undefined)) usage('routine work comes from the step plan; record owner policy with plan bar-amend');
+      if (Object.entries(derived).some(([field, value]) => patch[field] !== undefined && JSON.stringify(patch[field]) !== JSON.stringify(value))) {
+        usage('phase, order and answer links are derived for this row');
+      }
+      if (action !== 'revise') Object.assign(patch, derived);
+      if (action === 'replace' && physicsRequired === undefined && previous?.physics_required === true) patch.physics_required = true;
+    } else if (completeRow && FIELDS.some(field => patch[field] === undefined)) {
+      usage(`${action} needs every step field`);
+    }
     if (action === 'add' ? matches.length !== 0 : matches.length !== 1) refuse('PLAN_STEP_INVALID', `plan.steps[${id}]: ${action === 'add' ? 'id already exists' : 'no unique current step'}; use a distinct id for add or an existing id for revise/remove/replace`);
     const at = new Date(now).toISOString();
     if (amendingBar) {
@@ -139,7 +162,8 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         return { stdout: json ? JSON.stringify(replay, null, 2) : `plan: bar ${id} already amended`, exit: 0 };
       }
       if (!previous || !['rig', 'post'].includes(String(previous.phase))
-        || planStepCompleted(project, previous) || typeof previous.bar !== 'string' || !previous.bar.trim()) {
+        || planStepCompleted(project, previous) || derivedStatusReader(dir, project, now)(previous) === 'done'
+        || typeof previous.bar !== 'string' || !previous.bar.trim()) {
         refuse('BAR_AMENDMENT_SCOPE', `plan.steps[${id}]: amendment needs one unfinished step with a bar; use the matching step`);
       }
       plan.bar_amendments = [...journal, { schema: 'rig-create/bar-amendment@1', step: structuredClone(previous),

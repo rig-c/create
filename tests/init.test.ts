@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { FALLBACK_IDENTITY, GITIGNORE, IGNORED_DIRS, TRACKED_EMPTY_DIRS, packageNameFor } from '../src/init.ts';
+import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies, runningCreateVersion } from '../src/pins.ts';
 import { checkProject } from '../src/check.ts';
 import { readTemplate } from '../src/templates.ts';
@@ -91,6 +92,8 @@ describe('init --no-install into an empty folder', () => {
     expect(written.corrections_contract.schema).toBe('rig-create/corrections@1');
     expect(Number.isFinite(Date.parse(written.corrections_contract.adopted_at))).toBe(true);
     template.corrections_contract = written.corrections_contract;
+    const adoptedAt = written.corrections_contract.adopted_at as string;
+    if (Date.parse(adoptedAt) >= Date.parse(DERIVED_PLAN_SINCE)) template.created_at = adoptedAt;
     expect({ ...written, name: null }).toEqual({ ...template, name: null });
     expect(template.name).toBeNull();
   });

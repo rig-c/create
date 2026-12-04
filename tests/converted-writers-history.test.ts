@@ -6,6 +6,7 @@ import { JOB_COMMENT_ONLY_ACT_SCHEMA, startJobHost, type JobOwnerHost } from '@r
 import { asArray, isObject } from '../src/check.ts';
 import { OPTIONS_SPEC, optionContext, sha256 } from '../src/choices.ts';
 import { commentCommand } from '../src/comment-act.ts';
+import { CORRECTION_LEGACY_VIEW_SINCE } from '../src/corrections.ts';
 import { historyCommand } from '../src/history.ts';
 import { freshProjectRecord, GITIGNORE } from '../src/init.ts';
 import { jobEvents } from '../src/job-acts.ts';
@@ -33,13 +34,13 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { commitToolWrite } from '../src/project-step-commit.ts';
 import { HISTORICAL_STAGE_VALUES, PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { EXAMPLE_REOPEN_AT } from '../scripts/example-time.ts';
 import { TEST_NOW } from './clock.ts';
 import { checkpointWorkspace } from './checkpoint-evidence-fixture.ts';
 import { copyWithRunningCreatePin } from './copied-create-pin.ts';
-import { fixture } from './fixtures.ts';
+import { copyLegacyCurrentExample, fixture, step } from './fixtures.ts';
 import { gitEnv, tempDir, type Run } from './helpers.ts';
 import { runChild, runChildSync, TEST_CLI_CHILD_TIMEOUT_MS, testTimeoutWithChild } from './child-deadline.ts';
+import { copyLegacyPartsStatusFixture } from './legacy-parts-status-fixture.ts';
 import { meshEdits } from './mesh-edit-fixture.ts';
 
 const PROJECT = 'project.json';
@@ -679,22 +680,38 @@ test('#1168 group 4: comment ingest and comment close commit exact paths, list i
     }));
     if (!submitted.ok) throw new Error(submitted.error.code);
     const meshActId = submitted.value.actId;
-    const meshAt = Math.max(Date.parse(EXAMPLE_REOPEN_AT) + 5_000, Date.parse(submitted.value.at) + 1_000);
+    const cutoff = Date.parse(CORRECTION_LEGACY_VIEW_SINCE);
+    const meshActAt = new Date(cutoff - 2_000).toISOString();
+    const meshReceiptAt = new Date(cutoff - 1).toISOString();
+    // Serve the finalized fixture act with its historical date over the live CLI fetch route.
+    const execute = host.session.execute.bind(host.session);
+    host.session.execute = async (input, signal) => {
+      const value = await execute(input, signal);
+      if (input.verb === 'fetch-act' && input.actId === meshActId) {
+        return { ...(value as typeof submitted.value), at: meshActAt };
+      }
+      return value;
+    };
 
     const meshUnrelated = plantUnrelated(meshRepo);
     const meshParent = head(meshRepo);
     const beforeCorrections = asArray((JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject).corrections).length;
 
     const { stdout: meshStdout, stderr: meshStderr, code: meshExit } = await runChild(
-      [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, new Date(meshAt).toISOString(), 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
+      [process.execPath, ...jobRuntimeExecArgv(), CLOCKED_CLI, meshReceiptAt, 'comment', '--from-review', meshActId, meshDir, '--config', workingConfig, '--json'],
       { cwd: meshDir, env: meshRepo.env, timeoutMs: TEST_CLI_CHILD_TIMEOUT_MS },
     );
     expect({ exit: meshExit, stderr: meshStderr, ok: meshStdout.length > 0 }).toEqual({ exit: 0, stderr: '', ok: true });
 
     const afterMeshProject = JSON.parse(bytes(meshRepo, PROJECT).toString('utf8')) as JsonObject;
     const lastReceipt = asArray(afterMeshProject.review_acts).filter(isObject).at(-1)!;
+    expect(lastReceipt).toMatchObject({ actId: meshActId, bytes: JSON.stringify({ ...submitted.value, at: meshActAt }) });
     const evidencePath = `evidence/v1/${String(lastReceipt.sha256)}.act.json`;
-    const meshFiles = asArray(afterMeshProject.corrections).slice(beforeCorrections).filter(isObject).flatMap(row =>
+    const meshCorrections = asArray(afterMeshProject.corrections).slice(beforeCorrections).filter(isObject);
+    for (const correction of meshCorrections) {
+      expect(correction).toMatchObject({ at: meshActAt, closure: { at: meshReceiptAt } });
+    }
+    const meshFiles = meshCorrections.flatMap(row =>
       isObject(row.outcome) ? asArray(row.outcome.written).filter(isObject).map(w => String(w.path)) : []);
     expect(meshFiles.length).toBeGreaterThan(0);
 
@@ -1038,7 +1055,7 @@ test('#1168 group 6: restart, derived add, intake-report, checkpoint-evidence, s
 }, testTimeoutWithChild(30_000));
 
 test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, record --adopt, job withdraw-act, and job close commit exact paths and preserve refused/no-op invariants', async () => {
-  // 1) pause, resume, step-status, advance, and direction --adopt on a current-path fixture
+  // 1) pause, resume, advance, and direction --adopt on the compact current fixture
   const curDir = join(tempDir(), 'group7-current');
   cpSync(join(import.meta.dir, '../templates/example-current'), curDir, { recursive: true });
   const repo: Repo = { dir: curDir, env: gitEnv({ name: 'Synthetic Writer', email: 'writer@example.test' }) };
@@ -1061,10 +1078,6 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
     .filter(plan => plan.step === 'parts');
   (curRecord.plan as JsonObject).steps = ((curRecord.plan as JsonObject).steps as JsonObject[])
     .filter(step => ['seethrough', 'assemble'].includes(String(step.id)));
-  for (const step of ((curRecord.plan as JsonObject).steps as JsonObject[])) {
-    step.status = 'pending';
-    step.status_history = [];
-  }
   putJson(repo, PROJECT, curRecord);
   put(repo, UNRELATED, 'initial unrelated\n');
   const partsCheckSaved = bytes(repo, 'evidence/parts-check.json');
@@ -1092,12 +1105,27 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   success(cli(repo, 'resume', 'parts', repo.dir, '--by', 'synthetic-owner', '--verbatim-file', 'scratch/resume-words.txt'));
   parent = assertCommittedStep(repo, parent, 'resume', [PROJECT], unrelated);
 
-  // step-status: refused skip + valid transitions commit project.json under 'step-status'
-  assertRefusedUnchanged(repo, ['step-status', 'seethrough', 'done', repo.dir, '--by', 'agent'], 'STEP_STATUS_TRANSITION');
+  // Compact routine progress refuses manual status writes. Retained rows still accept transitions.
+  assertRefusedUnchanged(repo, ['step-status', 'seethrough', 'in-progress', repo.dir, '--by', 'agent'], 'STEP_STATUS_TRANSITION');
+  const statusRepo: Repo = { ...repo, dir: join(tempDir(), 'group7-legacy-status') };
+  copyLegacyPartsStatusFixture(statusRepo.dir);
+  put(statusRepo, UNRELATED, 'initial unrelated\n');
+  git(statusRepo, 'init', '-q');
+  git(statusRepo, 'add', '--', '.');
+  git(statusRepo, 'commit', '-qm', 'Seed retained Parts status repo');
+  const statusUnrelated = plantUnrelated(statusRepo);
+  let statusParent = head(statusRepo);
+  assertRefusedUnchanged(statusRepo, ['step-status', 'seethrough', 'done', statusRepo.dir, '--by', 'agent'], 'STEP_STATUS_TRANSITION');
   for (const stepId of ['seethrough', 'assemble']) {
     for (const status of ['in-progress', 'done']) {
-      success(cli(repo, 'step-status', stepId, status, repo.dir, '--by', 'agent'));
-      parent = assertCommittedStep(repo, parent, 'step-status', [PROJECT], unrelated);
+      success(cli(statusRepo, 'step-status', stepId, status, statusRepo.dir, '--by', 'agent'));
+      statusParent = assertCommittedStep(statusRepo, statusParent, 'step-status', [PROJECT], statusUnrelated);
+      const project = JSON.parse(bytes(statusRepo, PROJECT).toString('utf8')) as JsonObject;
+      const row = step(project, stepId);
+      expect(row.status).toBe(status);
+      expect(asArray(row.status_history).at(-1)).toMatchObject({
+        from_status: status === 'in-progress' ? 'pending' : 'in-progress', status, by: 'agent',
+      });
     }
   }
 
@@ -1125,7 +1153,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
   put(repo, PROJECT, cleanBeforeDirAdopt);
 
   success(cli(repo, 'direction', '--adopt', repo.dir));
-  parent = assertCommittedStep(repo, parent, 'direction adopt', [PROJECT], unrelated);
+  assertCommittedStep(repo, parent, 'direction adopt', [PROJECT], unrelated);
 
   const beforeDirAdoptRetry = fullState(repo);
   success(cli(repo, 'direction', '--adopt', repo.dir));
@@ -1357,7 +1385,7 @@ test('#1168 group 7: pause, resume, advance, step-status, direction --adopt, rec
 
   // 3c) With a pending finalized comment act on the bound job, step-status ... done still exits 0 and commits.
   const stepJobRoot = join(tempDir(), 'group7-pending-act-step-status');
-  cpSync(join(import.meta.dir, '../templates/example-current'), stepJobRoot, { recursive: true });
+  copyLegacyCurrentExample(stepJobRoot);
   const stepJobDir = realpathSync(stepJobRoot);
   symlinkSync(join(import.meta.dir, '../node_modules'), join(stepJobDir, 'node_modules'), 'dir');
   const stepJobRepo: Repo = { dir: stepJobDir, env: repo.env };

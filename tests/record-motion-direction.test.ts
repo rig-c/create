@@ -767,10 +767,19 @@ describe('#992 real compose from next in two folders', () => {
     const parsed = JSON.parse(checkA.toString('utf8')) as JsonObject;
     expect(parsed.PASS).toBe(true);
     expect(parsed.gate_spine_html_green).toBe(true);
-    for (const key of ['TIP_OVER_ROOT', 'BREATH_VISIBLE', 'RECOMPOSITE_HOLES', 'BLINK_NO_HOLE', 'STILL_REGIONS_DARK'] as const) {
-      expect(typeof (parsed[key] as JsonObject | undefined)?.reason).toBe('string');
+    const statuses = {
+      TIP_OVER_ROOT: 'SKIP',
+      BREATH_VISIBLE: 'PASS',
+      RECOMPOSITE_HOLES: 'REPORTED',
+      BLINK_NO_HOLE: 'SKIP',
+      STILL_REGIONS_DARK: 'PASS',
+    } as const;
+    for (const [key, status] of Object.entries(statuses)) {
+      const bar = parsed[key] as JsonObject | undefined;
+      expect(bar?.status, key).toBe(status);
+      if (status === 'SKIP') expect(typeof bar?.reason, key).toBe('string');
     }
-    expect(typeof (parsed.skipped as JsonObject | undefined)?.seam).toBe('string');
+    expect(parsed.skipped).toBeUndefined();
 
     expect(raw(dirA, `outputs/direction/${COMPOSE_RUN_PATH}`).equals(raw(dirB, `outputs/direction/${COMPOSE_RUN_PATH}`))).toBe(true);
     expect(raw(dirA, 'outputs/direction/scene.json').equals(raw(dirB, 'outputs/direction/scene.json'))).toBe(true);

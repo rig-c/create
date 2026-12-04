@@ -1,4 +1,5 @@
 import { assertCorrectionApproval } from './correction-writers.ts';
+import { derivedStatusReader, derivedStepKind } from './derived-plan.ts';
 import { assertFigureMaskApproval } from './figure-mask.ts';
 /**
  * The two reviews and the hand-off between them (rig-c/create#8,
@@ -274,7 +275,7 @@ function activeAcceptanceUnmeasured(project: JsonObject): UnmeasuredRow[] | unde
 }
 
 /** Current rig readiness from live bindings and recorded step resets. */
-function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport, 'warnings'>): (Finding & { fix: string }) | undefined {
+function currentRigHandoffFinding(dir: string, project: JsonObject, report: CheckReport, now: number): (Finding & { fix: string }) | undefined {
   const path = 'current.rig';
   const stale = report.warnings.find(finding => finding.code === 'OUTPUT_STALE' && finding.path === path);
   if (stale) return { ...stale, fix: 'rebuild upstream outputs first and record the rig with rig-create record rig' };
@@ -282,14 +283,18 @@ function currentRigHandoffFinding(project: JsonObject, report: Pick<CheckReport,
   const amendments = collectAmendments(project, []).filter(amendment => amendment.target.kind === 'interview-answer');
   if (amendments.length === 0) return;
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  const statusOf = derivedStatusReader(dir, project, now, { checked: report });
   for (const step of steps) {
-    if (step.status === 'done' || step.phase !== 'rig' || typeof step.id !== 'string'
+    const status = statusOf(step) ?? step.status;
+    const kind = derivedStepKind(project, step);
+    if (status === 'done' || kind === 'motion' || step.phase !== 'rig' || typeof step.id !== 'string'
       || stageIndex(stageOfStep(step.phase, step.id)) > stageIndex('rigging')) continue;
     const reset = historicalStepAmendments(project, step, amendments)[0];
     if (!reset) continue;
-    const fix = `finish the step and use rig-create step-status ${step.id} <next-status> --by agent through done`;
+    const fix = kind ? `rebuild the affected output and run rig-create record ${kind}`
+      : `finish the step and use rig-create step-status ${step.id} <next-status> --by agent through done`;
     return { code: 'HANDOFF_RIG_STEP_PENDING', path, fix,
-      message: `${path}: plan.steps[${step.id}].status is ${String(step.status ?? 'pending')} after the interview-answer reset in amendments[${reset.index}]; ${fix}` };
+      message: `${path}: plan.steps[${step.id}].status is ${String(status ?? 'pending')} after the interview-answer reset in amendments[${reset.index}]; ${fix}` };
   }
 }
 
@@ -304,7 +309,7 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
   const invalid = currentShapeFindings('rig', node, project)[0];
   if (invalid) refuse(invalid.code, invalid.message);
   const checked = checkProject(dir, project, { now, readOnly: true });
-  const finding = currentRigHandoffFinding(project, checked);
+  const finding = currentRigHandoffFinding(dir, project, checked, now);
   if (finding) refuse(finding.code, finding.message);
   const files = (node.files as JsonObject[]).map(file => {
     const path = file.path as string;

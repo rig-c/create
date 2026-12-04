@@ -575,7 +575,8 @@ test('an identical re-record keeps an unstamped earlier-release rig node and its
     return { refusals, warnings };
   };
   const checked = findings();
-  const result = await runCli(root, stageRecord(root, 'rig', undefined, String(before.built_by)), undefined, undefined, at);
+  // Re-record a minute later: the write time alone does not change the output.
+  const result = await runCli(root, stageRecord(root, 'rig', undefined, String(before.built_by)), undefined, undefined, at + 60_000);
   expect(result.exit, result.stderr).toBe(0);
   const after = obj(obj(record(root).current).rig);
   expect(JSON.stringify(after)).toBe(JSON.stringify(before));
@@ -587,7 +588,7 @@ test('a changed re-record of an unstamped earlier-release rig still stales its s
   const before = obj(obj(record(root).current).rig);
   expect(Object.hasOwn(before, 'parts_publication_required')).toBe(false);
   const bytes = readFileSync(join(root, 'project.json'));
-  const result = await runCli(root, stageRecord(root, 'rig', 'model', String(before.built_by)), undefined, undefined, Date.parse(String(before.at)));
+  const result = await runCli(root, stageRecord(root, 'rig', 'model', String(before.built_by)), undefined, undefined, Date.parse(String(before.at)) + 60_000);
   expect(result.exit).not.toBe(0);
   expect(result.stderr).toContain('SIGNOFF_TARGET_STALE');
   expect(readFileSync(join(root, 'project.json'))).toEqual(bytes);

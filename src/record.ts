@@ -1009,9 +1009,14 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
     // An identical re-record of an earlier-release rig keeps the stored node, so a signoff bound to it stays valid.
+    // `at` is only the time of this write, so it does not make the output different.
     if (kind === 'rig' && priorNode && !Object.hasOwn(priorNode, 'parts_publication_required')) {
-      const { parts_publication_required: _stamp, ...unstamped } = node;
-      if (isDeepStrictEqual(unstamped, priorNode)) delete node.parts_publication_required;
+      const { parts_publication_required: _stamp, at: _written, ...unstamped } = node;
+      const { at: _stored, ...stored } = priorNode;
+      if (isDeepStrictEqual(unstamped, stored)) {
+        for (const key of Object.keys(node)) delete node[key];
+        Object.assign(node, structuredClone(priorNode));
+      }
     }
     const ledgerReport = options['--ledger-report'];
     const verifyLedger = kind === 'parts' ? recordCurrentPartsLedger(dir, project, node, ledgerReport, now) : undefined;

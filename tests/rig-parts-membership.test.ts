@@ -264,8 +264,9 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
     value: { comments: [{ text: 'The displayed Parts are ready.' }] },
   });
   const act = decodeReviewAct(bytes, 'comments');
+  const actSha = jobHash(bytes);
   project.comments = [commentEntry(act, 'user', null)];
-  project.review_acts = [{ schema: 'rig-create/review-act@1', jobId, actId: act.actId, kind: 'comments', comment: 0, sha256: jobHash(bytes), bytes }];
+  project.review_acts = [{ schema: 'rig-create/review-act@1', jobId, actId: act.actId, kind: 'comments', comment: 0, sha256: actSha, bytes }];
   write(dir, 'project.json', project);
   const displayParts = {
     enumeratorVersion: '2.72.0', manifest: { path, sha256: built },
@@ -279,7 +280,7 @@ function seedSplitReview(display: 'unchanged' | 'manifest' | 'pixels', removedNa
         ...(clock === 'published' ? { publishedAt: PUBLISHED_AT } : { beforePublishAt: PUBLISHED_AT }) } } : {}),
     });
   };
-  return { dir, project, built, shown, changedName, addedName, publicationId, result, acknowledge, displayParts };
+  return { dir, project, built, shown, changedName, addedName, publicationId, result, acknowledge, displayParts, actSha };
 }
 
 function recordRigAt(dir: string, at: string, from = RIG_STAGE) {
@@ -340,7 +341,10 @@ test.each([false, true])('a checked handoff is not an older Parts display (match
 });
 
 test.each([[0, false], [1, true]] as const)('split rig review with %i changed part images', (_count, changedPixels) => {
-  const { dir, built, shown, changedName, publicationId, result, acknowledge } = seedSplitReview(changedPixels ? 'pixels' : 'manifest');
+  const { dir, built, shown, changedName, publicationId, result, acknowledge, actSha } = seedSplitReview(changedPixels ? 'pixels' : 'manifest');
+  // Keep the owner's receipt for the membership comparison and resolve the separate comment obligation.
+  invoke(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change',
+    '--reason', 'Keep the displayed Parts. The comment requested no change.');
   const original = readFileSync(join(dir, 'project.json'));
   const next = invoke<NextReport>(dir, 'next');
   const checked = Bun.spawnSync([process.execPath, join(import.meta.dir, 'cli-at.ts'), AT, 'interview', '--check', dir, '--json'],

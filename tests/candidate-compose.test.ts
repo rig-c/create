@@ -112,3 +112,20 @@ test('#1171 candidate unkeyed Parts compose seals the private scene and publishe
   } finally { host.stop(); }
   expect(readFileSync(projectPath)).toEqual(before);
 }, 25_000);
+
+
+test('#1268 retries a generated canvas clip only after the bound Parts refusal', async () => {
+  const f = candidateFixture();
+  f.save();
+  const { options } = resolveCandidateSet(f.root, f.project, CANDIDATE_QUESTION, CANDIDATE_SET, CANDIDATE_NOW);
+  const from = 'scratch/candidates/preview/compose';
+  const snapshots = new Map<string, Buffer>();
+  mkdirSync(join(f.root, 'scratch/candidates/preview'), { recursive: true });
+  const original = prepareCandidateScene(f.root, f.project, options[0]!, GENERATED_SCENE, snapshots);
+  expect(original.character.canvas_clip).toBe(true);
+  const { input, output } = await composeCandidate(f.root, f.project, from, original, snapshots);
+  expect(input.character).not.toHaveProperty('canvas_clip');
+  expect(input.source.sha256).not.toBe(original.source.sha256);
+  expect(f.read(output.run.binding.path).scene).toEqual(input.source);
+  expect(existsSync(join(f.root, from, 'compose-refusal.json'))).toBe(false);
+}, 25_000);

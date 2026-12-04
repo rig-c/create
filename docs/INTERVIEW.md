@@ -65,8 +65,8 @@ when `motion` advances directly to `accepted`.
   source cannot be confirmed. The PSD path and hash must match the input
   registration. The derived record binds the run files by hash. The flattened
   painting passed to Parts `assemble --source` is the assembly reference.
-  See Parts 2.75.0's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.75.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
-  and [The correction loop](https://github.com/rig-c/parts/blob/v2.75.0/docs/AUTHORING.md#the-correction-loop-issue-359).
+  See Parts 2.76.0's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.76.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  and [The correction loop](https://github.com/rig-c/parts/blob/v2.76.0/docs/AUTHORING.md#the-correction-loop-issue-359).
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
   `rig-create record motion --from <render out>`. For an explicitly tracked
@@ -1153,8 +1153,8 @@ play it. The map keys must match the clips on the recorded rig.
 Offer a playing option when Parts can compose it. If every offered value
 leaves a clip off, run `candidate open` on the attempted playing option.
 When Parts reports no exact pair within its search limit or refuses to play
-the clip at the chosen scale, Create retains the exact scene and Parts
-stdout under `evidence/wind/`. Copy the printed `{scene, compose}` binding
+the clip at the chosen scale, Create retains the exact scene and the Parts
+`compose-refusal.json` report under `evidence/wind/`. Copy the printed `{scene, compose}` binding
 under that clip's key in the off option's
 `fragment.compose.character.with_idle_refused`. Keep both evidence files.
 Without a matching binding for the current rig, `interview-options` refuses

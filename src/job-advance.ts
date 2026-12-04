@@ -4,7 +4,7 @@ import { asArray, isObject, type CheckReport, type Finding } from './check.ts';
 import { readFileSync, realpathSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFindings, currentHash, isCurrentProject, outputRoot, sha256, type CurrentKind } from './current.ts';
-import { readWriterBinding } from './job-outbox.ts';
+import { acknowledgedDirectionCitation, readWriterBinding } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { toolSubject } from './history-subjects.ts';
 import { newPartsCheckDestination, type PendingPartsCheck } from './parts-check.ts';
@@ -18,6 +18,13 @@ export function isPublishAdvanceStage(stage: string): stage is 'rig-review' | 'd
 
 export function acquireAdvanceJobWrite(dir: string, _stage?: string): () => void {
   return acquireBoundJobWrite(dir, undefined, true);
+}
+
+/** Freeze evidence into the candidate. The accepted-boundary check decides whether it is required. */
+export function retainAdvanceDirectionPublication(dir: string, project: JsonObject, entry: JsonObject): void {
+  if (entry.stage !== 'accepted' || entry.post_not_passed === true) return;
+  const citation = acknowledgedDirectionCitation(dir, project);
+  if (citation) entry.direction_publication = citation;
 }
 
 /** The bound current-output gate shared by advance and its command preview. */

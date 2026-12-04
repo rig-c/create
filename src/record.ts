@@ -35,6 +35,8 @@ import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
+import { bindRigKeypointsReceipt } from './rig-keypoints-receipt.ts';
+import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { JsonObject } from './templates.ts';
@@ -49,12 +51,14 @@ export const RECORD_HELP = `record:
                  --by defaults to agent.
   rig-create record parts [<dir>] --from <producer out> --replacement-record <receipt> [--ledger-report <file>] [--by <who>] [--json]
                  record a derived Parts set under <producer out>/rig with its Parts replacement receipt and green check.
-  rig-create record rig [<dir>] --from <producer out> --config <rig config> [--by <who>] [--json]
+  rig-create record rig [<dir>] --from <producer out> --config <rig config> [--keypoints-receipt <file> --keypoints <file>] [--by <who>] [--json]
                  record the producer's rig output as current.rig and rename it into outputs/rig/ (the old tree is deleted
                  after). <producer out> must be a folder beside outputs/rig/ (normally outputs/rig.next) or outputs/rig itself,
                  holding the parts rig output with run.json (rig-run/1) or build-run.json (rig-run/2 or rig-run/3), check/check.json
                  (rig-parts-check/1), check/build/ with its run.json (rigc-run/1), and optional check/check-run.json (rig-run/2)
-                 and render-run.json (rigc-run/2). --config must match the config path and sha256 in the Parts run. --by defaults to agent.
+                 and render-run.json (rigc-run/2). --config must match the config path and sha256 in the Parts run.
+                 To retain a keypoint-guided proposal, pass both the original propose-write-config.json and its keypoints
+                 file from retained project paths outside the producer output. --by defaults to agent.
   rig-create record motion [<dir>] --from <render out> [--by <who>] [--json]
                  record rigc frames.json and its render tree beside outputs/motion/, with render-run.json when present.
   rig-create record direction [<dir>] --from <compose out> --direction specs/direction/direction.json [--by <who>] [--json]
@@ -316,6 +320,7 @@ interface RecordDetails {
   built_from: FileHash[];
   config_refs?: (FileHash & { at: string })[];
   extra_bound?: FileHash[];
+  keypoints_receipt?: ReturnType<typeof bindRigKeypointsReceipt>;
   run?: JsonObject;
   report?: JsonObject;
   motion_seams?: JsonObject;
@@ -382,7 +387,7 @@ function bindRigPartsInput(dir: string, project: JsonObject, from: string, rig: 
 
 function recordPartsOrRig(
   dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, configArg: string, at: string,
-  files: FileHash[], byPath: Map<string, string>,
+  files: FileHash[], byPath: Map<string, string>, proposal?: { receipt: string; keypoints: string },
 ): RecordDetails {
   const root = outputRoot(kind);
   let hasBuildRun = false;
@@ -430,7 +435,10 @@ function recordPartsOrRig(
   if (!builtFromNameAllowed(config)) {
     refuse('RECORD_BUILT_FROM_INVALID', `record ${kind} --config ${config}: a run record is provenance and never a built_from input; name the config file`);
   }
-  const builtFrom: FileHash[] = [{ path: config, sha256: configRun.sha256 }];
+  const configBinding = { path: config, sha256: configRun.sha256 };
+  const builtFrom: FileHash[] = [configBinding];
+  const keypointsReceipt = proposal
+    && bindRigKeypointsReceipt(dir, proposal.receipt, proposal.keypoints, configBinding);
   if (kind === 'rig' && !hasBuildRun) {
     const parts = bindRigPartsInput(dir, project, from, run, checkRun);
     if (parts) builtFrom.push(parts);
@@ -482,7 +490,7 @@ function recordPartsOrRig(
   }
 
   let reportRel: string;
-  const extraBound: FileHash[] = [];
+  const extraBound: FileHash[] = keypointsReceipt ? [keypointsReceipt.receipt, keypointsReceipt.keypoints] : [];
 
   if (kind === 'parts') {
     recordPartsInputs(dir, from, root, run, builtFrom);
@@ -581,6 +589,7 @@ function recordPartsOrRig(
     built_from: builtFrom,
     ...(configRefs.length ? { config_refs: configRefs } : {}),
     ...(extraBound.length ? { extra_bound: extraBound } : {}),
+    ...(keypointsReceipt ? { keypoints_receipt: keypointsReceipt } : {}),
     run: { path: `${root}/${primaryRunRel}`, sha256: byPath.get(`${root}/${primaryRunRel}`)! },
     report: { path: `${root}/${reportRel}`, sha256: byPath.get(`${root}/${reportRel}`)! },
     ...(rebuild ? { rebuild } : {}),
@@ -819,7 +828,9 @@ export function recordCommand(args: string[], now: number): CommandResult {
   if (!(CURRENT_KINDS as readonly string[]).includes(rawKind ?? '')) return usage(`${JSON.stringify(rawKind ?? null)} is not a kind this release records; choose ${CURRENT_KINDS.join(', ')}`);
   const kind = rawKind as RecordableKind;
   const sourceFlag = kind === 'direction' ? '--direction' : kind === 'motion' ? undefined : '--config';
-  const valueFlags = ['--from', '--by', sourceFlag, ...(kind === 'parts' ? ['--ledger-report', '--replacement-record'] : [])];
+  const keypointFlags = ['--keypoints-receipt', '--keypoints'] as const;
+  const valueFlags = ['--from', '--by', sourceFlag, ...(kind === 'parts' ? ['--ledger-report', '--replacement-record'] : []),
+    ...(kind === 'rig' ? keypointFlags : [])];
   const positional: string[] = [];
   const options: Record<string, string> = {};
   const feedbackPairs: string[] = [];
@@ -853,6 +864,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
     usage('pass --adopt with at most one project folder and optional --json', kind);
   }
   const replacementFlag = options['--replacement-record'];
+  const [receiptArg, keypointsArg] = keypointFlags.map(flag => options[flag]);
+  if ((receiptArg === undefined) !== (keypointsArg === undefined)) {
+    usage('pass --keypoints-receipt and --keypoints together', kind);
+  }
   if (replacementFlag && options['--config']) usage('omit --config when supplying a replacement receipt', kind);
   if (!adopt && (positional.length > 1 || !options['--from'] || (sourceFlag && !options[sourceFlag] && !replacementFlag))) {
     usage(`pass --from${sourceFlag ? ` and ${sourceFlag}` : ''}, and at most one project folder`, kind);
@@ -869,6 +884,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
   if (config && (config === from || config.startsWith(`${from}/`) || config.startsWith(`${root}/`))) {
     refuse('RECORD_CONFIG_MISMATCH', `record ${kind} --config ${config}: the config is a source, not part of the output; keep it under specs/rig/`);
   }
+  const proposal = receiptArg && keypointsArg ? {
+    receipt: projectPath(dir, receiptArg, '--keypoints-receipt (current.rig.keypoints_receipt.receipt)', 'RIG_KEYPOINTS_RECEIPT_INVALID', kind),
+    keypoints: projectPath(dir, keypointsArg, '--keypoints (current.rig.keypoints_receipt.keypoints)', 'RIG_KEYPOINTS_RECEIPT_INVALID', kind),
+  } : undefined;
   const { file } = readProject(dir);
   assertProjectWriterVersion(dir);
   const lock = `${file}.record.lock`;
@@ -946,8 +965,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
       }
       details = { ...direction, ...(seamBinding ? { extra_bound: [seamBinding] } : {}) };
     } else {
-      details = kind === 'motion' ? recordMotion(dir, project, from, byPath, now) : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath);
+      details = kind === 'motion' ? recordMotion(dir, project, from, byPath, now)
+        : recordPartsOrRig(dir, project, kind, from, config!, at, files, byPath, proposal);
     }
+    const keypointsReceipt = details.keypoints_receipt;
     const replacementWarning = kind === 'rig' ? adoptedRigReplacementWarning(dir, project, config!, details, byPath) : undefined;
     const node: JsonObject = {
       at,
@@ -961,6 +982,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(details.motion_seams ? { motion_seams_required: true, motion_seams: details.motion_seams } : {}),
       ...(details.rebuild ? { rebuild: details.rebuild } : {}),
       ...(details.motion_plan ? { motion_plan: details.motion_plan } : {}),
+      ...(keypointsReceipt ? { keypoints_receipt_required: true, keypoints_receipt: keypointsReceipt } : {}),
       ...(replacement ? { replacement: replacement.replacement } : {}),
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
@@ -1038,7 +1060,11 @@ export function recordCommand(args: string[], now: number): CommandResult {
       }
       // Review can publish only a recorded Parts set. Leave its publication
       // finding in the shared report while allowing this writer to install it.
-      const refusals = kind === 'parts' ? report.refusals.filter(finding => !pendingPartsPublication(finding)) : report.refusals;
+      // Likewise a direction recorded at accepted is not yet the accepted one: the acceptance refuses
+      // until the new direction is published and accepted again, which this writer must not block.
+      const refusals = kind === 'parts' ? report.refusals.filter(finding => !pendingPartsPublication(finding))
+        : kind === 'direction' ? report.refusals.filter(finding => !(finding.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED && finding.path === 'current.direction'))
+          : report.refusals;
       const [fresh, ...more] = newFindings(baseline, refusals);
       if (fresh) refuse(fresh.code, [fresh.message, ...more.map(f => `${f.code}: ${f.message}`)].join('\n  '));
       return report;
@@ -1104,6 +1130,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const writer = ['record', kind, '--from', from,
       ...(replacementPath ? ['--replacement-record', replacementPath] : sourceFlag ? [sourceFlag, config ?? options[sourceFlag]!] : []),
       ...(ledgerReport ? ['--ledger-report', ledgerReport] : []),
+      ...(keypointsReceipt ? ['--keypoints-receipt', keypointsReceipt.receipt.path, '--keypoints', keypointsReceipt.keypoints.path] : []),
       ...(options['--by'] ? ['--by', options['--by']] : []),
       ...feedbackPairs.flatMap(pair => ['--answers-feedback', pair]),
       ...feedbackLeaves.flatMap(value => ['--leaves-feedback', value]),

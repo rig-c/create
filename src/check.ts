@@ -106,6 +106,7 @@ import {
   stepPlanValue,
   type ProjectStage,
 } from './stages.ts';
+import { generatorProvenanceNotice } from './generator-provenance.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
@@ -1036,6 +1037,7 @@ export function activeCurrentSignoffTargetPath(project: JsonObject, kind: 'parts
 
 interface CheckOptions {
   now: number;
+  onGeneratorProvenance?: (notice: string) => void;
   forwardWrite?: boolean;
   /** Report bytes to publish with the final advance after candidate validation. */
   pendingPartsCheck?: PendingPartsCheck;
@@ -1112,6 +1114,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     return fail();
   }
   const project = read.value;
+  const generatorNotice = options.onGeneratorProvenance && generatorProvenanceNotice(project);
+  if (generatorNotice) options.onGeneratorProvenance?.(generatorNotice);
   if (project.schema !== PROJECT_SCHEMA) {
     refusals.push({ code: 'SCHEMA_UNKNOWN', path: 'schema', message: `schema is ${JSON.stringify(project.schema ?? null)}; this check reads ${PROJECT_SCHEMA}` });
     return fail();

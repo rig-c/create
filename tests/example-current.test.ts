@@ -6,9 +6,9 @@ import { EXAMPLE_ANCHOR } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewCommand } from '../src/interview.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { handoff, handoffCommand } from '../src/review.ts';
-import { CURRENT_RIG_FILES_SINCE, outputSetHash, sha256 } from '../src/current.ts';
+import { CURRENT_RIG_FILES_SINCE, currentRecordHash, outputSetHash, sha256 } from '../src/current.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -17,8 +17,9 @@ import { signoffCommand } from '../src/signoff.ts';
 import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { isUnmeasuredRow } from '../src/unmeasured.ts';
+import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
-import { arr, obj } from './fixtures.ts';
+import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
 import { unstampPartsInput } from './helpers.ts';
 
 const retained = join(import.meta.dir, '../templates/example-current');
@@ -240,7 +241,7 @@ function signHistoricalInterview(dir: string, now: number): void {
     '--said-at', new Date(now - 1_000).toISOString(), '--relayed-by', 'example-agent'], now).exit).toBe(0);
 }
 
-test('a revised parts plan keeps its old signatures verifiable and offers a new accepted boundary', () => {
+test('a revised parts plan keeps its old signatures verifiable and offers a new accepted boundary', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-revised-plan-'));
   const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
   const read = () => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -252,9 +253,16 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
     writeFileSync(join(dir, plan), 'Synthetic revised parts plan.\n');
     expect(planCommand(['propose', 'parts', dir, '--file', plan, '--by', 'agent'], now).exit).toBe(0);
     expect(interviewCommand(['--check', dir, '--json'], now + 1000).exit).toBe(0);
-    expect(nextProject(dir, now + 1000)).toMatchObject({ stage: 'accepted', accepted: false, refusals: [],
-      moves: [expect.objectContaining({ command: expect.stringContaining('rig-create advance accepted') })] });
-
+    const unpublished = nextProject(dir, now + 1000);
+    expect(unpublished).toMatchObject({
+      stage: 'accepted', accepted: false, refusals: [], awaits: ['current.direction'],
+    });
+    expect(unpublished.moves).toContainEqual(expect.objectContaining({
+      role: 'agent', field: 'current.direction', awaits: 'current.direction',
+      command: directionPublicationMove(dir),
+      act: expect.stringContaining('Publish the recorded direction to Review before advancing to accepted'),
+    }));
+    expect(unpublished.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
     const tampered = read();
     const signedParts = obj(arr(obj(tampered.interview).step_plans)[0]);
     signedParts.sha256 = '0'.repeat(64);
@@ -262,7 +270,11 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
     expect(checkProject(dir, tampered, { now: now + 1000 }).refusals).toContainEqual(expect.objectContaining({
       code: 'SIGNOFF_ANSWERS_STALE', path: `signoffs[${index}].answer_hashes[reference]`,
     }));
-    expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+    await withPublishedCurrentDirection(dir, now + 1000, () => {
+      expect(nextProject(dir, now + 1000)).toMatchObject({ stage: 'accepted', accepted: false, refusals: [],
+        moves: [expect.objectContaining({ command: expect.stringContaining('rig-create advance accepted') })] });
+      expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+    });
     expect(read().signoffs).toEqual(original.signoffs!);
     expect(nextProject(dir, now + 2000)).toMatchObject({
       stage: 'accepted', accepted: true, moves: [{ command: `rig-create handoff ${dir} --json` }],
@@ -270,7 +282,45 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-});
+}, 70_000);
+
+test('#1506 a revised plan on an accepted project whose earlier direction lacks the spec binding offers the direction repair', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'create-revised-unbound-direction-'));
+  const now = EXAMPLE_ANCHOR + 60 * 60 * 1000;
+  const file = join(dir, 'project.json');
+  try {
+    rmSync(dir, { recursive: true });
+    copyLegacyCurrentExample(dir);
+    const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
+    expect(obj(arr(project.advances).at(-1)).direction_publication).toBeUndefined();
+    // A direction recorded before the direction spec was bound.
+    const direction = obj(obj(project.current).direction);
+    direction.built_from = arr(direction.built_from).filter(entry => obj(entry).path !== 'specs/direction/direction.json');
+    // Its direction-review signoff signed that record.
+    const signed = arr(project.signoffs).map(obj).filter(row => row.stage === 'direction-review');
+    expect(signed).toHaveLength(1);
+    obj(signed[0]!.target).record_sha256 = currentRecordHash(direction);
+    writeFileSync(file, `${JSON.stringify(project, null, 2)}\n`);
+    expect(checkProject(dir, undefined, { now, readOnly: true }).refusals).toEqual([]);
+    writeFileSync(join(dir, 'plans/revised-direction.md'), 'Synthetic revised direction plan.\n');
+    expect(planCommand(['propose', 'direction', dir, '--file', 'plans/revised-direction.md', '--by', 'agent'], now).exit).toBe(0);
+
+    const report = nextProject(dir, now + 1000);
+    expect(report).toMatchObject({ stage: 'accepted', accepted: false, refusals: [], awaits: ['current.direction'] });
+    expect(report.moves).toEqual([expect.objectContaining({
+      role: 'producer', field: 'current.direction', awaits: 'current.direction',
+      act: expect.stringMatching(/^ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED: current\.direction does not bind specs\/direction\/direction\.json\. Compose the scene bound by the direction spec\./),
+    })]);
+    expect(report.moves.some(move => move.field === 'signoffs')).toBe(false);
+    const json = nextCommand([dir, '--json'], now + 1000);
+    expect(JSON.parse(json.stdout)).toMatchObject({ accepted: false, awaits: ['current.direction'] });
+    const text = nextCommand([dir], now + 1000).stdout;
+    expect(text).toContain('ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED: current.direction does not bind specs/direction/direction.json.');
+    expect(text).not.toContain('no remaining move (project is accepted)');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test('a later recorded answer preserves the signed answer revision', () => {
   const dir = mkdtempSync(join(tmpdir(), 'create-revised-answer-'));

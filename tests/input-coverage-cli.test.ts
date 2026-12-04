@@ -2,7 +2,7 @@ import { expect, spyOn, test } from 'bun:test';
 import { appendFileSync, cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
-import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
+import { generateExampleCurrentLive } from '../scripts/generate-example-current.ts';
 import { checkProject, type CheckReport } from '../src/check.ts';
 import { main } from '../src/cli.ts';
 import type { NextReport } from '../src/next.ts';
@@ -76,16 +76,17 @@ test('an accepted clone recovers its signed record by restoring the original bou
 
 test('clean current next and handoff keep their output shapes', () => {
   const dir = copyExample('example-current');
+  const notice = 'generated example: publications are seeded\n';
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(checked).toMatchObject({ ok: true, refusals: [], warnings: [] });
 
   const json = run('next', dir, '--json');
-  expect(json).toMatchObject({ exit: 0, stderr: '' });
+  expect(json).toMatchObject({ exit: 0, stderr: notice });
   const next = JSON.parse(json.stdout) as NextReport;
   expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [], awaits: [],
     moves: [{ field: 'current.rig', command: `rig-create handoff ${dir} --json` }], post_option_context: { kind: 'current-rig' } });
   expect(next).not.toHaveProperty('warnings');
-  expect(run('next', dir)).toEqual({ exit: 0, stderr: '', stdout: [
+  expect(run('next', dir)).toEqual({ exit: 0, stderr: notice, stdout: [
     'next: example-current — stage: accepted',
     'moves (1):',
     `  [agent] (current.rig -> current.rig) rig-create handoff ${dir} --json`,
@@ -99,7 +100,7 @@ test('clean current next and handoff keep their output shapes', () => {
   };
   const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
   const result = run('handoff', dir, '--json');
-  expect(result).toMatchObject({ exit: 0, stderr: '' });
+  expect(result).toMatchObject({ exit: 0, stderr: notice });
   const { measured, ...handoff } = JSON.parse(result.stdout);
   expect(handoff).toEqual({ ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, unmeasured: advances.at(-1)!.unmeasured });
   expect(measured).toContainEqual({
@@ -110,7 +111,7 @@ test('clean current next and handoff keep their output shapes', () => {
     name: 'BREATH_VISIBLE', status: 'PASS', report: 'outputs/direction/check/check.json', field: 'characters.actor.bar_outcomes.BREATH_VISIBLE',
   }));
   const text = run('handoff', dir);
-  expect(text).toMatchObject({ exit: 0, stderr: '' });
+  expect(text).toMatchObject({ exit: 0, stderr: notice });
   expect(text.stdout).toContain('BREATH_VISIBLE: PASS (outputs/rig/check/check.json#bar_outcomes.BREATH_VISIBLE)');
   expect(text.stdout).toContain('BLINK_NO_HOLE: SKIP');
   expect(text.stdout).toContain('PARTS_PLATE_GHOST: HOLE');
@@ -136,8 +137,8 @@ test('clean current next and handoff keep their output shapes', () => {
   }
 });
 
-test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', () => {
-  const dir = generateExampleCurrent(join(realpathSync(tempDir()), 'generated'), undefined, undefined, false);
+test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', async () => {
+  const dir = await generateExampleCurrentLive(join(realpathSync(tempDir()), 'generated'), { withSignoffs: false });
   const record = readFileSync(join(dir, 'project.json'));
   expect(JSON.parse(record.toString())).toMatchObject({ stage: 'accepted', signoffs: [] });
   expect(run('interview', '--check', dir).stdout).toContain('clean: 0 warnings; the record is complete for stage accepted');

@@ -1,18 +1,25 @@
 /** Generate a synthetic project through the current-path writers from init to acceptance. */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, relative, resolve } from 'node:path';
 import { checkProject, collectItems, isObject } from '../src/check.ts';
 import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { boundComposeSeamFps } from '../src/current-direction.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
+import { CURRENT_EXAMPLE_GENERATOR } from '../src/generator-provenance.ts';
+import { initProject } from '../src/init.ts';
+import { shellWord } from '../src/job-acts.ts';
+import { jobHostStateRoot } from '../src/job-outbox.ts';
+import { CURRENT_LIVE_MANIFEST } from '../src/job-publication.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
+import { withExampleReviewJob, withSeededExampleDirection } from './example-current-review.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from './example-time.ts';
 import { EXAMPLE_BREATH_AMP } from './generate-example-draft.ts';
 import { generateExampleParts } from './generate-example-parts.ts';
-import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from './example-time.ts';
 import { generatorArgs } from './generator-args.ts';
 
 const repository = resolve(import.meta.dir, '..');
@@ -41,7 +48,9 @@ function jsonBytes(value: Json): string {
 function files(dir: string, root = dir): Map<string, Buffer> {
   const result = new Map<string, Buffer>();
   for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    if (dir === root && ['.git', 'scratch'].includes(entry.name)) continue;
+    // The live manifest points to the pre-acceptance record. The completed
+    // example retains its verified publication citation in project.json.
+    if (dir === root && ['.git', 'scratch', CURRENT_LIVE_MANIFEST].includes(entry.name)) continue;
     const path = join(dir, entry.name);
     if (entry.isDirectory()) for (const [name, bytes] of files(path, root)) result.set(name, bytes);
     else result.set(relative(root, path), readFileSync(path));
@@ -50,15 +59,33 @@ function files(dir: string, root = dir): Map<string, Buffer> {
 }
 
 interface ExampleReplay {
-  recordedRig: (dir: string) => void;
-  beforeCompositionPick: (dir: string, setId: string, at: number) => void;
+  recordedRig?: (dir: string) => void;
+  beforeCompositionPick?: (dir: string, setId: string, at: number) => void;
+}
+
+interface ReviewPublication {
+  output: 'rig' | 'direction';
+  now: number;
 }
 
 export function generateExampleCurrent(
   destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay, withSignoffs = true,
 ): string {
+  const result = walkExampleCurrent(destination, stopAfterOptions, replay, withSignoffs).next();
+  if (!result.done) throw new Error('fixture generation must not request a live Review publication');
+  return result.value;
+}
+
+function* walkExampleCurrent(
+  destination: string, stopAfterOptions?: typeof compositionQuestion, replay?: ExampleReplay, withSignoffs = true,
+  review: false | 'live' | 'seeded' = false,
+): Generator<ReviewPublication, string> {
   const scratch = resolve(destination);
   if (existsSync(scratch)) throw new Error('current example needs a fresh directory');
+  if (review) {
+    mkdirSync(dirname(scratch), { recursive: true });
+    mkdirSync(scratch, { mode: 0o700 });
+  }
   const dir = join(scratch, 'example-current');
   const producer = join(scratch, 'producer');
   let now = EXAMPLE_ANCHOR;
@@ -104,6 +131,16 @@ export function generateExampleCurrent(
     write(['advance', stage, dir, ...flags], ['advance', stage]);
     if (project().stage !== stage) throw new Error(`advance did not record ${stage}`);
   };
+  const reviewPublication = (output: ReviewPublication['output']): ReviewPublication => {
+    const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
+    const command = `rig-create job open ${shellWord(dir)} --current ${output} --reviewer '<reviewer>' --role owner`;
+    if (!report.moves.some(move => move.field === `current.${output}` && move.command === command)) {
+      const codes = report.refusals.map(({ code }) => code);
+      throw new Error(`next did not offer job open --current ${output} at ${report.stage}; refusals: ${JSON.stringify(codes)}`);
+    }
+    now += 1000;
+    return { output, now };
+  };
   // Include optional relay evidence for readers that use the signed example.
   const sign = (stage: 'parts-review' | 'rig-review' | 'direction-review') => {
     if (!withSignoffs) return;
@@ -137,8 +174,13 @@ export function generateExampleCurrent(
   const parts = (...args: string[]) => produce(partsBin, ...args);
 
   generateExampleParts(producer);
-  write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
-    '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  if (review === 'seeded') {
+    initProject(dir, { install: false, now: now += 1000, ownerLanguage: 'en', generatorProvenance: CURRENT_EXAMPLE_GENERATOR,
+      painting: { file: join(producer, 'painting.png'), origin: 'Synthetic geometric painting.', projectsRoot: scratch } });
+  } else {
+    write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
+      '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  }
   if (project().stage !== 'parts' || JSON.stringify(project().stage_values) !== JSON.stringify(STAGE_VALUES)) {
     throw new Error('init did not record the canonical parts cursor and stage_values');
   }
@@ -180,7 +222,8 @@ export function generateExampleCurrent(
   parts('check', '--rig', 'outputs/rig.next', '--parts', partsRoot, '--source', painting, '--requirements', requirements,
     '--out', 'outputs/rig.next/check', '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
   record('rig', ['--config', rigConfig]);
-  replay?.recordedRig(dir);
+  replay?.recordedRig?.(dir);
+  if (review === 'live') yield reviewPublication('rig');
   sign('rig-review');
   put('specs/motion/loop-seam.json', jsonBytes(seamBudget));
   produce('@rig-c/core/bin/rigc.cjs', 'render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
@@ -216,7 +259,7 @@ export function generateExampleCurrent(
     put(path, set);
     write(['interview-options', id, dir, '--file', path], ['interview-options', id]);
     if (id === stopAfterOptions) return dir;
-    replay?.beforeCompositionPick(dir, setId, now);
+    replay?.beforeCompositionPick?.(dir, setId, now);
     write(['interview-answer', id, dir, '--set', path, '--sha256', sha256(readFileSync(join(dir, path))), '--pick', `${id}=keep`, ...relay,
       '--owner-chat', put('scratch/owner-words.txt', words), '--said-at', new Date(now).toISOString()], ['interview-answer', id]);
   }
@@ -257,6 +300,7 @@ export function generateExampleCurrent(
   }
   rmSync(requestPath);
   record('direction', ['--direction', 'specs/direction/direction.json']);
+  if (review) yield reviewPublication('direction');
   sign('direction-review');
   advance('accepted');
   const atAcceptance = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
@@ -264,14 +308,55 @@ export function generateExampleCurrent(
     throw new Error('unexpected pending baseline move at acceptance');
   }
   const final = checkProject(dir, undefined, { now });
+  if (review && !final.ok && final.holes?.length) {
+    throw new Error(`check at accepted: ${JSON.stringify(final.holes.map(({ code, path }) => ({ code, path })))}`);
+  }
   if (final.refusals.length || final.warnings.length) throw new Error(jsonBytes({ refusals: final.refusals, warnings: final.warnings } as unknown as Json));
-  console.log('current example: accepted; 0 refusals, 0 warnings');
   return dir;
 }
 
-if (import.meta.main) {
-  const { destination, check } = generatorArgs(import.meta.file, 'usage: generate-example-current.ts <fresh dir> [--check]');
-  const tree = files(generateExampleCurrent(destination));
+/** Return the accepted project after closing Review. The caller owns the destination. */
+export async function generateExampleCurrentLive(
+  destination: string, { withSignoffs = true, replay }: { withSignoffs?: boolean; replay?: ExampleReplay } = {},
+): Promise<string> {
+  const dir = join(resolve(destination), 'example-current');
+  const walk = walkExampleCurrent(destination, undefined, replay, withSignoffs, 'live');
+  let hostState: string | undefined;
+  try {
+    await withExampleReviewJob(dir, async publish => {
+      for (const { output, now } of walk) {
+        hostState ??= jobHostStateRoot(dir);
+        await publish(output, now);
+      }
+    });
+    return dir;
+  } finally {
+    if (hostState !== undefined) rmSync(hostState, { recursive: true, force: true });
+  }
+}
+
+/** Walk a fresh project through the public Review CLI, then dispose of the private tree. */
+export async function verifyExampleCurrentLive(): Promise<void> {
+  const scratch = mkdtempSync(join(realpathSync(tmpdir()), 'rig-create-example-live-'));
+  try {
+    await generateExampleCurrentLive(join(scratch, 'generation'));
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+async function installOrCheckExample(args: string[]): Promise<void> {
+  const usage = 'usage: generate-example-current.ts <fresh dir> [--check] | generate-example-current.ts --verify-live';
+  const { destination, check } = generatorArgs(import.meta.file, usage, args);
+  const dir = join(resolve(destination), 'example-current');
+  const walk = walkExampleCurrent(destination, undefined, undefined, true, 'seeded');
+  const publication = walk.next();
+  if (publication.done || publication.value.output !== 'direction') throw new Error('the example did not reach direction publication');
+  await withSeededExampleDirection(dir, publication.value.now, () => {
+    if (!walk.next().done) throw new Error('the seeded example did not finish at acceptance');
+  });
+  console.log('current example: accepted; 0 refusals, 0 warnings');
+  const tree = files(dir);
   if (check) {
     const retained = files(installedExample);
     for (const [path, bytes] of tree) if (!retained.get(path)?.equals(bytes)) throw new Error(`${path}: current example differs`);
@@ -284,5 +369,15 @@ if (import.meta.main) {
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, bytes);
     }
+  }
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  if (args.length === 1 && args[0] === '--verify-live') {
+    await verifyExampleCurrentLive();
+    console.log('current example live: rig and direction published; accepted; 0 refusals, 0 warnings');
+  } else {
+    await installOrCheckExample(args);
   }
 }

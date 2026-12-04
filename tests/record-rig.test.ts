@@ -79,7 +79,7 @@ test('record rig writes current.rig with the §1.3 shape and renames the produce
   expect(treeDigest(join(dir, 'outputs/rig'))).toEqual(producerBytes);
   const node = rig(dir);
   expect(Object.keys(node)).toEqual(['at', 'built_by', 'built_with', 'files', 'files_sha256', 'built_from', 'run', 'report', 'rebuild']);
-  expect(node.built_with).toEqual({ '@rig-c/parts': PINNED_PACKAGES['@rig-c/parts'], '@rig-c/core': '3.12.0' });
+  expect(node.built_with).toEqual({ '@rig-c/parts': PINNED_PACKAGES['@rig-c/parts'], '@rig-c/core': PINNED_PACKAGES['@rig-c/core'] });
   expect(node.built_from).toEqual(configBindings(dir));
   expect(node.run).toEqual({ path: 'outputs/rig/run.json', sha256: sha(readFileSync(join(dir, 'outputs/rig/run.json'))) });
   expect((node.report as JsonObject).path).toBe('outputs/rig/check/check.json');
@@ -1049,6 +1049,7 @@ test('#1293 record rig succeeds on a non-motion rig rebuild of an accepted deriv
     { code: 'QUESTION_SET_STALE', path: 'interview.question_set' },
     { code: 'PLANNED_SEETHROUGH_LAYERS_MISSING', path: 'plan.steps[seethrough]' },
     { code: 'PLANNED_RIG_PHYSICS_UNDECLARED', path: 'plan.steps[constraints].physics_required' },
+    { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' },
     // The pick kept in history was stored by an earlier release without a registration time.
     { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: 'interview.post.items[post_composition].guide.history[0].choice.registered_at' },
     { code: 'DIRECTION_MOTION_SEAMS_MISSING', path: 'current.direction.motion_seams' },

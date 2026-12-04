@@ -1,6 +1,7 @@
 import { TextDecoder } from 'node:util';
 import { physicsOnlyClips } from '@rig-c/parts/physics-clips';
 import { asArray, isObject, type Finding } from './check.ts';
+import { composeStageFindings, idleSearchLimitReached, readComposeRefusal, RETAINED_COMPOSE_REFUSAL_SUFFIX, type ComposeFinding } from './compose-refusal.ts';
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
@@ -164,25 +165,35 @@ function windRefusalOriginalScene(scene: JsonObject, modelSha256: string): strin
 
 function matchingWindRefusalCompose(scene: JsonObject, compose: JsonObject, original: string): boolean {
   const stem = String(scene.path).slice(0, -'.scene.json'.length);
-  return sceneBinding({ path: original, sha256: scene.sha256 }) && compose.path === `${stem}.compose.txt`;
+  return sceneBinding({ path: original, sha256: scene.sha256 })
+    && (compose.path === `${stem}${RETAINED_COMPOSE_REFUSAL_SUFFIX}` || compose.path === `${stem}.compose.txt`);
 }
 
 /** Parts' refusal can authorize leaving only the attempted numeric clips off. */
-export function eligibleWindRefusalClips(scene: JsonObject, stdout: Buffer | string): string[] {
+export function eligibleWindRefusalClips(scene: JsonObject, findings: readonly ComposeFinding[]): string[] {
+  return eligibleWindClips(scene, path => findings.some(row => row.object === path && idleSearchLimitReached(row)),
+    findings.some(row => row.code === 'SCENE_SCALE_EXACT' && row.object === WITH_IDLE && row.data === null));
+}
+
+function eligibleWindClips(scene: JsonObject, noPair: (path: string) => boolean, scaleRefused: boolean): string[] {
   if (scene.spec !== 'spine-parts-scene/1' || !Array.isArray(scene.characters) || scene.characters.length !== 1
     || !isObject(scene.characters[0])) return [];
   const { with_idle: declarations, scale = 1 } = scene.characters[0];
   if (!isObject(declarations)) return [];
-  const lines = stdout.toString().split(/\r?\n/);
+  const scaled = scaleRefused && typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1;
+  return Object.entries(declarations).flatMap(([clip, count]) =>
+    typeof count === 'number' && Number.isSafeInteger(count) && count > 0
+      && (scaled || noPair(`${WITH_IDLE}[${JSON.stringify(clip)}]`)) ? [clip] : []);
+}
+
+/** Only historical .compose.txt citations can use the old console evidence. */
+function legacyEligibleWindRefusalClips(scene: JsonObject, stdout: string): string[] {
+  const lines = stdout.split(/\r?\n/);
   const scalePrefix = `[compose]   FAIL  SCENE_SCALE_EXACT: ${WITH_IDLE} — `;
-  const scaled = typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1
-    && lines.some(line => line.startsWith(scalePrefix) && line.length > scalePrefix.length);
-  return Object.entries(declarations).flatMap(([clip, count]) => {
-    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) return [];
-    const durationPrefix = `[compose]   FAIL  SCENE_WITH_IDLE_DURATION: ${WITH_IDLE}[${JSON.stringify(clip)}] — `;
-    const noPair = lines.some(line => line.startsWith(durationPrefix) && line.slice(durationPrefix.length).includes('No pair within'));
-    return scaled || noPair ? [clip] : [];
-  });
+  return eligibleWindClips(scene, path => {
+    const prefix = `[compose]   FAIL  SCENE_WITH_IDLE_DURATION: ${path} — `;
+    return lines.some(line => line.startsWith(prefix) && line.slice(prefix.length).includes('No pair within'));
+  }, lines.some(line => line.startsWith(scalePrefix) && line.length > scalePrefix.length));
 }
 
 function boundEvidence(dir: string, binding: JsonObject): Buffer {
@@ -207,14 +218,14 @@ export function composeWindRefusalProblem(dir: string, project: JsonObject, clip
     return 'scene evidence must match the current rig model sha256 and scene sha256 in evidence/wind/<rig-model-sha>/<scene-sha>/<original-scene-path>.scene.json';
   }
   if (!matchingWindRefusalCompose(scene, compose, original)) {
-    return 'compose stdout must bind the matching .compose.txt sibling for the original scene path';
+    return 'compose must bind the matching .compose-refusal.json or historical .compose.txt sibling for the original scene path';
   }
   let authored: Json;
-  let stdout: string;
+  let reportBytes: Buffer;
   try {
     boundEvidence(dir, model);
     authored = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(boundEvidence(dir, scene))) as Json;
-    stdout = new TextDecoder('utf-8', { fatal: true }).decode(boundEvidence(dir, compose));
+    reportBytes = boundEvidence(dir, compose);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -225,9 +236,20 @@ export function composeWindRefusalProblem(dir: string, project: JsonObject, clip
   if (typeof count !== 'number' || !Number.isSafeInteger(count) || count <= 0) {
     return `${scenePath} must attempt ${JSON.stringify(clip)} with a positive count in characters[0].with_idle`;
   }
-  if (eligibleWindRefusalClips(authored, stdout).includes(clip)) return;
+  const path = String(compose.path);
+  const legacy = path.endsWith('.compose.txt');
+  let eligible: string[];
+  try {
+    eligible = legacy
+      ? legacyEligibleWindRefusalClips(authored, new TextDecoder('utf-8', { fatal: true }).decode(reportBytes))
+      : eligibleWindRefusalClips(authored, composeStageFindings(readComposeRefusal(reportBytes, path, { path: original, sha256: scene.sha256! })));
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  if (eligible.includes(clip)) return;
   const clipPath = `${WITH_IDLE}[${JSON.stringify(clip)}]`;
-  return `${String(compose.path)} lacks a Parts SCENE_WITH_IDLE_DURATION failure at ${clipPath} with "No pair within", or a SCENE_SCALE_EXACT failure at ${WITH_IDLE} for a non-unit scale`;
+  const reason = legacy ? 'with "No pair within"' : 'with search result {none: "limit"} at 10000 copies';
+  return `${path} lacks a bound Parts SCENE_WITH_IDLE_DURATION failure at ${clipPath} ${reason}, or a SCENE_SCALE_EXACT failure at ${WITH_IDLE} for a non-unit scale`;
 }
 
 export function composeWindDeclaration(value: Json | undefined, clips: readonly PhysicsOnlyClip[], path: string): Finding | undefined {

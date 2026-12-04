@@ -5,9 +5,9 @@
     "": {
       "name": "@rig-c/create",
       "dependencies": {
-        "@rig-c/core": "3.12.0",
-        "@rig-c/parts": "2.75.0",
-        "@rig-c/review": "5.5.0",
+        "@rig-c/core": "3.13.0",
+        "@rig-c/parts": "2.76.0",
+        "@rig-c/review": "5.6.0",
       },
       "devDependencies": {
         "@types/bun": "^1.3.0",
@@ -74,13 +74,13 @@
 
     "@napi-rs/canvas-win32-x64-msvc": ["@napi-rs/canvas-win32-x64-msvc@1.0.11", "", { "os": "win32", "cpu": "x64" }, "sha512-DFYp/ZQRdKunI/LPc0UkRXG1vlNjJKOJf8O8Ctb8+wm2Nt2ELg9Eamc31D2VoakkfGo8L+z0Iejz6WtFbQwyGw=="],
 
-    "@rig-c/core": ["@rig-c/core@3.12.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-kCxB2cIPSyXuxHiuoaEi/6Ji1skE6Q79XGb4auG+x0uFJhcFS+Gv15tRjNhiIW2f89JXCvBOGPJu82pYGkajCw=="],
+    "@rig-c/core": ["@rig-c/core@3.13.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-zQ1JdHYKhQtDveGnR44dR8tseBBcpSB0FS5aOvU4359CUogp0GoVzepMKsMq9nAng8E64Dxd3jIC5lld584tDA=="],
 
-    "@rig-c/parts": ["@rig-c/parts@2.75.0", "", { "dependencies": { "@rig-c/core": "3.12.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-MwQ4jxdu98zLNhN/mpTLGlcWyubK8ReBJJdaKSXOi3hnqM1p+009CyQpUzalyXdVVioaNhiZEJ477aWAOK4YZQ=="],
+    "@rig-c/parts": ["@rig-c/parts@2.76.0", "", { "dependencies": { "@rig-c/core": "3.13.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-4t9p+12ztgvSKyw5lIjFKOatyZ5CmCm5TX3Fn2MpYW1I6n9hL4aI8dsxkGKkSLveH83Rp3SydTwnJigoFP2BlQ=="],
 
     "@rig-c/play": ["@rig-c/play@1.28.0", "", {}, "sha512-R52yiuBi6fj6/2OAgC5mb4qKKVTRVTJMCkAvrx+pPprScIaYWu0nv5UVSvSRMgpVX13GjEQ8ZdpEcFwn5CNvhQ=="],
 
-    "@rig-c/review": ["@rig-c/review@5.5.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-l+sYnLnTH0FWPQkv04zBUjs+ZL9MBiHamhIkolG6hb4/fXEd6yuRXRm6grlZWM21G6vkCuKwkkWMev8CV3fQJg=="],
+    "@rig-c/review": ["@rig-c/review@5.6.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-5NSdroPIZQyl7vSlj9zFbw/DMQ4HnIvKUSiv3c8lGX2lgVoBe418jgV+N8pWv6zzbpEdshZ6p9C+66R9yQTDjg=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

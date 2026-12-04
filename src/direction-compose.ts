@@ -23,10 +23,10 @@ const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
 
 export const POST_TIMING_REASK = 'Register a fresh set with rig-create interview-options post_timing --file <option-set.json>, ask the owner in chat, and relay the new pick with rig-create interview-answer post_timing --set <option-set.json> --sha256 <shown-sha> --pick post_timing=<option-id> --by <owner> --owner-chat <words-file> --said-at <ISO-date> --relayed-by <operator>';
 
-export function composeGreenRemedy(diagnostics = ''): string {
+export function composeGreenRemedy(idleSearchExhausted = false): string {
   const fields = 'For physics-only clips, follow the Parts compose diagnostic for the declarations and exact timing.';
   const authoring = 'See Parts AUTHORING at https://github.com/rig-c/parts/blob/main/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615';
-  const fallback = diagnostics.includes('No pair within 10,000 copies')
+  const fallback = idleSearchExhausted
     ? ' Offer the owner the false option with the retained refusal, or propose a rig-stage retime, rebuild the rig and repeat the owner’s rig step if chosen.'
     : '';
   return `${fields} ${authoring}.${fallback}`;

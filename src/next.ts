@@ -30,7 +30,7 @@ import { composeBuildDestinationProblem, currentComposeBuildMatches } from './sc
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
-import { currentAdvanceOutputFinding, isPublishAdvanceStage } from './job-advance.ts';
+import { currentAdvanceOutputFinding, isPublishAdvanceStage, retainAdvanceDirectionPublication } from './job-advance.ts';
 import { eligibleRigDraftModel, optionPublicationStage, riggingDraftPartsChange } from './job-publication.ts';
 import { latestRigDraftVerdict } from './rig-draft-verdict.ts';
 import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
@@ -70,7 +70,7 @@ import { INPUT_PAINTING_BORDER_TRANSPARENT } from './painting-opacity.ts';
 import { completedPlanRepairCommand, supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
 import { authoredLayersSource, DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, registeredLayersPsdPath } from './prepared-inputs.ts';
 import { isScratchBindingPath } from './scratch-bindings.ts';
-import { pendingPublications, type CurrentPublicationOutput } from './job-outbox.ts';
+import { acknowledgedDirectionCitation, pendingPublications, readWriterBinding, type CurrentPublicationOutput } from './job-outbox.ts';
 import { beginJobProgress } from './job-writer.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, latestRiggingDraftFeedback, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -91,6 +91,7 @@ import { selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
 import { bustLandmarkCommands, currentUsesBustVersion } from './review-bust.ts';
 import {
+  ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED,
   furthestStageSignoff,
   isSignoffIdentity,
   nextStepStatus,
@@ -911,6 +912,14 @@ function postCompositionSceneRepairMoves(
   }];
 }
 
+const NEEDS_DIRECTION_PUBLICATION = Symbol('needs direction publication');
+
+/** Whether the active acceptance carries the direction publication citation its writer stamps. */
+function stampedAcceptance(project: JsonObject): boolean {
+  const accepted = asArray(project.advances).filter(isObject).findLast(entry => entry.stage === 'accepted');
+  return isObject(accepted?.direction_publication);
+}
+
 function candidateAdvance(
   dir: string,
   project: JsonObject,
@@ -918,6 +927,17 @@ function candidateAdvance(
   now: number,
   partsCheck?: { report: string; root: string; bytes?: Buffer },
 ): string | null {
+  const candidate = previewAdvance(dir, project, targetStage, now, partsCheck);
+  return candidate === NEEDS_DIRECTION_PUBLICATION ? null : candidate;
+}
+
+function previewAdvance(
+  dir: string,
+  project: JsonObject,
+  targetStage: string,
+  now: number,
+  partsCheck?: { report: string; root: string; bytes?: Buffer },
+): string | typeof NEEDS_DIRECTION_PUBLICATION | null {
   const target = targetStage === 'parts-review' && partsCheck ? 'rigging' : canonicalProjectStage(targetStage);
   const from = canonicalProjectStage(project.stage);
   if (target === undefined || target === PAUSED_STAGE || from === undefined || from === PAUSED_STAGE) return null;
@@ -948,6 +968,7 @@ function candidateAdvance(
   } else if (partsCheck) {
     return null;
   }
+  retainAdvanceDirectionPublication(dir, project, entry);
   clone.advances = [...asArray(clone.advances), entry];
   clone.stage = target;
   clone.stage_values = [...STAGE_VALUES];
@@ -962,7 +983,15 @@ function candidateAdvance(
   }
   const pendingPartsCheck = partsCheck?.bytes && { path: partsCheck.report, bytes: partsCheck.bytes };
   const checked = checkProject(dir, clone, { now, forwardWrite: true, readOnly: true, pendingPartsCheck });
-  if (newFindings(allowed, checked.refusals).length > 0) return null;
+  const refusals = newFindings(allowed, checked.refusals);
+  if (refusals.length > 0) {
+    if ((from === 'direction' || from === 'accepted') && target === 'accepted' && entry.direction_publication === undefined
+      && refusals.length === 1 && refusals[0]?.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
+      && !checked.holes?.length && openDirectionFeedback(checked).length === 0) {
+      return NEEDS_DIRECTION_PUBLICATION;
+    }
+    return null;
+  }
   if (target === 'accepted' && openDirectionFeedback(checked).length > 0) return null;
   const command = `rig-create advance ${target} ${shellWord(dir)}`;
   if (!partsCheck) return command;
@@ -1464,17 +1493,19 @@ function stagePlanMove(dir: string, project: JsonObject, effectiveStage: string,
   };
 }
 
-function optionalCurrentOpenMove(
+function currentOpenMove(
   dir: string,
   project: JsonObject,
   report: CheckReport,
   kind: CurrentPublicationOutput,
+  required = false,
 ): NextMove | undefined {
   const path = `current.${kind}`;
   const node = isObject(project.current) ? project.current[kind] : undefined;
   if (!isObject(node)) return;
   if (kind === 'direction' && !asArray(node.built_from).filter(isObject).some(entry => entry.path === CURRENT_DIRECTION_PATH)) return;
-  if (report.refusals.some(r => r.path === path || r.path.startsWith(`${path}.`))) return;
+  if (report.refusals.some(r => r.code !== ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
+    && (r.path === path || r.path.startsWith(`${path}.`)))) return;
   if (report.warnings.some(w => w.code === 'OUTPUT_STALE' && w.path === path)) return;
   const guidance = kind === 'rig'
     ? 'run the first open in the background; later opens publish into the running host and exit. Check the owner chat for this rig’s link and send it once if it has not already been shared. Continue without waiting for a reply.'
@@ -1484,12 +1515,34 @@ function optionalCurrentOpenMove(
     field: path,
     awaits: path,
     command: currentOpenCommand(dir, kind),
-    act: `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
+    act: required ? `Publish the recorded direction to Review before advancing to accepted. ${guidance}.`
+      : `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
   };
 }
 
 function currentOpenCommand(dir: string, kind: CurrentPublicationOutput): string {
   return `rig-create job open ${shellWord(dir)} --current ${kind} --reviewer '<reviewer>' --role owner`;
+}
+
+function directionPublicationRepairMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
+  const current = isObject(project.current) ? project.current : undefined;
+  const direction = current?.direction;
+  if (!isObject(direction) || asArray(direction.built_from).filter(isObject).some(entry => entry.path === CURRENT_DIRECTION_PATH)) return;
+  const field = 'current.direction';
+  const reason = `${ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED}: ${field} does not bind ${CURRENT_DIRECTION_PATH}.`;
+  let inputProblem = '';
+  try { currentSceneRig(dir, project); }
+  catch (error) {
+    if (!(error instanceof SceneError)) throw error;
+    inputProblem = `${error.code}: ${error.message}. `;
+  }
+  if (!inputProblem) {
+    const adoptedRig = isObject(current?.rig) && isObject(current.rig.adopted);
+    const repair = currentPostOutputMove(dir, project, 'direction', now, undefined, adoptedRig);
+    if (repair) return { ...repair, act: `${reason} ${repair.act}` };
+  }
+  return { role: 'agent', field, awaits: field, command: null,
+    act: `${reason} ${inputProblem}Restore valid recorded rig and motion inputs. Seal the Parts scene with rig-create scene write and the take with rig-create direction write. Run rig-parts compose into a fresh staging directory, then use rig-create record direction with the sealed spec and run next for publication.` };
 }
 
 function stagedBuild(dir: string, kind: 'parts' | 'rig', from: string): { config: string; packed: boolean } | undefined {
@@ -2423,7 +2476,7 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
   };
 }
 
-export function nextProject(projectDirArg: string, now: number = Date.now()): NextReport {
+export function nextProject(projectDirArg: string, now: number = Date.now(), onGeneratorProvenance?: (notice: string) => void): NextReport {
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
   let layerInputPaths: readonly string[] = [];
@@ -2431,6 +2484,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   let partsMembership: RigPartsMembership | undefined;
   const report: CheckReport = checkProject(dir, undefined, {
     now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
+    ...(onGeneratorProvenance === undefined ? {} : { onGeneratorProvenance }),
     onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
     onLayerInputPaths: paths => { layerInputPaths = paths; },
     onPartsDisplayNotice: finding => { partsDisplayNotice = finding; },
@@ -3139,6 +3193,20 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       && blockingRefusals.every(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' || r.code === 'INTERVIEW_VALUE_UNANSWERED')
       && stage !== PAUSED_STAGE && isOpenInterviewStage(effectiveStage);
     const moves = [...layersMoves, ...physicsMoves, ...(interviewCanContinue ? carryOverValueMoves : allUnansweredValueMoves), ...depthMoves, ...registrations];
+    if (stage === 'accepted' && currentPath && blockingHoles.length === 0
+      && blockingRefusals.every(finding => finding.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED)) {
+      const command = candidateAdvance(dir, project, 'accepted', now);
+      if (command) moves.push({ role: 'agent', field: 'stage', awaits: 'project.stage', command,
+        act: 'Record the accepted boundary again with the verified direction publication.' });
+      else if (!acknowledgedDirectionCitation(dir, project)) {
+        const publish = currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now);
+        if (publish) {
+          moves.push(publish, { role: 'agent', field: 'stage', awaits: 'project.stage',
+            command: `rig-create advance accepted ${shellWord(dir)}`,
+            act: 'After the recorded direction is published, record the accepted boundary again. No owner words are needed.' });
+        }
+      }
+    }
     if (currentPath && stage !== PAUSED_STAGE && (stage === 'motion' || stageIndex(effectiveStage) >= stageIndex('post'))
       && blockingHoles.length === 0 && blockingRefusals.length > 0) {
       const repairKinds = blockingRefusals.map(finding => (['motion', 'direction'] as const).find(kind => {
@@ -3152,11 +3220,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (!repairKinds.includes(undefined) && !report.warnings.some(finding => finding.code === 'OUTPUT_STALE'
         && (finding.path === 'current.rig' || (kind === 'direction' && finding.path === 'current.motion')))) {
         const repair = currentPostOutputMove(dir, project, kind, now);
+        // A stamped acceptance covers only the direction it cites; a repaired direction is accepted again.
+        const reaccept = stage === 'accepted' && kind === 'direction' && stampedAcceptance(project)
+          ? ' The project then needs the new direction published with rig-create job open --current direction and rig-create advance accepted again.' : '';
         if (repair) moves.push(repair.command?.startsWith(`rig-create record ${kind} `) ? {
           ...repair,
           command: null,
-          act: `Copy the existing ${outputRoot(kind)} tree to an unused backup path before replacing it. Then run ${repair.command}.`,
-        } : repair);
+          act: `Copy the existing ${outputRoot(kind)} tree to an unused backup path before replacing it. Then run ${repair.command}.${reaccept}`,
+        } : { ...repair, act: `${repair.act}${reaccept}` });
       }
     }
     for (const [stage, ready] of readyToResign) {
@@ -3319,18 +3390,19 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     }
     return signoffs.some(s => s.stage === targetStage && s.checkpoint === null && liveSignoff(reopens, s.stage, s.at));
   };
-  const pushCurrentStageProgression = (): void => {
+  const pushCurrentStageProgression = (): boolean => {
     const reviewReady = !isPublishAdvanceStage(effectiveStage)
       || currentAdvanceOutputFinding(dir, project, effectiveStage, report) === undefined;
-    if (!reviewReady) return;
+    if (!reviewReady) return false;
     const noPost = postNotPassed({ items: allItems });
     const nextStage = stage === 'motion' ? (noPost ? 'accepted' : 'direction')
       : stage === 'direction' ? 'accepted'
         : effectiveStage === 'rigging-interview' || effectiveStage === 'rigging' ? 'motion'
           : effectiveStage === 'post-interview' ? (noPost ? 'accepted' : 'direction')
             : nextStageInOrder(project, effectiveStage, noPost);
-    const advCmd = nextStage !== null ? candidateAdvance(dir, project, nextStage, now) : null;
-    if (advCmd !== null && nextStage !== null) {
+    const candidate = nextStage !== null ? previewAdvance(dir, project, nextStage, now) : null;
+    if (candidate === NEEDS_DIRECTION_PUBLICATION) return true;
+    if (candidate !== null && nextStage !== null) {
       const planStep = stage === 'motion' || stage === 'direction' || stage === 'rigging'
         ? stage : undefined;
       const planMove = stagePlanMove(dir, project, effectiveStage, steps, planStep);
@@ -3340,10 +3412,11 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         role: 'agent',
         field: 'stage',
         awaits: 'project.stage',
-        command: advCmd,
+        command: candidate,
         act: `advance stage from ${canonicalProjectStage(stage)} to ${canonicalProjectStage(nextStage)}`,
       });
     }
+    return false;
   };
   const addCurrentReviewSignoff = (targetStage: string, field = 'signoffs', lapse?: NextLapse): void => {
     if (stage === PAUSED_STAGE || stageIndex(effectiveStage) < stageIndex(targetStage)) return;
@@ -3605,12 +3678,15 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         return plan && Date.parse(String(plan.at)) > acceptedAt && plan.sha256 !== currentStepPlan(project, step, acceptedAt)?.sha256;
       });
       const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
-      const command = revised.length > 0 && !amendedSinceAcceptance ? candidateAdvance(dir, project, 'accepted', now) : null;
-      if (command) return {
+      const candidate = revised.length > 0 && !amendedSinceAcceptance ? previewAdvance(dir, project, 'accepted', now) : null;
+      const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
+        ? currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now)
+        : candidate ? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: candidate,
+          act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }
+          : undefined;
+      if (move) return {
         schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
-        accepted: false, refusals, ...warningFields, awaits: ['project.stage'],
-        moves: [{ role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command,
-          act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }],
+        accepted: false, refusals, ...warningFields, awaits: [move.awaits], moves: [move],
       };
     }
     return {
@@ -3819,7 +3895,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
           }
           const snapshot = currentPartsSnapshotMove(dir, project, now);
           if (snapshot) moves.push(snapshot);
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'parts');
+          const lookMove = currentOpenMove(dir, project, report, 'parts');
           if (lookMove) moves.push(lookMove);
         }
       } else if (hasLiveStageSignoff('parts-review')) {
@@ -3885,7 +3961,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (!hasOpenRigSteps && (!needsDraftVerdict || hasHistoryRig)) {
       if (currentPath && effectiveStage === 'rigging' && stage !== 'motion') {
         pushCurrentStageProgression();
-        const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+        const lookMove = currentOpenMove(dir, project, report, 'rig');
         if (lookMove) moves.push(lookMove);
       } else if (numberedReadOnly && effectiveStage === 'rigging' && stage !== 'motion' && rigN !== null) {
         const advCmd = candidateAdvance(dir, project, 'motion', now);
@@ -3903,7 +3979,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
       if (currentPath) {
         if (effectiveStage === 'rig-review') {
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'rig');
+          const lookMove = currentOpenMove(dir, project, report, 'rig');
           if (lookMove && stage === 'motion') moves.push(lookMove);
           pushCurrentStageProgression();
           if (lookMove && stage !== 'motion') moves.push(lookMove);
@@ -3990,7 +4066,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
             act: 'advance stage from motion to direction',
           });
           if (currentPath) {
-            const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
+            const lookMove = currentOpenMove(dir, project, report, 'direction');
             if (lookMove) moves.push(lookMove);
           }
         }
@@ -3998,9 +4074,19 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
       if (currentPath) {
         if (effectiveStage === 'direction-review' || stage === 'direction' && postNotPassed({ items: allItems })) {
-          pushCurrentStageProgression();
-          const lookMove = optionalCurrentOpenMove(dir, project, report, 'direction');
-          if (lookMove) moves.push(lookMove);
+          const needsPublication = pushCurrentStageProgression();
+          const required = !postNotPassed({ items: allItems }) && !acknowledgedDirectionCitation(dir, project);
+          const lookMove = currentOpenMove(dir, project, report, 'direction', required);
+          if (lookMove) {
+            if (required) addAwait(lookMove.awaits);
+            moves.push(lookMove);
+          } else if (needsPublication && moves.length === 0) {
+            const repair = directionPublicationRepairMove(dir, project, now);
+            if (repair) {
+              addAwait(repair.awaits);
+              moves.push(repair);
+            }
+          }
         }
       } else if (!numberedReadOnly) {
         if (effectiveStage === 'direction-review') addCurrentReviewSignoff('direction-review');
@@ -4192,6 +4278,11 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   };
 }
 
+function boundJob(dir: string): boolean {
+  try { return readWriterBinding(dir) !== null; }
+  catch { return false; }
+}
+
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)}`;
@@ -4218,6 +4309,14 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
       ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],
       warnings: [...(report.warnings ?? []), unavailable.finding],
     };
+  }
+  if (!blocked && report.stage === 'accepted' && report.moves.some(isHandoff) && boundJob(dir)) {
+    // A reachable job left open after acceptance is read again on every check; closing it ends that read.
+    const field = 'review_job';
+    const close: NextMove = { role: 'agent', field, awaits: field, command: `rig-create job close ${shellWord(dir)}`,
+      act: "Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it." };
+    const at = report.moves.findIndex(isHandoff);
+    report = { ...report, awaits: [...report.awaits, field], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
   }
   const fields: string[] = [];
   const moves = acts.flatMap((act): NextMove[] => {
@@ -4251,15 +4350,18 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now)));
+  const diagnostics: string[] = [];
+  const raw = collectionDir !== null ? nextCollection(collectionDir)
+    : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now, notice => diagnostics.push(notice))));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');
   const gitWarning = json && 'warnings' in report
     ? report.warnings?.find(warning => warning.code === 'PROJECT_COMMIT_FAILED') : undefined;
+  if (gitWarning) diagnostics.push(`rig-create: WARN ${gitWarning.code}: ${gitWarning.message}`);
   return {
     stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render, dir),
-    ...(gitWarning ? { stderr: `rig-create: WARN ${gitWarning.code}: ${gitWarning.message}` } : {}),
+    ...(diagnostics.length ? { stderr: diagnostics.join('\n') } : {}),
     exit: 0,
   };
 }

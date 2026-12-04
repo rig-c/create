@@ -40,6 +40,9 @@ const OPEN_COMMENT = { code: 'OUTPUT_COMMENT_OPEN', path: 'comments[0]' };
 const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' };
 const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
 const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
+const DIRECTION_UNPUBLISHED = { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' };
+const SEEDED_REFUSAL = { code: 'ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED', path: 'generator_provenance' };
+const GENERATOR_NOTICE = 'generated example: publications are seeded';
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -81,12 +84,13 @@ function checkedWithoutRefusals(dir: string): CheckReport {
   return report;
 }
 
-function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []): CheckReport {
-  const report = checkedWithoutRefusals(dir);
+function expectClean(dir: string, expectedHandoff: JsonObject, rigArgs: string[] = []) {
+  const checkReport = checkedWithoutRefusals(dir);
   const handedOff = cli(dir, 'handoff', '--json', ...rigArgs);
   expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
-  expect(JSON.parse(handedOff.stdout)).toMatchObject({ ok: true, ...expectedHandoff });
-  return report;
+  const handoffReport = JSON.parse(handedOff.stdout) as { ok: boolean; warnings?: Finding[] };
+  expect(handoffReport).toMatchObject({ ok: true, ...expectedHandoff });
+  return { checkReport, handoffReport };
 }
 
 function expectParity(dir: string, expected: FindingKey[], rigArgs: string[] = []): CheckReport {
@@ -261,7 +265,8 @@ test('handoff and check refuse a changed direction report, missing file or missi
   const recorded = cliAt(dir, at, {}, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
   expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
   expect(directionRecord(dir).at).toBe(at);
-  expectClean(dir, { record: 'current.rig' });
+  // The re-recorded direction is not the one the acceptance cites until it is published and accepted again.
+  expectParity(dir, [DIRECTION_UNPUBLISHED]);
 
   // The composed direction's motion-seams gate also binds the check report, so a
   // changed report refuses there as well. Integrity still names the record path.
@@ -283,7 +288,7 @@ test('handoff and check refuse a changed direction report, missing file or missi
     const copy = join(tempDir(), 'project');
     cpSync(dir, copy, { recursive: true });
     damage(copy);
-    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused]);
+    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused, DIRECTION_UNPUBLISHED]);
   }
 });
 
@@ -559,6 +564,59 @@ test('#1487 a stored composition pick is keyed on the options writer stamp, not 
   }
 }, 15_000);
 
+test('stored acceptance uses the publication citation to distinguish older writes from invalid evidence', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const acceptance = obj(arr(project.advances).at(-1));
+  expect(acceptance).toMatchObject({ from_stage: 'direction', stage: 'accepted', post_not_passed: false });
+  const citation = obj(acceptance.direction_publication);
+  const clean = expectClean(dir, { record: 'current.rig' });
+  expect(findingKeys(clean.checkReport.warnings)).not.toContainEqual(DIRECTION_UNPUBLISHED);
+  expect(findingKeys(clean.handoffReport.warnings ?? [])).not.toContainEqual(DIRECTION_UNPUBLISHED);
+
+  const later = new Date(EXAMPLE_NOW + 24 * 60 * 60 * 1000).toISOString();
+  acceptance.at = later;
+  delete acceptance.direction_publication;
+  save(file, project);
+  for (const args of [['interview', '--check', '--json'], ['handoff', '--json']]) {
+    const result = cliAt(dir, later, {}, ...args);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    expect(findingKeys(JSON.parse(result.stdout).warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+  }
+
+  acceptance.at = NOW;
+  const damaged = { ...citation };
+  delete damaged.version_sha256;
+  acceptance.direction_publication = damaged;
+  save(file, project);
+  expectParity(dir, [DIRECTION_UNPUBLISHED]);
+}, 15_000);
+
+test('seeded stored acceptance checks generator provenance against the registered painting', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  expect(obj(obj(arr(project.advances).at(-1)).direction_publication).seeded).toBe(true);
+  const provenance = obj(project.generator_provenance);
+  expectClean(dir, { record: 'current.rig' });
+
+  for (const args of [['next'], ['interview', '--check'], ['handoff']]) {
+    for (const flags of [[], ['--json']]) {
+      const result = cli(dir, ...args, ...flags);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+      expect(result.stderr.trim().split('\n')).toEqual([GENERATOR_NOTICE]);
+      if (flags.length) expect(JSON.parse(result.stdout)).not.toHaveProperty('generator_provenance');
+    }
+  }
+  delete project.generator_provenance;
+  save(file, project);
+  expectParity(dir, [SEEDED_REFUSAL]);
+  project.generator_provenance = { ...provenance, painting_sha256: sha256('different artwork') };
+  save(file, project);
+  expectParity(dir, [SEEDED_REFUSAL]);
+}, 15_000);
+
 test('the retired numbered handoff keeps its result when the project check refuses', () => {
   const dir = join(tempDir(), 'project');
   cpSync(join(TEMPLATES_DIR, 'example-numbered'), dir, { recursive: true });
@@ -669,7 +727,7 @@ test('documented handoff-only exception: HANDOFF_RIG_STEP_PENDING after an inter
   const dir = join(tempDir(), 'project');
   copyLegacyCurrentExample(dir);
   const legacy = expectClean(dir, { record: 'current.rig' });
-  expect(findingKeys(legacy.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
+  expect(findingKeys(legacy.checkReport.warnings.filter(({ code }) => code === PICK_CHRONOLOGY)))
     .toEqual([{ code: PICK_CHRONOLOGY, path: `${POST_PICK_PATH}.choice.registered_at` }]);
   const file = join(dir, 'project.json');
   const project = load(file);
@@ -891,10 +949,17 @@ describe('#1490 recorded Review comment closure', () => {
         '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
       expect(closed.code, closed.stderr || closed.stdout).toBe(0);
       expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
-      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      // The closure is recorded; the rebuilt direction still needs its publication and a new acceptance.
+      const closedCheck = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      expect(JSON.parse(closedCheck.stdout)).toMatchObject({ comments: [expect.objectContaining({ closed: true })] });
+      expectParityResults(closedCheck, await liveCli(dir, ['handoff'], LIVE_NOW + 1), [DIRECTION_UNPUBLISHED]);
+      await openCurrentPublication(dir, host, 'direction', LIVE_NOW + 2);
+      const accepted = await liveCli(dir, ['advance', 'accepted'], LIVE_NOW + 3);
+      expect(accepted.code, accepted.stderr || accepted.stdout).toBe(0);
+      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 3);
       expect(clear.code, clear.stderr || clear.stdout).toBe(0);
       expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
-      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
+      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 3);
       expect(ready.code, ready.stderr || ready.stdout).toBe(0);
       expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
     } finally { host.stop(); }

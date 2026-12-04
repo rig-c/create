@@ -302,7 +302,7 @@ describe('next --json on a paused project', () => {
       cpSync(srcDir, clone, { recursive: true });
       testClock.set(now += 1000);
       const nextOut = cli(['next', clone, '--json'], clone, process.env as Record<string, string>);
-      expect(nextOut.stderr).toBe('');
+      expect(nextOut.stderr).toBe(kind === 'current' ? 'generated example: publications are seeded\n' : '');
       expect(nextOut.code).toBe(0);
       const report = JSON.parse(nextOut.stdout) as NextReport;
       expect(report.stage).toBe('paused');

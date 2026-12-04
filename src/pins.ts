@@ -26,8 +26,8 @@ export function runningCreateVersion(): string {
  * bumping parts here without re-reading the waypoints fails.
  */
 export const PINNED_PACKAGES = {
-  '@rig-c/core': '3.12.0',
-  '@rig-c/parts': '2.75.0',
+  '@rig-c/core': '3.13.0',
+  '@rig-c/parts': '2.76.0',
 } as const satisfies Record<string, string>;
 
 /** Exact dependencies `init` writes into a new project or collection manifest. */

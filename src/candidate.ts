@@ -1,4 +1,4 @@
-import { constants, copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { constants, copyFileSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches, stageAdoptedCompose } from './adopted-compose.ts';
@@ -7,10 +7,11 @@ import { readCandidateWindAttempt, retainWindRefusal } from './candidate-wind-re
 import { eligibleWindRefusalClips } from './compose-wind.ts';
 import { collectItems, isObject, loadCollection, type Item } from './check.ts';
 import { compositionModelIdleDuration, declaredCompositionDuration, optionFile, pendingInterviewOptions, validateContext, validateSet } from './choices.ts';
+import { COMPOSE_REFUSAL_PATH, composeStageFindings, idleSearchLimitReached, readComposeRefusal, type ComposeRefusal } from './compose-refusal.ts';
 import { composableOptions, readComposeValue } from './compose-value.ts';
 import { fixedCompositionScene } from './composition-scene.ts';
 import { currentFileBinding, outputRoot, sha256, treeFiles } from './current.ts';
-import { composeValueMismatch, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
+import { COMPOSE_RUN_PATH, composeValueMismatch, readComposedTake, readComposeSceneInputs } from './current-direction.ts';
 import { COMPOSE_CAMERA_REPORT_SPEC, composeGreenRemedy, refuseComposeChoiceMismatch, validateComposeDuration } from './direction-compose.ts';
 import { directionFail, directionJson, objects } from './direction.ts';
 import { refuse } from './refusal.ts';
@@ -160,6 +161,10 @@ export function verifyCandidateOutput(root: string, project: JsonObject, from: s
   return { ...take, inventory, duration: input.takeDuration, loop: input.loop };
 }
 
+function hasComposeArtifact(root: string, path: string): boolean {
+  return lstatSync(join(root, path), { throwIfNoEntry: false }) !== undefined;
+}
+
 /** Invoke the same pinned Parts producer used by the recorded-direction path. */
 export async function composeCandidate(root: string, project: JsonObject, from: string,
   input: ReturnType<typeof prepareCandidateScene>, snapshots: Map<string, Buffer>) {
@@ -175,13 +180,28 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
       cwd: root, stdin: 'ignore', stdout: 'pipe', stderr: 'inherit',
     });
     const stdout = Buffer.from(await new Response(child.stdout).arrayBuffer());
-    return { stdout, diagnostics: stdout.toString(), exit: await child.exited, attempt, windScene, evidenceError };
+    const exit = await child.exited;
+    let reportBytes: Buffer | undefined;
+    let report: ComposeRefusal | undefined;
+    if (exit !== 0) {
+      const path = `${from}/${COMPOSE_REFUSAL_PATH}`;
+      try {
+        if (!hasComposeArtifact(root, `${from}/${COMPOSE_RUN_PATH}`)) {
+          reportBytes = sceneBytes(root, path, 'DIRECTION_COMPOSE_GREEN', attempt);
+          report = readComposeRefusal(reportBytes, path, input.source);
+        }
+      } catch { /* An unavailable or contradictory report gives only the generic remedy. */ }
+    }
+    return { stdout, exit, attempt, windScene, evidenceError, reportBytes, report };
   };
   let result = await run();
-  // Parts owns the bounds decision. Its compose-stage refusal leaves the output unwritten.
-  if (result.exit !== 0 && input.generated
-    && /^\[compose\]\s+FAIL\s+SCENE_CHARACTER_CLIP_UNUSED:/m.test(result.diagnostics)
-    && /^\[compose\] refused: 1 problem\(s\)$/m.test(result.diagnostics)) {
+  // Parts owns the bounds decision. Retry only its single bound refusal for this actor.
+  const findings = composeStageFindings(result.report);
+  const [finding] = findings;
+  if (input.generated && input.character.canvas_clip === true && findings.length === 1
+    && finding?.code === 'SCENE_CHARACTER_CLIP_UNUSED' && finding.data === null
+    && finding.object === `scene.characters[0] "${String(input.character.id)}"`) {
+    readCandidateScene(root, input.source, new Map());
     const character = { ...input.character };
     delete character.canvas_clip;
     const scene = { ...input.scene, characters: [character] };
@@ -194,20 +214,26 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
   }
   if (result.exit !== 0) {
     if (result.stdout.length) process.stderr.write(result.stdout);
-    const clips = eligibleWindRefusalClips(input.scene, result.stdout);
+    const refusalFindings = composeStageFindings(result.report);
+    const clips = eligibleWindRefusalClips(input.scene, refusalFindings);
     let evidenceFailure = '';
-    if (clips.length) {
+    if (clips.length && result.reportBytes) {
       try {
         if (!result.windScene) throw result.evidenceError ?? Error('the attempted scene could not be bound');
         const scene = readCandidateWindAttempt(root, input, result.attempt);
         if (!scene?.equals(result.windScene)) throw Error('the attempted scene changed');
-        const evidence = retainWindRefusal(root, input.modelSha256, input.source, scene, result.stdout);
+        sceneBytes(root, `${from}/${COMPOSE_REFUSAL_PATH}`, 'DIRECTION_COMPOSE_GREEN', result.attempt);
+        const evidence = retainWindRefusal(root, input.modelSha256, input.source, scene, result.reportBytes);
         for (const clip of clips) console.log(`[compose] wind refusal evidence ${JSON.stringify({ [clip]: evidence })}`);
       } catch (error) {
         evidenceFailure = ` Refusal evidence was unavailable: ${error instanceof Error ? error.message : String(error)}.`;
       }
     }
-    directionFail('DIRECTION_COMPOSE_GREEN', from, `${composeGreenRemedy(result.diagnostics)}${evidenceFailure} Resolve the diagnostic and run candidate open again.`);
+    const idleSearchExhausted = eligibleWindRefusalClips(input.scene, refusalFindings.filter(idleSearchLimitReached)).length > 0;
+    directionFail('DIRECTION_COMPOSE_GREEN', from, `${composeGreenRemedy(idleSearchExhausted)}${evidenceFailure} Resolve the diagnostic and run candidate open again.`);
+  }
+  if (hasComposeArtifact(root, `${from}/${COMPOSE_REFUSAL_PATH}`)) {
+    directionFail('DIRECTION_COMPOSE_GREEN', from, 'Parts left a compose refusal after reporting success. Preserve the output and compose into a fresh directory.');
   }
   // Check the literal scene again after the producer has consumed it.
   readCandidateScene(root, input.source, new Map());

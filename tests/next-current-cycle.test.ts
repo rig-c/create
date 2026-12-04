@@ -398,25 +398,33 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
       return Reflect.apply(target, receiver, args);
     },
   });
-  const { generateExampleCurrent } = await import('../scripts/generate-example-current.ts');
-  generateExampleCurrent(destination, undefined, skipSignoffs ? {
-    recordedRig(source) {
-      const recorded = join(destination, 'recorded-rig');
-      renameSync(source, recorded);
-      cpSync(recorded, source, { recursive: true });
-      expect(readFileSync(join(source, 'project.json'))).toEqual(readFileSync(join(recorded, 'project.json')));
-    },
-    beforeCompositionPick(projectDir, setId, at) {
-      assertOffered('rig-create candidate open', at);
-      const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
-      if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
-    },
-  } : undefined, !skipSignoffs);
+  const { generateExampleCurrentLive } = await import('../scripts/generate-example-current.ts');
+  const generated = await generateExampleCurrentLive(destination, {
+    withSignoffs: !skipSignoffs,
+    replay: skipSignoffs ? {
+      recordedRig(source) {
+        const recorded = join(destination, 'recorded-rig');
+        renameSync(source, recorded);
+        cpSync(recorded, source, { recursive: true });
+        expect(readFileSync(join(source, 'project.json'))).toEqual(readFileSync(join(recorded, 'project.json')));
+      },
+      beforeCompositionPick(projectDir, setId, at) {
+        assertOffered('rig-create candidate open', at);
+        const result = run([process.execPath, import.meta.path, '--render-picked-candidate', projectDir, setId, String(at)], projectDir, gitEnv());
+        if (result.code !== 0) throw new Error(`candidate producer failed: ${result.stdout}\n${result.stderr}`);
+      },
+    } : undefined,
+  });
+  expect(generated).toBe(dir);
   expect(partsCheckRuns).toBe(1);
   if (buildStep !== BUILD_STEPS.length) throw new Error(`replay finished after ${buildStep} of ${BUILD_STEPS.length} build steps`);
   if (directionStep !== DIRECTION_STEPS.length) throw new Error(`replay finished after ${directionStep} of ${DIRECTION_STEPS.length} direction steps`);
   expect(layerSteps).toEqual(['export offered', 'seed inspected', 'evidence recorded', 'assembly offered']);
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  expect(checkProject(dir, undefined, { now, readOnly: true })).toMatchObject({
+    stage: 'accepted', effective_stage: 'accepted', ok: true, refusals: [], warnings: [],
+  });
+  console.log('current example: accepted; 0 refusals, 0 warnings');
   expect(asArray(project.signoffs)).toHaveLength(skipSignoffs ? 0 : 3);
   if (skipSignoffs) {
     if (humanWriters !== 1) throw new Error(`expected 1 human pick writers, saw ${humanWriters}`);
@@ -501,6 +509,9 @@ if (process.argv[2] === '--render-picked-candidate') {
   // Register suite cleanup before running either test so the second can copy the seed.
   const unsignedRoot = tempDir('rig-create-current-unsigned-', { scope: 'suite' });
   let unsignedReplay: Readonly<{ dir: string; result: Readonly<Run> }> | undefined;
+  // The walk accepts on its live Review job, so advance accepted names the job close before handoff.
+  const acceptedNotice = (dir: string) =>
+    `next: rig-create job close ${shellWord(dir)} ends the Review job; the acceptance's direction publication citation stays valid. Then run rig-create handoff ${shellWord(dir)}.\n`;
 
   function getUnsignedReplay(): NonNullable<typeof unsignedReplay> {
     if (unsignedReplay) return unsignedReplay;
@@ -509,7 +520,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     const result = run([process.execPath, import.meta.path, '--replay-current-example', walkRoot, '--skip-signoffs'], unsignedRoot, gitEnv());
     const seed = { dir: join(walkRoot, 'example-current'), result };
     // Keep the accepted tree as a copy source. Each amendment writes to its own project.
-    if (result.code === 0 && result.stderr === '') unsignedReplay = seed;
+    if (result.code === 0 && result.stderr === acceptedNotice(seed.dir)) unsignedReplay = seed;
     return seed;
   }
 
@@ -590,16 +601,16 @@ if (process.argv[2] === '--render-picked-candidate') {
     const root = tempDir();
     const result = run([process.execPath, import.meta.path, '--replay-current-example', join(root, 'replay')], root, gitEnv());
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toBe('');
+    expect(result.stderr).toBe(acceptedNotice(join(root, 'replay', 'example-current')));
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
     expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd().split('\n').at(-1));
   }, 120_000);
 
   test('#1238 a clean rigging project refuses a cut to accepted, then walks to accepted with one pick and no signoffs', () => {
-    const { result } = getUnsignedReplay();
+    const { dir, result } = getUnsignedReplay();
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
-    expect(result.stderr).toBe('');
+    expect(result.stderr).toBe(acceptedNotice(dir));
     expect(result.stdout).toContain('current example: accepted; 0 refusals, 0 warnings');
     expect(result.stdout).toMatch(/offered_writers=[1-9][0-9]* human_writers=1 build_steps=6 direction_steps=6/);
     console.log(result.stdout.trimEnd());

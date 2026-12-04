@@ -18,7 +18,9 @@ an optional signoff. Work proceeds through the checks and writers.
    `act@10` through `comment --from-review <actId>`. It retains the
    comment and the files seen by content hash. Use `comment --close` to
    record the changed files and their hashes or explain why the output
-   was kept as is. For an open current comment, `next` shows both commands.
+   was kept as is. `next` shows both commands for an open comment on a
+   recorded output. After a rebuild, it can show the comment as `[earlier]`
+   and still list it in `awaits` until you close it.
 4. If the host stops, restart it with the same project, reviewer and role,
    then reconcile before further bound writes. Close when finished. See
    [Job retirement](JOB-RETIREMENT.md) for recovery across pin changes.

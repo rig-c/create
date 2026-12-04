@@ -1,19 +1,21 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { delimiter, dirname, join } from 'node:path';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA } from '@rig-c/review/job-host';
-import { commentCommand, type CommentHooks } from '../src/comment-act.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { commentCommand, ingestReviewComment, type CommentHooks } from '../src/comment-act.ts';
 import { COMMENT_CLOSURE_AFTER_SINCE, commentStatus } from '../src/comment-closures.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { JOB_BINDING_FILE, jobHash, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
+import { recordCommand } from '../src/record.ts';
 import { Refusal } from '../src/refusal.ts';
 import { stageIndex } from '../src/stages.ts';
-import type { JsonObject } from '../src/templates.ts';
+import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, main, testClock } from './clock.ts';
 import { arr, fixture, obj } from './fixtures.ts';
-import { cli } from './helpers.ts';
+import { cli, tempDir } from './helpers.ts';
 
 afterEach(() => testClock.reset());
 
@@ -205,7 +207,7 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   expect(formattedCurrent.indexOf(noChangeMove!.command!)).toBeGreaterThan(formattedCurrent.indexOf(commentMove!.command!));
   expect(formattedCurrent).toContain(noChangeMove!.act);
 
-  // Changing just one saw-bound file flips status to `earlier` with zero refusals and removes the act move.
+  // Changing just one saw-bound file flips status to `earlier` with zero refusals.
   const changedPartSha = writeDiskFile(dir, partPath, 'updated-sleeve-bytes-after-rebuild');
   expect(commentStatus(dir, (load(dir).comments as JsonObject[])[0]!)).toBe('earlier');
 
@@ -216,8 +218,8 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
 
   const nextEarlier = nextProject(dir, testClock.now());
   expect(nextEarlier.comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: false })]);
-  expect(nextEarlier.moves.filter(m => m.field.startsWith('comments['))).toEqual([]);
-  // Stale rebuild progression move remains present without any comment move.
+  expect(nextEarlier.awaits).toContain('comments[0]');
+  // The stale rebuild and the unanswered comment both need attention.
   expect(nextEarlier.moves.some(m => m.field === 'current.rig')).toBe(true);
   expect(nextCommand([dir], testClock.now()).stdout).toContain('comment comments[0] [earlier]: 1 comment(s)');
 
@@ -225,7 +227,64 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
     '--after', `${partPath}=${changedPartSha}`], testClock.now());
   expect(close.exit).toBe(0);
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
-});
+}, 15_000);
+
+test('#1425 a rig rebuild leaves its change request awaited until closure', () => {
+  testClock.set(EXAMPLE_NOW);
+  const dir = join(realpathSync(tempDir()), 'project');
+  cpSync(join(TEMPLATES_DIR, 'example-current'), dir, { recursive: true });
+  const parts = 'outputs/parts/rig';
+  const manifestPath = `${parts}/parts.json`;
+  const partImage = 'parts/lantern.png';
+  const modelPath = 'outputs/rig/check/build/skeleton.model.json';
+  const hash = (path: string) => sha256(readFileSync(join(dir, path)));
+  const before = hash(modelPath);
+  const act = buildCommentAct(dir, { modelPath, modelSha: before,
+    manifestPath, manifestSha: hash(manifestPath), partImage, partSha: hash(`${parts}/${partImage}`) },
+    'rig-change-request', 'Move the body bone two pixels right.');
+  const bytes = JSON.stringify(act);
+  expect(ingestReviewComment(dir, { actId: String(act.actId), json: true }, testClock.now(), { fetch: () => ({ bytes }) }, {
+    transport: () => ({ origin: ORIGIN, jobId: JOB, actId: String(act.actId), fetchCapability: 'synthetic-read-grant' }),
+    verify: () => {},
+  }).exit).toBe(0);
+  expect(nextProject(dir, testClock.now()).awaits).toContain('comments[0]');
+
+  const config = 'specs/rig/config.json';
+  const staged = 'outputs/rig.next';
+  const settings = JSON.parse(readFileSync(join(dir, config), 'utf8')) as JsonObject;
+  obj(arr(settings.bones)[0]).at = [66, 64];
+  writeFileSync(join(dir, config), JSON.stringify(settings));
+  const installed = join(TEMPLATES_DIR, '../node_modules');
+  const runParts = (...args: string[]) => {
+    const result = Bun.spawnSync([process.execPath, join(installed, '@rig-c/parts/bin/rig-parts.cjs'), ...args], {
+      cwd: dir, env: { ...process.env, PATH: `${join(installed, '.bin')}${delimiter}${process.env.PATH ?? ''}`,
+        SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH }, stdout: 'pipe', stderr: 'pipe', timeout: 90_000, killSignal: 'SIGKILL',
+    });
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+  runParts('rig', '--config', config, '--parts', parts, '--out', staged);
+  runParts('check', '--rig', staged, '--parts', parts, '--source', 'inputs/painting.png', '--requirements',
+    'specs/rig/interview-requirements.json', '--out', `${staged}/check`, '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+  expect(recordCommand(['rig', dir, '--from', staged, '--config', config], testClock.now() + 1000).exit).toBe(0);
+  const after = hash(modelPath);
+  expect(after).not.toBe(before);
+
+  const next = () => nextProject(dir, testClock.now() + 3000);
+  const rebuilt = next();
+  expect(rebuilt.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: false }]);
+  expect(rebuilt.awaits).toContain('current.motion');
+  expect(rebuilt.awaits.filter(field => field === 'comments[0]')).toEqual(['comments[0]']);
+  expect(rebuilt.moves.filter(move => move.field === 'comments[0]').map(move => move.command)).toEqual([
+    expect.stringContaining(" --after '<path>=<sha256>'"),
+    expect.stringContaining(" --no-change --reason '<reason>'"),
+  ]);
+  expect(commentCommand(['--close', '0', dir, '--act-sha256', jobHash(bytes), '--after', `${modelPath}=${after}`],
+    testClock.now() + 2000).exit).toBe(0);
+  const closed = next();
+  expect(closed.comments).toMatchObject([{ comment: 0, status: 'earlier', closed: true }]);
+  expect(closed.awaits).toEqual(rebuilt.awaits.filter(field => field !== 'comments[0]'));
+  expect(closed.moves.some(move => move.field === 'comments[0]')).toBe(false);
+}, 120_000);
 
 test('#1064 closing a current comment binds comment index, act sha256 and changed file hashes, suppresses the move, and replays cleanly', () => {
   const { dir, modelPath, manifestPath, modelSha, manifestSha, partSha } = makeCurrentCommentProject();

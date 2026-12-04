@@ -534,7 +534,7 @@ function candidatePreviewMove(dir: string, project: JsonObject, move: NextMove, 
     field: move.field,
     awaits: move.awaits,
     command: `rig-create candidate open ${shellWord(dir)} --question ${shellWord(meta.questionId)} --set ${shellWord(meta.optionSetId)} --reviewer '<reviewer>' --role owner`,
-    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat.',
+    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. It runs until answered, so start it in the background.',
   }];
 }
 
@@ -1485,6 +1485,7 @@ function rigPreparation(spec?: JsonObject): string[] {
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
   if (sections.length > 0) {
     steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded parts and source painting. Inspect and correct the proposal against render/landmarks.png before adding the missing sections to the rig config (rig-parts propose --help).`);
+    steps.push('With --cloth, --write-config must name a new file. Review it and use the resulting config for rig. Plain propose --write-config updates an existing config in place.');
     steps.push('motion_seams is an assembly input. To adopt proposed motion_seams, update the assemble config, then assemble, check and record Parts before running rig with that change.');
   }
   if (spec?.bones === undefined) {
@@ -1750,7 +1751,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       : ` (if declaring a loop-seam budget in ${MOTION_LOOP_SEAM_POLICY_PATH}, write it first so next adds --loop-seam-bar and --loop-seam-cap)`;
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
       command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps '<frames-per-second>'${flags}`),
-      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion.` };
+      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. --max defaults to 256 pixels on the long side.` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);

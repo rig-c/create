@@ -6,14 +6,17 @@ import { PARTS_CHECK_SPEC } from './parts-check.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import type { Json, JsonObject } from './templates.ts';
 
-export type UnmeasuredRow = {
+type ProducerRow<Status extends string> = {
   name: string;
-  status: 'SKIP' | 'HOLE';
+  status: Status;
   reason?: string;
   report: string;
   report_sha256: string;
   field: string;
 };
+
+export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'>;
+export type PassingBar = ProducerRow<'PASS'>;
 
 type BoundReport = {
   data: JsonObject;
@@ -34,8 +37,8 @@ function readBoundReport(dir: string, project: JsonObject, kind: CurrentKind, sp
   } catch { /* Report binding and integrity findings are owned by the current-output checks. */ }
 }
 
-function barSkips({ data, source }: BoundReport, perCharacter: boolean) {
-  const rows: UnmeasuredRow[] = [];
+function barRows<Status extends 'PASS' | 'SKIP'>({ data, source }: BoundReport, perCharacter: boolean, status: Status) {
+  const rows: ProducerRow<Status>[] = [];
   const characterBars = new Set<string>();
   let complete = true;
   const collect = (bars: Json | undefined, field: string, character: boolean) => {
@@ -46,8 +49,8 @@ function barSkips({ data, source }: BoundReport, perCharacter: boolean) {
         continue;
       }
       if (character) characterBars.add(name);
-      if (bar.status === 'SKIP' && (character || !characterBars.has(name))) {
-        rows.push({ name, status: 'SKIP', ...reasonOf(bar), ...source, field: `${field}.${name}` });
+      if (bar.status === status && (character || !characterBars.has(name))) {
+        rows.push({ name, status, ...reasonOf(bar), ...source, field: `${field}.${name}` });
       }
     }
   };
@@ -64,7 +67,7 @@ function barSkips({ data, source }: BoundReport, perCharacter: boolean) {
 export function missingDirectionProducerChecks(dir: string, project: JsonObject): UnmeasuredRow[] {
   const bound = readBoundReport(dir, project, 'direction', RIG_CHECK_REPORT_SPEC);
   if (!bound) return [];
-  const { rows } = barSkips(bound, true);
+  const { rows } = barRows(bound, true, 'SKIP');
   if (isObject(bound.data.characters)) {
     return rows.filter(row => row.field.startsWith('characters.') && row.reason === 'no-parts');
   }
@@ -72,6 +75,14 @@ export function missingDirectionProducerChecks(dir: string, project: JsonObject)
   const motionSeam = isObject(bound.data.bar_outcomes) ? bound.data.bar_outcomes.SEAM_OVER_MOTION : undefined;
   if (!isObject(motionSeam) || motionSeam.status !== 'SKIP' || motionSeam.reason !== 'no-parts') return [];
   return rows.filter(row => row.reason === 'no-parts');
+}
+
+/** Read the passing bars from the current outputs' bound producer reports. */
+export function collectPassingBars(dir: string, project: JsonObject, includeDirection: boolean): PassingBar[] {
+  return (includeDirection ? ['rig', 'direction'] as const : ['rig'] as const).flatMap(kind => {
+    const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
+    return bound ? barRows(bound, kind === 'direction', 'PASS').rows : [];
+  });
 }
 
 /** Copy the producer's named outcomes in source order and in report order within each source. */
@@ -90,7 +101,7 @@ export function collectUnmeasured(dir: string, project: JsonObject, noPost: bool
   for (const kind of noPost ? ['rig'] as const : ['rig', 'direction'] as const) {
     const bound = readBoundReport(dir, project, kind, RIG_CHECK_REPORT_SPEC);
     if (!bound) { complete = false; continue; }
-    const skips = barSkips(bound, kind === 'direction');
+    const skips = barRows(bound, kind === 'direction', 'SKIP');
     rows.push(...skips.rows);
     complete &&= skips.complete;
   }

@@ -38,7 +38,7 @@ import { refuse, USAGE_EXIT } from './refusal.ts';
 import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { isUnmeasuredRow, type UnmeasuredRow } from './unmeasured.ts';
+import { collectPassingBars, isUnmeasuredRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
 
 /** The part of `interview --check`'s context this module reads and writes. */
 export interface ReviewCtx {
@@ -259,19 +259,20 @@ interface CurrentHandoff {
   readonly at: string;
   readonly files: readonly { readonly path: string; readonly sha256: string }[];
   readonly warnings?: readonly Finding[];
+  readonly measured?: readonly PassingBar[];
   readonly unmeasured?: readonly UnmeasuredRow[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
   (CurrentHandoff & { readonly rig_version?: undefined });
 
-function activeAcceptanceUnmeasured(project: JsonObject): UnmeasuredRow[] | undefined {
+function activeAcceptance(project: JsonObject): JsonObject | undefined {
   if (project.stage !== 'accepted') return;
   const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
   if (!isObject(move) || move.order !== PROJECT_STAGE_ORDER || typeof move.at !== 'string') return;
   const at = Date.parse(move.at);
   if (!Number.isFinite(at) || !liveSignoff(collectReopens(project, []), 'accepted', at)) return;
-  if (Array.isArray(move.unmeasured) && move.unmeasured.every(isUnmeasuredRow)) return move.unmeasured;
+  return move;
 }
 
 /** Current rig readiness from live bindings and recorded step resets. */
@@ -322,9 +323,12 @@ function currentHandoff(dir: string, project: JsonObject, rig: number | null, no
     return { path, sha256: file.sha256 as string };
   });
   const warnings = includeInputCoverageWarnings ? checked.warnings.filter(isCurrentInputCoverageWarning) : [];
-  const unmeasured = activeAcceptanceUnmeasured(project);
+  const acceptance = activeAcceptance(project);
+  const recordedUnmeasured = acceptance?.unmeasured;
+  const unmeasured = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
+  const measured = collectPassingBars(dir, project, acceptance !== undefined && acceptance.post_not_passed !== true);
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
-    ...(warnings.length ? { warnings } : {}), ...(unmeasured === undefined ? {} : { unmeasured }) };
+    ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }) };
 }
 
 /**
@@ -424,7 +428,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   if (h.record) return {
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
       `  recorded files: ${h.files.length} (use --json for paths and SHA-256 hashes)`,
-      ...(h.unmeasured ?? []).map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
+      ...[...(h.measured ?? []), ...(h.unmeasured ?? [])].map(row => `  ${row.name}: ${row.status}${row.reason === undefined ? '' : ` — ${row.reason}`} (${row.report}#${row.field})`)].join('\n'),
     exit: 0,
   };
   const still = h.still;

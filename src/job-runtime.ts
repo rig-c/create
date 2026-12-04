@@ -7,6 +7,7 @@ import { startJobHost } from '@rig-c/review/job-host';
 import { assertNoPendingJobAsk, attachCreateJobForClose, closeCreateJob, withdrawCreateJobAct } from './job-close.ts';
 import { assertRequestedCurrent, assertRequestedDraft, assertRequestedRig, listCreateJobActs, openCreateJob, openCurrentPublication, openDraftPublication, openRecordPublication, requestedRecordResult, publishPending, reconcileCreateJob, type JobOpenGitState } from './job-host.ts';
 import { failPublication, pendingPublications, readWriterBinding, reconcilePublication } from './job-outbox.ts';
+import { jobOwnerUrl } from './job-owner-url.ts';
 import { postJobProgress, type JobProgressUpdate } from './job-progress.ts';
 import { CURRENT_RIG_CONFIG_UNAVAILABLE } from './job-publication.ts';
 import { jobActsJson, jobActsText, shellWord, type JobWriteAskTarget } from './job-acts.ts';
@@ -145,9 +146,10 @@ async function run(): Promise<void> {
       const current = assertRequestedCurrent(root, input.current, input.draft, input.rig);
       const rig = assertRequestedRig(root, input.rig, input.draft);
       const { bytes, draftId } = current
-        ? { bytes: Buffer.alloc(0), draftId: undefined }
+        ? { bytes: readFileSync(join(root, 'project.json')), draftId: undefined }
         : assertRequestedDraft(root, input.draft, input.now);
-      if (rig || draftId !== undefined) requireOwnerLanguage(JSON.parse(bytes.toString('utf8')) as JsonObject);
+      const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
+      if (rig || draftId !== undefined) requireOwnerLanguage(project);
       const target = record ?? current ?? rig ?? (draftId !== undefined ? { kind: 'draft' as const, id: draftId } : undefined);
       // Refuse before attaching or writing; openRecordPublication/openCurrentPublication/openDraftPublication repeat it under the job lock (#737, #740).
       if (target) await assertNoPendingJobAsk(root, target);
@@ -168,7 +170,8 @@ async function run(): Promise<void> {
         break;
       }
       const waitForDirectionPublication = current?.output === 'direction';
-      if (!waitForDirectionPublication) console.log(host.ownerUrl);
+      const ownerUrl = jobOwnerUrl(host.ownerUrl, project);
+      if (!waitForDirectionPublication) console.log(ownerUrl);
       // The page shows the record's current draft and its asks. A refused publish or ask is
       // named here; a foreground host keeps serving so `job reconcile` and `job open` can retry.
       try {
@@ -177,7 +180,7 @@ async function run(): Promise<void> {
           : current
             ? openCurrentPublication(root, host, current.output, input.now, git)
             : openDraftPublication(root, host, input.now, input.draft, input.rig, git));
-        if (waitForDirectionPublication) console.log(host.ownerUrl);
+        if (waitForDirectionPublication) console.log(ownerUrl);
         const report = lines.filter(line => {
           if (!line.startsWith(`WARN ${CURRENT_RIG_CONFIG_UNAVAILABLE}:`)) return true;
           console.error(line);

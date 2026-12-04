@@ -19,6 +19,7 @@ import { adoptedComposeBindings, COMPOSE_CHECK_PATH } from './current-direction.
 import { directionJson, objects } from './direction.ts';
 import { actionablePendingAct, agentCall, ingestedSummary, pendingJobActs, readHostActsAndAsks, type PendingJobAct } from './job-acts.ts';
 import { acquireJobLock, privateJson, tryJobDirectoryLock, writePrivateJson } from './job-outbox.ts';
+import { jobOwnerUrl } from './job-owner-url.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
 import { formatRefusal, Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, fetchReviewAct, reviewActFindings, type ReviewActTransport } from './review-act.ts';
@@ -274,7 +275,7 @@ async function openBatch(root: string, storage: string, request: Request, owned:
   if (lstatSync(path, { throwIfNoEntry: false })) {
     const cached = await reusable(root, path, batch, selection.options, reviewer, project);
     if (cached?.length) {
-      for (const item of cached) console.log(`${item.label.replace(/[\r\n]+/g, ' ')} ${item.url}`);
+      for (const item of cached) console.log(`${item.label.replace(/[\r\n]+/g, ' ')} ${jobOwnerUrl(item.url, project)}`);
       return;
     }
     const finalized = new Set<string>();
@@ -335,7 +336,7 @@ async function openBatch(root: string, storage: string, request: Request, owned:
         links.push({ label: proof.label, url: link.url });
       }
       writePrivateJson(join(path, 'ready.json'), { count: links.length });
-      for (const link of links) console.log(`${link.label.replace(/[\r\n]+/g, ' ')} ${link.url}`);
+      for (const link of links) console.log(`${link.label.replace(/[\r\n]+/g, ' ')} ${jobOwnerUrl(link.url, latest)}`);
     } finally { release(); }
   } catch (error) {
     await retireCandidateBatch(root, path, now, owned);

@@ -262,23 +262,27 @@ test('handoff and check refuse a changed direction report, missing file or missi
   expect(directionRecord(dir).at).toBe(at);
   expectClean(dir, { record: 'current.rig' });
 
-  const controls: [string, (copy: string) => void][] = [
+  // The composed direction's motion-seams gate also binds the check report, so a
+  // changed report refuses there as well. Integrity still names the record path.
+  const seamsReport = { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/check/check.json' };
+  const controls: [string, (copy: string) => void, FindingKey[]][] = [
     ['current.direction.report', copy => {
       const file = join(copy, DIRECTION_REPORT);
       const report = load(file);
       expect(report.PASS).toBe(true);
       report.PASS = false;
       save(file, report);
-    }],
-    ['current.direction.report', copy => appendFileSync(join(copy, DIRECTION_REPORT), '\n')],
-    [directionFileField(dir, DIRECTION_CONTACT), copy => rmSync(join(copy, DIRECTION_CONTACT))],
-    ['current.direction.files[0]', copy => renameSync(join(copy, DIRECTION_ROOT), join(copy, 'unavailable-direction'))],
+    }, [seamsReport]],
+    ['current.direction.report', copy => appendFileSync(join(copy, DIRECTION_REPORT), '\n'), [seamsReport]],
+    [directionFileField(dir, DIRECTION_CONTACT), copy => rmSync(join(copy, DIRECTION_CONTACT)), []],
+    ['current.direction.files[0]', copy => renameSync(join(copy, DIRECTION_ROOT), join(copy, 'unavailable-direction')),
+      [{ code: 'DIRECTION_MOTION_SEAMS_BINDING', path: 'outputs/direction/motion-seams/report.json' }]],
   ];
-  for (const [path, damage] of controls) {
+  for (const [path, damage, alsoRefused] of controls) {
     const copy = join(tempDir(), 'project');
     cpSync(dir, copy, { recursive: true });
     damage(copy);
-    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }]);
+    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused]);
   }
 });
 

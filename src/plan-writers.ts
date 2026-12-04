@@ -205,6 +205,11 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
         if (Date.parse(at) <= Date.parse(String(active!.at))) {
           refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the rule they replace or withdraw (${String(active!.at)}); record them after that time`);
         }
+      } else if (replay && rule !== undefined && !withdraw && !active && replay.schema === BAR_AMENDMENT_V2 && replay.rule === null) {
+        // The owner withdrew the rule; new words start a new chain in the same generation.
+        if (Date.parse(at) <= Date.parse(String(replay.at))) {
+          refuse(BAR_AMENDMENT_CHRONOLOGY, `plan.bar_amendments: the owner's words must be recorded after the withdrawal (${String(replay.at)}); record them after that time`);
+        }
       } else if (replay) {
         refuse(BAR_AMENDMENT_CONFLICT, `plan.bar_amendments: ${id} already has a different amendment; retain its original policy entry`);
       } else if (active) {

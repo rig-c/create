@@ -2037,8 +2037,10 @@ replaced within one generation share the first three, and no two entries
 share all four. With a rule the
 entry replaces that rule; with `rule: null` it withdraws it. A null rule
 without `supersedes` is `BAR_AMENDMENT_INVALID`, and a version-one entry
-never carries `supersedes`. The active rule of a step id is the latest
-rule in its chain that no later entry superseded. It binds the generation
+never carries `supersedes`. After a withdrawal, a typed rule without
+`supersedes` starts a new chain, also within the same generation. The
+active rule of a step id is the latest rule in its chain that no later
+entry superseded. It binds the generation
 it was written at, and each later generation that `plan revise` or
 `plan replace` carried it to with a `plan.bar_carries` reference (`step`,
 `sha256`, `generation`, `carries`), where `carries` names the entry in the

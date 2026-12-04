@@ -506,3 +506,24 @@ test('plan remove names the exact withdraw command while the owner rule is activ
   expect(planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER + 1000).exit).toBe(0);
   expect(arr(obj(project(dir).plan).steps).map(obj).some(row => row.id === 'motion')).toBe(false);
 });
+
+test('after the owner withdraws a rule, new owner words without supersedes record an active rule in the same generation', () => {
+  const dir = copy();
+  failingRule(dir);
+  expect(planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', activeReference(dir), '--withdraw']), LATER).exit).toBe(0);
+  write(dir, 'rule.json', { ...rule, threshold_px: 3 });
+  const fresh = planCommand(barAmend(dir, 'Use three output pixels.', ['--rule-file', join(dir, 'rule.json')]), LATER + 1000);
+  expect(fresh.exit).toBe(0);
+  const entries = arr(obj(project(dir).plan).bar_amendments).map(obj);
+  expect(entries.map(entry => entry.generation)).toEqual([0, 0, 0]);
+  expect(entries.at(-1)).not.toHaveProperty('supersedes');
+  const active = activeOwnerRule(project(dir), motionStep(dir), LATER + 1000)!;
+  expect(active).toEqual(entries.at(-1)!);
+  expect(obj(active.rule).threshold_px).toBe(3);
+  expect(checkProject(dir, undefined, { now: LATER + 1000, readOnly: true }).refusals.filter(finding => finding.code.startsWith('BAR_AMENDMENT_'))).toEqual([]);
+  const bytes = readFileSync(join(dir, 'project.json'));
+  write(dir, 'rule.json', { ...rule, threshold_px: 4 });
+  expect(() => planCommand(barAmend(dir, 'Use four output pixels.', ['--rule-file', join(dir, 'rule.json')]), LATER + 2000))
+    .toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_CONFLICT' }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});

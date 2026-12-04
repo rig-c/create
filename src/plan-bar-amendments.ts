@@ -115,8 +115,9 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
     const reference = JSON.stringify([id, raw.sha256, raw.generation, raw.at]);
     const at = Date.parse(raw.at);
     const shared = identities.get(identity);
-    // One generation holds one amendment, except a chain of entries naming what they supersede.
-    const sharing = shared === undefined || superseding;
+    // One generation holds one amendment, except a chain: an entry naming what it supersedes, or a new rule after a withdrawal.
+    const sharing = shared === undefined || superseding
+      || (typed && raw.rule !== null && shared.schema === BAR_AMENDMENT_V2 && shared.rule === null);
     if (stepHash(stepAtGeneration(project, id, Number(raw.generation)) ?? {}) !== raw.sha256 || at < previousAt
       || !sharing || references.has(reference)) {
       fail(path); continue;

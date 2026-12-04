@@ -171,3 +171,14 @@ test.each([
   expect(codes(p).map(finding => finding.code)).toContain('BAR_AMENDMENT_CARRY_INVALID');
   expect(activeOwnerRule(p, current(p), NOW)).toBeUndefined();
 });
+
+test('after a withdrawal a new rule without supersedes starts a new chain in the same generation; an unnamed rule while it is active is refused', () => {
+  const p = project();
+  const first = amend(p, '2026-11-17T00:00:00Z', { rule });
+  amend(p, '2026-11-18T00:00:00Z', { rule: null, supersedes: entryReference(first) });
+  const fresh = amend(p, '2026-11-19T00:00:00Z', { rule: { ...rule, threshold_px: 3 } });
+  expect(codes(p)).toEqual([]);
+  expect(activeOwnerRule(p, current(p), NOW)).toBe(fresh);
+  amend(p, '2026-11-20T00:00:00Z', { rule: { ...rule, threshold_px: 4 } });
+  expect(codes(p)).toEqual([expect.objectContaining({ code: 'BAR_AMENDMENT_INVALID', path: 'plan.bar_amendments[3]' })]);
+});

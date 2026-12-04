@@ -63,15 +63,11 @@ function forwardMotion(project: JsonObject): void {
   project.advances = arr(project.advances).slice(0, 2).map(advance => ({ ...obj(advance), signoffs_before: [], signoff: null }));
   project.signoffs = [];
   const arrival = obj(arr(project.advances).at(-1));
-  const statuses = new Map(arr(arrival.steps_before).map(obj).map(row => [row.id, row.status]));
-  const at = Date.parse(String(arrival.at));
+  const stepsBefore = arr(arrival.steps_before).map(obj);
+  expect(stepsBefore).toContainEqual({ id: 'motion', phase: 'rig', status: 'pending' });
+  const arrivedSteps = new Set(stepsBefore.map(row => row.id));
   const plan = obj(project.plan);
-  plan.steps = arr(plan.steps).map(obj).flatMap(row => {
-    const status = statuses.get(row.id);
-    if (status === undefined) return [];
-    const status_history = arr(row.status_history).map(obj).filter(event => Date.parse(String(event.at)) <= at);
-    return [{ ...row, status, status_history }];
-  });
+  plan.steps = arr(plan.steps).map(obj).filter(row => arrivedSteps.has(row.id));
   const post = obj(obj(project.interview).post);
   post.held = false;
   post.date = null;
@@ -85,7 +81,10 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
   const dir = join(realpathSync(tempDir()), "agent's project; still literal");
   if (stage === 'motion') materializeFixture(dir, forwardMotion);
   else cpSync(example, dir, { recursive: true });
-  const prior = obj(obj(readJson(join(dir, 'project.json')).current).motion);
+  const recordPath = join(dir, 'project.json');
+  const original = readJson(recordPath);
+  const prior = obj(obj(original.current).motion);
+  expect(next(dir)).toMatchObject({ stage, accepted: stage === 'accepted' });
   const from = 'outputs/motion.next';
   const leaf = 'render-run.json';
   const staged = join(dir, from);
@@ -95,8 +94,14 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
   rmSync(join(staged, leaf));
   assertExit(execute(dir, `rig-create record motion ${shellWord(dir)} --from ${from}`, env));
 
+  // The unstamped frames still complete Motion. Both writes date that output at
+  // EXAMPLE_NOW, after the retained Direction, so the compact composition row is pending.
+  const staleOutputs = (report: NextReport) => report.warnings?.filter(finding => finding.code === 'OUTPUT_STALE') ?? [];
+  const expectedStale = stage === 'accepted' ? [{ code: 'OUTPUT_STALE', path: 'current.direction',
+    message: 'current.direction: does not complete the current plan; rebuild and record direction' }] : [];
   const unbound = next(dir);
-  expect(unbound.stage).toBe(stage);
+  expect(unbound).toMatchObject({ stage, accepted: false });
+  expect(staleOutputs(unbound)).toEqual(expectedStale);
   expectBlocked(unbound, MOTION, 'current.motion.run', 'REBUILD_ARGS_UNRECORDED: current.motion.run has no verified staged render');
   const retained = treeFiles(dir, 'outputs/motion');
 
@@ -124,14 +129,18 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
   const move = ready.moves.find(move => move.field === 'current.motion' && move.act.includes('verified outputs/motion.next/render-run.json'));
   const command = move?.runnable_command ?? move?.command;
   if (!command) throw new Error(JSON.stringify(ready));
-  expect(ready.accepted).toBe(stage === 'accepted');
+  expect(ready).toMatchObject({ stage, accepted: false });
+  expect(staleOutputs(ready)).toEqual(expectedStale);
   expect(ready.warnings).toContainEqual(expect.objectContaining({ code: MOTION }));
   expect(ready.moves.filter(move => move.field !== 'current.motion')).toEqual(unbound.moves.filter(move => move.field !== 'current.motion'));
   expect(ready.awaits).toEqual(unbound.awaits);
   expect(command).toContain('record motion');
   expect(command).not.toContain('rigc render');
+  const human = nextCommand([dir], EXAMPLE_NOW);
+  expect(human.exit).toBe(0);
+  expect(human.stdout).toContain(command);
   if (stage === 'accepted') {
-    const project = readJson(join(dir, 'project.json'));
+    const project = readJson(recordPath);
     const current = obj(project.current);
     const existing = currentOutputMove(dir, 'motion', shellWord);
     const forward = { ...ready, moves: [...ready.moves.filter(candidate => candidate !== move), existing] };
@@ -142,27 +151,37 @@ test.each(['accepted', 'motion'])('records a verified staged render at %s and cl
     const upstream = { code: 'OUTPUT_STALE', path: 'current.rig', message: 'current.rig: changed rig input' };
     const blocked = withStaleOutputs(dir, current, [upstream, ...(ready.warnings ?? [])],
       { ...forward, moves: [] }, shellWord, new Map(), project, false, EXAMPLE_NOW, {});
-    expect(blocked.moves.map(candidate => candidate.field)).toEqual(['current.rig']);
+    expect(blocked.moves.map(candidate => candidate.field)).toEqual(['current.rig', 'current.direction']);
 
-    const before = readFileSync(join(dir, 'project.json'));
+    const before = readFileSync(recordPath);
     appendFileSync(join(staged, leaf), '\n');
     const rejected = execute(dir, command, env);
     expect(rejected.exitCode).not.toBe(0);
     expect(rejected.stderr.toString()).toContain('changed since next');
-    expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+    expect(readFileSync(recordPath)).toEqual(before);
     expect(treeFiles(dir, 'outputs/motion')).toEqual(retained);
     writeFileSync(join(staged, leaf), receipt);
   }
   assertExit(execute(dir, command, env));
   const after = next(dir);
-  expect(after.stage).toBe(stage);
+  expect(after).toMatchObject({ stage, accepted: false });
+  expect(staleOutputs(after)).toEqual(expectedStale);
   expect(after.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: MOTION }));
+  expect(after.moves.find(candidate => candidate.field === 'current.motion' && candidate.act.includes(`verified ${from}/${leaf}`))).toBeUndefined();
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
   expect(checked).toMatchObject({ ok: true, refusals: [] });
   expect(checked.warnings).not.toContainEqual(expect.objectContaining({ code: MOTION }));
+  expect(checked.warnings).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE' }));
   expect(treeFiles(dir, 'outputs/motion').filter(file => !file.path.endsWith(`/${leaf}`))).toEqual(retained);
-  expect(obj(obj(readJson(join(dir, 'project.json')).current).motion)).toMatchObject({
-    files_sha256: prior.files_sha256, run: { path: `outputs/motion/${leaf}`, sha256: sha256(receipt) },
+  const recorded = readJson(recordPath);
+  expect(recorded.advances).toEqual(original.advances);
+  expect(recorded.signoffs).toEqual(original.signoffs);
+  expect(recorded.plan).toEqual(original.plan);
+  const current = obj(recorded.current);
+  expect(current.direction).toEqual(obj(original.current).direction);
+  expect(obj(current.motion)).toMatchObject({
+    at: new Date(EXAMPLE_NOW).toISOString(), files_sha256: prior.files_sha256,
+    run: { path: `outputs/motion/${leaf}`, sha256: sha256(receipt) },
   });
 });
 

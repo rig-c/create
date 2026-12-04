@@ -52,13 +52,18 @@ function record(dir: string, path = config) {
   expect(result.exit, result.stderr).toBe(0);
 }
 
-function legacyRig(dir: string, retainCheckStamp = true) {
+function recordUnstampedRig(dir: string, retainCheckStamp = true) {
   const staged = join(dir, stage);
-  cpSync(join(dir, rig), staged, { recursive: true });
   const exactCheck = readFileSync(join(staged, checkRun));
   unstampPartsInput(staged);
   if (retainCheckStamp) writeFileSync(join(staged, checkRun), exactCheck);
   record(dir);
+  return exactCheck;
+}
+
+function legacyRig(dir: string, retainCheckStamp = true) {
+  cpSync(join(dir, rig), join(dir, stage), { recursive: true });
+  recordUnstampedRig(dir, retainCheckStamp);
 }
 
 function execute(dir: string, args: string[]) {
@@ -111,29 +116,37 @@ function follow(dir: string, report: NextReport, finding: typeof unstamped) {
   const checked = checkProject(dir, undefined, { now: EXAMPLE_NOW });
   expect(checked.refusals).toEqual([]);
   expect(checked.warnings.map(warning => warning.code)).not.toContain(finding.code);
-  expect(next(dir).warnings?.map(warning => warning.code) ?? []).not.toContain(finding.code);
+  const repaired = next(dir);
+  expect(repaired.warnings?.map(warning => warning.code) ?? []).not.toContain(finding.code);
   expect(json(dir)).toMatchObject({ stage: original.stage, advances: original.advances });
   expect(payload()).toEqual(before);
   expect(arr(currentRig(dir).built_from)).toContainEqual({
     path: 'outputs/parts', sha256: obj(obj(original.current).parts).files_sha256,
   });
+  return repaired;
 }
 
 test.each(['accepted', 'direction'] as const)('next repairs a bound canonical unstamped split rig at %s', stageName => {
   const dir = fixture(stageName);
   const original = next(dir);
-  const exactCheck = readFileSync(join(dir, rig, checkRun));
-  legacyRig(dir);
+  // Registry and source-linked Core can write different reports for the same rig.
+  // Seed the baseline with the producer that will also run the printed repair.
+  produce(dir, config, parts);
+  const exactCheck = recordUnstampedRig(dir);
   expect(readFileSync(join(dir, rig, checkRun))).toEqual(exactCheck);
   expect(json(dir, `${rig}/run.json`).parts_input).toBeUndefined();
   const report = warnOnly(dir, unstamped);
   expect(report.stage).toBe(original.stage);
   expect(report.effective_stage).toBe(original.effective_stage);
-  // The setup re-records the rig, so the existing path can ask for a
-  // downstream compose at either stage. The optional repair leaves that move available.
-  expect(report.moves.some(move => move.field === 'current.direction'
-    && move.command?.includes('rig-parts compose '))).toBe(true);
-  follow(dir, report, unstamped);
+  const repaired = follow(dir, report, unstamped);
+  // The older motion must be rendered and recorded against the re-recorded rig before compose.
+  for (const { moves } of [report, repaired]) {
+    const motion = moves.find(move => move.field === 'current.motion');
+    const command = motion?.runnable_command ?? motion?.command;
+    expect(command).toContain('rigc render --candidate ../rig/check/build --out .');
+    expect(command).toContain(`rig-create record motion ${shellWord(dir)} --from outputs/motion.next`);
+    expect(moves.some(move => (move.runnable_command ?? move.command)?.includes('rig-parts compose '))).toBe(false);
+  }
   expect(readFileSync(join(dir, rig, checkRun))).toEqual(exactCheck);
   expect(json(dir, `${rig}/run.json`).parts_input).toMatchObject({ path: '../parts/rig' });
 }, 60_000);
@@ -219,7 +232,7 @@ test('re-recording the same tied producer inputs keeps the config ambiguity', ()
 
 test('next clears an old repeated config row where the writer can deduplicate the same exact path', () => {
   const dir = fixture();
-  cpSync(join(dir, rig), join(dir, stage), { recursive: true });
+  produce(dir, config, parts);
   record(dir);
   const project = json(dir);
   const node = obj(obj(project.current).rig);

@@ -7,11 +7,12 @@ import partsPackage from '@rig-c/parts/package.json';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { asArray, isObject } from '../src/check.ts';
 import { isRunRecordFile, RIG_BUILD_WRAPPER_PNGS_SINCE, sha256, treeFiles } from '../src/current.ts';
+import { usesDerivedPlan } from '../src/derived-plan.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, materializeFixture, obj } from './fixtures.ts';
+import { arr, materializeFixture, obj, retimeFixture } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 import { stageHistoricalBuildOut } from './rig-producer-fixture.ts';
 
@@ -39,15 +40,11 @@ function publicMotionFixture(dir: string): string {
     record.advances = arr(record.advances).slice(0, 2).map(move => ({ ...obj(move), signoffs_before: [], signoff: null }));
     record.signoffs = [];
     const arrival = obj(arr(record.advances).at(-1));
-    const statuses = new Map(arr(arrival.steps_before).map(obj).map(row => [row.id, row.status]));
-    const arrivedAt = Date.parse(String(arrival.at));
+    const stepsBefore = arr(arrival.steps_before).map(obj);
+    expect(stepsBefore).toContainEqual({ id: 'motion', phase: 'rig', status: 'pending' });
+    const arrivedSteps = new Set(stepsBefore.map(row => row.id));
     const plan = obj(record.plan);
-    plan.steps = arr(plan.steps).map(obj).flatMap(step => {
-      const status = statuses.get(step.id);
-      if (status === undefined) return [];
-      const history = arr(step.status_history).map(obj).filter(event => Date.parse(String(event.at)) <= arrivedAt);
-      return [{ ...step, status, status_history: history }];
-    });
+    plan.steps = arr(plan.steps).map(obj).filter(row => arrivedSteps.has(row.id));
     const post = obj(obj(record.interview).post);
     post.held = false;
     post.date = null;
@@ -55,6 +52,9 @@ function publicMotionFixture(dir: string): string {
       item.guide = null;
       item.history = [];
     }
+    // Leave room for the WARN-era /3 recording after Parts and the rig drafts.
+    retimeFixture(record, Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE), false);
+    expect(usesDerivedPlan(record)).toBeTrue();
   }, 'example-current/project.json');
   for (const kind of ['rig', 'motion', 'direction']) rmSync(join(project, 'outputs', kind), { recursive: true, force: true });
   return realpathSync(project);
@@ -100,8 +100,8 @@ function rigPayload(dir: string) {
   return treeFiles(dir, RIG).filter(file => !isRunRecordFile(file.path));
 }
 
-function next(dir: string): NextReport {
-  const result = nextCommand([dir, '--json'], EXAMPLE_NOW);
+function next(dir: string, now = EXAMPLE_NOW): NextReport {
+  const result = nextCommand([dir, '--json'], now);
   expect(result.exit, result.stderr).toBe(0);
   return JSON.parse(result.stdout) as NextReport;
 }
@@ -117,6 +117,8 @@ test.each(classes)('%s next replays the real build and clears %s', (spec, code) 
   const old = readJson(dir, RUN);
   expect(before.refusals).toEqual([]);
   expect(before.warnings?.map(finding => finding.code)).toContain(code);
+  const staleRig = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' });
+  expect(before.warnings ?? []).not.toContainEqual(staleRig);
   const moves = before.moves.filter(move => move.field === FIELD);
   expect(moves).toHaveLength(1);
   const move = moves[0]!;
@@ -128,10 +130,12 @@ test.each(classes)('%s next replays the real build and clears %s', (spec, code) 
 
   const protectedBefore = spec === 'rig-run/3' ? { files: rigPayload(dir), report: readJson(dir, CHECK_REPORT) } : undefined;
   requireSuccess(['/bin/sh', '-c', command], dir, env, 'printed next command');
-  const after = next(dir);
+  // The printed shell command runs the real CLI on its wall clock.
+  const after = next(dir, Math.max(EXAMPLE_NOW, Date.now()));
   expect(after.stage).toBe(before.stage);
   expect(after.refusals).toEqual([]);
   expect(after.warnings?.map(finding => finding.code) ?? []).not.toContain(code);
+  expect(after.warnings ?? []).not.toContainEqual(staleRig);
   expect(after.moves.find(move => move.field === FIELD)).toBeUndefined();
   const modern = readJson(dir, RUN);
   expect(modern.spec).toBe('rig-run/3');

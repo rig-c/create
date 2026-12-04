@@ -7,7 +7,7 @@ import { optionContext } from '../src/choices.ts';
 import { sha256 } from '../src/current.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { inputCommand } from '../src/inputs.ts';
-import { formatNext, nextCommand, nextProject } from '../src/next.ts';
+import { formatNext, nextCommand, nextProject, type NextMove } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { advanceCommand, stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -19,6 +19,7 @@ import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { clockedCli, gitEnv, ownerChatArgs, run, tempDir, treeDigest } from './helpers.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
+import { stepStatusEntry } from '../src/stage-progress.ts';
 import { testClock } from './clock.ts';
 
 function rewindExample(project: JsonObject, stage: 'motion' | 'direction' = 'direction'): number {
@@ -52,10 +53,17 @@ test('#1131 next restores the composition plan after advancing to direction and 
   const plan = obj(project.plan);
   plan.steps = arr(plan.steps).filter(step => obj(step).phase === 'rig');
   const motion = step(project, 'motion');
-  const start = obj(arr(motion.status_history)[0]);
-  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
-  motion.status = start.status!;
-  motion.status_history = [start];
+  if (motion.status_history !== undefined) {
+    const start = obj(arr(motion.status_history)[0]);
+    expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+    motion.status_history = [start];
+  }
+  if (motion.status_history === undefined) {
+    // Exercise the retained explicit completion gate on the otherwise compact fixture.
+    Object.assign(motion, { does: 'Render the motion.', produces: 'Verified motion frames.', status: 'pending' });
+    motion.status_history = [stepStatusEntry(motion, 'in-progress', 'agent', now - 1)];
+  }
+  motion.status = 'in-progress';
   writeFileSync(recordPath, JSON.stringify(project));
   unlinkSync(join(dir, 'specs/direction/scene.json'));
   unlinkSync(join(dir, 'specs/direction/direction.json'));
@@ -107,7 +115,8 @@ test('#1131 next restores the composition plan after advancing to direction and 
 
   const commands = () => nextProject(dir, now).moves.flatMap(move => move.command ? [move.command] : []);
   const addedRows = () => commands().filter(command => command.startsWith('rig-create plan add '));
-  expect(addedRows()).toEqual([expect.stringContaining('rig-create plan add composition ')]);
+  const addComposition = ['add', 'composition', dir, '--by', 'agent'];
+  expect(addedRows()).toEqual([`rig-create plan ${addComposition.join(' ')}`]);
   expect(nextProject(dir, now)).toMatchObject({ effective_stage: 'direction', refusals: [] });
 
   expect(sceneCommand(['write', dir, '--compose-scene', 'specs/direction/compose-scene.json'], now++).exit).toBe(0);
@@ -126,14 +135,11 @@ test('#1131 next restores the composition plan after advancing to direction and 
       '--does', 'Prepare the synthetic take.', '--produces', 'A looping take.',
       '--rests-on', 'post_composition', '--bar', 'Match the selected choice.'];
   expect(planCommand(planArgs('composition-alias', 7), now++).exit).toBe(0);
-  const [command] = addedRows();
-  expect(command).toContain('rig-create plan add composition ');
-  expect(command).toContain('--phase post --order 8 ');
-  expect(command).toContain('--rests-on post_composition ');
+  expect(addedRows()).toEqual([`rig-create plan ${addComposition.join(' ')}`]);
   expect(() => directionCommand(directionArgs, now)).toThrow(expect.objectContaining({
     code: 'DIRECTION_CITATION', message: expect.stringContaining('plan.steps[composition]'),
   }));
-  expect(planCommand(planArgs('composition', 8), now++).exit).toBe(0);
+  expect(planCommand(addComposition, now++).exit).toBe(0);
 
   expect(addedRows()).toEqual([]);
   expect(commands().some(command => command.startsWith('rig-create direction write '))).toBe(true);
@@ -213,10 +219,7 @@ test('#1189 repicking post_composition omits superseded row text and refuses an 
   const move = report.moves.find(entry => entry.field === 'plan.steps[composition]');
   expect(move?.command).toBeDefined();
   const offered = move!.command!;
-  expect(offered).toContain('--rests-on post_composition');
-  expect(offered).not.toContain(String(superseded.does));
-  expect(offered).not.toContain(String(superseded.produces));
-  expect(offered).not.toContain(String(superseded.bar));
+  expect(offered).toBe(`rig-create plan revise composition ${dir} --by agent --reason '<why this step fits the recorded answer>'`);
 
   // Pasting the offered command directly in a shell refuses before touching project.json.
   testClock.set(now + 1_000);
@@ -277,18 +280,16 @@ test.each([['unrecorded', false], ['recorded', true]] as const)('#1229 next repa
   const durationHint = `${intentPath} has take.duration 4 s. The current post_composition choice has tiled idle.duration 12 s.`;
   const quoteHint = `Update citations.composition.quote from ${JSON.stringify(citation.quote)} to ${JSON.stringify(picked.verbatim)}.`;
   const immediate = JSON.parse(nextCommand([dir, '--json'], now).stdout);
-  expect(immediate.moves[0]).toMatchObject({ field: 'plan.steps[composition]', command: expect.stringContaining('rig-create plan replace composition') });
+  const repair = `rig-create plan revise composition ${dir} --by agent --reason '<why this step fits the recorded answer>'`;
+  expect(immediate.moves[0]).toMatchObject({ field: 'plan.steps[composition]', command: repair });
   expect(immediate.moves.some((move: { command: string | null }) => move.command === rewrite)).toBe(false);
   expect(immediate.direction_intent_follow_up).toEqual({ command: rewrite, act: expect.stringContaining(durationHint) });
   expect(immediate.direction_intent_follow_up.act).toContain(quoteHint);
   const afterPick = nextCommand([dir], now).stdout;
-  expect(afterPick.indexOf('rig-create plan replace composition')).toBeLessThan(afterPick.indexOf(durationHint));
+  expect(afterPick.indexOf(repair)).toBeLessThan(afterPick.indexOf(durationHint));
   expect(afterPick.indexOf(durationHint)).toBeLessThan(afterPick.indexOf(rewrite));
 
-  const previous = step(project, 'composition');
-  expect(planCommand(['replace', 'composition', dir, '--by', 'agent', '--phase', 'post', '--order', String(previous.order),
-    '--does', 'Use the tiled composition.', '--produces', 'A 12-second take.', '--rests-on', 'post_composition',
-    '--bar', 'Match the cited composition.'], now++).exit).toBe(0);
+  expect(planCommand(['revise', 'composition', dir, '--by', 'agent', '--reason', 'The step now uses the chosen 12-second take.'], now++).exit).toBe(0);
 
   const sourcePath = 'specs/direction/compose-scene.json';
   const beforeScene = nextProject(dir, now);
@@ -394,7 +395,7 @@ test('#1228 DIRECTION_COMPOSE_CHOICE_MISMATCH and next name the accepted post_co
   expect(authorMove?.act).toContain(setPath);
 });
 
-test('#1230 next offers step-status composition done only after direction output is recorded', () => {
+test('#1230 next offers explicit composition done only after direction output is recorded', () => {
   const dir = join(tempDir(), 'project');
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -403,9 +404,8 @@ test('#1230 next offers step-status composition done only after direction output
   delete obj(project.current).direction;
   const postSteps = arr(obj(project.plan).steps).map(obj).filter(entry => entry.phase === 'post');
   expect(postSteps.map(entry => entry.id)).toEqual(['composition']);
-  const compositionStep = postSteps[0]!;
-  compositionStep.status = 'pending';
-  delete compositionStep.status_history;
+  Object.assign(postSteps[0]!, { does: 'Prepare the chosen composition.', produces: 'A looping take.', status: 'pending' });
+  delete postSteps[0]!.status_history;
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
   renameSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.saved'));
   unlinkSync(join(dir, 'specs/direction/scene.json'));
@@ -417,9 +417,9 @@ test('#1230 next offers step-status composition done only after direction output
   const sourcePath = 'specs/direction/compose-scene.json';
   const intentPath = 'specs/direction/intent.json';
 
-  const afterInProgress = nextProject(dir, now);
-  expect(afterInProgress.moves.some(move => move.command === doneCommand)).toBe(false);
-  expect(afterInProgress.moves).toContainEqual(expect.objectContaining({
+  const beforeScene = nextProject(dir, now);
+  expect(beforeScene.moves.some(move => move.command === doneCommand)).toBe(false);
+  expect(beforeScene.moves).toContainEqual(expect.objectContaining({
     command: `rig-create scene write ${dir} --compose-scene ${sourcePath}`,
   }));
 
@@ -443,11 +443,17 @@ test('#1230 next offers step-status composition done only after direction output
   expect(afterCompose.moves).toContainEqual(expect.objectContaining({
     command: `rig-create record direction ${dir} --from outputs/direction.next --direction specs/direction/direction.json`,
   }));
+  expect(() => advanceCommand(['accepted', dir], now)).toThrow(expect.objectContaining({
+    code: 'ADVANCE_ACCEPTED_INCOMPLETE', message: expect.stringContaining('current.direction is absent'),
+  }));
 
   expect(recordCommand(['direction', dir, '--from', 'outputs/direction.next', '--direction', 'specs/direction/direction.json'], now++).exit).toBe(0);
   const afterRecorded = nextProject(dir, now);
   expect(afterRecorded.moves.some(move => move.command === doneCommand)).toBe(true);
-
+  expect(stepStatusCommand(['composition', 'done', dir, '--by', 'agent'], now++).exit).toBe(0);
+  const completed = step(read('project.json'), 'composition');
+  expect(completed.status).toBe('done');
+  expect(arr(completed.status_history).map(event => obj(event).status)).toEqual(['in-progress', 'done']);
 });
 
 test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['post_timing', 'timing']] as const)('#1252 a %s answer newer than the recorded take blocks done and asks for a new take', (ask, stepId) => {
@@ -456,8 +462,10 @@ test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['po
   else copyLegacyCurrentExample(dir);
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   const project = read('project.json');
-  if (ask === 'post_composition') rewindExample(project);
-  else {
+  if (ask === 'post_composition') {
+    rewindExample(project);
+    Object.assign(step(project, 'composition'), { does: 'Prepare the chosen composition.', produces: 'A looping take.' });
+  } else {
     // Keep the original three-answer plan and take at the recorded historical post boundary.
     const advances = arr(project.advances).map(obj);
     const arrival = advances.findIndex(move => move.order === 'split' && move.stage === 'post');
@@ -481,8 +489,11 @@ test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['po
   let now = Date.parse(String(obj(arr(project.advances).at(-1)).at)) + 120_000;
   expect(stepStatusCommand([stepId, 'in-progress', dir, '--by', 'agent'], now++).exit).toBe(0);
   const doneCommand = `rig-create step-status ${stepId} done ${dir} --by agent`;
+  const takeFields = ['current.direction', CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH];
+  const refreshesTake = (move: NextMove) => takeFields.includes(move.field) && !move.command?.startsWith('rig-create job open ');
   const before = nextProject(dir, now);
   expect(before.refusals, formatNext(before)).toEqual([]);
+  expect(before.moves.some(refreshesTake), formatNext(before)).toBe(false);
   expect(before.moves.some(move => move.command === doneCommand), formatNext(before)).toBe(true);
 
   const options = read(`evidence/interview/${ask}.json`);
@@ -509,8 +520,7 @@ test.each([['post_composition', 'composition'], ['camera_depth', 'camera'], ['po
   expect(obj(read('project.json').current).direction).toEqual(oldTake);
   expect(after.refusals, formatNext(after)).toEqual([]);
   expect(after.moves.some(move => move.command === doneCommand), formatNext(after)).toBe(false);
-  expect(after.moves.some(move => move.field === 'current.direction' || move.field === CURRENT_SCENE_PATH
-    || move.field === CURRENT_DIRECTION_PATH), formatNext(after)).toBe(true);
+  expect(after.moves.some(refreshesTake), formatNext(after)).toBe(true);
 });
 
 test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FILE, and INTERVIEW_INCOMPLETE fix names the interview writers', () => {
@@ -635,10 +645,6 @@ test('#1235 Motion before direction and Parts scene after entry name only requir
   withDirectionPlan.interview = full.interview!;
   withDirectionPlan.inputs = full.inputs!;
   withDirectionPlan.plan = full.plan!;
-  for (const postStep of arr(obj(withDirectionPlan.plan).steps).map(obj).filter(entry => entry.phase === 'post')) {
-    postStep.status = 'in-progress';
-    postStep.status_history = arr(postStep.status_history).slice(0, 1);
-  }
   writeFileSync(recordPath, JSON.stringify(withDirectionPlan));
   unlinkSync(join(dir, 'specs/direction/compose-scene.json'));
 

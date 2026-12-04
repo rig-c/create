@@ -146,6 +146,12 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
   const project = JSON.parse(readFileSync(recordPath, 'utf8')) as JsonObject;
   const current = obj(project.current);
   const advances = arr(project.advances).map(obj);
+  // Exercise adoption on the earlier workflow, which can reuse a retained numbered rig.
+  const oldSteps = arr(advances.at(-1)?.steps_before).map(obj);
+  delete project.created_at;
+  for (const row of arr(obj(project.plan).steps).map(obj)) {
+    if (row.phase === 'rig') row.status = oldSteps.find(snapshot => snapshot.id === row.id)?.status ?? 'pending';
+  }
   const motionArrival = advances.findIndex(move => move.order === PROJECT_STAGE_ORDER && move.stage === 'motion');
   if (motionArrival < 0) throw new Error('worked example has no canonical motion arrival');
   project.stage = 'motion';
@@ -167,16 +173,18 @@ test('#1114 next offers adoption and a render from the adopted rig when current-
     binding.sha256 = sha256(bytes);
   }
   for (const step of arr(obj(project.plan).steps).map(obj)) {
-    if (step.phase !== 'post') continue;
+    if (step.phase !== 'post' || !Array.isArray(step.status_history)) continue;
     step.status = 'in-progress';
     step.status_history = arr(step.status_history).slice(0, 1);
   }
   // This scenario needs its first render. Retain the writer's start event.
   const motion = step(project, 'motion');
-  const start = obj(arr(motion.status_history)[0]);
-  expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
-  motion.status = start.status!;
-  motion.status_history = [start];
+  if (Array.isArray(motion.status_history)) {
+    const start = obj(motion.status_history[0]);
+    expect(start).toMatchObject({ from_status: 'pending', status: 'in-progress' });
+    motion.status_history = [start];
+  }
+  motion.status = 'in-progress';
   delete current.motion;
   delete current.direction;
   rmSync(join(dir, 'specs/motion/loop-seam.json'), { force: true });

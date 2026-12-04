@@ -560,7 +560,7 @@ export const PLANNED_RIG_PHYSICS_UNDECLARED = 'PLANNED_RIG_PHYSICS_UNDECLARED';
 export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
 export const PLANNED_RIG_PHYSICS_UNAVAILABLE = 'PLANNED_RIG_PHYSICS_UNAVAILABLE';
 
-export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Step, requireDeclaration: boolean): Finding | undefined {
+export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Pick<Step, 'record'>, requireDeclaration: boolean): Finding | undefined {
   const required = step.record.physics_required;
   const path = PHYSICS_PLAN_PATH;
   if (requireDeclaration && typeof required !== 'boolean') {

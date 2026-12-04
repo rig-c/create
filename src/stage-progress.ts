@@ -6,6 +6,7 @@ import { currentShapeFindings, isCurrentProject } from './current.ts';
 import { DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
+import { derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, STAGE_VALUES, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
 import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from './amend.ts';
@@ -326,11 +327,18 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
     missing.push(`effective stage is ${from}; complete the work and run rig-create advance ${requiredStage}`);
   }
   if (!noPost) {
+    const derived = usesDerivedPlan(ctx.project);
+    const statusOf = derived && (forwardWrite || move === undefined)
+      ? derivedStatusReader(ctx.dir, ctx.project, Number.isFinite(at) ? at : Infinity,
+        { items: ctx.items, checked: ctx, reopens, requirePostHistory: true }) : undefined;
     const steps = forwardWrite || move === undefined ? ctx.steps.map(step => step.record) : asArray(move.steps_before);
     for (const step of steps.filter(isObject)) {
-      if (step.phase === 'post' && step.status !== 'done') {
+      const status = statusOf ? statusOf(step) : step.status;
+      if (step.phase === 'post' && status !== 'done') {
         const id = String(step.id);
-        missing.push(`plan.steps[${id}].status is ${String(step.status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
+        missing.push(derivedStepKind(ctx.project, step)
+          ? `plan.steps[${id}].status is ${String(status ?? 'pending')}; rebuild and record the current direction for the plan`
+          : `plan.steps[${id}].status is ${String(status ?? 'pending')}; finish the step and use rig-create step-status ${id} <next-status> --by agent through done`);
       }
     }
     const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;

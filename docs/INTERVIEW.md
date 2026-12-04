@@ -78,6 +78,13 @@ when `motion` advances directly to `accepted`.
   constraints in-progress`, revise the declaration, then build, check and
   record the rig before marking the row done again.
 
+For projects created on or after `DERIVED_PLAN_SINCE`, follow the short
+`plan add <id> --by agent` moves from `next` for standard rows. Create
+supplies their phase, order and answer links. Describe the work and expected
+result once in the step plan. Record the current output to complete the
+covered rows. If an input change or a reset makes the output stale, rebuild
+and record it again. Earlier projects keep their recorded status workflow.
+
 ```
 rig-create plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]...
 rig-create plan feedback <step> [<project dir>] --words-file <file> --by <who said it>

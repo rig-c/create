@@ -636,7 +636,11 @@ test.each(['in-progress', 'at-checkpoint'])('a current step with a legacy enable
   testClock.reset();
   const dir = fixture(project => {
     const row = step(project, 'assemble');
-    const at = obj(arr(row.status_history)[0]).at as string;
+    // Carry the old checkpoint on an explicit row in a new current record.
+    const historical = JSON.parse(readFileSync(join(import.meta.dir, 'fixtures/legacy-current-example/project.json'), 'utf8')) as JsonObject;
+    const { does, produces, bar } = step(historical, 'assemble');
+    Object.assign(row, { does, produces, bar });
+    const at = new Date(Date.parse(String(row.drafted_at)) + 1000).toISOString();
     row.checkpoint_proposed = true;
     row.checkpoint = { delegated: false, by: 'owner', at, value: true, verbatim: 'Inspect the assembled parts.' };
     for (const signoff of arr(project.signoffs).filter(isObject)) {

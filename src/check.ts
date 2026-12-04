@@ -1,4 +1,6 @@
 import { checkCandidateReceipts } from './candidate-check.ts';
+import { shellWord } from './shell-word.ts';
+import { derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
 import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
@@ -70,10 +72,10 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentKind } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
-import { currentAdvanceOutputFinding } from './job-advance.ts';
+import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { withProjectRestore } from './project-carry.ts';
 import {
@@ -539,13 +541,15 @@ export const PLANNED_STEP_OUTPUTS_SINCE = '2026-12-03T18:00:00Z';
 type DeclaredStepOutput =
   | { id: 'seethrough'; boundLayers: string | undefined }
   | { id: 'motion'; stale: boolean }
-  | { id: typeof PHYSICS_PLAN_STEP; step: Step; requireDeclaration: boolean };
+  | { id: typeof PHYSICS_PLAN_STEP; step: Pick<Step, 'record'>; requireDeclaration: boolean }
+  | { id: 'current'; kind: CurrentKind; steps: readonly JsonObject[];
+      checked: Pick<CheckReport, 'refusals' | 'warnings' | 'bound_layers'> };
 
 /**
  * Undefined means the declared output meets this row's evidence requirement.
  * Callers supply the verified Layers binding and any motion staleness from the
  * surrounding check. The caller decides when to check and how to date a finding.
- * For completion readiness, pass requireDeclaration: true for constraints.
+ * Current output groups also need a live binding and the evidence for their declared rows.
  */
 export function declaredStepOutputFinding(dir: string, project: JsonObject, output: DeclaredStepOutput): Finding | undefined {
   switch (output.id) {
@@ -569,15 +573,40 @@ export function declaredStepOutputFinding(dir: string, project: JsonObject, outp
     }
     case PHYSICS_PLAN_STEP:
       return plannedRigPhysicsFinding(dir, project, output.step, output.requireDeclaration);
+    case 'current': {
+      const { kind, steps, checked } = output;
+      const path = `current.${kind}`;
+      const invalid = checked.refusals.find(finding => finding.path === path
+        || finding.path.startsWith(`${path}.`) || finding.path.startsWith(`${outputRoot(kind)}/`));
+      if (invalid) return invalid;
+      const binding = boundAdvanceOutputFinding(dir, project, kind, 'complete plan work', checked);
+      if (binding) return binding;
+      if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {
+        const inputs = { dir, project, refusals: [], warnings: [] };
+        const boundLayers = checked.bound_layers ?? checkPreparedInputs(inputs, true, checkInputs(inputs, true)).boundLayers;
+        return declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
+      }
+      if (kind === 'motion') return declaredStepOutputFinding(dir, project, { id: 'motion', stale: false });
+      const constraints = kind === 'rig' ? steps.find(step => step.id === PHYSICS_PLAN_STEP) : undefined;
+      if (constraints) return declaredStepOutputFinding(dir, project, {
+        id: PHYSICS_PLAN_STEP, step: { record: constraints }, requireDeclaration: true,
+      });
+      return;
+    }
   }
 }
 
-function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[]): string {
+function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[], statusOf?: StepStatusReader): string {
   const current = isObject(project.current) ? project.current : {};
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  const done = (step: JsonObject) => {
+    const kind = derivedStepKind(project, step);
+    // Record-only readers interpret the cursor without opening producer files.
+    return kind ? (statusOf ? statusOf(step) === 'done' : isObject(current[kind])) : step.status === 'done';
+  };
   if (stage === 'parts' && hasStageOrder(project) && !isObject(current.parts)) {
     const partsSteps = steps.filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
-    const completed = partsSteps.some(step => step.id === 'assemble') && partsSteps.every(step => step.status === 'done');
+    const completed = partsSteps.some(step => step.id === 'assemble') && partsSteps.every(done);
     const pending = items.some(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'interview'
       && pendingInterviewOptions(item) !== undefined);
     if (!completed && (pending || silentInterviewItems(project, items, 'interview').length > 0)) return 'interview';
@@ -585,7 +614,8 @@ function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: rea
   if (stage === 'rigging') return 'rigging-interview';
   if (stage === 'motion') {
     return isObject(current.rig) && !steps.some(step => step.phase === 'rig'
-      && stageOfStep('rig', String(step.id)) === 'rigging' && step.status !== 'done')
+      && !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')
+      && stageOfStep('rig', String(step.id)) === 'rigging' && !done(step))
       ? 'rig-review' : 'rigging';
   }
   if (stage === 'direction') {
@@ -593,14 +623,14 @@ function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: rea
     const openChoice = items.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id))
       && (!answered(item.state) || pendingInterviewOptions(item) !== undefined));
     if (openChoice || (currentPath && currentStepPlan(project, 'direction') === undefined)) return 'post-interview';
-    return isObject(current.direction) && !steps.some(step => step.phase === 'post' && step.status !== 'done')
+    return isObject(current.direction) && !steps.some(step => step.phase === 'post' && !done(step))
       ? 'direction-review' : 'post';
   }
   return stage;
 }
 
 /** Interpret the stored cursor for historical phase readers, before pause and amendment handling. */
-export function interpretProjectStage(project: JsonObject, items: readonly Item[]): string | undefined {
+export function interpretProjectStage(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader): string | undefined {
   const raw = project.stage;
   if (!canonicalProjectStage(raw) || typeof raw !== 'string') return undefined;
   if (!isProjectStage(raw)) return raw;
@@ -610,11 +640,11 @@ export function interpretProjectStage(project: JsonObject, items: readonly Item[
   const currentValues = matchesStageValues(project.stage_values, STAGE_VALUES);
   // A step-status write can translate the cursor without changing its last historical move.
   if (latest && canonicalProjectStage(latest.stage) === raw) {
-    if (latest.order === PROJECT_STAGE_ORDER) return stepCursorSubstage(project, raw, items);
+    if (latest.order === PROJECT_STAGE_ORDER) return stepCursorSubstage(project, raw, items, statusOf);
     if (currentValues) return asString(latest.stage) ?? raw;
   }
   const stepCursor = raw === 'motion' || raw === 'direction' || currentValues;
-  return stepCursor ? stepCursorSubstage(project, raw, items) : raw;
+  return stepCursor ? stepCursorSubstage(project, raw, items, statusOf) : raw;
 }
 
 /**
@@ -831,6 +861,11 @@ function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: b
   const previousEdits = new Map(replaced.map(entry => [(entry.step as JsonObject).id, entry]));
   for (const step of ctx.steps) {
     const { path, record } = step;
+    const derived = derivedPlanFields(ctx.project, step.id);
+    if (derived && record.does === undefined && record.produces === undefined
+      && Object.entries(derived).some(([key, value]) => JSON.stringify(record[key]) !== JSON.stringify(value))) {
+      ctx.refusals.push({ code: 'PLAN_STEP_INVALID', path, message: `${path}: restore the derived row with plan replace and record any owner policy with plan bar-amend` });
+    }
     // An interview-answer amendment cuts only the approvals of steps resting on the changed answer.
     const stepEvents = stepLapseEvents(events, record.rests_on);
     const approving: Ctx = stepEvents.length === events.length ? ctx
@@ -1132,11 +1167,13 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const postItems = items.filter(i => i.kind === 'post');
   const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
   const amendedFrom = Math.min(...amendments.map(a => stageIndex(a.stage)));
-  const interpretedStage = interpretProjectStage(project, items) ?? stage;
+  const statusOf = !options.recordPublication && usesDerivedPlan(project)
+    ? derivedStatusReader(dir, project, options.now, { items, reopens }) : undefined;
+  const interpretedStage = interpretProjectStage(project, items, statusOf) ?? stage;
   const pause = asArray(project.pauses).at(-1);
   const pauseOrigin = stage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
     && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
-  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(project, pauseOrigin, items)
+  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(project, pauseOrigin, items, statusOf)
     : stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
     ? firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost)
     : interpretedStage;
@@ -1170,14 +1207,17 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkAskCoverage(ctx);
   const needsStepOutputs = currentPath && (isCurrentProject(project) || matchesStageValues(project.stage_values, STAGE_VALUES));
   const numberedOutputs = hasNumberedOutputs(project);
+  const derivedKind = (step: Step) => statusOf ? derivedStepKind(project, step.record) : undefined;
+  const stepStatus = (step: Step) => statusOf?.(step.record) ?? step.record.status;
   const outputSteps = needsStepOutputs ? steps.filter(step => {
     if (step.phase !== 'rig' || !['seethrough', 'motion', PHYSICS_PLAN_STEP].includes(step.id)) return false;
     const transition = asArray(step.record.status_history).at(-1);
     // Adopting or rebuilding a numbered output does not rewrite its old step history.
-    return !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA)
+    return derivedKind(step) !== undefined || !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA)
       || replaced.some(entry => entry.action === 'removed' && isObject(entry.step) && entry.step.id === step.id && entry.at === step.record.drafted_at);
   }) : [];
-  const done = (id: string): Step | undefined => outputSteps.find(step => step.id === id && step.record.status === 'done');
+  const explicitDone = (id: string): Step | undefined => outputSteps.find(step => step.id === id
+    && derivedKind(step) === undefined && step.record.status === 'done');
   const move = options.forwardWrite ? asArray(project.advances).at(-1) : undefined;
   const from = !options.recordPublication && isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage
     && isProjectStage(move.from_stage) && move.from_stage !== PAUSED_STAGE ? STAGE_VALUES.indexOf(move.from_stage) : -1;
@@ -1196,22 +1236,33 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     return doneAt >= since || (advanceAt >= since && crosses(completed.id)) ? refusals : warnings;
   };
   for (const step of outputSteps) {
-    if (step.record.status === 'done' || !crosses(step.id)) continue;
+    if (!crosses(step.id)) continue;
+    const status = stepStatus(step) ?? 'pending';
+    if (status === 'done') continue;
     const path = `${step.path}.status`;
+    const kind = derivedKind(step);
+    const finish = kind === 'motion'
+      ? `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`
+      : kind === 'parts'
+        ? `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`
+      : kind ? `Complete the declared evidence and record current.${kind} before advancing.`
+      : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
     (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,
-      message: `${path}: ${step.id} is ${String(step.record.status ?? 'pending')}. Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.` });
+      message: `${path}: ${step.id} is ${String(status)}. ${finish}` });
   }
   const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
-  const layersDone = done('seethrough');
+  const layersDone = explicitDone('seethrough');
+  const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
+  const recordedParts = isObject(project.current) && isObject(project.current.parts);
   // The Layers gate needs the verified painting up front. Keep input findings
   // in their existing position in the report.
   const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
   const transparent = checkInputs(inputFindings, !options.recordPublication);
   const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
-    : checkPreparedInputs(ctx, layersDone !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
+    : checkPreparedInputs(ctx, layersDone !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
       transparent, options.onLayerInputPaths !== undefined);
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
-  if (!options.recordPublication && layersDone) {
+  if (!options.recordPublication && (layersDone || (derivedLayers && recordedParts))) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
     if (finding) outputFindings(layersDone).push(finding);
   }
@@ -1243,10 +1294,11 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         refusals.push(...warnings.splice(membership, 1));
       }
     }
-    const motionDone = done('motion');
+    const motionDone = explicitDone('motion');
     const current = isObject(project.current) ? project.current : {};
-    const recordedMotionNeedsCheck = rigWork && current.motion !== undefined
-      && steps.some(step => step.id === 'motion' && step.phase === 'rig');
+    const recordedMotionNeedsCheck = (rigWork && current.motion !== undefined
+      && steps.some(step => step.id === 'motion' && step.phase === 'rig'))
+      || (isObject(current.motion) && outputSteps.some(step => step.id === 'motion' && derivedKind(step) === 'motion'));
     if (motionDone || recordedMotionNeedsCheck) {
       const stale = motionDone !== undefined && crosses('motion')
         && warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.motion');
@@ -1255,12 +1307,13 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
     if (constraints) {
-      const constraintsDone = done(PHYSICS_PLAN_STEP);
+      const constraintsDone = explicitDone(PHYSICS_PLAN_STEP);
       const transition = asArray(constraints.record.status_history).at(-1);
       const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
       const finding = declaredStepOutputFinding(dir, project, {
         id: PHYSICS_PLAN_STEP, step: constraints,
-        requireDeclaration: constraintsDone !== undefined || reopened || (rigWork && current.rig !== undefined),
+        requireDeclaration: constraintsDone !== undefined || reopened || (rigWork && current.rig !== undefined)
+          || (derivedKind(constraints) === 'rig' && isObject(current.rig)),
       });
       if (finding) outputFindings(constraintsDone).push(finding);
     }
@@ -1275,6 +1328,16 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         refusals.push({ code: 'JOB_PUBLICATION_INVALID', path: 'current.motion',
           message: 'current.motion: render and record motion after the amendment before advancing to direction' });
       }
+    }
+  }
+  if (statusOf && options.forwardWrite && currentPath) {
+    const move = asArray(project.advances).at(-1);
+    const kind = stage === 'rigging' ? 'parts' : stage === 'direction' ? 'motion' : undefined;
+    if (kind && isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage
+      && steps.some(({ record }) => derivedStepKind(project, record) === kind && statusOf(record) !== 'done')
+      && !refusals.some(finding => finding.code === 'JOB_PUBLICATION_INVALID' && finding.path === `current.${kind}`)) {
+      refusals.push({ code: 'JOB_PUBLICATION_INVALID', path: `current.${kind}`,
+        message: `current.${kind}: the plan needs fresh valid output before advancing to ${stage}; rebuild and run rig-create record ${kind}` });
     }
   }
   if (!options.recordPublication && currentPath && stage === 'accepted') {

@@ -34,7 +34,7 @@ export function currentAdvanceOutputFinding(
   }
 }
 
-function boundAdvanceOutputFinding(
+export function boundAdvanceOutputFinding(
   dir: string,
   project: JsonObject,
   kind: CurrentKind,

@@ -2,12 +2,20 @@
   "schema": "rig-create/structure-decisions@0",
   "target": {
     "subject": "current.parts",
+<<<<<<<< HEAD:templates/example-current/evidence/structure/current-parts/00e526a1ba82abf492b3fd18e935aaea4c26eac8b811358b9a7c16069c9d3f5b.json
     "record_sha256": "00e526a1ba82abf492b3fd18e935aaea4c26eac8b811358b9a7c16069c9d3f5b",
+========
+    "record_sha256": "6820ba36526c2e285f7fa510a0f2ab59c76e2e0f34d30e896d6d1ae17c318346",
+>>>>>>>> origin/naru/1373-plan-steps-repeat-the-plan-document-and:templates/example-current/evidence/structure/current-parts/6820ba36526c2e285f7fa510a0f2ab59c76e2e0f34d30e896d6d1ae17c318346.json
     "files_sha256": "8086da1cca9944f02b9a2b838c3430e1f8069519661c0df6f33c692c5611ae74"
   },
   "run": {
     "path": "outputs/parts/run.json",
+<<<<<<<< HEAD:templates/example-current/evidence/structure/current-parts/00e526a1ba82abf492b3fd18e935aaea4c26eac8b811358b9a7c16069c9d3f5b.json
     "sha256": "ceaa9f8c24106e2734b5a62a9a6decb554dda44378b9e5e2b66955bfc966ded8"
+========
+    "sha256": "68954f1fc5e860feb0c353ac59dd2bae2a31390ca2b22bb79f7c3c830506bc7b"
+>>>>>>>> origin/naru/1373-plan-steps-repeat-the-plan-document-and:templates/example-current/evidence/structure/current-parts/6820ba36526c2e285f7fa510a0f2ab59c76e2e0f34d30e896d6d1ae17c318346.json
   },
   "config": {
     "path": "specs/rig/assemble.json",

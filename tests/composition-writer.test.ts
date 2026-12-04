@@ -292,6 +292,8 @@ test('next carries the canvas clipping retry into a composition-only rebuild', (
   const project = f.read('project.json');
   // Re-recording the same rig bytes changes the option context, but leaves the derived scene identical.
   obj(obj(project.current).rig).at = new Date(f.now - 20_000).toISOString();
+  // Keep the unchanged motion fresh against the re-recorded rig to isolate the direction retry.
+  obj(obj(project.current).motion).at = new Date(f.now - 19_000).toISOString();
   f.put('project.json', project);
   const next = f.next();
   const move = next.moves.find(entry => entry.field === 'current.direction');

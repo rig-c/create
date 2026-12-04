@@ -2028,6 +2028,28 @@ restarted record carries exactly the refusals a fresh `init` record carries
 A valid retained withdrawal explains the original matching event snapshot.
 Use `step-status` to finish any legacy unfinished step.
 
+A typed (`rig-create/bar-amendment@2`) entry is written in the key order
+`schema`, `step`, `rule`, `supersedes`, `sha256`, `generation`,
+`amended_bar`, `by`, `at`, `reason`, `verbatim`. `supersedes` is optional
+and, when present, follows `rule`. It names the step's active owner rule
+by `step`, `sha256` and `generation`, in that key order. With a rule the
+entry replaces that rule; with `rule: null` it withdraws it. A null rule
+without `supersedes` is `BAR_AMENDMENT_INVALID`, and a version-one entry
+never carries `supersedes`. The active rule of a step id is the latest
+rule in its chain that no later entry superseded. It binds the generation
+it was written at, and each later generation that `plan revise` or
+`plan replace` carried it to with a `plan.bar_carries` reference (`step`,
+`sha256`, `generation`, `carries`). A carry copies nothing; the rule, the
+owner's words, the reason and the time stay in the original entry. A typed
+entry without `supersedes`, and a journal without carries, read as before:
+the rule binds only its own step hash and generation. `advance accepted`
+records `owner_rules`, one row per typed rule. Each row gives the rule,
+its entry, its words and its state. An `active` rule carries an
+`outcome` (`PASS`, `FAIL` or `SKIP`) or the finding `code`. A `replaced`
+rule names the entry in `replaced_by`. A `withdrawn` rule names
+`withdrawn_by` and cites the owner's words in `words`. An `inactive` rule
+is not bound to the step's current generation.
+
 ## Publication generations
 
 | Code | Meaning and remedy |

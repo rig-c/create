@@ -869,8 +869,7 @@ cannot be compared pixel for pixel.
 
 An unfinished current-path rig, motion or direction step can opt in to a
 typed Parts visible-sway bar with `plan bar-amend --rule-file <json>` alongside
-the operator, reason, owner quote and bar wording. The rule is bound to the
-step's current digest and generation. Its fields are `spec`
+the operator, reason, owner quote and bar wording. Its fields are `spec`
 (`rig-parts-visible-sway/1`), `metric` (`peak_to_peak_tip_minus_root_x`),
 `unit` (`output_px`), `comparator` (`gte`), `threshold_px` (strictly above
 0.5), and `subject` with `part`, `slot`, `attachment` and optional
@@ -878,6 +877,17 @@ step's current digest and generation. Its fields are `spec`
 threshold in the bound report. A measured reading appears with its value
 and threshold in acceptance and handoff. A SKIP carries the producer's
 reason as unmeasured.
+
+The owner's rule stays with the step id until the owner's words replace or
+withdraw it. `plan revise` and `plan replace` carry it to the step's new
+generation and print the rule they carried. To replace it, run
+`plan bar-amend <id> --supersedes <step>:<sha256>:<generation> --rule-file <json>`
+with the owner's words. To withdraw it, use `--withdraw` in place of
+`--rule-file`. A revise or replace that leaves the step on an output whose
+Parts check does not read the rule's subject is refused, and so is a
+remove of the step. The acceptance record lists every owner rule in
+`owner_rules`. An active rule shows its outcome. A replaced rule names the
+entry that replaced it. A withdrawn rule cites the owner's words.
 
 [parts-compose]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615

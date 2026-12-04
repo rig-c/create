@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from './check-reads.ts';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
 import { literalFile } from './choices.ts';
@@ -13,6 +14,7 @@ import { staleSignoffAnswer } from './signoff-answers.ts';
 import { readProject } from './feedback.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
+import { MOTION_PLAN_FACTS_SINCE, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
 import { OWNER_CHAT_SOURCE, ownerChatFinding } from './owner-chat.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, BASELINE_PATHS, commitToolWrite, trackedProjectStepPaths } from './project-step-commit.ts';
@@ -88,6 +90,12 @@ export function checkStepPlans(
       refusals.push({ code: 'STEP_PLAN_INVALID', path, message: `${path}: a step plan is {schema: "${STEP_PLAN_SCHEMA}", step (${PLAN_STEPS.join(', ')}), path inside the project, sha256, bytes, inputs [{path, sha256}], by, at, feedback []}; restore the writer's record or propose the plan again with plan propose` });
       return;
     }
+    if (entry.motion_facts !== undefined && (entry.step !== 'motion' || !validMotionPlanFacts(entry.motion_facts))) {
+      (Date.parse(entry.at) < Date.parse(MOTION_PLAN_FACTS_SINCE) ? warnings : refusals).push({
+        code: 'STEP_PLAN_MOTION_FACTS_INVALID', path: `${path}.motion_facts`,
+        message: `${path}.motion_facts: expected a motion proposal with finite idle fps of at least 1, positive ordered period bounds, or both; restore the proposal or use plan propose motion with the idle flags`,
+      });
+    }
     entry.feedback.forEach((feedback, index) => {
       const feedbackPath = `${path}.feedback[${index}]`;
       if (!isObject(feedback)) {
@@ -141,21 +149,53 @@ function planText(dir: string, path: string): string | undefined {
   try { return readFileSync(join(dir, path), 'utf8'); } catch { return undefined; }
 }
 
+const idleFactFlags = ['--idle-fps', '--idle-period-min', '--idle-period-max'] as const;
+
 export const STEP_PLAN_HELP = `plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]... [--json]
+  For motion only: [--idle-fps <fps>] [--idle-period-min <seconds> --idle-period-max <seconds>]
   Record one plan for a whole step (${PLAN_STEPS.join(', ')}): what the agent will do across the figure and why.
   The file stays in the project folder (relative paths resolve against it); the record binds its sha256
   and the sha256 of each registered input and --input.
-  Proposing again appends a new entry; the latest entry per step is current. Same bytes and inputs are a no-op.
+  Core render requires at least 1 fps. The idle period bounds are inclusive.
+  A changed plan, its inputs or its idle facts appends a new proposal.
 plan feedback <step> [<project dir>] --words-file <file> --by <who said it> --said-at <ISO> --relayed-by <operator>
-  [--comment-id <Review comment id>] [--sha256 <plan sha256>] [--json]
-  Attach the person's words to the current plan (or the plan with --sha256). Without --comment-id the words are
+  [--comment-id <Review comment id>] [--proposal <index>:<sha256> | --sha256 <Markdown sha256>] [--json]
+  Attach the person's words to the current plan or the named proposal. Use --proposal from next to identify
+  an exact proposal when the same Markdown has differing idle facts. Without --comment-id the words are
   relayed owner chat; with it they are a Review comment. Feedback is discussion: no writer waits for it.`;
+
+function feedbackProposal(project: JsonObject, step: PlanStep, plans: JsonObject[], locator?: string, markdownSha?: string): JsonObject | undefined {
+  if (locator !== undefined) {
+    const match = /^(0|[1-9]\d*):([a-f0-9]{64})$/.exec(locator);
+    const index = Number(match?.[1]);
+    if (!match || !Number.isSafeInteger(index) || markdownSha !== undefined) {
+      refuse('PLAN_OPTION_INVALID', 'interview.step_plans: use --proposal <index>:<sha256> or --sha256 <Markdown sha256>', USAGE_EXIT);
+    }
+    const target = plans[index];
+    return isObject(target) && target.schema === STEP_PLAN_SCHEMA && target.step === step
+      && stepPlanProposalHash(target) === match[2] ? target : undefined;
+  }
+  if (markdownSha === undefined) return currentStepPlan(project, step);
+  const matches = plans.filter(entry => isObject(entry) && entry.schema === STEP_PLAN_SCHEMA && entry.step === step && entry.sha256 === markdownSha);
+  const latest = matches.at(-1);
+  const facts = (entry: JsonObject | undefined) => {
+    const value = entry?.motion_facts;
+    return validMotionPlanFacts(value) ? value : undefined;
+  };
+  if (step === 'motion' && matches.some(entry => !isDeepStrictEqual(facts(entry), facts(latest)))) {
+    const choices = matches.map(entry =>
+      `--proposal ${plans.indexOf(entry)}:${stepPlanProposalHash(entry)} (${String(entry.at)}, ${JSON.stringify(entry.motion_facts ?? {})})`);
+    refuse('STEP_PLAN_FEEDBACK_AMBIGUOUS', `interview.step_plans: Markdown sha256 ${markdownSha} names motion proposals with differing idle facts. Select the proposal shown to the owner: ${choices.join(', ')}`);
+  }
+  return latest;
+}
 
 /** Writer for plan propose and plan feedback; validates the candidate with check before writing. */
 export function stepPlanCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
   const action = args[0] as 'propose' | 'feedback';
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `interview.step_plans: ${why}; see plan help`, USAGE_EXIT);
-  const single = action === 'propose' ? ['--file', '--by'] : ['--words-file', '--by', '--said-at', '--relayed-by', '--comment-id', '--sha256'];
+  const single = action === 'propose' ? ['--file', '--by', ...idleFactFlags]
+    : ['--words-file', '--by', '--said-at', '--relayed-by', '--comment-id', '--proposal', '--sha256'];
   const opts: Record<string, string> = {};
   const extraInputs: string[] = [];
   const positional: string[] = [];
@@ -176,6 +216,19 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
   const required = action === 'propose' ? ['--file', '--by'] : ['--words-file', '--by', '--said-at', '--relayed-by'];
   const missing = required.filter(flag => opts[flag] === undefined);
   if (missing.length) usage(`${action} needs ${missing.join(', ')}`);
+  const [fps, min, max] = idleFactFlags.map(flag => opts[flag]);
+  let motionFacts: JsonObject | undefined;
+  if (idleFactFlags.some(flag => opts[flag] !== undefined)) {
+    const facts = {
+      ...(fps === undefined ? {} : { idle_fps: Number(fps) }),
+      ...(min === undefined && max === undefined ? {} : { idle_period_seconds: { min: Number(min), max: Number(max) } }),
+    };
+    if (step !== 'motion' || !validMotionPlanFacts(facts)) {
+      refuse('STEP_PLAN_MOTION_FACTS_INVALID',
+        'interview.step_plans: use the idle flags on plan propose motion with a finite --idle-fps of at least 1 or both finite positive and ordered --idle-period-min and --idle-period-max in seconds', USAGE_EXIT);
+    }
+    motionFacts = facts;
+  }
   const dir = resolve(positional[1] ?? process.cwd());
   const readPlanFile = (file: string, flag: string): { path: string; bytes: Buffer } => {
     const path = relative(dir, resolve(dir, file));
@@ -206,6 +259,7 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     const plans = (interview.step_plans ??= []) as JsonObject[];
     const at = new Date(now).toISOString();
     let written: JsonObject;
+    let feedbackPlanSha: string | undefined;
     const registered = new Map<string, string>();
     if (action === 'propose') {
       const { path, bytes } = readPlanFile(opts['--file']!, '--file');
@@ -228,15 +282,28 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       assertCleanProjectStep(dir, trackedProjectStepPaths(dir, explicitInputs));
       const inputs = [...bound].map(([inputPath, hash]) => ({ path: inputPath, sha256: hash }));
       const current = currentStepPlan(project, step);
-      if (current && current.path === path && current.sha256 === planHash && JSON.stringify(current.inputs) === JSON.stringify(inputs)) {
+      if (current && current.path === path && current.sha256 === planHash && JSON.stringify(current.inputs) === JSON.stringify(inputs)
+        && isDeepStrictEqual(current.motion_facts, motionFacts)) {
         return { stdout: json ? JSON.stringify(current, null, 2) : `plan: ${step} plan already proposed (${path})`, exit: 0 };
       }
-      written = { schema: STEP_PLAN_SCHEMA, step, path, sha256: planHash, bytes: bytes.length, inputs, by: opts['--by']!, at, feedback: [] };
+      const motion = isObject(project.current) ? project.current.motion : undefined;
+      if (motionFacts && now >= Date.parse(MOTION_PLAN_FACTS_SINCE) && isObject(motion)
+        && motion.adopted === undefined && motion.motion_plan === undefined && motion.at === at) {
+        refuse('STEP_PLAN_MOTION_FACTS_SAME_TIME',
+          'interview.step_plans: a typed motion proposal cannot share the timestamp of an unbound motion recording. Retry with a later clock instant');
+      }
+      written = { schema: STEP_PLAN_SCHEMA, step, path, sha256: planHash, bytes: bytes.length, inputs, by: opts['--by']!, at, feedback: [],
+        ...(motionFacts === undefined ? {} : { motion_facts: motionFacts }) };
       plans.push(written);
     } else {
-      const target = opts['--sha256'] === undefined ? currentStepPlan(next, step)
-        : plans.filter(entry => isObject(entry) && entry.schema === STEP_PLAN_SCHEMA && entry.step === step && entry.sha256 === opts['--sha256']).at(-1);
-      if (!target) refuse('STEP_PLAN_MISSING', `interview.step_plans: no ${step} plan${opts['--sha256'] ? ` with sha256 ${opts['--sha256']}` : ''}; propose it with plan propose ${step} before attaching feedback`);
+      const target = feedbackProposal(next, step, plans, opts['--proposal'], opts['--sha256']);
+      if (!target) {
+        const reason = opts['--proposal'] !== undefined
+          ? `no ${step} proposal matches ${opts['--proposal']}. Use the retained proposal's --proposal <index>:<sha256>`
+          : `no ${step} plan${opts['--sha256'] ? ` with sha256 ${opts['--sha256']}` : ''}; propose it with plan propose ${step} before attaching feedback`;
+        refuse('STEP_PLAN_MISSING', `interview.step_plans: ${reason}`);
+      }
+      feedbackPlanSha = String(target.sha256);
       written = opts['--comment-id'] === undefined
         ? { source: OWNER_CHAT_SOURCE, owner_words: words, by: opts['--by']!, said_at: opts['--said-at']!, relayed_by: opts['--relayed-by']!, at }
         : { source: REVIEW_COMMENT_SOURCE, words, comment_id: opts['--comment-id']!, by: opts['--by']!, said_at: opts['--said-at']!, relayed_by: opts['--relayed-by']!, at };
@@ -279,7 +346,7 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     const subject = action === 'propose'
       ? toolSubject('plan propose', `${step} (${String(written.path)} ${String(written.sha256).slice(0, 8)})`)
       : opts['--comment-id'] === undefined
-        ? toolSubject('plan feedback', `${step} ${String((opts['--sha256'] ?? currentStepPlan(next, step)?.sha256) ?? '').slice(0, 8)}`, ' (relayed)')
+        ? toolSubject('plan feedback', `${step} ${feedbackPlanSha!.slice(0, 8)}`, ' (relayed)')
         : toolSubject('plan feedback', `${step} comment ${shortHistoryId(opts['--comment-id']!)}`);
     commitToolWrite(dir, `plan ${action}`, ['project.json', ...assets], original, subject);
     return { stdout: json ? JSON.stringify(written, null, 2) : `plan: ${action} ${step} by ${opts['--by']} at ${at}`, exit: 0 };

@@ -15,6 +15,7 @@ import { directionJson } from './direction.ts';
 import { ledgerRows, liveRows } from './fix-ledger.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { compareMotionPlanFacts, motionPlanFactsAt } from './motion-plan.ts';
 import type { NextMove, NextReport } from './next.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
@@ -842,7 +843,7 @@ function verifyStagedRenderArgv(record: JsonObject, inputs: Map<string, string>)
 }
 
 function stagedMotionAttestationMove(dir: string, project: JsonObject, node: JsonObject,
-  finding: Finding, quote: ShellWord): NextMove | undefined {
+  finding: Finding, quote: ShellWord, now: number): NextMove | undefined {
   if (finding.code !== 'MOTION_RENDER_INPUTS_UNATTESTED'
     && !(finding.code === 'ADOPTED_OUTPUT_INPUTS_UNBOUND' && finding.path === 'current.motion')) return;
   const move = currentOutputMove(dir, 'motion', quote);
@@ -889,12 +890,18 @@ function stagedMotionAttestationMove(dir: string, project: JsonObject, node: Jso
     }
     verifyStagedRenderArgv(record, inputs);
 
-    const frames = JSON.parse(readFileSync(literalFile(root, `${MOTION_STAGE}/frames.json`)).toString('utf8')) as Json;
-    if (!isMotionFramesReport(frames)) throw new Error(`${MOTION_STAGE}/frames.json is not a rigc frame inventory`);
-    const { policy, finding: invalidPolicy } = readMotionLoopSeamPolicy(root);
     const inventory = new Map(staged.map(file => [`${MOTION_ROOT}${file.path.slice(MOTION_STAGE.length)}`, file.sha256]));
+    const framesPath = `${MOTION_STAGE}/frames.json`;
+    const facts = motionPlanFactsAt(project, now);
+    const problem = facts && compareMotionPlanFacts(root, project, facts, {
+      path: framesPath, sha256: inventory.get(`${MOTION_ROOT}/frames.json`),
+    }).findings[0];
+    if (problem) return pending(`${problem.code}: ${problem.message}`);
+    const frames = JSON.parse(readFileSync(literalFile(root, framesPath)).toString('utf8')) as Json;
+    if (!isMotionFramesReport(frames)) throw new Error(`${framesPath} is not a rigc frame inventory`);
+    const { policy, finding: invalidPolicy } = readMotionLoopSeamPolicy(root);
     const seam = invalidPolicy ?? motionLoopSeamFindings(root, policy, inventory, MOTION_ROOT, MOTION_STAGE)
-      .find(problem => problem.code !== 'MOTION_LOOP_SEAM_UNJUDGED' || policy !== undefined);
+      .find(entry => entry.code !== 'MOTION_LOOP_SEAM_UNJUDGED' || policy !== undefined);
     if (seam) return pending(`${seam.code}: ${seam.message}`);
     return withRecoveryHashes(root, { ...move,
       act: `Record the identical staged motion payload with the verified ${receipt.path} and its matching rig inputs.` }, [receipt], quote);
@@ -992,7 +999,7 @@ function inputCoverageRepairMove(dir: string, project: JsonObject, node: JsonObj
   if (split) return split;
   const build = rigBuildCoverageMove(dir, node, finding, quote);
   if (build) return build;
-  const motion = stagedMotionAttestationMove(dir, project, node, finding, quote);
+  const motion = stagedMotionAttestationMove(dir, project, node, finding, quote, now);
   if (motion) return motion;
   if (finding.code !== 'ADOPTED_OUTPUT_INPUTS_UNBOUND') return;
   if (finding.path === 'current.parts') return stagedAdoptedPartsMove(dir, project, node, quote, now);
@@ -1365,7 +1372,7 @@ function rigInputAssemblyChanges(dir: string, parts: Json | undefined, config: s
 export function withStaleOutputs(dir: string, current: JsonObject, warnings: Finding[], next: NextReport, quote: ShellWord,
   missing: ReadonlyMap<CurrentKind, { adoption?: NextMove; producer: NextMove; usesAdoptedInputs?: boolean }>,
   project: JsonObject, deferAmendedMotion: boolean, now: number,
-  { rigInputConfig, rigRepair }: { rigInputConfig?: string; rigRepair?: NextMove }): NextReport {
+  { rigInputConfig, rigRepair, motionMove }: { rigInputConfig?: string; rigRepair?: NextMove; motionMove?: NextMove | null }): NextReport {
   const replayWarnings: Finding[] = [];
   const rigNode = isObject(current.rig) ? current.rig : undefined;
   const amendment = amendedRigConfigBinding(dir, project, rigNode);
@@ -1390,6 +1397,12 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
     if (preparingRig && (kind === 'motion' || kind === 'direction')) return [];
     const finding = staleFinding(kind);
     const node = current[kind];
+    if (finding && kind === 'motion' && motionMove !== undefined) {
+      if (partsStale || staleFinding('rig')) return [];
+      const move: NextMove = motionMove ?? { role: 'agent', field: finding.path, awaits: finding.path, command: null,
+        act: 'Restore the recorded rig and its compiled model, then run next for the planned render.' };
+      return [[kind, move]] as const;
+    }
     if (finding && kind === 'parts' && isObject(node) && node.replacement === undefined) {
       const assemble = canonicalAssembleMove(dir, project, node, finding, quote, now, rigInput);
       if (assemble) return [[kind, assemble]] as const;

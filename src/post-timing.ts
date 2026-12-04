@@ -56,8 +56,14 @@ export function postChoicePredatesAmendment(item: Item, set: JsonObject, amendme
   return Date.parse(String(set.drafted_at)) <= answeredAt && answeredAt <= amendment.at && recordedPostChoice(item) !== undefined;
 }
 
-export function sourceIdlePeriod(dir: string, project: JsonObject, snapshots?: Map<string, Buffer>): { duration: number; path: string } {
-  const binding = currentRigFileBinding(project, 'rig/motion.json') ?? currentRigFileBinding(project, 'motion.json');
+export function sourceIdlePeriodBinding(project: JsonObject): { path: string; sha256: string } | undefined {
+  return currentRigFileBinding(project, 'rig/motion.json') ?? currentRigFileBinding(project, 'motion.json');
+}
+
+export function sourceIdlePeriod(dir: string, project: JsonObject, snapshots?: Map<string, Buffer>): {
+  duration: number; path: string; binding: NonNullable<ReturnType<typeof sourceIdlePeriodBinding>>;
+} {
+  const binding = sourceIdlePeriodBinding(project);
   const stale = (path: string): never => {
     throw new ChoiceError('INTERVIEW_OPTIONS_STALE',
       `${path}: restore the recorded rig motion with its bound sha256 and positive rigc-motion/1 animations.idle.duration, or record the rebuilt rig and redraft against it`);
@@ -77,7 +83,7 @@ export function sourceIdlePeriod(dir: string, project: JsonObject, snapshots?: M
   const duration = isObject(idle) ? idle.duration : undefined;
   const path = `${binding.path}.animations.idle.duration`;
   if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return stale(path);
-  return { duration, path };
+  return { duration, path, binding };
 }
 
 const directionSpec = 'specs/direction/direction.json';

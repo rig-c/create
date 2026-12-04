@@ -14,11 +14,13 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExt
 import { asArray, isObject, type Finding, type Step } from './check.ts';
 import { successfulBuildReportGates } from './build-report.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
+import { compareMotionPlanFacts, recordedMotionPlanFacts, MOTION_PLAN_FACTS_SINCE } from './motion-plan.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, readAcknowledgedPublication, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication } from './job-outbox.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { retainedPartsInputs } from './parts-check.ts';
+import { sourceIdlePeriodBinding } from './post-timing.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { reviewedPartsAct } from './review-act.ts';
@@ -536,7 +538,7 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
   if (hasWrapper) return warning;
 }
 
-function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
+export function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
   try {
     const file = regularProjectFile(dir, path);
     if (!file) return;
@@ -1237,6 +1239,24 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     }
   }
   const rig = nodes.get('rig');
+  if (motion) {
+    const at = Date.parse(String(motion.at));
+    const findingsForDate = at < Date.parse(MOTION_PLAN_FACTS_SINCE) ? warnings : refusals;
+    const { facts, finding } = recordedMotionPlanFacts(project, motion);
+    if (finding) findingsForDate.push(finding);
+    if (facts) {
+      const version = adoptedVersion(motion);
+      const path = version === undefined ? CURRENT_MOTION_FRAMES : `${legacyMotionRoot(version)}/frames.json`;
+      const frames = currentFileBinding(project, 'motion', path);
+      const period = facts.idle_period_seconds && sourceIdlePeriodBinding(project);
+      // Prefer the stored edge when a replacement rig shares the previous path.
+      const recordedPeriod = period && asArray(motion.built_from).find(file => isObject(file) && file.path === period.path);
+      const comparePeriod = isObject(recordedPeriod) ? recordedPeriod.sha256 === period?.sha256
+        : !rig || Date.parse(String(rig.at)) <= at;
+      const { findings } = compareMotionPlanFacts(dir, project, facts, { path, sha256: frames?.sha256 }, comparePeriod);
+      findingsForDate.push(...findings);
+    }
+  }
   const parts = nodes.get('parts');
   const partsChain = parts && partsReplacementChain(parts);
   const partsRoot = partsChain?.[0];

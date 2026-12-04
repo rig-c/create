@@ -5,6 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { nextProject } from '../src/next.ts';
+import { planCommand } from '../src/plan-writers.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { tempDir } from './helpers.ts';
 
@@ -84,6 +85,98 @@ test('#1073 next preserves a staged render until it can be recorded against the 
   writeFileSync(join(dir, set, 'loop-wrap.png'), wrap);
   put(dir, `${set}/loop-seam.json`, { ...report, status: 'met', bar: { channelDelta: 9, pixelsAbove: 2 }, cap: 6, pixelsAbove: 0 });
   expect(outputMove(dir, 'motion').command).toContain('rig-create record motion ');
+});
+
+test('#1435 next offers the planned FPS and records a staged render only when the idle facts match', () => {
+  const dir = postFixture('motion');
+  const plan = 'motion-plan.md';
+  writeFileSync(join(dir, plan), 'Render the recorded idle for four seconds at 12 fps.\n');
+  const args = ['propose', 'motion', dir, '--file', plan, '--by', 'agent', '--idle-fps', '12'];
+  expect(planCommand([...args, '--idle-period-min', '3.5', '--idle-period-max', '4'], EXAMPLE_NOW - 2_000).exit).toBe(0);
+  expect(outputMove(dir, 'motion').command).toContain('--fps 12');
+
+  cpSync(join(dir, motionRoot), join(dir, motionFrom), { recursive: true });
+  // This staged inventory has neither a render receipt nor a seam report.
+  rmSync(join(dir, motionFrom, 'render-run.json'));
+  rmSync(join(dir, motionFrom, seamRel));
+  const frames = `${motionFrom}/frames.json`;
+  const manifest = JSON.parse(readFileSync(join(dir, frames), 'utf8')) as JsonObject;
+  expect(outputMove(dir, 'motion')).toMatchObject({ command: null, act: expect.stringContaining('MOTION_PLAN_FPS_MISMATCH') });
+  const [set] = manifest.sets as JsonObject[];
+  put(dir, frames, { ...manifest, sets: [{ ...set, fps: 12 }, { ...set, dir: 'idle@24fps', fps: 24 }] });
+  expect(outputMove(dir, 'motion')).toMatchObject({ command: null, act: expect.stringContaining('MOTION_PLAN_IDLE_SET_AMBIGUOUS') });
+  rmSync(join(dir, frames));
+  expect(outputMove(dir, 'motion')).toMatchObject({ command: null, act: expect.stringContaining('MOTION_PLAN_FPS_UNBOUND') });
+  put(dir, frames, { ...manifest, sets: [{ ...set, fps: 12, duration: 24 }] });
+  expect(outputMove(dir, 'motion').command).toContain('rig-create record motion ');
+
+  expect(planCommand([...args, '--idle-period-min', '4.5', '--idle-period-max', '5'], EXAMPLE_NOW - 1_000).exit).toBe(0);
+  expect(outputMove(dir, 'motion')).toMatchObject({ command: null, act: expect.stringContaining('MOTION_PLAN_PERIOD_MISMATCH') });
+});
+
+test('#1435 next offers a period repair before any idle frames exist', () => {
+  const dir = postFixture('motion');
+  const plan = 'motion-plan.md';
+  writeFileSync(join(dir, plan), 'Keep the recorded four-second idle.\n');
+  const args = ['propose', 'motion', dir, '--file', plan, '--by', 'agent'];
+  expect(planCommand([...args, '--idle-period-min', '4.5', '--idle-period-max', '5'], EXAMPLE_NOW - 2_000).exit).toBe(0);
+  expect(outputMove(dir, 'motion')).toMatchObject({ command: null, act: expect.stringContaining('MOTION_PLAN_PERIOD_MISMATCH') });
+  expect(outputMove(dir, 'motion').act).not.toContain('MOTION_PLAN_FPS_UNBOUND');
+  expect(planCommand([...args, '--idle-period-min', '4', '--idle-period-max', '4'], EXAMPLE_NOW - 1_000).exit).toBe(0);
+  expect(outputMove(dir, 'motion').command).toContain('rigc render ');
+});
+
+test('#1435 next rebuilds stale motion at the current planned rate before staging exists', () => {
+  const dir = postFixture('direction', true);
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const motion = (project.current as JsonObject).motion as JsonObject;
+  (motion.built_from as JsonObject[]).push({ path: 'inputs/previous-render-source.json', sha256: 'a'.repeat(64) });
+  put(dir, 'project.json', project);
+  const motionMove = () => nextProject(dir, EXAMPLE_NOW).moves.find(move => move.field === 'current.motion');
+  expect(motionMove()?.command).toContain('rig-create record motion ');
+
+  const plan = 'motion-plan.md';
+  writeFileSync(join(dir, plan), 'Render the idle at 24 fps.\n');
+  expect(planCommand(['propose', 'motion', dir, '--file', plan, '--by', 'agent', '--idle-fps', '24'], EXAMPLE_NOW - 1_000).exit).toBe(0);
+  const move = motionMove();
+  expect(move?.command).toContain('--out outputs/motion.next --animation idle --fps 24');
+  expect(move?.command).not.toContain('rig-create record motion ');
+
+  const withPlan = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const rig = (withPlan.current as JsonObject).rig as JsonObject;
+  (rig.built_from as JsonObject[]).push({ path: 'inputs/previous-rig-source.json', sha256: 'b'.repeat(64) });
+  put(dir, 'project.json', withPlan);
+  const upstream = nextProject(dir, EXAMPLE_NOW).moves;
+  expect(upstream.some(entry => entry.field === 'current.rig')).toBe(true);
+  expect(upstream.some(entry => entry.field === 'current.motion')).toBe(false);
+});
+
+test('#1435 delayed next feedback targets the exact shown motion proposal with shared Markdown', () => {
+  const dir = postFixture('motion');
+  const plan = 'motion-plan.md';
+  const markdown = 'Use the proposed idle sampling rate.\n';
+  writeFileSync(join(dir, plan), markdown);
+  const args = ['propose', 'motion', dir, '--file', plan, '--by', 'agent', '--idle-fps'];
+  const saidAt = EXAMPLE_NOW - 2_000;
+  expect(planCommand([...args, '12'], saidAt).exit).toBe(0);
+  const command = nextProject(dir, saidAt).moves.find(move => move.command?.startsWith('rig-create plan feedback motion '))?.command;
+  const locator = / --proposal (\d+:[a-f0-9]{64}) /.exec(command ?? '')?.[1];
+  if (!locator) throw new Error('next did not bind the displayed motion proposal');
+  expect(planCommand([...args, '24'], EXAMPLE_NOW - 1_000).exit).toBe(0);
+
+  const words = join(dir, 'motion-feedback.txt');
+  writeFileSync(words, 'Keep the 12 fps preview.');
+  const feedback = ['feedback', 'motion', dir, '--words-file', words, '--by', 'owner',
+    '--said-at', new Date(saidAt).toISOString(), '--relayed-by', 'agent'];
+  const before = readFileSync(join(dir, 'project.json'));
+  expect(() => planCommand([...feedback, '--sha256', sha256(markdown)], EXAMPLE_NOW))
+    .toThrow(expect.objectContaining({ code: 'STEP_PLAN_FEEDBACK_AMBIGUOUS', message: expect.stringContaining(`--proposal ${locator}`) }));
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  expect(planCommand([...feedback, '--proposal', locator], EXAMPLE_NOW).exit).toBe(0);
+  const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
+  const proposals = (project.interview as JsonObject).step_plans as JsonObject[];
+  expect(proposals[Number(locator.split(':')[0])]?.feedback).toEqual([expect.objectContaining({ owner_words: 'Keep the 12 fps preview.' })]);
+  expect(proposals.at(-1)?.feedback).toEqual([]);
 });
 
 test('#1073 next passes the declared seam budget to current compose and preserves incomplete output', () => {

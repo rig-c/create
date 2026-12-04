@@ -40,6 +40,7 @@ import { collectReopens, liveSignoff, reopenIndex, type Reopen } from './reopen.
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { PROJECT_STAGE_ORDER, RIG_REVIEW, stageIndex, stageOfStep } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { generatorProvenanceNotice } from './generator-provenance.ts';
 import { collectPassingBars, isNotApplicableRow, isUnmeasuredRow, type NotApplicableRow, type PassingBar, type UnmeasuredRow } from './unmeasured.ts';
 
 /** The part of `interview --check`'s context this module reads and writes. */
@@ -349,7 +350,8 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
  * A numbered caller can require a particular version with `rig`.
  */
 export function handoff(projectDirArg: string, rig: number | null, now: number,
-  { includeInputCoverageWarnings = false, includeLiveReviewComments = true } = {}): Handoff {
+  { includeInputCoverageWarnings = false, includeLiveReviewComments = true, onGeneratorProvenance }:
+  { includeInputCoverageWarnings?: boolean; includeLiveReviewComments?: boolean; onGeneratorProvenance?: (notice: string) => void } = {}): Handoff {
   const dir = resolve(projectDirArg);
   const file = join(dir, 'project.json');
   if (!existsSync(file)) refuse('PROJECT_JSON_MISSING', `${file} does not exist; run in a project folder or name one`);
@@ -361,6 +363,8 @@ export function handoff(projectDirArg: string, rig: number | null, now: number,
   }
   if (!isObject(project as Json)) refuse('PROJECT_JSON_INVALID', `${file}: not a JSON object`);
   const record = project as JsonObject;
+  const generatorNotice = onGeneratorProvenance && generatorProvenanceNotice(record);
+  if (generatorNotice) onGeneratorProvenance?.(generatorNotice);
   if (isCurrentPathProject(record, collectItems(record, { collection: loadCollection(dir, record) }))) {
     if (rig !== null) refuse('HANDOFF_RIG_INVALID', 'current.rig: omit --rig to hand off the current rig', USAGE_EXIT);
     const checked = checkProject(dir, record, { now, readOnly: true, includeLiveReviewComments });
@@ -442,19 +446,23 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
     refuse('HANDOFF_RIG_INVALID', `--rig takes a rig version number, got ${requested}`, USAGE_EXIT);
   }
   let h: Handoff;
+  const diagnostics: string[] = [];
   try {
-    h = handoff(dir, rig, now, { includeInputCoverageWarnings: json });
+    h = handoff(dir, rig, now, { includeInputCoverageWarnings: json, onGeneratorProvenance: notice => diagnostics.push(notice) });
   } catch (error) {
     if (!(error instanceof HandoffCheckRefusal)) throw error;
     const { project_dir, refusals, warnings } = error.report;
     const stderr = [
+      ...diagnostics,
       ...refusals.map(finding => `rig-create: ${finding.code}: ${finding.message}\n  path: ${finding.path}`),
       ...warnings.map(warning => `  WARN ${warning.code}: ${warning.message}`),
     ].join('\n');
     return { stdout: json ? JSON.stringify({ ok: false, project_dir, refusals, warnings }, null, 2) : '', stderr, exit: error.exitCode };
   }
-  if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0 };
+  const notice = diagnostics.length ? { stderr: diagnostics.join('\n') } : {};
+  if (json) return { stdout: JSON.stringify(h, null, 2), exit: 0, ...notice };
   if (h.record) return {
+    ...notice,
     stdout: [`handoff: post work is on ${h.record} recorded at ${h.at}`,
       `  recorded files: ${h.files.length} (use --json for paths and SHA-256 hashes)`,
       ...(h.warnings ?? []).map(warning => `  WARN ${warning.code}: ${warning.message}`),
@@ -469,6 +477,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
   };
   const still = h.still;
   return {
+    ...notice,
     stdout: [
       `handoff: post work is on rig v${h.rig_version}${h.pre_interview ? ' (pre-interview)' : ''}`,
       `  accepted at rig-review by ${h.accepted.by} at ${h.accepted.at}: ${h.accepted.verbatim === null ? `record of the user: ${h.accepted.note}` : `"${h.accepted.verbatim}"`}`,

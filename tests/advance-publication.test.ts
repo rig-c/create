@@ -2,6 +2,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { withSeededExampleDirection } from '../scripts/example-current-review.ts';
+import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { CURRENT_RIG_FILES_SINCE, outputRoot, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { commitAdvance } from '../src/job-advance.ts';
 import { JOB_BINDING_FILE, jobHostStateRoot, jobPrivateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
@@ -11,6 +13,7 @@ import type { JsonObject } from '../src/templates.ts';
 
 const CLI = join(import.meta.dir, '../src/cli.ts');
 const DIRECTION_UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
+const SEEDED_REFUSED = 'ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED';
 const ADVANCE_ACCEPTED = /\badvance\s+accepted(?:\s|$)/;
 const roots: string[] = [];
 const opened: { proc: Bun.Subprocess; root: string }[] = [];
@@ -48,8 +51,8 @@ function copy(checkpoint: string, edit?: (project: JsonObject) => void): string 
   return root;
 }
 
-async function cli(root: string, args: string[]): Promise<{ stdout: string; stderr: string; exit: number }> {
-  const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), CLI, ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
+async function cli(root: string, args: string[], env = process.env): Promise<{ stdout: string; stderr: string; exit: number }> {
+  const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), CLI, ...args], { cwd: root, env, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { stdout, stderr, exit };
 }
@@ -151,6 +154,25 @@ test('advances into other stages on a bound job and advances without a bound job
   expect({ exit: unboundAdvance.exit, stderr: unboundAdvance.stderr }).toEqual({ exit: 0, stderr: '' });
   expect(read(unboundRoot).stage).toBe('motion');
   expect(existsSync(jobPrivateRoot(unboundRoot))).toBe(false);
+}, 30_000);
+
+test('shell init cannot register generator provenance', async () => {
+  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'create-advance-pub-init-')));
+  roots.push(parent);
+  const painting = join(import.meta.dir, '../templates/example-current/inputs/painting.png');
+  const reasonPath = join(parent, 'reason.txt');
+  writeFileSync(reasonPath, 'The second project uses a different rig kind.\n');
+  const flags = ['--no-install', '--owner-language', 'en', '--painting', painting, '--origin', 'Synthetic painting', '--projects-root', parent];
+  const first = join(parent, 'first');
+  expect((await cli(parent, ['init', first, ...flags])).exit).toBe(0);
+  const second = join(parent, 'second');
+  const attemptedEnv = { ...process.env, RIG_CREATE_GENERATOR_PROVENANCE: 'current-example', GENERATOR_PROVENANCE: 'current-example' };
+  const result = await cli(parent, ['init', second, ...flags, '--same-artwork-reason', reasonPath], attemptedEnv);
+  expect(result.exit, result.stderr || result.stdout).toBe(0);
+  expect(read(second)).not.toHaveProperty('generator_provenance');
+  const injected = await cli(parent, ['init', join(parent, 'injected'), ...flags, '--generator-provenance', 'current-example']);
+  expect(injected.exit).toBe(2);
+  expect(injected.stderr).toContain('UNKNOWN_OPTION');
 }, 30_000);
 
 test.each([
@@ -276,7 +298,7 @@ test('bound current rig advance commits without a numbered result and keeps the 
   expect(afterPage.asks).toEqual(beforePage.asks);
 }, 30_000);
 
-function beforeCurrentAcceptance(stage: 'direction' | 'motion' = 'direction'): string {
+function beforeCurrentAcceptance(stage: 'direction' | 'motion' = 'direction', keepProvenance = false): string {
   return copy('example-current', project => {
     const advances = project.advances as JsonObject[];
     const boundary = advances.findIndex(move => move.stage === stage);
@@ -284,9 +306,34 @@ function beforeCurrentAcceptance(stage: 'direction' | 'motion' = 'direction'): s
     project.stage = stage;
     project.advances = advances.slice(0, boundary + 1);
     project.signoffs = (project.signoffs as JsonObject[]).filter(entry => entry.stage !== 'direction-review');
+    if (!keepProvenance) delete project.generator_provenance;
     expect(((project.versions ?? []) as JsonObject[]).some(version => version.kind === 'post')).toBe(false);
   });
 }
+
+test.each(['absent', 'wrong digest', 'valid'] as const)('seeded direction acceptance with %s generator provenance', async provenance => {
+  const root = beforeCurrentAcceptance('direction', provenance !== 'absent');
+  const project = read(root);
+  if (provenance === 'wrong digest') {
+    (project.generator_provenance as JsonObject).painting_sha256 = sha256('different painting');
+    write(root, project);
+  }
+  await withSeededExampleDirection(root, EXAMPLE_NOW, async () => {
+    const file = join(root, 'project.json');
+    const before = readFileSync(file);
+    const accepted = await cli(root, ['advance', 'accepted', root, '--json']);
+    if (provenance === 'valid') {
+      expect(accepted.exit, accepted.stderr || accepted.stdout).toBe(0);
+      expect((read(root).advances as JsonObject[]).at(-1)).toMatchObject({
+        direction_publication: { seeded: true }, stage: 'accepted',
+      });
+    } else {
+      expect(accepted.exit, accepted.stderr || accepted.stdout).toBe(1);
+      expect(accepted.stderr).toContain(`${SEEDED_REFUSED}: generator_provenance:`);
+      expect(readFileSync(file)).toEqual(before);
+    }
+  });
+}, 30_000);
 
 async function expectUnpublishedRefusal(root: string): Promise<void> {
   const file = join(root, 'project.json');

@@ -2470,7 +2470,7 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
   };
 }
 
-export function nextProject(projectDirArg: string, now: number = Date.now()): NextReport {
+export function nextProject(projectDirArg: string, now: number = Date.now(), onGeneratorProvenance?: (notice: string) => void): NextReport {
   const dir = resolve(projectDirArg);
   let flattenedPainting: string | undefined;
   let layerInputPaths: readonly string[] = [];
@@ -2478,6 +2478,7 @@ export function nextProject(projectDirArg: string, now: number = Date.now()): Ne
   let partsMembership: RigPartsMembership | undefined;
   const report: CheckReport = checkProject(dir, undefined, {
     now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
+    ...(onGeneratorProvenance === undefined ? {} : { onGeneratorProvenance }),
     onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
     onLayerInputPaths: paths => { layerInputPaths = paths; },
     onPartsDisplayNotice: finding => { partsDisplayNotice = finding; },
@@ -4323,15 +4324,18 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const { dir, json } = parseArgs(args);
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
-  const raw = collectionDir !== null ? nextCollection(collectionDir) : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now)));
+  const diagnostics: string[] = [];
+  const raw = collectionDir !== null ? nextCollection(collectionDir)
+    : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now, notice => diagnostics.push(notice))));
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');
   const gitWarning = json && 'warnings' in report
     ? report.warnings?.find(warning => warning.code === 'PROJECT_COMMIT_FAILED') : undefined;
+  if (gitWarning) diagnostics.push(`rig-create: WARN ${gitWarning.code}: ${gitWarning.message}`);
   return {
     stdout: json ? JSON.stringify(report, null, 2) : formatNext(report, render, dir),
-    ...(gitWarning ? { stderr: `rig-create: WARN ${gitWarning.code}: ${gitWarning.message}` } : {}),
+    ...(diagnostics.length ? { stderr: diagnostics.join('\n') } : {}),
     exit: 0,
   };
 }

@@ -1,0 +1,21 @@
+{
+  "schema": "rig-review/1",
+  "id": "create",
+  "revision": "2b376fe623ba",
+  "title": "current direction",
+  "model": "outputs/direction/check/build/skeleton.model.json",
+  "direction": "specs/direction/direction.json",
+  "references": [
+    {
+      "id": "original-painting",
+      "label": "Original painting",
+      "type": "image",
+      "path": "inputs/painting.png",
+      "width": 128,
+      "height": 128
+    }
+  ],
+  "animations": [],
+  "checkpoints": [],
+  "authoring": []
+}

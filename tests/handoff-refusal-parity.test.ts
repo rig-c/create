@@ -41,6 +41,8 @@ const CHANGED_RIG_FILES = { code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.ri
 const POST_PICK_PATH = 'interview.post.items[post_composition].guide';
 const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
 const DIRECTION_UNPUBLISHED = { code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' };
+const SEEDED_REFUSAL = { code: 'ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED', path: 'generator_provenance' };
+const GENERATOR_NOTICE = 'generated example: publications are seeded';
 type FindingKey = Pick<Finding, 'code' | 'path'>;
 
 const currentProject = () => fixture(undefined, 'example-current/project.json');
@@ -572,16 +574,46 @@ test('stored acceptance uses the publication citation to distinguish older write
   expect(findingKeys(clean.checkReport.warnings)).not.toContainEqual(DIRECTION_UNPUBLISHED);
   expect(findingKeys(clean.handoffReport.warnings ?? [])).not.toContainEqual(DIRECTION_UNPUBLISHED);
 
-  acceptance.at = NOW;
+  const later = new Date(EXAMPLE_NOW + 24 * 60 * 60 * 1000).toISOString();
+  acceptance.at = later;
   delete acceptance.direction_publication;
   save(file, project);
-  const earlier = expectClean(dir, { record: 'current.rig' });
-  expect(findingKeys(earlier.checkReport.warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
-  expect(findingKeys(earlier.handoffReport.warnings ?? [])).toContainEqual(DIRECTION_UNPUBLISHED);
+  for (const args of [['interview', '--check', '--json'], ['handoff', '--json']]) {
+    const result = cliAt(dir, later, {}, ...args);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    expect(findingKeys(JSON.parse(result.stdout).warnings)).toContainEqual(DIRECTION_UNPUBLISHED);
+  }
 
-  acceptance.direction_publication = { ...citation, version_sha256: sha256('wrong direction version') };
+  acceptance.at = NOW;
+  const damaged = { ...citation };
+  delete damaged.version_sha256;
+  acceptance.direction_publication = damaged;
   save(file, project);
   expectParity(dir, [DIRECTION_UNPUBLISHED]);
+}, 15_000);
+
+test('seeded stored acceptance checks generator provenance against the registered painting', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  expect(obj(obj(arr(project.advances).at(-1)).direction_publication).seeded).toBe(true);
+  const provenance = obj(project.generator_provenance);
+  expectClean(dir, { record: 'current.rig' });
+
+  for (const args of [['next'], ['interview', '--check'], ['handoff']]) {
+    for (const flags of [[], ['--json']]) {
+      const result = cli(dir, ...args, ...flags);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+      expect(result.stderr.trim().split('\n')).toEqual([GENERATOR_NOTICE]);
+      if (flags.length) expect(JSON.parse(result.stdout)).not.toHaveProperty('generator_provenance');
+    }
+  }
+  delete project.generator_provenance;
+  save(file, project);
+  expectParity(dir, [SEEDED_REFUSAL]);
+  project.generator_provenance = { ...provenance, painting_sha256: sha256('different artwork') };
+  save(file, project);
+  expectParity(dir, [SEEDED_REFUSAL]);
 }, 15_000);
 
 test('the retired numbered handoff keeps its result when the project check refuses', () => {

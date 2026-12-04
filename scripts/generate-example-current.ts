@@ -7,6 +7,8 @@ import { optionContext, OPTIONS_SPEC, sha256 } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { boundComposeSeamFps } from '../src/current-direction.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from '../src/direction-motion-seams.ts';
+import { CURRENT_EXAMPLE_GENERATOR } from '../src/generator-provenance.ts';
+import { initProject } from '../src/init.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { jobHostStateRoot } from '../src/job-outbox.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
@@ -169,8 +171,13 @@ function* walkExampleCurrent(
   const parts = (...args: string[]) => produce(partsBin, ...args);
 
   generateExampleParts(producer);
-  write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
-    '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  if (review === 'seeded') {
+    initProject(dir, { install: false, now: now += 1000, ownerLanguage: 'en', generatorProvenance: CURRENT_EXAMPLE_GENERATOR,
+      painting: { file: join(producer, 'painting.png'), origin: 'Synthetic geometric painting.', projectsRoot: scratch } });
+  } else {
+    write(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(producer, 'painting.png'),
+      '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  }
   if (project().stage !== 'parts' || JSON.stringify(project().stage_values) !== JSON.stringify(STAGE_VALUES)) {
     throw new Error('init did not record the canonical parts cursor and stage_values');
   }

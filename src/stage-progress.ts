@@ -384,6 +384,12 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
 
   const citation = move?.direction_publication;
   if (isDirectionPublicationCitation(citation)) {
+    if (citation.seeded === true && !hasValidGeneratorProvenance(ctx.project)) {
+      const path = 'generator_provenance';
+      ctx.refusals.unshift({ code: 'ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED', path,
+        message: `${path}: a seeded direction receipt requires the worked example’s generator provenance bound to its registered painting. Publish current direction with a live Review job, or regenerate the worked example.` });
+      return;
+    }
     const direction = isObject(ctx.project.current) ? ctx.project.current.direction : undefined;
     if (forwardWrite) {
       const verified = acknowledgedDirectionCitation(ctx.dir, ctx.project, citation.publication_id);
@@ -628,3 +634,4 @@ export function checkProgressLinkage(ctx: Ctx): void {
     }
   }
 }
+import { hasValidGeneratorProvenance } from './generator-provenance.ts';

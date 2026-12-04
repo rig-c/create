@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from './check-reads.t
 import { basename, dirname, join, resolve } from 'node:path';
 
 import { writeAgentGuide } from './agent-guide.ts';
+import { CURRENT_EXAMPLE_GENERATOR, GENERATOR_PROVENANCE_SPEC, hasValidGeneratorProvenance } from './generator-provenance.ts';
 import { commandSpawnError, spawnCommandSync } from './git-spawn.ts';
 import { CREATE_PACKAGE, initDependencies } from './pins.ts';
 import { readVerbatim } from './record-input.ts';
@@ -36,6 +37,8 @@ export interface InitOptions {
   now: number;
   /** The painting the project is for, registered as its first input; with it init refuses a second project for the same artwork. */
   painting?: PaintingOption;
+  /** Internal generator identity to bind to the painting registered by init. */
+  generatorProvenance?: typeof CURRENT_EXAMPLE_GENERATOR;
 }
 
 export interface SameArtworkOptions {
@@ -52,7 +55,12 @@ export interface PaintingOption extends SameArtworkOptions {
   origin: string;
 }
 
-interface Artwork { readonly path: string; readonly bytes: Buffer; readonly entry: JsonObject; readonly same: JsonObject | null }
+interface Artwork {
+  readonly path: string;
+  readonly bytes: Buffer;
+  readonly entry: JsonObject & { sha256: string };
+  readonly same: JsonObject | null;
+}
 
 /**
  * One artwork is one project (create#285, create#291): refuse before writing anything when a
@@ -189,6 +197,24 @@ export function initProject(target: string, options: InitOptions): InitResult {
   const fresh = freshProjectRecord(name, options.now);
   const record = options.ownerLanguage === undefined ? fresh : withOwnerLanguage(fresh, parseOwnerLanguage(options.ownerLanguage));
 
+  if (artwork !== null) {
+    record.inputs = [artwork.entry];
+    record.painting = artwork.path;
+    if (artwork.same !== null) record.same_artwork = artwork.same;
+  }
+  if (options.generatorProvenance !== undefined) {
+    if (artwork !== null) {
+      record.generator_provenance = {
+        spec: GENERATOR_PROVENANCE_SPEC,
+        generator: options.generatorProvenance,
+        painting_sha256: artwork.entry.sha256,
+      };
+    }
+    if (!hasValidGeneratorProvenance(record)) {
+      refuse('INIT_GENERATOR_PROVENANCE_INVALID', `generator_provenance: supply the ${CURRENT_EXAMPLE_GENERATOR} generator and a painting to register with init`, USAGE_EXIT);
+    }
+  }
+
   mkdirSync(dir, { recursive: true });
   const written: string[] = [];
 
@@ -196,9 +222,6 @@ export function initProject(target: string, options: InitOptions): InitResult {
     mkdirSync(join(dir, 'inputs'), { recursive: true });
     writeFileSync(join(dir, artwork.path), artwork.bytes);
     written.push(artwork.path);
-    record.inputs = [artwork.entry];
-    record.painting = artwork.path;
-    if (artwork.same !== null) record.same_artwork = artwork.same;
   }
   writeFileSync(join(dir, 'project.json'), `${JSON.stringify(record, null, 2)}\n`);
   written.push('project.json');

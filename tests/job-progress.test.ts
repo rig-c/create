@@ -110,7 +110,7 @@ test('#688 filled project CLI progress uses the live Review API and keeps its co
     expect(JSON.parse(original.toString('utf8'))).toHaveProperty('current.direction');
     const baseline = await check(root);
     expect(baseline.exit).toBe(0);
-    expect(baseline.stderr.byteLength).toBe(0);
+    expect(baseline.stderr.toString().trim()).toBe('generated example: publications are seeded');
     expect(JSON.parse(baseline.stdout.toString())).toMatchObject({ ok: true, refusals: [], warnings: [] });
     expect(existsSync(jobPrivateRoot(root))).toBe(false);
 

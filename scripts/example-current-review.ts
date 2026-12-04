@@ -117,25 +117,32 @@ export async function withExampleReviewJob(dir: string, run: (publish: Publish) 
 }
 
 /** Publish from the generator's clock while keeping the listener and receipts private. */
-export async function withSeededExampleDirection(dir: string, now: number, accept: () => void): Promise<void> {
-  const seeded = { seed: 'rig-create/example-current/direction@1', at: new Date(now).toISOString() };
+export async function withSeededExampleDirection(dir: string, now: number, accept: () => void | Promise<void>): Promise<void> {
+  const bindingPath = join(dir, JOB_BINDING_FILE);
+  const privateRoot = jobPrivateRoot(dir);
+  const stateRoot = jobHostStateRoot(dir);
+  if ([bindingPath, privateRoot, stateRoot].some(path => existsSync(path))) {
+    throw new Error('seeded example publication requires a fresh job');
+  }
+  const seeded = { seed: 'rig-create.example-current.direction.v1', at: new Date(now).toISOString() };
   const startHost = (options: JobHostOptions) => startJobHost({ ...options, seeded });
   const git: JobOpenGitState = { current: 'direction', privateBindingOnly: true };
-  const host = await openCreateJob(dir, { id: 'owner', role: 'owner' }, now, startHost, false, git);
+  let host: Awaited<ReturnType<typeof startHost>> | undefined;
   try {
+    host = await openCreateJob(dir, { id: 'owner', role: 'owner' }, now, startHost, false, git);
     await openCurrentPublication(dir, host, 'direction', now, git, startHost);
     const publication = host.session.status().publication;
     if (publication?.seeded !== true || publication.publishedAt !== seeded.at
       || readAcknowledgedPublication(dir, host.session.jobId, publication.publicationId)?.seeded !== true) {
       throw new Error('the example direction did not retain Review’s seeded acknowledgment');
     }
-    accept();
+    await accept();
     await closeCreateJob(dir, startHost, false, undefined, now);
   } finally {
-    host.stop();
-    rmSync(join(dir, JOB_BINDING_FILE), { force: true });
-    rmSync(jobPrivateRoot(dir), { recursive: true, force: true });
-    rmSync(jobHostStateRoot(dir), { recursive: true, force: true });
+    host?.stop();
+    rmSync(bindingPath, { force: true });
+    rmSync(privateRoot, { recursive: true, force: true });
+    rmSync(stateRoot, { recursive: true, force: true });
   }
 }
 

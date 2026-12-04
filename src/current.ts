@@ -824,7 +824,7 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
     && !asArray(rig.built_from).some(entry => isObject(entry) && entry.path === outputRoot('parts'))) {
     const checkParts = retainedCheckPartsArg(dir, rig) ?? '';
     warnings.push({ code: 'RIG_PARTS_INPUT_UNSTAMPED', path: at,
-      message: `${at}: ${primary.path} lacks the rig producer's parts_input stamp.${checkParts} Run rig-parts rig with input stamping and rig-parts check against the same recorded set at outputs/parts/rig, then run rig-create record rig.` });
+      message: `${at}: ${primary.path} lacks the rig producer's parts_input stamp.${checkParts} Run rig-parts rig with input stamping and rig-parts check against the same recorded set at outputs/parts/rig, then run rig-create record rig. rig-create next lacks a canonical rig/check/record recipe bound to this record.` });
   }
 
   const rebuild = isObject(rig.rebuild) ? rig.rebuild : undefined;
@@ -838,7 +838,7 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
     const evidence = recordedBuild ? 'current.rig.rebuild records' : 'the bound receipt is';
     const inputs = args.length ? ` Retained build argv names ${args.join(', ')} (relative to the build output directory).` : '';
     warnings.push({ code: 'RIG_BUILD_INPUTS_UNATTESTED', path: at,
-      message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig.` });
+      message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig. Historical payload equality after rebuilding is unverified. rig-create next lacks concrete build and record moves.` });
   }
 
   if (primary && run?.spec === 'rig-run/3' && !Object.hasOwn(run, 'wrapper_pngs')) {
@@ -847,7 +847,7 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
     if (wrappers.length) {
       const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
       warnings.push({ code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path: at,
-        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig.` });
+        message: `${at}: ${primary.path} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. rig-create next lacks concrete wrapper build and record moves.` });
     }
   }
 
@@ -857,7 +857,7 @@ function rigInputCoverageWarnings(dir: string, project: JsonObject, rig: JsonObj
       const path = 'current.rig.built_from';
       const rows = matches.map(match => `[${match.index}] ${match.path}`).join(', ');
       warnings.push({ code: 'CURRENT_RIG_CONFIG_AMBIGUOUS', path,
-        message: `${path}: rows ${rows} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable config binding to publish the seeds.` });
+        message: `${path}: rows ${rows} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable producer config binding to publish the seeds. For this warning, rig-create next lacks an exact-path rig/check/record command. A separate OUTPUT_STALE finding can offer one.` });
     }
   }
 }
@@ -1028,7 +1028,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     && isObject(motion.rebuild) && motion.rebuild.recorded === false) {
     const path = 'current.motion.run';
     warnings.push({ code: 'MOTION_RENDER_INPUTS_UNATTESTED', path,
-      message: `${path}: no bound render-run.json attests the render inputs. Run rigc render from the recorded rig with a Core version that emits a rigc-run/2 receipt, then run rig-create record motion.` });
+      message: `${path}: no bound render-run.json attests the render inputs. Run rigc render from the recorded rig with a Core version that emits a rigc-run/2 receipt, then run rig-create record motion. rig-create next lacks executable render and record moves with recoverable arguments.` });
   }
   for (const [kind, node] of nodes) {
     const version = adoptedVersion(kind === 'parts' && partsRoot ? partsRoot : node);
@@ -1040,7 +1040,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       ? 'Assemble and check fresh Parts, run rig-create record parts --from <dir>, then reapply any needed replacements in order.'
       : `Produce from verified inputs and run rig-create record ${kind} --from <dir>.`;
     warnings.push({ code: 'ADOPTED_OUTPUT_INPUTS_UNBOUND', path,
-      message: `${path}: ${source} is adopted from the numbered v${version} output inventory with limited input provenance. ${remedy}` });
+      message: `${path}: ${source} is adopted from the numbered v${version} output inventory with limited input provenance. ${remedy} A producer rebuild is not guaranteed to be byte-identical.${kind === 'parts' ? ' Measured Parts reassembly and replacement replay differed from the adopted payload.' : ''} rig-create next lacks concrete rebuild and record moves, including ordered reapplication where needed.` });
   }
   const rigVersion = isObject(rig?.adopted) ? rig.adopted.version : undefined;
   const adoptedRigDependents = new Set<CurrentKind>();

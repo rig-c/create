@@ -1052,6 +1052,10 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   expect(direction.built_from).toContainEqual(binding(dir, FRAMES));
   expect(existsSync(join(dir, 'outputs/direction.next'))).toBe(false);
   const checked = checkProject(dir, undefined, { now, readOnly: true });
-  expect(checked.refusals).toEqual([]);
+  // The rebuilt direction is not the one the acceptance cites, so it is published and accepted again next.
+  expect(checked.refusals).toEqual([{
+    code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction',
+    message: "current.direction: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.",
+  }]);
   expect(checked.warnings).not.toContainEqual(expect.objectContaining(stale));
 }, 60_000);

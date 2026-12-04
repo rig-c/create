@@ -265,7 +265,8 @@ test('handoff and check refuse a changed direction report, missing file or missi
   const recorded = cliAt(dir, at, {}, 'record', 'direction', '--from', staged, '--direction', CURRENT_DIRECTION_PATH);
   expect(recorded.code, recorded.stderr || recorded.stdout).toBe(0);
   expect(directionRecord(dir).at).toBe(at);
-  expectClean(dir, { record: 'current.rig' });
+  // The re-recorded direction is not the one the acceptance cites until it is published and accepted again.
+  expectParity(dir, [DIRECTION_UNPUBLISHED]);
 
   // The composed direction's motion-seams gate also binds the check report, so a
   // changed report refuses there as well. Integrity still names the record path.
@@ -287,7 +288,7 @@ test('handoff and check refuse a changed direction report, missing file or missi
     const copy = join(tempDir(), 'project');
     cpSync(dir, copy, { recursive: true });
     damage(copy);
-    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused]);
+    expectParity(copy, [{ code: DIRECTION_OUTPUT_INTEGRITY, path }, ...alsoRefused, DIRECTION_UNPUBLISHED]);
   }
 });
 
@@ -948,10 +949,17 @@ describe('#1490 recorded Review comment closure', () => {
         '--after', `${after.path}=${after.sha256}`], LIVE_NOW + 1);
       expect(closed.code, closed.stderr || closed.stdout).toBe(0);
       expect(JSON.parse(closed.stdout)).toMatchObject({ entry: { after: [after] } });
-      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      // The closure is recorded; the rebuilt direction still needs its publication and a new acceptance.
+      const closedCheck = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 1);
+      expect(JSON.parse(closedCheck.stdout)).toMatchObject({ comments: [expect.objectContaining({ closed: true })] });
+      expectParityResults(closedCheck, await liveCli(dir, ['handoff'], LIVE_NOW + 1), [DIRECTION_UNPUBLISHED]);
+      await openCurrentPublication(dir, host, 'direction', LIVE_NOW + 2);
+      const accepted = await liveCli(dir, ['advance', 'accepted'], LIVE_NOW + 3);
+      expect(accepted.code, accepted.stderr || accepted.stdout).toBe(0);
+      const clear = await liveCli(dir, ['interview', '--check'], LIVE_NOW + 3);
       expect(clear.code, clear.stderr || clear.stdout).toBe(0);
       expect(JSON.parse(clear.stdout)).toMatchObject({ ok: true, refusals: [], comments: [expect.objectContaining({ closed: true })] });
-      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 1);
+      const ready = await liveCli(dir, ['handoff'], LIVE_NOW + 3);
       expect(ready.code, ready.stderr || ready.stdout).toBe(0);
       expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
     } finally { host.stop(); }

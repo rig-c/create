@@ -2064,6 +2064,7 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
 }
 
 const COMPOSE_MOTION_SEAMS_REQUIREMENTS = 'specs/direction/requirements.json';
+const MOTION_LOOP_SEAM_STARTING_BUDGET = 'For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.';
 
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
   adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild): NextMove | undefined {
@@ -2111,7 +2112,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       : '';
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
       command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
-      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. --max defaults to 256 pixels on the long side.${fpsSource}` };
+      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. ${MOTION_LOOP_SEAM_STARTING_BUDGET} --max defaults to 256 pixels on the long side.${fpsSource}` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
@@ -2311,7 +2312,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0
     ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics.'
       + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
-      + ' For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.'
+      + ` ${MOTION_LOOP_SEAM_STARTING_BUDGET}`
       + ' A positive warmup_cap lets compose try lead-in periods.'
       + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
       + ' Without measured seam evidence, the physics-on seam is unmeasured. If the plan promises seamless looping, declare the budget and verify the measured result meets it before claiming the take loops seamlessly.'

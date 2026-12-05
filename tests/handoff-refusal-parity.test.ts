@@ -1421,6 +1421,237 @@ async function publishDirectionForReview(dir: string, at = LIVE_REVIEW_CUTOFF - 
   }
 }
 
+const ACCEPTED_PLAN_STALE = 'ADVANCE_ACCEPTED_PLAN_STALE';
+const ACCEPTED_PLAN_EVIDENCE_INVALID = 'ADVANCE_ACCEPTED_PLAN_EVIDENCE_INVALID';
+const ACCEPTED_PLAN_OUTPUT_STALE = 'ADVANCE_ACCEPTED_PLAN_OUTPUT_STALE';
+
+async function acceptedPlanReaders(dir: string, at: number) {
+  return Promise.all([liveCli(dir, ['interview', '--check'], at), liveCli(dir, ['handoff'], at)]);
+}
+
+async function expectCleanAcceptedPlans(dir: string, at: number): Promise<void> {
+  for (const result of await acceptedPlanReaders(dir, at)) {
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    const report = JSON.parse(result.stdout) as CheckReport;
+    expect(report.ok).toBe(true);
+    expect(report.refusals ?? []).toEqual([]);
+    expect(report.warnings ?? []).toEqual([]);
+  }
+}
+
+async function acceptedPlanNext(dir: string, at: number): Promise<NextReport> {
+  const result = await liveCli(dir, ['next'], at);
+  expect(result.code, result.stderr || result.stdout).toBe(0);
+  return JSON.parse(result.stdout) as NextReport;
+}
+
+function followAcceptedPlanMove(dir: string, command: string, at: number) {
+  const cli = [process.execPath, ...jobRuntimeExecArgv(), LIVE_CLI, new Date(at).toISOString()].map(shellWord).join(' ');
+  return liveCommand(dir, ['bash', '-c', `rig-create() { ${cli} "$@"; }\n${command}`]);
+}
+
+test('#1524 unstamped plan edits warn and a fresh acceptance refuses to seal stale bytes', async () => {
+  const dir = copyAcceptedProject(tempDir());
+  const projectPath = join(dir, 'project.json');
+  const plan = join(dir, 'plans/rigging.md');
+  const original = readFileSync(plan);
+  const at = Date.parse(afterRecordedEvents(dir, NOW));
+  const host = await publishDirectionForReview(dir, at);
+  try {
+    const before = readFileSync(projectPath);
+    appendFileSync(plan, 'No physics. No blink.\n');
+    const [checked, handedOff] = await acceptedPlanReaders(dir, at + 1000);
+    expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+    const warning = (JSON.parse(checked.stdout) as CheckReport).warnings.find(row => row.code === 'STEP_PLAN_STALE');
+    expect(warning).toMatchObject({ code: 'STEP_PLAN_STALE', path: 'interview.step_plans[1]',
+      message: expect.stringContaining('An earlier release recorded the acceptance without a plan stamp') });
+    expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(0);
+    expect(JSON.parse(handedOff.stdout).warnings).toContainEqual(warning);
+    const result = await liveCli(dir, ['advance', 'accepted'], at + 2000);
+    expect(result.code, result.stderr || result.stdout).toBe(1);
+    expect(result.stderr).toContain(ACCEPTED_PLAN_STALE);
+    expect(result.stderr).toContain('plans/rigging.md');
+    expect(readFileSync(projectPath)).toEqual(before);
+    writeFileSync(plan, original);
+    await expectCleanAcceptedPlans(dir, at + 3000);
+  } finally { host.stop(); }
+});
+
+test('#1524 stamped acceptance shares refusals for edited rigging and assemble files and for removed evidence', async () => {
+  const dir = copyAcceptedProject(tempDir());
+  const projectPath = join(dir, 'project.json');
+  const at = Date.parse(afterRecordedEvents(dir, NOW));
+  const proposed = await liveCli(dir, ['plan', 'propose', 'parts', '--file', 'plans/parts.md', '--by', 'agent',
+    '--input', PARTS_CONFIG], at);
+  expect(proposed.code, proposed.stderr || proposed.stdout).toBe(0);
+  expect(JSON.parse(proposed.stdout).inputs).toContainEqual(binding(dir, PARTS_CONFIG));
+  const host = await publishDirectionForReview(dir, at + 1000);
+  try {
+    const accepted = await liveCli(dir, ['advance', 'accepted'], at + 2000);
+    expect(accepted.code, accepted.stderr || accepted.stdout).toBe(0);
+    const bytes = readFileSync(projectPath);
+    const project = load(projectPath);
+    const index = arr(project.advances).length - 1;
+    const path = `advances[${index}].plan_evidence`;
+    const receipt = obj(arr(project.advances)[index]);
+    expect(receipt.plan_evidence).toHaveLength(4);
+    expect(receipt.plan_evidence_stamp).toMatchObject({
+      proposal_count: arr(obj(project.interview).step_plans).length,
+      sha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    await expectCleanAcceptedPlans(dir, at + 3000);
+
+    for (const { step, file, text, other } of [
+      { step: 'rigging', file: 'plans/rigging.md', text: 'No physics. No blink.\n', other: [] },
+      { step: 'rigging', file: 'plans/rigging.md', text: null, other: [] },
+      { step: 'parts', file: PARTS_CONFIG, text: ' \n', other: [{ code: 'STRUCTURE_DECISIONS_INVALID', path: 'signoffs[0].structure' }] },
+    ]) {
+      const target = join(dir, file);
+      const original = readFileSync(target);
+      if (text === null) rmSync(target);
+      else appendFileSync(target, text);
+      const expected = { code: ACCEPTED_PLAN_STALE, path: `${path}[${step}]` };
+      const [checked, handedOff] = await acceptedPlanReaders(dir, at + 3000);
+      const report = expectParityResults(checked, handedOff, [expected, ...other]);
+      expect(report.warnings.some(warning => warning.code === 'STEP_PLAN_STALE')).toBe(false);
+      const finding = report.refusals.find(row => row.code === expected.code)!;
+      expect(finding.message).toContain(file);
+      expect(finding.message).toContain('Restore the exact accepted bytes');
+      expect(finding.message).toContain(`restore --source='<accepted-commit>' -- ${file} && rig-create interview --check`);
+      expect(finding.message).toContain(`rig-create plan propose ${step}`);
+      if (step === 'parts') expect(finding.message).toContain(`--input ${PARTS_CONFIG}`);
+      const next = await acceptedPlanNext(dir, at + 3000);
+      expect(next.accepted).toBe(false);
+      expect(next.refusals).toContainEqual(expect.objectContaining({ code: expected.code, field: expected.path }));
+      const repair = next.moves.find(move => move.field === expected.path);
+      if (text === null) expect(repair).toMatchObject({ command: null, act: expect.stringContaining('git -C') });
+      else expect(repair?.command).toStartWith('rig-create plan propose ');
+      expect(next.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+      writeFileSync(target, original);
+      await expectCleanAcceptedPlans(dir, at + 3000);
+      expect(readFileSync(projectPath)).toEqual(bytes);
+    }
+
+    for (const field of ['plan_evidence', 'plan_evidence_stamp', 'one proposal']) {
+      const damaged = JSON.parse(bytes.toString('utf8')) as JsonObject;
+      const row = obj(arr(damaged.advances)[index]);
+      if (field === 'one proposal') arr(row.plan_evidence).pop();
+      else delete row[field];
+      save(projectPath, damaged);
+      const [checked, handedOff] = await acceptedPlanReaders(dir, at + 4000);
+      const report = expectParityResults(checked, handedOff, [{ code: ACCEPTED_PLAN_EVIDENCE_INVALID, path }]);
+      expect(report.refusals[0]?.message).toContain("restore --source='<accepted-commit>' -- project.json && rig-create interview --check");
+      const next = await acceptedPlanNext(dir, at + 4000);
+      expect(next.accepted).toBe(false);
+      expect(next.moves).toContainEqual(expect.objectContaining({ field: path, command: null }));
+    }
+    writeFileSync(projectPath, bytes);
+    await expectCleanAcceptedPlans(dir, at + 4000);
+  } finally { host.stop(); }
+});
+
+test('#1524 an input-only proposal repair requires fresh scoped producer evidence before reacceptance', async () => {
+  const dir = copyAcceptedProject(tempDir());
+  const projectPath = join(dir, 'project.json');
+  const evidence = 'evidence/assemble record.json';
+  writeFileSync(join(dir, evidence), readFileSync(join(dir, PARTS_CONFIG)));
+  const at = Date.parse(afterRecordedEvents(dir, NOW));
+  const propose = ['plan', 'propose', 'parts', '--file', 'plans/parts.md', '--by', 'agent', '--input', evidence];
+  const proposed = await liveCli(dir, propose, at);
+  expect(proposed.code, proposed.stderr || proposed.stdout).toBe(0);
+  const firstProposal = JSON.parse(proposed.stdout) as JsonObject;
+  const host = await publishDirectionForReview(dir, at + 1000);
+  try {
+    const accepted = await liveCli(dir, ['advance', 'accepted'], at + 2000);
+    expect(accepted.code, accepted.stderr || accepted.stdout).toBe(0);
+    const bytes = readFileSync(projectPath);
+    const initialProject = load(projectPath);
+    const index = arr(initialProject.advances).length - 1;
+    const moveAt = (offset: number) => at + offset * 1000;
+    const repeated = await liveCli(dir, propose, moveAt(3));
+    expect(repeated.code, repeated.stderr || repeated.stdout).toBe(0);
+    expect(readFileSync(projectPath)).toEqual(bytes);
+
+    const words = join(dir, 'owner-words.txt');
+    writeFileSync(words, 'Keep those synthetic parts.\n');
+    const feedback = await liveCli(dir, ['plan', 'feedback', 'parts', '--words-file', words, '--by', 'owner',
+      '--said-at', new Date(moveAt(3)).toISOString(), '--relayed-by', 'agent'], moveAt(4));
+    expect(feedback.code, feedback.stderr || feedback.stdout).toBe(0);
+    await expectCleanAcceptedPlans(dir, moveAt(5));
+    expect((await acceptedPlanNext(dir, moveAt(5))).accepted).toBe(true);
+
+    appendFileSync(join(dir, evidence), ' \n');
+    const repair = await acceptedPlanNext(dir, moveAt(6));
+    const path = `advances[${index}].plan_evidence[parts]`;
+    expect(repair).toMatchObject({ accepted: false, refusals: [expect.objectContaining({ code: ACCEPTED_PLAN_STALE, field: path })] });
+    const proposalCommand = repair.moves.find(move => move.field === path)?.command;
+    expect(proposalCommand).toBe(`rig-create plan propose parts ${shellWord(dir)} --file plans/parts.md --by agent --input ${shellWord(evidence)}`);
+    const revised = await followAcceptedPlanMove(dir, proposalCommand!, moveAt(7));
+    expect(revised.code, revised.stderr || revised.stdout).toBe(0);
+    const afterProposal = load(projectPath);
+    const proposals = arr(obj(afterProposal.interview).step_plans).map(obj);
+    expect(proposals.at(-1)).toMatchObject({ step: 'parts', sha256: firstProposal.sha256,
+      inputs: expect.arrayContaining([binding(dir, evidence)]) });
+    expect(obj(proposals.at(-2)).feedback).toEqual([expect.objectContaining({ owner_words: 'Keep those synthetic parts.\n' })]);
+    expect(afterProposal.signoffs).toEqual(initialProject.signoffs);
+    expect(arr(afterProposal.advances)).toEqual(arr(initialProject.advances));
+
+    const [checked, handedOff] = await acceptedPlanReaders(dir, moveAt(8));
+    expectParityResults(checked, handedOff, [{ code: ACCEPTED_PLAN_STALE, path }]);
+    const pending = await acceptedPlanNext(dir, moveAt(8));
+    expect(pending.accepted).toBe(false);
+    expect(pending.moves).toContainEqual(expect.objectContaining({ field: 'current.parts' }));
+    expect(pending.moves.some(move => /^rig-create (handoff|advance accepted) /.test(move.command ?? ''))).toBe(false);
+    const stale = async (at: number) => {
+      const before = readFileSync(projectPath);
+      const result = await liveCli(dir, ['advance', 'accepted'], at);
+      expect(result.code, result.stderr || result.stdout).toBe(1);
+      expect(result.stderr).toContain(ACCEPTED_PLAN_OUTPUT_STALE);
+      expect(result.stderr).toContain('current.parts');
+      expect(readFileSync(projectPath)).toEqual(before);
+    };
+    await stale(moveAt(9));
+
+    const rerecord = await liveCli(dir, ['record', 'parts', '--from', 'outputs/parts', '--config', PARTS_CONFIG], moveAt(10));
+    expect(rerecord.code, rerecord.stderr || rerecord.stdout).toBe(0);
+    await stale(moveAt(11));
+
+    const producer = join(import.meta.dir, '../node_modules/@rig-c/parts/bin/rig-parts.cjs');
+    const env = { ...process.env, SOURCE_DATE_EPOCH: String(Math.floor(moveAt(12) / 1000)) };
+    for (const args of [
+      ['assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers', '--config', PARTS_CONFIG, '--out', PARTS_STAGING],
+      ['check-parts', '--parts', `${PARTS_STAGING}/rig`, '--out', `${PARTS_STAGING}/check`],
+    ]) {
+      const result = await liveCommand(dir, [process.execPath, producer, ...args], env);
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    }
+    const rebuilt = await liveCli(dir, ['record', 'parts', '--from', PARTS_STAGING, '--config', PARTS_CONFIG], moveAt(13));
+    expect(rebuilt.code, rebuilt.stderr || rebuilt.stdout).toBe(0);
+    const downstream = await acceptedPlanNext(dir, moveAt(14));
+    expect(downstream.accepted).toBe(false);
+    expect(downstream.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
+    // The Parts producer carried the same product bytes. Refresh the existing downstream bindings in order.
+    for (const [index, args] of [
+      ['record', 'rig', '--from', 'outputs/rig', '--config', RIG_CONFIG],
+      ['record', 'motion', '--from', 'outputs/motion'],
+      ['record', 'direction', '--from', 'outputs/direction', '--direction', CURRENT_DIRECTION_PATH],
+    ].entries()) {
+      const result = await liveCli(dir, args, moveAt(15 + index));
+      expect(result.code, result.stderr || result.stdout).toBe(0);
+    }
+    await openCurrentPublication(dir, host, 'direction', moveAt(18));
+    const reacceptance = await acceptedPlanNext(dir, moveAt(19));
+    expect(reacceptance.accepted).toBe(false);
+    expect(reacceptance.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
+    const advance = reacceptance.moves.find(move => move.command?.startsWith('rig-create advance accepted '))?.command;
+    expect(advance).toBe(`rig-create advance accepted ${shellWord(dir)}`);
+    const finished = await followAcceptedPlanMove(dir, advance!, moveAt(20));
+    expect(finished.code, finished.stderr || finished.stdout).toBe(0);
+    await expectCleanAcceptedPlans(dir, moveAt(21));
+    expect((await acceptedPlanNext(dir, moveAt(21))).accepted).toBe(true);
+  } finally { host.stop(); }
+});
+
 test.each([['before', -1], ['at', 0]] as const)(
   '#1490 shares live Review findings %s the cutoff and withholds the handoff move', async (_label, offset) => {
     const dir = copyAcceptedProject(tempDir());

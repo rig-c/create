@@ -1,4 +1,5 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
+import { ACCEPTED_PLAN_EVIDENCE_INVALID, acceptedPlanFindingStep, acceptedPlanProposalCommand, acceptedPlanRevisions, latestPlanAcceptance, pendingAcceptedPlanOutputs, stampAcceptedPlans } from './accepted-plan-evidence.ts';
 import { readPartsManifest, type PartsFile } from '@rig-c/parts/src/parts.ts';
 import { readRequirements } from '@rig-c/parts/src/requirements.ts';
 import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
@@ -991,11 +992,12 @@ function previewAdvance(
   const latest = furthestStageSignoff(
     collectSignoffs(clone, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)),
   );
+  const items = collectItems(clone, { collection: loadCollection(dir) });
   const entry: JsonObject = {
     stage: target,
     from_stage: from,
     at: new Date(now).toISOString(),
-    post_not_passed: postNotPassed({ items: collectItems(clone, { collection: loadCollection(dir) }) }),
+    post_not_passed: postNotPassed({ items }),
     order: PROJECT_STAGE_ORDER,
     signoffs_before: asArray(clone.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity),
     signoff: latest === undefined ? null : signoffIdentity(latest.record),
@@ -1012,6 +1014,7 @@ function previewAdvance(
   } else if (partsCheck) {
     return null;
   }
+  if (target === 'accepted' && isCurrentPathProject(project, items)) stampAcceptedPlans(project, entry);
   retainAdvanceDirectionPublication(dir, project, entry);
   clone.advances = [...asArray(clone.advances), entry];
   clone.stage = target;
@@ -2579,7 +2582,9 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   };
   const currentPath = isCurrentPathProject(project, items);
   const needsPost = !postNotPassed({ items });
-  const progressWarnings: Finding[] = [];
+  const planWork = currentPath && projectStage === 'accepted'
+    ? pendingAcceptedPlanOutputs(dir, project, latestPlanAcceptance(project), now, !needsPost, report) : [];
+  const progressWarnings: Finding[] = planWork.map(({ path, message }) => ({ code: 'OUTPUT_STALE', path, message }));
   const incompleteOutputs = new Set<CurrentKind>();
   if (statusOf && isObject(project.current)) for (const kind of CURRENT_KINDS) {
     // A routine turn shares the bones output. A manual turn event cannot make that output stale.
@@ -2750,7 +2755,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
         : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
         currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair, motionMove });
-      if (incompleteOutputs.size > 0) next = { ...next, accepted: false,
+      if (incompleteOutputs.size > 0 || planWork.length > 0) next = { ...next, accepted: false,
         ...(progressWarnings.length ? { warnings: [...(next.warnings ?? []), ...progressWarnings] } : {}) };
       if (reviseDirection && !awaitingAmendedMotion) {
         const feedbackAct = `Use the owner's recorded feedback in ${feedbackFields.map(field => `project.json.${field}`).join(', ')} for the replacement take.`;
@@ -2864,7 +2869,15 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       act: 'Replace <file> with your explanation. Add --resolved-by-answer <question> if a later completed answer or guide resolves the comment.',
     }];
   });
-  const repairs = [...answerRepairMoves, ...revisionMoves];
+  const acceptanceRepairs = report.refusals.flatMap((finding): NextMove[] => {
+    const step = acceptedPlanFindingStep(finding);
+    if (!step && finding.code !== ACCEPTED_PLAN_EVIDENCE_INVALID) return [];
+    const command = step && acceptedPlanProposalCommand(dir, project, step);
+    if (!command && next.moves.length > 0) return [];
+    return [{ role: 'agent', field: finding.path, awaits: finding.path, command: command || null,
+      act: finding.remedy ?? finding.message }];
+  });
+  const repairs = [...acceptanceRepairs, ...answerRepairMoves, ...revisionMoves];
   const combined = repairs.length === 0 && commentMoves.length === 0 ? next : {
     ...next,
     awaits: [...repairs.map(move => move.awaits), ...next.awaits, ...commentMoves.map(move => move.awaits)],
@@ -3219,9 +3232,12 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   const outputRefusals = new Set<string>([PLANNED_MOTION_RENDER_MISSING, PLANNED_SEETHROUGH_LAYERS_MISSING,
     PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED]);
   const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
+  const accepted = currentPath && stage === 'accepted' ? latestPlanAcceptance(project) : undefined;
+  const revised = acceptedPlanRevisions(project, accepted, now);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
     : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
       && !isOpenOutputCommentFinding(r)
+      && !revised.some(step => step === acceptedPlanFindingStep(r))
       && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const physicsMoves: NextMove[] = [];
@@ -3774,23 +3790,22 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // 2. At acceptance, a revised plan can leave the boundary to be checked again.
   if (stage !== PAUSED_STAGE && effectiveStage === 'accepted' && moves.length === 0) {
     if (currentPath) {
-      const accepted = asArray(project.advances).filter(isObject).findLast(entry => entry.stage === 'accepted');
       const acceptedAt = Date.parse(String(accepted?.at));
-      const revised = PLAN_STEPS.filter(step => {
-        const plan = currentStepPlan(project, step, now);
-        return plan && Date.parse(String(plan.at)) > acceptedAt && plan.sha256 !== currentStepPlan(project, step, acceptedAt)?.sha256;
-      });
       const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
-      const candidate = revised.length > 0 && !amendedSinceAcceptance ? previewAdvance(dir, project, 'accepted', now) : null;
-      const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
-        ? currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now)
-        : candidate ? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: candidate,
-          act: `Check the outputs against the revised ${revised.join(', ')} plan. Rebuild affected outputs if needed, then record the accepted boundary again.` }
-          : undefined;
-      if (move) return {
-        schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
-        accepted: false, refusals, ...warningFields, awaits: [move.awaits], moves: [move],
-      };
+      if (revised.length > 0 && !amendedSinceAcceptance) {
+        const candidate = previewAdvance(dir, project, 'accepted', now);
+        const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
+          ? currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now)
+          : candidate ? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: candidate,
+            act: `Record the accepted boundary for the revised ${revised.join(', ')} plan.` }
+            : undefined;
+        const pending: NextMove = move ?? { role: 'agent', field: 'interview.step_plans', awaits: 'project.stage', command: null,
+          act: `Resolve the output and acceptance checks for the revised ${revised.join(', ')} plan, then run next again.` };
+        return {
+          schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
+          accepted: false, refusals, ...warningFields, awaits: [pending.awaits], moves: [pending],
+        };
+      }
     }
     return {
       schema: NEXT_SCHEMA,

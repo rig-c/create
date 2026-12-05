@@ -8,6 +8,7 @@ import { readFileSync, statSync } from './check-reads.ts';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { acceptedPlanFindingStep, acceptedPlanRebindableInputs } from './accepted-plan-evidence.ts';
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
 import { literalFile } from './choices.ts';
 import { PHYSICS_PLAN_PATH } from './current.ts';
@@ -73,6 +74,8 @@ export function checkStepPlans(
   warnings: Finding[],
   items: readonly Item[] = [],
   effectiveStage = '',
+  checkedAcceptedPlans = false,
+  unstampedAcceptance = false,
 ): void {
   const interview = isObject(project.interview) ? project.interview : {};
   rigPhysicsDeclarationFindings(dir, project, refusals);
@@ -128,14 +131,14 @@ export function checkStepPlans(
       }
     });
   });
-  for (const step of PLAN_STEPS) {
+  for (const step of checkedAcceptedPlans ? [] : PLAN_STEPS) {
     const current = currentStepPlan(project, step);
     if (!current || !insidePath(current.path)) continue;
     const index = interview.step_plans.indexOf(current);
     const changed = [{ path: current.path, sha256: current.sha256 }, ...asArray(current.inputs).filter(isObject)]
       .filter(bound => insidePath(bound.path) && fileHash(dir, bound.path) !== bound.sha256).map(bound => String(bound.path));
     if (changed.length > 0) warnings.push({ code: 'STEP_PLAN_STALE', path: `interview.step_plans[${index}]`,
-      message: `interview.step_plans[${index}] (${step}): ${changed.join(', ')} no longer match${changed.length === 1 ? 'es' : ''} the bytes the plan was proposed against; propose the plan again with plan propose ${step} so feedback binds the current content` });
+      message: `interview.step_plans[${index}] (${step}): ${changed.join(', ')} no longer match${changed.length === 1 ? 'es' : ''} the bytes the plan was proposed against; propose the plan again with plan propose ${step} so feedback binds the current content${unstampedAcceptance ? '. An earlier release recorded the acceptance without a plan stamp, so the acceptance stands.' : ''}` });
   }
   for (const item of unansweredCodeReadValues(project, items, effectiveStage)) {
     const step = planStepOfGuide(item.id, item.kind === 'post');
@@ -331,7 +334,8 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
         registered.set(inputPath, hash);
         explicitInputs.push(inputPath);
       }
-      assertCleanProjectStep(dir, trackedProjectStepPaths(dir, explicitInputs));
+      const rebindable = acceptedPlanRebindableInputs(project, step);
+      assertCleanProjectStep(dir, trackedProjectStepPaths(dir, explicitInputs.filter(path => !rebindable.has(path))));
       const inputs = [...bound].map(([inputPath, hash]) => ({ path: inputPath, sha256: hash }));
       const current = currentStepPlan(project, step);
       if (current && current.path === path && current.sha256 === planHash && JSON.stringify(current.inputs) === JSON.stringify(inputs)
@@ -383,9 +387,12 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.
     // A revised plan is a new revision of the questions it covers: like an answer correction, it may leave
     // their sign-off bindings stale for re-signing. Actual typed rigging feedback can leave
-    // the existing constraints row awaiting alignment; otherwise neither writer moves refusals forward.
+    // the existing constraints row awaiting alignment, and a revised plan can reopen this step's acceptance;
+    // otherwise neither writer moves refusals forward.
     const covered = (finding: Finding): boolean => {
       if (action === 'feedback' && step === 'rigging' && finding.code === PLAN_PHYSICS_DECLARATION_MISMATCH && finding.path === PHYSICS_PLAN_PATH) return true;
+      // Reproposing the files can reopen this step's acceptance. The stage still needs a fresh advance.
+      if (action === 'propose' && acceptedPlanFindingStep(finding) === step) return true;
       if (action === 'propose' && finding.code === 'INTERVIEW_VALUE_UNANSWERED') {
         const item = collectItems(next, { collection: loadCollection(dir) }).find(i => i.path === finding.path);
         return item !== undefined && planStepOfGuide(item.id, item.kind === 'post') === step && isUnansweredCodeReadValue(next, item);

@@ -324,6 +324,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const changed = checked.warnings.find(warning => warning.code === CURRENT_RIG_FILES_CHANGED);
   if (changed) refuse(changed.code, changed.message);
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
+  const acceptance = activeAcceptance(project);
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
     || warning.code === PLANNED_RIG_PHYSICS_UNDECLARED
     || warning.code === PLANNED_RIG_PHYSICS_MISSING
@@ -342,9 +343,9 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || warning.code === 'INTERVIEW_PICK_PREDATES_OPTIONS'
     || warning.code === 'INTERVIEW_PICK_PREDATES_PUBLICATION'
     || warning.code === 'STEP_PLAN_FEEDBACK_PREDATES_PLAN'
+    || (acceptance !== undefined && warning.code === 'STEP_PLAN_STALE')
     || warning.code === ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED
     || (includeInputCoverageWarnings && isCurrentInputCoverageWarning(warning)));
-  const acceptance = activeAcceptance(project);
   const recordedUnmeasured = acceptance?.unmeasured;
   const stored = Array.isArray(recordedUnmeasured) && recordedUnmeasured.every(isUnmeasuredRow) ? recordedUnmeasured : undefined;
   const exclusions = acceptance?.not_applicable;

@@ -76,6 +76,7 @@ import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
 import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, PLANNED_RIG_PHYSICS_MISSING, RIG_PARTS_MEMBERSHIP_CHANGED, unplannedRigPhysicsWarning, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
+import { checkAcceptedPlans, hasAcceptedPlanStamp, latestPlanAcceptance, pendingAcceptedPlanOutputs } from './accepted-plan-evidence.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { withProjectRestore } from './project-carry.ts';
@@ -1465,7 +1466,17 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   }
   checkChoices(ctx);
   if (!options.recordPublication && !options.recordReads) checkCandidateReceipts(ctx);
-  checkStepPlans(dir, project, refusals, warnings, ctx.items, effectiveStage);
+  const acceptedPlanMove = !options.recordPublication && currentPath && stage === 'accepted'
+    ? latestPlanAcceptance(project) : undefined;
+  const checkedAcceptedPlans = !options.recordPublication && checkAcceptedPlans(dir, project,
+    acceptedPlanMove && (options.forwardWrite || liveSignoff(reopens, 'accepted', Date.parse(String(acceptedPlanMove.at))))
+      ? acceptedPlanMove : undefined, refusals);
+  if (options.forwardWrite && acceptedPlanMove) {
+    refusals.unshift(...pendingAcceptedPlanOutputs(dir, project, latestPlanAcceptance(project, acceptedPlanMove),
+      options.now, acceptedPlanMove.post_not_passed === true, { refusals, warnings }));
+  }
+  checkStepPlans(dir, project, refusals, warnings, ctx.items, effectiveStage, checkedAcceptedPlans,
+    acceptedPlanMove !== undefined && !hasAcceptedPlanStamp(acceptedPlanMove));
   checkComposeValues(ctx);
   const checkChat = (value: Json | undefined, path: string): void => {
     if (Array.isArray(value)) value.forEach((entry, index) => checkChat(entry, `${path}[${index}]`));

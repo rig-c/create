@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
+import { asArray, checkProject, collectItems, collectSignoffs, isCurrentPathProject, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { CURRENT_PART_IMAGE_CHANGED } from './current.ts';
+import { stampAcceptedPlans } from './accepted-plan-evidence.ts';
 import { isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
@@ -153,9 +154,10 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const history: Finding[] = [];
     const reopens = collectReopens(project, history);
     const latest = furthestStageSignoff(collectSignoffs(project, history).filter(s => liveSignoff(reopens, s.stage, s.at) && Number.isFinite(s.at)));
+    const items = collectItems(project, { collection: loadCollection(dir) });
     // The entry records the signoff it rests on and no person's words: the authority is that signature.
     const entry: JsonObject = { stage: target, from_stage: from, at: new Date(now).toISOString(),
-      post_not_passed: postNotPassed({ items: collectItems(project, { collection: loadCollection(dir) }) }),
+      post_not_passed: postNotPassed({ items }),
       order: PROJECT_STAGE_ORDER, signoffs_before: asArray(project.signoffs).filter(isObject).map(signoffIdentity).filter(isSignoffIdentity), signoff: latest === undefined ? null : signoffIdentity(latest.record),
       steps_before: advanceStepSnapshot(dir, project, now, target === 'accepted') };
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
@@ -189,6 +191,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       entry.parts_check = read.record;
     }
     if (target === 'accepted') {
+      if (isCurrentPathProject(project, items)) stampAcceptedPlans(project, entry);
       retainAdvanceDirectionPublication(dir, project, entry);
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;

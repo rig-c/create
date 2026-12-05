@@ -321,6 +321,7 @@ test('#1449/#1495 next qualifies seamless-loop claims for an unbudgeted physics-
   expect(unbudgeted).toMatchObject({ role: 'producer', command: withoutPhysics.command });
   expect(unbudgeted.act).toContain(`For standalone rig loop images, use ${leadIn}`);
   expect(unbudgeted.act).toContain(`To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${budgetPath}`);
+  expect(unbudgeted.act).toContain('For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}');
   expect(unbudgeted.act).toContain('A positive warmup_cap lets compose try lead-in periods.');
   expect(unbudgeted.act).toContain('compose command with --loop-seam-bar and --loop-seam-cap');
   expect(unbudgeted.act).toContain('Without measured seam evidence, the physics-on seam is unmeasured.');

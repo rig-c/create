@@ -1061,3 +1061,159 @@ test('#1323 step plans proposed before INTERVIEW_VALUE_UNANSWERED_SINCE warn wit
     'interview.waypoints[assemble].guide',
   ]);
 });
+
+function rigPhysicsFiles(dir: string): { markdown: string; words: string; propose: string[]; relay: string[] } {
+  const markdown = join(dir, 'rigging.md');
+  const words = join(dir, 'evidence/rigging-words.txt');
+  writeFileSync(markdown, 'Keep the painted silhouette. State the physics choice alongside the plan.\n');
+  writeFileSync(words, 'Keep that silhouette in the rig.');
+  return { markdown, words, propose: ['propose', 'rigging', dir, '--file', markdown, '--by', 'agent'],
+    relay: ['feedback', 'rigging', dir, '--by', 'owner', '--relayed-by', 'operator'] };
+}
+
+test('#1521 unrelated untyped rigging feedback stays honest but cannot authorize a late physics declaration', () => {
+  const dir = freshProject();
+  const { markdown, propose, relay, words } = rigPhysicsFiles(dir);
+  expect(planCommand(propose).exit).toBe(0);
+  expect(planCommand([...relay, '--words-file', words, '--said-at', testClock.iso()]).exit).toBe(0);
+  expect(checkProject(dir, undefined, { now: testClock.now() }).warnings.map(w => w.code))
+    .not.toContain('STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED');
+
+  const path = join(dir, 'project.json');
+  const before = readFileSync(path);
+  const add = ['add', 'constraints', dir, '--by', 'agent'];
+  for (const flag of ['--physics-required', '--no-physics-required']) {
+    expect(refusalOf(() => planCommand([...add, flag])).code).toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+    expect(readFileSync(path)).toEqual(before);
+  }
+
+  // Mutation control: the older writer could add an explicit row after this untyped feedback.
+  const legacy = obj(JSON.parse(before.toString('utf8')));
+  obj(legacy.plan).steps = [...arr(obj(legacy.plan).steps), { id: 'constraints', phase: 'rig', order: 5, rests_on: ['constraints'],
+    bar: 'Record a valid current.rig output for this step.', drafted_at: testClock.iso(), physics_required: false }];
+  const legacyReport = checkProject(dir, legacy, { now: testClock.now() });
+  expect(legacyReport.warnings).toContainEqual(expect.objectContaining({
+    code: 'STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED', path: 'interview.step_plans[0].feedback[0]',
+  }));
+  expect(legacyReport.refusals.map(r => r.code)).not.toContain('STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED');
+  expect(readFileSync(path)).toEqual(before);
+
+  const oldSaidAt = testClock.iso();
+  testClock.set(testClock.now() + 1_000);
+  writeFileSync(markdown, 'Keep the painted silhouette. No physics is required.\n');
+  expect(planCommand([...propose, '--no-physics-required']).exit).toBe(0);
+  expect(refusalOf(() => planCommand([...relay, '--owner-chat', words, '--said-at', oldSaidAt])).code)
+    .toBe('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+  expect(refusalOf(() => planCommand([...add, '--no-physics-required'])).code).toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+  writeFileSync(words, 'Keep the silhouette without physics.');
+  expect(planCommand([...relay, '--owner-chat', words, '--said-at', testClock.iso()]).exit).toBe(0);
+  expect(planCommand([...add, '--no-physics-required']).exit).toBe(0);
+  expect(step(obj(JSON.parse(readFileSync(path, 'utf8'))), 'constraints')).toMatchObject({ physics_required: false });
+});
+
+test('#1521 typed feedback distinguishes declarations on the same Markdown and guards every row change', () => {
+  const dir = freshProject();
+  const { propose, relay, words } = rigPhysicsFiles(dir);
+  const path = join(dir, 'project.json');
+  const rowCommand = (action: string, ...args: string[]) => planCommand([action, 'constraints', dir, '--by', 'agent', ...args]);
+  expect(planCommand([...propose, '--physics-required']).exit).toBe(0);
+  expect(refusalOf(() => rowCommand('add', '--no-physics-required')).code).toBe('PLAN_PHYSICS_DECLARATION_MISMATCH');
+  expect(rowCommand('add', '--physics-required').exit).toBe(0); // Typed, still no owner agreement required.
+  const saidAt = testClock.iso();
+  const relayed = obj(JSON.parse(planCommand([...relay, '--words-file', words, '--said-at', saidAt, '--json']).stdout));
+  expect(relayed.physics_plan_sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(step(obj(JSON.parse(readFileSync(path, 'utf8'))), 'constraints').physics_plan).toMatchObject({
+    proposal: { index: 0, sha256: relayed.physics_plan_sha256 }, feedback: { index: 0 },
+  });
+
+  const before = readFileSync(path);
+  for (const action of ['revise', 'replace']) {
+    expect(refusalOf(() => rowCommand(action, '--no-physics-required')).code).toBe('PLAN_PHYSICS_DECLARATION_MISMATCH');
+    expect(readFileSync(path)).toEqual(before);
+  }
+  expect(refusalOf(() => rowCommand('remove')).code).toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+  expect(readFileSync(path)).toEqual(before);
+
+  testClock.set(testClock.now() + 1_000);
+  expect(planCommand([...propose, '--no-physics-required']).exit).toBe(0);
+  const [original, changed] = stepPlans(dir);
+  expect(original?.sha256).toBe(changed?.sha256);
+  expect(changed).toMatchObject({ physics_required: false, feedback: [] });
+  expect(refusalOf(() => rowCommand('revise', '--no-physics-required')).code).toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+  expect(refusalOf(() => planCommand([...relay, '--words-file', words, '--said-at', testClock.iso(),
+    '--sha256', String(original!.sha256)])).code).toBe('STEP_PLAN_FEEDBACK_AMBIGUOUS');
+
+  // Review comment relay retains its existing words-file route, with the same typed evidence.
+  writeFileSync(words, 'Use this version without physics.');
+  expect(planCommand([...relay, '--words-file', words, '--said-at', testClock.iso(), '--comment-id', 'synthetic-comment']).exit).toBe(0);
+  expect(checkProject(dir, undefined, { now: testClock.now() }).refusals).toContainEqual(expect.objectContaining({
+    code: 'PLAN_PHYSICS_DECLARATION_MISMATCH', path: 'plan.steps[constraints].physics_required',
+  }));
+  expect(rowCommand('revise', '--no-physics-required').exit).toBe(0);
+  const checked = checkProject(dir, undefined, { now: testClock.now() });
+  expect(checked.refusals.map(r => r.code)).not.toContain('PLAN_PHYSICS_DECLARATION_MISMATCH');
+  expect(step(obj(JSON.parse(readFileSync(path, 'utf8'))), 'constraints')).toMatchObject({
+    physics_required: false, physics_plan: { proposal: { index: 1 }, feedback: { index: 0 } },
+  });
+  const noFlag = readFileSync(path);
+  expect(refusalOf(() => rowCommand('replace')).code).toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+  expect(readFileSync(path)).toEqual(noFlag);
+});
+
+test('#1521 deleting or editing authored physics evidence cannot make it an initial no-feedback declaration', () => {
+  const dir = freshProject();
+  const { propose, relay, words } = rigPhysicsFiles(dir);
+  const path = join(dir, 'project.json');
+  const revise = ['revise', 'constraints', dir, '--by', 'agent', '--no-physics-required'];
+  expect(planCommand([...propose, '--no-physics-required']).exit).toBe(0);
+  expect(planCommand([...relay, '--owner-chat', words, '--said-at', testClock.iso()]).exit).toBe(0);
+  expect(planCommand(['add', 'constraints', dir, '--by', 'agent', '--no-physics-required']).exit).toBe(0);
+  const original = readFileSync(path, 'utf8');
+  const candidates: [string, (project: JsonObject) => void, string][] = [
+    ['row binding', project => { delete step(project, 'constraints').physics_plan; }, 'plan.steps[constraints].physics_plan'],
+    ['declaration', project => { delete step(project, 'constraints').physics_required; }, 'plan.steps[constraints].physics_required'],
+    ['receipt', project => { delete obj(project.plan).rig_physics_declaration; }, 'plan.rig_physics_declaration'],
+    ['row', project => { obj(project.plan).steps = []; }, 'plan.steps[constraints].physics_plan'],
+    ['feedback', project => { obj(arr(obj(project.interview).step_plans)[0]).feedback = []; }, 'plan.rig_physics_declaration'],
+  ];
+  for (const [control, mutate, field] of candidates) {
+    const candidate = obj(JSON.parse(original));
+    mutate(candidate);
+    const report = checkProject(dir, candidate, { now: testClock.now() });
+    expect(report.refusals, control).toContainEqual(expect.objectContaining({ code: 'PLAN_PHYSICS_BINDING_INVALID', path: field }));
+    if (control === 'feedback') {
+      // Writer mutation control: a same-value revise must not replace the lost receipt with a no-feedback binding.
+      const damaged = JSON.stringify(candidate);
+      writeFileSync(path, damaged);
+      expect(refusalOf(() => planCommand(revise)).code).toBe('PLAN_PHYSICS_BINDING_INVALID');
+      expect(readFileSync(path, 'utf8')).toBe(damaged);
+      writeFileSync(path, original);
+    }
+  }
+
+  const lostStamp = obj(JSON.parse(original));
+  const plan = obj(arr(obj(lostStamp.interview).step_plans)[0]);
+  delete obj(arr(plan.feedback)[0]).physics_plan_sha256;
+  expect(checkProject(dir, lostStamp, { now: testClock.now() }).refusals).toContainEqual(expect.objectContaining({
+    code: 'STEP_PLAN_PHYSICS_FEEDBACK_INVALID', path: 'interview.step_plans[0].feedback[0].physics_plan_sha256',
+  }));
+  expect(readFileSync(path, 'utf8')).toBe(original);
+});
+
+test('#1521 a carried malformed relay with the right proposal hash cannot authorize physics', () => {
+  const dir = freshProject();
+  const { propose, relay, words } = rigPhysicsFiles(dir);
+  const path = join(dir, 'project.json');
+  expect(planCommand([...propose, '--physics-required']).exit).toBe(0);
+  expect(planCommand([...relay, '--owner-chat', words, '--said-at', testClock.iso()]).exit).toBe(0);
+  // Mutation control: leave the exact proposal hash and dates intact but make the relay not the owner's.
+  const candidate = obj(JSON.parse(readFileSync(path, 'utf8')));
+  const plan = obj(arr(obj(candidate.interview).step_plans)[0]);
+  obj(arr(plan.feedback)[0]).by = 'agent';
+  const malformed = JSON.stringify(candidate);
+  writeFileSync(path, malformed);
+  expect(checkProject(dir, undefined, { now: testClock.now() }).refusals.map(r => r.code)).toContain('OWNER_CHAT_INVALID');
+  expect(refusalOf(() => planCommand(['add', 'constraints', dir, '--by', 'agent', '--physics-required'])).code)
+    .toBe('PLAN_PHYSICS_FEEDBACK_REQUIRED');
+  expect(readFileSync(path, 'utf8')).toBe(malformed);
+});

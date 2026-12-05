@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from 'node:util';
 
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
 import { literalFile } from './choices.ts';
+import { PHYSICS_PLAN_PATH } from './current.ts';
 import { staleSignoffAnswer } from './signoff-answers.ts';
 import { readProject } from './feedback.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
@@ -21,6 +22,7 @@ import { assertCleanProjectStep, BASELINE_PATHS, commitToolWrite, trackedProject
 import { readVerbatim, writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
+import { PLAN_PHYSICS_DECLARATION_MISMATCH, STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED, STEP_PLAN_PHYSICS_REQUIRED_INVALID, attachRigPhysicsFeedbackToDeclaration, hasRigPhysicsIntent, physicsFeedbackCommand, physicsProposalCommand, rigPhysicsDeclarationFindings, rigPhysicsPolicy, stepPlanPhysicsFeedbackFinding } from './rig-physics-plan.ts';
 import { PLAN_STEPS, STEP_PLAN_SCHEMA, STEP_PLAN_SOURCE, currentStepPlan, isUnansweredCodeReadValue, planStepOfGuide, stepPlanValue, unansweredCodeReadValues, type PlanStep } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 
@@ -43,7 +45,7 @@ function fileHash(dir: string, path: string): string | undefined {
   try { return statSync(file).isFile() ? sha256(readFileSync(file)) : undefined; } catch { return undefined; }
 }
 
-function feedbackFinding(entry: JsonObject, path: string): Finding | undefined {
+export function feedbackFinding(entry: JsonObject, path: string): Finding | undefined {
   if (entry.source === OWNER_CHAT_SOURCE) return ownerChatFinding(entry, path, entry.owner_words);
   const said = entry.said_at;
   if (entry.source !== REVIEW_COMMENT_SOURCE || !nonblank(entry.words) || !nonblank(entry.comment_id)
@@ -73,11 +75,13 @@ export function checkStepPlans(
   effectiveStage = '',
 ): void {
   const interview = isObject(project.interview) ? project.interview : {};
+  rigPhysicsDeclarationFindings(dir, project, refusals);
   if (interview.step_plans === undefined) return;
   if (!Array.isArray(interview.step_plans)) {
     refusals.push({ code: 'STEP_PLAN_INVALID', path: 'interview.step_plans', message: 'interview.step_plans: must be a list of step plans; restore it or record plans with plan propose' });
     return;
   }
+  const physicsIndicated = hasRigPhysicsIntent(project);
   interview.step_plans.forEach((entry, index) => {
     const path = `interview.step_plans[${index}]`;
     const inputs = isObject(entry) ? entry.inputs : undefined;
@@ -95,6 +99,10 @@ export function checkStepPlans(
         message: `${path}.motion_facts: expected a motion proposal with finite idle fps of at least 1, positive ordered period bounds, or both; restore the proposal or use plan propose motion with the idle flags`,
       });
     }
+    if (entry.physics_required !== undefined && (entry.step !== 'rigging' || typeof entry.physics_required !== 'boolean')) {
+      refusals.push({ code: STEP_PLAN_PHYSICS_REQUIRED_INVALID, path: `${path}.physics_required`,
+        message: `${path}.physics_required: only a rigging proposal can declare a boolean physics requirement; restore the retained proposal or use ${physicsProposalCommand(dir, true)} or ${physicsProposalCommand(dir, false)} for a new rigging plan.` });
+    }
     entry.feedback.forEach((feedback, index) => {
       const feedbackPath = `${path}.feedback[${index}]`;
       if (!isObject(feedback)) {
@@ -111,6 +119,12 @@ export function checkStepPlans(
         if (feedback.relay_chronology_checked !== undefined) refusals.push(chronology);
         else warnings.push({ ...chronology,
           message: `${feedbackPath}: this plan feedback was relayed by an earlier release without this chronology check. The feedback stands; no action is needed.` });
+      }
+      const physics = stepPlanPhysicsFeedbackFinding(dir, entry, feedback, feedbackPath);
+      if (physics) refusals.push(physics);
+      else if (entry.step === 'rigging' && typeof entry.physics_required !== 'boolean' && physicsIndicated) {
+        warnings.push({ code: STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED, path: feedbackPath,
+          message: `${feedbackPath}: this earlier feedback did not bind a machine-readable physics requirement. The feedback stands as discussion but does not authorize a new or changed declaration. Run rig-create next to propose the typed plan and relay actual feedback before writing the value.` });
       }
     });
   });
@@ -163,17 +177,20 @@ function planText(dir: string, path: string): string | undefined {
 const idleFactFlags = ['--idle-fps', '--idle-period-min', '--idle-period-max'] as const;
 
 export const STEP_PLAN_HELP = `plan propose <step> [<project dir>] --file <plan.md> --by <drafter> [--input <path>]... [--json]
+  For rigging only: [--physics-required | --no-physics-required]; state the same value in the plan Markdown.
   For motion only: [--idle-fps <fps>] [--idle-period-min <seconds> --idle-period-max <seconds>]
   Record one plan for a whole step (${PLAN_STEPS.join(', ')}): what the agent will do across the figure and why.
   The file stays in the project folder (relative paths resolve against it); the record binds its sha256
   and the sha256 of each registered input and --input.
   Core render requires at least 1 fps. The idle period bounds are inclusive.
-  A changed plan, its inputs or its idle facts appends a new proposal.
+  A changed plan, its inputs or its declared facts appends a new proposal.
 plan feedback <step> [<project dir>] --words-file <file> --by <who said it> --said-at <ISO> --relayed-by <operator>
   [--comment-id <Review comment id>] [--proposal <index>:<sha256> | --sha256 <Markdown sha256>] [--json]
   Attach the person's words to the current plan or the named proposal. Use --proposal from next to identify
-  an exact proposal when the same Markdown has differing idle facts. Without --comment-id the words are
-  relayed owner chat; with it they are a Review comment. Feedback is discussion: no writer waits for it.`;
+  an exact proposal when the same Markdown has differing facts. Without --comment-id the words are
+  relayed owner chat (--owner-chat is an alias for --words-file); with it they are a Review comment.
+  When physics is on the rigging plan, new feedback binds an explicit declaration in the proposal. Feedback is optional;
+  after feedback, a new or changed declaration needs matching feedback on the typed proposal.`;
 
 function feedbackProposal(project: JsonObject, step: PlanStep, plans: JsonObject[], locator?: string, markdownSha?: string): JsonObject | undefined {
   if (locator !== undefined) {
@@ -198,6 +215,11 @@ function feedbackProposal(project: JsonObject, step: PlanStep, plans: JsonObject
       `--proposal ${plans.indexOf(entry)}:${stepPlanProposalHash(entry)} (${String(entry.at)}, ${JSON.stringify(entry.motion_facts ?? {})})`);
     refuse('STEP_PLAN_FEEDBACK_AMBIGUOUS', `interview.step_plans: Markdown sha256 ${markdownSha} names motion proposals with differing idle facts. Select the proposal shown to the owner: ${choices.join(', ')}`);
   }
+  if (step === 'rigging' && matches.some(entry => entry.physics_required !== latest?.physics_required)) {
+    const choices = matches.map(entry =>
+      `--proposal ${plans.indexOf(entry)}:${stepPlanProposalHash(entry)} (${String(entry.at)}, physics_required=${String(entry.physics_required)})`);
+    refuse('STEP_PLAN_FEEDBACK_AMBIGUOUS', `interview.step_plans: Markdown sha256 ${markdownSha} names rigging proposals with differing physics requirements. Select the proposal shown to the owner: ${choices.join(', ')}`);
+  }
   return latest;
 }
 
@@ -206,15 +228,19 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
   const action = args[0] as 'propose' | 'feedback';
   const usage = (why: string): never => refuse('PLAN_OPTION_INVALID', `interview.step_plans: ${why}; see plan help`, USAGE_EXIT);
   const single = action === 'propose' ? ['--file', '--by', ...idleFactFlags]
-    : ['--words-file', '--by', '--said-at', '--relayed-by', '--comment-id', '--proposal', '--sha256'];
+    : ['--words-file', '--owner-chat', '--by', '--said-at', '--relayed-by', '--comment-id', '--proposal', '--sha256'];
   const opts: Record<string, string> = {};
   const extraInputs: string[] = [];
   const positional: string[] = [];
   let json = false;
+  let physicsRequired: boolean | undefined;
   for (let index = 1; index < args.length; index++) {
     const arg = args[index]!;
     if (arg === '--json') json = true;
-    else if (single.includes(arg) || (action === 'propose' && arg === '--input')) {
+    else if (action === 'propose' && (arg === '--physics-required' || arg === '--no-physics-required')) {
+      if (physicsRequired !== undefined) usage('supply one physics requirement flag at most');
+      physicsRequired = arg === '--physics-required';
+    } else if (single.includes(arg) || (action === 'propose' && arg === '--input')) {
       const value = args[++index];
       if (value === undefined || !value.trim() || value.startsWith('--') || opts[arg] !== undefined) usage(`${arg} needs one nonempty value`);
       if (arg === '--input') extraInputs.push(value!);
@@ -224,6 +250,10 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
   }
   const step = positional[0] as PlanStep;
   if (!PLAN_STEPS.includes(step) || positional.length > 2) usage(`name one step (${PLAN_STEPS.join(', ')}) and one optional project directory`);
+  if (opts['--owner-chat'] !== undefined) {
+    if (opts['--words-file'] !== undefined || opts['--comment-id'] !== undefined) usage('--owner-chat excludes --words-file and --comment-id');
+    opts['--words-file'] = opts['--owner-chat'];
+  }
   const required = action === 'propose' ? ['--file', '--by'] : ['--words-file', '--by', '--said-at', '--relayed-by'];
   const missing = required.filter(flag => opts[flag] === undefined);
   if (missing.length) usage(`${action} needs ${missing.join(', ')}`);
@@ -241,6 +271,10 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     motionFacts = facts;
   }
   const dir = resolve(positional[1] ?? process.cwd());
+  if (physicsRequired !== undefined && step !== 'rigging') {
+    refuse(STEP_PLAN_PHYSICS_REQUIRED_INVALID,
+      `interview.step_plans[step=rigging].physics_required: use the physics requirement flags only on ${physicsProposalCommand(dir, physicsRequired)}`, USAGE_EXIT);
+  }
   const readPlanFile = (file: string, flag: string): { path: string; bytes: Buffer } => {
     const path = relative(dir, resolve(dir, file));
     try {
@@ -273,6 +307,13 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     let feedbackPlanSha: string | undefined;
     const registered = new Map<string, string>();
     if (action === 'propose') {
+      if (step === 'rigging' && physicsRequired === undefined) {
+        const policy = rigPhysicsPolicy(project);
+        if (policy.current || (policy.hasFeedback && hasRigPhysicsIntent(project))) {
+          refuse(STEP_PLAN_PHYSICS_REQUIRED_INVALID,
+            `interview.step_plans[step=rigging].physics_required: a revised rigging plan must state the physics requirement after a typed proposal or feedback. Use ${physicsProposalCommand(dir, true)} or ${physicsProposalCommand(dir, false)}.`);
+        }
+      }
       const { path, bytes } = readPlanFile(opts['--file']!, '--file');
       if (!bytes.toString('utf8').trim()) refuse('STEP_PLAN_FILE_INVALID', `interview.step_plans: ${path} is empty; write the plan before proposing it`);
       const planHash = sha256(bytes);
@@ -294,7 +335,7 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       const inputs = [...bound].map(([inputPath, hash]) => ({ path: inputPath, sha256: hash }));
       const current = currentStepPlan(project, step);
       if (current && current.path === path && current.sha256 === planHash && JSON.stringify(current.inputs) === JSON.stringify(inputs)
-        && isDeepStrictEqual(current.motion_facts, motionFacts)) {
+        && isDeepStrictEqual(current.motion_facts, motionFacts) && current.physics_required === physicsRequired) {
         return { stdout: json ? JSON.stringify(current, null, 2) : `plan: ${step} plan already proposed (${path})`, exit: 0 };
       }
       const motion = isObject(project.current) ? project.current.motion : undefined;
@@ -304,7 +345,8 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
           'interview.step_plans: a typed motion proposal cannot share the timestamp of an unbound motion recording. Retry with a later clock instant');
       }
       written = { schema: STEP_PLAN_SCHEMA, step, path, sha256: planHash, bytes: bytes.length, inputs, by: opts['--by']!, at, feedback: [],
-        ...(motionFacts === undefined ? {} : { motion_facts: motionFacts }) };
+        ...(motionFacts === undefined ? {} : { motion_facts: motionFacts }),
+        ...(physicsRequired === undefined ? {} : { physics_required: physicsRequired }) };
       plans.push(written);
     } else {
       const target = feedbackProposal(next, step, plans, opts['--proposal'], opts['--sha256']);
@@ -326,12 +368,24 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
       const chronology = feedbackChronologyFinding(written, target!.at, feedbackPath);
       if (chronology) refuse(chronology.code, chronology.message);
       if (written.source === OWNER_CHAT_SOURCE) written.relay_chronology_checked = true;
+      if (step === 'rigging' && (typeof target.physics_required === 'boolean' || hasRigPhysicsIntent(next))) {
+        if (typeof target.physics_required !== 'boolean') {
+          refuse(STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED,
+            `${feedbackPath}: this proposal has no machine-readable physics requirement. Propose the plan with ${physicsProposalCommand(dir, true)} or ${physicsProposalCommand(dir, false)}, show the typed proposal to the owner, and relay their actual reply with ${physicsFeedbackCommand(dir, "'<index>:<sha256>'")}.`);
+        }
+        written.physics_plan_sha256 = stepPlanProposalHash(target);
+        const physics = stepPlanPhysicsFeedbackFinding(dir, target, written, feedbackPath);
+        if (physics) refuse(physics.code, physics.message);
+      }
       target!.feedback = [...feedback, written];
+      if (written.physics_plan_sha256 !== undefined) attachRigPhysicsFeedbackToDeclaration(next, target);
     }
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.
     // A revised plan is a new revision of the questions it covers: like an answer correction, it may leave
-    // their sign-off bindings stale for re-signing (SIGNOFF_ANSWERS_STALE), and nothing else.
+    // their sign-off bindings stale for re-signing. Actual typed rigging feedback can leave
+    // the existing constraints row awaiting alignment; otherwise neither writer moves refusals forward.
     const covered = (finding: Finding): boolean => {
+      if (action === 'feedback' && step === 'rigging' && finding.code === PLAN_PHYSICS_DECLARATION_MISMATCH && finding.path === PHYSICS_PLAN_PATH) return true;
       if (action === 'propose' && finding.code === 'INTERVIEW_VALUE_UNANSWERED') {
         const item = collectItems(next, { collection: loadCollection(dir) }).find(i => i.path === finding.path);
         return item !== undefined && planStepOfGuide(item.id, item.kind === 'post') === step && isUnansweredCodeReadValue(next, item);

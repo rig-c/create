@@ -9,10 +9,11 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path';
 
 import { asArray, checkProject, collectItems, isCurrentPathProject, isObject, loadCollection } from './check.ts';
-import { PHYSICS_PLAN_STEP } from './current.ts';
+import { PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE } from './current.ts';
 import { readProject } from './feedback.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
+import { applyRigPhysicsDeclaration } from './rig-physics-plan.ts';
 import { approvalStageOfStep, hasStageOrder } from './stages.ts';
 import { stepHash } from './step-hash.ts';
 import type { JsonObject } from './templates.ts';
@@ -38,7 +39,10 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   Revise also accepts --reason <text> alone to re-date the same definition after reviewing its answers.
   Write --does, --produces, --bar and --reason in the owner's declared language.
   Add and revise stamp the current step's drafted_at. Revise/remove/replace retain the full previous step in plan.replaced[].
-  Any step may be revised, removed or replaced, signed or completed; no amendment is required.
+  Any step may be revised, removed or replaced, signed or completed; no amendment is required
+  except for the physics declaration after rigging feedback as described below.
+  A revision of an explicit physics declaration after rigging plan feedback needs feedback on the
+  typed proposal for the new value. Removing that declaration is refused.
   Dates follow approval ownership: parts/legacy rig update drafted_at and drafted_by,
   production rigging updates rigging_drafted_at, and post preserves plan dates.
   Each candidate passes check's refusal delta before writing.
@@ -176,6 +180,7 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     if (action === 'add' ? matches.length !== 0 : matches.length !== 1) refuse('PLAN_STEP_INVALID', `plan.steps[${id}]: ${action === 'add' ? 'id already exists' : 'no unique current step'}; use a distinct id for add or an existing id for revise/remove/replace`);
     const at = new Date(now).toISOString();
     let carriedLine: string | undefined;
+    let physicsRebuild = false;
     if (amendingBar) {
       const findings: import('./check.ts').Finding[] = [];
       const policy = readBarPolicy(project, findings, now);
@@ -282,6 +287,15 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
       if (updated && id === PHYSICS_PLAN_STEP && typeof updated.physics_required === 'boolean' && updated.phase !== 'rig') {
         usage('physics requirement flags belong to the rig constraints row');
       }
+      if (id === PHYSICS_PLAN_STEP && (previous?.phase === 'rig' || updated?.phase === 'rig')) {
+        const finding = applyRigPhysicsDeclaration(dir, project, plan, previous, updated);
+        if (finding) refuse(finding.code, finding.message);
+        // An authorized declaration can be written before its replacement rig. Do not reopen
+        // a completed explicit row implicitly or waive the refusal for another operation/path.
+        physicsRebuild = physicsRequired === true && previous?.physics_required !== true
+          && updated?.phase === 'rig' && isObject(project.current) && isObject(project.current.rig)
+          && previous?.status !== 'done';
+      }
       const changedSteps = [previous, updated].filter(isObject);
       const ownerships = new Set(changedSteps.map(step => approvalStageOfStep(step.phase as 'rig' | 'post', id!, hasStageOrder(project))));
       if (ownerships.has('plan-approved')) {
@@ -295,7 +309,9 @@ export function planCommand(args: string[], now: number): { stdout: string; exit
     collectBarAmendments(next, amendmentFindings, now);
     if (amendmentFindings[0]) refuse(amendmentFindings[0].code, amendmentFindings[0].message);
     // Refusals the record already carries stay; a new code/path pair, or one more copy of a carried one, refuses.
-    const fresh = newFindings(baselineOf(checkProject(dir, project, { now })), checkProject(dir, next, { now }).refusals)[0];
+    const fresh = newFindings(baselineOf(checkProject(dir, project, { now })), checkProject(dir, next, { now }).refusals)
+      .find(finding => !(physicsRebuild && finding.path === PHYSICS_PLAN_PATH
+        && (finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)));
     if (fresh !== undefined) refuse(fresh.code, fresh.message);
     let stderr: string | undefined = json ? carriedLine : undefined;
     if (action === 'add' && id === 'composition' && patch.phase === 'post' && asArray(patch.rests_on).includes(CURRENT_POST_QUESTION)) {

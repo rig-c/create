@@ -17,7 +17,7 @@ import { derivedStepKind } from './derived-plan.ts';
 import { producerBarFinding } from './plan-bar-amendments.ts';
 import { readVisibleSway } from './visible-sway.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
-import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, RIG_PARTS_MEMBERSHIP_CHANGED, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
+import { builtFromNameAllowed, CURRENT_KINDS, CURRENT_PARTS_PUBLICATION_CHANGED, currentFileBinding, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport, isRunRecordFile, outputRoot, outputSetHash, PARTS_WRAPPER_PNGS_UNBOUND, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, rigBuildWrapperPngCoverage, rigModelAtlasRelatives, RUN_RECORD_NAME, sha256, treeFiles, UNPLANNED_RIG_PHYSICS_PRESENT, verifiedLegacyMotionProvenance, type CurrentKind, type RebuildRunSpec } from './current.ts';
 import { DirectionError } from './direction.ts';
 import { directionFeedbackLeaveDetails, directionFeedbackRefFinding, openDirectionFeedback, parseFeedbackPair, readProject,
   type DirectionFeedbackLeave } from './feedback.ts';
@@ -690,6 +690,12 @@ function requireProducerBarsForOutput(dir: string, candidate: JsonObject, kind: 
   }
 }
 
+function rigPhysicsStep(project: JsonObject): { record: JsonObject } | undefined {
+  const rows = asArray(isObject(project.plan) ? project.plan.steps : undefined);
+  const record = rows.find(row => isObject(row) && row.id === PHYSICS_PLAN_STEP && row.phase === 'rig');
+  if (isObject(record) && typeof record.physics_required === 'boolean') return { record };
+}
+
 function validateCandidate(dir: string, project: JsonObject, kind: RecordableKind, node: JsonObject, now: number): JsonObject {
   const current = isObject(project.current) ? project.current : {};
   const candidate: JsonObject = { ...project, current: { ...current, [kind]: node } };
@@ -766,6 +772,12 @@ function recordAdoption(dir: string, file: string, original: Buffer, project: Js
     if (provenance) node.provenance = provenance;
   }
   const candidate = validateCandidate(dir, project, kind, node, now);
+  if (kind === 'rig') {
+    // Numbered evidence need not contain the new attestation. A retained
+    // report that explicitly counts zero still cannot fulfill a true declaration.
+    const physics = plannedRigPhysicsFinding(dir, candidate, rigPhysicsStep(project), false);
+    if (physics) refuse(physics.code, physics.message);
+  }
   for (const binding of files) adoptedFileSize(dir, binding, source.version, 'RECORD_SOURCE_CHANGED');
   if (node.provenance !== undefined && !verifiedLegacyMotionProvenance(dir, candidate)) {
     refuse('RECORD_SOURCE_CHANGED', 'current.motion.provenance: the numbered model or motion bytes changed while recording; restore them and retry --adopt');
@@ -990,6 +1002,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
     }
     const keypointsReceipt = details.keypoints_receipt;
     const replacementWarning = kind === 'rig' ? adoptedRigReplacementWarning(dir, project, config!, details, byPath) : undefined;
+    const physicsStep = kind === 'rig' ? rigPhysicsStep(project) : undefined;
     const node: JsonObject = {
       at,
       built_by: options['--by'] ?? 'agent',
@@ -998,6 +1011,7 @@ export function recordCommand(args: string[], now: number): CommandResult {
       files_sha256: outputSetHash(files),
       built_from: details.built_from.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
       ...(kind === 'rig' ? { parts_publication_required: true } : {}),
+      ...(physicsStep ? { physics_constraint_count_required: true } : {}),
       ...(details.run ? { run: details.run } : {}),
       ...(details.report ? { report: details.report } : {}),
       ...(details.visible_sway_required ? { visible_sway_required: true } : {}),
@@ -1009,9 +1023,12 @@ export function recordCommand(args: string[], now: number): CommandResult {
       ...(priorAnswers === undefined ? {} : { answers_feedback: priorAnswers }),
     };
     // An identical re-record of an earlier-release rig keeps the stored node, so a signoff bound to it stays valid.
-    if (kind === 'rig' && priorNode && !Object.hasOwn(priorNode, 'parts_publication_required')) {
-      const { parts_publication_required: _stamp, ...unstamped } = node;
-      if (isDeepStrictEqual(unstamped, priorNode)) delete node.parts_publication_required;
+    if (kind === 'rig' && priorNode) {
+      const unstamped = { ...node };
+      const stamps = (['parts_publication_required', 'physics_constraint_count_required'] as const)
+        .filter(stamp => !Object.hasOwn(priorNode, stamp));
+      for (const stamp of stamps) delete unstamped[stamp];
+      if (isDeepStrictEqual(unstamped, priorNode)) for (const stamp of stamps) delete node[stamp];
     }
     const ledgerReport = options['--ledger-report'];
     const verifyLedger = kind === 'parts' ? recordCurrentPartsLedger(dir, project, node, ledgerReport, now) : undefined;
@@ -1076,6 +1093,9 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const checkCandidate = (): ReturnType<typeof checkProject> => {
       const report = checkProject(dir, candidate, { now });
       requireProducerBarsForOutput(dir, candidate, kind, now);
+      // A previous rig's identical refusal must not let another bad rig through.
+      const physics = physicsStep && plannedRigPhysicsFinding(dir, candidate, physicsStep, true, true);
+      if (physics) refuse(physics.code, physics.message);
       if (kind === 'rig') {
         // A prior rig can carry the same finding. The new write must resolve it
         // regardless of whether a stored advance already made it a refusal.
@@ -1213,9 +1233,10 @@ export function recordCommand(args: string[], now: number): CommandResult {
     const migrationWarning = migration.changed || migration.failed ? undefined : migration.warning;
     // Keep machine-readable stdout a single JSON value.
     const notice = migration.changed ? GITIGNORE_MIGRATION_LINE : undefined;
-    const unboundPngs = kind === 'parts' && after.warnings.find(warning => warning.code === PARTS_WRAPPER_PNGS_UNBOUND);
+    const outputWarning = after.warnings.find(warning => kind === 'parts' ? warning.code === PARTS_WRAPPER_PNGS_UNBOUND
+      : kind === 'rig' && warning.code === UNPLANNED_RIG_PHYSICS_PRESENT);
     const stderr = [notice, replacementWarning, migrationWarning, commitWarning,
-      unboundPngs && `rig-create: WARN ${unboundPngs.code}: ${unboundPngs.message}`].filter(Boolean).join('\n');
+      outputWarning && `rig-create: WARN ${outputWarning.code}: ${outputWarning.message}`].filter(Boolean).join('\n');
     const bytes = files.reduce((total, f) => total + f.bytes, 0);
     const inputCount = details.built_from.length;
     const inputs = kind === 'parts' ? `${inputCount} ${inputCount === 1 ? 'input' : 'inputs'}`

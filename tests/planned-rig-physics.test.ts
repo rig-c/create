@@ -294,6 +294,22 @@ test('an unreadable bound report and changed report bytes cannot attest zero phy
   expectRefusedWrite(dir, 'CURRENT_RIG_FILES_CHANGED', () => advance(dir));
 });
 
+test('#1521 a no-physics declaration warns with the actual positive count', () => {
+  const dir = motionProject(project => {
+    step(project, 'constraints').physics_required = false;
+    obj(obj(project.current).rig).physics_constraint_count_required = true;
+  });
+  bindReport(dir, reportWithCount(dir, 2));
+  expect(check(dir).refusals).toEqual([]);
+  expect(check(dir).warnings).toContainEqual(expect.objectContaining({
+    code: 'UNPLANNED_RIG_PHYSICS_PRESENT', path, message: expect.stringContaining('counts 2 physics constraints'),
+  }));
+  bindReport(dir, reportWithCount(dir, 0));
+  expect(check(dir).warnings.some(finding => finding.code === 'UNPLANNED_RIG_PHYSICS_PRESENT')).toBe(false);
+  bindReport(dir, reportWithCount(dir, undefined));
+  expect(check(dir).refusals).toContainEqual(expect.objectContaining({ code: unavailable, path }));
+});
+
 test('the plan writer binds explicit booleans and preserves undeclared hashes and history', () => {
   const dir = motionProject();
   revise(dir, ['--reason', 'The current definition still fits.']);

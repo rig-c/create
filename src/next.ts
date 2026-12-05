@@ -21,10 +21,11 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, UNPLANNED_RIG_PHYSICS_PRESENT, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
+import { PLAN_PHYSICS_BINDING_INVALID, PLAN_PHYSICS_DECLARATION_MISMATCH, STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED, hasRigPhysicsIntent, physicsChoices, physicsFeedbackCommand, physicsFlag, physicsPlanLocator, physicsProposalCommand, physicsRowCommand, rigPhysicsPolicy } from './rig-physics-plan.ts';
 import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunFinding, missingDirectionMotionSeamsError, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
@@ -719,7 +720,7 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   const moves = PLAN_STEPS.filter(step => steps.has(step)).map((step): NextMove => ({
     role: 'agent', field: 'interview.step_plans', awaits: `interview.step_plans[step=${step}]`,
     command: `rig-create plan propose ${step} ${shellWord(dir)} --file '<plans/${step}.md>' --by agent`,
-    act: `write one ${step} plan for the whole figure: what you will do and why, in the owner's language. Propose it at once and talk the direction through in chat or Review comments; record what the person says with plan feedback. Feedback is discussion, not a gate`,
+    act: `write one ${step} plan for the whole figure: what you will do and why, in the owner's language. Propose it at once and talk the direction through in chat or Review comments; record what the person says with plan feedback. Feedback is discussion, not a gate${step === 'rigging' ? '. If the plan calls for physics or no physics, state it in the Markdown and pass the matching --physics-required or --no-physics-required flag when proposing' : ''}`,
     unanswered_by_record: `interview.step_plans[step=${step}]`,
   }));
   return { questionItems, moves: [...moves, ...values] };
@@ -728,6 +729,7 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
 function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, findings: readonly Finding[]): NextMove | undefined {
   const plan = currentStepPlan(project, step);
   if (typeof plan?.path !== 'string' || typeof plan.sha256 !== 'string') return;
+  if (step === 'rigging' && typeof plan.physics_required !== 'boolean' && hasRigPhysicsIntent(project)) return;
   const plans = isObject(project.interview) ? asArray(project.interview.step_plans) : [];
   const index = plans.indexOf(plan);
   const planPath = `interview.step_plans[${index}]`;
@@ -738,21 +740,62 @@ function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, find
     return isObject(entry) && !findings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
   });
   if (hasFeedback) return;
-  const target = step === 'motion' && validMotionPlanFacts(plan.motion_facts)
+  const typedPhysics = step === 'rigging' && typeof plan.physics_required === 'boolean';
+  const target = typedPhysics || (step === 'motion' && validMotionPlanFacts(plan.motion_facts))
     ? `--proposal ${index}:${stepPlanProposalHash(plan)}` : `--sha256 ${shellWord(plan.sha256)}`;
   return {
     role: 'agent', field, awaits: field,
-    command: `rig-create plan feedback ${step} ${shellWord(dir)} ${target} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`,
-    act: `Read the proposed plan at ${JSON.stringify(plan.path)}. If it says to ask the owner about a question it covers, ask it in chat and record the owner's exact reply with this command. Skip questions already answered. Stage work can continue before a reply.`,
+    command: typedPhysics ? physicsFeedbackCommand(dir, `${index}:${stepPlanProposalHash(plan)}`)
+      : `rig-create plan feedback ${step} ${shellWord(dir)} ${target} --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'`,
+    act: `Read the proposed plan at ${JSON.stringify(plan.path)}${typedPhysics ? ` (physics_required=${String(plan.physics_required)})` : ''}. If it says to ask the owner about a question it covers, ask it in chat and record the owner's exact reply with this command. Skip questions already answered. Stage work can continue before a reply.`,
   };
 }
 
 function physicsChoiceMoves(move: NextMove, flags = [true, false]): NextMove[] {
   return flags.map(required => ({
     ...move,
-    command: `${move.command} ${required ? '--physics-required' : '--no-physics-required'}`,
+    command: `${move.command} ${physicsFlag(required)}`,
     act: `${required ? 'If the constraints plan calls for physics' : 'If the constraints plan calls for no physics'}, choose this command. ${move.act}`,
   }));
+}
+
+function physicsPlanRepairMoves(dir: string, project: JsonObject, findings: readonly Finding[]): NextMove[] {
+  const { current, confirmed, hasFeedback } = rigPhysicsPolicy(project);
+  const row = isObject(project.plan) ? asArray(project.plan.steps).filter(isObject)
+    .find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig') : undefined;
+  const rowMismatch = findings.some(finding => finding.code === PLAN_PHYSICS_DECLARATION_MISMATCH
+    || finding.code === PLAN_PHYSICS_BINDING_INVALID);
+  const moves: NextMove[] = [];
+  if (rowMismatch && (confirmed || (!hasFeedback && current))) {
+    const required = (confirmed?.proposal ?? current)!.required;
+    const add = `rig-create plan add constraints ${shellWord(dir)} --by agent ${physicsFlag(required)}`;
+    const command = row ? physicsRowCommand(dir, required) : derivedPlanFields(project, PHYSICS_PLAN_STEP) ? add
+      : `${add} --phase rig --order '<order>' --does '<work>' --produces '<result>' --rests-on constraints --bar '<acceptance bar>'`;
+    moves.push({ role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
+      command,
+      act: 'Align the constraints declaration with the retained rigging proposal. If an explicit constraints step is already done, reopen it before changing a declaration that requires a new output.' });
+  }
+  if (current && hasFeedback && current.index !== confirmed?.proposal.index
+    && (row?.physics_required !== current.required || rowMismatch)) {
+    const field = `interview.step_plans[${current.index}].feedback`;
+    if (findings.some(finding => finding.code === 'STEP_PLAN_STALE' && finding.path === `interview.step_plans[${current.index}]`)) {
+      moves.push({ role: 'agent', field: 'interview.step_plans', awaits: field,
+        command: physicsProposalCommand(dir, current.required),
+        act: 'Repropose the rigging plan with its current bytes and inputs before showing it and relaying actual feedback.' });
+    } else {
+      moves.push({ role: 'agent', field, awaits: field,
+        command: physicsFeedbackCommand(dir, physicsPlanLocator(current)),
+        act: `Before applying the revised physics declaration (physics_required=${String(current.required)}), show this proposal and relay the owner's actual reply. The proposal alone does not authorize that change.` });
+    }
+  } else if (!current && (findings.some(finding => finding.code === STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED)
+    || (project.stage === 'rigging' && (hasFeedback || hasRigPhysicsIntent(project))))) {
+    for (const required of [true, false]) {
+      moves.push({ role: 'agent', field: 'interview.step_plans', awaits: PHYSICS_PLAN_PATH,
+        command: physicsProposalCommand(dir, required),
+        act: `If the rigging plan calls for ${required ? 'physics' : 'no physics'}, state it in the Markdown and propose this typed revision. ${hasFeedback ? 'Show the proposal and relay new owner feedback before changing the constraints declaration.' : 'Feedback stays optional.'}` });
+    }
+  }
+  return moves;
 }
 
 function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[], stage: string, steps: JsonObject[],
@@ -781,7 +824,7 @@ function interviewPlanMoves(dir: string, project: JsonObject, stageItems: Item[]
         ? `Record the ${id} plan step from the recorded ${guideId} answer; replace the work, result and acceptance bar placeholders.`
         : `author the ${id} plan step at ${stage}; replace the work, result and acceptance bar placeholders`,
       unanswered_by_record: 'plan.steps' };
-    moves.push(...(currentPath && phase === 'rig' && id === PHYSICS_PLAN_STEP ? physicsChoiceMoves(move) : [move]));
+    moves.push(...(currentPath && phase === 'rig' && id === PHYSICS_PLAN_STEP ? physicsChoiceMoves(move, physicsChoices(rigPhysicsPolicy(project))) : [move]));
   }
   return { planIds, missingPlanIds, moves };
 }
@@ -2916,8 +2959,22 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
   const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
   if (planChat) result = { ...result, moves: [...result.moves, planChat] };
+  if (currentPath && result.stage !== PAUSED_STAGE) {
+    const wording = [...report.refusals, ...report.warnings];
+    const physicsRepairs = physicsPlanRepairMoves(dir, project, wording);
+    if (['rigging', 'motion', 'accepted'].includes(projectStage)
+      && wording.some(finding => finding.code === UNPLANNED_RIG_PHYSICS_PRESENT)
+      && isObject(project.current) && isObject(project.current.rig) && isObject(project.current.parts)
+      && !partsMembership && !stagedMembership) {
+      const repair = currentBuildMove(dir, project, 'rig', now, { flattenedPainting });
+      physicsRepairs.push({ ...repair,
+        act: `Optional: rebuild and record a rig without physics constraints to match the declared plan. Before recording, verify the successful packed Core build report counts zero physics constraints. ${repair.act}` });
+    }
+    const commands = new Set(physicsRepairs.flatMap(move => move.command ?? []));
+    result = { ...result, moves: [...result.moves.filter(move => !commands.has(move.command ?? '')), ...physicsRepairs] };
+  }
   result.moves = result.moves.flatMap(({ [BUILD_ADVICE]: advice, ...move }: BuildMove) => advice ? [...advice, move] : [move]);
-  if (hasForwardRoute) {
+  if (hasForwardRoute || result.moves.length > 0) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
       try {
@@ -3150,16 +3207,17 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     const revise: NextMove = { role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command: `rig-create plan revise ${PHYSICS_PLAN_STEP} ${shellWord(dir)} --by agent`,
       act: 'Record the plan’s physics requirement before building the rig or advancing to direction.' };
+    const physicsPolicy = rigPhysicsPolicy(project);
     if (undeclared && !derivedConstraints && constraints?.status === 'done') {
       const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'in-progress', now);
-      if (command) physicsMoves.push({ ...revise, command,
+      if (command && physicsChoices(physicsPolicy, [true]).length > 0) physicsMoves.push({ ...revise, command,
         act: 'If the plan calls for physics, reopen the completed constraints step. Run next to declare physics, build and record the rig, then mark the step done.' });
-      physicsMoves.push(...physicsChoiceMoves(revise, [false]));
-    } else if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise));
+      physicsMoves.push(...physicsChoiceMoves(revise, physicsChoices(physicsPolicy, [false])));
+    } else if (undeclared) physicsMoves.push(...physicsChoiceMoves(revise, physicsChoices(physicsPolicy)));
     if (missing || unavailable) {
       const build = currentBuildMove(dir, project, 'rig', now, { flattenedPainting });
       physicsMoves.push({ ...build, act: `If the plan requires physics, build and check a rig with physics constraints and record its packed report. ${build.act}` },
-        ...physicsChoiceMoves({ ...revise, act: 'Use this only if the plan changes.' }, [false]));
+        ...physicsChoiceMoves({ ...revise, act: 'Use this only if the plan calls for no physics.' }, physicsChoices(physicsPolicy, [false])));
     }
     if (reopened && !workingOnRig && !undeclared && !missing && !unavailable) {
       const command = candidateStepStatus(dir, project, PHYSICS_PLAN_STEP, 'done', now);

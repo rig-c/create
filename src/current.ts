@@ -21,6 +21,7 @@ import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { committedPartsPublication, currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, readAcknowledgedPublication, retainedPartsPublications, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication, type PublishedPartsInventory } from './job-outbox.ts';
 import { publicationIdentifier } from './interview-publication.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
+import { shellWord } from './shell-word.ts';
 import { retainedPartsInputs } from './parts-check.ts';
 import { sourceIdlePeriodBinding } from './post-timing.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
@@ -576,23 +577,32 @@ export const PHYSICS_PLAN_PATH = `plan.steps[${PHYSICS_PLAN_STEP}].physics_requi
 export const PLANNED_RIG_PHYSICS_UNDECLARED = 'PLANNED_RIG_PHYSICS_UNDECLARED';
 export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
 export const PLANNED_RIG_PHYSICS_UNAVAILABLE = 'PLANNED_RIG_PHYSICS_UNAVAILABLE';
+export const UNPLANNED_RIG_PHYSICS_PRESENT = 'UNPLANNED_RIG_PHYSICS_PRESENT';
 
-export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Pick<Step, 'record'>, requireDeclaration: boolean): Finding | undefined {
-  const required = step.record.physics_required;
+export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Pick<Step, 'record'> | undefined, requireDeclaration: boolean,
+  requireCount = false): Finding | undefined {
+  const required = step?.record.physics_required;
   const path = PHYSICS_PLAN_PATH;
   if (requireDeclaration && typeof required !== 'boolean') {
     return { code: PLANNED_RIG_PHYSICS_UNDECLARED, path,
-      message: `${path}: the completed constraints step needs an explicit boolean. Use rig-create plan revise constraints with --physics-required or --no-physics-required to match the plan.` };
+      message: `${path}: the constraints step needs an explicit boolean. Run rig-create next ${shellWord(dir)} and use the constraints plan command it prints to match the proposal.` };
   }
-  if (required !== true) return;
+  if (required !== true && !requireCount) return;
   const count = currentRigPhysicsConstraintCount(dir, project);
   if (count === undefined && requireDeclaration) {
     return { code: PLANNED_RIG_PHYSICS_UNAVAILABLE, path,
-      message: `${path}: the recorded rig has no verifiable physics constraint count in its successful packed Core build report. Check and record a rig with that report.` };
+      message: `${path}: the recorded rig has no verifiable physics constraint count in its successful packed Core build report. Run rig-create next ${shellWord(dir)} and follow its rig build, check and record commands to restore that report.` };
   }
-  if (count !== 0) return;
+  if (required !== true || count !== 0) return;
   return { code: PLANNED_RIG_PHYSICS_MISSING, path,
-    message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Build and record the rig with physics constraints, or use rig-create plan revise constraints --no-physics-required if the plan changes.` };
+    message: `${path}: the packed Core build report counts zero physics constraints. If outputs/rig.next contains the failed build, move it to an unused path. Run rig-create next ${shellWord(dir)} and follow its rig build, check and record commands with physics constraints in the rig configuration.` };
+}
+
+export function unplannedRigPhysicsWarning(dir: string, project: JsonObject): Finding | undefined {
+  const count = currentRigPhysicsConstraintCount(dir, project);
+  if (count === undefined || count === 0) return;
+  return { code: UNPLANNED_RIG_PHYSICS_PRESENT, path: PHYSICS_PLAN_PATH,
+    message: `${PHYSICS_PLAN_PATH}: the plan declares no physics but the recorded rig's packed Core build report counts ${count} physics constraints. Run rig-create next ${shellWord(dir)} to rebuild and record a rig that matches the plan.` };
 }
 
 /** The assemble receipt for this Parts record. Replacement receipts use a different contract. */

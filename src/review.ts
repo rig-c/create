@@ -31,7 +31,7 @@ import { checkProject, collectItems, isCurrentPathProject, loadCollection, PLANN
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
 import { isCommentClosureWarning, isOpenOutputCommentFinding } from './comment-closures.ts';
 import { isStandingReviewCommentFinding } from './check-review-comments.ts';
-import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
+import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED, UNPLANNED_RIG_PHYSICS_PRESENT } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
 import { assembleOnlyDraftTarget, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
 import { checkPreInterview } from './pre-interview.ts';
@@ -326,6 +326,9 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
     || warning.code === PLANNED_RIG_PHYSICS_UNDECLARED
+    || warning.code === PLANNED_RIG_PHYSICS_MISSING
+    || warning.code === UNPLANNED_RIG_PHYSICS_PRESENT
+    || warning.code === 'STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED'
     || warning.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || warning.code.startsWith('VISIBLE_SWAY_')
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'

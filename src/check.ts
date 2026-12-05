@@ -73,7 +73,7 @@ import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, PLANNED_RIG_PHYSICS_MISSING, RIG_PARTS_MEMBERSHIP_CHANGED, unplannedRigPhysicsWarning, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
@@ -1339,7 +1339,11 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       if (finding) outputFindings(motionOutput?.step, motionOutput?.at).push(finding);
     }
     const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
-    if (constraints) {
+    const boundPhysicsCount = isObject(current.rig) && Object.hasOwn(current.rig, 'physics_constraint_count_required');
+    if (boundPhysicsCount) {
+      const finding = plannedRigPhysicsFinding(dir, project, constraints, true, true);
+      if (finding) refusals.push(finding);
+    } else if (constraints) {
       const constraintsDone = explicitDone(PHYSICS_PLAN_STEP);
       const transition = asArray(constraints.record.status_history).at(-1);
       const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
@@ -1353,8 +1357,15 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
       });
       if (finding) {
         if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. To record one, run rig-create plan revise constraints --physics-required --by agent if the plan requires physics and the recorded rig attests to it. If the plan does not call for physics, use rig-create plan revise constraints --no-physics-required --by agent.` });
+        else if (!completed && finding.code === PLANNED_RIG_PHYSICS_MISSING) {
+          warnings.push({ ...finding, message: `${finding.message} The rig was recorded by an earlier release without the count requirement; the recording stands.` });
+        }
         else (completed ? refusals : warnings).push(finding);
       }
+    }
+    if (constraints?.record.physics_required === false) {
+      const warning = unplannedRigPhysicsWarning(dir, project);
+      if (warning) warnings.push(warning);
     }
   }
   if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {

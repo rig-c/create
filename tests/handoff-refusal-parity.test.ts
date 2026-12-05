@@ -161,6 +161,78 @@ test.each([
   expectParity(dir, [{ ...key, code: 'PLANNED_RIG_PHYSICS_MISSING' }]);
 });
 
+test('#1521 a pending physics step cannot record zero constraints and a stamped rig refuses the same evidence at rest', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  retainMotionBoundary(project);
+  retainSignoffs(project, signoff => signoff.stage !== 'rig-review');
+  const post = obj(obj(project.interview).post);
+  arr(post.items).map(obj).find(item => item.id === 'post_composition')!.guide = null;
+  const row = step(project, 'constraints');
+  Object.assign(row, { does: 'Prepare synthetic constraints.', produces: 'Physics evidence.',
+    status: 'pending', physics_required: true });
+  const rig = obj(obj(project.current).rig);
+  save(file, project);
+  const key = { code: 'PLANNED_RIG_PHYSICS_MISSING', path: 'plan.steps[constraints].physics_required' };
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const warning = checkReport.warnings.find(finding => finding.code === key.code);
+  expect(warning).toMatchObject({ ...key, message: expect.stringContaining('earlier release') });
+  expect(handoffReport.warnings).toContainEqual(warning);
+
+  cpSync(join(dir, 'outputs/rig'), join(dir, 'outputs/rig.next'), { recursive: true });
+  const producerReport = 'check/build-report.json';
+  const liveReport = binding(dir, `outputs/rig/${producerReport}`);
+  const stagedReport = binding(dir, `outputs/rig.next/${producerReport}`);
+  const expectRecordRefusal = () => {
+    const original = readFileSync(file);
+    const refused = cliAt(dir, afterRecordedEvents(dir, NOW), {}, 'record', 'rig', '--from', 'outputs/rig.next',
+      '--config', RIG_CONFIG);
+    expect(refused.code, refused.stdout || refused.stderr).toBe(1);
+    expect(refused.stderr).toContain(key.code);
+    expect(readFileSync(file)).toEqual(original);
+    expect(binding(dir, liveReport.path)).toEqual(liveReport);
+    expect(binding(dir, stagedReport.path)).toEqual(stagedReport);
+  };
+  expectRecordRefusal();
+
+  rig.physics_constraint_count_required = true;
+  save(file, project);
+  expectParity(dir, [key]);
+  expectRecordRefusal();
+
+  delete row.physics_required;
+  save(file, project);
+  expectParity(dir, [{ ...key, code: 'PLANNED_RIG_PHYSICS_UNDECLARED' }]);
+});
+
+test('#1521 removing the feedback bound to a physics declaration refuses check and handoff', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  retainMotionBoundary(project);
+  save(file, project);
+  const at = afterRecordedEvents(dir, NOW);
+  const runWriter = (...args: string[]) => {
+    const result = cliAt(dir, at, {}, ...args);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+  };
+  runWriter('plan', 'propose', 'rigging', '--file', 'plans/rigging.md', '--by', 'agent', '--no-physics-required');
+  writeFileSync(join(dir, 'feedback.txt'), 'Keep the rig without physics as proposed.\n');
+  runWriter('plan', 'feedback', 'rigging', '--owner-chat', 'feedback.txt', '--by', 'owner',
+    '--said-at', at, '--relayed-by', 'agent');
+  runWriter('plan', 'revise', 'constraints', '--by', 'agent', '--no-physics-required');
+  const stamped = load(file);
+  const proposal = arr(obj(stamped.interview).step_plans).map(obj).findLast(plan => plan.step === 'rigging');
+  expect(proposal?.feedback).toHaveLength(1);
+  expect(obj(stamped.plan).rig_physics_declaration).toMatchObject({ feedback: { index: 0 } });
+  proposal!.feedback = [];
+  save(file, stamped);
+  const checked = cliAt(dir, at, {}, 'interview', '--check', '--json');
+  const handedOff = cliAt(dir, at, {}, 'handoff', '--json');
+  expectParityResults(checked, handedOff, [{ code: 'PLAN_PHYSICS_BINDING_INVALID', path: 'plan.rig_physics_declaration' }]);
+});
+
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
 function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts' | null, at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
   const projectHash = binding(dir, 'project.json').sha256;

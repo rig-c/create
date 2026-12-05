@@ -39,6 +39,7 @@ function stepPlans(project: JsonObject): Json[] {
 
 export function stepPlanProposalHash(proposal: JsonObject): string {
   const fields = ['schema', 'step', 'path', 'sha256', 'bytes', 'inputs', 'by', 'at', 'motion_facts'];
+  if (proposal.step === 'rigging' && Object.hasOwn(proposal, 'physics_required')) fields.push('physics_required');
   const identity = Object.fromEntries(fields.map(key => [key, proposal[key]]));
   return sha256(JSON.stringify(sorted(identity)));
 }

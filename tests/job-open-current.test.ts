@@ -828,7 +828,8 @@ test('next offers optional Parts and rig publications but requires a direction p
     command: `rig-create job open ${root} --current rig --reviewer '<reviewer>' --role owner`,
     act: expect.stringMatching(/^optional: publish the recorded rig output to Review to look together and comment; run the first open in the background/),
   });
-  expect(nextCommand([root], NOW).stdout).toContain(`${motionMoves[0]!.command}\n    ${motionMoves[0]!.act}`);
+  const rigOpenAct = motionMoves[0]!.act.replaceAll('\n', '\n    ');
+  expect(nextCommand([root], NOW).stdout).toContain(`${motionMoves[0]!.command}\n    ${rigOpenAct}`);
   expect(motionMoves[0]?.act).toContain('send it once if it has not already been shared. Continue without waiting for a reply.');
   expect(motionMoves[1]).toMatchObject({
     role: 'agent',

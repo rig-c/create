@@ -10,7 +10,7 @@ Read `project.json` and run `rig-create next` in the project folder. Run it agai
 
 ### Pause
 
-To stop work, use `rig-create pause --by <who>`. Current-path pauses need no
+Stop with `rig-create pause --by <who>`. Current-path pauses need no
 signature.
 
 ## The order, and what you may not do
@@ -18,9 +18,10 @@ signature.
 `parts` → `rigging` → `motion` → `direction` → `accepted`. See [Stages](https://github.com/rig-c/create/blob/main/docs/PROJECT.md#stages).
 Follow next for `rig-create advance <stage>` and `rig-create step-status <id> <status> --by agent`.
 
-After each step run `rig-create interview --check`. Fix refusals, read warnings
-and check again. Keep producer reports, use record writers and quote exact
-owner words with attribution.
+Run `rig-create interview --check` after each step. Fix refusals, read warnings
+and recheck. Keep producer reports, use record writers and attribute exact owner quotes.
+
+Use `<owner>` for the owner, `<operator>` for the relayer or recorder, `<reviewer>` for the Review user and `<ISO date>` (`<ISO>`) for the words' actual ISO timestamp.
 
 ## The user's four steps
 

@@ -677,8 +677,8 @@ test('#1423 an authored turn in a compact plan keeps its explicit exception stat
   expect(step(JSON.parse(readFileSync(path, 'utf8')), 'turn')).toMatchObject({ status: 'in-progress', status_history: [entry] });
 });
 
-test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes', () => {
-  // Golden output from train 1, with only the temporary project path normalized.
+test('#1373 a pre-cutoff plan keeps the archived next commands and interview check bytes', () => {
+  // The train 1 commands are retained, with the new placeholder notes rendered alongside them.
   testClock.set(Date.parse('2026-12-03T19:00:00Z'));
   const root = tempDir();
   const dir = join(root, 'synthetic');
@@ -701,10 +701,13 @@ test('#1373 a pre-cutoff plan keeps the archived next and interview check bytes'
     'awaits: plan.steps',
     'moves (3):',
     "  [agent] (plan.steps -> plan.steps) rig-create plan add seethrough <project> --by agent --phase rig --order 1 --does '<work>' --produces '<result>' --rests-on seethrough --bar '<acceptance bar>'",
+    '    author the seethrough plan step at interview; replace the work, result and acceptance bar placeholders',
     '    unanswered by record: plan.steps',
     "  [agent] (plan.steps -> plan.steps) rig-create plan add assemble <project> --by agent --phase rig --order 2 --does '<work>' --produces '<result>' --rests-on assemble --bar '<acceptance bar>'",
+    '    author the assemble plan step at interview; replace the work, result and acceptance bar placeholders',
     '    unanswered by record: plan.steps',
     "  [agent] (interview.step_plans[0].feedback -> interview.step_plans[0].feedback) rig-create plan feedback parts <project> --sha256 ca2964dc994c0d488895ea89b2383058d611f50aa17a7c5960752601fcb3e73a --words-file '<words file>' --by '<owner>' --said-at '<ISO date>' --relayed-by '<operator>'",
+    '    Read the proposed plan at "plans/parts.md". If it says to ask the owner about a question it covers, ask it in chat and record the owner\'s exact reply with this command. Skip questions already answered. Stage work can continue before a reply.',
   ].join('\n'));
   const check = interviewRead(['--check', dir], at);
   expect(check.exit).toBe(0);

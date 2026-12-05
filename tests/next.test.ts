@@ -64,7 +64,7 @@ test('#1371 next adds one value shape for each step-plan decision and preserves 
     expect(move?.act).toBe(`record the ${question} value the parts plan states in plain words; the quote file holds that sentence of the plan`);
     expect(move?.value_shape).toContain(example);
     expect(plain.split('\n').filter(line => line === `    Accepted value for <value.json> — ${move?.value_shape}.`)).toHaveLength(1);
-    expect(plain).not.toContain(move!.act);
+    expect(plain).toContain(`    ${move!.act}`);
   }
   expect(json.moves.filter(move => move.value_shape !== undefined)).toEqual(decisions);
 });
@@ -537,6 +537,40 @@ describe('Frozen Bar 4 — Read-only and deterministic across every example', ()
       expect([...afterTree.entries()]).toEqual([...beforeTree.entries()]);
     }
   });
+});
+
+test('#1549 every printed placeholder command has a note in current and frozen examples', () => {
+  const dirs = [
+    join(REPO, 'templates/example-current'),
+    CHAIN_DIR,
+    REMESH_DIR,
+    join(REPO, 'templates/example-numbered/example-direction'),
+    fixture(() => {}, 'example-numbered/example-project.json'),
+    ...readdirSync(CHECKPOINTS_DIR, { withFileTypes: true }).filter(entry => entry.isDirectory())
+      .map(entry => join(CHECKPOINTS_DIR, entry.name)),
+  ];
+  let placeholderCommands = 0;
+  for (const dir of dirs) {
+    const plain = nextCommand([dir], CHAIN_NOW);
+    expect(plain.exit).toBe(0);
+    const json = nextCommand([dir, '--json'], CHAIN_NOW);
+    expect(json.exit).toBe(0);
+    const { moves } = JSON.parse(json.stdout) as NextReport;
+    const rendered = plain.stdout.split(/^  \[(?:agent|human|producer)\] \(/m).slice(1);
+    expect(rendered).toHaveLength(moves.length);
+    for (const [index, move] of moves.entries()) {
+      const command = move.runnable_command ?? move.command;
+      if (command === null || !/<[^<>\r\n]+>/.test(command)) continue;
+      const headline = `${move.field} -> ${move.awaits}) ${command}`;
+      expect(rendered[index]!.startsWith(headline)).toBe(true);
+      const detail = rendered[index]!.slice(headline.length).match(/^(?:\n {4}[^\n]*)*/)?.[0] ?? '';
+      const note = detail.split('\n').some(line => line.startsWith('    ')
+        && !/^    (?:Accepted value for |unanswered by record: |lapse \[)/.test(line));
+      placeholderCommands++;
+      expect(note, `${dir}\n${headline}`).toBe(true);
+    }
+  }
+  expect(placeholderCommands).toBeGreaterThan(0);
 });
 
 describe('Frozen Bar 5 — Plants (lapsed approval, changed bound input DRAFT_RIG_FILE, accepted project)', () => {

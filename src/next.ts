@@ -4354,18 +4354,19 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     }
   };
   for (const move of report.moves) {
-    const label = move.runnable_command ?? move.command ?? move.act;
+    const command = move.runnable_command ?? move.command;
+    const label = command ?? move.act;
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
-    if ((move.command !== null || move.runnable_command !== undefined) && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
+    const layers = move.role === 'producer' && move.field === 'plan.steps[seethrough]'
+      && move.command?.includes('rig-parts layers --export ') === true;
+    if (command !== null && (layers || /<[^<>\r\n]+>/.test(command)
+      || ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
       || move.command?.startsWith('rig-create job open ')
       || move.command?.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
-      appendMoveNote(move.act);
-    } else if (move.role === 'producer' && move.field === 'plan.steps[seethrough]' && move.command !== null
-      && move.command.includes('rig-parts layers --export ')) {
-      appendMoveNote(move.act, true);
+      appendMoveNote(move.act, layers);
     }
     if (move.value_shape !== undefined) lines.push(`    Accepted value for <value.json> — ${move.value_shape}.`);
     if (move.unanswered_by_record) {

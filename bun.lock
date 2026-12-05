@@ -7,7 +7,7 @@
       "dependencies": {
         "@rig-c/core": "3.13.0",
         "@rig-c/parts": "2.77.0",
-        "@rig-c/review": "5.6.0",
+        "@rig-c/review": "5.7.0",
       },
       "devDependencies": {
         "@types/bun": "^1.3.0",
@@ -80,7 +80,7 @@
 
     "@rig-c/play": ["@rig-c/play@1.28.0", "", {}, "sha512-R52yiuBi6fj6/2OAgC5mb4qKKVTRVTJMCkAvrx+pPprScIaYWu0nv5UVSvSRMgpVX13GjEQ8ZdpEcFwn5CNvhQ=="],
 
-    "@rig-c/review": ["@rig-c/review@5.6.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-5NSdroPIZQyl7vSlj9zFbw/DMQ4HnIvKUSiv3c8lGX2lgVoBe418jgV+N8pWv6zzbpEdshZ6p9C+66R9yQTDjg=="],
+    "@rig-c/review": ["@rig-c/review@5.7.0", "", { "dependencies": { "@napi-rs/canvas": "1.0.11", "@rig-c/play": "1.28.0", "@types/pngjs": "6.0.5", "pngjs": "7.0.0" }, "bin": { "rig-review": "src/entry.ts" } }, "sha512-YK1FgegMcyKwmEfpVI7rNnyVUfDBTsXYpW7mewQVMlX2v9DH1xrwaaWM71tR2Hv7GF/OVKQAYnyqmTgxISvmzQ=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 

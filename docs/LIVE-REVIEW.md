@@ -165,7 +165,7 @@ manifest and `project.json` before writing a publication manifest or creating
 an outbox entry. The limits are 64 MiB per file, 256 MiB total, and 4,096 unique
 files. Review also accounts for its discovered inputs, including interview
 assets, and makes the final admission decision. See
-[Review retained-source limits](https://github.com/rig-c/review/blob/v5.6.0/docs/REVIEW_PACKAGE.md#model-free-record-mode-and-source-seam).
+[Review retained-source limits](https://github.com/rig-c/review/blob/v5.7.0/docs/REVIEW_PACKAGE.md#model-free-record-mode-and-source-seam).
 
 The outbox retains committed publication work until Review acknowledges
 it. Pending entries keep their identity and generation across retries,
@@ -487,7 +487,7 @@ the completed definition and execution history.
 
 After recording a pick, run `interview --check` and follow `next`.
 Grouped and single-set option publications are available for viewing and
-comments in [Review 5.6.0](https://github.com/rig-c/review/tree/v5.6.0),
+comments in [Review 5.7.0](https://github.com/rig-c/review/tree/v5.7.0),
 including the multi-set route from [Review #1004](https://github.com/rig-c/review/issues/1004).
 
 Stored interview sign-off acts retain the plan carrier from
@@ -510,7 +510,7 @@ SHA-256 are the record's own, and the file joins `files` like any sealed read. A
 record without such a row, or whose named file is absent, publishes no field, as
 before. Earlier stages and option sets never carry it. The field needs a served
 Review with the #983 contract, which the release-pinned
-[Review 5.6.0](https://github.com/rig-c/review/tree/v5.6.0) supports.
+[Review 5.7.0](https://github.com/rig-c/review/tree/v5.7.0) supports.
 A Review host without that contract refuses it with `JOB_SOURCE_MISMATCH`.
 
 ## Rig approval in one sitting

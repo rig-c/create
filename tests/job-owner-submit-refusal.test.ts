@@ -70,7 +70,7 @@ test('#841 refused owner submissions write one safe stderr line each and preserv
       const oversized = JSON.stringify({ marker: BODY_MARKER, pad: 'x'.repeat(limit) });
       const cases = [
         { body: malformed, status: 400, code: 'JOB_REQUEST_INVALID', bytes: Buffer.byteLength(malformed) },
-        { body: BODY_MARKER, origin: 'http://127.0.0.1:1', status: 403, code: 'JOB_SAME_ORIGIN_REQUIRED', bytes: 0 },
+        { body: BODY_MARKER, origin: 'http://127.0.0.1:1', status: 400, code: 'JOB_REQUEST_INVALID', bytes: Buffer.byteLength(BODY_MARKER) },
         { body: oversized, status: 413, code: 'JOB_BODY_LIMIT', bytes: Buffer.byteLength(oversized), limit },
       ];
       for (const { body, origin, status, code } of cases) {
@@ -117,8 +117,8 @@ test('#841 a throwing stderr sink preserves the Review refusal and does not retr
       },
     });
     try {
-      expect(await submit(new URL(host.ownerUrl), BODY_MARKER, 'http://127.0.0.1:1')).toMatchObject({
-        status: 403, reply: { ok: false, error: { code: 'JOB_SAME_ORIGIN_REQUIRED' } },
+      expect(await submit(new URL(host.ownerUrl), BODY_MARKER, 'http://127.0.0.1:1')).toEqual({
+        status: 400, reply: { ok: false, error: { code: 'JOB_REQUEST_INVALID', message: 'JOB_REQUEST_INVALID' } },
       });
       expect(writes).toBe(1);
     } finally { host.stop(); }

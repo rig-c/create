@@ -6,7 +6,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { choiceVerbatim, optionContext } from '../src/choices.ts';
-import { sha256 } from '../src/current.ts';
+import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
@@ -320,6 +320,47 @@ test('next offers conditional canvas clipping after a real Parts refusal and pre
   expect(f.seal('--canvas-clip').exit).toBe(0);
   expect(obj(arr(f.read(String(f.source().path)).characters)[0]).canvas_clip).toBe(true);
   expect(f.next().moves.find(entry => entry.field === 'current.direction')?.act).not.toContain('--canvas-clip');
+});
+
+test('next prints a runnable scene write for a generated scene after a rig rebuild', () => {
+  const f = fixture();
+  rmSync(join(f.dir, manualScene));
+  rmSync(join(f.dir, manualIntent));
+  expect(f.next().moves.find(move => move.field === CURRENT_SCENE_PATH)?.command).toEndWith('--from-composition');
+  expect(f.seal('--canvas-clip').exit).toBe(0);
+  const prior = String(f.source().path);
+  const priorBytes = readFileSync(join(f.dir, prior));
+
+  const project = f.read('project.json');
+  const current = obj(project.current);
+  const rig = obj(current.rig);
+  // Isolate the new model binding without changing the geometry or animation.
+  const model = 'outputs/rig/check/build/skeleton.model.json';
+  writeFileSync(join(f.dir, model), `${readFileSync(join(f.dir, model), 'utf8')}\n`);
+  const files = treeFiles(f.dir, 'outputs/rig');
+  rig.files = files;
+  rig.files_sha256 = outputSetHash(files);
+  rig.at = new Date(f.now - 20_000).toISOString();
+  const motion = obj(current.motion);
+  obj(arr(motion.built_from).find(input => obj(input).path === model)).sha256 = files.find(file => file.path === model)!.sha256;
+  motion.at = new Date(f.now - 19_000).toISOString();
+  f.put('project.json', project);
+
+  const next = f.next();
+  const move = next.moves.find(entry => entry.field === CURRENT_SCENE_PATH);
+  expect(move?.command, JSON.stringify({ moves: next.moves, refusals: next.refusals })).toBeString();
+  const bin = join(f.dir, 'rig-create');
+  writeFileSync(bin, '#!/bin/sh\nexec "$CREATE_TEST_BUN" "$CREATE_TEST_CLI" "$CREATE_TEST_AT" "$@"\n', { mode: 0o700 });
+  const result = run(['sh', '-c', move!.command!], f.dir, {
+    CREATE_TEST_BUN: process.execPath, CREATE_TEST_CLI: atCli, CREATE_TEST_AT: new Date(f.now).toISOString(),
+    PATH: `${f.dir}:${process.env.PATH ?? ''}`,
+  });
+  expect(result.code, `${move!.command}\n${move!.act}\n${result.stdout}${result.stderr}`).toBe(0);
+  expect(move?.command).toEndWith('--from-composition --canvas-clip');
+  expect(f.source().path).not.toBe(prior);
+  expect(readFileSync(join(f.dir, prior))).toEqual(priorBytes);
+  expect(existsSync(join(f.dir, manualScene))).toBe(false);
+  expect(existsSync(join(f.dir, manualIntent))).toBe(false);
 });
 
 test('next carries the canvas clipping retry into a composition-only rebuild', () => {

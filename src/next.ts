@@ -1967,7 +1967,8 @@ function canOfferCompositionWriter(project: JsonObject, item: Item | undefined, 
   return !adoptedInputs && (!rebuild || rebuild.compositionOnly) && canWriteFromComposition(item);
 }
 
-function compositionSceneVariant(dir: string, project: JsonObject, choice: ComposeValueSpec, sealed: JsonObject | undefined) {
+function compositionSceneVariant(dir: string, project: JsonObject, choice: ComposeValueSpec, sealed: JsonObject | undefined,
+  resealingRebuiltRig = false) {
   // An active seal identifies the source in use. Other retained inputs can coexist with it.
   const path = sealed ? String(sealed.path) : PARTS_SCENE_PATH;
   if (!sealed && !retouchPathExists(dir, path)) return 'absent';
@@ -1980,6 +1981,12 @@ function compositionSceneVariant(dir: string, project: JsonObject, choice: Compo
     }
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
     if (!model) return 'diverged';
+    if (resealingRebuiltRig && sealed && path === `specs/direction/composition-${hash}.scene.json`) {
+      // The retained generated scene binds the previous build. Keep its clipping choice when resealing.
+      const prior = directionJson(bytes, path);
+      const [character] = asArray(prior.characters);
+      return isObject(character) && character.canvas_clip === true ? 'clip' : 'fixed';
+    }
     if (bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, false).bytes)) return 'fixed';
     return bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, true).bytes) ? 'clip' : 'diverged';
   } catch (error) {
@@ -2117,7 +2124,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   let pickedScene: JsonObject | undefined;
   let sealedCompose: JsonObject | undefined;
   let sealedComposePath: string | undefined;
-  const sceneVariant = () => derivableChoice && compositionSceneVariant(dir, project, derivableChoice, sealedCompose);
+  const sceneVariant = (resealingRebuiltRig = false) => derivableChoice
+    && compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig);
   const fromComposition = (variant: ReturnType<typeof sceneVariant>): NextMove | undefined => {
     if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
     return {
@@ -2159,7 +2167,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     }
   } catch (error) {
     if (!(error instanceof SceneError || error instanceof DirectionError)) throw error;
-    const variant = sceneVariant();
+    const resealingRebuiltRig = rebuild?.choices.has('post_composition') === true && !manualIntent
+      && !retouchPathExists(dir, PARTS_SCENE_PATH) && error instanceof SceneError
+      && (error.path === 'scene.rig.model' || error.path === 'scene.rig.animation');
+    const variant = sceneVariant(resealingRebuiltRig);
     const automatic = fromComposition(variant);
     if (automatic) return automatic;
     if (adoptedBuild && !adoptedComposeBuildMatches(dir, project)) {
@@ -2300,6 +2311,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0
     ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics.'
       + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
+      + ' For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.'
       + ' A positive warmup_cap lets compose try lead-in periods.'
       + ' If you declare a budget, run next again and follow its moves for the compose command with --loop-seam-bar and --loop-seam-cap.'
       + ' Without measured seam evidence, the physics-on seam is unmeasured. If the plan promises seamless looping, declare the budget and verify the measured result meets it before claiming the take loops seamlessly.'

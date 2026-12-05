@@ -1519,15 +1519,16 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       message: `current.${kind}: stale, ${why}; rebuild it upstream-first and record it with rig-create record ${kind}` });
   }
   // A digest mismatch is evidence of an edit only at the recorded path.
-  const editedConfigs = new Set<string>();
+  const editedConfigs = new Map<string, string>();
   const partsConfigBinding = inputsOf('parts').find(binding => binding.path === partsConfig);
   for (const binding of [partsConfigBinding, rig && currentRigConfigBinding(dir, project)]) {
     if (!binding || typeof binding.path !== 'string' || !regularProjectFile(dir, binding.path)) continue;
     const digest = currentHash(dir, binding.path);
-    if (digest !== undefined && digest !== binding.sha256) editedConfigs.add(binding.path);
+    if (digest !== undefined && digest !== binding.sha256) editedConfigs.set(binding.path, digest);
   }
-  for (const config of editedConfigs) {
+  for (const [config, digest] of editedConfigs) {
     const unchangedAssembly = config === partsConfig && assembly !== undefined && !stale.has('parts');
+    const partsConfigStillDiffers = partsConfigBinding?.path === config && partsConfigBinding.sha256 !== digest;
     const usesConfig = (kind: CurrentKind, seen: Set<CurrentKind>): boolean => {
       if (seen.has(kind)) return false;
       seen.add(kind);
@@ -1541,8 +1542,11 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
       const reason = kind === 'parts' && unchangedAssembly
         ? 'its producer-stamped assembly inputs are unchanged'
         : 'the edit is outside its recorded inputs';
+      const rigRemedy = kind === 'parts' && !partsConfigStillDiffers
+        ? 'you record a rig rebuilt from this config or when '
+        : '';
       warnings.push({ code: OUTPUT_CONFIG_UNAFFECTED, path,
-        message: `${path}: ${config} differs from its recorded SHA-256 but does not affect this output because ${reason}. Keep the recorded output for this edit. The warning clears when the config bytes match the SHA-256 in every current build binding for that path.` });
+        message: `${path}: ${config} differs from its recorded SHA-256 but does not affect this output because ${reason}. Keep the recorded output for this edit. The warning clears when ${rigRemedy}the config bytes match the SHA-256 in every current build binding for that path.` });
     }
   }
   return refusals;

@@ -668,10 +668,12 @@ function commentCloseMoves(
   const after = view.subject?.kind === 'candidate'
     ? 'Candidate saw paths are relative to the published package. If the owner asks to keep the output, use the owner-reply command below.'
     : "For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file.";
+  const physics = view.subject?.kind === 'candidate' ? ''
+    : ' For a request to change physics motion, tune inertia, strength, damping, mass, wind, gravity or mix on the affected physics constraints in the rig config.';
   return [{
     ...move,
     command: changed,
-    act: `${action} ${after}`,
+    act: `${action} ${after}${physics}`,
   }, {
     ...move,
     command: replyOptional ? `${close} --no-change --reason '<reason>'` : kept,

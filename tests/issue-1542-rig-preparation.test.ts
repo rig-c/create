@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { encodePng } from '@rig-c/core/plate';
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import type { Finding } from '../src/check.ts';
 import { optionContext } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { currentRigConfigBinding, sha256 } from '../src/current.ts';
@@ -262,6 +263,60 @@ test.each([['keeps', false], ['excludes', true]] as const)(
       expect(open?.act).toContain(note);
       expect(project.next()).toContain(note);
     }
+  },
+  30_000,
+);
+
+test.each([['split', false], ['shared', true]] as const)(
+  '#1555 the Parts warning gives recording guidance for the %s config only when it clears',
+  (_mode, shared) => {
+    const dir = tempDir('create-1555-');
+    cpSync(example, dir, { recursive: true });
+    const cli = join(import.meta.dir, 'cli-at.ts');
+    const partsBin = join(import.meta.dir, '../node_modules/@rig-c/parts/bin/rig-parts.cjs');
+    const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
+    const run = (...args: string[]) => {
+      const result = Bun.spawnSync([process.execPath, ...args], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
+      expect(result.exitCode, `${args.join(' ')}\n${result.stdout}\n${result.stderr}`).toBe(0);
+      return result.stdout.toString();
+    };
+    const create = (...args: string[]) => run(cli, new Date(EXAMPLE_NOW).toISOString(), ...args);
+    const partsWarnings = () => {
+      const check = JSON.parse(create('interview', '--check', dir, '--json')) as { warnings: Finding[]; refusals: Finding[] };
+      expect(check.refusals).toEqual([]);
+      return check.warnings.filter(finding => finding.code === 'OUTPUT_CONFIG_UNAFFECTED' && finding.path === 'current.parts');
+    };
+
+    if (shared) {
+      run(partsBin, 'assemble', '--source', painting, '--full', 'derived/layers', '--config', config, '--out', 'outputs/parts.next');
+      run(partsBin, 'check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check');
+      create('record', 'parts', dir, '--from', 'outputs/parts.next', '--config', config);
+    }
+    const readProject = (): JsonObject => JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8'));
+    const beforeParts = (readProject().current as JsonObject).parts;
+    const path = join(dir, config);
+    const edited = JSON.parse(readFileSync(path, 'utf8')) as { bones: { at: number[] }[] };
+    edited.bones[0]!.at[0] = edited.bones[0]!.at[0]! + 1;
+    writeFileSync(path, JSON.stringify(edited));
+
+    const unaffectedReason = shared ? 'its producer-stamped assembly inputs are unchanged' : 'the edit is outside its recorded inputs';
+    const restoration = 'the config bytes match the SHA-256 in every current build binding for that path.';
+    const remedy = shared ? restoration : `you record a rig rebuilt from this config or when ${restoration}`;
+    const expected = [{
+      code: 'OUTPUT_CONFIG_UNAFFECTED',
+      path: 'current.parts',
+      message: `current.parts: ${config} differs from its recorded SHA-256 but does not affect this output because ${unaffectedReason}. Keep the recorded output for this edit. The warning clears when ${remedy}`,
+    }];
+    expect(partsWarnings()).toEqual(expected);
+
+    run(partsBin, 'rig', '--config', config, '--parts', parts, '--out', staged);
+    run(partsBin, 'check', '--rig', staged, '--parts', parts, '--source', painting, '--requirements', requirements,
+      '--out', `${staged}/check`, '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes');
+    create('record', 'rig', dir, '--from', staged, '--config', config);
+    const project = readProject();
+    expect((project.current as JsonObject).parts).toEqual(beforeParts);
+    expect(currentRigConfigBinding(dir, project)).toEqual({ path: config, sha256: sha256(readFileSync(path)) });
+    expect(partsWarnings()).toEqual(shared ? expected : []);
   },
   30_000,
 );

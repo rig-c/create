@@ -582,7 +582,7 @@ test('#1235 scratch option sets name evidence/interview/ on INTERVIEW_OPTIONS_FI
   const pending = nextProject(dir, now).moves;
   expect(pending).toContainEqual(expect.objectContaining({
     command: expect.stringContaining(`candidate open ${dir} --question post_composition --set ${optionSet.id}`),
-    act: expect.stringContaining('It runs until answered, so start it in the background.'),
+    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. Run the first open in the background and share the preview URLs once. It runs until answered.',
   }));
   expect(pending).toContainEqual(expect.objectContaining({ role: 'human', act: expect.stringContaining('Fixed camera · 4 s') }));
   expect(pending).toContainEqual(expect.objectContaining({

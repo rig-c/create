@@ -205,7 +205,10 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   expect(commentMoves).toHaveLength(2);
   expect(commentMove).toBeDefined();
   expect(commentMove!.role).toBe('agent');
-  expect(commentMove!.act).toContain('Read comment 0 and act on it');
+  const actText = 'Read comment 0 and act on it (project.json.comments[0]).'
+    + " For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file."
+    + ' For a request to change physics motion, tune inertia, strength, damping, mass, wind, gravity or mix on the affected physics constraints in the rig config.';
+  expect(commentMove!.act).toBe(actText);
   expect(commentMove!.command).toContain(`rig-create comment --close 0 ${dir} --act-sha256 ${actSha}`);
   expect(commentMove!.command).toEndWith(" --after '<path>=<sha256>'");
   expect(noChangeMove).toEqual({
@@ -221,11 +224,7 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
 
   const formattedCurrent = nextCommand([dir], testClock.now()).stdout;
   expect(formattedCurrent).toContain('comment comments[0] [current]: 1 comment(s)');
-  expect(formattedCurrent).toContain('Read comment 0 and act on it');
-  expect(formattedCurrent).toContain(commentMove!.command!);
-  expect(formattedCurrent).toContain("changed project-relative file from the comment's saw list");
-  expect(formattedCurrent).toContain('later recorded rebuild of the same output');
-  expect(formattedCurrent).toContain('Omit project.json and review-live.json.');
+  expect(formattedCurrent).toContain(`  [agent] (comments[0] -> comments[0]) ${commentMove!.command}\n    ${actText}`);
   expect(formattedCurrent.indexOf(noChangeMove!.command!)).toBeGreaterThan(formattedCurrent.indexOf(commentMove!.command!));
   expect(formattedCurrent).toContain(noChangeMove!.act);
 

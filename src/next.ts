@@ -547,7 +547,7 @@ function candidatePreviewMove(dir: string, project: JsonObject, move: NextMove, 
     field: move.field,
     awaits: move.awaits,
     command: `rig-create candidate open ${shellWord(dir)} --question ${shellWord(meta.questionId)} --set ${shellWord(meta.optionSetId)} --reviewer '<reviewer>' --role owner`,
-    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. It runs until answered, so start it in the background.',
+    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. Run the first open in the background and share the preview URLs once. It runs until answered.',
   }];
 }
 

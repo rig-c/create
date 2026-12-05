@@ -7,7 +7,7 @@ import { interviewAnswerCommand } from '../src/choice-writers.ts';
 import { agentCall } from '../src/job-acts.ts';
 import { writePrivateJson } from '../src/job-outbox.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
-import { nextProject, type NextReport } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
 
 const CANDIDATE_FIELD = 'interview.post.items[post_composition].pending_options';
@@ -20,18 +20,20 @@ test('#1171 candidate next offers preview beside the independent owner chat rout
   const before = readFileSync(projectPath);
   expect(existsSync(join(f.root, CANDIDATE_STORAGE_PATH))).toBe(false);
 
-  const report = nextProject(f.root, CANDIDATE_NOW);
+  const report = JSON.parse(nextCommand([f.root, '--json'], CANDIDATE_NOW).stdout) as NextReport;
   expect(report.effective_stage).toBe('motion');
   const moves = report.moves.filter(move => move.field === CANDIDATE_FIELD);
   const open = `rig-create candidate open ${f.root} --question ${CANDIDATE_QUESTION} --set ${CANDIDATE_SET} --reviewer '<reviewer>' --role owner`;
   const relay = `rig-create interview-answer ${CANDIDATE_QUESTION} ${f.root} --set ${set.path} --sha256 ${set.sha256}`
     + " --by '<owner>' --owner-chat '<words file>' --said-at '<ISO date>' --relayed-by '<operator>'"
     + " --pick 'post_composition=<option-id>'";
+  const act = 'Open the candidate previews for this option set so the owner can look before choosing in chat. Run the first open in the background and share the preview URLs once. It runs until answered.';
   expect(moves).toEqual(expect.arrayContaining([
     expect.objectContaining({ role: 'human', awaits: ANSWER_FIELD, command: null, act: expect.stringContaining('ask the owner in chat') }),
     expect.objectContaining({ role: 'human', awaits: ANSWER_FIELD, command: relay }),
-    expect.objectContaining({ role: 'agent', awaits: ANSWER_FIELD, command: open }),
+    expect.objectContaining({ role: 'agent', awaits: ANSWER_FIELD, command: open, act }),
   ]));
+  expect(nextCommand([f.root], CANDIDATE_NOW).stdout).toContain(`  [agent] (${CANDIDATE_FIELD} -> ${ANSWER_FIELD}) ${open}\n    ${act}`);
   expect(report.awaits).toContain(ANSWER_FIELD);
   expect(existsSync(join(f.root, CANDIDATE_STORAGE_PATH))).toBe(false);
   expect(readFileSync(projectPath)).toEqual(before);

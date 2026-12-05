@@ -67,7 +67,7 @@ test('next offers the staging writer before compose and the writer copies the ex
   expect(cli.exit, cli.stderr).toBe(0);
   const runnable = compose!.replaceAll('rig-parts compose ', 'bun x --no-install rig-parts compose ');
   expect(JSON.parse(cli.stdout).moves).toContainEqual(expect.objectContaining({
-    field: 'current.direction', command: runnable, runnable_command: runnable,
+    field: 'current.direction', command: compose, runnable_command: runnable,
   }));
   rmSync(join(bin, 'rig-parts'));
   cpSync(join(dir, 'outputs/direction'), join(dir, 'outputs/direction.next'), { recursive: true });

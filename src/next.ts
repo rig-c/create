@@ -2876,11 +2876,9 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     }
   }
   const pendingMembership = stagedMembership ?? partsMembership;
-  const partsRelay = pendingMembership?.publication !== undefined && !pendingMembership.agentOnly;
-  const snapshot = currentPath && (projectStage === 'parts' || project.stage === 'motion' || partsRelay)
-    && projectStage !== PAUSED_STAGE && !stale('parts') && isObject(project.current) && isObject(project.current.parts)
-    ? currentPartsSnapshotMove(dir, project, now) : undefined;
   if (result.stage !== PAUSED_STAGE && pendingMembership) {
+    const snapshot = currentPath && pendingMembership.publication !== undefined && !pendingMembership.agentOnly && !stale('parts')
+      ? currentPartsSnapshotMove(dir, project, now) : undefined;
     // Without any Parts publication the two records disagree only with each other: no publish or relay move.
     const actions = pendingMembership.agentOnly ? [] : partsPublicationMoves(dir, pendingMembership, snapshot);
     const repairs = pendingMembership.canPublish && !pendingMembership.agentOnly ? []
@@ -2889,7 +2887,8 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     // The publication action owns this command even when its evidence is pending.
     commands.add(currentOpenCommand(dir, 'parts'));
     const removed = new Set<string>();
-    const moves = [...actions, ...repairs, ...result.moves.filter(move => !commands.has(move.command ?? ''))].filter(move => {
+    const ordinaryMoves = result.moves.filter(move => move.field !== snapshot?.field && !commands.has(move.command ?? ''));
+    const moves = [...actions, ...repairs, ...ordinaryMoves].filter(move => {
       if (!move.command) return true;
       const stagedRecord = stagedMembership && move.command.startsWith('rig-create record rig ')
         && move.command.includes(` --from ${stagedRig} `);
@@ -2910,9 +2909,6 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     const remedies = rigPartsMembershipMoves(dir, project, report, now, flattenedPainting);
     const commands = new Set(remedies.flatMap(move => move.command ?? []));
     result = { ...result, moves: [...remedies, ...result.moves.filter(move => !commands.has(move.command ?? ''))] };
-  }
-  if (snapshot && !result.moves.some(move => move.field === snapshot.field)) {
-    result = { ...result, moves: [...result.moves, snapshot] };
   }
   const pinMismatch = report.warnings.find(warning => warning.code === 'CREATE_PIN_MISMATCH');
   if (pinMismatch) result = { ...result, warnings: [...(result.warnings ?? []), pinMismatch] };
@@ -3920,6 +3916,8 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
             moves.push(advance);
             addAwait(advance.awaits);
           }
+          const snapshot = currentPartsSnapshotMove(dir, project, now);
+          if (snapshot) moves.push(snapshot);
           const lookMove = currentOpenMove(dir, project, report, 'parts');
           if (lookMove) moves.push(lookMove);
         }
@@ -4278,13 +4276,11 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
 }
 
 function withRunnableNextCommands(report: NextReport | NextCollectionReport,
-  render: (command: string) => string, renderPrimary: boolean): NextReport | NextCollectionReport {
+  render: (command: string) => string): NextReport | NextCollectionReport {
   const runnable = <T extends { command?: string | null; runnable_command?: string }>(entry: T): T => {
     if (entry.command == null) return entry;
     const command = render(entry.runnable_command ?? entry.command);
-    return command === entry.command ? entry : {
-      ...entry, ...(renderPrimary ? { command } : {}), runnable_command: command,
-    };
+    return command === entry.command ? entry : { ...entry, runnable_command: command };
   };
 
   if ('kind' in report) {
@@ -4300,7 +4296,7 @@ function withRunnableNextCommands(report: NextReport | NextCollectionReport,
     moves: report.moves.map(runnable),
     ...(report.answers === undefined ? {} : { answers: report.answers.map(runnable) }),
     ...(landmarks?.some((command, i) => command !== report.bust_landmark_commands?.[i])
-      ? { ...(renderPrimary ? { bust_landmark_commands: landmarks } : {}), bust_landmark_runnable_commands: landmarks } : {}),
+      ? { bust_landmark_runnable_commands: landmarks } : {}),
     ...(report.direction_intent_follow_up === undefined ? {} : { direction_intent_follow_up: runnable(report.direction_intent_follow_up) }),
   };
 }
@@ -4419,7 +4415,7 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const raw = collectionDir !== null ? nextCollection(collectionDir)
     : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now, notice => diagnostics.push(notice))));
   const render = projectCommandRenderer(collectionDir ?? dir);
-  const report = withRunnableNextCommands(raw, render, json);
+  const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');
   const gitWarning = json && 'warnings' in report
     ? report.warnings?.find(warning => warning.code === 'PROJECT_COMMIT_FAILED') : undefined;

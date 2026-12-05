@@ -13,7 +13,6 @@ import { shellWord } from '../src/job-acts.ts';
 import { jobHostStateRoot } from '../src/job-outbox.ts';
 import { CURRENT_LIVE_MANIFEST } from '../src/job-publication.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
-import { projectCommandRenderer } from '../src/project-command.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { STAGE_VALUES, type ProjectStage } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
@@ -102,17 +101,11 @@ function* walkExampleCurrent(
     mkdirSync(dirname(file), { recursive: true });
     cpSync(source, file, { recursive: true });
   };
-  const nextOffers = (report: NextReport, words: readonly string[]): boolean => {
-    const rendered = projectCommandRenderer(dir)(`rig-create ${words.map(shellWord).join(' ')} `);
-    // A scoped prefix gets a closing subshell paren after the argument
-    // separator. Keep the separator, but leave the scope open for more args.
-    const prefix = rendered.startsWith('(cd ') && rendered.endsWith(' )') ? rendered.slice(0, -1) : rendered;
-    return report.moves.some(move => move.command?.startsWith(prefix));
-  };
   const write = (command: string[], offer: string[] = [], expectedGap = false) => {
     if (offer.length) {
       const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
-      const offered = nextOffers(report, offer);
+      const prefix = `rig-create ${offer.join(' ')} `;
+      const offered = report.moves.some(move => move.command?.startsWith(prefix));
       if (!offered && !expectedGap) {
         const summary = { refusals: report.refusals.map(({ code, field }) => [code, field]),
           moves: report.moves.map(({ field, command }) => [field, command]) };
@@ -140,9 +133,7 @@ function* walkExampleCurrent(
   };
   const reviewPublication = (output: ReviewPublication['output']): ReviewPublication => {
     const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
-    const command = projectCommandRenderer(dir)(
-      `rig-create job open ${shellWord(dir)} --current ${output} --reviewer '<reviewer>' --role owner`,
-    );
+    const command = `rig-create job open ${shellWord(dir)} --current ${output} --reviewer '<reviewer>' --role owner`;
     if (!report.moves.some(move => move.field === `current.${output}` && move.command === command)) {
       const codes = report.refusals.map(({ code }) => code);
       throw new Error(`next did not offer job open --current ${output} at ${report.stage}; refusals: ${JSON.stringify(codes)}`);
@@ -154,7 +145,7 @@ function* walkExampleCurrent(
   const sign = (stage: 'parts-review' | 'rig-review' | 'direction-review') => {
     if (!withSignoffs) return;
     const report = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
-    if (nextOffers(report, ['signoff', stage])) {
+    if (report.moves.some(move => move.command?.startsWith(`rig-create signoff ${stage} `))) {
       throw new Error(`next prompted for optional signoff at ${stage}`);
     }
     const words = put('scratch/owner-words.txt', `I approve the synthetic ${stage} work as presented.\n`);

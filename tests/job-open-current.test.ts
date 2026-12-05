@@ -943,11 +943,12 @@ test('#1370 job acts and next show the pending comment and next drops it after i
     ]);
     expect(json.exit, json.stderr).toBe(0);
     expect(text.exit, text.stderr).toBe(0);
+    const comment = ['rig-create', 'comment', root, '--from-review', actId].map(shellWord).join(' ');
     const expected = `(cd ${shellWord(root)} && bun x --no-install rig-create comment --from-review ${shellWord(actId)} ${shellWord(root)})`;
     const listed = JSON.parse(json.stdout).acts[0];
     expect(listed).toMatchObject({
       args: ['comment', root, '--from-review', actId],
-      command: ['rig-create', 'comment', root, '--from-review', actId].map(shellWord).join(' '),
+      command: comment,
       runnable_command: expected,
     });
     const printed = text.stdout.split('\n').map(line => line.trim()).find(line => line === expected);
@@ -971,8 +972,8 @@ test('#1370 job acts and next show the pending comment and next drops it after i
     const nextMoves = nextReport.moves.filter((move: { field: string }) => move.field === field);
     const runnableRead = `(cd ${shellWord(root)} && bun x --no-install ${read})`;
     expect(nextMoves).toEqual([
-      expect.objectContaining({ command: runnableRead, runnable_command: runnableRead, awaits: field }),
-      expect.objectContaining({ command: expected, runnable_command: expected, awaits: field }),
+      expect.objectContaining({ command: read, runnable_command: runnableRead, awaits: field }),
+      expect.objectContaining({ command: comment, runnable_command: expected, awaits: field }),
     ]);
     expect(nextText.stdout).toContain(`bun x --no-install ${read}`);
     expect(nextText.stdout).toContain(expected);
@@ -981,7 +982,7 @@ test('#1370 job acts and next show the pending comment and next drops it after i
       PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
       BUN_INSTALL_CACHE_DIR: join(outside, 'cache'),
     };
-    for (const command of [nextMoves[0].command, nextMoves[1].command, printed!, listed.runnable_command]) {
+    for (const command of [nextMoves[0].runnable_command, nextMoves[1].runnable_command, printed!, listed.runnable_command]) {
       const copied = run(['/bin/sh', '-c', command], outside, env);
       expect(copied.code, copied.stdout + copied.stderr).toBe(0);
     }

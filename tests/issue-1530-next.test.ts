@@ -58,9 +58,8 @@ const next = (dir: string) => JSON.parse(nextCommand([dir, '--json'], EXAMPLE_NO
 const succeeds = (result: ReturnType<typeof run>) => expect(result.code, result.stdout + result.stderr).toBe(0);
 
 function literal(move: NextMove | undefined): string {
-  if (!move?.command) throw new Error(`expected a runnable move, got ${JSON.stringify(move)}`);
-  expect(move.runnable_command).toBe(move.command);
-  return move.command;
+  if (!move?.runnable_command) throw new Error(`expected a runnable move, got ${JSON.stringify(move)}`);
+  return move.runnable_command;
 }
 
 test('#1530 Parts replay reports a dirty tracked output before staging and the clean command runs unchanged', () => {
@@ -77,7 +76,7 @@ test('#1530 Parts replay reports a dirty tracked output before staging and the c
   const recordBefore = readFileSync(record);
   const clean = next(dir);
   const cleanMove = clean.moves.find(move => move.field === field);
-  if (!cleanMove?.command) throw new Error(`clean Parts replay is missing: ${JSON.stringify(clean)}`);
+  const cleanCommand = literal(cleanMove);
 
   // Keep the writer's bound report byte-identical and change only this disposable project's index.
   const env = gitEnv();
@@ -99,6 +98,7 @@ test('#1530 Parts replay reports a dirty tracked output before staging and the c
     if (!blocked) throw new Error(`dirty Parts replay is missing: ${JSON.stringify(dirty)}`);
     const act = blocked.act;
     expect(blocked.command).toBeNull();
+    expect(blocked.runnable_command).toBeUndefined();
     expect(act).toContain('PROJECT_COMMIT_DIRTY');
     expect(act).toContain(reportPath);
     expect(existsSync(join(dir, 'outputs/parts.next'))).toBe(false);
@@ -107,7 +107,7 @@ test('#1530 Parts replay reports a dirty tracked output before staging and the c
   } finally { index(entry[2]!); }
 
   const command = literal(next(dir).moves.find(move => move.field === field));
-  expect(command).toBe(cleanMove.command);
+  expect(command).toBe(cleanCommand);
   expect(command).toContain('bun x --no-install rig-parts check-parts');
   succeeds(shell(command));
   expect(readFileSync(record)).not.toEqual(recordBefore);
@@ -118,8 +118,8 @@ test('#1530 Parts replay reports a dirty tracked output before staging and the c
   expect(existsSync(join(dir, 'outputs/parts.next'))).toBe(false);
 }, 60_000);
 
-test('#1530 motion next provides the executable Parts snapshot without requiring the optional signoff', () => {
-  const { dir, root, cli, shell } = install(motion);
+test('#1530 motion leaves the Parts snapshot optional unless the owner volunteers a signoff', () => {
+  const { dir, root, cli } = install(motion);
   const snapshots = join(dir, 'evidence/structure/current-parts');
   const [name] = readdirSync(snapshots);
   expect(name).toBeDefined();
@@ -128,19 +128,21 @@ test('#1530 motion next provides the executable Parts snapshot without requiring
   const words = join(dir, 'scratch/parts-words.txt');
   writeFileSync(words, 'I approve these synthetic parts.\n');
   const signoff = () => cli('signoff', 'parts-review', dir, '--by', 'owner', '--owner-chat', words, '--said-at', iso, '--relayed-by', 'agent');
+  const record = join(dir, 'project.json');
+  const recordBefore = readFileSync(record);
   const refused = signoff();
   expect(refused.code).not.toBe(0);
   expect(refused.stderr).toContain('STRUCTURE_DECISIONS_MISSING');
+  expect(readFileSync(record)).toEqual(recordBefore);
   const field = 'current.parts.structure';
   const report = next(dir);
   expect(report.stage).toBe('motion');
   expect(report.awaits).not.toContain(field);
+  expect(report.moves.some(move => move.field === field)).toBe(false);
   expect(report.moves.some(move => move.command?.includes('signoff parts-review'))).toBe(false);
-  const command = literal(report.moves.find(move => move.field === field));
-  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
-  succeeds(shell(command));
+  expect(report.moves.find(move => move.field === 'current.motion')?.command).toContain('rigc render ');
+  succeeds(cli('structure-snapshot', dir));
   expect(readFileSync(snapshot)).toEqual(readFileSync(join(root, 'retained-structure.json')));
-  expect(next(dir).moves.some(move => move.field === field)).toBe(false);
   succeeds(signoff());
 }, 30_000);
 
@@ -234,7 +236,11 @@ test('#1530 next rounds the owner prompt but installed commands write the exact 
   const ask = pending.moves.find(move => move.role === 'human' && move.act.includes(option))?.act;
   expect(ask).toContain(option);
   expect(ask).not.toContain(String(duration));
-  const relay = literal(pending.moves.find(move => move.command?.includes('rig-create interview-answer post_composition ')));
+  const isRelay = (move: NextMove) => move.command?.startsWith('rig-create interview-answer post_composition ');
+  const relayMove = pending.moves.find(isRelay);
+  const relay = literal(relayMove);
+  expect(relayMove?.command).toBe(nextProject(dir, EXAMPLE_NOW).moves.find(isRelay)?.command);
+  expect(relayMove?.command).not.toBe(relay);
   expect(prompt).toContain(relay);
   expect(relay).toContain('--pick');
   expect(relay).toContain('post_composition=<option-id>');
@@ -245,7 +251,9 @@ test('#1530 next rounds the owner prompt but installed commands write the exact 
   writeFileSync(words, 'Choose the centered exact-duration take.\n');
   succeeds(cli('interview-answer', 'post_composition', dir, '--set', path, '--sha256', sha256(readFileSync(join(dir, path))),
     '--pick', 'post_composition=keep', '--by', 'owner', '--relayed-by', 'agent', '--owner-chat', words, '--said-at', iso));
-  const plan = literal(next(dir).moves.find(move => move.field === 'plan.steps'));
+  const planMove = next(dir).moves.find(move => move.field === 'plan.steps');
+  const plan = literal(planMove);
+  expect(planMove?.command).toBe(nextProject(dir, EXAMPLE_NOW).moves.find(move => move.field === 'plan.steps')?.command);
   expect(plan).toContain('bun x --no-install rig-create plan add composition');
   const planText = nextCommand([dir], EXAMPLE_NOW).stdout;
   expect(planText).toContain(plan);
@@ -254,7 +262,9 @@ test('#1530 next rounds the owner prompt but installed commands write the exact 
   const field = 'specs/direction/scene.json';
   const source = nextProject(dir, EXAMPLE_NOW).moves.find(move => move.field === field);
   expect(source?.command).toStartWith('rig-create scene write ');
-  const command = literal(next(dir).moves.find(move => move.field === field));
+  const sceneMove = next(dir).moves.find(move => move.field === field);
+  const command = literal(sceneMove);
+  expect(sceneMove?.command).toBe(source?.command);
   expect(command).toContain('bun x --no-install rig-create scene write');
   expect(command).toContain('--from-composition');
   const sceneText = nextCommand([dir], EXAMPLE_NOW).stdout;

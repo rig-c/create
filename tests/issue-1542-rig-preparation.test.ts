@@ -25,7 +25,9 @@ const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
 
-function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false } = {}) {
+function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale }: {
+  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number;
+} = {}) {
   const scratch = tempDir('create-1542-');
   const dir = join(scratch, 'project');
   const gitIdentity = {
@@ -56,8 +58,10 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
       }
     }
   };
+  const runShell = (command: string) =>
+    Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 20_000 });
   const shell = (command: string) => {
-    const result = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe', timeout: 20_000 });
+    const result = runShell(command);
     expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
   };
   const write = (path: string, bytes: string) => {
@@ -86,6 +90,8 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   const assembleConfig = sharedConfig ? config : assembly;
   cpSync(join(example, assembly), join(dir, assembleConfig));
   const spec = read(assembleConfig);
+  const assemble = spec.assemble as JsonObject;
+  if (rigScale !== undefined) assemble.rig_scale = rigScale;
   if (addBottomwear) {
     // The bottomwear gives the proposer distinct chest and hip art.
     const skirt = new Uint8Array(48 * 55 * 4);
@@ -96,9 +102,9 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
       name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
     });
     json(`${layers}/layers.json`, layerIndex);
-    ((spec.assemble as JsonObject).plan as Json[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
-    json(assembleConfig, spec);
+    (assemble.plan as Json[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
   }
+  if (rigScale !== undefined || addBottomwear) json(assembleConfig, spec);
 
   create('derived', 'add', dir, '--source', painting, '--file', layers);
   shell(`rig-parts assemble --source ${painting} --full ${layers} --config ${assembleConfig} --out outputs/parts.next`);
@@ -127,7 +133,7 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
     return saidAt;
   };
   const recordRig = (path = config) => create('record', 'rig', dir, '--from', staged, '--config', path);
-  return { dir, next, shell, json, read, write, relayRiggingFeedback, recordRig, create, now: () => now };
+  return { dir, next, runShell, shell, json, read, write, relayRiggingFeedback, recordRig, create, now: () => now };
 }
 
 function rigMove(project: ReturnType<typeof riggingProject>) {
@@ -170,24 +176,47 @@ function stageShownRig(project: ReturnType<typeof riggingProject>, proposalComma
   expect(treeDigest(join(project.dir, parts))).toEqual(beforeParts);
 }
 
-test('#1546 a kept bust runs the printed proposal with owner rig-pixel landmarks', () => {
-  const project = riggingProject();
+test('#1552 a kept bust runs the printed proposal with scaled and rounded painting landmarks', () => {
+  const project = riggingProject({ rigScale: 1.1 });
   const { move, text } = rigMove(project);
-  expect(move?.act).toContain('owner’s supplied landmarks');
-  expect(move?.act).toContain('in rig pixels');
-  expect(text).toMatch(/\[x,\s*y\]/);
-  expect(text).toContain('apex_r');
-  expect(text).toContain('apex_l');
-  expect(text).toMatch(/optional[^\n]*cleavage|cleavage[^\n]*optional/i);
+  const propose = "rig-parts propose --parts outputs/parts/rig --source inputs/painting.png --out '<new-proposal-folder>' --bust-landmarks '<file>'";
+  const preparation = [
+    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into a separate rig config. Use that file for rig --config.',
+    'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
+    'For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Each coordinate must be a multiple of 1/256 px within ±32768 px, inclusive. For points given in painting pixels, multiply each coordinate by assemble.rig_scale in the recorded Parts assembly config, then round to the nearest 1/256 rig px. Omitting the bust changes the meshes decision; it is not a way to get landmarks.',
+    'If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.',
+  ];
+  const cwd = shellWord(project.dir);
+  const rig = `rig-parts rig --config ${config} --parts ${parts} --out ${staged}`;
+  expect(move?.act).toBe([...preparation, propose].join('\n'));
+  const moveLines = text.split('\n');
+  const start = moveLines.findIndex(line => line.startsWith('  [producer] (current.rig -> current.rig) '));
+  const end = moveLines.findIndex((line, index) => index > start && line.startsWith('  ['));
+  expect(moveLines.slice(start, end)).toEqual([
+    `  [producer] (current.rig -> current.rig) (cd ${cwd} && bun x --no-install ${rig})`,
+    ...preparation.map(line => `    ${line}`),
+    `    (cd ${cwd} && bun x --no-install ${propose})`,
+  ]);
   expect(text).not.toMatch(/bust-landmarks --from-act|temporary --no-bust/);
   const command = shownProposal(text);
-  expect(command).toContain("--bust-landmarks '<file>'");
 
-  const landmarks = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] };
-  project.json('scratch/owner landmarks.json', landmarks);
+  const scale = (project.read(assembly).assemble as JsonObject).rig_scale as number;
+  expect(scale).toBe(1.1);
+  const paintingPixels = { apex_r: [47, 69], apex_l: [69, 69], cleavage: [58, 69] };
+  const unrounded = Object.fromEntries(Object.entries(paintingPixels).map(([key, point]) =>
+    [key, point.map(pixel => pixel * scale)]));
+  const landmarks = Object.fromEntries(Object.entries(unrounded).map(([key, point]) =>
+    [key, point.map(pixel => Math.round(pixel * 256) / 256)]));
+  const file = 'scratch/owner landmarks.json';
+  const runProposal = command.replace("'<file>'", shellWord(file));
   const projectBefore = readFileSync(join(project.dir, 'project.json'));
   const configBefore = readFileSync(join(project.dir, config));
-  project.shell(command.replace("'<file>'", shellWord('scratch/owner landmarks.json')));
+  project.json(file, { ...landmarks, cleavage: [landmarks.cleavage![0]!, unrounded.cleavage![1]!] });
+  const refused = project.runShell(runProposal);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stdout.toString()).toMatch(/CONFIG_FIELD_TYPE: config\.meshes\.torso\.contour\.bust\.cleavage\[1\]/);
+  project.json(file, landmarks);
+  project.shell(runProposal);
   expect(project.read(`${proposal}/proposal.json`)).toMatchObject({
     meshes: { torso: { contour: { bust: landmarks } } },
   });
@@ -196,8 +225,7 @@ test('#1546 a kept bust runs the printed proposal with owner rig-pixel landmarks
 
   const planBefore = currentStepPlan(project.read('project.json'), 'rigging');
   expect(planBefore?.feedback).toEqual([]);
-  expect(move?.act).toContain('rig-create plan feedback rigging can optionally retain their exact words');
-  const words = 'Use [52, 76] for the right apex, [76, 76] for the left apex, and [64, 76] for the cleavage.';
+  const words = 'In painting pixels, use [47, 69] for the right apex, [69, 69] for the left apex, and [58, 69] for the cleavage.';
   const saidAt = project.relayRiggingFeedback(words);
   const planAfter = currentStepPlan(project.read('project.json'), 'rigging');
   expect(planAfter?.sha256).toBe(planBefore?.sha256 ?? '');

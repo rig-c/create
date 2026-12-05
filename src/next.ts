@@ -1684,9 +1684,27 @@ function recordedRigBustNote(dir: string, project: JsonObject): string | undefin
   return `The recorded meshes decision keeps the bust, but the bound rig config ${shellWord(binding.path)} has no contour.bust. When rebuilding a kept bust, use the owner’s supplied rig-pixel landmarks with rig-parts propose --bust-landmarks <file>. Omitting the bust would change the meshes decision.`;
 }
 
+const DEFAULT_RIG_CONFIG = 'specs/rig/config.json';
+const SEPARATE_RIG_CONFIG = 'specs/rig/rig-only.json';
+type SeparateRigConfig = { partsBoundPath: string; seed: boolean };
+
+function needsPhysicsDraft(project: JsonObject, spec: JsonObject | undefined): boolean {
+  const constraintStep = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject)
+    .find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
+  return constraintStep?.physics_required === true
+    && !asArray(spec?.constraints).some(value => isObject(value) && value.type === 'physics');
+}
+
 function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | undefined,
-  config: string, parts: string, source: string): string[] {
+  config: string, parts: string, source: string, separate?: SeparateRigConfig): string[] {
   const steps: string[] = [];
+  const draftPhysics = needsPhysicsDraft(project, spec);
+  if (separate) {
+    const destination = draftPhysics ? 'the --cloth path shown below' : shellWord(config);
+    const use = separate.seed ? `Start the separate rig config at ${destination} from the recorded Parts assembly config.`
+      : `Use the separate rig config at ${destination}.`;
+    steps.push(`${use} Keep the recorded bytes of the Parts-bound config ${shellWord(separate.partsBoundPath)}.`);
+  }
   const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
   const base = [
     ...(spec?.key === undefined ? ['key'] : []),
@@ -1697,15 +1715,13 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     steps.push(`Start the separate rig config from the recorded Parts assembly config and carry over ${base.join(', ')} (${PARTS_AUTHORING}, §3).`);
   }
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
-  const constraintStep = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject)
-    .find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
-  const draftPhysics = constraintStep?.physics_required === true
-    && !asArray(spec?.constraints).some(value => isObject(value) && value.type === 'physics');
   if (sections.length > 0) {
-    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into a separate rig config. Use that file for rig --config.`);
+    const destination = separate ? 'that rig config.' : 'a separate rig config. Use that file for rig --config.';
+    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into ${destination}`);
   }
   if (draftPhysics) {
-    steps.push(`Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth ${shellWord(config)} and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (${PARTS_AUTHORING}, §3, “Recipe: cloth and hair that answer the world”).`);
+    const cloth = separate ? '--cloth' : `--cloth ${shellWord(config)}`;
+    steps.push(`Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with ${cloth} and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (${PARTS_AUTHORING}, §3, “Recipe: cloth and hair that answer the world”).`);
   }
   if (spec?.bones === undefined) {
     steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);
@@ -1723,16 +1739,28 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     }
     const bust = reason === undefined ? "--bust-landmarks '<file>'" : `--no-bust ${shellWord(reason)}`;
     const cloth = draftPhysics ? ` --cloth ${shellWord(config)}` : '';
+    if (separate) steps.push('Use an unused project-relative folder for <new-proposal-folder>.');
     steps.push(`rig-parts propose --parts ${parts} --source ${source} --out '<new-proposal-folder>' ${bust}${cloth}`);
   }
   return steps;
 }
 
-function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): string {
+function rigBuildConfig(dir: string, project: JsonObject, splitOnly = false): { path: string; spec?: JsonObject; separate?: SeparateRigConfig } {
   const current = isObject(project.current) ? project.current : undefined;
   const rig = isObject(current?.rig) ? current.rig : undefined;
   const bound = splitOnly ? currentRigConfigBinding(dir, project)?.path : undefined;
-  return amendedRigConfig(dir, project, rig) ?? bound ?? 'specs/rig/config.json';
+  const candidate = amendedRigConfig(dir, project, rig) ?? bound ?? DEFAULT_RIG_CONFIG;
+  const parts = isObject(current?.parts) ? current.parts : undefined;
+  const readSpec = (path: string) => !splitOnly || (parts && matchesCurrentPartsAssembly(dir, parts, path))
+    ? projectConfig(dir, path) : undefined;
+  const spec = readSpec(candidate);
+  if (!spec || !needsPhysicsDraft(project, spec) || !parts || partsConfigPath(dir, parts) !== candidate) {
+    return { path: candidate, spec };
+  }
+  const path = candidate === SEPARATE_RIG_CONFIG ? DEFAULT_RIG_CONFIG : SEPARATE_RIG_CONFIG;
+  // Before the new file exists, the eligible assembly config is its starting point.
+  const seed = !retouchPathExists(dir, path);
+  return { path, spec: seed ? spec : readSpec(path), separate: { partsBoundPath: candidate, seed } };
 }
 
 function buildRequirements(dir: string, config: string, spec: JsonObject): BuildRequirements | undefined {
@@ -1834,16 +1862,17 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   }
   const parts = `${outputRoot('parts')}/rig`;
   if (!staged) {
-    const current = isObject(project.current) ? project.current : undefined;
-    const candidate = rigBuildConfig(dir, project, splitOnly);
-    const compatible = !splitOnly || (isObject(current?.parts) && matchesCurrentPartsAssembly(dir, current.parts, candidate));
-    const spec = compatible ? projectConfig(dir, candidate) : undefined;
-    const config = spec ? candidate : '<rig-config.json>';
+    const { path, spec, separate } = rigBuildConfig(dir, project, splitOnly);
+    if (separate && !spec && !splitOnly) {
+      return { role: 'producer', field, awaits: field, command: null,
+        act: `Inspect the occupied separate rig config at ${shellWord(path)} and restore a readable config. Keep the recorded bytes of the Parts-bound config ${shellWord(separate.partsBoundPath)}.` };
+    }
+    const config = spec ? path : '<rig-config.json>';
     const move = producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
-      splitOnly && config !== candidate
+      splitOnly && config !== path
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
-        : rigPreparation(dir, project, spec, config, parts, source).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
-    return spec ? withAdvice(move, candidate, spec) : move;
+        : rigPreparation(dir, project, spec, config, parts, source, separate).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
+    return spec ? withAdvice(move, path, spec) : move;
   }
   const spec = projectConfig(dir, staged.config);
   const requirements = spec?.requirements;
@@ -2069,10 +2098,15 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const motionSeamNote = seam
       ? ` with --loop-seam-bar and --loop-seam-cap from ${MOTION_LOOP_SEAM_POLICY_PATH}`
       : ` (if declaring a loop-seam budget in ${MOTION_LOOP_SEAM_POLICY_PATH}, write it first so next adds --loop-seam-bar and --loop-seam-cap)`;
-    const fps = facts?.idle_fps ?? "'<frames-per-second>'";
+    const fps = facts?.idle_fps;
+    const planPath = fps === undefined ? currentStepPlan(project, 'motion', now)?.path : undefined;
+    const planSource = typeof planPath === 'string' && planPath.trim() ? `the motion plan file ${shellWord(planPath)} or ` : '';
+    const fpsSource = fps === undefined
+      ? ` Fill <frames-per-second> with the fps from ${planSource}the notes in proposal.json in the rig-parts propose --out folder (look for “once per ... idle at ... fps”).`
+      : '';
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
-      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps}${flags}`),
-      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. --max defaults to 256 pixels on the long side.` };
+      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
+      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. --max defaults to 256 pixels on the long side.${fpsSource}` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
@@ -2699,7 +2733,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
           || supersededPostAnswer || (rebuild && needsDirection)));
       const hasAdoptionSources = hasNumberedOutputs(project);
       const rigInputConfig = current.rig === undefined && derived.effective_stage === 'rigging'
-        && !retouchPathExists(dir, `${outputRoot('rig')}.next`) ? rigBuildConfig(dir, project) : undefined;
+        && !retouchPathExists(dir, `${outputRoot('rig')}.next`) ? rigBuildConfig(dir, project).path : undefined;
       const repairMotion = [...report.refusals, ...report.warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
       const motionRepairCheck = { warnings: report.warnings,
         refusals: report.refusals.filter(finding => finding.path !== 'current.motion' && !finding.path.startsWith('current.motion.')) };

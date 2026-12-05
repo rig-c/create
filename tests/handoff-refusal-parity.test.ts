@@ -1090,7 +1090,8 @@ test.each([
   const blocked = cli(dir, ...close, ...repairArgs);
   expect(blocked.code, blocked.stderr).toBe(1);
   expect(blocked.stderr).toContain(code);
-  const badRepair = noChange ? ['--no-change', '--reason', 'No owner reply.'] : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
+  const badRepair = noChange ? ['--no-change', '--reason', 'Incomplete owner reply.', '--answers-comment', actSha]
+    : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
   const rejected = cli(dir, ...close, '--replaces', '0', ...badRepair);
   expect(rejected.code, rejected.stderr).toBe(1);
   expect(rejected.stderr).toContain(noChange ? 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' : 'COMMENT_CLOSURE_INVALID');

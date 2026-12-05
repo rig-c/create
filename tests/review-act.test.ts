@@ -1922,6 +1922,10 @@ test('#982 a comment act carrying mesh edits records the corrections with no ver
   expect(corrections[0]).toMatchObject({ by: 'user', verbatim: '[general]\nMove the torso hull out a little.',
     artifact: { kind: 'mesh-delta', actId: 'comment-mesh', payloadSha256: edits[0]!.sha256 } });
   expect((project.comments as JsonObject[])[0]!.carriers).toEqual([{ kind: 'mesh-edits', file: source.model, edits: 1 }]);
+  const beforeClose = readFileSync(join(root, 'project.json'));
+  expect(() => commentCommand(['--close', '0', root, '--act-sha256', jobHash(bytes), '--no-change', '--reason', 'Keep the output.'],
+    legacyMeshCutoff)).toThrow(expect.objectContaining({ code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' }));
+  expect(readFileSync(join(root, 'project.json'))).toEqual(beforeClose);
   expect(checkProject(root, project).refusals).toEqual([]);
   expect(reviewActFindings({ ...project, corrections: [] }).map(finding => finding.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
   const recorded = treeSnapshot(root);
@@ -2011,6 +2015,11 @@ test.each(['numbered', 'adopted'] as const)('#1043 applies a chest comment on th
   expect(after.corrections).toEqual(before.corrections);
   const receipt = (after.review_acts as JsonObject[]).at(-1)!;
   const bytes = Buffer.from(String(receipt.bytes));
+  expect((after.comments as JsonObject[]).at(-1)?.carriers).toMatchObject([{ kind: 'chest-landmarks', edits: 1 }]);
+  const beforeClose = readFileSync(join(root, 'project.json'));
+  expect(() => commentCommand(['--close', String(receipt.comment), root, '--act-sha256', jobHash(bytes), '--no-change',
+    '--reason', 'Keep the output.'], testClock.now())).toThrow(expect.objectContaining({ code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' }));
+  expect(readFileSync(join(root, 'project.json'))).toEqual(beforeClose);
   const base = `evidence/v1/${jobHash(bytes)}`;
   const configArg = "'working/owner'\\''s config.json'";
   const commands = [

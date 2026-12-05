@@ -29,7 +29,7 @@ import { join, resolve } from 'node:path';
 
 import { checkProject, collectItems, isCurrentPathProject, loadCollection, PLANNED_SEETHROUGH_LAYERS_MISSING, type CheckReport, type Finding } from './check.ts';
 import { collectAmendments, historicalStepAmendments } from './amend.ts';
-import { isCommentClosureWarning, isOpenOutputCommentFinding } from './comment-closures.ts';
+import { agentCommentClosureLines, isCommentClosureWarning, isOpenOutputCommentFinding } from './comment-closures.ts';
 import { isStandingReviewCommentFinding } from './check-review-comments.ts';
 import { CURRENT_RIG_FILES_CHANGED, currentShapeFindings, DIRECTION_OUTPUT_INTEGRITY, isCurrentInputCoverageWarning, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MEMBERSHIP_CHANGED } from './current.ts';
 import { draftVersionFindings } from './drafts.ts';
@@ -265,6 +265,7 @@ interface CurrentHandoff {
   readonly measured?: readonly (PassingBar | MeasuredSway)[];
   readonly unmeasured?: readonly UnmeasuredRow[];
   readonly not_applicable?: readonly NotApplicableRow[];
+  readonly comment_dispositions?: readonly string[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
@@ -353,9 +354,11 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const newSkips = swaySkips.filter(skip => !storedRows?.some(row => matchesSway(row, skip)));
   const unmeasured = newSkips.length === 0 ? storedRows : [...(storedRows ?? []), ...newSkips];
   const measured = [...collectPassingBars(dir, project, includeDirection), ...measuredVisibleSway(dir, project, includeDirection)];
+  const comments = agentCommentClosureLines(project);
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
     ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }),
-    ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }) };
+    ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }),
+    ...(comments.length ? { comment_dispositions: comments } : {}) };
 }
 
 /**
@@ -486,7 +489,8 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
         return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
       }),
       ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>
-        `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : [])].join('\n'),
+        `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : []),
+      ...(h.comment_dispositions ?? [])].join('\n'),
     exit: 0,
   };
   const still = h.still;

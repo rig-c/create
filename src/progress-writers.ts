@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
-import { isOpenOutputCommentFinding } from './comment-closures.ts';
+import { agentCommentClosureLines, isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance, retainAdvanceDirectionPublication } from './job-advance.ts';
@@ -211,6 +211,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     const open = target === 'direction' ? warnings.find(isOpenOutputCommentFinding) : undefined;
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
+    if (target === 'accepted') lines.push(...agentCommentClosureLines(project));
     // The acceptance's citation does not need the job; an open job is read again by every check.
     const close = target === 'accepted' && boundReviewJob(dir)
       ? `next: rig-create job close ${shellWord(dir)} ends the Review job; the acceptance's direction publication citation stays valid. Then run rig-create handoff ${shellWord(dir)}.`

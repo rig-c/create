@@ -361,7 +361,34 @@ test('#1546 next prints check then record after the first rig build', () => {
   const before = readFileSync(projectPath);
   expect(JSON.parse(before.toString()).current.rig).toBeUndefined();
   expect(existsSync(join(dir, rigStage))).toBe(false);
-  runPrintedSuccessfully(dir, printedRigCommand(dir, 'rig-parts rig '));
+
+  const rigFile = join(dir, rigConfig);
+  // These rig-only sections stand in for the reviewed proposal. Derive the
+  // assembly inputs separately, following the advice for a missing rig config.
+  const { bones, meshes, regions, motion, requirements: rigRequirements } = JSON.parse(readFileSync(rigFile, 'utf8'));
+  rmSync(rigFile);
+  const json = runCreate(dir, ['next', dir, '--json'], now);
+  expect(json.code, json.stderr).toBe(0);
+  const report = JSON.parse(json.stdout) as NextReport;
+  const advice = report.moves.find(item => item.field === 'current.rig')?.act ?? '';
+  const plain = runCreate(dir, ['next', dir], now);
+  expect(plain.code, plain.stderr).toBe(0);
+  const command = printedMove(plain.stdout, 'current.rig');
+  expect(command).toContain("rig-parts rig --config '<rig-config.json>'");
+  const assembly = JSON.parse(readFileSync(join(dir, partsConfig), 'utf8'));
+  expect(assembly.seethrough.resolution).toBeGreaterThan(0);
+  const shortList = advice.match(/carry over (.*?) \(/)?.[1];
+  const carriedFields = shortList?.split(', ');
+  const base = shortList === undefined ? assembly : {
+    key: carriedFields?.includes('key') ? assembly.key : undefined,
+    assemble: {
+      rig_scale: carriedFields?.includes('assemble.rig_scale') ? assembly.assemble.rig_scale : undefined,
+      plan: carriedFields?.includes('assemble.plan') ? assembly.assemble.plan : undefined,
+    },
+  };
+  if (shortList === undefined) expect(advice).toContain('Use a copy of the recorded Parts assembly config');
+  writeFileSync(rigFile, JSON.stringify({ ...base, bones, meshes, regions, motion, requirements: rigRequirements }));
+  runPrintedSuccessfully(dir, command.replace("'<rig-config.json>'", rigConfig), now);
   expect(existsSync(join(dir, rigStage, 'run.json'))).toBe(true);
   expect(existsSync(join(dir, rigCheck, 'check-run.json'))).toBe(false);
 

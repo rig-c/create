@@ -468,7 +468,7 @@ async function nextMoves(root: string): Promise<{ accepted: boolean; moves: { co
   return JSON.parse(result.stdout);
 }
 
-test.each([false, true])('#1506 accepting on a bound job names job close before handoff (json: %p)', async json => {
+test.each([false, true])('#1506 accepting on a bound job still names job close (json: %p)', async json => {
   const { root, accepted, proc } = await acceptOnBoundJob(json);
   const close = `rig-create job close ${shellWord(root)}`;
   const handoff = `rig-create handoff ${shellWord(root)}`;
@@ -482,13 +482,11 @@ test.each([false, true])('#1506 accepting on a bound job names job close before 
     expect(JSON.parse(checked.stdout)).toMatchObject({ ok: true });
   }
   const next = await nextMoves(root);
-  // next prints the handoff move in its JSON form.
-  expect(next.moves.map(move => move.command)).toEqual([close, `${handoff} --json`]);
+  expect(next.moves.map(move => move.command)).toEqual([close]);
   expect(next.moves[0]!.act).toBe("Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it.");
   const text = await cli(root, ['next', root]);
   expect(text.exit, text.stderr || text.stdout).toBe(0);
-  expect(text.stdout.indexOf(`job close ${shellWord(root)}`)).toBeGreaterThanOrEqual(0);
-  expect(text.stdout.indexOf(`job close ${shellWord(root)}`)).toBeLessThan(text.stdout.indexOf(`handoff ${shellWord(root)}`));
+  expect(text.stdout).toEndWith(`moves (1):\n  [agent] (review_job -> review_job) ${close}\n`);
 
   // Closing and then stopping the host leaves a valid citation and nothing to read.
   expect(await cli(root, ['job', 'close', root])).toEqual({ exit: 0, stdout: 'job: closed\n', stderr: '' });
@@ -501,7 +499,7 @@ test.each([false, true])('#1506 accepting on a bound job names job close before 
     expect(report).toMatchObject({ ok: true });
     expect(report.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: DIRECTION_UNPUBLISHED }));
   }
-  expect((await nextMoves(root)).moves.map(move => move.command)).toEqual([`${handoff} --json`]);
+  expect(await nextMoves(root)).toMatchObject({ accepted: true, moves: [] });
 }, 30_000);
 
 test('#1506 stopping the host without closing the job refuses and names job open and job close', async () => {

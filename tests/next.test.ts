@@ -100,7 +100,7 @@ test('#1536 check and next explain when the unaffected config warning clears', (
   appendFileSync(config, '\n');
   for (const command of commands) expect(findings(command)).toContainEqual(expect.objectContaining({
     code: 'OUTPUT_CONFIG_UNAFFECTED', path: 'current.parts',
-    message: expect.stringContaining('The warning clears when the config bytes match the SHA-256 in every current build binding for that path.'),
+    message: expect.stringContaining('The warning clears when you record a rig rebuilt from this config or when the config bytes match the SHA-256 in every current build binding for that path.'),
   }));
   writeFileSync(config, bytes);
   for (const command of commands) expect(findings(command)).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED' }));

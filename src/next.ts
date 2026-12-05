@@ -547,7 +547,7 @@ function candidatePreviewMove(dir: string, project: JsonObject, move: NextMove, 
     field: move.field,
     awaits: move.awaits,
     command: `rig-create candidate open ${shellWord(dir)} --question ${shellWord(meta.questionId)} --set ${shellWord(meta.optionSetId)} --reviewer '<reviewer>' --role owner`,
-    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. It runs until answered, so start it in the background.',
+    act: 'Open the candidate previews for this option set so the owner can look before choosing in chat. Run the first open in the background and share the preview URLs once. It runs until answered.',
   }];
 }
 
@@ -4418,7 +4418,6 @@ function boundJob(dir: string): boolean {
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
   const readCommand = `rig-create job acts ${shellWord(dir)} --json --omit-images`;
-  const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
   // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
   const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
     || (unavailable !== undefined && standingReadEnforced(unavailable.bindingCreatedAt) && report.moves.some(isHandoff)));
@@ -4480,6 +4479,10 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
   return { ...report, awaits, moves: available };
 }
 
+function isHandoff(move: NextMove): boolean {
+  return move.command?.startsWith('rig-create handoff ') === true;
+}
+
 function visibleSwayRepair(dir: string, project: JsonObject, projectHash: string, finding: Finding, now: number) {
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
   const active = steps.flatMap(step => {
@@ -4531,8 +4534,12 @@ export function nextCommand(args: string[], now: number = Date.now()): { stdout:
   const collectionDir = collectionDirOf(dir);
   const progress = collectionDir === null ? beginJobProgress(dir, 'other', 'Resolving the next project actions') : undefined;
   const diagnostics: string[] = [];
-  const raw = collectionDir !== null ? nextCollection(collectionDir)
-    : acceptedHasMove(withStandingReviewComments(dir, nextProject(dir, now, notice => diagnostics.push(notice))));
+  const raw = collectionDir !== null ? nextCollection(collectionDir) : (() => {
+    // Keep the successful handoff signal through the standing Review checks
+    // so that they can still surface pending work before we render the report.
+    const checked = withStandingReviewComments(dir, nextProject(dir, now, notice => diagnostics.push(notice)));
+    return acceptedHasMove({ ...checked, moves: checked.moves.filter(move => !isHandoff(move)) });
+  })();
   const render = projectCommandRenderer(collectionDir ?? dir);
   const report = withRunnableNextCommands(raw, render);
   progress?.('Next project actions ready');

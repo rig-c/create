@@ -1021,9 +1021,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
   const accepted = (report: ReturnType<typeof nextProject>) => {
     expect(report, formatNext(report)).toMatchObject({
       stage: 'accepted', effective_stage: 'accepted', accepted: true, awaits: [],
-      moves: [expect.objectContaining({
-        role: 'agent', field: 'current.rig', command: expect.stringContaining('rig-create handoff '),
-      })],
+      moves: [],
     });
     expect(report.direction_intent_follow_up).toBeUndefined();
   };
@@ -1213,7 +1211,7 @@ depthWalkTest('#1282 next returns to done after a recorded depth-only Parts repl
       execute(advance, toAccept);
       const toClose = next();
       expect(toClose.moves.map(move => move.command), formatNext(toClose)).toEqual([
-        `rig-create job close ${shellWord(dir)}`, `rig-create handoff ${shellWord(dir)} --json`,
+        `rig-create job close ${shellWord(dir)}`,
       ]);
     });
     cli('interview', '--check', '.');

@@ -492,12 +492,12 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     ]);
     expect(obj(asArray(project.advances)[0]).parts_check).toMatchObject({ path: 'evidence/parts-check.json' });
     const finalJson = JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport;
-    if (!finalJson.accepted || commands(finalJson, 'rig-create handoff').length !== 1 || finalJson.moves.length !== 1
+    if (!finalJson.accepted || finalJson.moves.length !== 0
       || finalJson.awaits.length !== 0 || finalJson.refusals.length !== 0) {
       throw new Error(`unexpected next --json at accepted: ${JSON.stringify(finalJson)}`);
     }
     const finalText = nextCommand([dir], now).stdout;
-    if (!finalText.startsWith('next: example-current — stage: accepted\n') || !finalText.includes('rig-create handoff ')) {
+    if (finalText !== 'next: example-current — stage: accepted\nno remaining move (project is accepted)') {
       throw new Error(`unexpected next text at accepted:\n${finalText}`);
     }
     comparePickedTake(dir);
@@ -814,7 +814,7 @@ if (process.argv[2] === '--render-picked-candidate') {
       awaits: [],
       moves: [{ command: `rig-create handoff ${dir} --json` }],
     });
-    expect(nextCommand([dir], now + 10_000).stdout).toContain('rig-create handoff ');
+    expect(nextCommand([dir], now + 10_000).stdout).toEndWith('\nno remaining move (project is accepted)');
 
     const acceptedUnsigned = stripSignoffs(full);
     const directionSignoff = asArray(full.signoffs).filter(isObject).find(s => s.stage === 'direction-review')!;
@@ -840,7 +840,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(acceptedNext.warnings?.map(w => w.code)).toEqual(['REOPEN_SIGNOFF_LAPSED']);
     const acceptedText = nextCommand([dir], now + 10_000).stdout;
     expect(acceptedText).toStartWith('next: example-current — stage: accepted\n');
-    expect(acceptedText).toContain('rig-create handoff ');
+    expect(acceptedText).toEndWith('\nno remaining move (project is accepted)');
 
     // 4. A replacement pick has the same repair and write guard with either signoff state.
     assertCompositionRepick(true);

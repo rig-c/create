@@ -84,13 +84,11 @@ test('clean current next and handoff keep their output shapes', () => {
   expect(json).toMatchObject({ exit: 0, stderr: notice });
   const next = JSON.parse(json.stdout) as NextReport;
   expect(next).toMatchObject({ stage: 'accepted', effective_stage: 'accepted', accepted: true, refusals: [], awaits: [],
-    moves: [{ field: 'current.rig', command: `rig-create handoff ${dir} --json` }], post_option_context: { kind: 'current-rig' } });
+    moves: [], post_option_context: { kind: 'current-rig' } });
   expect(next).not.toHaveProperty('warnings');
   expect(run('next', dir)).toEqual({ exit: 0, stderr: notice, stdout: [
     'next: example-current — stage: accepted',
-    'moves (1):',
-    `  [agent] (current.rig -> current.rig) rig-create handoff ${dir} --json`,
-    '    Read the handed-off rig files and their sha256 hashes.',
+    'no remaining move (project is accepted)',
     '',
   ].join('\n') });
 
@@ -204,8 +202,7 @@ test('an adopted rig with no run shows its coverage warning once and keeps the a
     awaits: ['current.parts', 'current.motion', 'current.direction'] });
   expect((next.warnings ?? []).filter(finding => finding.code === code))
     .toEqual([{ ...warnings[0], message: expect.stringContaining(blockedMessage) }]);
-  expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction', 'current.rig']);
-  expect(next.moves.at(-1)?.command).toBe(`rig-create handoff ${dir} --json`);
+  expect(next.moves.map(move => move.field)).toEqual(['current.parts', 'current.motion', 'current.direction']);
 
   const files = rig.files.map(({ path, sha256 }) => ({ path, sha256 }));
   const handoff = { ok: true, project_dir: dir, record: 'current.rig', at: rig.at, files, warnings };

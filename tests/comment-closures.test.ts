@@ -561,21 +561,58 @@ function rigConfigComment(sealed: boolean) {
   return { ...files, path, before, closeArgs, closeAfter };
 }
 
-test('#1485 a current rig comment closes on a changed config sealed by the Review act', () => {
+test('#1485 #1522 a sealed rig config alone cannot close a current rig comment', () => {
   const { dir, path, before, closeAfter } = rigConfigComment(true);
   expect(obj(arr(load(dir).comments)[0]).saw).toContainEqual({ path, sha256: before });
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ status: 'current', closed: false })]);
   expectRefusedByteIdentical(dir, () => closeAfter(path, before), 'COMMENT_CLOSURE_INVALID');
 
   const unrelated = 'evidence/comments/unsealed.json';
-  const after = writeDiskFile(dir, path, '{"pose":"after"}\n');
+  const after = writeDiskFile(dir, path, '{"pose":"before"}\n\n');
   const unrelatedHash = writeDiskFile(dir, unrelated, '{"pose":"after"}\n');
   expectRefusedByteIdentical(dir, () => closeAfter(unrelated, unrelatedHash), 'COMMENT_CLOSURE_RESPONSE_UNATTESTED');
   expectRefusedByteIdentical(dir, () => closeAfter(path, '0'.repeat(64)), 'COMMENT_CLOSURE_INVALID');
-  expect(closeAfter(path, after).exit).toBe(0);
+  expectRefusedByteIdentical(dir, () => closeAfter(path, after), 'COMMENT_CLOSURE_OUTPUT_UNCHANGED');
   const checked = checkProject(dir);
   expect(checked.refusals.filter(row => row.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
-  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: true })]);
+  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: false })]);
+});
+
+test('#1522 a Direction close accepts a recorded change to the published camera track alone', () => {
+  const files = makeCurrentCommentProject();
+  const { dir } = files;
+  const input = 'specs/direction/compose-camera.json';
+  const report = 'outputs/direction/scene.json';
+  const model = 'outputs/direction/check/build/skeleton.model.json';
+  const config = (x: number) => ({ backdrop: 'backdrop', tracks: { idle: [{ t: 0, pan: [x, 0], zoom: 1 }] } });
+  const modelSha = writeDiskFile(dir, model, '{"skeleton":"unchanged"}');
+  const cameraReport = (x: number) => ({
+    spec: 'spine-parts-scene-report/2',
+    camera: { backdrop: 'backdrop', model_sha256: modelSha,
+      tracks: { idle: { duration: 4, compiled_duration: 4, loop: true, keys: config(x).tracks.idle } } },
+  });
+  const inputSha = writeDiskFile(dir, input, JSON.stringify({ camera: config(0) }));
+  const reportSha = writeDiskFile(dir, report, JSON.stringify(cameraReport(0)));
+  const act = buildCommentAct(dir, { ...files, modelPath: model, modelSha }, 'camera-comment', 'Pan the backdrop farther.');
+  const source = obj(act.source);
+  source.selector = { kind: 'current', output: 'direction', record: source.projectHash! };
+  source.files = [{ path: report, sha256: reportSha }, { path: input, sha256: inputSha }];
+  const actSha = ingestComment(dir, act);
+
+  const changedInput = { path: input, sha256: writeDiskFile(dir, input, JSON.stringify({ camera: config(2) })) };
+  const changedReport = { path: report, sha256: writeDiskFile(dir, report, JSON.stringify(cameraReport(2))) };
+  testClock.set(testClock.now() + 1000);
+  const project = load(dir);
+  obj(project.current).direction = {
+    at: testClock.iso(), built_from: [changedInput], files: treeFiles(dir, 'outputs/direction'),
+  };
+  save(dir, project);
+
+  const closed = commentCommand(['--close', '0', dir, '--act-sha256', actSha,
+    '--after', `${changedInput.path}=${changedInput.sha256}`], testClock.now());
+  expect(closed.exit).toBe(0);
+  expect(sha256(readFileSync(join(dir, model)))).toBe(modelSha);
+  expect(arr(load(dir).comment_closures)[0]).toMatchObject({ output_change_required: true, output_change: changedReport });
 });
 
 test('#1485 an older rig comment cannot close on an unsealed config and can still close with no change', () => {

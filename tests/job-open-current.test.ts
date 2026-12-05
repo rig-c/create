@@ -1117,7 +1117,7 @@ test(
   25_000,
 );
 
-test('#1485 a live Review comment closes on an edit to its sealed current rig config', async () => {
+test('#1485 #1522 a live Review rig comment stays open after an unrecompiled edit to its sealed config', async () => {
   const root = cloneExampleCurrent({ git: true });
   const configPath = join(root, DEFAULT_RIG_CONFIG);
   const before = { path: DEFAULT_RIG_CONFIG, sha256: jobHash(readFileSync(configPath)) };
@@ -1161,21 +1161,18 @@ test('#1485 a live Review comment closes on an edit to its sealed current rig co
   expect(readFileSync(join(root, 'project.json'))).toEqual(original);
 
   const closed = await close(after.path);
-  expect(closed.exit, closed.stdout + closed.stderr).toBe(0);
-  const stored = readJson(root, 'project.json');
-  expect(asArray(stored.comments)[index]).toEqual(asArray(project.comments)[index]);
-  expect(stored.comment_closures).toEqual([
-    expect.objectContaining({ comment: index, act_sha256: receipt.sha256, after: [after] }),
-  ]);
+  expect(closed.exit, closed.stdout + closed.stderr).toBe(1);
+  expect(closed.stderr).toContain('COMMENT_CLOSURE_OUTPUT_UNCHANGED');
+  expect(readFileSync(join(root, 'project.json'))).toEqual(original);
 
   const checked = await runCli(root, ['interview', '--check', root, '--json']);
-  expect(checked.exit, checked.stdout + checked.stderr).toBe(0);
+  expect(checked.exit, checked.stdout + checked.stderr).toBe(1);
   const report = JSON.parse(checked.stdout) as CheckReport;
-  expect(report.refusals).toEqual([]);
+  expect(report.refusals).toEqual([expect.objectContaining({ code: 'OUTPUT_COMMENT_OPEN', path: `comments[${index}]` })]);
   expect(report.comments).toContainEqual(expect.objectContaining({
-    comment: index, act_sha256: receipt.sha256, status: 'earlier', closed: true,
+    comment: index, act_sha256: receipt.sha256, status: 'earlier', closed: false,
   }));
-  // The edited config still needs a rebuild. The closure does not clear those warnings.
+  // The edited config still needs a rebuild.
   expect(report.warnings).toEqual([
     ...['rig', 'motion', 'direction'].map(kind => expect.objectContaining({ code: 'OUTPUT_STALE', path: `current.${kind}` })),
     expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED', path: 'current.parts' }),

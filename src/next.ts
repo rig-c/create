@@ -634,12 +634,15 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
           unanswered_by_record: answerField,
         });
       } else {
+        const placement = item.id === CURRENT_POST_QUESTION
+          ? '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
+          : '';
         moves.push({
           role: 'agent',
           field: answerField,
           awaits: answerField,
           command: optionCommand(item.id, dir),
-          act: `draft an option-set file for ${item.id}, then register it for the owner's pick in chat`,
+          act: `draft an option-set file for ${item.id}, then register it for the owner's pick in chat${placement}`,
           unanswered_by_record: pendingInterviewOptionsPath(item),
         });
       }
@@ -1706,13 +1709,8 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     steps.push(`${use} Keep the recorded bytes of the Parts-bound config ${shellWord(separate.partsBoundPath)}.`);
   }
   const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
-  const base = [
-    ...(spec?.key === undefined ? ['key'] : []),
-    ...(assemble?.rig_scale === undefined ? ['assemble.rig_scale'] : []),
-    ...(assemble?.plan === undefined ? ['assemble.plan'] : []),
-  ];
-  if (base.length > 0) {
-    steps.push(`Start the separate rig config from the recorded Parts assembly config and carry over ${base.join(', ')} (${PARTS_AUTHORING}, §3).`);
+  if (spec?.key === undefined || assemble?.rig_scale === undefined || assemble?.plan === undefined) {
+    steps.push(`Use a copy of the recorded Parts assembly config as the base for the separate rig config, preserving all assembly settings and the files their relative paths resolve to (${PARTS_AUTHORING}, §3).`);
   }
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
   if (sections.length > 0) {

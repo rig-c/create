@@ -2876,6 +2876,9 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     ...combined, accepted: finished,
     ...(directionComments.length ? { open_direction_comments: directionComments } : {}),
   }, shellWord, now, currentPath);
+  if ([...report.refusals, ...report.warnings].some(isOpenOutputCommentFinding)) {
+    result = withoutAcceptanceMove(result);
+  }
   const candidateComments = pendingCandidateComments(dir).flatMap((comment): NextMove[] => comment.command ? [{
     role: 'agent', field: 'comments', awaits: 'comments', command: comment.command,
     ...(comment.runnable_command === undefined ? {} : { runnable_command: comment.runnable_command }),
@@ -4361,17 +4364,30 @@ function boundJob(dir: string): boolean {
   catch { return false; }
 }
 
+function withoutAcceptanceMove(report: NextReport): NextReport {
+  const isAcceptance = (move: NextMove) => move.command?.startsWith('rig-create advance accepted ') === true;
+  const removed = report.moves.filter(isAcceptance);
+  if (removed.length === 0) return report;
+  const moves = report.moves.filter(move => !isAcceptance(move));
+  const awaits = report.awaits.filter(field => !removed.some(move => move.awaits === field) || moves.some(move => move.awaits === field));
+  return { ...report, accepted: false, awaits, moves };
+}
+
 function withStandingReviewComments(dir: string, report: NextReport): NextReport {
   const { acts, unavailable } = readStandingReviewComments(dir);
+  const pending = acts.some(act => act.recordedOutput !== undefined);
+  const original = report;
+  if (pending || unavailable) report = withoutAcceptanceMove(report);
+  const acceptanceBlocked = report !== original;
   const readCommand = `rig-create job acts ${shellWord(dir)} --json --omit-images`;
   const isHandoff = (move: NextMove) => move.command?.startsWith('rig-create handoff ') === true;
   // Only a refused read withholds handoff; a warned read (earlier or undated binding) keeps it after the resolving moves.
-  const blocked = report.stage === 'accepted' && (acts.some(act => act.recordedOutput !== undefined)
+  const blocked = report.stage === 'accepted' && (pending
     || (unavailable !== undefined && standingReadEnforced(unavailable.bindingCreatedAt) && report.moves.some(isHandoff)));
   if (blocked) {
     report = { ...report, accepted: false, moves: report.moves.filter(move => !isHandoff(move)) };
   }
-  if (unavailable && report.stage !== 'accepted') {
+  if (unavailable && report.stage !== 'accepted' && !acceptanceBlocked) {
     return { ...report, warnings: [...(report.warnings ?? []), unavailable.finding] };
   }
   if (unavailable) {
@@ -4381,7 +4397,9 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
     const resolving: NextMove[] = [
       ...(reopen === undefined ? [] : [{ role: 'agent' as const, field, awaits: field, command: reopen,
         act: `Reopen the bound Review host, then read its pending comments with ${readCommand}.` }]),
-      { role: 'agent', field, awaits: field, command: close, act: 'Or close the Review job, which removes the binding.' },
+      ...(report.stage === 'accepted' && !acceptanceBlocked
+        ? [{ role: 'agent' as const, field, awaits: field, command: close, act: 'Or close the Review job, which removes the binding.' }]
+        : []),
     ];
     return {
       ...report, awaits: [...report.awaits, field], moves: [...resolving, ...report.moves],

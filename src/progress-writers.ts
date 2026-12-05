@@ -99,7 +99,9 @@ function save(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const checked = checkProject(dir, project, { now, forwardWrite, pendingPartsCheck });
+  const beforeAcceptance = forwardWrite && project.stage === 'accepted' && original !== undefined
+    ? JSON.parse(original.toString()) as JsonObject : undefined;
+  const checked = checkProject(dir, project, { now, forwardWrite, pendingPartsCheck, beforeAcceptance });
   if (forwardWrite && project.stage === 'accepted') {
     const open = openDirectionFeedback(checked);
     if (open.length > 0) {

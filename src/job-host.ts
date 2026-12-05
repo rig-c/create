@@ -30,7 +30,7 @@ import type { StandingReviewComment } from './check-review-comments.ts';
 export interface JobOpenGitState {
   current?: CurrentPublicationOutput;
   /** Internal seeded-example mode: keep the locator and source commit out of the publication. */
-  privateBindingOnly?: true;
+  privateBindingOnly?: NonNullable<WriterBinding['seeded']>;
   warning?: Finding;
   privateIgnoresChecked?: true;
   bindingCommitFailed?: true;
@@ -193,6 +193,7 @@ export async function openCreateJob(
           ...writerGrant,
           listenerIncarnation: host.attachment.listenerIncarnation,
           ...(createdAt === undefined ? {} : { createdAt }),
+          ...(git.privateBindingOnly ? { seeded: git.privateBindingOnly } : {}),
         }, git);
       } else if (git.privateBindingOnly) {
         refuse('JOB_BINDING_INVALID', 'project.json: seeded example host did not supply its private writer binding; open it with the seeded Review host');

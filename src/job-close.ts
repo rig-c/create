@@ -95,6 +95,7 @@ export function closeHostOptions(binding: WriterBinding): JobHostOptions {
     bindingId: identity.bindingId,
     installWriterBinding: failClosedCloseInstallBinding,
     onRefusal: reportOwnerSubmitRefusal,
+    ...(binding.seeded ? { seeded: binding.seeded } : {}),
     reuseOnly: {
       expected: {
         jobId: binding.jobId,

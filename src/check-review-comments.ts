@@ -64,16 +64,20 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
 }
 
 export function checkStandingReviewComments(
-  dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[],
+  dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[], accepting: boolean,
 ): void {
   const { acts, unavailable } = readStandingReviewComments(dir, project);
   if (unavailable) {
-    const { bindingCreatedAt, finding } = unavailable;
-    (standingReadEnforced(bindingCreatedAt) ? refusals : warnings).push(finding);
+    const { bindingCreatedAt } = unavailable;
+    const finding = accepting && unavailable.resolution.reopen !== undefined ? {
+      ...unavailable.finding,
+      message: `project.json: could not read pending comments from the bound Review host; run ${unavailable.resolution.reopen}, then retry rig-create advance accepted ${shellWord(dir)}`,
+    } : unavailable.finding;
+    (accepting || standingReadEnforced(bindingCreatedAt) ? refusals : warnings).push(finding);
   }
   for (const act of acts) {
     if (act.recordedOutput === undefined) continue;
-    (Date.parse(act.at) < cutoff ? warnings : refusals).push({
+    (!accepting && Date.parse(act.at) < cutoff ? warnings : refusals).push({
       code: pendingCode, path: 'review_acts',
       message: `project.json.review_acts: Review comment act ${act.actId} on current.${act.recordedOutput} is awaiting ingestion; run ${act.runnable_command ?? act.command}`,
     });

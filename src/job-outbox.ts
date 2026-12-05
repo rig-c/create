@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
 import type { Finding } from './check.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
-import type { JobModelSourceBinding, JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
+import type { JobHostOptions, JobModelSourceBinding, JobReviewerBinding, JobSubject, RecordSubject, RecordResult } from '@rig-c/review/job-host';
 
 export type PublicationSubject = JobSubject | RecordSubject;
 export const CURRENT_PUBLICATION_OUTPUTS = ['parts', 'rig', 'direction'] as const;
@@ -61,6 +61,8 @@ export interface WriterBinding {
   listenerIncarnation: string;
   /** First installation time for this job, absent on legacy bindings. */
   createdAt?: string;
+  /** Attach settings for the generator's private seeded Review host only. */
+  seeded?: JobHostOptions['seeded'];
 }
 
 export type PublicationResult = PackagePublicationResult | (RecordResult & { readonly selector?: never; readonly path?: never });

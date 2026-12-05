@@ -28,8 +28,11 @@ export function requirementsDeclarationMoves({ kind, config, assembleConfig, spe
     const file = path === undefined
       ? `Create a spine-parts-requirements/1 file with the requirements array and name it in ${config} under requirements, relative to the config.`
       : requirements.value === undefined ? `Create ${path} with spec spine-parts-requirements/1 and the requirements array.` : '';
+    const optional = key === 'setup_painting' || key === 'boundary_colour'
+      ? ' This declaration is optional. Without it, Parts reports SKIP (undeclared). Continue with the runnable moves shown by next. Use the following setup only when the owner or project supplies the limits.'
+      : '';
     advise(path === undefined ? `${config}.requirements` : `${path}.${key}`,
-      `${act} ${[file, followUp].filter(Boolean).join(' ')}${preserve}`);
+      `${act}${optional} ${[file, followUp].filter(Boolean).join(' ')}${preserve}`);
   };
 
   // Assembly already knows the authored lower segments. At rig time the
@@ -61,12 +64,12 @@ export function requirementsDeclarationMoves({ kind, config, assembleConfig, spe
   }
   if (painting !== undefined) {
     declare('setup_painting',
-      `SETUP_MATCHES_PAINTING — Declare setup_painting for ${JSON.stringify(painting)} with an authored rgb_tolerance and named regions with native-stage box [x, y, width, height] and authored max_pixels.`,
+      `SETUP_MATCHES_PAINTING — A setup_painting declaration for ${JSON.stringify(painting)} uses rgb_tolerance and named regions with native-stage box [x, y, width, height] and max_pixels.`,
       'Supply the painting as --source and the declared file as --requirements to rig-parts check.');
   }
   if (isObject(spec.motion) && manifest?.motion_seams?.length) {
     declare('boundary_colour',
-      'BOUNDARY_COLOUR_STEP — Parts records explicit seam pairs. To check 4-adjacent pixels drawn by different pieces at setup and during idle, declare an authored boundary_colour.max_step_excess.',
+      'BOUNDARY_COLOUR_STEP — A boundary_colour.max_step_excess limit checks 4-adjacent pixels drawn by different pieces along explicit seam pairs at setup and during idle.',
       'Supply the file to rig-parts check --requirements with the recorded Parts. Parts finds drawn boundaries in the render.');
   }
   return moves;

@@ -635,7 +635,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
         });
       } else {
         const placement = item.id === CURRENT_POST_QUESTION
-          ? '. Set fragment.compose.character.scale to a positive number (default 1) that multiplies the character’s rig-pixel lengths and positions about the rig stage’s top-left. After scaling, place the scaled stage’s top-left at fragment.compose.character.offset, [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas (x right, y down).'
+          ? '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
           : '';
         moves.push({
           role: 'agent',

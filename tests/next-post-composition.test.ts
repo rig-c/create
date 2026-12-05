@@ -232,9 +232,8 @@ test('#1305 records motion before entering direction, then offers one compositio
   const ready = nextProject(dir, now + 4);
   const registrations = ready.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
-  expect(registrations[0]?.act).toContain('fragment.compose.character.scale');
-  expect(registrations[0]?.act).toContain('multiplies the character’s rig-pixel lengths');
-  expect(registrations[0]?.act).toContain('After scaling, place the scaled stage’s top-left');
+  expect(registrations[0]?.act).toBe("draft an option-set file for post_composition, then register it for the owner's pick in chat"
+    + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
   const draftText = nextCommand([dir], now + 4).stdout;

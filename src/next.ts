@@ -4453,9 +4453,6 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
     const at = report.moves.findIndex(isHandoff);
     report = { ...report, awaits: [...report.awaits, field], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
   }
-  // A verified handoff needs no read move. The unavailable-host branch above
-  // still offers the legacy warned read after the recovery moves.
-  if (report.moves.some(isHandoff)) report = { ...report, moves: report.moves.filter(move => !isHandoff(move)) };
   const fields: string[] = [];
   let hasPendingOutputIngest = false;
   const moves = acts.flatMap((act): NextMove[] => {

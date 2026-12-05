@@ -998,14 +998,16 @@ test('#1370 job acts and next show the pending comment and next drops it after i
   }
 }, 30_000);
 
-test('#1370 next warns and offers the resolving moves when the Review host for an accepted project is unreachable', async () => {
+test('#1370 next warns, offers the resolving moves and withholds handoff when the Review host for an accepted project is unreachable', async () => {
   const root = cloneExampleCurrent({ git: true });
   await openBackground(root, ['--current', 'parts']);
   writeFileSync(join(root, 'package.json'), '\n', { flag: 'a' });
   const live = await runCli(root, ['next', root, '--json']);
   expect(live.exit, live.stderr).toBe(0);
   const liveReport = JSON.parse(live.stdout);
+  const isHandoff = (move: { command: string | null }) => move.command?.startsWith('rig-create handoff ');
   expect(liveReport).toMatchObject({ stage: 'accepted', accepted: true });
+  expect(liveReport.moves.some(isHandoff)).toBe(true);
   expect(liveReport.moves).toContainEqual(expect.objectContaining({ field: 'git.baseline' }));
   const { proc } = opened.find(entry => entry.root === root)!;
   proc.kill('SIGTERM');
@@ -1024,19 +1026,21 @@ test('#1370 next warns and offers the resolving moves when the Review host for a
     code: 'JOB_ACTS_READ_REFUSED', path: 'project.json',
   }));
   expect(text.stdout).toContain('WARN [JOB_ACTS_READ_REFUSED]');
-  // The binding was created after the cutoff, so the read refuses and next offers the resolving moves first.
+  // The binding was created after the cutoff, so the read refuses: next first offers the resolving moves and withholds handoff.
   const binding = readWriterBinding(root)!;
   const resolving = [
     `rig-create job open ${shellWord(root)} --reviewer ${shellWord(binding.identity.reviewer.id)} --role ${binding.identity.reviewer.role}`,
     `rig-create job close ${shellWord(root)}`,
   ];
   expect(report.moves.slice(0, 2).map((move: { command: string | null }) => move.command)).toEqual(resolving);
-  // The resolving close replaces the move offered while the host was reachable.
+  // The reachable host offered its own job close before handoff; the resolving close replaces it.
   const keptOpen = { role: 'agent', field: 'review_job', awaits: 'review_job', command: `rig-create job close ${shellWord(root)}`,
     act: "Close the Review job: it ends the review job, and the acceptance's direction publication citation stays valid without it." };
-  expect(liveReport.moves.at(-1)).toEqual(keptOpen);
+  const liveHandoff = liveReport.moves.findIndex(isHandoff);
+  expect(liveReport.moves[liveHandoff - 1]).toEqual(keptOpen);
   expect(liveReport.awaits.at(-1)).toBe('review_job');
-  expect(report.moves.slice(2)).toEqual(liveReport.moves.slice(0, -1));
+  expect(report.moves.slice(2)).toEqual(liveReport.moves.filter((move: { command: string | null }, index: number) =>
+    !isHandoff(move) && index !== liveHandoff - 1));
   expect(report.awaits).toEqual([...liveReport.awaits.slice(0, -1), 'review_comments']);
   expect(text.stdout).toContain(`job close ${shellWord(root)}`);
 }, 15_000);

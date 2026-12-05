@@ -5,7 +5,7 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { checkProject } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { nextCommand } from '../src/next.ts';
-import { activeOwnerRule, effectiveBar, entryReference, ownerRuleRows, producerBarFinding, referenceArgument } from '../src/plan-bar-amendments.ts';
+import { activeOwnerRule, effectiveBar, entryReference, ownerRuleRows, parseReferenceArgument, producerBarFinding, referenceArgument } from '../src/plan-bar-amendments.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { stepStatusCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -273,8 +273,10 @@ function barAmend(dir: string, words: string, extra: string[]): string[] {
   writeFileSync(join(dir, 'reason'), 'Relay the owner.');
   writeFileSync(join(dir, 'quote'), words);
   writeFileSync(join(dir, 'bar'), 'Measure the tip sway.');
-  return ['bar-amend', 'motion', dir, '--by', 'operator', '--reason-file', join(dir, 'reason'), '--quote-file', join(dir, 'quote'),
-    '--bar-file', join(dir, 'bar'), ...extra, '--json'];
+  const target = extra.indexOf('--supersedes');
+  const relay = target < 0 ? ['--by', 'operator', '--quote-file', join(dir, 'quote')]
+    : ['--by', 'owner', '--owner-chat', join(dir, 'quote'), '--said-at', parseReferenceArgument(extra[target + 1]!)!.at, '--relayed-by', 'operator'];
+  return ['bar-amend', 'motion', dir, ...relay, '--reason-file', join(dir, 'reason'), '--bar-file', join(dir, 'bar'), ...extra, '--json'];
 }
 
 function activeReference(dir: string): string {
@@ -297,7 +299,8 @@ test('withdrawing the owner rule with the owner\'s words clears it, and the outp
   const result = planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', activeReference(dir), '--withdraw']), LATER);
   expect(result.exit).toBe(0);
   const withdrawal = obj(arr(JSON.parse(result.stdout).bar_amendments).at(-1));
-  expect(Object.keys(withdrawal)).toEqual(['schema', 'step', 'rule', 'supersedes', 'sha256', 'generation', 'amended_bar', 'by', 'at', 'reason', 'verbatim']);
+  expect(Object.keys(withdrawal)).toEqual(['schema', 'step', 'rule', 'supersedes', 'sha256', 'generation', 'amended_bar', 'by', 'at', 'reason', 'verbatim',
+    'owner_chat_required', 'source', 'said_at', 'relayed_by']);
   expect(withdrawal).toMatchObject({ schema: 'rig-create/bar-amendment@2', rule: null, verbatim: 'Drop the sway bar.' });
   expect(producerBarFinding(dir, project(dir), motionStep(dir), LATER)).toBeUndefined();
   expect(recordMotionAt(dir, LATER).exit).toBe(0);
@@ -305,13 +308,13 @@ test('withdrawing the owner rule with the owner\'s words clears it, and the outp
   expect([...checked.refusals, ...checked.warnings].filter(finding => /^(VISIBLE_SWAY|BAR_AMENDMENT)_/.test(finding.code))).toEqual([]);
 });
 
-test('a withdrawal without the owner\'s quote file or without supersedes is refused before writing', () => {
+test('a withdrawal without the owner\'s words file or without supersedes is refused before writing', () => {
   const dir = copy();
   failingRule(dir);
   const bytes = readFileSync(join(dir, 'project.json'));
   const withdraw = barAmend(dir, 'Drop the sway bar.', ['--supersedes', activeReference(dir), '--withdraw']);
-  const unquoted = withdraw.filter((_value, index) => index !== withdraw.indexOf('--quote-file') && index !== withdraw.indexOf('--quote-file') + 1);
-  expect(() => planCommand(unquoted, LATER)).toThrow(expect.objectContaining({ code: 'PLAN_OPTION_INVALID' }));
+  const unquoted = withdraw.filter((_value, index) => index !== withdraw.indexOf('--owner-chat') && index !== withdraw.indexOf('--owner-chat') + 1);
+  expect(() => planCommand(unquoted, LATER)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_OWNER_CHAT_REQUIRED' }));
   const unnamed = withdraw.filter((_value, index) => index !== withdraw.indexOf('--supersedes') && index !== withdraw.indexOf('--supersedes') + 1);
   expect(() => planCommand(unnamed, LATER)).toThrow(expect.objectContaining({ code: 'PLAN_OPTION_INVALID' }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
@@ -503,7 +506,7 @@ test('plan remove names the exact withdraw command while the owner rule is activ
   const reference = activeReference(dir);
   const bytes = readFileSync(join(dir, 'project.json'));
   expect(() => planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER)).toThrow(expect.objectContaining({ code: 'BAR_AMENDMENT_SUBJECT_GONE',
-    message: expect.stringContaining(`Withdraw first with the owner's words: rig-create plan bar-amend motion ${dir} --by <operator> --reason-file <file> --quote-file <file> --bar-file <file> --supersedes ${reference} --withdraw`) }));
+    message: expect.stringContaining(`Withdraw first with the owner's words: rig-create plan bar-amend motion ${dir} --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator> --reason-file <file> --bar-file <file> --supersedes ${reference} --withdraw`) }));
   expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
   expect(planCommand(barAmend(dir, 'Drop the sway bar.', ['--supersedes', reference, '--withdraw']), LATER).exit).toBe(0);
   expect(planCommand(['remove', 'motion', dir, '--by', 'agent'], LATER + 1000).exit).toBe(0);

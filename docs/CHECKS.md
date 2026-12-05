@@ -2032,7 +2032,8 @@ restarted record carries exactly the refusals a fresh `init` record carries
 | `BAR_AMENDMENT_SCOPE` | the selected step lacks an original bar, or is finished and the entry is not a withdrawal of its owner rule; a finished step takes a withdrawal but not a new rule, and the message names the command that reopens it (`plan revise --reason` for a routine row, `plan replace` for an authored row) | Select one unfinished step with a bar, or reopen the step with the named command and then record the rule. |
 | `BAR_AMENDMENT_CONFLICT` | a retry changes the amendment's operator, reason, exact words, amended bar or typed rule for the same step hash and generation; a different rule for the same step and generation conflicts like different words. A stored or new entry that does not name an owner rule active for its step also conflicts | Preserve the original entry and replay its original input files. |
 | `BAR_AMENDMENT_SUPERSEDES_INVALID` | a typed entry's `supersedes` does not name the owner rule active for its step at its generation: the entry is missing, belongs to another step, or was already replaced or withdrawn | Name the active rule's `step`, `sha256`, `generation` and `at`, or restore the original journal. |
-| `BAR_AMENDMENT_CHRONOLOGY` | a typed entry that replaces or withdraws an owner rule was recorded at or before that rule | Record the owner's words with `plan bar-amend` after the rule they replace or withdraw. |
+| `BAR_AMENDMENT_CHRONOLOGY` | A typed replacement or withdrawal was recorded at or before the superseded rule's `at`, or its relayed `said_at` predates that `at`. | Restore the original relay for a damaged record. For a new change, pass the time the owner spoke to `plan bar-amend --said-at`. |
+| `BAR_AMENDMENT_OWNER_CHAT_REQUIRED` | `plan.bar_amendments[i]` is stamped for owner chat without a recorded relay. An unstamped historical replacement or withdrawal with no relay keeps its effect and WARNs in check and handoff. | Restore the original relay for a stamped entry. For a new change, use `plan bar-amend --supersedes <rule> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>` with the reason and bar files and a replacement rule file or `--withdraw`. |
 | `BAR_AMENDMENT_CARRY_INVALID` | a `plan.bar_carries` reference is malformed, duplicates a step generation, does not match the step at that generation, or names a rule that was not active when the step was revised | Restore the references `plan revise` wrote. |
 | `BAR_AMENDMENT_CARRY_MISSING` | a typed owner rule that no later entry replaced or withdrew is not bound at its step's current generation: the step was revised or replaced and the `plan.bar_carries` reference `plan revise` wrote is missing; version-one entries are never carried and read as before | Restore the `plan.bar_carries` reference `plan revise` or `plan replace` wrote, or restore the original journal. |
 | `BAR_AMENDMENT_SUBJECT_GONE` | `plan revise` or `plan replace` would move a step with an active owner rule to an output whose Parts check does not read the rule's subject, or `plan remove` would drop the step; the message names the subject; `project.json` is unchanged | Replace or withdraw the rule with `plan bar-amend --supersedes` and the owner's words, then revise the step; for a remove the message gives the exact `--withdraw` command. |
@@ -2050,7 +2051,12 @@ and, when present, follows `rule`. It names the step's active owner rule
 by `step`, `sha256`, `generation` and `at`, in that key order; entries
 replaced within one generation share the first three, and no two entries
 share all four. With a rule the
-entry replaces that rule; with `rule: null` it withdraws it. A null rule
+entry replaces that rule; with `rule: null` it withdraws it. New replacements and
+withdrawals append `owner_chat_required: true`, `source`, `said_at` and
+`relayed_by` after `verbatim`. The writer uses the owner as `by` and copies the
+words file into `verbatim`. Malformed owner relay fields refuse with
+`OWNER_CHAT_INVALID`. Create checks the relay fields and chronology and cannot verify that the words were spoken.
+A null rule
 without `supersedes` is `BAR_AMENDMENT_INVALID`, and a version-one entry
 never carries `supersedes`. After a withdrawal, a typed rule without
 `supersedes` starts a new chain, also within the same generation. The
@@ -2070,7 +2076,8 @@ records `owner_rules`, one row per typed rule. Each row gives the rule,
 its entry, its words and its state. An `active` rule carries an
 `outcome` (`PASS`, `FAIL` or `SKIP`) or the finding `code`. A `replaced`
 rule names the entry in `replaced_by`. A `withdrawn` rule names
-`withdrawn_by` and cites the owner's words in `words`. An `inactive` rule
+`withdrawn_by` and cites the owner's words in `words`. Both rows cite a
+recorded relay in `owner_chat` when available. An `inactive` rule
 is not bound to the step's current generation.
 
 ## Publication generations

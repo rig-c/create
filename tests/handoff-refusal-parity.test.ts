@@ -22,6 +22,7 @@ import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import type { NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
+import { entryReference, referenceArgument } from '../src/plan-bar-amendments.ts';
 import { decodeReviewAct } from '../src/review-act.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { SIGNOFF_RECORD_TIME } from '../src/signoff-target.ts';
@@ -1852,6 +1853,119 @@ test('#1525 advance refuses a stopped Review host even on a binding that the rea
     expect(readFileSync(file)).not.toEqual(before);
   } finally { reopened.stop(); }
 });
+
+test('#1528 owner rule changes require a recorded relay and acceptance cites it', async () => {
+  const { generateExampleCurrentLive } = await import('../scripts/generate-example-current.ts');
+  const root = realpathSync(tempDir('rig-create-bar-relay-'));
+  const input = (name: string, contents: string) => {
+    const path = join(root, name);
+    writeFileSync(path, contents);
+    return path;
+  };
+  const reason = input('reason.txt', 'Relay the synthetic bar policy.\n');
+  const bar = input('bar.txt', 'Inspect the synthetic motion.\n');
+  const initial = input('initial.txt', 'Require two pixels of sway.\n');
+  const replacementWords = '\uFEFFRequire three pixels of sway.\n';
+  const withdrawalWords = 'Withdraw the numeric sway bar.\n';
+  const replacementFile = input('replacement words.txt', replacementWords);
+  const withdrawalFile = input('withdrawal.txt', withdrawalWords);
+  const rule = { spec: 'rig-parts-visible-sway/1', metric: 'peak_to_peak_tip_minus_root_x', unit: 'output_px',
+    comparator: 'gte', subject: { part: 'lantern', slot: 'lantern', attachment: 'lantern' }, threshold_px: 2 };
+  const initialRule = input('initial.json', JSON.stringify(rule));
+  const replacementRule = input("owner's replacement.json", JSON.stringify({ ...rule, threshold_px: 3 }));
+  const relay = (file: string, said: string, by = 'owner') => ['--by', by, '--owner-chat', file, '--said-at', said, '--relayed-by', 'operator'];
+  const entries = (dir: string) => arr(obj(load(join(dir, 'project.json')).plan).bar_amendments).map(obj);
+  const dir = await generateExampleCurrentLive(join(root, 'walk'), { replay: { recordedRig(projectDir) {
+    const file = join(projectDir, 'project.json');
+    const at = Date.parse(String(obj(obj(load(file).current).rig).at));
+    const iso = (offset = 0) => new Date(at + offset).toISOString();
+    const amend = (offset: number, ...args: string[]) => cliAt(projectDir, iso(offset), {}, 'plan', 'bar-amend', 'motion',
+      '--reason-file', reason, '--bar-file', bar, ...args);
+    const applied = amend(-2, '--by', 'operator', '--quote-file', initial, '--rule-file', initialRule);
+    expect(applied.code, applied.stderr).toBe(0);
+    for (const [offset, wordsFile, operation] of [
+      [-1, replacementFile, ['--rule-file', replacementRule]],
+      [0, withdrawalFile, ['--withdraw']],
+    ] as const) {
+      const reference = referenceArgument(entryReference(entries(projectDir).at(-1)!));
+      const args = ['--supersedes', reference, ...operation];
+      const original = readFileSync(file);
+      const legacy = amend(offset, ...args, '--by', 'agent', '--quote-file', wordsFile);
+      expect(legacy.code).toBe(2);
+      expect(legacy.stderr).toContain('BAR_AMENDMENT_OWNER_CHAT_REQUIRED');
+      const agent = amend(offset, ...args, ...relay(wordsFile, iso(offset - 1), ' Agent '));
+      expect(agent.code).toBe(1);
+      expect(agent.stderr).toContain('OWNER_CHAT_INVALID');
+      const early = amend(offset, ...args, ...relay(wordsFile, iso(offset - 2)));
+      expect(early.code).toBe(1);
+      expect(early.stderr).toContain('BAR_AMENDMENT_CHRONOLOGY');
+      expect(readFileSync(file)).toEqual(original);
+      const template = legacy.stderr.trimEnd().split('\n').at(-1)!;
+      expect(template).toBe(`rig-create plan bar-amend motion ${shellWord(projectDir)}`
+        + ` --supersedes ${shellWord(reference)} --reason-file ${shellWord(reason)} --bar-file ${shellWord(bar)} ${operation.map(shellWord).join(' ')}`
+        + " --by '<owner>' --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'");
+      const command = template.replace("'<owner>'", 'owner').replace("'<words file>'", () => shellWord(wordsFile))
+        .replace("'<ISO>'", shellWord(iso(offset - 1))).replace("'<operator>'", 'operator');
+      const entry = [process.execPath, join(import.meta.dir, 'cli-at.ts'), iso(offset)].map(shellWord).join(' ');
+      const recovered = run(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], projectDir, {});
+      expect(recovered.code, recovered.stderr).toBe(0);
+    }
+  } } });
+  const [original, replacement, withdrawal] = entries(dir);
+  const ownerChat = (entry: JsonObject, verbatim: string) => ({ source: OWNER_CHAT_SOURCE, by: 'owner',
+    at: entry.at, said_at: entry.said_at, relayed_by: 'operator', verbatim });
+  expect(replacement).toMatchObject({ owner_chat_required: true, ...ownerChat(replacement!, replacementWords), said_at: original!.at });
+  expect(withdrawal).toMatchObject({ owner_chat_required: true, ...ownerChat(withdrawal!, withdrawalWords), said_at: replacement!.at });
+  const acceptedBytes = readFileSync(join(dir, 'project.json'));
+  const accepted = load(join(dir, 'project.json'));
+  expect(obj(arr(accepted.advances).at(-1))).toMatchObject({ stage: 'accepted', owner_rules: [
+    { state: 'replaced', entry: entryReference(original!), replaced_by: entryReference(replacement!), owner_chat: ownerChat(replacement!, replacementWords) },
+    { state: 'withdrawn', entry: entryReference(replacement!), withdrawn_by: entryReference(withdrawal!), owner_chat: ownerChat(withdrawal!, withdrawalWords) },
+  ] });
+  expect(expectClean(dir, { record: 'current.rig' }).checkReport.warnings).toEqual([]);
+
+  // Exercise readers on a scratch copy of the writer-created record.
+  const copy = join(root, 'tamper');
+  cpSync(dir, copy, { recursive: true });
+  const copyFile = join(copy, 'project.json');
+  const key = { code: 'BAR_AMENDMENT_OWNER_CHAT_REQUIRED', path: 'plan.bar_amendments[2]' };
+  const tamper = (change: (entry: JsonObject) => void) => {
+    const candidate = structuredClone(accepted);
+    change(obj(arr(obj(candidate.plan).bar_amendments).at(-1)));
+    save(copyFile, candidate);
+  };
+  const stripRelay = (entry: JsonObject) => { delete entry.source; delete entry.said_at; delete entry.relayed_by; };
+  tamper(entry => { stripRelay(entry); delete entry.owner_chat_required; });
+  const { checkReport, handoffReport } = expectClean(copy, { record: 'current.rig' });
+  const warning = checkReport.warnings.find(finding => finding.code === key.code);
+  expect(warning).toMatchObject(key);
+  expect(warning?.message).toContain('This withdrawal was written by an earlier release and has no recorded owner relay.');
+  expect(handoffReport.warnings).toContainEqual(warning);
+  const historicalNext = JSON.parse(cli(copy, 'next', '--json').stdout) as NextReport;
+  expect(historicalNext.accepted).toBe(true);
+  expect(historicalNext.warnings).toContainEqual(warning);
+
+  tamper(stripRelay);
+  expectParity(copy, [key]);
+  tamper(entry => { entry.relayed_by = ''; });
+  expectParity(copy, [{ code: 'OWNER_CHAT_INVALID', path: key.path }]);
+  tamper(entry => { entry.by = ' Agent '; });
+  expectParity(copy, [{ code: 'OWNER_CHAT_INVALID', path: key.path }]);
+  tamper(entry => { delete entry.verbatim; });
+  expectParity(copy, [{ code: 'BAR_AMENDMENT_INVALID', path: key.path }]);
+  expect(JSON.parse(cli(copy, 'next', '--json').stdout)).toMatchObject({ accepted: false,
+    moves: expect.arrayContaining([expect.objectContaining({ field: key.path })]) });
+  tamper(entry => { entry.said_at = original!.at!; });
+  const saidPath = `${key.path}.said_at`;
+  expectParity(copy, [{ code: 'BAR_AMENDMENT_CHRONOLOGY', path: saidPath }]);
+  const next = JSON.parse(cli(copy, 'next', '--json').stdout) as NextReport;
+  expect(next.accepted).toBe(false);
+  expect(next.moves).toContainEqual(expect.objectContaining({ field: saidPath, command: `rig-create interview --check ${shellWord(copy)}` }));
+  writeFileSync(copyFile, acceptedBytes);
+  const repaired = cli(copy, 'interview', '--check', copy, '--json');
+  expect(repaired.code, repaired.stdout || repaired.stderr).toBe(0);
+  expect(JSON.parse(repaired.stdout)).toMatchObject({ refusals: [], warnings: [] });
+}, 120_000);
 
 type Reader = 'check' | 'handoff' | 'next';
 type FrozenFindingKey = { code: string; path?: string };

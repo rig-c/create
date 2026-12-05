@@ -1,4 +1,5 @@
 import { asArray, isObject, type Finding } from './check.ts';
+import { OWNER_CHAT_USAGE, ownerChatAuthorityFinding } from './owner-chat.ts';
 import { checkpointGeneration } from './plan-history.ts';
 import { stepHash } from './step-hash.ts';
 import { stageOfStep } from './stages.ts';
@@ -9,6 +10,7 @@ export const BAR_AMENDMENT_V1 = 'rig-create/bar-amendment@1';
 export const BAR_AMENDMENT_V2 = 'rig-create/bar-amendment@2';
 export const BAR_AMENDMENT_SUPERSEDES_INVALID = 'BAR_AMENDMENT_SUPERSEDES_INVALID';
 export const BAR_AMENDMENT_CHRONOLOGY = 'BAR_AMENDMENT_CHRONOLOGY';
+export const BAR_AMENDMENT_OWNER_CHAT_REQUIRED = 'BAR_AMENDMENT_OWNER_CHAT_REQUIRED';
 export const BAR_AMENDMENT_CARRY_INVALID = 'BAR_AMENDMENT_CARRY_INVALID';
 export const BAR_AMENDMENT_CONFLICT = 'BAR_AMENDMENT_CONFLICT';
 export const BAR_AMENDMENT_SUBJECT_GONE = 'BAR_AMENDMENT_SUBJECT_GONE';
@@ -16,6 +18,7 @@ export const BAR_AMENDMENT_CARRY_MISSING = 'BAR_AMENDMENT_CARRY_MISSING';
 
 const V1_KEYS = 'amended_bar,at,by,generation,reason,schema,sha256,step,verbatim';
 const V2_KEYS = 'amended_bar,at,by,generation,reason,rule,schema,sha256,step,verbatim';
+const OWNER_RELAY_KEYS = ['owner_chat_required', 'source', 'said_at', 'relayed_by'];
 /**
  * `supersedes` always follows `rule` in a typed entry. It and a carry name one stored entry by its step, hash,
  * generation and recorded time: entries replaced within one generation share the first three.
@@ -74,8 +77,13 @@ export interface BarPolicy {
 
 const EMPTY: BarPolicy = { entries: [], carries: [], heads: new Map(), superseded: new Map() };
 
+export function barAmendmentOwnerChatRequired(path: string): Finding {
+  return { code: BAR_AMENDMENT_OWNER_CHAT_REQUIRED, path,
+    message: `${path}: replacing or withdrawing an owner rule needs the owner's exact words. Use rig-create plan bar-amend with ${OWNER_CHAT_USAGE}.` };
+}
+
 /** Policy amendments never change the authored step or its approval hash. */
-export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Date.now()): BarPolicy {
+export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Date.now(), warnings?: Finding[]): BarPolicy {
   const plan = isObject(project.plan) ? project.plan : {};
   if (plan.bar_amendments === undefined && plan.bar_carries === undefined) return EMPTY;
   const start = refusals.length;
@@ -94,7 +102,7 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
     const typed = isObject(raw) && raw.schema === BAR_AMENDMENT_V2;
     const keys = isObject(raw) ? Object.keys(raw) : [];
     const superseding = typed && keys.includes('supersedes');
-    if (!isObject(raw) || keys.filter(key => key !== 'supersedes').sort().join(',') !== (typed ? V2_KEYS : V1_KEYS)
+    if (!isObject(raw) || keys.filter(key => key !== 'supersedes' && !(superseding && OWNER_RELAY_KEYS.includes(key))).sort().join(',') !== (typed ? V2_KEYS : V1_KEYS)
       || (superseding && keys.indexOf('supersedes') !== keys.indexOf('rule') + 1)
       || (!typed && (raw.schema !== BAR_AMENDMENT_V1 || keys.includes('supersedes'))) || !isObject(raw.step)
       || typeof raw.step.id !== 'string' || !raw.step.id.trim() || !['rig', 'post'].includes(String(raw.step.phase))
@@ -165,6 +173,22 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
         named(BAR_AMENDMENT_CHRONOLOGY, `${path}.at`, `the owner's words must be recorded after the rule they replace or withdraw (${String(active.at)}); record them with plan bar-amend after that time`);
         continue;
       }
+      if (OWNER_RELAY_KEYS.some(key => Object.hasOwn(entry, key))) {
+        if (entry.owner_chat_required !== true) {
+          named('OWNER_CHAT_INVALID', `${path}.owner_chat_required`, 'restore the true stamp the writer recorded with the owner relay');
+        } else {
+          const authority = ownerChatAuthorityFinding({ ...entry, by: String(entry.by).trim() }, path, entry.verbatim);
+          if (authority) {
+            const finding = authority.code === 'OWNER_CHAT_REQUIRED' ? barAmendmentOwnerChatRequired(path) : authority;
+            refusals.push({ ...finding, message: `${finding.message} Restore the original recorded owner relay.` });
+          } else if (Date.parse(String(entry.said_at)) < Date.parse(String(active.at))) {
+            named(BAR_AMENDMENT_CHRONOLOGY, `${path}.said_at`, `owner chat predates the superseded rule recorded at ${String(active.at)}. Restore the original relay. For a new change pass the actual time the owner spoke with --said-at.`);
+          }
+        }
+      } else {
+        warnings?.push({ ...barAmendmentOwnerChatRequired(path),
+          message: `${path}: This ${entry.rule === null ? 'withdrawal' : 'replacement'} was written by an earlier release and has no recorded owner relay. Preserve the historical entry. For a new change use rig-create plan bar-amend with ${OWNER_CHAT_USAGE}.` });
+      }
       superseded.set(active, entry);
       if (entry.rule === null) heads.delete(id); else heads.set(id, entry);
     } else if (active) {
@@ -192,8 +216,8 @@ export function readBarPolicy(project: JsonObject, refusals: Finding[], now = Da
   return refusals.length === start ? { entries, carries, heads, superseded } : EMPTY;
 }
 
-export function collectBarAmendments(project: JsonObject, refusals: Finding[], now = Date.now()): JsonObject[] {
-  return readBarPolicy(project, refusals, now).entries;
+export function collectBarAmendments(project: JsonObject, refusals: Finding[], now = Date.now(), warnings?: Finding[]): JsonObject[] {
+  return readBarPolicy(project, refusals, now, warnings).entries;
 }
 
 /** The owner rule a step carries now: its chain's active head, bound at the step's current hash and generation. */
@@ -240,7 +264,7 @@ export function producerBarFinding(dir: string, project: JsonObject, step: JsonO
 
 /**
  * The owner rules an acceptance cites: each typed rule with its state. An active rule carries the producer's outcome
- * on its bound reading; a replaced or withdrawn one names the entry that superseded it, and a withdrawal its words.
+ * on its bound reading; a replaced or withdrawn one cites the superseding entry and its recorded relay.
  */
 export function ownerRuleRows(dir: string, project: JsonObject, now: number): JsonObject[] {
   const policy = readBarPolicy(project, [], now);
@@ -249,8 +273,12 @@ export function ownerRuleRows(dir: string, project: JsonObject, now: number): Js
   return policy.entries.filter(entry => entry.schema === BAR_AMENDMENT_V2 && entry.rule !== null).map(entry => {
     const row = { step: entryReference(entry).step, rule: entry.rule!, entry: cite(entry), verbatim: String(entry.verbatim) };
     const by = policy.superseded.get(entry);
-    if (by) return by.rule === null ? { ...row, state: 'withdrawn', withdrawn_by: cite(by), words: String(by.verbatim) }
-      : { ...row, state: 'replaced', replaced_by: cite(by) };
+    if (by) {
+      const relay: JsonObject = by.owner_chat_required === true ? { owner_chat: { source: by.source!,
+        by: by.by!, at: by.at!, said_at: by.said_at!, relayed_by: by.relayed_by!, verbatim: by.verbatim! } } : {};
+      return by.rule === null ? { ...row, state: 'withdrawn', withdrawn_by: cite(by), words: String(by.verbatim), ...relay }
+        : { ...row, state: 'replaced', replaced_by: cite(by), ...relay };
+    }
     const step = steps.find(candidate => candidate.id === row.step);
     const kind = step && barRuleOutput(step);
     const rule = readVisibleSwayRule(entry.rule);

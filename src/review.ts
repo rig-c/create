@@ -1,6 +1,7 @@
 import { assertCorrectionApproval } from './correction-writers.ts';
 import { derivedStatusReader, derivedStepKind } from './derived-plan.ts';
 import { assertFigureMaskApproval } from './figure-mask.ts';
+import { BAR_AMENDMENT_OWNER_CHAT_REQUIRED } from './plan-bar-amendments.ts';
 /**
  * The two reviews and the hand-off between them (rig-c/create#8,
  * docs/PROJECT.md § Stages, § The rig review,
@@ -326,6 +327,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const files = (node.files as JsonObject[]).map(file => ({ path: file.path as string, sha256: file.sha256 as string }));
   const acceptance = activeAcceptance(project);
   const warnings = checked.warnings.filter(warning => isOpenOutputCommentFinding(warning) || isStandingReviewCommentFinding(warning)
+    || warning.code === BAR_AMENDMENT_OWNER_CHAT_REQUIRED
     || warning.code === PLANNED_RIG_PHYSICS_UNDECLARED
     || warning.code === PLANNED_RIG_PHYSICS_MISSING
     || warning.code === UNPLANNED_RIG_PHYSICS_PRESENT

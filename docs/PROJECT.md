@@ -882,12 +882,15 @@ The owner's rule stays with the step id until the owner's words replace or
 withdraw it. `plan revise` and `plan replace` carry it to the step's new
 generation and print the rule they carried. To replace it, run
 `plan bar-amend <id> --supersedes <step>:<sha256>:<generation>:<at> --rule-file <json>`
-with the owner's words. To withdraw it, use `--withdraw` in place of
-`--rule-file`. A revise or replace that leaves the step on an output whose
+with `--reason-file <file> --bar-file <file>` and the owner relay
+`--by <owner> --owner-chat <words file> --said-at <ISO> --relayed-by <operator>`.
+The time the owner spoke must be at or after the rule's recorded `at`.
+To withdraw it, use `--withdraw` in place of `--rule-file`. A revise or replace that leaves the step on an output whose
 Parts check does not read the rule's subject is refused, and so is a
 remove of the step. The acceptance record lists every owner rule in
 `owner_rules`. An active rule shows its outcome. A replaced rule names the
-entry that replaced it. A withdrawn rule cites the owner's words.
+entry that replaced it. A withdrawn rule cites the owner's words. Both rows
+retain the relay alongside the superseding entry reference when available.
 
 [parts-compose]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
 [parts-physics]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615

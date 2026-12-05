@@ -5,6 +5,7 @@ import { readRequirements } from '@rig-c/parts/src/requirements.ts';
 import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
+import { BAR_AMENDMENT_CHRONOLOGY, BAR_AMENDMENT_OWNER_CHAT_REQUIRED } from './plan-bar-amendments.ts';
 import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
 import { RIG_TYPES } from './cg-gates.ts';
 import { MESHES_KEY_HINT } from './meshes-bust.ts';
@@ -2536,7 +2537,16 @@ export function nextProject(projectDirArg: string, now: number = Date.now(), onG
     report.moves = [...signoffRepairs, ...report.moves];
     report.awaits = [...new Set([...signoffRepairs.map(move => move.awaits), ...report.awaits])];
   }
-  return withVisibleSwayRemedies(report, checked);
+  const next = withVisibleSwayRemedies(report, checked);
+  const brokenAmendments = next.refusals.filter(({ code, field }) => field.startsWith('plan.bar_amendments[')
+    && (code === BAR_AMENDMENT_OWNER_CHAT_REQUIRED || code === 'OWNER_CHAT_INVALID'
+      || code === BAR_AMENDMENT_CHRONOLOGY || code === 'BAR_AMENDMENT_INVALID'));
+  if (!brokenAmendments.length) return next;
+  const command = `rig-create interview --check ${shellWord(resolve(projectDirArg))}`;
+  const moves: NextMove[] = brokenAmendments.map(({ field }) => ({ role: 'agent', field, awaits: field, command,
+    act: 'Restore the original recorded amendment and its owner relay, then check the project again.' }));
+  return { ...next, accepted: false, awaits: [...new Set([...next.awaits, ...brokenAmendments.map(({ field }) => field)])],
+    moves: [...moves, ...next.moves] };
 }
 
 function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?: (notice: string) => void,
@@ -3066,6 +3076,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
   // Numbered records still supply review history and adoption inputs.
   const numberedReadOnly = !currentPath;
   const warnings = report.warnings.filter(w => w.code === 'REVIEW_ANSWER_COMMENT_ROUTED'
+    || w.code === BAR_AMENDMENT_OWNER_CHAT_REQUIRED
     || w.code === INPUT_PAINTING_BORDER_TRANSPARENT
     || w.code === 'INTERVIEW_VALUE_UNANSWERED'
     || w.code === 'OUTPUT_STALE' || w.code === 'DIRECTION_FEEDBACK_OPEN_AT_ACCEPTED'

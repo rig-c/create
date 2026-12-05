@@ -1135,7 +1135,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   }
   const steps = collectSteps(project, refusals);
   collectCheckpointWithdrawals(project, refusals, options.now);
-  collectBarAmendments(project, refusals, options.now);
+  collectBarAmendments(project, refusals, options.now, warnings);
   const replaced = collectPlanReplaced(project, refusals);
   checkReplacedSignoffs(project, replaced, refusals);
   const previousSteps = collectSteps({ plan: { steps: replaced.map(entry => entry.step) } }, []);
@@ -1487,6 +1487,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         || /^project\.json\.amendments\[\d+\]$/.test(path)
         || /^project\.json\.feedback_withdrawals\[\d+\]$/.test(path)
         || /^project\.json\.comment_closures\[\d+\]$/.test(path)
+        || /^project\.json\.plan\.bar_amendments\[\d+\]$/.test(path)
         || /^project\.json\.interview\.step_plans\[\d+\]\.feedback\[\d+\]$/.test(path)
         || /^project\.json\.review_acts\[\d+\]$/.test(path) && isDiscardReceipt(value);
       const finding = checked ? undefined : ownerChatFinding(value, path);

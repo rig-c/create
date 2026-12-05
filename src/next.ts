@@ -727,17 +727,21 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   return { questionItems, moves: [...moves, ...values] };
 }
 
-function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep, findings: readonly Finding[]): NextMove | undefined {
+function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep,
+  { refusals, warnings }: Pick<CheckReport, 'refusals' | 'warnings'>): NextMove | undefined {
   const plan = currentStepPlan(project, step);
   if (typeof plan?.path !== 'string' || typeof plan.sha256 !== 'string') return;
   const plans = isObject(project.interview) ? asArray(project.interview.step_plans) : [];
   const index = plans.indexOf(plan);
   const planPath = `interview.step_plans[${index}]`;
-  if (findings.some(finding => finding.path === planPath)) return;
+  if ([...refusals, ...warnings].some(finding => finding.path === planPath)) return;
   const field = `${planPath}.feedback`;
+  // The motion feedback chronology warning explicitly retains earlier-release feedback.
+  const feedbackFindings = [...refusals, ...warnings.filter(finding =>
+    step !== 'motion' || finding.code !== 'STEP_PLAN_FEEDBACK_PREDATES_PLAN')];
   const hasFeedback = asArray(plan.feedback).some((entry, index) => {
     const path = `${field}[${index}]`;
-    return isObject(entry) && !findings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
+    return isObject(entry) && !feedbackFindings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
   });
   if (hasFeedback) return;
   const target = step === 'motion' && validMotionPlanFacts(plan.motion_facts)
@@ -1132,12 +1136,16 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
   const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
   const binding = layersBinding(dir, project, target, original, flattenedPainting);
   const authored = authoredLayerConfigHint(partsVersion);
+  const psd = shellWord('inputs/<authored-file.psd>');
   return { role: 'producer', field, awaits: field,
     command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
     act: [
-      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first. For an authored PSD, use its path as the layered input above.`,
+      `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first.`,
+      'For an authored PSD, copy it into the project under inputs/ and register that project-relative path with the command below. Use the same relative path for <layered-input> in the export command.',
       ...(authored ? [authored] : []),
       binding.act,
+      'After export, bind the Layers run with the derived add command below.',
+      `rig-create input add ${psd} ${shellWord(dir)} --origin '<origin>'`,
       binding.command,
     ].join('\n') };
 }
@@ -1643,7 +1651,7 @@ function assemblePreparation(project: JsonObject, fullMissing: boolean, head: bo
   return steps;
 }
 
-function rigPreparation(spec?: JsonObject): string[] {
+function rigPreparation(spec: JsonObject | undefined, parts: string, source: string): string[] {
   const steps: string[] = [];
   const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
   const base = [
@@ -1652,16 +1660,18 @@ function rigPreparation(spec?: JsonObject): string[] {
     ...(assemble?.plan === undefined ? ['assemble.plan'] : []),
   ];
   if (base.length > 0) {
-    steps.push(`Carry ${base.join(', ')} from the recorded Parts assembly config into the rig config (${PARTS_AUTHORING}, §3).`);
+    steps.push(`Start the separate rig config from the recorded Parts assembly config and carry over ${base.join(', ')} (${PARTS_AUTHORING}, §3).`);
   }
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
   if (sections.length > 0) {
-    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded parts and source painting. Inspect and correct the proposal against render/landmarks.png before adding the missing sections to the rig config (rig-parts propose --help).`);
-    steps.push('With --cloth, --write-config must name a new file. Review it and use the resulting config for rig. Plain propose --write-config updates an existing config in place.');
-    steps.push('motion_seams is an assembly input. To adopt proposed motion_seams, update the assemble config, then assemble, check and record Parts before running rig with that change.');
+    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into a separate rig config. Use that file for rig --config.`);
+    steps.push('For a chest-holding torso, use --bust-landmarks <file> with the owner’s landmarks when keeping the bust. If the meshes decision excludes it, replace that flag and its argument with --no-bust "<reason>" using the recorded reason.');
   }
   if (spec?.bones === undefined) {
     steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);
+  }
+  if (sections.length > 0) {
+    steps.push(`rig-parts propose --parts ${parts} --source ${source} --out '<new-proposal-folder>' --bust-landmarks '<file>'`);
   }
   return steps;
 }
@@ -1780,7 +1790,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const move = producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       splitOnly && config !== candidate
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
-        : rigPreparation(spec).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
+        : rigPreparation(spec, parts, source).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
     return spec ? withAdvice(move, candidate, spec) : move;
   }
   const spec = projectConfig(dir, staged.config);
@@ -2925,7 +2935,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   result = { ...result, ...reportStages };
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
-  const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
+  const planChat = planStep && stepPlanChatMove(dir, project, planStep, report);
   if (planChat) result = { ...result, moves: [...result.moves, planChat] };
   result.moves = result.moves.flatMap(({ [BUILD_ADVICE]: advice, ...move }: BuildMove) => advice ? [...advice, move] : [move]);
   if (hasForwardRoute) {
@@ -4241,24 +4251,35 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
   } else {
     lines.push(`moves (${report.moves.length}):`);
   }
+  const appendMoveNote = (act: string, layers = false): void => {
+    // A command at the end of the note can span physical lines inside a quoted path.
+    const followUp = renderCommand ? /(?:^|\n)( *)((?:rig-create |rig-parts propose )[\s\S]+)$/.exec(act) : null;
+    const note = followUp ? act.slice(0, followUp.index) : act;
+    if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
+    if (!followUp) return;
+    const commands = followUp[2]!;
+    const registrationEnd = " --origin '<origin>'\n";
+    const splitAt = layers ? commands.indexOf(registrationEnd) : -1;
+    if (splitAt === -1) {
+      lines.push(`    ${followUp[1]}${renderCommand!(commands)}`);
+    } else {
+      const end = splitAt + registrationEnd.length;
+      lines.push(`    ${renderCommand!(commands.slice(0, end - 1))}`, `    ${renderCommand!(commands.slice(end))}`);
+    }
+  };
   for (const move of report.moves) {
     const label = move.runnable_command ?? move.command ?? move.act;
     lines.push(`  [${move.role}] (${move.field} -> ${move.awaits}) ${label}`);
-    if (move.command !== null && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
+    if ((move.command !== null || move.runnable_command !== undefined) && (ROUTED_ANSWER_COMMENT_PATH.test(move.field) || move.field.startsWith('comments[')
       || move.field.startsWith('current.') || move.field === CURRENT_SCENE_PATH || move.field === CURRENT_DIRECTION_PATH
       || move.act === SCENE_OPTIONS_REPAIR_ACT || move.act.startsWith(POST_RIG_REASK_PREFIX)
-      || move.command.startsWith('rig-create job open ')
-      || move.command.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
+      || move.command?.startsWith('rig-create job open ')
+      || move.command?.startsWith(`rig-create interview-answer ${CURRENT_POST_QUESTION} `)
       || move.field === 'git.baseline')) {
-      // A command at the end of the note can span physical lines inside a quoted path.
-      const followUp = renderCommand ? /(?:^|\n)( *)(rig-create [\s\S]+)$/.exec(move.act) : null;
-      const note = followUp ? move.act.slice(0, followUp.index) : move.act;
-      if (note) lines.push(...note.split('\n').map(line => `    ${line}`));
-      if (followUp) lines.push(`    ${followUp[1]}${renderCommand!(followUp[2]!)}`);
+      appendMoveNote(move.act);
     } else if (move.role === 'producer' && move.field === 'plan.steps[seethrough]' && move.command !== null
-      && move.act.split('\n').includes(AUTHORED_LAYER_CONFIG_HINT)) {
-      // Keep the export move compact while showing the authored config it needs.
-      lines.push(`    ${AUTHORED_LAYER_CONFIG_HINT}`);
+      && move.command.includes('rig-parts layers --export ')) {
+      appendMoveNote(move.act, true);
     }
     if (move.value_shape !== undefined) lines.push(`    Accepted value for <value.json> — ${move.value_shape}.`);
     if (move.unanswered_by_record) {
@@ -4278,8 +4299,9 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
 function withRunnableNextCommands(report: NextReport | NextCollectionReport,
   render: (command: string) => string): NextReport | NextCollectionReport {
   const runnable = <T extends { command?: string | null; runnable_command?: string }>(entry: T): T => {
-    if (entry.command == null) return entry;
-    const command = render(entry.runnable_command ?? entry.command);
+    const source = entry.runnable_command ?? entry.command;
+    if (source == null) return entry;
+    const command = render(source);
     return command === entry.command ? entry : { ...entry, runnable_command: command };
   };
 
@@ -4370,7 +4392,7 @@ function visibleSwayRepair(dir: string, project: JsonObject, projectHash: string
   });
   const rule = active.find(step => step.field === finding.path)?.rule;
   if (rule && active.every(step => equal(step.rule, rule))) {
-    return rigVisibleSwayMove(dir, project, projectHash, finding, rule, shellWord);
+    return rigVisibleSwayMove(dir, project, projectHash, finding, rule, shellWord, now);
   }
 }
 

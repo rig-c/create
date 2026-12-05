@@ -594,12 +594,16 @@ function commentCloseMoves(dir: string, view: NextComment, quote: (value: string
   const field = `comments[${view.comment}]`;
   const [changed, kept] = closureCommands(closeCommand(dir, view.comment, view.act_sha256, replaces, quote), view.act_sha256);
   const move = { role: 'agent' as const, field, awaits: field };
+  const action = view.status === 'earlier'
+    ? `Check the current output against comment ${view.comment} (project.json.${field}).`
+    : `Read comment ${view.comment} and act on it (project.json.${field}).`;
+  const after = view.subject?.kind === 'candidate'
+    ? 'Candidate saw paths are relative to the published package. If the owner asks to keep the output, use the owner-reply command below.'
+    : "For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file.";
   return [{
     ...move,
     command: changed,
-    act: view.status === 'earlier'
-      ? `Check the current output against comment ${view.comment} (project.json.${field}), then record the closure with the content hashes after the change.`
-      : `Read comment ${view.comment} and act on it (project.json.${field}), then record the closure with the content hashes after the change.`,
+    act: `${action} ${after}`,
   }, {
     ...move,
     command: kept,

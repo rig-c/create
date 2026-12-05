@@ -500,19 +500,19 @@ function visibleSwayCheckRecipe(root: string, project: JsonObject, node: JsonObj
 }
 
 export function rigVisibleSwayMove(dir: string, project: JsonObject, projectHash: string, finding: Finding, rule: VisibleSwayRule,
-  quote: ShellWord): NextMove | undefined {
+  quote: ShellWord, now: number): NextMove | undefined {
   const current = project.current;
   if (rule.subject.character !== undefined || !isObject(current) || !isObject(current.rig) || !isObject(current.parts)) return;
   const inputs = asArray(current.rig.built_from).filter(isObject);
   if (inputs.some(file => typeof file.path !== 'string' || currentHash(dir, file.path) !== file.sha256)) return;
-  const move = canonicalSplitRigMove(dir, project, current.rig, current.parts, finding, quote, undefined, false, false, [], true,
+  const move = canonicalSplitRigMove(dir, project, current.rig, current.parts, finding, quote, undefined, false, false, [], true, now,
     { rule, projectHash });
   if (move) return { ...move, field: finding.path, awaits: finding.path };
 }
 
 function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObject, partsNode: JsonObject, finding: Finding,
   quote: ShellWord, amendedConfig: { path: string; sha256: string } | undefined, partsStale: boolean, replaced: boolean,
-  warnings: Finding[], preparingRig: boolean, sway?: { rule: VisibleSwayRule; projectHash: string }): NextMove | undefined {
+  warnings: Finding[], preparingRig: boolean, now: number, sway?: { rule: VisibleSwayRule; projectHash: string }): NextMove | undefined {
   if (node.adopted !== undefined || partsNode.adopted !== undefined || !isObject(node.run) || node.run.path !== `${RIG_ROOT}/${RUN_RECORD_NAME}`) return;
   const receipt = `${RIG_ROOT}/${CHECK_RUN}`;
   const rebuild = isObject(node.rebuild) ? node.rebuild : undefined;
@@ -543,11 +543,12 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const configHash = sha256(config.bytes);
     const editedConfig = allowEditedConfig && configHash !== recordedConfigHash;
     if (editedConfig && !matchesCurrentPartsAssembly(root, partsNode, config.path)) return;
-    // The split rig stamp omits --idle-keys and gate packing flags. For a
-    // config without meshes they do not select mesh controls or a motion-gate
-    // mesh candidate. Run the rig's default gate and replay the check's own flags.
+    // The split rig stamp omits --idle-keys and gate packing flags. With
+    // meshes, default rig options make a fresh build, not an exact replay.
     const value: Json = JSON.parse(config.bytes.toString('utf8'));
-    if (!isObject(value) || !isObject(value.meshes) || Object.keys(value.meshes).length !== 0) return;
+    if (!isObject(value) || !isObject(value.meshes)) return;
+    const hasMeshes = Object.keys(value.meshes).length !== 0;
+    if (hasMeshes && (partsStale || replaced || amendedConfig !== undefined || preparingRig)) return;
 
     const bound = boundRun(root, 'rig', node, entry);
     const { record: check } = validateRunRecord(bound.bytes, receipt, { specs: ['rig-run/2'] });
@@ -555,6 +556,22 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     if (isObject(check.parts_input) && (receiptInputPath(posix.dirname(receipt), String(check.parts_input.path)) !== RIG_PARTS
       || check.parts_input.sha256 !== rig.parts_input.sha256)) return;
     const checkArgs = rebuildCheckArgs(root, RIG_ROOT, receipt, check);
+    if (hasMeshes) {
+      const staged = stagedEditedRigMove(dir, project, node, partsNode, quote, now, true);
+      if (staged) return { ...staged, command: null, runnable_command: staged.runnable_command ?? staged.command! };
+      const build = stagedRigMove(dir, root, partsNode, partsStale, quote, {
+        act: `${staleOutputReason('rig', finding)}. Build with the installed rig defaults and the recorded check arguments. The split rig receipt does not capture the original idle-key and gate packing options.`,
+        receipt, config: config.path, checkArgs, partsDigest: { sha256: rig.parts_input.sha256, replacement: false },
+      });
+      if (build.command === null) return build;
+      warnReplayVersion('rig', receipt, check, partsPackage, warnings);
+      const checked = withRecoveryHashes(root, build, [
+        { path, sha256: sha256(bytes) },
+        { path: receipt, sha256: sha256(bound.bytes) },
+        { path: config.path, sha256: configHash },
+      ], quote);
+      return { ...checked, command: null, runnable_command: checked.command! };
+    }
     const replacement = isObject(partsNode.replacement) ? partsNode.replacement : undefined;
     const digest = replaced ? replacement?.result_sha256 : rig.parts_input.sha256;
     if (typeof digest !== 'string') return;
@@ -888,28 +905,35 @@ function requireRecoveryRun(root: string, from: string, files: RecoveryFile[], l
 }
 
 function stagedEditedRigMove(dir: string, project: JsonObject, rigNode: JsonObject, partsNode: JsonObject,
-  quote: ShellWord, now: number): NextMove | undefined {
+  quote: ShellWord, now: number, allowUneditedConfig = false): NextMove | undefined {
   if (partsNode.adopted !== undefined) return;
   const recorded = currentRigConfigBinding(dir, project);
   if (!recorded) return;
   const config = verifiedRigConfig(dir, recorded, true);
   if (!config || !builtFromNameAllowed(config.path)) return;
   const configHash = sha256(config.bytes);
-  if (configHash === recorded.sha256) return;
+  if (!allowUneditedConfig && configHash === recorded.sha256) return;
 
   const move = currentOutputMove(dir, 'rig', quote, config.path);
-  const pending: NextMove = { ...move, command: null,
-    act: `Inspect and preserve the occupied ${RIG_STAGE}. Restore the matching rig, config and green check for the recorded Parts, or set the staging directory aside before rebuilding.` };
+  const pending = (detail: string): NextMove => ({ ...move, command: null, runnable_command: move.command!,
+    act: `Inspect and preserve the occupied ${RIG_STAGE}. ${detail} Use record rig to verify staging and record it if the writer accepts it.` });
   const root = realpathSync(dir);
   try { lstatSync(join(root, RIG_STAGE)); }
-  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : pending; }
+  catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : pending(`Cannot read ${RIG_STAGE}: ${String(error)}.`);
+  }
 
   try {
     const inputs = asArray(rigNode.built_from).filter(isObject);
     if (currentHash(root, PARTS_ROOT) !== partsNode.files_sha256
-      || !inputs.some(input => input.path === PARTS_ROOT && input.sha256 === partsNode.files_sha256)
-      || inputs.some(input => input.path !== config.path && currentHash(root, String(input.path)) !== input.sha256)
-      || !matchesCurrentPartsAssembly(root, partsNode, config.path)) return pending;
+      || !inputs.some(input => input.path === PARTS_ROOT && input.sha256 === partsNode.files_sha256)) {
+      return pending(`${PARTS_ROOT} does not match the recorded Parts binding for the rig.`);
+    }
+    const changed = inputs.find(input => input.path !== config.path && currentHash(root, String(input.path)) !== input.sha256);
+    if (changed) return pending(`The rig input ${String(changed.path)} differs from its recorded SHA-256.`);
+    if (!matchesCurrentPartsAssembly(root, partsNode, config.path)) {
+      return pending(`${config.path} does not match the recorded Parts assembly settings.`);
+    }
 
     const stage = literalRecoveryTree(root, RIG_STAGE);
     const checkDir = `${RIG_STAGE}/check`;
@@ -917,7 +941,9 @@ function stagedEditedRigMove(dir: string, project: JsonObject, rigNode: JsonObje
     const { record: rig } = requireRecoveryRun(root, RIG_STAGE, stage.filter(file => !within(file.path, checkDir)),
       RUN_RECORD_NAME, 'rig-run/1', []);
     if (rig.command !== 'rig' || !isObject(rig.config) || rig.config.sha256 !== configHash
-      || receiptInputPath(RIG_STAGE, String(rig.config.path)) !== config.path) return pending;
+      || receiptInputPath(RIG_STAGE, String(rig.config.path)) !== config.path) {
+      return pending(`${RIG_STAGE}/${RUN_RECORD_NAME} must be a rig receipt for the current bytes of ${config.path}.`);
+    }
 
     const buildDir = `${checkDir}/build`;
     const buildRun = `${buildDir}/${RUN_RECORD_NAME}`;
@@ -926,28 +952,39 @@ function stagedEditedRigMove(dir: string, project: JsonObject, rigNode: JsonObje
     const partsDigest = withExternalCheckRead(() => partsReplacementApi().replacementTreeDigest(join(root, RIG_PARTS)));
     if (check.command !== 'check' || !isDeepStrictEqual(check.package, rig.package)
       || !([[rig, RIG_STAGE], [check, checkDir]] as const).every(([run, base]) => isObject(run.parts_input)
-        && run.parts_input.sha256 === partsDigest && receiptInputPath(base, String(run.parts_input.path)) === RIG_PARTS)) return pending;
+        && run.parts_input.sha256 === partsDigest && receiptInputPath(base, String(run.parts_input.path)) === RIG_PARTS)) {
+      return pending(`The rig and check receipts must name commands rig and check, agree on the Parts package, and bind the current ${RIG_PARTS}.`);
+    }
 
     const { record: build } = validateRunRecord(readFileSync(literalFile(root, buildRun)), buildRun, { specs: ['rigc-run/1'] });
     const stagedHashes = new Map(stage.map(file => [file.path, file.sha256]));
     const buildInputs = asArray(build.inputs).filter(isObject);
     if (!buildInputs.some(input => input.role === 'rig' && receiptInputPath(buildDir, String(input.path)) === `${RIG_STAGE}/rig.json`)
       || [...buildInputs, ...asArray(build.outputs).filter(isObject)].some(file =>
-        stagedHashes.get(receiptInputPath(buildDir, String(file.path))) !== file.sha256)) return pending;
+        stagedHashes.get(receiptInputPath(buildDir, String(file.path))) !== file.sha256)) {
+      return pending(`${buildRun} does not bind the staged rig and build files by path and SHA-256.`);
+    }
 
     const reportPath = `${checkDir}/${RIG_CHECK_REPORT_FILE}`;
     const bytes = readFileSync(literalFile(root, reportPath));
     const report = parseRigCheckReport(bytes);
     const requirements = isObject(report.requirements) ? report.requirements.file : undefined;
     const modelHash = stagedHashes.get(`${buildDir}/skeleton.model.json`);
-    if (sha256(bytes) !== stagedHashes.get(reportPath) || report.spec !== RIG_CHECK_REPORT_SPEC || report.PASS !== true
-      || !modelHash
-      || (isObject(requirements) && !matchesRecoveryFile(root, receiptInputPath(checkDir, String(requirements.path)), requirements.sha256))
-      || checkRigReport({ at: new Date(now).toISOString(), check_report: { path: reportPath, spec: report.spec } },
-        reportPath, reportPath, modelHash, () => bytes, []).length > 0) return pending;
+    if (sha256(bytes) !== stagedHashes.get(reportPath) || report.spec !== RIG_CHECK_REPORT_SPEC || report.PASS !== true || !modelHash) {
+      return pending(`${reportPath} must be a green ${RIG_CHECK_REPORT_SPEC} report for the staged model.`);
+    }
+    if (isObject(requirements) && !matchesRecoveryFile(root, receiptInputPath(checkDir, String(requirements.path)), requirements.sha256)) {
+      return pending(`${reportPath} names requirements whose bytes no longer match the check.`);
+    }
+    const finding = checkRigReport({ at: new Date(now).toISOString(), check_report: { path: reportPath, spec: report.spec } },
+      reportPath, reportPath, modelHash, () => bytes, [])[0];
+    if (finding) return pending(`[${finding.code}] ${finding.message}`);
 
-    return { ...move, act: `Record the checked rig in ${RIG_STAGE} using the edited config bound by its producer receipt.` };
-  } catch { return pending; }
+    return { ...move, act: `Record the checked rig in ${RIG_STAGE} using the config bound by its producer receipt.` };
+  } catch (error) {
+    const detail = error instanceof RunRecordError ? `${error.path}: ${error.why}` : String(error);
+    return pending(detail);
+  }
 }
 
 function withRecoveryHashes(root: string, move: NextMove, evidence: RecoveryBinding[], quote: ShellWord): NextMove {
@@ -1199,7 +1236,8 @@ function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Fin
   return { role: 'agent', field: finding.path, awaits: finding.path, command: null, act };
 }
 
-function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[], now: number): NextMove {
+function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[],
+  now: number, allowRigPartial: boolean): NextMove {
   if (kind === 'parts' && isObject(node.replacement)) return partsReplacementRebuildMove(dir, node, finding, quote);
   const field = finding.path;
   const why = staleOutputReason(kind, finding);
@@ -1236,6 +1274,13 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   else if (kind === 'rig' && !hasBuild) tasks.push(`Obtain the missing rig build arguments from the operator and build the rig into a fresh ${target} before running any recorded check or render.`);
   else if (kind === 'direction') tasks.push(directionRebuildSteps(dir, target, quote, now));
   else if (!complete) tasks.push(`Obtain the render arguments from the operator and render into a fresh ${target}.`);
+  if (allowRigPartial && kind === 'rig' && !hasBuild && producer) {
+    tasks.push('Run the recorded producer steps once the rig is staged.');
+    if (config === undefined) tasks.push(`Then run ${record} with --config set to the exact producer config.`);
+    else tasks.push('The command records the checked output after the producer succeeds.');
+    return { role: 'agent', field, awaits: field, command: null,
+      runnable_command: config === undefined ? producer : `${producer} && ${record}`, act: tasks.join(' ') };
+  }
   if (producer) tasks.push(`Recorded producer ${runs.length === 1 ? 'step' : 'steps'}: ${complete ? staged : producer}.`);
   tasks.push(canBindWriterConfig && config === undefined
     ? `After rebuilding, run ${record} with --config set to the exact producer config supplied by the operator.`
@@ -1579,7 +1624,7 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
         const staged = stagedEditedRigMove(dir, project, node, current.parts, quote, now);
         if (staged) return [[kind, staged]] as const;
       }
-      const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings, preparingRig);
+      const split = canonicalSplitRigMove(dir, project, node, current.parts, finding, quote, amendment, partsStale, replaced, replayWarnings, preparingRig, now);
       if (preparingRig && rigRepair && !replaced && !split?.command) return [[kind, rigRepair]] as const;
       if (split) return [[kind, split]] as const;
       if (replaced) {
@@ -1592,7 +1637,8 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
         return [[kind, { ...move, command: null, act }]] as const;
       }
     }
-    return finding && isObject(node) ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings, now)]] as const : [];
+    return finding && isObject(node)
+      ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings, now, !partsStale && !amendment)]] as const : [];
   }));
 
   const firstStale = stale.keys().next().value;

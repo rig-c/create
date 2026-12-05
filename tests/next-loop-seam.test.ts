@@ -5,8 +5,10 @@ import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
-import { nextProject } from '../src/next.ts';
+import { checkProject } from '../src/check.ts';
+import { nextCommand, nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { currentTargetFor } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, byId, obj } from './fixtures.ts';
@@ -187,6 +189,47 @@ test('#1435 delayed next feedback targets the exact shown motion proposal with s
   const proposals = (project.interview as JsonObject).step_plans as JsonObject[];
   expect(proposals[Number(locator.split(':')[0])]?.feedback).toEqual([expect.objectContaining({ owner_words: 'Keep the 12 fps preview.' })]);
   expect(proposals.at(-1)?.feedback).toEqual([]);
+});
+
+test('#1536 next stops prompting for motion feedback after a valid reply or a grandfathered reply', () => {
+  const dir = postFixture('motion');
+  const plan = 'motion-plan.md';
+  writeFileSync(join(dir, plan), 'Render the synthetic idle at 12 fps.\n');
+  const proposedAt = EXAMPLE_NOW - 2000;
+  expect(planCommand(['propose', 'motion', dir, '--file', plan, '--by', 'agent', '--idle-fps', '12'], proposedAt).exit).toBe(0);
+  const printedFeedback = () => nextCommand([dir], EXAMPLE_NOW).stdout.split('\n').find(line => line.includes('rig-create plan feedback motion '));
+  const line = printedFeedback();
+  if (!line) throw new Error('next omitted the pending motion feedback command');
+  const command = line.slice(line.indexOf('rig-create plan feedback motion '));
+  const words = join(dir, 'motion-feedback.txt');
+  writeFileSync(words, 'Keep the 12 fps preview.');
+  const runFeedback = (saidAt: number) => {
+    const entry = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString()].map(shellWord).join(' ');
+    const filled = command.replace("'<words file>'", shellWord(words)).replace("'<owner>'", 'owner')
+      .replace("'<ISO date>'", new Date(saidAt).toISOString()).replace("'<operator>'", 'agent');
+    return Bun.spawnSync(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${filled}`]);
+  };
+  const path = join(dir, 'project.json');
+  const before = readFileSync(path);
+  const early = runFeedback(proposedAt - 1);
+  expect(early.exitCode).toBe(1);
+  expect(early.stderr.toString()).toContain('STEP_PLAN_FEEDBACK_PREDATES_PLAN');
+  expect(readFileSync(path)).toEqual(before);
+  const relayed = runFeedback(proposedAt);
+  expect(relayed.exitCode, relayed.stderr.toString()).toBe(0);
+  expect(printedFeedback()).toBeUndefined();
+
+  const project = JSON.parse(readFileSync(path, 'utf8')) as JsonObject;
+  const proposal = arr(obj(project.interview).step_plans).map(obj).at(-1)!;
+  const reply = obj(arr(proposal.feedback)[0]);
+  reply.said_at = new Date(proposedAt - 1).toISOString();
+  delete reply.relay_chronology_checked;
+  put(dir, 'project.json', project);
+  const legacy = checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true });
+  expect(legacy.warnings).toContainEqual(expect.objectContaining({
+    code: 'STEP_PLAN_FEEDBACK_PREDATES_PLAN', message: expect.stringContaining('The feedback stands'),
+  }));
+  expect(printedFeedback()).toBeUndefined();
 });
 
 test('#1073 next passes the declared seam budget to current compose and preserves incomplete output', () => {

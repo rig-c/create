@@ -86,6 +86,26 @@ test('#1374 next text omits closed comments and option context on repeated reads
   expect(JSON.stringify(input)).toBe(before);
 });
 
+test('#1536 check and next explain when the unaffected config warning clears', () => {
+  const dir = fixture(() => {}, 'example-current/project.json');
+  const config = join(dir, 'specs/rig/config.json');
+  const bytes = readFileSync(config);
+  const findings = (command: string[]) => {
+    const result = runMainCapture(command, CHAIN_NOW);
+    expect(result.code, result.stderr).toBe(0);
+    const output = JSON.parse(result.stdout) as CheckReport | NextReport;
+    return output.warnings ?? [];
+  };
+  const commands = [['interview', '--check', dir, '--json'], ['next', dir, '--json']];
+  appendFileSync(config, '\n');
+  for (const command of commands) expect(findings(command)).toContainEqual(expect.objectContaining({
+    code: 'OUTPUT_CONFIG_UNAFFECTED', path: 'current.parts',
+    message: expect.stringContaining('The warning clears when the config bytes match the SHA-256 in every current build binding for that path.'),
+  }));
+  writeFileSync(config, bytes);
+  for (const command of commands) expect(findings(command)).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED' }));
+});
+
 function historicalAdvance(dir: string, stage: string, now: number, partsRoot = 'derived/drafts/chain/input'): void {
   const file = join(dir, 'project.json');
   const project = JSON.parse(readFileSync(file, 'utf8')) as JsonObject;
@@ -1588,17 +1608,16 @@ test('#1378 next offers a resolution-only authored config when installed Parts a
     const printed = text.stdout.split('\n');
     const exported = printed.findIndex(line => line.includes('rig-parts layers --export'));
     expect(exported).toBeGreaterThanOrEqual(0);
-    expect(text.stdout).not.toContain('Restore any missing previously bound files first.');
-    expect(text.stdout).not.toContain('rig-create derived add');
+    for (const line of move.act.split('\n')) expect(text.stdout).toContain(`    ${line}`);
+    expect(text.stdout).toContain('copy it into the project under inputs/');
+    expect(text.stdout).toContain("rig-create input add 'inputs/<authored-file.psd>'");
     if (version === '2.72.0') {
       expect(move.act).not.toContain(minimal);
       expect(text.stdout).not.toContain(minimal);
-      expect(printed[exported + 1] ?? '').not.toMatch(/^    /);
     } else {
       const hint = move.act.split('\n').find(line => line.startsWith(minimal));
       expect(hint).toContain(guide);
-      expect(printed[exported + 1]).toBe(`    ${hint}`);
-      expect(printed[exported + 2] ?? '').not.toMatch(/^    /);
+      expect(printed.indexOf(`    ${hint}`)).toBeGreaterThan(exported);
     }
   }
 });
@@ -3589,6 +3608,6 @@ test('#773 a reopened rigging reports retired draft review and registration with
     act: expect.stringContaining('Draft bones, meshes, regions, motion with rig-parts propose'),
   }));
   expect(withCurrent.moves.find(move => move.field === 'current.rig')?.act)
-    .toContain('With --cloth, --write-config must name a new file');
+    .toContain('copy only the needed sections from bones, meshes, regions and motion into a separate rig config');
   expect(withCurrent.moves.some(move => move.command?.startsWith('rig-create rig-version '))).toBe(false);
 });

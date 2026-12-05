@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -22,7 +22,7 @@ import { stepStatusEntry } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
-import { ownerChatArgs, tempDir } from './helpers.ts';
+import { ownerChatArgs, run, tempDir } from './helpers.ts';
 
 const COMPOSITION_ANSWER = 'interview.post.items[post_composition].guide';
 const PICK_CHRONOLOGY = 'POST_COMPOSITION_PICK_CHRONOLOGY';
@@ -232,6 +232,9 @@ test('#1305 records motion before entering direction, then offers one compositio
   const ready = nextProject(dir, now + 4);
   const registrations = ready.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
+  expect(registrations[0]?.act).toContain('fragment.compose.character.scale');
+  expect(registrations[0]?.act).toContain('multiplies the character’s rig-pixel lengths');
+  expect(registrations[0]?.act).toContain('After scaling, place the scaled stage’s top-left');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
   const draftText = nextCommand([dir], now + 4).stdout;
@@ -244,6 +247,9 @@ test('#1305 records motion before entering direction, then offers one compositio
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   set.drafted_at = iso(now + 3);
   set.context = optionContext(read(), 'post-interview', now + 4, dir);
+  const keep = arr(obj(arr(set.asks)[0]).options).map(obj).find(option => option.id === 'keep')!;
+  const placement = { scale: 0.75, offset: [8, 12] };
+  obj(obj(keep.fragment).compose).character = placement;
   const bytes = JSON.stringify(set);
   writeFileSync(join(dir, path), bytes);
   expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], now + 4))).toEqual({ path, sha256: sha256(bytes) });
@@ -305,7 +311,11 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(workRows(now + 7)).toEqual([expect.objectContaining({ command: work?.command })]);
   expect(beforeScene.moves.some(move => move.command?.startsWith('rig-create direction write '))).toBe(false);
 
-  expect(sceneCommand(['write', dir, '--compose-scene', 'specs/direction/compose-scene.json'], now + 7).exit).toBe(0);
+  const manualScene = 'specs/direction/compose-scene.json';
+  const scene = obj(JSON.parse(readFileSync(join(dir, manualScene), 'utf8')));
+  Object.assign(obj(arr(scene.characters)[0]), placement);
+  writeFileSync(join(dir, manualScene), JSON.stringify(scene));
+  expect(sceneCommand(['write', dir, '--compose-scene', manualScene], now + 7).exit).toBe(0);
   const intent = 'specs/direction/intent.json';
   const { take } = obj(JSON.parse(readFileSync(join(dir, intent), 'utf8')));
   writeFileSync(join(dir, intent), JSON.stringify({ take,
@@ -319,7 +329,18 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(planCommand(addComposition, now + 8).exit).toBe(0);
   expect(step(read(), 'composition')).toMatchObject({ phase: 'post', rests_on: ['post_composition'] });
   expect(directionCommand(['write', dir, '--file', intent], now + 9).exit).toBe(0);
-}, 10_000);
+
+  const move = nextProject(dir, now + 10).moves.find(move => move.command?.includes('rig-parts compose --scene'));
+  expect(move?.command).toContain(`--scene ${manualScene}`);
+  const composed = run(['sh', '-c', move!.runnable_command ?? move!.command!], dir, {
+    ...process.env, PATH: [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
+  });
+  expect(composed.code, composed.stdout + composed.stderr).toBe(0);
+  const from = join(dir, 'outputs/direction.next');
+  const report = obj(JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')));
+  expect(arr(report.characters)[0]).toMatchObject({ ...placement, bounds: [8, 12, 104, 108], shift: [-8, 20] });
+  expect(obj(JSON.parse(readFileSync(join(from, 'check/check.json'), 'utf8'))).PASS).toBe(true);
+}, 30_000);
 
 test('#1487 the relayed pick checks the latest direction plan and all named inputs before writing', () => {
   const { dir, now, read } = motionProject();

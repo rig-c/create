@@ -8,6 +8,7 @@ import { CURRENT_RIG_FILES_SINCE, outputRoot, outputSetHash, sha256, treeFiles }
 import { commitAdvance } from '../src/job-advance.ts';
 import { JOB_BINDING_FILE, jobHostStateRoot, jobPrivateRoot, pendingPublications, readAcknowledgedPublication, readWriterBinding } from '../src/job-outbox.ts';
 import { jobRuntimeExecArgv } from '../src/job-writer.ts';
+import { advanceCommand } from '../src/progress-writers.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
@@ -319,18 +320,19 @@ test.each(['absent', 'wrong digest', 'valid'] as const)('seeded direction accept
     (project.generator_provenance as JsonObject).painting_sha256 = sha256('different painting');
     write(root, project);
   }
-  await withSeededExampleDirection(root, EXAMPLE_NOW, async () => {
+  await withSeededExampleDirection(root, EXAMPLE_NOW, () => {
     const file = join(root, 'project.json');
     const before = readFileSync(file);
-    const accepted = await cli(root, ['advance', 'accepted', root, '--json']);
+    const accept = () => advanceCommand(['accepted', root, '--json'], EXAMPLE_NOW);
     if (provenance === 'valid') {
+      const accepted = accept();
       expect(accepted.exit, accepted.stderr || accepted.stdout).toBe(0);
       expect((read(root).advances as JsonObject[]).at(-1)).toMatchObject({
         direction_publication: { seeded: true }, stage: 'accepted',
       });
     } else {
-      expect(accepted.exit, accepted.stderr || accepted.stdout).toBe(1);
-      expect(accepted.stderr).toContain(`${SEEDED_REFUSED}: generator_provenance:`);
+      expect(accept).toThrow(expect.objectContaining({ code: SEEDED_REFUSED, exitCode: 1,
+        message: expect.stringContaining('generator_provenance:') }));
       expect(readFileSync(file)).toEqual(before);
     }
   });

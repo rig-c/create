@@ -1185,6 +1185,33 @@ test('#1543 a plain remark closes without a second owner reply', () => {
   expect(JSON.parse(jsonHandoff.stdout)).not.toHaveProperty('comment_dispositions');
 });
 
+test.each(['anchored', 'mixed'] as const)('#1543 %s comments require an owner reply for no change', kind => {
+  const dir = currentCommentExample();
+  const text = 'Here on the displayed rig.';
+  const act = buildRecordedRigComment(dir, `${kind}-remark`, text);
+  const pin = { text, anchor: {
+    id: 'rig-location', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
+    category: 'defect', context: { mode: 'setup', tab: 'view', part: 'face' },
+  } };
+  // Put the pin second in the mixed act so testing only the first row would miss it.
+  obj(act.value).comments = kind === 'mixed' ? [{ text: 'Looks good overall.' }, pin] : [pin];
+  const actSha = ingestComment(dir, act);
+  testClock.set(testClock.now() + 1_000);
+  const file = join(dir, 'project.json');
+  const before = readFileSync(file);
+
+  const args = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--no-change', '--reason', 'Keep the displayed rig.'];
+  const refused = runCommentCli(args);
+  expect(refused.code, refused.stderr).toBe(1);
+  expect(refused.stderr).toContain('COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED');
+  expect(readFileSync(file)).toEqual(before);
+  const commands = nextProject(dir, testClock.now()).moves.filter(move => move.field === 'comments[0]').map(move => move.command);
+  expect(commands).toEqual([
+    expect.stringContaining(" --after '<path>=<sha256>'"),
+    expect.stringContaining(` --no-change --reason '<reason>' --answers-comment ${actSha} --by '<owner>' --owner-chat '<file>'`),
+  ]);
+});
+
 test('#1486 no-change requires the owner’s later reply to the same explicit correction', () => {
   const dir = currentCommentExample();
   const text = 'Adjust the face placement.';

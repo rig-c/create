@@ -270,9 +270,11 @@ function noChangeOwnerMessage(path: string, detail: string, close: string): stri
 
 const ownerReplyFields = ['answers_comment', 'owner_words', 'said_at', 'relayed_by', 'source'];
 
-function carriesChange(entry: JsonObject): boolean {
+function requiresNoChangeOwnerReply(entry: JsonObject): boolean {
+  // A Review pin is meaningful even without a carrier or explicit correction.
+  // A correction in anchor.context also makes the anchor non-empty.
   return asArray(entry.carriers).length > 0 || asArray(entry.comments).some(row =>
-    isObject(row) && isObject(row.anchor) && isObject(row.anchor.context) && 'correction' in row.anchor.context);
+    isObject(row) && isObject(row.anchor) && Object.keys(row.anchor).length > 0);
 }
 
 function isAgentNoChange(row: JsonObject): boolean {
@@ -286,7 +288,7 @@ export function agentCommentClosureLines(project: JsonObject): string[] {
   return asArray(project.comment_closures).flatMap((row, index) => {
     if (!isObject(row) || !isAgentNoChange(row) || superseded.has(index) || typeof row.comment !== 'number') return [];
     const entry = asArray(project.comments)[row.comment];
-    if (!isObject(entry) || carriesChange(entry)) return [];
+    if (!isObject(entry) || requiresNoChangeOwnerReply(entry)) return [];
     const words = asArray(entry.comments).filter(isObject)
       .flatMap(comment => typeof comment.text === 'string' ? [JSON.stringify(comment.text)] : []);
     return [`  comments[${row.comment}] closed by agent: ${words.join(', ')} — ${String(row.reason)}`];
@@ -437,12 +439,12 @@ export function checkCommentClosures(
       const kind = marked ? undefined : viewedCurrentOutput(source);
       const closureAt = clock(row.at);
       const legacyWarnings: Finding[] = [];
-      if (row.no_change === true && !(isAgentNoChange(row) && !carriesChange(entry))) {
+      if (row.no_change === true && !(isAgentNoChange(row) && !requiresNoChangeOwnerReply(entry))) {
         const detail = noChangeOwnerProblem(row, entry);
         if (detail) {
           const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
           const message = noChangeOwnerMessage(path, detail, closeCommand(dir, row.comment, row.act_sha256, prior));
-          // An earlier agent-only closure of an edit or correction still warns unless it replaced a stamped closure.
+          // An earlier agent-only closure that needs a reply still warns unless it replaced a stamped closure.
           if (writing || prior !== undefined || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
           legacyWarnings.push({ code, path, message });
         }
@@ -723,7 +725,7 @@ export function withCurrentComments<Report extends {
   const entries = project.comments;
   const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => {
     const entry = entries[view.comment];
-    return commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment), isObject(entry) && !carriesChange(entry));
+    return commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment), isObject(entry) && !requiresNoChangeOwnerReply(entry));
   });
 
   const awaits = [...next.awaits];

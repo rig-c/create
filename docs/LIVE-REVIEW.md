@@ -40,11 +40,11 @@ rig-create job close [<dir>] --discard-acts <reason> --by agent
 rig-create job close [<dir>] --discard-acts --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>
 ```
 
-For a comment that carries a mesh edit, a landmark edit or an explicit
-correction, relay the owner’s exact reply to keep the output as is. Add
+For a comment act with any pinned comment, mesh edit, landmark edit or
+explicit correction, relay the owner’s exact reply to keep the output as is. Add
 `--answers-comment <hash> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
 The reply must follow the comment and name its retained act hash. For a
-remark without an edit or correction, the reply is optional. Using
+remark without an anchor, edit or correction, the reply is optional. Using
 `--no-change` without a reply records the agent and the reason for keeping
 the output. Earlier closures of plain remarks with that same record shape
 also stand without an owner-reply warning.

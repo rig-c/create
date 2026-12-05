@@ -46,7 +46,7 @@ export const COMMENT_HELP = `comment:
     Records a comment_closures[] entry binding comments[<index>], its retained act sha256, and the
     content hashes of the files changed in response. Use --replaces to replace a refused stamped closure.
   ${NO_CHANGE_USAGE}
-    Records why the output was kept. Relay the owner's reply if the comment carries an edit or correction.`;
+    Records why the output was kept. Relay the owner's reply for any pin, edit or correction in the comment act.`;
 
 export interface CommentHooks {
   /** Test adapter for the finalized act fetch; decoding and identity checks still apply. */

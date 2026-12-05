@@ -572,6 +572,34 @@ test('#1543 a stored plain remark closes without an owner-reply warning', () => 
   expect(readFileSync(file)).toEqual(bytes);
 }, 15_000);
 
+test('#1543 a stored anchored comment keeps its legacy no-change warning', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 10_000).toISOString(), null, undefined, {
+    text: 'Here on the displayed rig.',
+    anchor: {
+      id: 'rig-location', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
+      category: 'defect', context: { mode: 'setup', tab: 'view', part: 'face' },
+    },
+  });
+  project.comment_closures = [keepComment(actSha)];
+  save(file, project);
+  const bytes = readFileSync(file);
+  const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
+
+  const checked = checkedWithoutRefusals(dir);
+  expect(findingKeys(checked.warnings)).toEqual([finding]);
+  expect(checked.comments).toMatchObject([{ comment: 0, closed: true }]);
+  const json = cli(dir, 'handoff', '--json');
+  expect(json.code, json.stderr).toBe(0);
+  expect(findingKeys(JSON.parse(json.stdout).warnings)).toEqual([finding]);
+  const text = cli(dir, 'handoff');
+  expect(text.code, text.stderr).toBe(0);
+  expect(text.stdout).not.toContain('comments[0] closed by agent');
+  expect(readFileSync(file)).toEqual(bytes);
+}, 15_000);
+
 test('#1486 a stored explicit correction keeps its legacy no-change warning and refuses invalid relays', () => {
   const dir = currentProject();
   const file = join(dir, 'project.json');

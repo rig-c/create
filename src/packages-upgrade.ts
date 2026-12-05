@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { AGENT_REFERENCE, expectedAgentGuideFiles, GUIDE_FILES } from './agent-guide.ts';
 import { isObject, type CheckReport } from './check.ts';
+import { compareCreateTarballPin } from './create-tarball-identity.ts';
 import { spawnCommandSync } from './git-spawn.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { acquireBoundJobWrite, jobRuntimeExecArgv } from './job-writer.ts';
 import { PACKAGE_NAMES, assertProjectWriterVersion, compareVersions, exactVersion, isCollectionMemberDir, packageUpgradeFindings } from './package-upgrades.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, runningCreateVersion } from './pins.ts';
 import { toolListSubject } from './history-subjects.ts';
+import { projectCommandRenderer } from './project-command.ts';
 import { assertCleanProjectStep, commitToolWrite, readProjectHeadCommit } from './project-step-commit.ts';
 import { writeRecord } from './record-input.ts';
 import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
@@ -85,6 +87,23 @@ function rehearsalTarballPath(spec: string): string | null {
 const DEFAULT_INSTALL_REFUSAL = 'package.json/bun.lock: staged bun install failed; check registry access and package versions before retrying packages upgrade';
 const REHEARSAL_COMMAND = 'rig-create packages upgrade --rehearsal';
 const UPGRADE_PATHS = ['package.json', 'bun.lock', 'project.json', ...GUIDE_FILES];
+
+function rehearsalRemedy(dir: string, createSpec?: unknown): string {
+  const command = `${REHEARSAL_COMMAND} "$rehearsal_project"`;
+  try {
+    // Use the existing install only if it is the running build and, when
+    // rehearsing a Create tarball, is bound to those same archive bytes.
+    const matchesArchive = typeof createSpec !== 'string' || exactVersion(createSpec) ||
+      (rehearsalTarballPath(createSpec) !== null && compareCreateTarballPin(dir, createSpec) === 'equal');
+    if (matchesArchive && realpathSync(join(dir, 'node_modules/.bin/rig-create')) === realpathSync(join(import.meta.dir, 'cli.ts'))) {
+      const rendered = projectCommandRenderer(dir)(command);
+      if (rendered !== command) {
+        return `from that copy, run (the cd selects the installed build, not the project being checked):\n    (rehearsal_project="$PWD"; ${rendered})`;
+      }
+    }
+  } catch { /* No matching project executable; require an explicit local install in the copy. */ }
+  return `install the intended Create build in that copy and run from that copy:\n    ./node_modules/.bin/${REHEARSAL_COMMAND}`;
+}
 
 export interface GuideRewrite {
   path: (typeof GUIDE_FILES)[number];
@@ -368,7 +387,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
         if (rehearsal && Array.isArray(entries)) refuse('PACKAGE_UPGRADE_INPUT', `package.json.${section}: expected a dependency object before packages upgrade`);
         for (const [name, value] of Object.entries(entries)) {
           if (typeof value !== 'string' || !/^(?:file:|link:|workspace:|\.\.?\/|\/)/.test(value)) continue;
-          if (!rehearsal) refuse('PACKAGE_UPGRADE_INPUT', `package.json.${section}[${name}]: live packages upgrade requires a manifest without local dependencies; publish or resolve this dependency. To check a packed build, set its dependency to file:<absolute .tgz> in a disposable project copy and run '${REHEARSAL_COMMAND}' there`);
+          if (!rehearsal) refuse('PACKAGE_UPGRADE_INPUT', `package.json.${section}[${name}]: live packages upgrade requires a manifest without local dependencies; publish or resolve this dependency. To check a packed build, set its dependency to file:<absolute .tgz> in a disposable project copy, then ${rehearsalRemedy(dir, dependencies[CREATE_PACKAGE])}`);
           const tarball = rehearsalTarballPath(value);
           if (tarball === null) refuse('PACKAGE_UPGRADE_INPUT', `package.json.${section}[${name}]: --rehearsal accepts only file:<absolute path to an existing .tgz>; pack local dependencies before packages upgrade`);
           let tarballBytes: Buffer;
@@ -418,7 +437,7 @@ function upgradePackages(dir: string, by: string, rehearsal: boolean, json: bool
       if (unpublished) {
         refuse(
           'PACKAGE_UPGRADE_INSTALL',
-          `package.json/bun.lock: staged bun install failed because running ${unpublished.name}@${unpublished.version} is not published on the registry; run a published Create release for the live upgrade. To check this build, pack it, set ${unpublished.name} to file:<absolute .tgz> in a disposable project copy, and use this build to run '${REHEARSAL_COMMAND}' there`,
+          `package.json/bun.lock: staged bun install failed because running ${unpublished.name}@${unpublished.version} is not published on the registry; run a published Create release for the live upgrade. To check this build, pack it, set ${unpublished.name} to file:<absolute .tgz> in a disposable project copy, then ${rehearsalRemedy(dir)}`,
         );
       }
       refuse('PACKAGE_UPGRADE_INSTALL', DEFAULT_INSTALL_REFUSAL);

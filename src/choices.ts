@@ -375,20 +375,19 @@ export function declaredCompositionDuration(value: ComposeValueSpec): number | u
   return value.idle?.duration ?? value.end;
 }
 
-export function compositionOptionLabel(project: JsonObject, label: string, keyed: boolean, duration: number,
-  precision: 'display' | 'exact' = 'display'): string {
+export function compositionOptionLabel(project: JsonObject, label: string, keyed: boolean, duration: number): string {
   const language = isObject(project.owner) ? String(project.owner.language ?? 'en').split('-')[0]?.toLowerCase() : 'en';
   const camera = language === 'ko' ? (keyed ? '키프레임 카메라' : '고정 카메라')
     : language === 'en' ? (keyed ? 'Keyed camera' : 'Fixed camera')
       : keyed ? 'camera_scene' : 'fixed';
   const roundedDuration = Number(duration.toFixed(2));
-  const displayedDuration = precision === 'exact' ? duration : duration > 0 && roundedDuration === 0 ? '<0.01' : roundedDuration;
+  const displayedDuration = duration > 0 && roundedDuration === 0 ? '<0.01' : roundedDuration;
   const seconds = language === 'ko' ? `${displayedDuration}초` : `${displayedDuration} s`;
   return `${label} (${camera} · ${seconds})`;
 }
 
 /** Present a pending composition option without changing the retained set or the choice snapshot. */
-export function compositionOptionText(dir: string, project: JsonObject, option: JsonObject, precision?: 'display' | 'exact'): {
+export function compositionOptionText(dir: string, project: JsonObject, option: JsonObject): {
   label: string; effect: string; reason?: string;
 } {
   const label = String(option.label);
@@ -419,7 +418,7 @@ export function compositionOptionText(dir: string, project: JsonObject, option: 
       }
     }
     if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return authored;
-    return { ...authored, label: compositionOptionLabel(project, label, keyed, duration, precision) };
+    return { ...authored, label: compositionOptionLabel(project, label, keyed, duration) };
   } catch (error) {
     if (error instanceof ChoiceError || error instanceof ComposeValueError || error instanceof DirectionError) return authored;
     throw error;

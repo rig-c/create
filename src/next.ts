@@ -509,7 +509,7 @@ function ownerChatPickMoves(dir: string, project: JsonObject, move: NextMove, qu
     const asks = asArray(set.asks).filter(isObject);
     const picks = asks.map(ask => ` --pick ${shellWord(`${String(ask.id)}=<option-id>`)}`).join('');
     const options = question === CURRENT_POST_QUESTION ? asks.flatMap(ask => asArray(ask.options).filter(isObject).filter(option => option.kind !== 'auto').map(option => {
-      const { label, effect, reason } = compositionOptionText(dir, project, option, 'exact');
+      const { label, effect, reason } = compositionOptionText(dir, project, option);
       return [`  ${String(option.id)} — ${label}`, effect, reason].filter(Boolean).join(' ');
     })) : [];
     const compositionAsk = question === CURRENT_POST_QUESTION ? asks.find(ask => ask.id === question) : undefined;

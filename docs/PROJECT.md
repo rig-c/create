@@ -2884,13 +2884,17 @@ the project's next moves and whose they are from `project.json`:
   - `producer`: a command of a pinned package (`rig-parts`, `rigc`).
   - `human`: an owner-chat question or relay of what the owner actually said.
 - **Local commands.** Fill in any named placeholders, then paste the command
-  shown by `next` or `job acts`. Locally installed rig tools run through
-  `bun x --no-install` in the named project or collection, so the command
-  can be pasted from another folder. Commands for tools without a local
-  executable use the bare tool name. JSON keeps the legacy `command` and
-  supplies the copyable form in `runnable_command` when available.
-  The equivalent list for bust landmark follow-ups is
-  `bust_landmark_runnable_commands` when present.
+  shown by `next` or `job acts`. When an executable is available locally,
+  the command uses `bun x --no-install` inside a subshell scoped to the
+  named project or collection. This also works for compound commands, so
+  you can paste them from another folder without changing your shell's
+  directory or PATH. Tools without a local executable use the bare name.
+  In `next --json`, the move's primary `command` is the copyable form.
+  When local-tool rendering changes it, `runnable_command` is an alias
+  with the same value. Likewise, `bust_landmark_commands` is the primary
+  list of bust landmark follow-ups, and `bust_landmark_runnable_commands`
+  is an identical alias when rendering changes any entry. For
+  `job acts --json`, use the act's `runnable_command` when supplied.
   Run them with the project's declared Create release. The pin in
   `package.json` describes the install and scoped tool commits record the
   tool's version. Record writers refuse with `CREATE_WRITER_OLDER_THAN_PIN`
@@ -2962,6 +2966,7 @@ the project's next moves and whose they are from `project.json`:
       "field": "<source record field>",
       "awaits": "<awaited record target>",
       "command": "<complete runnable command or null>",
+      "runnable_command": "<same command, present when local-tool rendering changed it>",
       "act": "<description of the move>",
       "lapse": {
         "code": "REOPEN_SIGNOFF_LAPSED|REOPEN_VERDICT_LAPSED|AMENDED_STEP",

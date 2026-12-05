@@ -214,9 +214,11 @@ test('#1530 next replays the bound split check with the actual owner sway rule',
   expect(readFileSync(join(dir, original))).toEqual(before);
 }, 90_000);
 
-test('#1530 CLI JSON commands execute using installed tools and the copyable option keeps exact seconds', () => {
+test('#1530 next rounds the owner prompt but installed commands write the exact take by option ID', () => {
   const { dir, cli, shell } = install(direction);
   const duration = 10 / 3;
+  const rounded = /(?:^|[^\d.])3\.33(?!\d)/;
+  const label = 'Keep the proposed post_composition';
   const path = 'evidence/interview/exact-take.json';
   const set = json(join(dir, 'evidence/interview/post_composition.json'));
   set.id = 'exact-take';
@@ -225,9 +227,19 @@ test('#1530 CLI JSON commands execute using installed tools and the copyable opt
   put(join(dir, path), set);
   succeeds(cli('interview-options', 'post_composition', dir, '--file', path));
 
-  const option = `(Fixed camera · ${duration} s)`;
-  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(option);
-  expect(next(dir).moves.some(move => move.role === 'human' && move.act.includes(option))).toBe(true);
+  const option = `keep — ${label} (Fixed camera · 3.33 s)`;
+  const prompt = nextCommand([dir], EXAMPLE_NOW).stdout;
+  const pending = next(dir);
+  expect(prompt).toContain(option);
+  const ask = pending.moves.find(move => move.role === 'human' && move.act.includes(option))?.act;
+  expect(ask).toContain(option);
+  expect(ask).not.toContain(String(duration));
+  const relay = literal(pending.moves.find(move => move.command?.includes('rig-create interview-answer post_composition ')));
+  expect(prompt).toContain(relay);
+  expect(relay).toContain('--pick');
+  expect(relay).toContain('post_composition=<option-id>');
+  // Only the owner display may contain the rounded value, not any printed command.
+  expect(prompt.replace(option, '')).not.toMatch(rounded);
 
   const words = join(dir, 'scratch/post-words.txt');
   writeFileSync(words, 'Choose the centered exact-duration take.\n');
@@ -235,14 +247,22 @@ test('#1530 CLI JSON commands execute using installed tools and the copyable opt
     '--pick', 'post_composition=keep', '--by', 'owner', '--relayed-by', 'agent', '--owner-chat', words, '--said-at', iso));
   const plan = literal(next(dir).moves.find(move => move.field === 'plan.steps'));
   expect(plan).toContain('bun x --no-install rig-create plan add composition');
+  const planText = nextCommand([dir], EXAMPLE_NOW).stdout;
+  expect(planText).toContain(plan);
+  expect(planText).not.toMatch(rounded);
   succeeds(shell(plan));
   const field = 'specs/direction/scene.json';
   const source = nextProject(dir, EXAMPLE_NOW).moves.find(move => move.field === field);
   expect(source?.command).toStartWith('rig-create scene write ');
   const command = literal(next(dir).moves.find(move => move.field === field));
   expect(command).toContain('bun x --no-install rig-create scene write');
-  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
+  expect(command).toContain('--from-composition');
+  const sceneText = nextCommand([dir], EXAMPLE_NOW).stdout;
+  expect(sceneText).toContain(command);
+  expect(sceneText).not.toMatch(rounded);
   succeeds(shell(command));
   expect(json(join(dir, 'specs/direction/direction.json')).take.duration).toBe(duration);
-  expect(json(join(dir, path)).asks[0].options[0].label).toBe('Keep the proposed post_composition');
+  const retained = json(join(dir, path)).asks[0].options.find((option: { id: string }) => option.id === 'keep');
+  expect(retained.label).toBe(label);
+  expect(retained.fragment.compose.idle.duration).toBe(duration);
 }, 30_000);

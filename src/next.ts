@@ -1,5 +1,5 @@
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
-import { ACCEPTED_PLAN_EVIDENCE_INVALID, acceptedPlanFindingStep, acceptedPlanProposalCommand, acceptedPlanRevisions, latestPlanAcceptance, pendingAcceptedPlanOutputs, stampAcceptedPlans } from './accepted-plan-evidence.ts';
+import { ACCEPTED_PLAN_EVIDENCE_INVALID, ACCEPTED_PLAN_REVISED, acceptedPlanFindingStep, acceptedPlanProposalCommand, acceptedPlanRevisions, hasAcceptedPlanStamp, latestPlanAcceptance, pendingAcceptedPlanOutputs, stampAcceptedPlans } from './accepted-plan-evidence.ts';
 import { readPartsManifest, type PartsFile } from '@rig-c/parts/src/parts.ts';
 import { readRequirements } from '@rig-c/parts/src/requirements.ts';
 import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
@@ -2895,6 +2895,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     moves: [...repairs, ...next.moves, ...commentMoves],
   };
   const finished = combined.accepted && combined.refusals.length === 0
+    && !report.warnings.some(warning => warning.code === ACCEPTED_PLAN_REVISED)
     && (!currentPath || (openVerdicts.size === 0 && openComments.length === 0));
   const directionComments = report.feedback.flatMap(feedback => feedback.open_direction_comment ?? []);
   let result = withCurrentComments(dir, project, {
@@ -3252,11 +3253,14 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED]);
   const repairMotion = [...report.refusals, ...warnings].some(finding => finding.code === PLANNED_MOTION_RENDER_MISSING);
   const accepted = currentPath && stage === 'accepted' ? latestPlanAcceptance(project) : undefined;
-  const revised = acceptedPlanRevisions(project, accepted, now);
+  const stampedPlans = hasAcceptedPlanStamp(accepted);
+  const revised = stampedPlans ? report.warnings.flatMap(warning => {
+    const step = warning.code === ACCEPTED_PLAN_REVISED ? acceptedPlanFindingStep(warning) : undefined;
+    return step ? [step] : [];
+  }) : acceptedPlanRevisions(project, accepted, now);
   const blockingRefusals = report.refusals.filter(r => r.code === 'PLAN_STEP_PREDATES_ANSWER' ? scopedStale.has(r)
     : !outputRefusals.has(r.code) && !isOpenInterviewTodo(r, effectiveStage, openInterviewPaths)
       && !isOpenOutputCommentFinding(r)
-      && !revised.some(step => step === acceptedPlanFindingStep(r))
       && !(repairMotion && r.code === 'CURRENT_MALFORMED' && (r.path === 'current.motion' || r.path.startsWith('current.motion.')))
       && !((r.code === 'FRAMING_SILENT' || r.code === 'WAYPOINT_SILENT') && openPartsFields?.has(r.path)));
   const physicsMoves: NextMove[] = [];
@@ -3811,7 +3815,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     if (currentPath) {
       const acceptedAt = Date.parse(String(accepted?.at));
       const amendedSinceAcceptance = collectAmendments(project, []).some(amendment => amendment.at >= acceptedAt);
-      if (revised.length > 0 && !amendedSinceAcceptance) {
+      if (revised.length > 0 && (stampedPlans || !amendedSinceAcceptance)) {
         const candidate = previewAdvance(dir, project, 'accepted', now);
         const move: NextMove | undefined = candidate === NEEDS_DIRECTION_PUBLICATION
           ? currentOpenMove(dir, project, report, 'direction', true) ?? directionPublicationRepairMove(dir, project, now)

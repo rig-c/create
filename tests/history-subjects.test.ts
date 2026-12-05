@@ -90,8 +90,12 @@ test('#1177 representative walk produces distinct, field-specific subjects acros
     p.signoffs = (p.signoffs as JsonObject[]).filter(s => String(s.stage) !== 'direction-review');
     const advances = p.advances as JsonObject[];
     const prev = advances[advances.length - 2]!;
+    const accepted = advances[advances.length - 1]!;
+    // Seed an earlier release's acceptance before the direction plan and plan stamp existed.
+    delete accepted.plan_evidence;
+    delete accepted.plan_evidence_stamp;
     advances[advances.length - 1] = {
-      ...advances[advances.length - 1]!,
+      ...accepted,
       signoffs_before: prev.signoffs_before!,
       signoff: prev.signoff!,
     };

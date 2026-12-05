@@ -1,4 +1,5 @@
 import { assertCorrectionApproval } from './correction-writers.ts';
+import { ACCEPTED_PLAN_REVISED } from './accepted-plan-evidence.ts';
 import { derivedStatusReader, derivedStepKind } from './derived-plan.ts';
 import { assertFigureMaskApproval } from './figure-mask.ts';
 import { BAR_AMENDMENT_OWNER_CHAT_REQUIRED } from './plan-bar-amendments.ts';
@@ -392,6 +393,8 @@ export function handoff(projectDirArg: string, rig: number | null, now: number,
     const checked = checkProject(dir, record, { now, readOnly: true, includeLiveReviewComments });
     const first = checked.refusals[0];
     if (first) throw new HandoffCheckRefusal(checked, first);
+    const revised = checked.warnings.find(warning => warning.code === ACCEPTED_PLAN_REVISED);
+    if (revised) throw new HandoffCheckRefusal(checked, revised);
     return currentHandoff(dir, record, now, checked, includeInputCoverageWarnings);
   }
   assertDraftHasRig(assembleOnlyDraftTarget(record, rig), 'project.json.versions');
@@ -443,6 +446,7 @@ export const HANDOFF_HELP = `handoff:
   --rig <n>        on numbered projects, require rig version <n>
   --json           print the handoff as JSON
   Current projects hand off the recorded current.rig files once the stage reaches motion.
+  A revised plan after acceptance withholds handoff with a warning until fresh acceptance.
   Numbered projects hand off the accepted rig version. Exit 1 is a named refusal
   (RIG_VERSION_UNACCEPTED, POST_ON_UNACCEPTED_RIG, POST_ON_SUPERSEDED_RIG).`;
 

@@ -12,6 +12,7 @@ import { currentStepPlan, PLAN_STEPS, STEP_PLAN_SCHEMA, type PlanStep } from './
 import type { Json, JsonObject } from './templates.ts';
 
 export const ACCEPTED_PLAN_STALE = 'ADVANCE_ACCEPTED_PLAN_STALE';
+export const ACCEPTED_PLAN_REVISED = 'ADVANCE_ACCEPTED_PLAN_REVISED';
 export const ACCEPTED_PLAN_EVIDENCE_INVALID = 'ADVANCE_ACCEPTED_PLAN_EVIDENCE_INVALID';
 export const ACCEPTED_PLAN_OUTPUT_STALE = 'ADVANCE_ACCEPTED_PLAN_OUTPUT_STALE';
 const PLAN_OUTPUT: Record<PlanStep, CurrentKind> = { parts: 'parts', rigging: 'rig', motion: 'motion', direction: 'direction' };
@@ -90,6 +91,12 @@ function revisedFiles(before: FileBinding[], after: FileBinding[]): string[] {
   return [...before.filter(file => absent(file, after)), ...after.filter(file => absent(file, before))].map(file => file.path);
 }
 
+function laterProposal(before: JsonObject | undefined, after: JsonObject | undefined, acceptedAt: number): boolean {
+  // With an intact stamp, a different latest proposal must follow the stamped
+  // prefix. Its append order disambiguates writes in the same millisecond.
+  return after !== undefined && after !== before && Date.parse(String(after.at)) >= acceptedAt;
+}
+
 function readPlanFile(dir: string, path: string): Buffer | undefined {
   try { return readFileSync(literalFile(dir, path)); } catch { return undefined; }
 }
@@ -139,8 +146,10 @@ function revisedPlans(project: JsonObject, advance: JsonObject | undefined, now:
   return PLAN_STEPS.flatMap(step => {
     const before = sealed === undefined ? currentStepPlan(project, step, at) : sealed.find(plan => plan.step === step)?.record;
     const after = currentStepPlan(project, step, now);
-    return after && (sealed !== undefined || Date.parse(String(after.at)) > at)
-      && revisedFiles(planFiles(before), planFiles(after)).length > 0 ? [{ step, plan: after }] : [];
+    if (!after) return [];
+    const revised = sealed === undefined ? Date.parse(String(after.at)) > at
+      && revisedFiles(planFiles(before), planFiles(after)).length > 0 : laterProposal(before, after, at);
+    return revised ? [{ step, plan: after }] : [];
   });
 }
 
@@ -188,7 +197,7 @@ export function pendingAcceptedPlanOutputs(
 }
 
 export function acceptedPlanFindingStep(finding: Finding): PlanStep | undefined {
-  return finding.code === ACCEPTED_PLAN_STALE
+  return finding.code === ACCEPTED_PLAN_STALE || finding.code === ACCEPTED_PLAN_REVISED
     ? PLAN_STEPS.find(step => finding.path.endsWith(`.plan_evidence[${step}]`)) : undefined;
 }
 
@@ -199,7 +208,7 @@ function restoreAcceptedFiles(dir: string, paths: readonly string[]): string {
 
 /** Validate retained evidence, and compare bytes and live revisions for the active acceptance. */
 export function checkAcceptedPlans(
-  dir: string, project: JsonObject, active: JsonObject | undefined, refusals: Finding[],
+  dir: string, project: JsonObject, active: JsonObject | undefined, { refusals, warnings }: Pick<CheckReport, 'refusals' | 'warnings'>,
 ): boolean {
   const history = proposalHistory(project);
   const hashes = new Map<string, string | undefined>();
@@ -218,9 +227,12 @@ export function checkAcceptedPlans(
     if (advance !== active) return;
     checked = true;
     for (const step of PLAN_STEPS) {
-      const accepted = planFiles(sealed.find(plan => plan.step === step)?.record);
-      const current = planFiles(currentStepPlan(project, step));
+      const acceptedPlan = sealed.find(plan => plan.step === step)?.record;
+      const currentPlan = currentStepPlan(project, step);
+      const accepted = planFiles(acceptedPlan);
+      const current = planFiles(currentPlan);
       const revised = revisedFiles(accepted, current);
+      const later = laterProposal(acceptedPlan, currentPlan, Date.parse(String(advance.at)));
       const changedFile = (file: FileBinding) => {
         if (!hashes.has(file.path)) {
           const bytes = readPlanFile(dir, file.path);
@@ -228,19 +240,30 @@ export function checkAcceptedPlans(
         }
         return hashes.get(file.path) !== file.sha256;
       };
-      const acceptedChanged = [...new Set(accepted.filter(changedFile).map(file => file.path))];
-      const changed = [...acceptedChanged, ...current.filter(changedFile).map(file => file.path)];
-      if (revised.length === 0 && changed.length === 0) continue;
+      const acceptedChanged = accepted.filter(changedFile);
+      const currentChanged = current.filter(changedFile);
+      const unexplained = acceptedChanged.filter(file => !later
+        || !current.some(binding => binding.path === file.path && !changedFile(binding)));
+      if (!later && revised.length === 0 && unexplained.length === 0 && currentChanged.length === 0) continue;
       const field = `${path}[${step}]`;
-      const files = [...new Set([...changed, ...revised])].map(path => JSON.stringify(path)).join(', ');
+      if (later && unexplained.length === 0 && currentChanged.length === 0) {
+        const remedy = `Run rig-create next ${shellWord(dir)} for the rebuild, record and fresh acceptance moves.`;
+        warnings.push({ code: ACCEPTED_PLAN_REVISED, path: field,
+          message: `${field}: the acceptance no longer covers the current ${step} plan. ${remedy}`, remedy });
+        continue;
+      }
+      const files = [...new Set([...unexplained, ...currentChanged].map(file => file.path)
+        .concat(later ? [] : revised))].map(file => JSON.stringify(file)).join(', ');
       const command = acceptedPlanProposalCommand(dir, project, step);
       const propose = command ? `run ${command}`
-        : revised.length > 0 ? `continue with the recorded ${step} proposal`
-        : `put the updated plan and its inputs inside the project and use rig-create plan propose ${step} with their paths`;
-      const restore = acceptedChanged.length > 0
-        ? ` To restore the named files from the preserved acceptance commit, substitute <accepted-commit> in ${restoreAcceptedFiles(dir, acceptedChanged)}.` : '';
-      const remedy = `Restore the exact accepted bytes and plan bindings, or ${propose}. Recheck the work the revised plan governs, rebuild affected outputs, then use next to record a fresh acceptance.${restore}`;
-      refusals.push({ code: ACCEPTED_PLAN_STALE, path: field, message: `${field}: ${files} no longer match the plan evidence covered by acceptance. ${remedy}`, remedy });
+        : `put the intended plan and inputs inside the project and bind their paths with rig-create plan propose ${step}`;
+      const acceptedRestore = [...new Set(unexplained.filter(file => !later
+        || !current.some(binding => binding.path === file.path)).map(file => file.path))];
+      const restore = acceptedRestore.length > 0
+        ? ` To restore the stamped files from the preserved acceptance commit, substitute <accepted-commit> in ${restoreAcceptedFiles(dir, acceptedRestore)}.` : '';
+      const binding = later && currentChanged.length > 0 ? 'the exact bytes bound by the latest proposal' : 'the exact accepted bytes and plan bindings';
+      const remedy = `Restore ${binding}, or ${propose}. Then run rig-create next ${shellWord(dir)}.${restore}`;
+      refusals.push({ code: ACCEPTED_PLAN_STALE, path: field, message: `${field}: ${files} no longer match the recorded plan evidence. ${remedy}`, remedy });
     }
   });
   return checked;

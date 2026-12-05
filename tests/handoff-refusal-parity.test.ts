@@ -1436,11 +1436,26 @@ async function publishDirectionForReview(dir: string, at = LIVE_REVIEW_CUTOFF - 
 }
 
 const ACCEPTED_PLAN_STALE = 'ADVANCE_ACCEPTED_PLAN_STALE';
+const ACCEPTED_PLAN_REVISED = 'ADVANCE_ACCEPTED_PLAN_REVISED';
 const ACCEPTED_PLAN_EVIDENCE_INVALID = 'ADVANCE_ACCEPTED_PLAN_EVIDENCE_INVALID';
 const ACCEPTED_PLAN_OUTPUT_STALE = 'ADVANCE_ACCEPTED_PLAN_OUTPUT_STALE';
 
 async function acceptedPlanReaders(dir: string, at: number) {
   return Promise.all([liveCli(dir, ['interview', '--check'], at), liveCli(dir, ['handoff'], at)]);
+}
+
+async function expectRevisedAcceptedPlans(dir: string, at: number, path: string): Promise<void> {
+  const [checked, handedOff] = await acceptedPlanReaders(dir, at);
+  expect(checked.code, checked.stderr || checked.stdout).toBe(0);
+  const report = JSON.parse(checked.stdout) as CheckReport;
+  expect(report).toMatchObject({ ok: true, refusals: [], warnings: [
+    expect.objectContaining({ code: ACCEPTED_PLAN_REVISED, path,
+      message: expect.stringContaining('acceptance no longer covers the current parts plan') }),
+  ] });
+  expect(handedOff.code, handedOff.stderr || handedOff.stdout).toBe(1);
+  expect(JSON.parse(handedOff.stdout)).toEqual({
+    ok: false, project_dir: report.project_dir, refusals: [], warnings: report.warnings,
+  });
 }
 
 async function expectCleanAcceptedPlans(dir: string, at: number): Promise<void> {
@@ -1464,9 +1479,29 @@ function followAcceptedPlanMove(dir: string, command: string, at: number) {
   return liveCommand(dir, ['bash', '-c', `rig-create() { ${cli} "$@"; }\n${command}`]);
 }
 
+function copyBeforeFirstAcceptance(): string {
+  const dir = copyAcceptedProject(tempDir());
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  // Start at the direction boundary so the test can bind an extra input before the acceptance writer runs.
+  const checkpoint = arr(project.advances).slice(0, -1);
+  expect(obj(checkpoint.at(-1)).stage).toBe('direction');
+  expect(obj(arr(project.advances).at(-1))).toMatchObject({ stage: 'accepted', plan_evidence_stamp: expect.any(Object) });
+  project.stage = 'direction';
+  project.advances = checkpoint;
+  save(file, project);
+  return dir;
+}
+
 test('#1524 unstamped plan edits warn and a fresh acceptance refuses to seal stale bytes', async () => {
   const dir = copyAcceptedProject(tempDir());
   const projectPath = join(dir, 'project.json');
+  const legacy = load(projectPath);
+  const acceptance = obj(arr(legacy.advances).at(-1));
+  // Model the earlier release, which wrote neither field.
+  delete acceptance.plan_evidence;
+  delete acceptance.plan_evidence_stamp;
+  save(projectPath, legacy);
   const plan = join(dir, 'plans/rigging.md');
   const original = readFileSync(plan);
   const at = Date.parse(afterRecordedEvents(dir, NOW));
@@ -1492,7 +1527,7 @@ test('#1524 unstamped plan edits warn and a fresh acceptance refuses to seal sta
 });
 
 test('#1524 stamped acceptance shares refusals for edited rigging and assemble files and for removed evidence', async () => {
-  const dir = copyAcceptedProject(tempDir());
+  const dir = copyBeforeFirstAcceptance();
   const projectPath = join(dir, 'project.json');
   const at = Date.parse(afterRecordedEvents(dir, NOW));
   const proposed = await liveCli(dir, ['plan', 'propose', 'parts', '--file', 'plans/parts.md', '--by', 'agent',
@@ -1565,7 +1600,7 @@ test('#1524 stamped acceptance shares refusals for edited rigging and assemble f
 });
 
 test('#1524 an input-only proposal repair requires fresh scoped producer evidence before reacceptance', async () => {
-  const dir = copyAcceptedProject(tempDir());
+  const dir = copyBeforeFirstAcceptance();
   const projectPath = join(dir, 'project.json');
   const evidence = 'evidence/assemble record.json';
   writeFileSync(join(dir, evidence), readFileSync(join(dir, PARTS_CONFIG)));
@@ -1610,11 +1645,22 @@ test('#1524 an input-only proposal repair requires fresh scoped producer evidenc
     expect(afterProposal.signoffs).toEqual(initialProject.signoffs);
     expect(arr(afterProposal.advances)).toEqual(arr(initialProject.advances));
 
+    await expectRevisedAcceptedPlans(dir, moveAt(8), path);
+    const revisedInput = readFileSync(join(dir, evidence));
+    appendFileSync(join(dir, evidence), 'Unrecorded second edit.\n');
     const [checked, handedOff] = await acceptedPlanReaders(dir, moveAt(8));
     expectParityResults(checked, handedOff, [{ code: ACCEPTED_PLAN_STALE, path }]);
+    const tampered = await acceptedPlanNext(dir, moveAt(8));
+    expect(tampered.moves).toEqual([expect.objectContaining({
+      field: path, command: proposalCommand,
+    })]);
+    writeFileSync(join(dir, evidence), revisedInput);
+    await expectRevisedAcceptedPlans(dir, moveAt(8), path);
     const pending = await acceptedPlanNext(dir, moveAt(8));
     expect(pending.accepted).toBe(false);
-    expect(pending.moves).toContainEqual(expect.objectContaining({ field: 'current.parts' }));
+    expect(pending.moves).toContainEqual(expect.objectContaining({
+      field: 'current.parts', command: expect.stringContaining('rig-parts assemble'),
+    }));
     expect(pending.moves.some(move => /^rig-create (handoff|advance accepted) /.test(move.command ?? ''))).toBe(false);
     const stale = async (at: number) => {
       const before = readFileSync(projectPath);

@@ -8,7 +8,7 @@ import { readFileSync, statSync } from './check-reads.ts';
 import { isAbsolute, join, normalize, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
-import { acceptedPlanFindingStep, acceptedPlanRebindableInputs } from './accepted-plan-evidence.ts';
+import { acceptedPlanRebindableInputs } from './accepted-plan-evidence.ts';
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, type Finding, type Item } from './check.ts';
 import { literalFile } from './choices.ts';
 import { PHYSICS_PLAN_PATH } from './current.ts';
@@ -387,12 +387,10 @@ export function stepPlanCommand(args: string[], now: number): { stdout: string; 
     // Refusals the record already carries stay; a new code/path pair refuses before any byte moves.
     // A revised plan is a new revision of the questions it covers: like an answer correction, it may leave
     // their sign-off bindings stale for re-signing. Actual typed rigging feedback can leave
-    // the existing constraints row awaiting alignment, and a revised plan can reopen this step's acceptance;
+    // the existing constraints row awaiting alignment;
     // otherwise neither writer moves refusals forward.
     const covered = (finding: Finding): boolean => {
       if (action === 'feedback' && step === 'rigging' && finding.code === PLAN_PHYSICS_DECLARATION_MISMATCH && finding.path === PHYSICS_PLAN_PATH) return true;
-      // Reproposing the files can reopen this step's acceptance. The stage still needs a fresh advance.
-      if (action === 'propose' && acceptedPlanFindingStep(finding) === step) return true;
       if (action === 'propose' && finding.code === 'INTERVIEW_VALUE_UNANSWERED') {
         const item = collectItems(next, { collection: loadCollection(dir) }).find(i => i.path === finding.path);
         return item !== undefined && planStepOfGuide(item.id, item.kind === 'post') === step && isUnansweredCodeReadValue(next, item);

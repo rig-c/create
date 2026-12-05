@@ -1470,7 +1470,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     ? latestPlanAcceptance(project) : undefined;
   const checkedAcceptedPlans = !options.recordPublication && checkAcceptedPlans(dir, project,
     acceptedPlanMove && (options.forwardWrite || liveSignoff(reopens, 'accepted', Date.parse(String(acceptedPlanMove.at))))
-      ? acceptedPlanMove : undefined, refusals);
+      ? acceptedPlanMove : undefined, { refusals, warnings });
   if (options.forwardWrite && acceptedPlanMove) {
     refusals.unshift(...pendingAcceptedPlanOutputs(dir, project, latestPlanAcceptance(project, acceptedPlanMove),
       options.now, acceptedPlanMove.post_not_passed === true, { refusals, warnings }));

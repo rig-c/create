@@ -35,7 +35,7 @@
         "path": "evidence/structure/current-parts/4b4a884b9dedf13e60fb8d2a70c32b8483e1fce71755dae94ac1f73144185113.json",
         "sha256": "9a41d68d527d7caad78338b29dc33ff8f586746de9c27c92226a9c68bb194a95"
       },
-      "relay_chronology_checked": true
+      "relay_chronology_checked": "record-time"
     },
     {
       "stage": "rig-review",
@@ -48,10 +48,10 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "305cd49a019f84b94da52eb6e20a983671ffc06b5bbee18ddab7c71613e81d64",
+        "record_sha256": "0f07169958513cf56033c22fac7aff9cfe6753765a7023d2cfff0b225a3af4eb",
         "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
       },
-      "relay_chronology_checked": true
+      "relay_chronology_checked": "record-time"
     },
     {
       "stage": "direction-review",
@@ -67,7 +67,7 @@
         "record_sha256": "3b2313b885a9e0c236984bf257b059d1ae9d4502324360bd70ac9875f77aeea2",
         "files_sha256": "42dda71d5a9dabd14d491283679c8510d4ff4ee07fc607fa8f4b344cce087b6a"
       },
-      "relay_chronology_checked": true
+      "relay_chronology_checked": "record-time"
     }
   ],
   "interview": {
@@ -390,7 +390,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "07f4eef3d68c8d8fb34e0963ab8b2c9aac4b42e5738838e2d71249ed7a4fe041"
+                "sha256": "d93049c855e8ac2d10025fc2b91ed89da8cb71cd44cc37cdce0127ea56ccbbf8"
               },
               "picks": [
                 {
@@ -1205,6 +1205,7 @@
         }
       ],
       "parts_publication_required": true,
+      "physics_constraint_count_required": true,
       "run": {
         "path": "outputs/rig/run.json",
         "sha256": "8a71bcfa87ab7c8c1ca856da2aa0c5fb925b99a71dbac317af2ee1ff7e447dac"
@@ -2129,13 +2130,39 @@
           "status": "done"
         }
       ],
+      "plan_evidence": [
+        {
+          "step": "parts",
+          "index": 0,
+          "sha256": "670a08b315deeeb0dc10a836f41bb1abca7fd4b0a45c6901fd164d983981d706"
+        },
+        {
+          "step": "rigging",
+          "index": 1,
+          "sha256": "b8f84b991d486dae393163b06cfb0c64fba4d099cc3e148fabe3241b9e3e2639"
+        },
+        {
+          "step": "motion",
+          "index": 2,
+          "sha256": "4110f7c4a83986507176fb1b7ef02fcb294a75ff3d943d534c172c54ffddcc0e"
+        },
+        {
+          "step": "direction",
+          "index": 3,
+          "sha256": "51ad50bfba59b09142a7696951eac3cb399a809d354a4ac21ef08b636e8eb6f0"
+        }
+      ],
+      "plan_evidence_stamp": {
+        "proposal_count": 4,
+        "sha256": "913d4de235c690bd1e6dd6fc3426cd5afdaf76eaa99f9a54d0d5bb975f4c7589"
+      },
       "direction_publication": {
         "subject": "current.direction",
         "job_id": "b192e699-1c54-86f2-af1b-7137af896a41",
-        "publication_id": "a9ac46b2-de6f-8b9c-8678-d5defc61ddbd",
+        "publication_id": "000a5cdb-faff-8150-9daa-096b215adb65",
         "generation": 1,
-        "request_sha256": "70b6e1da3ab637ee136c81e42a2a9924c5c9301c87f1b2e9b97fac4901d32e45",
-        "record_sha256": "5056e26dfda0c8a6120278f7a0ae28f8aefd03b16dfaba8bb836e82cc8b8005c",
+        "request_sha256": "2db6bdf29ea8f632893f574144c1560393b0cb177c2bb38b26d489352128e202",
+        "record_sha256": "1f12dcc77044024176e5c09933c8cfd6796bac04ac6c5230fcbf12e120e527a9",
         "version_sha256": "92d9f8c63b9bbc11054316299e8f607d4dc44b1fafe6b24101df9921ad37062b",
         "seeded": true
       },

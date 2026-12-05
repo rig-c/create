@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
-import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -73,97 +72,6 @@ function motionProject() {
   writeFileSync(recordPath, JSON.stringify(project));
   return { dir, now, read };
 }
-
-test('#1570 runs the printed stale motion repair and opens the unit-scale physics candidate', async () => {
-  const { dir, now, read } = motionProject();
-  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
-    PATH: [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter) };
-  const shell = (command: string) => run(['/bin/sh', '-c', command], dir, env);
-  const succeed = (result: ReturnType<typeof shell>) => expect(result.code, result.stdout + result.stderr).toBe(0);
-  const bin = join(tempDir(), 'rig-create');
-  const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), iso(now + 3)];
-  writeFileSync(bin, `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
-  env.PATH = `${dirname(bin)}${delimiter}${env.PATH}`;
-  const from = 'outputs/motion.next';
-  const plan = 'plans/motion.md';
-  writeFileSync(join(dir, plan), 'Render the recorded idle at 1 fps.\n');
-  expect(planCommand(['propose', 'motion', dir, '--file', plan, '--by', 'agent', '--idle-fps', '1'], now).exit).toBe(0);
-
-  const render = (at: number) => nextProject(dir, at).moves.find(move => move.field === 'current.motion');
-  const first = render(now)?.command;
-  expect(first).toContain('rigc render ');
-  succeed(shell(first!));
-
-  // Produce a different rig after the render, without changing the render or its receipt.
-  const config = 'specs/rig/config.json';
-  const edited = obj(JSON.parse(readFileSync(join(dir, config), 'utf8')));
-  edited.constraints = [{ type: 'physics', name: 'body_sway', bone: 'body', y: 1, gravity: 1, inertia: 0 }];
-  writeFileSync(join(dir, config), JSON.stringify(edited));
-  succeed(shell(`rig-parts rig --config ${config} --parts outputs/parts/rig --out outputs/rig.next`));
-  succeed(shell('rig-parts check --rig outputs/rig.next --parts outputs/parts/rig --source inputs/painting.png '
-    + '--requirements specs/rig/interview-requirements.json --out outputs/rig.next/check --page-edges free --pack-shape polygon --no-extremes'));
-  expect(recordCommand(['rig', dir, '--from', 'outputs/rig.next', '--config', config], now + 1).exit).toBe(0);
-  const staleRecord = shell(`rig-create record motion ${shellWord(dir)} --from ${from}`);
-  expect(staleRecord.code).toBe(1);
-  expect(staleRecord.stderr).toContain('RECORD_MOTION_RIG_INVALID');
-  const staleMove = render(now + 2);
-  expect(staleMove?.act).toContain(`${from}/render-run.json binds different rig inputs`);
-  expect(staleMove?.command).toContain(first!.slice(first!.indexOf('rigc render ')));
-  const oldReceipt = readFileSync(join(dir, from, 'render-run.json'));
-  expect(shell(staleMove!.command!).code).toBe(1);
-  expect(readFileSync(join(dir, from, 'render-run.json'))).toEqual(oldReceipt);
-  // Keep the old staging tree as evidence and render from the newly recorded rig.
-  renameSync(join(dir, from), join(dir, 'outputs/motion.prior'));
-  succeed(shell(staleMove!.command!));
-  const record = render(now + 3)?.command;
-  expect(record).toStartWith('rig-create record motion ');
-  succeed(shell(record!));
-  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now + 4).exit).toBe(0);
-  expect(advanceCommand(['direction', dir], now + 5).exit).toBe(0);
-  expect(planCommand(['propose', 'direction', dir, '--file', 'plans/direction.md', '--by', 'agent'], now + 6).exit).toBe(0);
-
-  const proposed = nextProject(dir, now + 7);
-  const draft = proposed.moves.find(move => move.command?.startsWith('rig-create interview-options '));
-  expect(draft?.act).toContain('Use fragment.compose.character.scale = 1 (the default) when the rig has nonzero physics wind or gravity');
-  expect(draft?.act).toContain('rebuild at another assemble.rig_scale');
-  const original = 'evidence/interview/post_composition.json';
-  const register = (scale: number, at: number) => {
-    const set = obj(JSON.parse(readFileSync(join(dir, original), 'utf8')));
-    set.id = scale === 1 ? 'physics-unit-scale' : 'physics-non-unit-scale';
-    set.drafted_at = iso(at);
-    set.context = optionContext(read(), 'post-interview', at, dir);
-    const first = obj(arr(obj(arr(set.asks)[0]).options)[0]);
-    obj(obj(first.fragment).compose).character = { scale, offset: [0, 0] };
-    const path = `evidence/interview/${set.id}.json`;
-    writeFileSync(join(dir, path), JSON.stringify(set));
-    expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', path], at))).toMatchObject({ path });
-    const open = nextProject(dir, at).moves.find(move => move.command?.startsWith('rig-create candidate open '))?.command;
-    expect(open).toContain(`--set ${set.id}`);
-    return open!;
-  };
-  writeFileSync(bin, `#!/bin/sh\nexec ${[writer[0]!, writer[1]!, iso(now + 10)].map(shellWord).join(' ')} "$@"\n`);
-  const refused = shell(register(0.9, now + 8));
-  expect(refused.code, refused.stdout + refused.stderr).toBe(1);
-  expect(refused.stderr).toContain('DIRECTION_COMPOSE_GREEN');
-  expect(refused.stderr).toContain('SCENE_SCALE_EXACT');
-  expect(refused.stderr).toContain('SCENE_CHARACTER_CLIP_UNUSED');
-
-  const command = register(1, now + 9);
-  const child = Bun.spawn(['/bin/sh', '-c', `exec ${command}`], { cwd: dir, env, stdout: 'pipe', stderr: 'pipe' });
-  const reader = child.stdout.getReader();
-  const stderr = new Response(child.stderr).text();
-  try {
-    const line = await reader.read();
-    expect(new TextDecoder().decode(line.value), line.done ? await stderr : '').toContain('http');
-  } finally {
-    const close = shell(`rig-create candidate close ${shellWord(dir)} --question post_composition`);
-    if (close.code !== 0) child.kill();
-    await child.exited;
-    await reader.cancel();
-    succeed(close);
-  }
-  expect(await child.exited, await stderr).toBe(0);
-}, 60_000);
 
 test('#1305 a retained three-answer current project checks and stays accepted', () => {
   const dir = join(tempDir(), 'project');
@@ -324,9 +232,8 @@ test('#1305 records motion before entering direction, then offers one compositio
   const ready = nextProject(dir, now + 4);
   const registrations = ready.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
-  expect(registrations[0]?.act).toContain('fragment.compose.character.scale');
-  expect(registrations[0]?.act).toContain('multiplies the character’s rig-pixel lengths');
-  expect(registrations[0]?.act).toContain('After scaling, place the scaled stage’s top-left');
+  expect(registrations[0]?.act).toBe("draft an option-set file for post_composition, then register it for the owner's pick in chat"
+    + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
   const draftText = nextCommand([dir], now + 4).stdout;

@@ -2,6 +2,7 @@ import { accessSync, constants } from 'node:fs';
 import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assemblyConfigChanges } from '@rig-c/parts/assembly-reading';
+import { REQUIREMENTS_SPEC } from '@rig-c/parts/src/requirements.ts';
 import corePackage from '@rig-c/core/package.json';
 import partsPackage from '@rig-c/parts/package.json';
 import { collectAmendments } from './amend.ts';
@@ -22,10 +23,14 @@ import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { loadPartsSource, locateParts } from './parts-sections.ts';
 import { partsReplacementApi } from './record-replacement.ts';
+import { assertCleanProjectStep, trackedProjectStepPaths } from './project-step-commit.ts';
+import { Refusal } from './refusal.ts';
+import { trackableBoundPaths } from './structure.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord } from './run-record.ts';
 import { CURRENT_SCENE_PATH, CURRENT_SCENE_SPEC, partsSceneBuildPath, sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
+import type { VisibleSwayRule } from './visible-sway.ts';
 
 type ShellWord = (value: string) => string;
 
@@ -261,8 +266,9 @@ function verifiedRigConfig(root: string, config: JsonObject | undefined, allowEd
 }
 
 function stagedRigMove(dir: string, root: string, partsNode: JsonObject, partsStale: boolean, quote: ShellWord,
-  recipe: { act: string; receipt: string; config: string; checkArgs: string[]; partsDigest?: { sha256: string; replacement: boolean } }): NextMove {
-  const { act, receipt, config, checkArgs, partsDigest } = recipe;
+  recipe: { act: string; receipt: string; config: string; checkArgs: string[]; partsDigest?: { sha256: string; replacement: boolean };
+    prepareCheck?: { guard: string; write: string } }): NextMove {
+  const { act, receipt, config, checkArgs, partsDigest, prepareCheck } = recipe;
   const move = currentOutputMove(dir, 'rig', quote, config);
   const pending = (reason: string): NextMove => ({ ...move, command: null, act: `${act} ${reason}` });
   if (partsStale) return pending(`Rebuild and record current.parts before rebuilding the rig from ${RIG_PARTS}.`);
@@ -288,8 +294,9 @@ function stagedRigMove(dir: string, root: string, partsNode: JsonObject, partsSt
   const build = ['rig-parts', 'rig', '--config', config, '--parts', RIG_PARTS, '--out', RIG_STAGE];
   const check = ['rig-parts', ...checkArgs];
   const prepare = inDirectory(dirname(staged), `mkdir -- ${quote(basename(staged))}`, quote);
-  const produce = inDirectory(root, [build, check].map(args => args.map(quote).join(' ')).join(' && '), quote);
-  return { ...move, role: 'producer', command: `${prepare} && ${produce} && ${move.command}`,
+  const guard = prepareCheck && inDirectory(root, prepareCheck.guard, quote);
+  const produce = inDirectory(root, [prepareCheck?.write, build.map(quote).join(' '), check.map(quote).join(' ')].filter(Boolean).join(' && '), quote);
+  return { ...move, role: 'producer', command: [guard, prepare, produce, move.command].filter(Boolean).join(' && '),
     act: `${act} Build from ${RIG_PARTS}, check in ${RIG_STAGE}/check with the verified arguments from ${receipt}, then record the green rig.` };
 }
 
@@ -443,9 +450,69 @@ function splitRigWarningMove(dir: string, project: JsonObject, node: JsonObject,
   }
 }
 
+function visibleSwayCheckRecipe(root: string, project: JsonObject, node: JsonObject, args: string[],
+  receipt: string, check: JsonObject, rule: VisibleSwayRule, quote: ShellWord) {
+  const reportPath = `${RIG_ROOT}/check/${RIG_CHECK_REPORT_FILE}`;
+  const reportHash = isObject(node.report) && node.report.path === reportPath ? node.report.sha256 : undefined;
+  if (typeof reportHash !== 'string'
+    || !asArray(node.files).some(file => isObject(file) && file.path === reportPath && file.sha256 === reportHash)
+    || !asArray(check.outputs).some(file => isObject(file) && file.path === RIG_CHECK_REPORT_FILE && file.sha256 === reportHash)) {
+    throw new Error(`Unbound Parts check report ${reportPath}`);
+  }
+  const reportBytes = readFileSync(literalFile(root, reportPath));
+  if (sha256(reportBytes) !== reportHash) throw new Error(`Changed Parts check report ${reportPath}`);
+  const report = parseRigCheckReport(reportBytes);
+  const requirement = isObject(report.requirements) ? report.requirements.file : undefined;
+  const index = args.indexOf('--requirements');
+  const original = index < 0 ? undefined : args[index + 1]!.replace(/^\.\//, '');
+  if (!original || !isObject(requirement) || typeof requirement.path !== 'string'
+    || receiptInputPath(posix.dirname(receipt), requirement.path) !== original
+    || !matchesRecoveryFile(root, original, requirement.sha256)) throw new Error('Unbound Parts requirements in the check report');
+
+  const bindings = [...asArray(node.built_from), ...asArray(project.inputs)].filter(isObject);
+  const evidence: RecoveryBinding[] = [{ path: reportPath, sha256: reportHash }];
+  for (const flag of CHECK_PATH_FLAGS) {
+    const at = args.indexOf(flag);
+    if (at < 0) continue;
+    const path = args[at + 1]!.replace(/^\.\//, '');
+    const sha256 = bindings.find(file => file.path === path)?.sha256;
+    if (typeof sha256 !== 'string' || !matchesRecoveryFile(root, path, sha256)) throw new Error(`Unbound ${flag} input ${path}`);
+    evidence.push({ path, sha256 });
+  }
+  const requirements: Json = JSON.parse(readFileSync(literalFile(root, original), 'utf8'));
+  if (!isObject(requirements) || requirements.spec !== REQUIREMENTS_SPEC) throw new Error('Unknown Parts requirements format');
+
+  const json = JSON.stringify({ ...requirements, visible_sway: { ...rule.subject, threshold_px: rule.threshold_px } });
+  const digest = sha256(`${json}\n`);
+  const file = posix.join(posix.dirname(original), `visible-sway-${digest}.json`);
+  if (lstatSync(join(root, file), { throwIfNoEntry: false }) && !matchesRecoveryFile(root, file, digest)) {
+    throw new Error(`Occupied Parts requirements path ${file}`);
+  }
+  const path = assemblePathArg(file);
+  const output = quote(path);
+  const print = `printf '%s\\n' ${quote(json)}`;
+  const compare = `${print} | cmp -s - ${output}`;
+  const guard = `test ! -L ${output} && (test ! -e ${output} || (test -f ${output} && ${compare}))`;
+  // A concurrent request can be reused only if its bytes agree. Never truncate an existing path.
+  const write = `test ! -L ${output} && (test -f ${output} || (set -C && ${print} > ${output})) && ${compare}`;
+  args[index + 1] = path;
+  return { evidence, prepareCheck: { guard, write } };
+}
+
+export function rigVisibleSwayMove(dir: string, project: JsonObject, projectHash: string, finding: Finding, rule: VisibleSwayRule,
+  quote: ShellWord): NextMove | undefined {
+  const current = project.current;
+  if (rule.subject.character !== undefined || !isObject(current) || !isObject(current.rig) || !isObject(current.parts)) return;
+  const inputs = asArray(current.rig.built_from).filter(isObject);
+  if (inputs.some(file => typeof file.path !== 'string' || currentHash(dir, file.path) !== file.sha256)) return;
+  const move = canonicalSplitRigMove(dir, project, current.rig, current.parts, finding, quote, undefined, false, false, [], true,
+    { rule, projectHash });
+  if (move) return { ...move, field: finding.path, awaits: finding.path };
+}
+
 function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObject, partsNode: JsonObject, finding: Finding,
   quote: ShellWord, amendedConfig: { path: string; sha256: string } | undefined, partsStale: boolean, replaced: boolean,
-  warnings: Finding[], preparingRig: boolean): NextMove | undefined {
+  warnings: Finding[], preparingRig: boolean, sway?: { rule: VisibleSwayRule; projectHash: string }): NextMove | undefined {
   if (node.adopted !== undefined || partsNode.adopted !== undefined || !isObject(node.run) || node.run.path !== `${RIG_ROOT}/${RUN_RECORD_NAME}`) return;
   const receipt = `${RIG_ROOT}/${CHECK_RUN}`;
   const rebuild = isObject(node.rebuild) ? node.rebuild : undefined;
@@ -491,14 +558,17 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const replacement = isObject(partsNode.replacement) ? partsNode.replacement : undefined;
     const digest = replaced ? replacement?.result_sha256 : rig.parts_input.sha256;
     if (typeof digest !== 'string') return;
-    const act = replaced ? 'The recorded Parts replacement superseded this rig.' : `${staleOutputReason('rig', finding)}.`;
+    const swayRecipe = sway && visibleSwayCheckRecipe(root, project, node, checkArgs, receipt, check, sway.rule, quote);
+    const act = sway ? `${finding.code}: Recheck the rig with the active owner's visible-sway requirement.`
+      : replaced ? 'The recorded Parts replacement superseded this rig.' : `${staleOutputReason('rig', finding)}.`;
     const move = stagedRigMove(dir, root, partsNode, partsStale, quote, { act, receipt, config: config.path, checkArgs,
-      partsDigest: { sha256: digest, replacement: replaced } });
+      partsDigest: { sha256: digest, replacement: replaced }, prepareCheck: swayRecipe?.prepareCheck });
     if (move.command !== null) warnReplayVersion('rig', receipt, check, partsPackage, warnings);
-    return editedConfig ? withRecoveryHashes(root, move, [
+    return editedConfig || sway ? withRecoveryHashes(root, move, [
       { path, sha256: sha256(bytes) },
       { path: receipt, sha256: sha256(bound.bytes) },
       { path: config.path, sha256: configHash },
+      ...(sway ? [{ path: 'project.json', sha256: sway.projectHash }, ...swayRecipe!.evidence] : []),
     ], quote) : move;
   } catch { /* Preserve the manual rebuild guidance when the split recipe cannot be verified. */ }
 }
@@ -612,7 +682,7 @@ function assemblePathArg(path: string): string {
   return path.startsWith('-') ? `./${path}` : path;
 }
 
-function assembleInputArgs(root: string, receipt: string, run: JsonObject, builtFrom: JsonObject[]): string[] {
+function assembleInputArgs(root: string, receipt: string, run: JsonObject, builtFrom: JsonObject[]) {
   const protectedRoots = [PARTS_ROOT, PARTS_STAGE];
   const allowed = (path: string) => !path.startsWith('..') && builtFromNameAllowed(path)
     && !protectedRoots.some(out => within(path, out));
@@ -645,13 +715,14 @@ function assembleInputArgs(root: string, receipt: string, run: JsonObject, built
     && !Array.isArray(run.wrapper_pngs)) {
     throw new Error(`${receipt} does not bind the wrapper PNGs; obtain the assemble inputs from the operator before rebuilding Parts`);
   }
-  for (const binding of assembleWrapperPngBindings(run, `${receipt}.wrapper_pngs`, inputs, protectedRoots)) {
+  const wrapperPngs = assembleWrapperPngBindings(run, `${receipt}.wrapper_pngs`, inputs, protectedRoots);
+  for (const binding of wrapperPngs) {
     if (!builtFrom.some(input => input.path === binding.path && input.sha256 === binding.sha256)) {
       throw new Error(`${receipt} binds ${binding.path}, which has no matching built_from entry; recover that binding before rebuilding Parts`);
     }
     verifyFile('a wrapper PNG', binding.path);
   }
-  return inputArgs;
+  return { args: inputArgs, inputs: [...inputs.values(), ...wrapperPngs.map(binding => binding.path)] };
 }
 
 function freshPartsStage(root: string): string | undefined {
@@ -688,7 +759,7 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
     const { record: run } = validateRunRecord(bytes, receipt, { specs: ['rig-run/1'], allowAssembleInputs: true });
     if (run.command !== 'assemble' || !Array.isArray(run.inputs)) return;
 
-    const args = assembleInputArgs(root, receipt, run, asArray(node.built_from).filter(isObject));
+    const { args, inputs } = assembleInputArgs(root, receipt, run, asArray(node.built_from).filter(isObject));
     const config = partsConfigPath(root, node);
     if (!config || !builtFromNameAllowed(config) || within(config, PARTS_ROOT) || within(config, PARTS_STAGE)) {
       return pending(`${receipt} has no unique safe assemble config binding; obtain the producer config before rebuilding Parts.`);
@@ -755,6 +826,14 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
     }
     const occupied = freshPartsStage(root);
     if (occupied) return pending(occupied);
+
+    assertCleanProjectStep(root, ['project.json']);
+    assertCleanProjectStep(root, trackedProjectStepPaths(root, [PARTS_ROOT]));
+    assertCleanProjectStep(root, trackableBoundPaths(root, [rebuildConfig, ...inputs], { allowPartsOutputs: true }), true);
+    const gitignore = join(root, '.gitignore');
+    if (lstatSync(gitignore, { throwIfNoEntry: false })?.isFile() && /^\/outputs\/\r?$/m.test(readFileSync(gitignore, 'latin1'))) {
+      assertCleanProjectStep(root, ['.gitignore']);
+    }
     const assemble = ['rig-parts', 'assemble', ...args, '--config', assemblePathArg(rebuildConfig), '--out', PARTS_STAGE].map(quote).join(' ');
     const check = `rig-parts check-parts --parts ${PARTS_STAGE}/rig --out ${PARTS_STAGE}/check`;
     const prepare = inDirectory(join(root, dirname(PARTS_STAGE)),
@@ -764,6 +843,7 @@ function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObjec
     return { role: 'producer', field, awaits: field, command: `${prepare} && ${produce} && ${record}`,
       act: `${act} Rebuild from the recorded assemble inputs using ${rebuildConfig}, check ${PARTS_STAGE}/rig, then record the green Parts. Recover any separately supplied requirements before attempting to repeat their gates.` };
   } catch (error) {
+    if (error instanceof Refusal) return pending(`${error.code}: ${error.message}`);
     const why = error instanceof RunRecordError ? `${error.path}: ${error.why}` : error instanceof Error ? error.message : String(error);
     return pending(`${why}. Restore the bound inputs or obtain the assemble arguments from the operator.`);
   }

@@ -79,6 +79,7 @@ import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { withProjectRestore } from './project-carry.ts';
+import { projectCommandRenderer } from './project-command.ts';
 import {
   HISTORICAL_STAGE_VALUES,
   PARTS_REVIEW,
@@ -1244,31 +1245,42 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     // rechecks the live output, including for a row completed before the contract.
     return doneAt >= since || (advanceAt >= since && crosses(completed.id)) ? refusals : warnings;
   };
+  const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
+  const layersOutput = plannedOutput('seethrough', 'parts');
+  const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
+  // Verify the Layers and their source before describing an incomplete Parts step.
+  // Emit the input and prepared-input findings in their existing report positions.
+  const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
+  const preparedFindings: typeof inputFindings = { dir, project, refusals: [], warnings: [] };
+  const transparent = checkInputs(inputFindings, !options.recordPublication);
+  const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
+    : checkPreparedInputs(preparedFindings, layersOutput !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
+      transparent, options.onLayerInputPaths !== undefined);
   for (const step of outputSteps) {
     if (!crosses(step.id)) continue;
     const status = stepStatus(step) ?? 'pending';
     if (status === 'done') continue;
     const path = `${step.path}.status`;
     const kind = derivedKind(step);
-    const finish = kind === 'motion'
-      ? `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`
-      : kind === 'parts'
-        ? `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`
-      : kind ? `Complete the declared evidence and record current.${kind} before advancing.`
-      : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
+    let finish: string;
+    if (kind === 'parts') {
+      const next = `rig-create next ${shellWord(dir)}`;
+      const command = existsSync(dir) ? projectCommandRenderer(dir)(next) : next;
+      const guidance = boundLayers
+        ? 'The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.'
+        : 'Run the command below to see which prerequisite, Layers preparation or Parts rebuild is needed.';
+      finish = `${guidance}\n  ${command}`;
+    } else if (kind === 'motion') {
+      finish = `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`;
+    } else {
+      finish = kind ? `Complete the declared evidence and record current.${kind} before advancing.`
+        : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
+    }
     (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,
       message: `${path}: ${step.id} is ${String(status)}. ${finish}` });
   }
-  const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
-  const layersOutput = plannedOutput('seethrough', 'parts');
-  const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
-  // The Layers gate needs the verified painting up front. Keep input findings
-  // in their existing position in the report.
-  const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
-  const transparent = checkInputs(inputFindings, !options.recordPublication);
-  const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
-    : checkPreparedInputs(ctx, layersOutput !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
-      transparent, options.onLayerInputPaths !== undefined);
+  refusals.push(...preparedFindings.refusals);
+  warnings.push(...preparedFindings.warnings);
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
   if (!options.recordPublication && layersOutput) {
     const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });

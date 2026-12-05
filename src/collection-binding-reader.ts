@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
@@ -44,6 +44,14 @@ function asArray(v: Json | undefined): Json[] {
 
 export function sha256Hex(bytes: string | Uint8Array): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+/** Where `interview --check` was pointed, when that is a collection: a folder with collection.json and no project.json, or the collection.json itself. */
+export function collectionDirOf(target: string): string | null {
+  const abs = resolve(target);
+  if (basename(abs) === 'collection.json' && existsSync(abs) && statSync(abs).isFile()) return resolve(abs, '..');
+  if (existsSync(join(abs, 'collection.json')) && !existsSync(join(abs, 'project.json'))) return abs;
+  return null;
 }
 
 export function isLiveMemberRoot(dir: string): boolean {

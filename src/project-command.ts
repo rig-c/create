@@ -1,13 +1,13 @@
-import { accessSync, constants, statSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import { realpathSync } from './check-reads.ts';
-import { collectionDirOf } from './pins-check.ts';
+import { realpathSync, statSync, withExternalCheckRead } from './check-reads.ts';
+import { collectionDirOf } from './collection-binding-reader.ts';
 import { shellWord } from './shell-word.ts';
 
 function hasLocalBin(dir: string, tool: string): boolean {
   try {
     const bin = join(dir, 'node_modules', '.bin', tool);
-    accessSync(bin, constants.X_OK);
+    withExternalCheckRead(() => accessSync(bin, constants.X_OK));
     return statSync(bin).isFile();
   } catch { return false; }
 }

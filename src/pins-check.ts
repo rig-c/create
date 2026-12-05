@@ -31,6 +31,8 @@ import { checkPausedStage, checkRecordPauses, isUnsignedCurrentPauseEntry } from
 import { hasStageOrder, PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
+export { collectionDirOf } from './collection-binding-reader.ts';
+
 export interface PinFile {
   role: string;
   path: string;
@@ -937,12 +939,4 @@ export function collectionCommand(args: string[], now: number): CommandResult {
   if (positional.length > 1) refuse('COLLECTION_USAGE', `collection --check takes one folder, got ${positional.join(' ')}`, USAGE_EXIT);
   const report = checkCollection(positional[0] ?? process.cwd());
   return { stdout: json ? JSON.stringify(report, null, 2) : formatCollectionReport(report), exit: report.ok ? 0 : 1 };
-}
-
-/** Where `interview --check` was pointed, when that is a collection: a folder with collection.json and no project.json, or the collection.json itself. */
-export function collectionDirOf(target: string): string | null {
-  const abs = resolve(target);
-  if (basename(abs) === 'collection.json' && existsSync(abs) && statSync(abs).isFile()) return resolve(abs, '..');
-  if (existsSync(join(abs, 'collection.json')) && !existsSync(join(abs, 'project.json'))) return abs;
-  return null;
 }

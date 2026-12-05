@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'bun:test';
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { delimiter, dirname, join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendCommand } from '../src/amend-writer.ts';
@@ -124,6 +124,46 @@ function rewindCurrentExample(project: JsonObject, target: 'motion' | 'direction
   return canonical >= 0;
 }
 
+function installClockedCreate(dir: string, at: number): string {
+  const bin = join(dir, 'node_modules/.bin');
+  mkdirSync(bin, { recursive: true });
+  const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(at).toISOString()];
+  writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
+  return bin;
+}
+
+function verifyPartsSnapshotLiteral(dir: string, outside: string, at: number) {
+  // Copy the writer-produced checkpoint so the main replay can perform its own snapshot write.
+  const checkpoint = join(realpathSync(outside), "synthetic actor's parts");
+  cpSync(dir, checkpoint, { recursive: true });
+  installClockedCreate(checkpoint, at);
+
+  const field = 'current.parts.structure';
+  const record = join(checkpoint, 'project.json');
+  const before = readFileSync(record);
+  const next = () => JSON.parse(nextCommand([checkpoint, '--json'], at).stdout) as NextReport;
+  const move = next().moves.find(move => move.field === field);
+  const primary = `rig-create structure-snapshot ${shellWord(checkpoint)}`;
+  const command = move?.runnable_command;
+  if (!command) throw new Error(`next omitted the runnable Parts snapshot: ${JSON.stringify(move)}`);
+  expect(move?.command).toBe(primary);
+  expect(command).toBe(`(cd ${shellWord(checkpoint)} && bun x --no-install ${primary})`);
+  expect(nextCommand([checkpoint], at).stdout).toContain(command);
+
+  const env = { ...gitEnv(), PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter) };
+  const result = run(['/bin/sh', '-c', command], outside, env);
+  expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
+  const path = /structure-snapshot: wrote (evidence\/structure\/current-parts\/[a-f0-9]{64}\.json) for current\.parts/.exec(result.stdout)?.[1];
+  if (!path) throw new Error(`structure-snapshot did not report a new Parts snapshot: ${result.stdout}`);
+  const project = readJson(record);
+  expect(readJson(join(checkpoint, path))).toMatchObject({
+    schema: 'rig-create/structure-decisions@0',
+    target: { subject: 'current.parts', files_sha256: obj(obj(project.current).parts).files_sha256 },
+  });
+  expect(readFileSync(record)).toEqual(before);
+  expect(next().moves.some(move => move.field === field)).toBe(false);
+}
+
 async function replay(destination: string, skipSignoffs = false): Promise<void> {
   const dir = join(destination, 'example-current');
   let writers = 0;
@@ -238,6 +278,13 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
         }
         const words = writer === 'structure-snapshot' ? 1 : writer === 'plan' || writer === 'step-status' ? 3 : 2;
         const { report, offered } = assertOffered(`rig-create ${args.slice(0, words).join(' ')}`, now);
+        if (writer === 'structure-snapshot' && report.stage === 'parts') {
+          const snapshotIndex = report.moves.findIndex(move => move.field === 'current.parts.structure' && move.command === offered[0]);
+          const openIndex = report.moves.findIndex(move => move.field === 'current.parts' && move.command?.includes(' --current parts '));
+          expect(snapshotIndex).toBeGreaterThanOrEqual(0);
+          expect(openIndex).toBeGreaterThan(snapshotIndex);
+          if (skipSignoffs) verifyPartsSnapshotLiteral(dir, destination, now);
+        }
         if (writer === 'derived' && args[1] === 'add') {
           expect(layerSteps).toEqual(['export offered', 'seed inspected']);
           expect(offered).toEqual([`rig-create derived add ${shellWord(dir)} --source inputs/painting.png --file ${LAYERS_EVIDENCE}`]);
@@ -280,9 +327,10 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
                 expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
                 const repair = nextProject(dir, now);
                 const rebuild = repair.moves.find(move => move.field === 'current.parts');
-                expect(rebuild?.command?.match(/rig-parts (?:assemble|check-parts)|rig-create record parts/g)).toEqual([
-                  'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
-                ]);
+                expect(rebuild).toMatchObject({
+                  command: null,
+                  act: expect.stringMatching(/PROJECT_COMMIT_DIRTY.*outputs\/parts\/rig\/parts\/face\.png/),
+                });
                 expect(commands(repair, 'rig-create advance direction')).toEqual([]);
                 expect(() => advanceCommand(args.slice(1), at)).toThrow(expect.objectContaining({
                   code: 'OUTPUT_STALE',
@@ -557,14 +605,13 @@ if (process.argv[2] === '--render-picked-candidate') {
 
   test('#1375 next prints a runnable Parts rebuild for stale compact rows', () => {
     const { dir, next, retainMove, part } = partsBoundary(false);
-    const bin = join(dir, 'node_modules/.bin');
-    mkdirSync(bin, { recursive: true });
+    const bin = installClockedCreate(dir, EXAMPLE_NOW);
     symlinkSync(join(import.meta.dir, '../node_modules/.bin/rig-parts'), join(bin, 'rig-parts'));
-    const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString()];
-    writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
 
     const before = retainMove(next());
-    expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
+    const primary = `rig-create advance rigging ${shellWord(dir)} --retain-parts-check evidence/parts-check.json`;
+    expect(before?.command).toBe(primary);
+    expect(before?.runnable_command).toBe(`(cd ${shellWord(dir)} && bun x --no-install ${primary})`);
     appendFileSync(part, Buffer.of(0));
     const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
     const stdout = next();
@@ -572,13 +619,17 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(report.refusals, stdout).toEqual([]);
     expect(report.warnings ?? [], stdout).toContainEqual(stale);
     expect(retainMove(stdout)).toBeUndefined();
-    expect(() => advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW))
-      .toThrow(expect.objectContaining({
-        code: 'PLANNED_STEP_INCOMPLETE',
-        message: expect.stringContaining(
-          `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`,
-        ),
-      }));
+    let refusal: Refusal | undefined;
+    try { advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW); }
+    catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      refusal = error;
+    }
+    expect(refusal?.code).toBe('PLANNED_STEP_INCOMPLETE');
+    expect(refusal?.message).toContain('The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.');
+    const copiedNext = refusal?.message.split('\n').at(-1)?.trim();
+    if (!copiedNext) throw new Error('advance omitted the runnable next remedy');
+    expect(copiedNext).toBe(`(cd ${shellWord(dir)} && bun x --no-install rig-create next ${shellWord(dir)})`);
     const rebuild = report.moves.find(move => move.field === 'current.parts');
     expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
     const command = rebuild?.runnable_command;
@@ -586,7 +637,12 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(command.match(/\b(?:rig-parts (?:assemble|check-parts)|rig-create record parts)\b/g)).toEqual([
       'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
     ]);
-    expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
+    const outside = realpathSync(tempDir());
+    const node = Bun.which('node');
+    const nextEnv = { ...gitEnv(), PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(':') };
+    const nextFromRefusal = run(['/bin/sh', '-c', copiedNext], outside, nextEnv);
+    expect(nextFromRefusal.code, `${nextFromRefusal.stdout}\n${nextFromRefusal.stderr}`).toBe(0);
+    expect(nextFromRefusal.stdout).toContain(command);
 
     const result = run(['/bin/sh', '-c', command], dir, { ...gitEnv(), SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH });
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);
@@ -594,7 +650,10 @@ if (process.argv[2] === '--render-picked-candidate') {
     const after = JSON.parse(repaired) as NextReport;
     expect(after.refusals, repaired).toEqual([]);
     expect(after.warnings ?? [], repaired).not.toContainEqual(stale);
-    expect(retainMove(repaired)?.command).toBe(before?.command);
+    expect(retainMove(repaired)).toMatchObject({
+      command: before?.command,
+      runnable_command: before?.runnable_command,
+    });
   }, 30_000);
 
   test('#1057 the current example follows next and accepts volunteered signoffs', () => {

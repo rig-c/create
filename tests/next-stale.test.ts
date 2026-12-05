@@ -385,7 +385,7 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   }
   const report = next(dir);
   const command = report.moves.find(move => move.field === 'current.rig')?.command;
-  expect(command).toBeString();
+  if (typeof command !== 'string') throw new Error('next omitted the raw rig replay command');
   const versionWarnings = report.warnings?.filter(warning => warning.code === 'REBUILD_PRODUCER_VERSION_MISMATCH');
   expect(versionWarnings).toEqual(expect.arrayContaining([
     expect.objectContaining({ path: 'current.rig.rebuild', message: expect.stringContaining(`${RIG_RUN} recorded @rig-c/parts ${partsPackage.version}`) }),
@@ -397,7 +397,7 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   const move = json.moves.find(move => move.field === 'current.rig');
   expect(move?.command).toBe(command);
   const runnable = move!.runnable_command!;
-  const launched = command!
+  const launched = command
     .replace(' && rig-parts build ', ' && bun x --no-install rig-parts build ')
     .replace(' && rigc render ', ' && bun x --no-install rigc render ')
     .replace(' && rig-create record ', ' && bun x --no-install rig-create record ');
@@ -408,7 +408,10 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   expect(text.split('\n').filter(line => line.endsWith(runnable))).toHaveLength(1);
   renameSync(join(bin, 'rigc'), join(bin, 'missing-rigc'));
   const partial = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
-  const partialCommand = partial.moves.find(entry => entry.field === 'current.rig')?.runnable_command;
+  const partialMove = partial.moves.find(entry => entry.field === 'current.rig');
+  if (!partialMove?.runnable_command) throw new Error('next omitted the partially qualified rig replay');
+  expect(partialMove.command).toBe(command);
+  const partialCommand = partialMove.runnable_command;
   expect(partialCommand).toContain(' && rigc render ');
   expect(partialCommand).toContain(' && bun x --no-install rig-parts build ');
   expect(partialCommand).not.toContain('bun x --no-install rigc');

@@ -118,7 +118,10 @@ export function evaluateVisibleSway(rule: VisibleSwayRule, reading: Reading | un
   if (JSON.stringify(reading.subject) !== JSON.stringify(rule.subject)) return fail('VISIBLE_SWAY_SUBJECT_MISMATCH', 'the Parts reading names a different subject');
   if (reading.threshold_px !== rule.threshold_px) return fail('VISIBLE_SWAY_THRESHOLD_MISMATCH', 'the Parts reading uses a different threshold');
   if (reading.status === 'SKIP') return fail('VISIBLE_SWAY_UNMEASURED', `the producer reported SKIP (${reading.reason})`);
-  if (reading.status === 'FAIL') return fail('VISIBLE_SWAY_FAILED', `the producer reported FAIL at ${reading.excursion_px} output px`);
+  if (reading.status === 'FAIL') return {
+    code: 'VISIBLE_SWAY_FAILED', path,
+    message: `${path}: the producer reported FAIL at ${reading.excursion_px} output px. Correct the output, rerun the Parts check with the matching visible_sway requirement, and record the passing output. If the owner changes or withdraws the rule, record their exact words through plan bar-amend with --supersedes naming the active rule. Use --rule-file for replacement or --withdraw for withdrawal.`,
+  };
 }
 
 export type SwayOutput = 'rig' | 'direction';

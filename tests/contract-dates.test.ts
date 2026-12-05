@@ -5,6 +5,7 @@
 import { expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { TEST_NOW } from './clock.ts';
 
 test('real clock: every exported *_SINCE contract date is at or before the real current date', async () => {
   const src = join(import.meta.dir, '../src');
@@ -17,4 +18,6 @@ test('real clock: every exported *_SINCE contract date is at or before the real 
   const today = Date.now();
   const ahead = since.filter(([, value]) => !(Date.parse(value) <= today)).map(([key, value]) => `${key} = ${value}`);
   expect(ahead).toEqual([]);
+  const latest = since.reduce((best, entry) => Date.parse(entry[1]) > Date.parse(best[1]) ? entry : best);
+  expect(TEST_NOW, `TEST_NOW (${new Date(TEST_NOW).toISOString()}) follows ${latest[0]} = ${latest[1]}`).toBeLessThanOrEqual(Date.now());
 });

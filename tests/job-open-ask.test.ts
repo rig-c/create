@@ -244,7 +244,7 @@ test.each(['record', 'draft'] as const)('#827 reconcile drains a pending plan an
     for (let n = 0; order() !== first && n < 64; n++) {
       const name = `order-control-${n}.txt`;
       writeFileSync(join(root, name), `Synthetic receipt order control ${n}\n`);
-      expect(inputCommand(['add', name, root, '--origin', 'synthetic receipt order control'], EXAMPLE_NOW).exit).toBe(0);
+      expect(inputCommand(['add', name, root, '--origin', 'synthetic receipt order control'], Date.now()).exit).toBe(0);
     }
     expect(order()).toBe(first);
     const before = readFileSync(file);

@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
+import { encodePng } from '@rig-c/core/plate';
 import * as fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { readTemplate, type Json, type JsonObject } from '../src/templates.ts';
 import { cli, tempDir } from './helpers.ts';
 
 const dirs: string[] = [];
+const paintingPng = encodePng(1, 1, Uint8Array.of(220, 220, 220, 255));
 afterEach(() => { testClock.reset(); for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 function project(root = tempDir(), name = 'project'): string {
   dirs.push(root); const dir = join(root, name);
@@ -184,6 +186,8 @@ test('painting declaration refuses duplicate artwork byte-identically and accept
   const root = tempDir();
   const first = project(root, 'first');
   const second = project(root, 'second');
+  writeFileSync(join(first, 'inputs/source.bin'), paintingPng);
+  writeFileSync(join(second, 'inputs/source.bin'), paintingPng);
   const entry = register(first);
   // A sibling's ordinary input also counts when declaring a painting.
   expect(load(first).painting).toBeUndefined();
@@ -219,6 +223,8 @@ test('identical ordinary inputs across sibling projects remain accepted without 
   const root = tempDir();
   const first = project(root, 'first');
   const second = project(root, 'second');
+  writeFileSync(join(first, 'inputs/source.bin'), paintingPng);
+  writeFileSync(join(second, 'inputs/source.bin'), paintingPng);
   inputCommand(['add', 'inputs/source.bin', first, '--painting', '--origin', 'synthetic']);
   register(second);
   expect(load(first).painting).toBe('inputs/source.bin');
@@ -227,8 +233,9 @@ test('identical ordinary inputs across sibling projects remain accepted without 
   expect(checkProject(second).refusals.filter(f => f.code.startsWith('INPUT_'))).toEqual([]);
 });
 
-test('public input CLI declares a normalized registered path without inferring file type', () => {
+test('public input CLI declares a normalized path to PNG bytes with a .bin suffix', () => {
   const dir = project();
+  writeFileSync(join(dir, 'inputs/source.bin'), paintingPng);
   const result = cli(['input', 'add', './inputs/source.bin', '--painting', '--origin', 'synthetic'], dir, process.env as Record<string, string>);
   expect(result.stderr).toBe(''); expect(result.code).toBe(0);
   expect(load(dir).painting).toBe('inputs/source.bin');
@@ -253,6 +260,8 @@ test('shared checker rejects malformed or unregistered painting declarations and
 
 test('declaring a painting preserves a pre-existing artwork reason on an undeclared record', () => {
   const root = tempDir(); const first = project(root, 'first'); const second = project(root, 'second');
+  writeFileSync(join(first, 'inputs/source.bin'), paintingPng);
+  writeFileSync(join(second, 'inputs/source.bin'), paintingPng);
   register(first);
   const oldReason = { reason: 'A retained historical reason.', at: INPUT_WRITER_SINCE, projects: ['first'] };
   const record = load(second); record.same_artwork = oldReason;
@@ -266,7 +275,7 @@ test('declaring a painting preserves a pre-existing artwork reason on an undecla
 test('#404 input painting declares an already-registered later input and keeps its record', () => {
   const dir = project();
   const first = register(dir);
-  writeFileSync(join(dir, 'inputs/painting.bin'), 'synthetic painting bytes');
+  writeFileSync(join(dir, 'inputs/painting.bin'), paintingPng);
   inputCommand(['add', 'inputs/painting.bin', dir, '--origin', 'synthetic painting']);
   const before = load(dir);
   // The old route meets a duplicate and now names the declaring writer.
@@ -288,6 +297,8 @@ test('#404 input painting refuses changed bytes, legacy records and duplicate ar
   const root = tempDir();
   const first = project(root, 'first');
   const second = project(root, 'second');
+  writeFileSync(join(first, 'inputs/source.bin'), paintingPng);
+  writeFileSync(join(second, 'inputs/source.bin'), paintingPng);
   register(first);
   const entry = register(second);
   refused(second, ['painting', 'inputs/source.bin', second], 'INIT_ARTWORK_EXISTS');

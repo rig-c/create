@@ -1575,9 +1575,9 @@ function authorBuildPlan(dir: string, phase: 'parts' | 'rigging',
 
 function unlayeredPartsProject(): { dir: string; source: string } {
   const dir = join(tempDir(), 'synthetic-project');
-  const source = 'inputs/source.svg';
+  const source = 'inputs/source.png';
   mkdirSync(join(dir, 'inputs'), { recursive: true });
-  writeFileSync(join(dir, source), '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>\n');
+  writeFileSync(join(dir, source), encodePng(1, 1, Uint8Array.of(220, 220, 220, 255)));
   writeFileSync(join(dir, 'project.json'), JSON.stringify(freshProjectRecord('synthetic-layers', CHAIN_NOW)));
   expect(runMainCapture(['input', 'add', source, dir, '--origin', 'synthetic source', '--painting'], CHAIN_NOW))
     .toMatchObject({ code: 0, stderr: '' });

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { encodePng } from '@rig-c/core/plate';
 import { startJobHost } from '@rig-c/review/job-host';
 import { spawnSync } from 'node:child_process';
 import { cpSync, chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, lstatSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -114,7 +115,7 @@ test.each([[-1, false], [0, true]] as const)(
     const plate = 'inputs/plate.png';
     const painting = 'inputs/painting.png';
     for (const path of [plate, painting]) {
-      writeFileSync(join(root, path), `synthetic ${path}`);
+      writeFileSync(join(root, path), path === painting ? encodePng(1, 1, Uint8Array.of(220, 220, 220, 255)) : `synthetic ${path}`);
       inputCommand(['add', path, root, '--origin', 'synthetic', ...(path === painting ? ['--painting', '--projects-root', root] : [])], cutoff - 2000);
     }
     const bind = (path: string) => ({ path, sha256: jobHash(readFileSync(join(root, path))) });

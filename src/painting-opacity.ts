@@ -12,7 +12,10 @@ interface PaintingPng extends CanvasSize { data: Uint8Array }
 
 const requireCore = createRequire(import.meta.url);
 const { assertPng } = requireCore('@rig-c/core/png') as { assertPng: (bytes: Uint8Array, label: string) => void };
-const { decodePng } = requireCore('@rig-c/core/plate') as { decodePng: (bytes: Uint8Array) => PaintingPng };
+const { decodePng, PNG_SIGNATURE } = requireCore('@rig-c/core/plate') as {
+  decodePng: (bytes: Uint8Array) => PaintingPng;
+  PNG_SIGNATURE: Uint8Array;
+};
 
 function readPaintingPng(bytes: Uint8Array): PaintingPng | undefined {
   try {
@@ -55,8 +58,11 @@ export function paintingBorderWarning(dir: string, painting: string): Finding {
     message: `painting: ${shellWord(painting)} has transparent or translucent edge pixels. Keep the original unchanged. Flatten a copy onto a plain light background without changing the canvas size. Save it at a path the project can commit, such as ${copy}; if that name is occupied, choose an unused path and update --file. Then record the fully opaque PNG with: ${command}` };
 }
 
-/** Apply the write cutoff, honoring a prior registration when declaring a retained input. */
+/** Require the PNG signature and apply the border cutoff for new painting declarations. */
 export function paintingRegistrationNotice(dir: string, painting: string, bytes: Uint8Array, now: number, registeredAt?: string): string | undefined {
+  if (!PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    refuse('INPUT_PAINTING_NOT_PNG', `painting: ${shellWord(painting)} is missing the PNG signature. Register a flattened PNG as the painting and register the PSD as the layered input.`);
+  }
   if (!transparentPaintingBorder(bytes)) return;
   const cutoff = Date.parse(INPUT_PAINTING_BORDER_SINCE);
   const registeredBeforeCutoff = registeredAt !== undefined && Date.parse(registeredAt) < cutoff;

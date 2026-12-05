@@ -187,7 +187,7 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
   return digest;
 }
 
-function keepComment(actSha: string): JsonObject {
+function keepComment(actSha: string) {
   return { comment: 0, act_sha256: actSha, by: 'agent', at: NOW, after: [], no_change: true,
     reason: 'The owner confirmed the displayed synthetic result.' };
 }

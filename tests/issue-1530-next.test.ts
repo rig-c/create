@@ -8,19 +8,17 @@ import { JOB_BINDING_FILE, JOB_OUTBOX_DIRECTORY } from '../src/job-outbox.ts';
 import { nextCommand, nextProject, type NextMove, type NextReport } from '../src/next.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { VISIBLE_SWAY_SPEC } from '../src/visible-sway.ts';
-import { run, tempDir } from './helpers.ts';
+import { gitEnv, run, tempDir } from './helpers.ts';
 
 const iso = new Date(EXAMPLE_NOW).toISOString();
 const clocked = [process.execPath, join(import.meta.dir, 'cli-at.ts'), iso];
-let motion: string;
-let direction: string;
+const seedRoot = realpathSync(tempDir('rig-create-1530-seeds-', { scope: 'suite' }));
+const motion = join(seedRoot, 'motion');
+const direction = join(seedRoot, 'direction');
 let accepted: string;
 
 beforeAll(async () => {
-  const root = realpathSync(tempDir('rig-create-1530-seeds-', { scope: 'suite' }));
-  motion = join(root, 'motion');
-  direction = join(root, 'direction');
-  accepted = await generateExampleCurrentLive(join(root, 'generated'), {
+  accepted = await generateExampleCurrentLive(join(seedRoot, 'generated'), {
     withSignoffs: false,
     replay: {
       recordedRig(dir) { cpSync(dir, motion, { recursive: true }); },
@@ -61,7 +59,7 @@ const succeeds = (result: ReturnType<typeof run>) => expect(result.code, result.
 
 function literal(move: NextMove | undefined): string {
   if (!move?.command) throw new Error(`expected a runnable move, got ${JSON.stringify(move)}`);
-  expect(move.command).toBe(move.runnable_command);
+  expect(move.runnable_command).toBe(move.command);
   return move.command;
 }
 
@@ -72,22 +70,51 @@ test('#1530 Parts replay reports a dirty tracked output before staging and the c
     put(config, { ...json(config), motion_seams: [{ part: 'face', neighbour: 'torso' }] });
   }
   const field = 'current.parts';
-  const report = join(dir, 'outputs/parts/check/parts-check.json');
-  const retained = join(root, 'retained-parts-check.json');
+  const reportPath = 'outputs/parts/check/parts-check.json';
+  const report = join(dir, reportPath);
+  const reportBefore = readFileSync(report);
   const record = join(dir, 'project.json');
-  const before = readFileSync(record);
-  renameSync(report, retained);
+  const recordBefore = readFileSync(record);
+  const clean = next(dir);
+  const cleanMove = clean.moves.find(move => move.field === field);
+  if (!cleanMove?.command) throw new Error(`clean Parts replay is missing: ${JSON.stringify(clean)}`);
+
+  // Keep the writer's bound report byte-identical and change only this disposable project's index.
+  const env = gitEnv();
+  const git = (...args: string[]) => {
+    const result = run(['git', ...args], dir, env);
+    succeeds(result);
+    return result.stdout.trimEnd();
+  };
+  const entry = /^([0-7]+) ([a-f0-9]+) 0\t(.+)$/.exec(git('ls-files', '--stage', '--', reportPath));
+  if (!entry || entry[3] !== reportPath) throw new Error(`expected one tracked index entry for ${reportPath}`);
+  const alternate = join(root, 'different-index-blob.json');
+  put(alternate, { synthetic: 'index-only control' });
+  const blob = git('hash-object', '-w', '--', alternate);
+  const index = (digest: string) => git('update-index', '--cacheinfo', `${entry[1]},${digest},${reportPath}`);
+  index(blob);
   try {
-    const blocked = next(dir).moves.find(move => move.field === field);
-    expect(blocked).toMatchObject({ command: null, act: expect.stringContaining('PROJECT_COMMIT_DIRTY') });
-    expect(blocked?.act).toContain('outputs/parts/check/parts-check.json');
+    const dirty = next(dir);
+    const blocked = dirty.moves.find(move => move.field === field);
+    if (!blocked) throw new Error(`dirty Parts replay is missing: ${JSON.stringify(dirty)}`);
+    const act = blocked.act;
+    expect(blocked.command).toBeNull();
+    expect(act).toContain('PROJECT_COMMIT_DIRTY');
+    expect(act).toContain(reportPath);
     expect(existsSync(join(dir, 'outputs/parts.next'))).toBe(false);
-    expect(readFileSync(record)).toEqual(before);
-  } finally { renameSync(retained, report); }
+    expect(readFileSync(record)).toEqual(recordBefore);
+    expect(readFileSync(report)).toEqual(reportBefore);
+  } finally { index(entry[2]!); }
+
   const command = literal(next(dir).moves.find(move => move.field === field));
+  expect(command).toBe(cleanMove.command);
   expect(command).toContain('bun x --no-install rig-parts check-parts');
   succeeds(shell(command));
-  expect(readFileSync(record)).not.toEqual(before);
+  expect(readFileSync(record)).not.toEqual(recordBefore);
+  const recordedReport = readFileSync(report);
+  expect(JSON.parse(recordedReport.toString('utf8'))).toMatchObject({ exit_code: 0, refusals: [] });
+  expect(json(record).current.parts.report).toEqual({ path: reportPath, sha256: sha256(recordedReport) });
+  expect(next(dir).warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: field }));
   expect(existsSync(join(dir, 'outputs/parts.next'))).toBe(false);
 }, 60_000);
 

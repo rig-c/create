@@ -21,7 +21,7 @@ test('#1530 a bound visible-sway FAIL explains the producer and owner routes', (
   const failed = evaluateVisibleSway(rule, reading, path);
   expect(failed).toMatchObject({ code: 'VISIBLE_SWAY_FAILED', path });
   expect(failed?.message).toContain('rerun the Parts check with the matching visible_sway requirement, and record the passing output');
-  expect(failed?.message).toContain('If the owner changes or withdraws the rule, record their exact words through plan bar-amend with --supersedes naming the active rule');
+  expect(failed?.message).toContain('If the owner changes or withdraws the rule, record their exact words through plan bar-amend with --supersedes naming the active rule. Use --rule-file for replacement or --withdraw for withdrawal.');
   expect(evaluateVisibleSway(rule, { ...reading, status: 'PASS', excursion_px: 2 }, path)).toBeUndefined();
 });
 

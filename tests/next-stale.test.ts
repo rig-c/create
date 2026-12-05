@@ -409,8 +409,9 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   renameSync(join(bin, 'rigc'), join(bin, 'missing-rigc'));
   const partial = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
   const partialMove = partial.moves.find(entry => entry.field === 'current.rig');
-  const partialCommand = partialMove?.command;
-  expect(partialMove?.runnable_command).toBe(partialCommand);
+  if (!partialMove?.command) throw new Error('next omitted the partially qualified rig replay');
+  const partialCommand = partialMove.command;
+  expect(partialMove.runnable_command).toBe(partialCommand);
   expect(partialCommand).toContain(' && rigc render ');
   expect(partialCommand).toContain(' && bun x --no-install rig-parts build ');
   expect(partialCommand).not.toContain('bun x --no-install rigc');

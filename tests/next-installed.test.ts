@@ -166,8 +166,9 @@ test('collection next preserves the member links and uses the available local to
 
   const memberRaw = nextProject(member.dir, testClock.now());
   const memberJson = JSON.parse(nextCommand([member.dir, '--json'], testClock.now()).stdout) as NextReport;
-  expect(memberJson.moves[0]?.command).toBe(inProject(member.dir, memberRaw.moves[0]!.command!));
-  expect(memberJson.moves[0]?.runnable_command).toBe(memberJson.moves[0]?.command);
+  const memberLocalCommand = inProject(member.dir, memberRaw.moves[0]!.command!);
+  expect(memberJson.moves[0]?.command).toBe(memberLocalCommand);
+  expect(memberJson.moves[0]?.runnable_command).toBe(memberLocalCommand);
   const readMember = shell(json.members[0]!.command, dirname(dir));
   expect(readMember.code, readMember.stderr).toBe(0);
   expect(readMember.stdout).toContain('next: actor');

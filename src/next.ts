@@ -2877,7 +2877,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   }
   const pendingMembership = stagedMembership ?? partsMembership;
   const partsRelay = pendingMembership?.publication !== undefined && !pendingMembership.agentOnly;
-  const snapshot = currentPath && (projectStage === 'parts' || projectStage === 'motion' || partsRelay)
+  const snapshot = currentPath && (projectStage === 'parts' || project.stage === 'motion' || partsRelay)
     && projectStage !== PAUSED_STAGE && !stale('parts') && isObject(project.current) && isObject(project.current.parts)
     ? currentPartsSnapshotMove(dir, project, now) : undefined;
   if (result.stage !== PAUSED_STAGE && pendingMembership) {

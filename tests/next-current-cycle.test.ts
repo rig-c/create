@@ -565,7 +565,7 @@ if (process.argv[2] === '--render-picked-candidate') {
     writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
 
     const before = retainMove(next());
-    expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
+    expect(before?.command).toBe(`(cd ${shellWord(dir)} && bun x --no-install rig-create advance rigging ${shellWord(dir)} --retain-parts-check evidence/parts-check.json)`);
     appendFileSync(part, Buffer.of(0));
     const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
     const stdout = next();
@@ -579,10 +579,8 @@ if (process.argv[2] === '--render-picked-candidate') {
       if (!(error instanceof Refusal)) throw error;
       refusal = error;
     }
-    expect(refusal).toMatchObject({
-      code: 'PLANNED_STEP_INCOMPLETE',
-      message: expect.stringContaining('The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.'),
-    });
+    expect(refusal?.code).toBe('PLANNED_STEP_INCOMPLETE');
+    expect(refusal?.message).toContain('The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.');
     const copiedNext = refusal?.message.split('\n').at(-1)?.trim();
     if (!copiedNext) throw new Error('advance omitted the runnable next remedy');
     expect(copiedNext).toBe(`(cd ${shellWord(dir)} && bun x --no-install rig-create next ${shellWord(dir)})`);

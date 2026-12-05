@@ -162,7 +162,9 @@ test.each([
 });
 
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
-function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts' | null, at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
+function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts' | null, at: string,
+  parts: JsonObject | null = null, shown?: JsonObject, comment: JsonObject = { text: 'Keep the displayed synthetic pose.' },
+): string {
   const projectHash = binding(dir, 'project.json').sha256;
   const bytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA, kind: 'comments', at,
@@ -175,7 +177,7 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
       direction: null, optionSet: null, appliedResult: null, plan: null, parts,
       ...(shown ? { files: [shown] } : {}),
     },
-    value: { comments: [{ text: 'Keep the displayed synthetic pose.' }] },
+    value: { comments: [comment] },
   });
   const act = decodeReviewAct(bytes, 'comments');
   const digest = sha256(bytes);
@@ -185,7 +187,7 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
   return digest;
 }
 
-function keepComment(actSha: string): JsonObject {
+function keepComment(actSha: string) {
   return { comment: 0, act_sha256: actSha, by: 'agent', at: NOW, after: [], no_change: true,
     reason: 'The owner confirmed the displayed synthetic result.' };
 }
@@ -548,12 +550,68 @@ test.each(['names', 'png', 'manifest', 'historical', 'unsigned publication'] as 
   expect(expectParity(dir, [PARTS_PUBLICATION]).refusals[0]?.message).toContain(`signed Parts publication ${publication}`);
 }, 30_000);
 
-test('#1486 handoff and check key an unapproved no-change closure on its writer, not its date', () => {
+test('#1543 a stored plain remark closes without an owner-reply warning', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 10_000).toISOString());
+  const closure = keepComment(actSha);
+  project.comment_closures = [closure];
+  save(file, project);
+  const bytes = readFileSync(file);
+
+  expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([]);
+  const handedOff = cli(dir, 'handoff', '--json');
+  expect(handedOff.code, handedOff.stderr).toBe(0);
+  expect(JSON.parse(handedOff.stdout)).not.toHaveProperty('warnings');
+  const next = cli(dir, 'next', '--json');
+  expect(next.code, next.stderr).toBe(0);
+  expect(JSON.parse(next.stdout)).toMatchObject({ comments: [expect.objectContaining({ comment: 0, closed: true })] });
+  const replay = cli(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change', '--reason', String(closure.reason));
+  expect(replay.code, replay.stderr).toBe(0);
+  expect(readFileSync(file)).toEqual(bytes);
+}, 15_000);
+
+test('#1543 a stored anchored comment keeps its legacy no-change warning', () => {
+  const dir = currentProject();
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 10_000).toISOString(), null, undefined, {
+    text: 'Here on the displayed rig.',
+    anchor: {
+      id: 'rig-location', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
+      category: 'defect', context: { mode: 'setup', tab: 'view', part: 'face' },
+    },
+  });
+  project.comment_closures = [keepComment(actSha)];
+  save(file, project);
+  const bytes = readFileSync(file);
+  const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
+
+  const checked = checkedWithoutRefusals(dir);
+  expect(findingKeys(checked.warnings)).toEqual([finding]);
+  expect(checked.comments).toMatchObject([{ comment: 0, closed: true }]);
+  const json = cli(dir, 'handoff', '--json');
+  expect(json.code, json.stderr).toBe(0);
+  expect(findingKeys(JSON.parse(json.stdout).warnings)).toEqual([finding]);
+  const text = cli(dir, 'handoff');
+  expect(text.code, text.stderr).toBe(0);
+  expect(text.stdout).not.toContain('comments[0] closed by agent');
+  expect(readFileSync(file)).toEqual(bytes);
+}, 15_000);
+
+test('#1486 a stored explicit correction keeps its legacy no-change warning and refuses invalid relays', () => {
   const dir = currentProject();
   const file = join(dir, 'project.json');
   const project = load(file);
   const commentAt = Date.parse(NOW) - 10_000;
-  const actSha = retainComment(dir, project, 'rig', new Date(commentAt).toISOString());
+  const actSha = retainComment(dir, project, 'rig', new Date(commentAt).toISOString(), null, undefined, {
+    text: 'Adjust the displayed synthetic pose.',
+    anchor: {
+      id: 'rig-placement', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
+      category: 'defect', context: { correction: { path: 'described', selector: { kind: 'rig', stage: 'rig-review', version: 1 } } },
+    },
+  });
   // An earlier writer stored no owner-reply fields; it warns even after any cutoff hour.
   const earlier = { ...keepComment(actSha), at: new Date(commentAt + 5_000).toISOString() };
   const finding = { code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]' };
@@ -594,6 +652,11 @@ test('#1486 handoff and check key an unapproved no-change closure on its writer,
   save(file, project);
   expect(findingKeys(checkedWithoutRefusals(dir).warnings)).toEqual([finding]);
   expect(cli(dir, 'handoff', '--json').code).toBe(0);
+  const bytes = readFileSync(file);
+  const replay = cli(dir, 'comment', '--close', '0', '--act-sha256', actSha, '--no-change', '--reason', String(earlier.reason));
+  expect(replay.code, replay.stderr).toBe(1);
+  expect(replay.stderr).toContain(finding.code);
+  expect(readFileSync(file)).toEqual(bytes);
 }, 15_000);
 
 test('#1487 a stored composition pick is keyed on the options writer stamp, not its date', () => {
@@ -1090,7 +1153,8 @@ test.each([
   const blocked = cli(dir, ...close, ...repairArgs);
   expect(blocked.code, blocked.stderr).toBe(1);
   expect(blocked.stderr).toContain(code);
-  const badRepair = noChange ? ['--no-change', '--reason', 'No owner reply.'] : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
+  const badRepair = noChange ? ['--no-change', '--reason', 'Incomplete owner reply.', '--answers-comment', actSha]
+    : ['--after', `${shownPath}=${sha256('wrong bytes')}`];
   const rejected = cli(dir, ...close, '--replaces', '0', ...badRepair);
   expect(rejected.code, rejected.stderr).toBe(1);
   expect(rejected.stderr).toContain(noChange ? 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' : 'COMMENT_CLOSURE_INVALID');

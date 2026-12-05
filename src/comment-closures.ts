@@ -270,6 +270,31 @@ function noChangeOwnerMessage(path: string, detail: string, close: string): stri
 
 const ownerReplyFields = ['answers_comment', 'owner_words', 'said_at', 'relayed_by', 'source'];
 
+function requiresNoChangeOwnerReply(entry: JsonObject): boolean {
+  // A Review pin is meaningful even without a carrier or explicit correction.
+  // A correction in anchor.context also makes the anchor non-empty.
+  return asArray(entry.carriers).length > 0 || asArray(entry.comments).some(row =>
+    isObject(row) && isObject(row.anchor) && Object.keys(row.anchor).length > 0);
+}
+
+function isAgentNoChange(row: JsonObject): boolean {
+  return row.no_change === true && row.by === 'agent' && ownerReplyFields.every(key => !(key in row));
+}
+
+/** Text for active agent closures, resolved from the same rows the acceptance references. */
+export function agentCommentClosureLines(project: JsonObject): string[] {
+  const closures = asArray(project.comment_closures).filter(isObject);
+  const superseded = new Set(closures.map(row => row.replaces));
+  return asArray(project.comment_closures).flatMap((row, index) => {
+    if (!isObject(row) || !isAgentNoChange(row) || superseded.has(index) || typeof row.comment !== 'number') return [];
+    const entry = asArray(project.comments)[row.comment];
+    if (!isObject(entry) || requiresNoChangeOwnerReply(entry)) return [];
+    const words = asArray(entry.comments).filter(isObject)
+      .flatMap(comment => typeof comment.text === 'string' ? [JSON.stringify(comment.text)] : []);
+    return [`  comments[${row.comment}] closed by agent: ${words.join(', ')} — ${String(row.reason)}`];
+  });
+}
+
 function noChangeOwnerProblem(row: JsonObject, comment: JsonObject): string | undefined {
   if (ownerChatAuthorityFinding(row, 'owner reply', row.owner_words) || String(row.by).trim().toLowerCase() === 'agent') {
     return 'no-change needs the owner’s attributed reply';
@@ -414,13 +439,12 @@ export function checkCommentClosures(
       const kind = marked ? undefined : viewedCurrentOutput(source);
       const closureAt = clock(row.at);
       const legacyWarnings: Finding[] = [];
-      if (row.no_change === true) {
+      if (row.no_change === true && !(isAgentNoChange(row) && !requiresNoChangeOwnerReply(entry))) {
         const detail = noChangeOwnerProblem(row, entry);
         if (detail) {
           const code = COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
           const message = noChangeOwnerMessage(path, detail, closeCommand(dir, row.comment, row.act_sha256, prior));
-          // Only the owner-reply writer stamps these fields or a `by` other than agent. Earlier writers
-          // stored `by: 'agent'` and no reply fields, so such a closure warns at any date.
+          // An earlier agent-only closure that needs a reply still warns unless it replaced a stamped closure.
           if (writing || prior !== undefined || row.by !== 'agent' || ownerReplyFields.some(key => key in row)) refuse(code, message);
           legacyWarnings.push({ code, path, message });
         }
@@ -544,11 +568,12 @@ export function prepareCommentClosure(
       if (!(error instanceof Refusal)) throw error;
       refuse(COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, noChangeOwnerMessage(path, error.message, close));
     }
-    if (!chat) {
+    if (chat) {
+      const { at: _writeTime, ...record } = chat;
+      relay = { ...record, answers_comment: input.ownerOptions['--answers-comment'] ?? null };
+    } else if (input.by !== 'agent' || Object.keys(input.ownerOptions).length !== 0) {
       refuse(COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED, noChangeOwnerMessage(path, 'no-change needs the owner’s attributed reply', close));
     }
-    const { at: _writeTime, ...record } = chat;
-    relay = { ...record, answers_comment: input.ownerOptions['--answers-comment'] ?? null };
   }
 
   const responseScopeRequired = !input.noChange && (!replay || existing.response_scope_required === true);
@@ -628,11 +653,14 @@ export interface CommentActMove {
   readonly act: string;
 }
 
-function commentCloseMoves(dir: string, view: NextComment, quote: (value: string) => string, replaces?: number): CommentActMove[] {
+function commentCloseMoves(
+  dir: string, view: NextComment, quote: (value: string) => string, replaces?: number, replyOptional = false,
+): CommentActMove[] {
   if (view.closed || view.act_sha256 === null) return [];
   if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
   const field = `comments[${view.comment}]`;
-  const [changed, kept] = closureCommands(closeCommand(dir, view.comment, view.act_sha256, replaces, quote), view.act_sha256);
+  const close = closeCommand(dir, view.comment, view.act_sha256, replaces, quote);
+  const [changed, kept] = closureCommands(close, view.act_sha256);
   const move = { role: 'agent' as const, field, awaits: field };
   const action = view.status === 'earlier'
     ? `Check the current output against comment ${view.comment} (project.json.${field}).`
@@ -646,8 +674,10 @@ function commentCloseMoves(dir: string, view: NextComment, quote: (value: string
     act: `${action} ${after}`,
   }, {
     ...move,
-    command: kept,
-    act: `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it.`,
+    command: replyOptional ? `${close} --no-change --reason '<reason>'` : kept,
+    act: replyOptional
+      ? `If the comment asks for no change, record why the output was kept. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
+      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it.`,
   }];
 }
 
@@ -692,7 +722,11 @@ export function withCurrentComments<Report extends {
   const comments = projectCommentViews(dir, project, checked.closed, true);
   if (comments.length === 0) return next;
 
-  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment)));
+  const entries = project.comments;
+  const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => {
+    const entry = entries[view.comment];
+    return commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment), isObject(entry) && !requiresNoChangeOwnerReply(entry));
+  });
 
   const awaits = [...next.awaits];
   for (const move of actMoves) {

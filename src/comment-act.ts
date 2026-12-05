@@ -31,7 +31,7 @@ import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
 const CLOSE_USAGE = 'rig-create comment --close <index> [<dir>] --act-sha256 <sha256> [--replaces <closure-index>]';
 const CHANGED_FILES_USAGE = `${CLOSE_USAGE} --after <path>=<sha256>... [--reason <text> | --reason-file <file>] [--by agent] [--json]`;
-const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) ${COMMENT_NO_CHANGE_RELAY} [--json]`;
+const NO_CHANGE_USAGE = `${CLOSE_USAGE} --no-change (--reason <text> | --reason-file <file>) [${COMMENT_NO_CHANGE_RELAY}] [--json]`;
 
 export const COMMENT_HELP = `comment:
   rig-create comment --from-review <actId> [<dir>] [--config <path> | --candidate-job <id>] [--json]
@@ -46,7 +46,7 @@ export const COMMENT_HELP = `comment:
     Records a comment_closures[] entry binding comments[<index>], its retained act sha256, and the
     content hashes of the files changed in response. Use --replaces to replace a refused stamped closure.
   ${NO_CHANGE_USAGE}
-    Relays the owner's reply to this exact comment and records the reason for keeping the output as is.`;
+    Records why the output was kept. Relay the owner's reply for any pin, edit or correction in the comment act.`;
 
 export interface CommentHooks {
   /** Test adapter for the finalized act fetch; decoding and identity checks still apply. */

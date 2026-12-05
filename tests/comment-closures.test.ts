@@ -164,6 +164,14 @@ function ingestComment(dir: string, act: JsonObject): string {
   return String(receipt!.sha256);
 }
 
+function withExplicitCorrection(act: JsonObject, text: string): JsonObject {
+  obj(act.value).comments = [{ text, anchor: {
+    id: 'rig-placement', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
+    category: 'defect', context: { correction: { path: 'described', selector: { kind: 'rig', stage: 'rig-review', version: 1 } } },
+  } }];
+  return act;
+}
+
 function expectRefusedByteIdentical(dir: string, fn: () => unknown, expectedCode: string): Refusal {
   const before = readFileSync(join(dir, 'project.json'));
   let caught: unknown;
@@ -268,9 +276,10 @@ test('#1425 a rig rebuild leaves its change request awaited until closure', () =
   const modelPath = 'outputs/rig/check/build/skeleton.model.json';
   const hash = (path: string) => sha256(readFileSync(join(dir, path)));
   const before = hash(modelPath);
-  const act = buildCommentAct(dir, { modelPath, modelSha: before,
+  const text = 'Move the body bone two pixels right.';
+  const act = withExplicitCorrection(buildCommentAct(dir, { modelPath, modelSha: before,
     manifestPath, manifestSha: hash(manifestPath), partImage, partSha: hash(`${parts}/${partImage}`) },
-    'rig-change-request', 'Move the body bone two pixels right.');
+    'rig-change-request', text), text);
   const bytes = JSON.stringify(act);
   expect(ingestReviewComment(dir, { actId: String(act.actId), json: true }, testClock.now(), { fetch: () => ({ bytes }) }, {
     transport: () => ({ origin: ORIGIN, jobId: JOB, actId: String(act.actId), fetchCapability: 'synthetic-read-grant' }),
@@ -1175,11 +1184,8 @@ test('#1543 a plain remark closes without a second owner reply', () => {
 
 test('#1486 no-change requires the owner’s later reply to the same explicit correction', () => {
   const dir = currentCommentExample();
-  const correction = buildRecordedRigComment(dir, 'explicit-correction', 'Adjust the face placement.');
-  obj(correction.value).comments = [{ text: 'Adjust the face placement.', anchor: {
-    id: 'face-placement', frameStart: 0, frameEnd: 0, target: { kind: 'rig', name: 'synthetic-package' },
-    category: 'defect', context: { correction: { path: 'described', selector: { kind: 'rig', stage: 'rig-review', version: 1 } } },
-  } }];
+  const text = 'Adjust the face placement.';
+  const correction = withExplicitCorrection(buildRecordedRigComment(dir, 'explicit-correction', text), text);
   const actSha = ingestComment(dir, correction);
   expect(obj(arr(load(dir).comments)[0]).comments).toEqual(obj(correction.value).comments!);
   const otherSha = ingestComment(dir, buildRecordedRigComment(dir, 'another-comment', 'Adjust the head placement.'));

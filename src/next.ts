@@ -6,7 +6,8 @@ import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUI
 import { pendingCandidateComments } from './candidate-command.ts';
 import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
 import { RIG_TYPES } from './cg-gates.ts';
-import { MESHES_KEY_HINT } from './meshes-bust.ts';
+import { answerValueCandidates } from './answer-value-candidates.ts';
+import { BUST_DEFAULT, MESHES_KEY_HINT, MESHES_WAYPOINT } from './meshes-bust.ts';
 import { composableOptions, type ComposeValueSpec } from './compose-value.ts';
 import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
@@ -1651,7 +1652,20 @@ function assemblePreparation(project: JsonObject, fullMissing: boolean, head: bo
   return steps;
 }
 
-function rigPreparation(spec: JsonObject | undefined, parts: string, source: string): string[] {
+function bustExclusionReason(item: Item | undefined): string | undefined {
+  if (item === undefined) return;
+  const { state } = item;
+  if (state.state !== 'user' && state.state !== 'delegated') return;
+  const bust = answerValueCandidates(state.answer, item.path)
+    .filter(candidate => state.state === 'user' || candidate.kind !== 'value')
+    .map(({ value }) => isObject(value) ? value.bust : undefined)
+    .findLast(value => value === BUST_DEFAULT || (isObject(value) && value.excluded === true
+      && typeof value.reason === 'string' && value.reason.trim() !== ''));
+  if (isObject(bust) && typeof bust.reason === 'string') return bust.reason;
+}
+
+function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | undefined,
+  config: string, parts: string, source: string): string[] {
   const steps: string[] = [];
   const assemble = isObject(spec?.assemble) ? spec.assemble : undefined;
   const base = [
@@ -1663,15 +1677,29 @@ function rigPreparation(spec: JsonObject | undefined, parts: string, source: str
     steps.push(`Start the separate rig config from the recorded Parts assembly config and carry over ${base.join(', ')} (${PARTS_AUTHORING}, §3).`);
   }
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
+  const constraintStep = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject)
+    .find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
+  const draftPhysics = constraintStep?.physics_required === true
+    && !asArray(spec?.constraints).some(value => isObject(value) && value.type === 'physics');
   if (sections.length > 0) {
     steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into a separate rig config. Use that file for rig --config.`);
-    steps.push('For a chest-holding torso, use --bust-landmarks <file> with the owner’s landmarks when keeping the bust. If the meshes decision excludes it, replace that flag and its argument with --no-bust "<reason>" using the recorded reason.');
+  }
+  if (draftPhysics) {
+    steps.push(`Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth ${shellWord(config)} and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (${PARTS_AUTHORING}, §3, “Recipe: cloth and hair that answer the world”).`);
   }
   if (spec?.bones === undefined) {
     steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);
   }
-  if (sections.length > 0) {
-    steps.push(`rig-parts propose --parts ${parts} --source ${source} --out '<new-proposal-folder>' --bust-landmarks '<file>'`);
+  if (sections.length > 0 || draftPhysics) {
+    const meshes = collectItems(project, { collection: loadCollection(dir, project) }).find(item => item.id === MESHES_WAYPOINT);
+    const reason = bustExclusionReason(meshes);
+    if (reason === undefined) {
+      steps.push('For a kept bust, start with the owner’s supplied rig-pixel landmarks (apex_r, apex_l and optional cleavage). To build for Review before those points are available, use a temporary --no-bust "<reason>" draft and state why the draft omits the bust.');
+      steps.push(`With the owner’s chest-landmark comment on a published rig in Review (rig-review/act@10, chest-landmarks carrier), run \`rig-parts bust-landmarks --from-act '<act.json>' --parts ${parts} --config ${shellWord(config)} --out '<file>'\` from the project root using the retained act and its matching rig config. Keep the provenance sidecar beside the landmarks. Apply a pending shape with the recorded-rig correction’s in-place propose --write-config before using this draft command.`);
+    }
+    const bust = reason === undefined ? "--bust-landmarks '<file>'" : `--no-bust ${shellWord(reason)}`;
+    const cloth = draftPhysics ? ` --cloth ${shellWord(config)}` : '';
+    steps.push(`rig-parts propose --parts ${parts} --source ${source} --out '<new-proposal-folder>' ${bust}${cloth}`);
   }
   return steps;
 }
@@ -1790,7 +1818,7 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
     const move = producer(`rig-parts rig --config ${shellWord(config)} --parts ${parts} --out ${from}`,
       splitOnly && config !== candidate
         ? 'Supply a rig config whose assembly settings and part mappings fit the recorded Parts. Check the staged rig against the same Parts, then record the green rig.'
-        : rigPreparation(spec, parts, source).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
+        : rigPreparation(dir, project, spec, config, parts, source).join('\n') || 'Build the staged rig from the recorded parts and authored rig spec.');
     return spec ? withAdvice(move, candidate, spec) : move;
   }
   const spec = projectConfig(dir, staged.config);

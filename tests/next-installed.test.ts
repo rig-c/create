@@ -200,6 +200,13 @@ function stagedProject({ recordedLayers = false } = {}): { root: string; dir: st
   return { root, dir, env: pureShellEnv() };
 }
 
+/** A copied command records at the real clock, so its result is read by a CLI on the real clock. */
+function nextAfterReplay(dir: string, cwd: string, env: Record<string, string>) {
+  const next = run([process.execPath, CLI, 'next', dir, '--json'], cwd, env);
+  expect(next.code, next.stderr).toBe(0);
+  return JSON.parse(next.stdout) as NextReport;
+}
+
 function partsMove(dir: string, env: Record<string, string>) {
   const next = cli(['next', dir, '--json'], dirname(dir), env);
   expect(next.code, next.stderr).toBe(0);
@@ -253,7 +260,7 @@ test('a copied stale Parts command checks and records from the bound assemble in
   expect(replay.stdout).toContain('record parts: outputs/parts recorded');
   expect(readFileSync(join(dir, manifest))).toEqual(parts);
   expect(readFileSync(recordPath)).not.toEqual(before);
-  const final = JSON.parse(cli(['next', dir, '--json'], root, env).stdout) as NextReport;
+  const final = nextAfterReplay(dir, root, env);
   expect(final.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }));
   expect(existsSync(join(dir, stage))).toBe(false);
 }, 120_000);
@@ -332,9 +339,7 @@ test('a copied stale Parts command records an option-like config filename', () =
   expect(replay.code, replay.stdout + replay.stderr).toBe(0);
   expect(replay.stdout).toContain('record parts: outputs/parts recorded');
   expect(builtFrom()).toContainEqual(expect.objectContaining({ path: filename }));
-  const next = cli(['next', dir, '--json'], dir, env);
-  expect(next.code, next.stderr).toBe(0);
-  const report = JSON.parse(next.stdout) as NextReport;
+  const report = nextAfterReplay(dir, dir, env);
   expect(report.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' }));
 }, 120_000);
 

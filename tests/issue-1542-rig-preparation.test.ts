@@ -410,7 +410,9 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
 
   const render = renderedProducer(project, 'current.motion', 'rigc render');
   const renderCommand = `(cd ${shellWord(dir)} && rigc render --candidate outputs/rig/check/build --out outputs/motion.next --animation idle --fps '<frames-per-second>')`;
-  const renderAct = 'Render the recorded rig at the requested sample rate (if declaring a loop-seam budget in specs/motion/loop-seam.json, write it first so next adds --loop-seam-bar and --loop-seam-cap), then record the staged motion. --max defaults to 256 pixels on the long side. Fill <frames-per-second> with the fps from the motion plan file plans/motion.md or the notes in proposal.json in the rig-parts propose --out folder (look for “once per ... idle at ... fps”).';
+  const renderAct = 'Render the recorded rig at the requested sample rate (if declaring a loop-seam budget in specs/motion/loop-seam.json, write it first so next adds --loop-seam-bar and --loop-seam-cap), then record the staged motion.'
+    + ' For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.'
+    + ' --max defaults to 256 pixels on the long side. Fill <frames-per-second> with the fps from the motion plan file plans/motion.md or the notes in proposal.json in the rig-parts propose --out folder (look for “once per ... idle at ... fps”).';
   expect(render.move.command).toBe(renderCommand);
   expect(render.move.act).toBe(renderAct);
   expect(render.text).toBe(`  [producer] (current.motion -> current.motion) ${renderCommand.replace('&& rigc', '&& bun x --no-install rigc')}\n    ${renderAct}`);

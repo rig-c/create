@@ -1180,6 +1180,9 @@ test('#1543 a plain remark closes without a second owner reply', () => {
   const handoff = runCommentCli(['handoff', dir]);
   expect(handoff.code, handoff.stderr).toBe(0);
   expect(handoff.stdout).toContain(`comments[0] closed by agent: "${text}" — ${reason}`);
+  const jsonHandoff = runCommentCli(['handoff', dir, '--json']);
+  expect(jsonHandoff.code, jsonHandoff.stderr).toBe(0);
+  expect(JSON.parse(jsonHandoff.stdout)).not.toHaveProperty('comment_dispositions');
 });
 
 test('#1486 no-change requires the owner’s later reply to the same explicit correction', () => {

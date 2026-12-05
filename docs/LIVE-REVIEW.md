@@ -48,8 +48,8 @@ remark without an edit or correction, the reply is optional. The agent
 can record the reason for keeping the output using `--no-change`.
 New acceptances with closed comments carry `comment_dispositions`, listing
 each comment, its retained act SHA-256, the closure index and its disposition.
-The acceptance summary and handoff show the original words and the agent’s
-reason for agent-closed remarks.
+The acceptance summary and text handoff show the original words and the
+agent’s reason for agent-closed remarks.
 
 The current selector publishes `review-live.json` with `subjects: []`.
 A missing or invalid recorded output refuses before publishing. `record`

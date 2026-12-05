@@ -265,7 +265,6 @@ interface CurrentHandoff {
   readonly measured?: readonly (PassingBar | MeasuredSway)[];
   readonly unmeasured?: readonly UnmeasuredRow[];
   readonly not_applicable?: readonly NotApplicableRow[];
-  readonly comment_dispositions?: readonly string[];
 }
 
 export type Handoff = (NumberedHandoff & { readonly record?: undefined }) |
@@ -354,20 +353,28 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const newSkips = swaySkips.filter(skip => !storedRows?.some(row => matchesSway(row, skip)));
   const unmeasured = newSkips.length === 0 ? storedRows : [...(storedRows ?? []), ...newSkips];
   const measured = [...collectPassingBars(dir, project, includeDirection), ...measuredVisibleSway(dir, project, includeDirection)];
-  const comments = agentCommentClosureLines(project);
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
     ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }),
-    ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }),
-    ...(comments.length ? { comment_dispositions: comments } : {}) };
+    ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }) };
+}
+
+interface HandoffOptions {
+  includeInputCoverageWarnings?: boolean;
+  includeLiveReviewComments?: boolean;
+  onGeneratorProvenance?: (notice: string) => void;
 }
 
 /**
  * Read the current or numbered rig post work may run on.
  * A numbered caller can require a particular version with `rig`.
  */
-export function handoff(projectDirArg: string, rig: number | null, now: number,
-  { includeInputCoverageWarnings = false, includeLiveReviewComments = true, onGeneratorProvenance }:
-  { includeInputCoverageWarnings?: boolean; includeLiveReviewComments?: boolean; onGeneratorProvenance?: (notice: string) => void } = {}): Handoff {
+export function handoff(projectDirArg: string, rig: number | null, now: number, options: HandoffOptions = {}): Handoff {
+  return readHandoff(projectDirArg, rig, now, options);
+}
+
+function readHandoff(projectDirArg: string, rig: number | null, now: number,
+  { includeInputCoverageWarnings = false, includeLiveReviewComments = true, onGeneratorProvenance }: HandoffOptions,
+  onCurrentProject?: (project: JsonObject) => void): Handoff {
   const dir = resolve(projectDirArg);
   const file = join(dir, 'project.json');
   if (!existsSync(file)) refuse('PROJECT_JSON_MISSING', `${file} does not exist; run in a project folder or name one`);
@@ -386,7 +393,9 @@ export function handoff(projectDirArg: string, rig: number | null, now: number,
     const checked = checkProject(dir, record, { now, readOnly: true, includeLiveReviewComments });
     const first = checked.refusals[0];
     if (first) throw new HandoffCheckRefusal(checked, first);
-    return currentHandoff(dir, record, now, checked, includeInputCoverageWarnings);
+    const result = currentHandoff(dir, record, now, checked, includeInputCoverageWarnings);
+    onCurrentProject?.(record);
+    return result;
   }
   assertDraftHasRig(assembleOnlyDraftTarget(record, rig), 'project.json.versions');
   assertCorrectionApproval(dir, record, RIG_REVIEW, now);
@@ -462,9 +471,12 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
     refuse('HANDOFF_RIG_INVALID', `--rig takes a rig version number, got ${requested}`, USAGE_EXIT);
   }
   let h: Handoff;
+  let currentProject: JsonObject | undefined;
   const diagnostics: string[] = [];
   try {
-    h = handoff(dir, rig, now, { includeInputCoverageWarnings: json, onGeneratorProvenance: notice => diagnostics.push(notice) });
+    h = readHandoff(dir, rig, now,
+      { includeInputCoverageWarnings: json, onGeneratorProvenance: notice => diagnostics.push(notice) },
+      json ? undefined : project => { currentProject = project; });
   } catch (error) {
     if (!(error instanceof HandoffCheckRefusal)) throw error;
     const { project_dir, refusals, warnings } = error.report;
@@ -490,7 +502,7 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
       }),
       ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>
         `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : []),
-      ...(h.comment_dispositions ?? [])].join('\n'),
+      ...(currentProject ? agentCommentClosureLines(currentProject) : [])].join('\n'),
     exit: 0,
   };
   const still = h.still;

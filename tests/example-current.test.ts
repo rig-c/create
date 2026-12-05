@@ -17,7 +17,7 @@ import { signoffCommand } from '../src/signoff.ts';
 import { ADVANCE_ACCEPTED_SINCE } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { isUnmeasuredRow } from '../src/unmeasured.ts';
-import { directionPublicationMove, withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
+import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { consumerOnlyTest } from './consumer-only.ts';
 import { arr, copyLegacyCurrentExample, obj } from './fixtures.ts';
 import { unstampPartsInput } from './helpers.ts';
@@ -251,20 +251,36 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
     cpSync(retained, dir, { recursive: true });
     signHistoricalInterview(dir, now - 1000);
     const original = read();
+    const accepted = obj(arr(original.advances).at(-1));
+    expect(accepted).toMatchObject({ plan_evidence: expect.any(Array), plan_evidence_stamp: expect.any(Object) });
     const plan = 'specs/revised-parts.md';
     writeFileSync(join(dir, plan), 'Synthetic revised parts plan.\n');
     expect(planCommand(['propose', 'parts', dir, '--file', plan, '--by', 'agent'], now).exit).toBe(0);
-    expect(interviewCommand(['--check', dir, '--json'], now + 1000).exit).toBe(0);
-    const unpublished = nextProject(dir, now + 1000);
-    expect(unpublished).toMatchObject({
-      stage: 'accepted', accepted: false, refusals: [], awaits: ['current.direction'],
-    });
-    expect(unpublished.moves).toContainEqual(expect.objectContaining({
-      role: 'agent', field: 'current.direction', awaits: 'current.direction',
-      command: directionPublicationMove(dir),
-      act: expect.stringContaining('Publish the recorded direction to Review before advancing to accepted'),
-    }));
-    expect(unpublished.moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
+    const check = interviewCommand(['--check', dir, '--json'], now + 1000);
+    expect(check.exit).toBe(0);
+    const path = `advances[${arr(original.advances).length - 1}].plan_evidence[parts]`;
+    expect(JSON.parse(check.stdout)).toMatchObject({ ok: true, refusals: [], warnings: expect.arrayContaining([
+      expect.objectContaining({ code: 'ADVANCE_ACCEPTED_PLAN_REVISED', path }),
+    ]) });
+    const expectPartsRebuild = () => {
+      const report = nextProject(dir, now + 1000);
+      expect(report.moves.some(move => /^rig-create (handoff|advance accepted) /.test(move.command ?? ''))).toBe(false);
+      expect(report).toMatchObject({ stage: 'accepted', accepted: false, refusals: [] });
+      expect(report.moves).toContainEqual(expect.objectContaining({
+        role: 'producer', field: 'current.parts', command: expect.stringContaining('rig-parts assemble'),
+      }));
+    };
+    expectPartsRebuild();
+
+    // A replacement proposal leaves the original plan file as stamped evidence.
+    const priorPlan = join(dir, 'plans/parts.md');
+    const priorBytes = readFileSync(priorPlan);
+    writeFileSync(priorPlan, 'Unrecorded edit of the previous plan.\n');
+    const drift = checkProject(dir, undefined, { now: now + 1000 });
+    expect(drift.refusals).toContainEqual(expect.objectContaining({ code: 'ADVANCE_ACCEPTED_PLAN_STALE', path }));
+    writeFileSync(priorPlan, priorBytes);
+    expectPartsRebuild();
+
     const tampered = read();
     const signedParts = obj(arr(obj(tampered.interview).step_plans)[0]);
     signedParts.sha256 = '0'.repeat(64);
@@ -273,14 +289,15 @@ test('a revised parts plan keeps its old signatures verifiable and offers a new 
       code: 'SIGNOFF_ANSWERS_STALE', path: `signoffs[${index}].answer_hashes[reference]`,
     }));
     await withPublishedCurrentDirection(dir, now + 1000, () => {
-      expect(nextProject(dir, now + 1000)).toMatchObject({ stage: 'accepted', accepted: false, refusals: [],
-        moves: [expect.objectContaining({ command: expect.stringContaining('rig-create advance accepted') })] });
-      expect(advanceCommand(['accepted', dir], now + 1000).exit).toBe(0);
+      expectPartsRebuild();
+      const before = readFileSync(join(dir, 'project.json'));
+      expect(() => advanceCommand(['accepted', dir], now + 2000)).toThrow(expect.objectContaining({
+        code: 'ADVANCE_ACCEPTED_PLAN_OUTPUT_STALE',
+      }));
+      expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
     });
     expect(read().signoffs).toEqual(original.signoffs!);
-    expect(nextProject(dir, now + 2000)).toMatchObject({
-      stage: 'accepted', accepted: true, moves: [{ command: `rig-create handoff ${dir} --json` }],
-    });
+    expect(arr(read().advances).at(-1)).toEqual(accepted);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

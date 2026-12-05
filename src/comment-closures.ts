@@ -49,8 +49,6 @@ export interface CommentClosure {
   readonly at: string;
   readonly after: CommentFileBinding[];
   readonly response_scope_required?: true;
-  readonly output_change_required?: true;
-  readonly output_change?: OutputChangeProof;
   readonly replaces?: number;
   readonly no_change?: true;
   readonly reason?: string;
@@ -217,21 +215,6 @@ function isRecordedRebuild(
   return asArray(output.files).some(file => isObject(file) && file.path === binding.path && file.sha256 === binding.sha256);
 }
 
-interface OutputChangeProof extends CommentFileBinding {
-  readonly built_at: string;
-  readonly inputs_sha256: string;
-}
-
-function inputOnlyKind(source: JsonObject | undefined, after: readonly CommentFileBinding[]): CurrentPublicationOutput | undefined {
-  const kind = viewedCurrentOutput(source);
-  if (kind && after.length && after.every(binding => !binding.path.startsWith(`${outputRoot(kind)}/`))) return kind;
-}
-
-function recordedOutput(project: JsonObject, kind: CurrentPublicationOutput): JsonObject | undefined {
-  const node = isObject(project.current) ? project.current[kind] : undefined;
-  if (isObject(node)) return node;
-}
-
 function containsBinding(rows: Json | undefined, binding: CommentFileBinding): boolean {
   return asArray(rows).some(row => isObject(row) && row.path === binding.path && row.sha256 === binding.sha256);
 }
@@ -246,37 +229,20 @@ function comparableArtifact(kind: CurrentPublicationOutput, path: string): boole
       || (kind === 'direction' && path === `${root}/scene.json`));
 }
 
-function proveInputResponse(
+function recordedOutputChanged(
   dir: string, project: JsonObject, kind: CurrentPublicationOutput, entry: JsonObject,
-  after: CommentFileBinding[], now: number,
-): OutputChangeProof | undefined {
-  const node = recordedOutput(project, kind);
-  if (!node || typeof node.at !== 'string' || !(clock(entry.at) < clock(node.at) && clock(node.at) <= now)
-    || !after.every(binding => containsBinding(node.built_from, binding))) return;
-  const files = new Map(asArray(node.files).filter(isObject).map(file => [file.path, file.sha256]));
-  for (const before of readSawBindings(entry) ?? []) {
-    if (!comparableArtifact(kind, before.path)) continue;
-    const hash = files.get(before.path);
-    if (hex64(hash) && hash !== before.sha256 && diskFileSha256(dir, before.path) === hash) {
-      return { path: before.path, sha256: hash, built_at: node.at, inputs_sha256: sha256(JSON.stringify(after)) };
-    }
-  }
-}
-
-function validOutputChange(
-  project: JsonObject, kind: CurrentPublicationOutput, proof: Json | undefined, original: ReadonlyMap<string, string>,
-  after: CommentFileBinding[], commentAt: number, closureAt: number,
+  after: readonly CommentFileBinding[], now: number,
 ): boolean {
-  if (!isObject(proof) || Object.keys(proof).length !== 4 || !literalPath(proof.path) || !hex64(proof.sha256)
-    || !comparableArtifact(kind, proof.path) || !hex64(original.get(proof.path)) || proof.sha256 === original.get(proof.path)
-    || !(commentAt < clock(proof.built_at) && clock(proof.built_at) <= closureAt)
-    || proof.inputs_sha256 !== sha256(JSON.stringify(after))) return false;
-  // A subsequent build can replace this inventory. The closure keeps its
-  // original witness and input digest even after the responding build is gone.
-  const node = recordedOutput(project, kind);
-  return !node || node.at !== proof.built_at
-    || (containsBinding(node.files, { path: proof.path, sha256: proof.sha256 })
-      && after.every(binding => containsBinding(node.built_from, binding)));
+  const node = isObject(project.current) ? project.current[kind] : undefined;
+  if (!isObject(node) || !(clock(entry.at) < clock(node.at) && clock(node.at) <= now)
+    || !after.every(binding => containsBinding(node.built_from, binding))) return false;
+
+  const files = new Map(asArray(node.files).filter(isObject).map(file => [file.path, file.sha256]));
+  return (readSawBindings(entry) ?? []).some(before => {
+    if (!comparableArtifact(kind, before.path)) return false;
+    const hash = files.get(before.path);
+    return hex64(hash) && hash !== before.sha256 && diskFileSha256(dir, before.path) === hash;
+  });
 }
 
 function invalid(path: string, detail: string): never {
@@ -375,7 +341,7 @@ export function checkCommentClosures(
   const collect = (path: string, validate: () => void, remedy?: () => string | undefined): void => {
     try { validate(); }
     catch (error) {
-      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode, outputUnchangedCode, COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED].includes(error.code)) throw error;
+      if (!(error instanceof Refusal) || ![invalidCode, unrelatedCode, unattestedCode, COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED].includes(error.code)) throw error;
       const command = remedy?.();
       findings.push({ code: error.code, path, message: command ? `${error.message}\n${command}` : error.message });
     }
@@ -405,8 +371,7 @@ export function checkCommentClosures(
     let repair: { comment: number; digest: string } | undefined;
     collect(path, () => {
       if (!isObject(row)) invalid(path, 'expected a closure object');
-      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', 'response_scope_required',
-        'output_change_required', 'output_change', 'replaces', ...ownerReplyFields]);
+      const allowed = new Set(['comment', 'act_sha256', 'by', 'at', 'after', 'reason', 'no_change', 'response_scope_required', 'replaces', ...ownerReplyFields]);
       if (Object.keys(row).some(key => !allowed.has(key))
         || typeof row.comment !== 'number' || !Number.isSafeInteger(row.comment) || row.comment < 0
         || !hex64(row.act_sha256) || !(clock(row.at) <= now)
@@ -490,20 +455,6 @@ export function checkCommentClosures(
         if (writing || row.response_scope_required === true) refuse(code, message);
         legacyWarnings.push({ code, path: bindingPath,
           message: `project.json.${bindingPath}: an earlier release recorded ${binding.path} as closure evidence for comments[${row.comment}]. Nothing needs doing.` });
-      }
-      const inputKind = inputOnlyKind(source, after);
-      if ('output_change_required' in row || 'output_change' in row || (inputKind && legacyWarnings.length === 0)) {
-        if (!writing && !('output_change_required' in row) && !('output_change' in row)) {
-          legacyWarnings.push({ code: outputUnchangedCode, path,
-            message: `project.json.${path}: an earlier release closed comments[${row.comment}] on input hashes without recording a changed output. The closure stands. Nothing needs doing.` });
-        } else if (!inputKind || row.output_change_required !== true
-          || !validOutputChange(project, inputKind, row.output_change, sawByPath, after, clock(entry.at), closureAt)) {
-          const detail = `project.json.${path}: no verified change to the recorded output seen in comments[${row.comment}]. Rebuild and record a change that reaches the output, or relay the owner's reply.`;
-          if (repair) refuse(outputUnchangedCode, detail);
-          const close = closeCommand(dir, row.comment, row.act_sha256, prior);
-          const [changed, kept] = closureCommands(close, row.act_sha256);
-          refuse(outputUnchangedCode, `${detail}\n  ${changed}\n  ${kept}`);
-        }
       }
       warnings.push(...legacyWarnings);
       if (latest.get(row.comment) === index) closed.add(row.comment);
@@ -601,23 +552,6 @@ export function prepareCommentClosure(
   }
 
   const responseScopeRequired = !input.noChange && (!replay || existing.response_scope_required === true);
-  let outputChange: Pick<CommentClosure, 'output_change_required' | 'output_change'> = {};
-  if (replay) {
-    // An exact retry keeps the witness from the original write, including a
-    // historical closure that predates the output-change stamp.
-    outputChange = {
-      ...('output_change_required' in existing ? { output_change_required: existing.output_change_required as true } : {}),
-      ...('output_change' in existing ? { output_change: existing.output_change as unknown as OutputChangeProof } : {}),
-    };
-  } else if (!input.noChange) {
-    const receipt = commentReceipt(project, input.comment);
-    const entry = asArray(project.comments)[input.comment];
-    const kind = inputOnlyKind(receipt && receiptSource(receipt), parsed);
-    if (kind && isObject(entry)) {
-      const proof = proveInputResponse(dir, project, kind, entry, parsed, now);
-      outputChange = { output_change_required: true, ...(proof ? { output_change: proof } : {}) };
-    }
-  }
   const semantic = {
     comment: input.comment,
     act_sha256: input.actSha256,
@@ -626,7 +560,6 @@ export function prepareCommentClosure(
     after: parsed,
     ...(input.replaces === undefined ? {} : { replaces: input.replaces }),
     ...(responseScopeRequired ? { response_scope_required: true as const } : {}),
-    ...outputChange,
     ...(input.noChange ? { no_change: true as const } : {}),
     ...(input.reason === undefined ? {} : { reason: input.reason }),
   };
@@ -647,6 +580,15 @@ export function prepareCommentClosure(
   const problem = checkCommentClosures(dir, candidate, now, index, true).findings
     .find(finding => input.replaces === undefined || finding.path === path || finding.path === existingPath);
   if (problem) refuse(problem.code, problem.message);
+  const receipt = commentReceipt(project, input.comment);
+  const kind = viewedCurrentOutput(receipt && receiptSource(receipt));
+  const entry = asArray(project.comments)[input.comment];
+  if (kind && isObject(entry) && parsed.length && parsed.every(binding => !binding.path.startsWith(`${outputRoot(kind)}/`))
+    && !recordedOutputChanged(dir, project, kind, entry, parsed, now)) {
+    const [changed, kept] = closureCommands(close, input.actSha256);
+    refuse(outputUnchangedCode, `project.json.${path}: no verified change to the recorded output seen in comments[${input.comment}]. Rebuild and record a change that reaches the output, or relay the owner's reply.\n  ${changed}\n  ${kept}`);
+  }
+
   return { row, index, replay: false };
 }
 
@@ -710,8 +652,7 @@ export function isOpenOutputCommentFinding(finding: Finding): boolean {
 }
 
 export function isCommentClosureWarning(finding: Finding): boolean {
-  return finding.code === unrelatedCode || finding.code === unattestedCode
-    || finding.code === outputUnchangedCode || finding.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
+  return finding.code === unrelatedCode || finding.code === unattestedCode || finding.code === COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED;
 }
 
 export function openOutputCommentFinding(

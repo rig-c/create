@@ -600,7 +600,8 @@ test('#1522 a Direction close accepts a recorded change to the published camera 
   const actSha = ingestComment(dir, act);
 
   const changedInput = { path: input, sha256: writeDiskFile(dir, input, JSON.stringify({ camera: config(2) })) };
-  const changedReport = { path: report, sha256: writeDiskFile(dir, report, JSON.stringify(cameraReport(2))) };
+  const changedReportSha = writeDiskFile(dir, report, JSON.stringify(cameraReport(2)));
+  expect(changedReportSha).not.toBe(reportSha);
   testClock.set(testClock.now() + 1000);
   const project = load(dir);
   obj(project.current).direction = {
@@ -612,7 +613,10 @@ test('#1522 a Direction close accepts a recorded change to the published camera 
     '--after', `${changedInput.path}=${changedInput.sha256}`], testClock.now());
   expect(closed.exit).toBe(0);
   expect(sha256(readFileSync(join(dir, model)))).toBe(modelSha);
-  expect(arr(load(dir).comment_closures)[0]).toMatchObject({ output_change_required: true, output_change: changedReport });
+  expect(arr(load(dir).comment_closures)[0]).toEqual({
+    comment: 0, act_sha256: actSha, by: 'agent', at: testClock.iso(),
+    after: [changedInput], response_scope_required: true,
+  });
 });
 
 test('#1485 an older rig comment cannot close on an unsealed config and can still close with no change', () => {

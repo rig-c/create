@@ -977,13 +977,13 @@ function rigInputClosureFixture() {
     expect(obj(obj(load(file).current).rig).built_from).toContainEqual(binding(dir, RIG_CONFIG));
   };
 
-  return { dir, file, seen, input, closeArgs, afterArg, rebuild };
+  return { dir, file, seen, input, actSha, closeArgs, afterArg, rebuild };
 }
 
 const outputUnchanged = 'COMMENT_CLOSURE_OUTPUT_UNCHANGED';
 
-test('#1522 a whitespace-only rebuild keeps the model and refuses closure without writing', () => {
-  const { dir, file, seen, input, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
+test('#1522 an identical rebuild refuses a new closure and leaves legacy closure readers compatible', () => {
+  const { dir, file, seen, input, actSha, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
   appendFileSync(input, '\n');
   rebuild('outputs/rig.unchanged', COMMAND_NOW - 1_500);
   expect(binding(dir, RIG_MODEL)).toEqual(seen);
@@ -992,10 +992,33 @@ test('#1522 a whitespace-only rebuild keeps the model and refuses closure withou
   expect(unchanged.code, unchanged.stderr).toBe(1);
   expect(unchanged.stderr).toContain(outputUnchanged);
   expect(readFileSync(file)).toEqual(original);
+
+  const historical = load(file);
+  historical.comment_closures = [{
+    comment: 0, act_sha256: actSha, by: 'agent', at: NOW,
+    after: [binding(dir, RIG_CONFIG)], response_scope_required: true,
+  }];
+  save(file, historical);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const planned = cli(dir, 'next', '--json');
+  expect(planned.code, planned.stderr).toBe(0);
+  const next = JSON.parse(planned.stdout) as NextReport;
+  for (const report of [checkReport, handoffReport, next]) {
+    expect((report.warnings ?? []).find(row => row.code === outputUnchanged)).toBeUndefined();
+  }
+  expect(checkReport.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: true }));
+  expect(next.comments).toEqual(checkReport.comments);
+  expect(next.moves.some(move => move.field === 'comments[0]')).toBe(false);
+
+  const stored = readFileSync(file);
+  const replay = cli(dir, ...closeArgs, '--after', afterArg(), '--json');
+  expect(replay.code, replay.stderr).toBe(0);
+  expect(JSON.parse(replay.stdout).replayed).toBe(true);
+  expect(readFileSync(file)).toEqual(stored);
 }, 30_000);
 
-test('#1522 a changed model closes and both readers enforce the retained proof', () => {
-  const { dir, file, seen, input, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
+test('#1522 a changed model closes with the released record shape', () => {
+  const { dir, seen, input, actSha, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
   const config = readFileSync(input, 'utf8');
   const edited = config.replace('"amp": 0.9', '"amp": 1.1');
   expect(edited).not.toBe(config);
@@ -1005,45 +1028,10 @@ test('#1522 a changed model closes and both readers enforce the retained proof',
   expect(changed.sha256).not.toBe(seen.sha256);
   const closed = cli(dir, ...closeArgs, '--after', afterArg(), '--json');
   expect(closed.code, closed.stderr).toBe(0);
-  expect(JSON.parse(closed.stdout).entry).toMatchObject({ output_change_required: true, output_change: changed });
-  expectClean(dir, { record: 'current.rig' });
-
-  const good = load(file);
-  const historical = structuredClone(good);
-  const legacy = obj(arr(historical.comment_closures)[0]);
-  delete legacy.output_change_required;
-  delete legacy.output_change;
-  save(file, historical);
-  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
-  const warning = checkReport.warnings.find(row => row.code === outputUnchanged);
-  expect(warning?.message).toContain('an earlier release');
-  expect(handoffReport.warnings).toContainEqual(warning);
-
-  const damaged = obj(arr(good.comment_closures)[0]);
-  delete damaged.output_change;
-  save(file, good);
-  const path = 'comment_closures[0]';
-  const { refusals, warnings } = expectParity(dir, [{ code: outputUnchanged, path }]);
-  expect(warnings).toContainEqual(expect.objectContaining(OPEN_COMMENT));
-  const planned = cli(dir, 'next', '--json');
-  const next = JSON.parse(planned.stdout) as NextReport;
-  const remedy = next.moves.find(move => move.field === 'comments[0]' && move.command?.includes('--after'))?.command;
-  expect(remedy).toContain('--replaces 0');
-  expect(refusals.find(row => row.code === outputUnchanged)?.message).toContain(remedy!);
-
-  appendFileSync(input, '\n');
-  const damagedBytes = readFileSync(file);
-  const rejected = cli(dir, ...closeArgs, '--replaces', '0', '--after', afterArg());
-  expect(rejected.code, rejected.stderr).toBe(1);
-  expect(rejected.stderr).toContain(outputUnchanged);
-  expect(readFileSync(file)).toEqual(damagedBytes);
-  writeFileSync(input, edited);
-  const runnable = remedy!.replace("'<path>=<sha256>'", shellWord(afterArg()));
-  const repaired = run(['bash', '-ec',
-    'runner=("$1" "$2" "$3"); rig-create() { "${runner[@]}" "$@"; }; eval "$4"',
-    '_', process.execPath, join(import.meta.dir, 'cli-at.ts'), NOW, runnable], dir, {});
-  expect(repaired.code, repaired.stderr).toBe(0);
-  expect(obj(arr(load(file).comment_closures)[1])).toMatchObject({ replaces: 0, output_change: changed });
+  expect(JSON.parse(closed.stdout).entry).toEqual({
+    comment: 0, act_sha256: actSha, by: 'agent', at: NOW,
+    after: [binding(dir, RIG_CONFIG)], response_scope_required: true,
+  });
   expectClean(dir, { record: 'current.rig' });
 }, 30_000);
 

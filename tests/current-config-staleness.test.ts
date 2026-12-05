@@ -154,7 +154,7 @@ test('#1536 next prints a runnable fresh rebuild for a split rig with meshes', (
     expect(move?.command).toBeNull();
     expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
     const printed = printedRigMove(dir);
-    expect(printed).toBe(move?.runnable_command);
+    expect(move?.runnable_command).toBe(printed);
     expect(printed).toContain('bun x --no-install rig-parts rig');
     const result = runPrinted(dir, printed);
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);

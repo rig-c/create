@@ -889,8 +889,8 @@ remove of the step. The acceptance record lists every owner rule in
 `owner_rules`. An active rule shows its outcome. A replaced rule names the
 entry that replaced it. A withdrawn rule cites the owner's words.
 
-[parts-compose]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.77.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-compose]: https://github.com/rig-c/parts/blob/v2.79.0/docs/AUTHORING.md#composing-several-characters-compose-issue-74
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.79.0/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 

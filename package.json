@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@rig-c/core": "3.13.0",
-    "@rig-c/parts": "2.77.0",
+    "@rig-c/parts": "2.79.0",
     "@rig-c/review": "5.7.0"
   },
   "devDependencies": {

@@ -1,18 +1,23 @@
-import { expect, test } from 'bun:test';
-import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
-import { MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
+import { MOTION_SEAMS_INVENTORY, MOTION_SEAMS_REPORT } from '../src/direction-motion-seams.ts';
+import { directionCommand } from '../src/direction-writers.ts';
+import { jobRuntimeExecArgv } from '../src/job-writer.ts';
 import { LOOP_SEAM_REPORT_SINCE } from '../src/motion-loop-seam.ts';
 import { checkProject } from '../src/check.ts';
 import { nextCommand, nextProject } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
+import { recordCommand } from '../src/record.ts';
+import { sceneCommand } from '../src/scene-writers.ts';
 import { shellWord } from '../src/shell-word.ts';
 import { currentTargetFor } from '../src/signoff-target.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { arr, byId, obj } from './fixtures.ts';
-import { tempDir } from './helpers.ts';
+import { run, tempDir } from './helpers.ts';
 
 const policy = { channel_delta: 9, pixels_above: 2, warmup_cap: 6 };
 const flags = ' --loop-seam-bar 9,2 --loop-seam-cap 6';
@@ -31,8 +36,7 @@ function put(dir: string, path: string, value: JsonObject): void {
   writeFileSync(file, JSON.stringify(value));
 }
 
-function postFixture(kind: 'motion' | 'direction', historicalMotion = false, retainDirection = false): string {
-  const dir = tempDir();
+function postFixture(kind: 'motion' | 'direction', historicalMotion = false, retainDirection = false, dir = tempDir()): string {
   cpSync(join(import.meta.dir, '../templates/example-current'), dir, { recursive: true });
   rmSync(join(dir, budgetPath), { force: true });
   const project = JSON.parse(readFileSync(join(dir, 'project.json'), 'utf8')) as JsonObject;
@@ -273,6 +277,81 @@ test('#1073 next passes the declared seam budget to current compose and preserve
   rmSync(join(dir, directionFrom), { recursive: true });
   cpSync(join(dir, directionRoot), join(dir, directionFrom), { recursive: true });
   expect(outputMove(dir, 'direction').command).toContain('rig-create record direction ');
+});
+
+function fractionalIdleFixture(dir: string) {
+  postFixture('direction', true, false, dir);
+  const duration = 80 / 12;
+  const read = (path: string): JsonObject => obj(JSON.parse(readFileSync(join(dir, path), 'utf8')));
+  const env = {
+    ...process.env,
+    PATH: [join(import.meta.dir, '../node_modules/.bin'), dirname(process.execPath), process.env.PATH ?? ''].join(delimiter),
+    // The installed entry points launch Bun through Node. Forward only the source condition.
+    BUN_OPTIONS: jobRuntimeExecArgv().join(' '),
+    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+  };
+  const shell = (command: string) => {
+    const result = run(['/bin/sh', '-c', command], dir, env);
+    expect(result.code, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+  const configPath = 'specs/rig/config.json';
+  const config = read(configPath);
+  const motion = obj(config.motion);
+  motion.duration = duration;
+  obj(arr(motion.tracks)[0]).period = duration;
+  put(dir, configPath, config);
+  put(dir, budgetPath, { channel_delta: 255, pixels_above: 0, warmup_cap: 2 });
+  shell(`rig-parts rig --config ${configPath} --parts outputs/parts/rig --out outputs/rig.next`);
+  shell('rig-parts check --rig outputs/rig.next --parts outputs/parts/rig --source inputs/painting.png '
+    + '--requirements specs/rig/interview-requirements.json --out outputs/rig.next/check --page-edges free --pack-shape polygon --no-extremes');
+  expect(recordCommand(['rig', dir, '--from', 'outputs/rig.next', '--config', configPath], EXAMPLE_NOW - 4_000).exit).toBe(0);
+  shell(`rigc render --candidate outputs/rig/check/build --out ${motionFrom} --animation idle --fps 12 --max 32 --poser core`
+    + ' --loop-seam-bar 255,0 --loop-seam-cap 2');
+  expect(recordCommand(['motion', dir, '--from', motionFrom], EXAMPLE_NOW - 3_000).exit).toBe(0);
+
+  const scenePath = 'specs/direction/compose-scene.json';
+  const scene = read(scenePath);
+  obj(obj(scene.animations).idle).duration = duration;
+  obj(arr(scene.characters)[0]).build = '../../derived/compose-80-frames';
+  put(dir, scenePath, scene);
+  expect(sceneCommand(['stage-compose', dir, '--compose-scene', scenePath], EXAMPLE_NOW - 2_000).exit).toBe(0);
+  expect(sceneCommand(['write', dir, '--compose-scene', scenePath], EXAMPLE_NOW - 2_000).exit).toBe(0);
+  const intentPath = 'specs/direction/intent.json';
+  const intent = read(intentPath);
+  obj(intent.take).duration = duration;
+  put(dir, intentPath, intent);
+  expect(directionCommand(['write', dir, '--file', intentPath], EXAMPLE_NOW - 1_000).exit).toBe(0);
+  return { duration, read, shell };
+}
+
+describe('#1566 walk 9b', () => {
+  let dir: string | undefined;
+  let fixture: ReturnType<typeof fractionalIdleFixture>;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'rig-create-1566-'));
+    fixture = fractionalIdleFixture(dir);
+  }, 30_000);
+  afterAll(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+  test('runs the printed budgeted compose for an 80/12 s idle', () => {
+    if (!dir) throw new Error('the compose fixture was not prepared');
+    const { duration, read, shell } = fixture;
+    const compose = outputMove(dir, 'direction').command;
+    if (compose === null) throw new Error('next did not offer a compose command');
+    expect(compose).toContain(' --loop-seam-bar 255,0 --loop-seam-cap 2 --motion-seams ');
+    const output = / --out (outputs\/direction\.next(?:-[a-f0-9]{64})?) /.exec(compose)?.[1];
+    if (!output) throw new Error(`next did not name a direction staging path: ${compose}`);
+    expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(compose);
+    shell(compose);
+    expect(read(`${output}/check/check.json`)).toMatchObject({
+      PASS: true,
+      loop_seam: { status: 'met', fps: 12, bar: { channelDelta: 255, pixelsAbove: 0 }, cap: 2 },
+    });
+    const inventory = read(`${output}/${MOTION_SEAMS_INVENTORY}`);
+    expect(inventory).toMatchObject({ animation: 'idle', fps: 12, declared_duration: duration, frame_count: 81 });
+    expect(inventory.duration).toBe(Math.fround(duration));
+    expect(outputMove(dir, 'direction').command).toContain('rig-create record direction ');
+  }, 30_000);
 });
 
 test('#1449/#1495 next qualifies seamless-loop claims for an unbudgeted physics-on compose', () => {

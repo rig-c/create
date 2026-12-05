@@ -9,13 +9,13 @@
     "kind": "current-rig",
     "target": {
       "subject": "current.rig",
-      "record_sha256": "305cd49a019f84b94da52eb6e20a983671ffc06b5bbee18ddab7c71613e81d64",
+      "record_sha256": "a84377ccf91d9a0458a248e88cd22660dfe562eadbdaa30334f2c6aa058848fc",
       "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
     },
     "signoff_at": "2026-12-04T12:00:22.000Z",
     "run": {
       "path": "outputs/rig/run.json",
-      "sha256": "8a71bcfa87ab7c8c1ca856da2aa0c5fb925b99a71dbac317af2ee1ff7e447dac"
+      "sha256": "589ab6db2716a506306dcd6a9582b1731e0dbba06f9883650adeea261879e4b3"
     },
     "config": {
       "path": "specs/rig/config.json",

@@ -3,6 +3,7 @@
  "animation": "idle",
  "fps": 1,
  "duration": 4,
+ "declared_duration": 4,
  "frame_count": 5,
  "frames": [
   {

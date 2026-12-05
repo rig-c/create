@@ -256,6 +256,25 @@ function rebuildCheckArgs(root: string, rig: string, receipt: string, record: Js
   return args;
 }
 
+function boundSplitCheck(root: string, node: JsonObject, rig: JsonObject) {
+  const receipt = `${RIG_ROOT}/${CHECK_RUN}`;
+  const rebuild = isObject(node.rebuild) ? node.rebuild : undefined;
+  const [entry, ...others] = asArray(rebuild?.runs);
+  if (rebuild?.recorded !== true || others.length || !isObject(entry) || entry.path !== receipt || entry.spec !== 'rig-run/2') {
+    throw new Error(`${receipt} has no recorded split check recipe`);
+  }
+  const { bytes } = boundRun(root, 'rig', node, entry);
+  const { record: check } = validateRunRecord(bytes, receipt, { specs: ['rig-run/2'] });
+  if (!isDeepStrictEqual(entry.argv, check.argv) || !isDeepStrictEqual(rig.package, check.package)) {
+    throw new Error(`${receipt} differs from the recorded argv or producer identity`);
+  }
+  if (isObject(check.parts_input) && (receiptInputPath(posix.dirname(receipt), String(check.parts_input.path)) !== RIG_PARTS
+    || !isObject(rig.parts_input) || check.parts_input.sha256 !== rig.parts_input.sha256)) {
+    throw new Error(`${receipt} differs from the rig's recorded Parts binding`);
+  }
+  return { receipt, bytes, check };
+}
+
 function verifiedRigConfig(root: string, config: JsonObject | undefined, allowEditedBytes = false): { path: string; bytes: Buffer } | undefined {
   const path = config?.path;
   if (typeof path !== 'string' || /[\\:\0]/.test(path) || path.startsWith('-') || within(path, RIG_STAGE) || within(path, RIG_ROOT)) return;
@@ -514,11 +533,6 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
   quote: ShellWord, amendedConfig: { path: string; sha256: string } | undefined, partsStale: boolean, replaced: boolean,
   warnings: Finding[], preparingRig: boolean, now: number, sway?: { rule: VisibleSwayRule; projectHash: string }): NextMove | undefined {
   if (node.adopted !== undefined || partsNode.adopted !== undefined || !isObject(node.run) || node.run.path !== `${RIG_ROOT}/${RUN_RECORD_NAME}`) return;
-  const receipt = `${RIG_ROOT}/${CHECK_RUN}`;
-  const rebuild = isObject(node.rebuild) ? node.rebuild : undefined;
-  const runs = asArray(rebuild?.runs);
-  const [entry] = runs;
-  if (rebuild?.recorded !== true || runs.length !== 1 || !isObject(entry) || entry.path !== receipt || entry.spec !== 'rig-run/2') return;
   try {
     if (currentShapeFindings('rig', node, project).length || currentShapeFindings('parts', partsNode, project).length) return;
     const root = realpathSync(dir);
@@ -550,15 +564,14 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     const hasMeshes = Object.keys(value.meshes).length !== 0;
     if (hasMeshes && (partsStale || replaced || amendedConfig !== undefined || preparingRig)) return;
 
-    const bound = boundRun(root, 'rig', node, entry);
-    const { record: check } = validateRunRecord(bound.bytes, receipt, { specs: ['rig-run/2'] });
-    if (!isDeepStrictEqual(entry.argv, check.argv) || !isDeepStrictEqual(rig.package, check.package)) return;
-    if (isObject(check.parts_input) && (receiptInputPath(posix.dirname(receipt), String(check.parts_input.path)) !== RIG_PARTS
-      || check.parts_input.sha256 !== rig.parts_input.sha256)) return;
+    const { receipt, bytes: checkBytes, check } = boundSplitCheck(root, node, rig);
     const checkArgs = rebuildCheckArgs(root, RIG_ROOT, receipt, check);
     if (hasMeshes) {
       const staged = stagedEditedRigMove(dir, project, node, partsNode, quote, now, true);
-      if (staged) return { ...staged, command: null, runnable_command: staged.runnable_command ?? staged.command! };
+      if (staged) {
+        const command = staged.runnable_command ?? staged.command;
+        return command === null ? staged : { ...staged, command: null, runnable_command: command };
+      }
       const build = stagedRigMove(dir, root, partsNode, partsStale, quote, {
         act: `${staleOutputReason('rig', finding)}. Build with the installed rig defaults and the recorded check arguments. The split rig receipt does not capture the original idle-key and gate packing options.`,
         receipt, config: config.path, checkArgs, partsDigest: { sha256: rig.parts_input.sha256, replacement: false },
@@ -567,7 +580,7 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
       warnReplayVersion('rig', receipt, check, partsPackage, warnings);
       const checked = withRecoveryHashes(root, build, [
         { path, sha256: sha256(bytes) },
-        { path: receipt, sha256: sha256(bound.bytes) },
+        { path: receipt, sha256: sha256(checkBytes) },
         { path: config.path, sha256: configHash },
       ], quote);
       return { ...checked, command: null, runnable_command: checked.command! };
@@ -583,7 +596,7 @@ function canonicalSplitRigMove(dir: string, project: JsonObject, node: JsonObjec
     if (move.command !== null) warnReplayVersion('rig', receipt, check, partsPackage, warnings);
     return editedConfig || sway ? withRecoveryHashes(root, move, [
       { path, sha256: sha256(bytes) },
-      { path: receipt, sha256: sha256(bound.bytes) },
+      { path: receipt, sha256: sha256(checkBytes) },
       { path: config.path, sha256: configHash },
       ...(sway ? [{ path: 'project.json', sha256: sway.projectHash }, ...swayRecipe!.evidence] : []),
     ], quote) : move;
@@ -947,13 +960,30 @@ function stagedEditedRigMove(dir: string, project: JsonObject, rigNode: JsonObje
 
     const buildDir = `${checkDir}/build`;
     const buildRun = `${buildDir}/${RUN_RECORD_NAME}`;
-    const { record: check } = requireRecoveryRun(root, checkDir, stageCheck, posix.basename(CHECK_RUN), 'rig-run/2',
-      [buildRun, `${checkDir}/idle_frames/render-run.json`]);
+    const checkPath = `${RIG_STAGE}/${CHECK_RUN}`;
+    const check = lstatSync(join(root, checkPath), { throwIfNoEntry: false }) === undefined ? undefined
+      : requireRecoveryRun(root, checkDir, stageCheck, posix.basename(CHECK_RUN), 'rig-run/2',
+        [buildRun, `${checkDir}/idle_frames/render-run.json`]).record;
     const partsDigest = withExternalCheckRead(() => partsReplacementApi().replacementTreeDigest(join(root, RIG_PARTS)));
-    if (check.command !== 'check' || !isDeepStrictEqual(check.package, rig.package)
-      || !([[rig, RIG_STAGE], [check, checkDir]] as const).every(([run, base]) => isObject(run.parts_input)
-        && run.parts_input.sha256 === partsDigest && receiptInputPath(base, String(run.parts_input.path)) === RIG_PARTS)) {
+    const matchesParts = (run: JsonObject, base: string) => isObject(run.parts_input)
+      && run.parts_input.sha256 === partsDigest && receiptInputPath(base, String(run.parts_input.path)) === RIG_PARTS;
+    if (!matchesParts(rig, RIG_STAGE)
+      || (check && (check.command !== 'check' || !isDeepStrictEqual(check.package, rig.package) || !matchesParts(check, checkDir)))) {
       return pending(`The rig and check receipts must name commands rig and check, agree on the Parts package, and bind the current ${RIG_PARTS}.`);
+    }
+    if (!check) {
+      try {
+        const primary = currentRigRun(root, project);
+        if (primary?.path !== `${RIG_ROOT}/${RUN_RECORD_NAME}`) throw new Error('the recorded rig is not a split rig');
+        const { receipt, check: priorCheck } = boundSplitCheck(root, rigNode, primary.record);
+        const args = rebuildCheckArgs(root, RIG_ROOT, receipt, priorCheck);
+        const command = inDirectory(root, ['rig-parts', ...args].map(quote).join(' '), quote);
+        return { ...move, role: 'producer', command,
+          act: `Check the staged rig in ${RIG_STAGE} using the recorded arguments from ${receipt}.` };
+      } catch {
+        return { ...move, command: null,
+          act: `Inspect and preserve the occupied ${RIG_STAGE}. ${checkPath} is missing. Run rig-parts check with the original check arguments, --rig ${RIG_STAGE} and --out ${checkDir}.` };
+      }
     }
 
     const { record: build } = validateRunRecord(readFileSync(literalFile(root, buildRun)), buildRun, { specs: ['rigc-run/1'] });

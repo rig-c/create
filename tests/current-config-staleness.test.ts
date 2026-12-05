@@ -2,18 +2,25 @@ import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
-import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { EXAMPLE_ANCHOR, EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import type { Finding } from '../src/check.ts';
 import { sha256 } from '../src/current.ts';
 import { interviewCommand } from '../src/interview.ts';
 import { shellWord } from '../src/job-acts.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
+import type { Json } from '../src/templates.ts';
+import { run, tempDir } from './helpers.ts';
 
 const example = join(import.meta.dir, '../templates/example-current');
 const partsBin = join(import.meta.dir, '../node_modules/@rig-c/parts/bin/rig-parts.cjs');
 const partsConfig = 'specs/rig/assemble.json';
 const rigConfig = 'specs/rig/config.json';
+const rigStage = 'outputs/rig.next';
+const rigParts = 'outputs/parts/rig';
+const rigCheck = `${rigStage}/check`;
+const painting = 'inputs/painting.png';
+const requirements = 'specs/rig/interview-requirements.json';
 const allOutputs = ['current.parts', 'current.rig', 'current.motion', 'current.direction'];
 
 function fixture(run: (dir: string) => void): void {
@@ -126,22 +133,59 @@ function installTestBins(dir: string): void {
   const bin = join(dir, 'node_modules/.bin');
   mkdirSync(bin, { recursive: true });
   for (const tool of ['rig-parts', 'rigc']) symlinkSync(join(import.meta.dir, '../node_modules/.bin', tool), join(bin, tool));
-  const cli = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(EXAMPLE_NOW).toISOString()].map(shellWord).join(' ');
-  writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${cli} "$@"\n`, { mode: 0o700 });
+  const cli = [process.execPath, join(import.meta.dir, 'cli-at.ts')].map(shellWord).join(' ');
+  writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${cli} "$RIG_CREATE_TEST_CLI_AT" "$@"\n`, { mode: 0o700 });
+}
+
+function runCreate(cwd: string, args: string[], now = EXAMPLE_NOW, path = process.env.PATH ?? '') {
+  return run([process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString(), ...args], cwd,
+    { ...process.env, PATH: path });
+}
+
+function printedMove(text: string, field: string): string {
+  const label = `(${field} -> ${field}) `;
+  const line = text.split('\n').find(value => value.includes(label));
+  expect(line, text).toBeString();
+  return line!.slice(line!.indexOf(label) + label.length);
 }
 
 function printedRigMove(dir: string): string {
-  const text = nextCommand([dir], EXAMPLE_NOW).stdout;
-  const line = text.split('\n').find(value => value.includes('(current.rig -> current.rig) '));
-  expect(line, text).toBeString();
-  return line!.split('(current.rig -> current.rig) ')[1]!;
+  const { code, stdout, stderr } = runCreate(dir, ['next', dir]);
+  expect(code, stderr).toBe(0);
+  return printedMove(stdout, 'current.rig');
 }
 
-function runPrinted(dir: string, command: string) {
+function runPrinted(dir: string, command: string, now = EXAMPLE_NOW) {
   const node = Bun.which('node');
   const env = { ...process.env, PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(delimiter),
-    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH };
+    SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH, RIG_CREATE_TEST_CLI_AT: new Date(now).toISOString() };
   return Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dirname(dir), env, stdout: 'pipe', stderr: 'pipe' });
+}
+
+function nextReport(dir: string): NextReport {
+  const result = nextCommand([dir, '--json'], EXAMPLE_NOW);
+  expect(result.exit, result.stderr).toBe(0);
+  return JSON.parse(result.stdout) as NextReport;
+}
+
+function printedRigCommand(dir: string, tool: string): string {
+  const move = nextReport(dir).moves.find(item => item.field === 'current.rig');
+  const printed = printedRigMove(dir);
+  expect(move?.runnable_command ?? move?.command).toBe(printed);
+  expect(printed).toContain(tool);
+  return printed;
+}
+
+function runPrintedSuccessfully(dir: string, command: string, now = EXAMPLE_NOW): void {
+  const result = runPrinted(dir, command, now);
+  expect(result.exitCode, `${command}\n${result.stdout}\n${result.stderr}`).toBe(0);
+}
+
+function expectGreenRigCheck(dir: string): void {
+  const report = JSON.parse(readFileSync(join(dir, rigCheck, 'check.json'), 'utf8'));
+  expect(report).toMatchObject({ PASS: true });
+  const receipt = JSON.parse(readFileSync(join(dir, rigCheck, 'check-run.json'), 'utf8'));
+  expect(receipt).toMatchObject({ command: 'check' });
 }
 
 test('#1536 next prints a runnable fresh rebuild for a split rig with meshes', () => {
@@ -165,40 +209,50 @@ test('#1536 next prints a runnable fresh rebuild for a split rig with meshes', (
   });
 });
 
-test('#1536 next prints record rig even when staged verification finds a problem', () => {
+test('#1536/#1546 next prints check then record after rebuilding into an occupied rig stage', () => {
   fixture(dir => {
-    const stage = 'outputs/rig.next';
-    const parts = 'outputs/parts/rig';
     const projectPath = join(dir, 'project.json');
     const before = readFileSync(projectPath);
+    const rigArgs = ['rig', '--config', rigConfig, '--parts', rigParts, '--out', rigStage];
+    runParts(dir, rigArgs);
+    const runPath = join(dir, rigStage, 'run.json');
+    const originalRun = readFileSync(runPath);
     const { file: configPath, config, edited } = editRigWithMesh(dir);
+    runParts(dir, rigArgs);
+    expect(readFileSync(runPath)).not.toEqual(originalRun);
+    expect(existsSync(join(dir, rigCheck, 'check-run.json'))).toBe(false);
     installTestBins(dir);
 
-    const next = () => {
-      const result = nextCommand([dir, '--json'], EXAMPLE_NOW);
-      expect(result.exit, result.stderr).toBe(0);
-      return JSON.parse(result.stdout) as NextReport;
-    };
-    const rigMove = () => next().moves.find(move => move.field === 'current.rig');
+    const directRecord = ['record', 'rig', dir, '--from', rigStage, '--config', rigConfig];
+    const earlyRecord = runCreate(dir, directRecord);
+    expect(earlyRecord.code).toBe(1);
+    expect(earlyRecord.stderr).toContain('RECORD_RUN_INVALID');
+    expect(earlyRecord.stderr).toContain(`${rigCheck}/build/run.json`);
+    expect(earlyRecord.stderr).toContain(`rig-parts check --rig ${rigStage}`);
+    expect(earlyRecord.stderr).toContain(`--out ${rigCheck}`);
+    expect(readFileSync(projectPath)).toEqual(before);
+
+    const check = printedRigCommand(dir, 'rig-parts check ');
+    expect(check).not.toContain('rig-create record rig ');
+    for (const arg of [`--rig ${rigStage}`, `--parts ${rigParts}`, `--source ${painting}`,
+      `--requirements ${requirements}`, `--out ${rigCheck}`, '--page-edges free', '--pack-shape polygon', '--no-extremes']) {
+      expect(check).toContain(arg);
+    }
+    runPrintedSuccessfully(dir, check);
+    expectGreenRigCheck(dir);
+    expect(readFileSync(projectPath)).toEqual(before);
+
+    const rigMove = () => nextReport(dir).moves.find(move => move.field === 'current.rig');
     const expectPreserved = (detail: string) => {
       const move = rigMove();
       expect(move?.command).toBeNull();
-      expect(move?.act).toContain(`Inspect and preserve the occupied ${stage}`);
-      expect(move?.act).toContain(detail);
       expect(move?.runnable_command).toContain('bun x --no-install rig-create record rig');
+      expect(move?.act).toContain(`Inspect and preserve the occupied ${rigStage}`);
+      expect(move?.act).toContain(detail);
+      expect(readFileSync(projectPath)).toEqual(before);
     };
 
-    runParts(dir, ['rig', '--config', rigConfig, '--parts', parts, '--out', stage]);
-    expectPreserved('check/check-run.json is missing');
-    const beforeCheck = runPrinted(dir, printedRigMove(dir));
-    expect(beforeCheck.exitCode).not.toBe(0);
-    expect(`${beforeCheck.stdout}\n${beforeCheck.stderr}`).toContain('RECORD_RUN_INVALID');
-    expect(readFileSync(projectPath)).toEqual(before);
-    runParts(dir, ['check', '--rig', stage, '--parts', parts, '--source', 'inputs/painting.png',
-      '--requirements', 'specs/rig/interview-requirements.json', '--out', `${stage}/check`,
-      '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes']);
-
-    const checkPath = join(dir, stage, 'check');
+    const checkPath = join(dir, rigCheck);
     const retainedCheck = join(dir, 'outputs', 'checked-edited-rig');
     renameSync(checkPath, retainedCheck);
     cpSync(join(dir, 'outputs/rig/check'), checkPath, { recursive: true });
@@ -206,8 +260,8 @@ test('#1536 next prints record rig even when staged verification finds a problem
     rmSync(checkPath, { recursive: true });
     renameSync(retainedCheck, checkPath);
 
-    const unrelated = join(dir, stage, 'unrelated.json');
-    cpSync(join(dir, stage, 'rig.json'), unrelated);
+    const unrelated = join(dir, rigStage, 'unrelated.json');
+    cpSync(join(dir, rigStage, 'rig.json'), unrelated);
     expectPreserved('must bind every staged producer file');
     rmSync(unrelated);
 
@@ -220,18 +274,105 @@ test('#1536 next prints record rig even when staged verification finds a problem
     expect(readFileSync(projectPath)).toEqual(before);
     writeFileSync(configPath, edited);
 
-    expect(next().warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+    expect(nextReport(dir).warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
     expect(rigMove()).toMatchObject({
-      command: `rig-create record rig ${shellWord(dir)} --from ${stage} --config ${rigConfig}`,
-      act: expect.stringContaining(`Record the checked rig in ${stage}`),
+      command: `rig-create record rig ${shellWord(dir)} --from ${rigStage} --config ${rigConfig}`,
+      act: expect.stringContaining(`Record the checked rig in ${rigStage}`),
     });
     expect(readFileSync(projectPath)).toEqual(before);
 
-    const recorded = runPrinted(dir, printedRigMove(dir));
-    expect(recorded.exitCode, `${recorded.stdout}\n${recorded.stderr}`).toBe(0);
-    expect(existsSync(join(dir, stage))).toBe(false);
-    expect(next().warnings).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+    runPrintedSuccessfully(dir, printedRigCommand(dir, 'rig-create record rig '));
+    expect(existsSync(join(dir, rigStage))).toBe(false);
+    expect(nextReport(dir).warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
     const project = JSON.parse(readFileSync(projectPath, 'utf8')) as { current: { rig: { built_from: unknown[] } } };
     expect(project.current.rig.built_from).toContainEqual({ path: rigConfig, sha256: sha256(readFileSync(configPath)) });
   });
 });
+
+test('#1546 next prints check then record after the first rig build', () => {
+  const root = tempDir('create-first-rig-');
+  const dir = join(root, 'project');
+  // Block repository setup after the init writer creates the project.
+  const noGitBin = join(root, 'no-git-bin');
+  mkdirSync(noGitBin);
+  writeFileSync(join(noGitBin, 'git'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  let now = EXAMPLE_ANCHOR + 1000;
+  const initialized = runCreate(root, [
+    'init', dir, '--no-install', '--owner-language', 'en', '--painting', join(example, painting),
+    '--origin', 'Synthetic geometric painting.', '--projects-root', root,
+  ], now, noGitBin);
+  expect(initialized.code).toBe(1);
+  expect(initialized.stderr).toContain('INIT_GIT_FAILED');
+  installTestBins(dir);
+
+  const create = (...args: string[]) => {
+    const result = runCreate(dir, args, now += 1000);
+    expect(result.code, `${args.join(' ')}\n${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+  const write = (path: string, content: string) => {
+    const file = join(dir, path);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, content);
+    return path;
+  };
+  const plan = (step: string, line: string) =>
+    create('plan', 'propose', step, '.', '--by', 'agent', '--file', write(`plans/${step}.md`, `${line}\n`));
+  const decide = (id: string, value: Json, quote: string) => create('interview-decision', id, '.', '--by', 'agent',
+    '--reasoning-file', write('scratch/reason.txt', 'Follow the proposed synthetic plan.\n'),
+    '--value-file', write('scratch/value.json', JSON.stringify(value)), '--plan-quote-file', write('scratch/quote.txt', quote));
+
+  plan('parts', 'Build a standing idle character. Use core projection and keep the synthetic painted outlines.');
+  decide('rig_type', 'character.idle', 'Build a standing idle character.');
+  const assembleNext = runCreate(dir, ['next', dir], now);
+  expect(assembleNext.code, assembleNext.stderr).toBe(0);
+  expect(assembleNext.stdout).toContain('Core uses the part mask as its boundary.');
+  expect(assembleNext.stdout).toContain('Visible follows the painting rim and can include backdrop pixels.');
+  const assemble = printedMove(assembleNext.stdout, 'interview.waypoints[assemble].guide');
+  expect(assemble).toContain('rig-create interview-decision assemble ');
+  const assembleCommand = assemble
+    .replace("'<why.md>'", shellWord(write('scratch/reason.txt', 'Follow the proposed synthetic plan.\n')))
+    .replace("'<value.json>'", shellWord(write('scratch/value.json', JSON.stringify({ project: 'core' }))))
+    .replace("'<plan sentence>'", shellWord(write('scratch/quote.txt', 'Use core projection and keep the synthetic painted outlines.')));
+  runPrintedSuccessfully(dir, assembleCommand, now += 1000);
+  for (const step of ['seethrough', 'assemble']) create('plan', 'add', step, '.', '--by', 'agent');
+
+  mkdirSync(join(dir, dirname(rigConfig)), { recursive: true });
+  for (const spec of [partsConfig, rigConfig, requirements]) cpSync(join(example, spec), join(dir, spec));
+  cpSync(join(example, 'inputs/layers'), join(dir, 'inputs/layers'), { recursive: true });
+  runParts(dir, ['layers', 'inputs/layers']);
+  create('derived', 'add', '.', '--source', painting, '--file', 'inputs/layers');
+  cpSync(join(dir, 'inputs/layers'), join(dir, 'derived/layers'), { recursive: true });
+  runParts(dir, ['assemble', '--source', painting, '--full', 'derived/layers', '--config', partsConfig, '--out', 'outputs/parts.next']);
+  runParts(dir, ['check-parts', '--parts', 'outputs/parts.next/rig', '--out', 'outputs/parts.next/check']);
+  create('record', 'parts', '.', '--from', 'outputs/parts.next', '--config', partsConfig);
+  create('structure-snapshot', '.');
+  create('advance', 'rigging', '.', '--retain-parts-check', 'evidence/parts-check.json');
+
+  plan('rigging', 'Keep the painted view. Keep the torso rigid.');
+  plan('motion', 'Give the body a four-second breathing loop.');
+  decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
+  decide('meshes', {}, 'Keep the torso rigid.');
+  for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
+    create('plan', 'add', step, '.', '--by', 'agent', ...(step === 'constraints' ? ['--no-physics-required'] : []));
+  }
+  create('advance', 'motion', '.');
+
+  const projectPath = join(dir, 'project.json');
+  const before = readFileSync(projectPath);
+  expect(JSON.parse(before.toString()).current.rig).toBeUndefined();
+  expect(existsSync(join(dir, rigStage))).toBe(false);
+  runPrintedSuccessfully(dir, printedRigCommand(dir, 'rig-parts rig '));
+  expect(existsSync(join(dir, rigStage, 'run.json'))).toBe(true);
+  expect(existsSync(join(dir, rigCheck, 'check-run.json'))).toBe(false);
+
+  const check = printedRigCommand(dir, 'rig-parts check ');
+  expect(check).not.toContain('rig-create record rig ');
+  runPrintedSuccessfully(dir, check);
+  expectGreenRigCheck(dir);
+  expect(readFileSync(projectPath)).toEqual(before);
+
+  runPrintedSuccessfully(dir, printedRigCommand(dir, 'rig-create record rig '));
+  expect(existsSync(join(dir, rigStage))).toBe(false);
+  const rig = JSON.parse(readFileSync(projectPath, 'utf8')).current.rig;
+  expect(rig.built_from).toContainEqual({ path: rigConfig, sha256: sha256(readFileSync(join(dir, rigConfig))) });
+}, 30_000);

@@ -679,7 +679,9 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
 
 const DECISION_VALUE_SHAPES = new Map([
   ['rig_type', `a JSON string, one of ${RIG_TYPES.map(value => JSON.stringify(value)).join(', ')}`],
-  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
+  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. `
+    + 'Core uses the part mask as its boundary. Visible follows the painting rim and can include backdrop pixels. '
+    + `For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
   ['turn', `one of ${ACCEPTED_TURN_VALUES.map(value => JSON.stringify(value)).join(', ')}`],
   ['meshes', MESHES_KEY_HINT],
 ]);

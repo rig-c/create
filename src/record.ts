@@ -39,6 +39,7 @@ import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { retainedReviewConfigInputHashes } from './review-package.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { bindRigKeypointsReceipt } from './rig-keypoints-receipt.ts';
+import { shellWord } from './shell-word.ts';
 import { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord, type RunSpec } from './run-record.ts';
 import { trackableBoundPaths } from './structure.ts';
@@ -116,11 +117,12 @@ function runAt(
   command: string,
   files: Map<string, string>,
   kind: RecordableKind,
+  missingRemedy = `re-run the producer into ${from} so it writes ${rel}`,
 ): { record: JsonObject; outputs: Set<string> } {
   const path = `${from}/${rel}`;
   let bytes: Buffer;
   try { bytes = readFileSync(literalFile(dir, path)); }
-  catch { return refuse('RECORD_RUN_INVALID', `${path}: the producer run record is missing; re-run the producer into ${from} so it writes ${rel}`); }
+  catch { return refuse('RECORD_RUN_INVALID', `${path}: the producer run record is missing; ${missingRemedy}`); }
   if (sha256(bytes) !== files.get(`${outputRoot(kind)}/${rel}`)) {
     return refuse('RECORD_SOURCE_CHANGED', `${path}: the run record changed after the output inventory was read; let the producer finish and record again`);
   }
@@ -411,7 +413,9 @@ function recordPartsOrRig(
     primaryRun = hasBuildRun
       ? runAt(dir, from, BUILD_RUN_FILE, ['rig-run/2', 'rig-run/3'], 'build', byPath, kind)
       : runAt(dir, from, RUN_RECORD_NAME, 'rig-run/1', 'rig', byPath, kind);
-    build = runAt(dir, from, `${BUILD_DIR}/${RUN_RECORD_NAME}`, 'rigc-run/1', 'build', byPath, kind).record;
+    const missingCheck = hasBuildRun ? undefined
+      : `run rig-parts check --rig ${shellWord(from)} --out ${shellWord(`${from}/${CHECK_DIR}`)} from the project root with the original Parts, painting, requirements and check options, then record again`;
+    build = runAt(dir, from, `${BUILD_DIR}/${RUN_RECORD_NAME}`, 'rigc-run/1', 'build', byPath, kind, missingCheck).record;
 
     if (byPath.has(`${root}/${CHECK_RUN_FILE}`)) {
       if (hasBuildRun) {

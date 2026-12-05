@@ -1,11 +1,11 @@
 import { beforeAll, describe, expect, setSystemTime, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
-import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
@@ -162,7 +162,7 @@ test.each([
 });
 
 /** Retain a synthetic owner act and its comment projection without a live Review job. */
-function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts', at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
+function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts' | null, at: string, parts: JsonObject | null = null, shown?: JsonObject): string {
   const projectHash = binding(dir, 'project.json').sha256;
   const bytes = JSON.stringify({
     schema: JOB_COMMENT_ONLY_ACT_SCHEMA, kind: 'comments', at,
@@ -170,8 +170,8 @@ function retainComment(dir: string, project: JsonObject, output: 'rig' | 'parts'
     authority: { actor: 'human', channel: 'review-ui', reviewer: { id: 'owner', role: 'owner' } },
     source: {
       sourceHash: sha256('Synthetic Review source.'), projectHash, package: { id: 'synthetic-package', revision: 'one' },
-      selector: { kind: 'current', output, record: projectHash },
-      model: output === 'rig' ? binding(dir, RIG_MODEL) : null,
+      selector: output === null ? null : { kind: 'current', output, record: projectHash },
+      model: output === 'parts' ? null : binding(dir, RIG_MODEL),
       direction: null, optionSet: null, appliedResult: null, plan: null, parts,
       ...(shown ? { files: [shown] } : {}),
     },
@@ -946,6 +946,95 @@ test.each([
   }
 });
 
+function rigInputClosureFixture() {
+  const dir = fixture(retainMotionBoundary, 'example-current/project.json');
+  const file = join(dir, 'project.json');
+  const project = load(file);
+  const seen = binding(dir, RIG_MODEL);
+  const input = join(dir, RIG_CONFIG);
+  const commentAt = new Date(COMMAND_NOW - 2_000).toISOString();
+  const actSha = retainComment(dir, project, 'rig', commentAt, null, binding(dir, RIG_CONFIG));
+  save(file, project);
+  const closeArgs = ['comment', '--close', '0', '--act-sha256', actSha];
+  const afterArg = () => `${RIG_CONFIG}=${binding(dir, RIG_CONFIG).sha256}`;
+
+  const partsBin = join(import.meta.dir, '../node_modules/@rig-c/parts/bin/rig-parts.cjs');
+  const partsRoot = 'outputs/parts/rig';
+  const env = { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+    PATH: `${join(import.meta.dir, '../node_modules/.bin')}${delimiter}${process.env.PATH ?? ''}` };
+  const rebuild = (staging: string, at: number) => {
+    for (const args of [
+      ['rig', '--config', RIG_CONFIG, '--parts', partsRoot, '--out', staging],
+      ['check', '--rig', staging, '--parts', partsRoot, '--source', 'inputs/painting.png',
+        '--requirements', 'specs/rig/interview-requirements.json', '--out', `${staging}/check`,
+        '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes'],
+    ]) {
+      const built = run([process.execPath, partsBin, ...args], dir, env);
+      expect(built.code, built.stderr || built.stdout).toBe(0);
+    }
+    const recorded = cliAt(dir, new Date(at).toISOString(), {}, 'record', 'rig', '--from', staging, '--config', RIG_CONFIG);
+    expect(recorded.code, recorded.stderr).toBe(0);
+    expect(obj(obj(load(file).current).rig).built_from).toContainEqual(binding(dir, RIG_CONFIG));
+  };
+
+  return { dir, file, seen, input, actSha, closeArgs, afterArg, rebuild };
+}
+
+const outputUnchanged = 'COMMENT_CLOSURE_OUTPUT_UNCHANGED';
+
+test('#1522 an identical rebuild refuses a new closure and leaves legacy closure readers compatible', () => {
+  const { dir, file, seen, input, actSha, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
+  appendFileSync(input, '\n');
+  rebuild('outputs/rig.unchanged', COMMAND_NOW - 1_500);
+  expect(binding(dir, RIG_MODEL)).toEqual(seen);
+  const original = readFileSync(file);
+  const unchanged = cli(dir, ...closeArgs, '--after', afterArg());
+  expect(unchanged.code, unchanged.stderr).toBe(1);
+  expect(unchanged.stderr).toContain(outputUnchanged);
+  expect(readFileSync(file)).toEqual(original);
+
+  const historical = load(file);
+  historical.comment_closures = [{
+    comment: 0, act_sha256: actSha, by: 'agent', at: NOW,
+    after: [binding(dir, RIG_CONFIG)], response_scope_required: true,
+  }];
+  save(file, historical);
+  const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });
+  const planned = cli(dir, 'next', '--json');
+  expect(planned.code, planned.stderr).toBe(0);
+  const next = JSON.parse(planned.stdout) as NextReport;
+  for (const report of [checkReport, handoffReport, next]) {
+    expect((report.warnings ?? []).find(row => row.code === outputUnchanged)).toBeUndefined();
+  }
+  expect(checkReport.comments).toContainEqual(expect.objectContaining({ comment: 0, closed: true }));
+  expect(next.comments).toEqual(checkReport.comments);
+  expect(next.moves.some(move => move.field === 'comments[0]')).toBe(false);
+
+  const stored = readFileSync(file);
+  const replay = cli(dir, ...closeArgs, '--after', afterArg(), '--json');
+  expect(replay.code, replay.stderr).toBe(0);
+  expect(JSON.parse(replay.stdout).replayed).toBe(true);
+  expect(readFileSync(file)).toEqual(stored);
+}, 30_000);
+
+test('#1522 a changed model closes with the released record shape', () => {
+  const { dir, seen, input, actSha, closeArgs, afterArg, rebuild } = rigInputClosureFixture();
+  const config = readFileSync(input, 'utf8');
+  const edited = config.replace('"amp": 0.9', '"amp": 1.1');
+  expect(edited).not.toBe(config);
+  writeFileSync(input, edited);
+  rebuild('outputs/rig.next', COMMAND_NOW - 1_000);
+  const changed = binding(dir, RIG_MODEL);
+  expect(changed.sha256).not.toBe(seen.sha256);
+  const closed = cli(dir, ...closeArgs, '--after', afterArg(), '--json');
+  expect(closed.code, closed.stderr).toBe(0);
+  expect(JSON.parse(closed.stdout).entry).toEqual({
+    comment: 0, act_sha256: actSha, by: 'agent', at: NOW,
+    after: [binding(dir, RIG_CONFIG)], response_scope_required: true,
+  });
+  expectClean(dir, { record: 'current.rig' });
+}, 30_000);
+
 test.each([
   ['removed', '', 'COMMENT_CLOSURE_INVALID', false],
   ['unrelated', 'response.txt', 'COMMENT_CLOSURE_AFTER_UNRELATED', false],
@@ -957,7 +1046,7 @@ test.each([
   obj(arr(project.advances).at(-1)).comment_dispositions = [];
   const shownPath = 'shown-response.txt';
   writeFileSync(join(dir, shownPath), 'Shown in the synthetic Review publication.');
-  const actSha = retainComment(dir, project, 'rig', new Date(COMMAND_NOW - 1000).toISOString(), null, binding(dir, shownPath));
+  const actSha = retainComment(dir, project, null, new Date(COMMAND_NOW - 1000).toISOString(), null, binding(dir, shownPath));
   save(file, project);
   writeFileSync(join(dir, shownPath), 'Changed in response to the comment.');
   const after = `${shownPath}=${binding(dir, shownPath).sha256}`;

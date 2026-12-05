@@ -31,6 +31,7 @@ const fieldName = 'comment_closures';
 const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
+const outputUnchangedCode = 'COMMENT_CLOSURE_OUTPUT_UNCHANGED';
 export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
 export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
 
@@ -212,6 +213,36 @@ function isRecordedRebuild(
   const output = project.current[kind];
   if (!isObject(output) || !(clock(output.at) > after && clock(output.at) <= through)) return false;
   return asArray(output.files).some(file => isObject(file) && file.path === binding.path && file.sha256 === binding.sha256);
+}
+
+function containsBinding(rows: Json | undefined, binding: CommentFileBinding): boolean {
+  return asArray(rows).some(row => isObject(row) && row.path === binding.path && row.sha256 === binding.sha256);
+}
+
+// Compare a viewed artifact, excluding producer receipts and reports which can
+// change solely because of the input digest or build metadata.
+function comparableArtifact(kind: CurrentPublicationOutput, path: string): boolean {
+  const root = outputRoot(kind);
+  // Direction publishes scene.json as a viewed artifact when it drives the idle camera.
+  return path.startsWith(`${root}/`)
+    && (/(?:\.(?:png|atlas)|\/(?:skeleton\.model|parts)\.json)$/.test(path)
+      || (kind === 'direction' && path === `${root}/scene.json`));
+}
+
+function recordedOutputChanged(
+  dir: string, project: JsonObject, kind: CurrentPublicationOutput, entry: JsonObject,
+  after: readonly CommentFileBinding[], now: number,
+): boolean {
+  const node = isObject(project.current) ? project.current[kind] : undefined;
+  if (!isObject(node) || !(clock(entry.at) < clock(node.at) && clock(node.at) <= now)
+    || !after.every(binding => containsBinding(node.built_from, binding))) return false;
+
+  const files = new Map(asArray(node.files).filter(isObject).map(file => [file.path, file.sha256]));
+  return (readSawBindings(entry) ?? []).some(before => {
+    if (!comparableArtifact(kind, before.path)) return false;
+    const hash = files.get(before.path);
+    return hex64(hash) && hash !== before.sha256 && diskFileSha256(dir, before.path) === hash;
+  });
 }
 
 function invalid(path: string, detail: string): never {
@@ -549,6 +580,15 @@ export function prepareCommentClosure(
   const problem = checkCommentClosures(dir, candidate, now, index, true).findings
     .find(finding => input.replaces === undefined || finding.path === path || finding.path === existingPath);
   if (problem) refuse(problem.code, problem.message);
+  const receipt = commentReceipt(project, input.comment);
+  const kind = viewedCurrentOutput(receipt && receiptSource(receipt));
+  const entry = asArray(project.comments)[input.comment];
+  if (kind && isObject(entry) && parsed.length && parsed.every(binding => !binding.path.startsWith(`${outputRoot(kind)}/`))
+    && !recordedOutputChanged(dir, project, kind, entry, parsed, now)) {
+    const [changed, kept] = closureCommands(close, input.actSha256);
+    refuse(outputUnchangedCode, `project.json.${path}: no verified change to the recorded output seen in comments[${input.comment}]. Rebuild and record a change that reaches the output, or relay the owner's reply.\n  ${changed}\n  ${kept}`);
+  }
+
   return { row, index, replay: false };
 }
 

@@ -22,7 +22,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, readBoundFileBytes, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
@@ -679,7 +679,9 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
 
 const DECISION_VALUE_SHAPES = new Map([
   ['rig_type', `a JSON string, one of ${RIG_TYPES.map(value => JSON.stringify(value)).join(', ')}`],
-  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
+  ['assemble', `an object with "project" set to ${ASSEMBLE_VALUE_OPTIONS.project.map(value => JSON.stringify(value)).join(' or ')}. `
+    + 'Core uses the part mask as its boundary. Visible follows the painting rim and can include backdrop pixels. '
+    + `For visible projection, include "ground" set to ${ASSEMBLE_VALUE_OPTIONS.ground.map(value => JSON.stringify(value)).join(' or ')}`],
   ['turn', `one of ${ACCEPTED_TURN_VALUES.map(value => JSON.stringify(value)).join(', ')}`],
   ['meshes', MESHES_KEY_HINT],
 ]);
@@ -1521,13 +1523,14 @@ function currentOpenMove(
   const guidance = kind === 'rig'
     ? 'run the first open in the background; later opens publish into the running host and exit. Check the owner chat for this rig’s link and send it once if it has not already been shared. Continue without waiting for a reply.'
     : OPEN_REVIEW_HOST;
+  const note = kind === 'rig' ? recordedRigBustNote(dir, project) : undefined;
   return {
     role: 'agent',
     field: path,
     awaits: path,
     command: currentOpenCommand(dir, kind),
     act: required ? `Publish the recorded direction to Review before advancing to accepted. ${guidance}.`
-      : `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}`,
+      : `optional: publish the recorded ${kind} output to Review to look together and comment; ${guidance}${note ? `\n${note}` : ''}`,
   };
 }
 
@@ -1664,6 +1667,23 @@ function bustExclusionReason(item: Item | undefined): string | undefined {
   if (isObject(bust) && typeof bust.reason === 'string') return bust.reason;
 }
 
+function recordedRigBustNote(dir: string, project: JsonObject): string | undefined {
+  const meshes = collectItems(project, { collection: loadCollection(dir, project) }).find(item => item.id === MESHES_WAYPOINT);
+  const state = meshes?.state;
+  if (!(state?.state === 'user' || (state?.state === 'delegated' && state.decided))
+    || bustExclusionReason(meshes) !== undefined) return;
+  const binding = currentRigConfigBinding(dir, project);
+  const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
+  if (!binding || !bytes) return;
+  let spec: Json;
+  try { spec = JSON.parse(bytes.toString('utf8')); }
+  catch { return; }
+  if (!isObject(spec) || (spec.meshes !== undefined && !isObject(spec.meshes))) return;
+  const configuredMeshes = spec.meshes ?? {};
+  if (Object.values(configuredMeshes).some(mesh => isObject(mesh) && isObject(mesh.contour) && 'bust' in mesh.contour)) return;
+  return `The recorded meshes decision keeps the bust, but the bound rig config ${shellWord(binding.path)} has no contour.bust. When rebuilding a kept bust, use the owner’s supplied rig-pixel landmarks with rig-parts propose --bust-landmarks <file>. Omitting the bust would change the meshes decision.`;
+}
+
 function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | undefined,
   config: string, parts: string, source: string): string[] {
   const steps: string[] = [];
@@ -1694,8 +1714,12 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     const meshes = collectItems(project, { collection: loadCollection(dir, project) }).find(item => item.id === MESHES_WAYPOINT);
     const reason = bustExclusionReason(meshes);
     if (reason === undefined) {
-      steps.push('For a kept bust, start with the owner’s supplied rig-pixel landmarks (apex_r, apex_l and optional cleavage). To build for Review before those points are available, use a temporary --no-bust "<reason>" draft and state why the draft omits the bust.');
-      steps.push(`With the owner’s chest-landmark comment on a published rig in Review (rig-review/act@10, chest-landmarks carrier), run \`rig-parts bust-landmarks --from-act '<act.json>' --parts ${parts} --config ${shellWord(config)} --out '<file>'\` from the project root using the retained act and its matching rig config. Keep the provenance sidecar beside the landmarks. Apply a pending shape with the recorded-rig correction’s in-place propose --write-config before using this draft command.`);
+      steps.push('For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Omitting the bust changes the meshes decision; it is not a way to get landmarks.');
+      if (currentStepPlan(project, 'rigging')) {
+        steps.push('If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.');
+      }
+    } else {
+      steps.push('Use --no-bust <reason> only for an explicit exclusion in the recorded meshes decision, with its recorded reason. This omits the bust; it is not a landmarks route.');
     }
     const bust = reason === undefined ? "--bust-landmarks '<file>'" : `--no-bust ${shellWord(reason)}`;
     const cloth = draftPhysics ? ` --cloth ${shellWord(config)}` : '';

@@ -561,21 +561,21 @@ function rigConfigComment(sealed: boolean) {
   return { ...files, path, before, closeArgs, closeAfter };
 }
 
-test('#1485 a current rig comment closes on a changed config sealed by the Review act', () => {
+test('#1485 #1522 a sealed rig config alone cannot close a current rig comment', () => {
   const { dir, path, before, closeAfter } = rigConfigComment(true);
   expect(obj(arr(load(dir).comments)[0]).saw).toContainEqual({ path, sha256: before });
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ status: 'current', closed: false })]);
   expectRefusedByteIdentical(dir, () => closeAfter(path, before), 'COMMENT_CLOSURE_INVALID');
 
   const unrelated = 'evidence/comments/unsealed.json';
-  const after = writeDiskFile(dir, path, '{"pose":"after"}\n');
+  const after = writeDiskFile(dir, path, '{"pose":"before"}\n\n');
   const unrelatedHash = writeDiskFile(dir, unrelated, '{"pose":"after"}\n');
   expectRefusedByteIdentical(dir, () => closeAfter(unrelated, unrelatedHash), 'COMMENT_CLOSURE_RESPONSE_UNATTESTED');
   expectRefusedByteIdentical(dir, () => closeAfter(path, '0'.repeat(64)), 'COMMENT_CLOSURE_INVALID');
-  expect(closeAfter(path, after).exit).toBe(0);
+  expectRefusedByteIdentical(dir, () => closeAfter(path, after), 'COMMENT_CLOSURE_OUTPUT_UNCHANGED');
   const checked = checkProject(dir);
   expect(checked.refusals.filter(row => row.code.startsWith('COMMENT_CLOSURE_'))).toEqual([]);
-  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: true })]);
+  expect(checked.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: false })]);
 });
 
 test('#1485 an older rig comment cannot close on an unsealed config and can still close with no change', () => {

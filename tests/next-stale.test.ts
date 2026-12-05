@@ -507,9 +507,9 @@ test('a recorded rig check survives as a partial step when the preceding rig bui
   const move = next(dir).moves[0];
   expect(move?.command).toBeNull();
   expect(move?.act).toContain('Obtain the missing rig build arguments from the operator');
-  expect(move?.act).toContain('/outputs/rig.next/check');
-  expect(move?.act).toContain('rig-parts check --rig .. --out .');
-  expect(move?.act).toContain(`rig-create record rig ${dir} --from outputs/rig.next --config ${CONFIG}`);
+  expect(move?.runnable_command).toContain('/outputs/rig.next/check');
+  expect(move?.runnable_command).toContain('rig-parts check --rig .. --out .');
+  expect(move?.runnable_command).toContain(`rig-create record rig ${dir} --from outputs/rig.next --config ${CONFIG}`);
 });
 
 test('next refuses a changed recorded rig run before offering rebuild work', () => {

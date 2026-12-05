@@ -641,6 +641,32 @@ test('the optional PSD export and binding clear the legacy See-through warning',
   expect(checked.warnings.map(finding => finding.code)).not.toContain(missingLayers);
 });
 
+test('#1536 next registers a copied authored PSD before exporting and binding its layers', () => {
+  const { scratch, dir, cli, create, runCommand } = plannedLayersProject();
+  create(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent']);
+  const outside = join(scratch, 'owner art.psd');
+  const retained = 'inputs/owner art.psd';
+  writeLayeredPsd(outside);
+  const before = readFileSync(join(dir, 'project.json'));
+  const text = nextCommand([dir], TEST_NOW + 1).stdout;
+  expect(text).toContain('copy it into the project under inputs/');
+  const register = text.split('\n').map(line => line.trim()).find(line => line.startsWith('rig-create input add '));
+  const bind = text.split('\n').map(line => line.trim()).find(line => line.startsWith('rig-create derived add '));
+  if (!register || !bind) throw new Error(text);
+  const refused = cli(['input', 'add', outside, dir, '--origin', 'Synthetic authored PSD'], TEST_NOW + 1);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr.toString()).toContain('INPUT_PATH_INVALID');
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+
+  cpSync(outside, join(dir, retained));
+  runCommand(register.replace("'inputs/<authored-file.psd>'", shellWord(retained)).replace("'<origin>'", "'Synthetic authored PSD'"), TEST_NOW + 1);
+  runShownProducer(dir, 'rig-parts layers --export', TEST_NOW + 2,
+    command => command.replace("'<layered-input>'", shellWord(retained)));
+  runCommand(bind.replace('--source inputs/painting.png', `--source ${shellWord(retained)}`), TEST_NOW + 2);
+  expect(check(dir).bound_layers).toBe('inputs/layers');
+  expect(obj(arr(read(dir).derived)[0]).source).toEqual({ path: retained, sha256: sha256(readFileSync(outside)) });
+});
+
 test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %s layers run and moves on through the public CLI', (kind) => {
   const { scratch, dir, source, cli, create, runCommand, runShown } = plannedLayersProject();
   const painting = 'inputs/painting.png';

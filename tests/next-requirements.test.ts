@@ -14,6 +14,7 @@ const assemblePath = 'specs/rig/assemble.json';
 const requirementsPath = 'specs/rig/interview-requirements.json';
 const requirements = { spec: 'spine-parts-requirements/1', requirements: [] };
 const bars = /^(CUT_JOINT_MATERIAL|ART_JOINT_DISTANCE|SEAM_OVER_RANGE|SETUP_MATCHES_PAINTING|BOUNDARY_COLOUR_STEP) — /;
+const optionalLimit = /optional.*SKIP \(undeclared\).*Continue with the runnable moves.*only when the owner or project supplies the limits/;
 
 function read(dir: string, path: string): JsonObject {
   return JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
@@ -101,7 +102,7 @@ function next(dir: string): NextReport {
   return report;
 }
 
-test('next offers setup-painting requirements before building a rig with a registered painting', () => {
+test('next explains optional setup-painting limits and the printed rig commands still run without them', () => {
   const dir = rigBoundary();
   write(dir, requirementsPath, requirements);
   const projectBefore = readFileSync(join(dir, 'project.json'));
@@ -112,9 +113,23 @@ test('next offers setup-painting requirements before building a rig with a regis
   }));
   expect(report.moves).toContainEqual(expect.objectContaining({
     role: 'agent', field: `${requirementsPath}.setup_painting`, command: null,
-    act: expect.stringMatching(/SETUP_MATCHES_PAINTING.*rgb_tolerance.*max_pixels/),
+    act: expect.stringMatching(/SETUP_MATCHES_PAINTING.*rgb_tolerance.*max_pixels.*SKIP \(undeclared\)/),
   }));
-  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain('SETUP_MATCHES_PAINTING — Declare setup_painting');
+  expect(nextCommand([dir], EXAMPLE_NOW).stdout).toMatch(optionalLimit);
+  for (const subcommand of ['rig', 'check']) {
+    const move = next(dir).moves.find(entry => entry.field === 'current.rig'
+      && entry.command?.includes(`rig-parts ${subcommand} `));
+    const command = move?.runnable_command ?? move?.command;
+    if (!command) throw new Error(`next omitted rig-parts ${subcommand}`);
+    const run = Bun.spawnSync(['/bin/sh', '-c', command], { cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
+      env: { ...process.env, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+        PATH: [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH ?? ''].join(delimiter) } });
+    expect(run.exitCode, `${run.stdout}\n${run.stderr}`).toBe(0);
+  }
+  const outcomes = obj(read(dir, 'outputs/rig.next/check/check.json').bar_outcomes);
+  for (const bar of ['SETUP_MATCHES_PAINTING', 'BOUNDARY_COLOUR_STEP']) {
+    expect(outcomes[bar]).toEqual({ status: 'SKIP', reason: 'undeclared' });
+  }
   expect(readFileSync(join(dir, 'project.json'))).toEqual(projectBefore);
   expect(readFileSync(join(dir, configPath))).toEqual(specBefore);
 });
@@ -208,6 +223,10 @@ test('recorded lower segments and explicit seam pairs offer the applicable rig d
   expect(declaration[1]?.act).toMatch(/range.*"lower".*check-parts.*record parts/);
   expect(declaration[2]?.act).toMatch(/fixed setup skeleton.*fixed_skeleton.*within_px/);
   expect(declaration[4]?.act).toContain('boundary_colour.max_step_excess');
+  for (const move of declaration.slice(3)) {
+    expect(move.command).toBeNull();
+    expect(move.act).toMatch(optionalLimit);
+  }
 
   const path = join(dir, 'outputs/parts/rig/parts.json');
   writeFileSync(path, `${readFileSync(path, 'utf8')}\n`);

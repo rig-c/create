@@ -17,7 +17,7 @@ import { TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
 import { checkProject, main, testClock } from './clock.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, copyLegacyCurrentExample, fixture, obj, type Mutate } from './fixtures.ts';
-import { cli, tempDir } from './helpers.ts';
+import { cli, clockedCli, tempDir } from './helpers.ts';
 
 afterEach(() => testClock.reset());
 
@@ -215,6 +215,9 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   expect(formattedCurrent).toContain('comment comments[0] [current]: 1 comment(s)');
   expect(formattedCurrent).toContain('Read comment 0 and act on it');
   expect(formattedCurrent).toContain(commentMove!.command!);
+  expect(formattedCurrent).toContain("changed project-relative file from the comment's saw list");
+  expect(formattedCurrent).toContain('later recorded rebuild of the same output');
+  expect(formattedCurrent).toContain('Omit project.json and review-live.json.');
   expect(formattedCurrent.indexOf(noChangeMove!.command!)).toBeGreaterThan(formattedCurrent.indexOf(commentMove!.command!));
   expect(formattedCurrent).toContain(noChangeMove!.act);
 
@@ -234,9 +237,21 @@ test('#1064 commentStatus is current when all saw files match disk and turns ear
   expect(nextEarlier.moves.some(m => m.field === 'current.rig')).toBe(true);
   expect(nextCommand([dir], testClock.now()).stdout).toContain('comment comments[0] [earlier]: 1 comment(s)');
 
-  const close = commentCommand(['--close', '0', dir, '--act-sha256', actSha,
-    '--after', `${partPath}=${changedPartSha}`], testClock.now());
-  expect(close.exit).toBe(0);
+  const closeLine = formattedCurrent.split('\n').find(line => line.includes(commentMove!.command!))!;
+  const command = closeLine.slice(closeLine.indexOf('rig-create comment --close '));
+  const runClose = (binding: string) => {
+    const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
+    return Bun.spawnSync(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${command.replace("'<path>=<sha256>'", shellWord(binding))}`]);
+  };
+  const unrelated = 'evidence/unrelated.txt';
+  const unrelatedSha = writeDiskFile(dir, unrelated, 'Unrelated synthetic evidence.');
+  const before = readFileSync(join(dir, 'project.json'));
+  const refused = runClose(`${unrelated}=${unrelatedSha}`);
+  expect(refused.exitCode).toBe(1);
+  expect(refused.stderr.toString()).toContain('COMMENT_CLOSURE_AFTER_UNRELATED');
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+  const close = runClose(`${partPath}=${changedPartSha}`);
+  expect(close.exitCode, close.stderr.toString()).toBe(0);
   expect(checkProject(dir).comments).toEqual([expect.objectContaining({ comment: 0, status: 'earlier', closed: true })]);
 }, 15_000);
 

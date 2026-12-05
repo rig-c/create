@@ -1542,7 +1542,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
         ? 'its producer-stamped assembly inputs are unchanged'
         : 'the edit is outside its recorded inputs';
       warnings.push({ code: OUTPUT_CONFIG_UNAFFECTED, path,
-        message: `${path}: ${config} differs from its recorded SHA-256 but does not affect this output because ${reason}. Keep the recorded output for this edit.` });
+        message: `${path}: ${config} differs from its recorded SHA-256 but does not affect this output because ${reason}. Keep the recorded output for this edit. The warning clears when the config bytes match the SHA-256 in every current build binding for that path.` });
     }
   }
   return refusals;

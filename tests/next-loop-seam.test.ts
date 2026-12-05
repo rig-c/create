@@ -22,6 +22,7 @@ import { run, tempDir } from './helpers.ts';
 const policy = { channel_delta: 9, pixels_above: 2, warmup_cap: 6 };
 const flags = ' --loop-seam-bar 9,2 --loop-seam-cap 6';
 const budgetPath = 'specs/motion/loop-seam.json';
+const startingBudget = 'For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.';
 const motionFrom = 'outputs/motion.next';
 const directionFrom = 'outputs/direction.next';
 const directionRoot = 'outputs/direction';
@@ -65,6 +66,20 @@ function outputMove(dir: string, kind: 'motion' | 'direction') {
   expect(moves).toHaveLength(1);
   return moves[0]!;
 }
+
+test('#1568 next includes the starting budget in motion renders that name the seam policy', () => {
+  const dir = postFixture('motion');
+  const unbudgeted = outputMove(dir, 'motion');
+  expect(unbudgeted.command).toContain('rigc render ');
+  expect(unbudgeted.act).toContain(budgetPath);
+  expect(unbudgeted.act).toContain(startingBudget);
+
+  put(dir, budgetPath, policy);
+  const budgeted = outputMove(dir, 'motion');
+  expect(budgeted.command).toEndWith(`${flags})`);
+  expect(budgeted.act).toContain(budgetPath);
+  expect(budgeted.act).toContain(startingBudget);
+});
 
 test('#1073 next preserves a staged render until it can be recorded against the declared seam budget', () => {
   const dir = postFixture('motion');
@@ -400,7 +415,7 @@ test('#1449/#1495 next qualifies seamless-loop claims for an unbudgeted physics-
   expect(unbudgeted).toMatchObject({ role: 'producer', command: withoutPhysics.command });
   expect(unbudgeted.act).toContain(`For standalone rig loop images, use ${leadIn}`);
   expect(unbudgeted.act).toContain(`To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${budgetPath}`);
-  expect(unbudgeted.act).toContain('For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}');
+  expect(unbudgeted.act).toContain(startingBudget);
   expect(unbudgeted.act).toContain('A positive warmup_cap lets compose try lead-in periods.');
   expect(unbudgeted.act).toContain('compose command with --loop-seam-bar and --loop-seam-cap');
   expect(unbudgeted.act).toContain('Without measured seam evidence, the physics-on seam is unmeasured.');

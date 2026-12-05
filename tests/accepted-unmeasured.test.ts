@@ -609,7 +609,16 @@ test.each([
   if (stamped) direction.motion_seams_required = true;
   else delete direction.motion_seams_required;
   if (evidence === 'missing') removeRecordedMotionSeams(dir, direction);
-  if (outcome === 'warn') direction.at = new Date(EXAMPLE_NOW).toISOString();
+  const warnings: { code: string; path: string }[] = [];
+  if (outcome === 'warn') {
+    direction.at = new Date(EXAMPLE_NOW).toISOString();
+    const signoffs = arr(project.signoffs).map(obj);
+    const index = signoffs.findIndex(row => row.stage === 'direction-review');
+    // Model a release-era relay. Rebinding its target below to a later
+    // direction keeps the old words, which predate that direction's record.
+    delete signoffs[index]!.relay_chronology_checked;
+    warnings.push({ code: 'SIGNOFF_PREDATES_OUTPUT', path: `signoffs[${index}].said_at` });
+  }
   if (evidence === 'tampered') {
     appendFileSync(join(dir, frame), 'changed frame');
     const bytes = readFileSync(join(dir, frame));
@@ -622,7 +631,7 @@ test.each([
   const finding = evidence === 'tampered'
     ? { code: 'DIRECTION_MOTION_SEAMS_BINDING', path: frame }
     : { code: missingSeams, path: 'current.direction.motion_seams' };
-  const warnings = outcome === 'warn' ? [finding] : [];
+  if (outcome === 'warn') warnings.push(finding);
   // The worked acceptance cites its direction. Any other recorded direction, including one dated after
   // the acceptance, is not accepted until it is published and accepted again.
   const unaccepted = evidence === 'intact' ? [] : [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }];

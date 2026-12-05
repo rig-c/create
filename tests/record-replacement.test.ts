@@ -142,7 +142,7 @@ function stageReplacement(dir: string, channel: number, source = `${PARTS}/rig`)
   return { receipt, bytes, parsed };
 }
 
-producerTest('Parts replacement signoff has no finish time in its bound receipt', () => {
+producerTest('Parts replacement signoff has no finish time in its bound receipt and uses the recorded time', () => {
   const dir = project();
   const { receipt, parsed } = stageReplacement(dir, 0);
   expect(parsed).not.toHaveProperty('finished_at');
@@ -151,9 +151,16 @@ producerTest('Parts replacement signoff has no finish time in its bound receipt'
 
   const words = join(dir, 'replacement-approval.txt');
   writeFileSync(words, 'I approve the synthetic replacement.');
-  const saidAt = new Date(EXAMPLE_NOW - 1).toISOString();
-  expect(signoffCommand(['parts-review', dir, '--by', 'owner', '--owner-chat', words,
-    '--said-at', saidAt, '--relayed-by', 'operator'], EXAMPLE_NOW + 1000).exit).toBe(0);
+  const file = join(dir, 'project.json');
+  const recordedAt = String(((json(file).current as JsonObject).parts as JsonObject).at);
+  const sign = (saidAt: string) => signoffCommand(['parts-review', dir, '--by', 'owner', '--owner-chat', words,
+    '--said-at', saidAt, '--relayed-by', 'operator'], EXAMPLE_NOW + 1000);
+  const before = readFileSync(file);
+  expect(() => sign(new Date(Date.parse(recordedAt) - 1).toISOString())).toThrow(expect.objectContaining({
+    code: 'SIGNOFF_PREDATES_OUTPUT', message: expect.stringContaining('current.parts.at'),
+  }));
+  expect(readFileSync(file)).toEqual(before);
+  expect(sign(recordedAt).exit).toBe(0);
   const { refusals, warnings } = checkProject(dir, undefined, { now: EXAMPLE_NOW + 1000 });
   expect([...refusals, ...warnings].map(finding => finding.code)).not.toContain('SIGNOFF_PREDATES_OUTPUT');
 });

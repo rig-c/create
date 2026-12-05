@@ -343,10 +343,12 @@ function plantPartsMembership(dir: string, project: JsonObject): void {
   }];
 }
 
-function plantPartsPublicationTime(dir: string, project: JsonObject, stamped: boolean, clock: 'published_at' | 'observed_at'): FindingKey {
+function plantPartsPublicationTime(
+  dir: string, project: JsonObject, clock: 'published_at' | 'observed_at',
+  stamp: true | typeof SIGNOFF_RECORD_TIME | undefined, at = NOW,
+): FindingKey {
   const signoffs = arr(project.signoffs);
   const original = obj(signoffs.find(signoff => obj(signoff).stage === 'parts-review'));
-  const at = NOW;
   const saidAt = new Date(Date.parse(at) - 1000).toISOString();
   const manifest = readPartsManifest(join(dir, PARTS_MANIFEST));
   const publication: JsonObject = {
@@ -365,8 +367,8 @@ function plantPartsPublicationTime(dir: string, project: JsonObject, stamped: bo
   };
   const field = `signoffs[${signoffs.length}].parts_publication`;
   const signature: JsonObject = { ...original, at, said_at: saidAt, verbatim: 'I approve the synthetic Parts publication.', parts_publication: publication };
-  if (stamped) signature.relay_chronology_checked = SIGNOFF_RECORD_TIME;
-  else delete signature.relay_chronology_checked;
+  if (stamp === undefined) delete signature.relay_chronology_checked;
+  else signature.relay_chronology_checked = stamp;
   signoffs.push(signature);
   return { code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field };
 }
@@ -507,14 +509,18 @@ test.each(['published_at', 'observed_at'] as const)('#1523 stored Parts publicat
   const baselineWarnings = checkedWithoutRefusals(dir).warnings;
   const file = join(dir, 'project.json');
   const project = load(file);
-  const legacy = structuredClone(project);
-  const warning = plantPartsPublicationTime(dir, legacy, false, clock);
-  save(file, legacy);
-  const warned = expectClean(dir, { record: 'current.rig' });
-  expect(findingKeys(warned.checkReport.warnings)).toEqual(findingKeys([...baselineWarnings, warning]));
-  expect(findingKeys(warned.handoffReport.warnings ?? [])).toContainEqual(warning);
+  // The old boolean stamp attested the verified finish. It does not opt in to
+  // the publication refusal, including at times before the previous cutoff.
+  for (const [stamp, at] of [[undefined, NOW], [true, '2026-12-04T11:59:59.999Z'], [true, NOW]] as const) {
+    const legacy = structuredClone(project);
+    const warning = plantPartsPublicationTime(dir, legacy, clock, stamp, at);
+    save(file, legacy);
+    const warned = expectClean(dir, { record: 'current.rig' });
+    expect(findingKeys(warned.checkReport.warnings)).toEqual(findingKeys([...baselineWarnings, warning]));
+    expect(findingKeys(warned.handoffReport.warnings ?? [])).toContainEqual(warning);
+  }
 
-  const refusal = plantPartsPublicationTime(dir, project, true, clock);
+  const refusal = plantPartsPublicationTime(dir, project, clock, SIGNOFF_RECORD_TIME);
   save(file, project);
   expectParity(dir, [refusal]);
 
@@ -524,7 +530,7 @@ test.each(['published_at', 'observed_at'] as const)('#1523 stored Parts publicat
   save(file, project);
   expect(checkedWithoutRefusals(dir).warnings).toEqual(baselineWarnings);
   expectClean(dir, { record: 'current.rig' });
-}, 15_000);
+}, 30_000);
 
 // Build the same record, package and owner-only acknowledgment bindings that a
 // local Review publication leaves. No Review server or credentials are needed.

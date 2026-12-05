@@ -186,7 +186,8 @@ function reportSignoffChronology(
       message: `${path}: the recorded chronology check requires the original owner-chat relay fields.` } : undefined;
   const finding = outputFinish ?? publicationTime ?? recordTime ?? missingRelay;
   if (!finding) return;
-  if (stamp === undefined || (finding === recordTime && stamp !== SIGNOFF_RECORD_TIME)) {
+  const requiresRecordTimeStamp = finding === recordTime || finding === publicationTime;
+  if (stamp === undefined || (requiresRecordTimeStamp && stamp !== SIGNOFF_RECORD_TIME)) {
     warnings.push({ ...finding,
       message: `${finding.path}: this signoff was relayed by an earlier release without this chronology check. The signoff stands; no action is needed.` });
     return;

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { delimiter, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { decodePng, encodePng } from '@rig-c/core/plate';
 import { exportLayers, readPsdLayers } from '@rig-c/parts/src/layers.ts';
+import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { main } from '../src/cli.ts';
 import { checkProject, PLANNED_STEP_OUTPUTS_SINCE, type CheckReport } from '../src/check.ts';
 import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
@@ -558,7 +559,7 @@ test('direct acceptance needs a fresh render for completed motion', () => {
   expect(next(dir).moves.some(move => move.command?.startsWith('rig-create advance accepted '))).toBe(false);
 });
 
-function plannedLayersProject() {
+function plannedLayersProject(paintingName?: string) {
   const scratch = tempDir();
   const dir = join(scratch, 'project');
   const source = join(import.meta.dir, '../templates/example-composed-direction/inputs/source');
@@ -581,7 +582,10 @@ function plannedLayersProject() {
     expect(command).toBeDefined();
     runCommand(command!, now);
   };
-  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', join(source, 'painting.png'),
+  const original = join(source, 'painting.png');
+  const incoming = paintingName === undefined ? original : join(scratch, paintingName);
+  if (paintingName !== undefined) cpSync(original, incoming);
+  create(['init', dir, '--no-install', '--owner-language', 'en', '--painting', incoming,
     '--origin', 'synthetic source', '--projects-root', scratch]);
   const decisions = [
     { id: 'rig_type', value: 'character.idle', quote: 'Build a standing character with an idle loop.' },
@@ -666,6 +670,125 @@ test('#1536 next registers a copied authored PSD before exporting and binding it
   expect(check(dir).bound_layers).toBe('inputs/layers');
   expect(obj(arr(read(dir).derived)[0]).source).toEqual({ path: retained, sha256: sha256(readFileSync(outside)) });
 });
+
+test('#1561 next runs assemble, propose and check with the registered flattened PNG beside an authored PSD', () => {
+  const { scratch, dir, source, create, runShown } = plannedLayersProject('flattened artwork.png');
+  const painting = 'inputs/flattened artwork.png';
+  const art = 'inputs/authored artwork.psd';
+  const layers = 'inputs/layers';
+  const assembly = 'specs/rig/assemble.json';
+  const rigConfig = 'specs/rig/config.json';
+  const requirements = 'specs/rig/interview-requirements.json';
+  const example = join(import.meta.dir, '../templates/example-current');
+  let now = TEST_NOW + 1;
+
+  const flattened = readFileSync(join(dir, painting));
+  const { width, height, data } = decodePng(flattened);
+  const manifest = read(source, 'layers/layers.json');
+  const children = arr(manifest.layers).map(raw => {
+    const { filename, name, left, top } = obj(raw);
+    const png = decodePng(readFileSync(join(source, 'layers', String(filename))));
+    return { name: String(name), left: Number(left), top: Number(top),
+      imageData: { ...png, data: new Uint8ClampedArray(png.data) } };
+  });
+  // Reuse the lower torso pixels as a separate bottomwear layer. The flattened painting stays identical.
+  const torso = children.find(layer => layer.name === 'topwear')!;
+  const top = 80;
+  const skirt = { name: 'bottomwear', left: torso.left, top, imageData: {
+    width: torso.imageData.width, height: torso.top + torso.imageData.height - top,
+    data: torso.imageData.data.slice((top - torso.top) * torso.imageData.width * 4),
+  } };
+  children.splice(children.indexOf(torso) + 1, 0, skirt);
+  const { writePsd } = createRequire(new URL(import.meta.resolve('@rig-c/parts/package.json')))('ag-psd');
+  const psd = Buffer.from(writePsd({ width, height, imageData: { width, height, data: new Uint8ClampedArray(data) }, children },
+    { noBackground: true }));
+  writeFileSync(join(dir, art), psd);
+  create(['input', 'add', art, dir, '--origin', 'Synthetic authored PSD'], now++);
+  create(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent'], now++);
+
+  const path = [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH ?? ''].join(delimiter);
+  const runPrinted = (operation: string, placeholders: Readonly<Record<string, string>> = {}, usesPainting = true): void => {
+    const printed = nextCommand([dir], now++).stdout;
+    const prefix = `rig-parts ${operation} `;
+    const command = printed.split('\n').map(line => line.trim().replace(/^\[producer\] \([^)]*\) /, ''))
+      .find(line => line.startsWith(prefix) || line.includes(`&& ${prefix}`));
+    if (!command) throw new Error(printed);
+    if (usesPainting) expect(command).toContain(`--source ${shellWord(painting)} `);
+    let invocation = command;
+    for (const [placeholder, value] of Object.entries(placeholders)) {
+      const token = shellWord(placeholder);
+      expect(invocation).toContain(token);
+      invocation = invocation.replace(token, shellWord(value));
+    }
+    expect(invocation).not.toMatch(/'<[^']+>'/);
+    const result = Bun.spawnSync(['/bin/sh', '-c', invocation], {
+      cwd: dir, env: { ...process.env, PATH: path, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH },
+      stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
+    });
+    expect(result.exitCode, `${invocation}\n${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+
+  runPrinted('layers --export', { '<layered-input>': art }, false);
+  runShown('rig-create derived add', now++);
+  runShown('rig-create step-status seethrough done', now++);
+  expect(check(dir).bound_layers).toBe(layers);
+  expect(read(dir)).toMatchObject({ painting, inputs: [
+    expect.objectContaining({ path: painting, sha256: sha256(flattened) }),
+    expect.objectContaining({ path: art, sha256: sha256(psd) }),
+  ], derived: [expect.objectContaining({ path: layers, source: { path: art, sha256: sha256(psd) } })] });
+
+  const assembleSpec = read(example, assembly);
+  arr(obj(assembleSpec.assemble).plan).splice(2, 0, ['skirt', 'full', 'bottomwear']);
+  mkdirSync(join(dir, dirname(assembly)), { recursive: true });
+  write(dir, assembly, assembleSpec);
+  runPrinted('assemble');
+  runPrinted('check-parts', {}, false);
+  create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembly], now++);
+  create(['structure-snapshot', dir], now++);
+  create(['advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], now++);
+
+  const reason = 'Keep the synthetic rigid torso.';
+  const fixed = 'Keep the painted view.';
+  writeFileSync(join(dir, 'plans/rigging.md'), `${fixed} ${reason}\n`);
+  writeFileSync(join(dir, 'plans/motion.md'), 'Give the body a four-second breathing loop.\n');
+  for (const step of ['rigging', 'motion']) create(['plan', 'propose', step, dir, '--by', 'agent', '--file', `plans/${step}.md`], now++);
+  for (const [id, value, quote] of [
+    ['turn', { mode: 'fixed' }, fixed], ['meshes', { bust: { excluded: true, reason } }, reason],
+  ] as const) {
+    write(scratch, 'value.json', value);
+    writeFileSync(join(scratch, 'quote.txt'), quote);
+    create(['interview-decision', id, dir, '--by', 'agent', '--reasoning-file', join(scratch, 'reason.txt'),
+      '--value-file', join(scratch, 'value.json'), '--plan-quote-file', join(scratch, 'quote.txt')], now++);
+  }
+  for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
+    create(['plan', 'add', step, dir, '--by', 'agent', ...(step === 'constraints' ? ['--no-physics-required'] : [])], now++);
+  }
+  create(['advance', 'motion', dir], now++);
+  const proposal = 'scratch/rig proposal';
+  runPrinted('propose', { '<new-proposal-folder>': proposal });
+  expect(arr(read(dir, `${proposal}/proposal.json`).bones).length).toBeGreaterThan(0);
+
+  // Author the small, independently checked example rig after the exploratory proposal.
+  const rigSpec = read(example, rigConfig);
+  rigSpec.assemble = assembleSpec.assemble!;
+  obj(rigSpec.regions).skirt = 'body';
+  write(dir, rigConfig, rigSpec);
+  // The fitted skirt rides the body as a rigid region throughout the idle.
+  write(dir, requirements, { ...read(example, requirements), not_swinging: ['skirt'] });
+  runPrinted('rig', {}, false);
+  const rig = read(dir, 'outputs/rig.next/rig.json');
+  expect(rig.slots).toContainEqual(expect.objectContaining({ name: 'skirt', bone: 'body', attachment: 'skirt' }));
+  runPrinted('check');
+  expect(read(dir, 'outputs/rig.next/check/check.json')).toMatchObject({
+    PASS: true,
+    TIP_OVER_ROOT: { status: 'SKIP', declared_not_swinging: ['skirt'],
+      parts: [expect.objectContaining({ part: 'skirt', unmeasured_reason: 'declared_not_swinging' })] },
+    SETUP_MATCHES_PAINTING: { status: 'PASS',
+      regions: [expect.objectContaining({ name: 'whole-painting', status: 'PASS', pixel_count: 0 })] },
+  });
+  expect(readFileSync(join(dir, painting))).toEqual(flattened);
+  expect(readFileSync(join(dir, art))).toEqual(psd);
+}, 90_000);
 
 test.each(['painting', 'painting with a registered PSD', 'PSD'])('next binds a %s layers run and moves on through the public CLI', (kind) => {
   const { scratch, dir, source, cli, create, runCommand, runShown } = plannedLayersProject();

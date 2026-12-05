@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
+import { encodePng } from '@rig-c/core/plate';
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -485,12 +486,13 @@ test('restart resolves project.json at HEAD when the project is a subfolder of t
 
 test('init with a painting registers it, and refuses a second project for the same artwork unless a reason is given', () => {
   const root = tempDir(); const env = gitEnv();
-  const painting = join(tempDir(), 'painting.png'); writeFileSync(painting, 'synthetic painting bytes');
+  const paintingBytes = encodePng(1, 1, Uint8Array.of(220, 220, 220, 255));
+  const painting = join(tempDir(), 'painting.png'); writeFileSync(painting, paintingBytes);
   const first = cli(['init', join(root, 'first'), '--no-install', '--painting', painting, '--origin', 'synthetic painting'], root, env);
   expect(first.stderr).toBe(''); expect(first.code).toBe(0);
   expect(load(join(root, 'first')).painting).toBe('inputs/painting.png');
   expect(checkProject(join(root, 'first')).refusals.filter(f => f.code.startsWith('INPUT_'))).toEqual([]);
-  expect(arr(load(join(root, 'first')).inputs)).toEqual([{ path: 'inputs/painting.png', sha256: sha('synthetic painting bytes'), bytes: 24, origin: 'synthetic painting', at: testClock.iso() }]);
+  expect(arr(load(join(root, 'first')).inputs)).toEqual([{ path: 'inputs/painting.png', sha256: sha(paintingBytes), bytes: paintingBytes.length, origin: 'synthetic painting', at: testClock.iso() }]);
   expect(checkProject(join(root, 'first')).refusals.filter(f => f.code.startsWith('INPUT'))).toEqual([]);
   const second = cli(['init', join(root, 'second'), '--no-install', '--painting', painting, '--origin', 'synthetic painting'], root, env);
   expect(second.code).toBe(1);
@@ -502,7 +504,7 @@ test('init with a painting registers it, and refuses a second project for the sa
   expect(third.code).toBe(0);
   expect(load(join(root, 'third')).same_artwork).toEqual({ reason: 'A full-screen scene rig of the same painting.', at: testClock.iso(), projects: ['first', 'second'] });
   expect(cli(['init', join(root, 'fourth'), '--no-install', '--projects-root', root], root, env).stderr).toContain('INIT_ARTWORK_USAGE');
-  const other = join(tempDir(), 'other.png'); writeFileSync(other, 'a different synthetic painting');
+  const other = join(tempDir(), 'other.png'); writeFileSync(other, encodePng(1, 1, Uint8Array.of(30, 30, 30, 255)));
   const unmatched = cli(['init', join(root, 'fourth'), '--no-install', '--painting', other, '--origin', 'x', '--same-artwork-reason', reason], root, env);
   expect(unmatched.stderr).toContain('INIT_ARTWORK_USAGE');
   expect(existsSync(join(root, 'fourth'))).toBe(false);

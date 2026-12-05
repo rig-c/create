@@ -1573,8 +1573,11 @@ export function formatReport(report: CheckReport): string {
   const gradedStage = report.effective_stage ?? report.stage;
   const storedStage = gradedStage !== report.stage ? ` (recorded stage ${report.stage})` : '';
   const warningCount = n(report.warnings.length, 'warning');
+  const staleRig = report.warnings.some(warning => warning.code === 'OUTPUT_STALE' && warning.path === 'current.rig');
   if (!report.ok) {
     lines.push(`not clear: ${n(report.refusals.length, 'refusal')}, ${warningCount}${report.holes?.length ? `, ${n(report.holes.length, 'hole')}` : ''}${storedStage ? `; checked as ${gradedStage}${storedStage}` : ''}`);
+  } else if (staleRig) {
+    lines.push(`stale outputs: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}; handoff will refuse until the stale rig is rebuilt and recorded`);
   } else if (report.warnings.some(warning => isOpenOutputCommentFinding(warning) || warning.code === 'OUTPUT_COMMENT_UNINGESTED')) {
     lines.push(`open output comments: ${warningCount}; recorded stage ${report.stage}${storedStage ? `; checked as ${gradedStage}` : ''}`);
   } else if (report.stage === 'accepted' && report.warnings.some(warning => warning.code === 'OUTPUT_STALE')) {

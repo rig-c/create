@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
+import { CURRENT_PART_IMAGE_CHANGED } from './current.ts';
 import { isOpenOutputCommentFinding } from './comment-closures.ts';
 import { openDirectionFeedback, readProject } from './feedback.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
@@ -102,6 +103,10 @@ function save(
   const beforeAcceptance = forwardWrite && project.stage === 'accepted' && original !== undefined
     ? JSON.parse(original.toString()) as JsonObject : undefined;
   const checked = checkProject(dir, project, { now, forwardWrite, pendingPartsCheck, beforeAcceptance });
+  if (forwardWrite) {
+    const changedPart = checked.refusals.find(finding => finding.code === CURRENT_PART_IMAGE_CHANGED);
+    if (changedPart) refuse(changedPart.code, changedPart.message);
+  }
   if (forwardWrite && project.stage === 'accepted') {
     const open = openDirectionFeedback(checked);
     if (open.length > 0) {

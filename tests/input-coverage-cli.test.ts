@@ -137,7 +137,7 @@ test('clean current next and handoff keep their output shapes', () => {
   }
 });
 
-test('an accepted unsigned project reports the same stale rig in check and handoff after a part changes', async () => {
+test('an accepted unsigned project refuses the same changed part in check and handoff', async () => {
   const dir = await generateExampleCurrentLive(join(realpathSync(tempDir()), 'generated'), { withSignoffs: false });
   const record = readFileSync(join(dir, 'project.json'));
   expect(JSON.parse(record.toString())).toMatchObject({ stage: 'accepted', signoffs: [] });
@@ -151,19 +151,19 @@ test('an accepted unsigned project reports the same stale rig in check and hando
   writeFileSync(part, changed);
   try {
     const checked = run('interview', '--check', dir, '--json');
-    expect(checked.exit).toBe(0);
+    expect(checked.exit).toBe(1);
     const report = JSON.parse(checked.stdout) as CheckReport;
-    const finding = report.warnings.find(({ code, path }) => code === 'OUTPUT_STALE' && path === 'current.rig');
-    expect(finding).toMatchObject({ code: 'OUTPUT_STALE', path: 'current.rig' });
+    const finding = report.refusals.find(({ code }) => code === 'CURRENT_PART_IMAGE_CHANGED');
+    expect(finding?.path).toMatch(/^current\.parts\.files\[\d+\]$/);
+    expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
     const human = run('interview', '--check', dir);
-    expect(human.exit).toBe(0);
-    expect(human.stdout).toContain(`warning OUTPUT_STALE: ${finding!.message}`);
-    expect(human.stdout).toContain('stale outputs: 3 warnings; recorded stage accepted');
+    expect(human.exit).toBe(1);
+    expect(human.stdout).toContain(`REFUSED CURRENT_PART_IMAGE_CHANGED: ${finding!.message}`);
     expect(human.stdout).not.toContain('the record is complete');
 
     const refused = run('handoff', dir, '--json');
     expect(refused.exit).toBe(1);
-    expect(refused.stderr.trim()).toBe(`rig-create: OUTPUT_STALE: ${finding!.message}`);
+    expect((JSON.parse(refused.stdout) as CheckReport).refusals).toEqual(report.refusals);
     expect(readFileSync(join(dir, 'project.json'))).toEqual(record);
   } finally {
     writeFileSync(part, original);

@@ -19,9 +19,10 @@ import { ChoiceError, FRAMING_DECISION_MISSING, compositionOptionText, expectedR
 import { reviewVerdictSignable, rigVerdictIngestible } from './signable.ts';
 import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
 import { createHash } from 'node:crypto';
+import { spawnGitSync } from './git-spawn.ts';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, UNPLANNED_RIG_PHYSICS_PRESENT, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { CURRENT_KINDS, CURRENT_PART_IMAGE_CHANGED, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, UNPLANNED_RIG_PHYSICS_PRESENT, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
@@ -2963,6 +2964,27 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       .filter(move => !result.moves.some(existing => existing.command === move.command));
     result = { ...result, warnings: [...(result.warnings ?? []), ...framingDecisions],
       moves: [...moves, ...result.moves], awaits: [...new Set([...moves.map(move => move.awaits), ...result.awaits])] };
+  }
+  const parts = isObject(project.current) ? project.current.parts : undefined;
+  const changedParts = result.stage === PAUSED_STAGE ? [] : report.refusals.filter(finding => finding.code === CURRENT_PART_IMAGE_CHANGED);
+  const head = changedParts.length > 0
+    ? spawnGitSync(['rev-parse', '--verify', 'HEAD^{commit}'], { cwd: dir, encoding: 'utf8', optionalLocks: false })
+    : undefined;
+  const commit = head?.status === 0 ? head.stdout.trim() : undefined;
+  const partRepairs = changedParts.map((finding): NextMove => {
+    const index = /\[(\d+)\]$/.exec(finding.path)?.[1];
+    const file = isObject(parts) ? asArray(parts.files)[Number(index)] : undefined;
+    const path = isObject(file) && typeof file.path === 'string' ? file.path : undefined;
+    const blob = path && commit && spawnGitSync(['show', `${commit}:./${path}`], { cwd: dir, optionalLocks: false, replaceObjects: false });
+    const command = path && blob && blob.status === 0 && isObject(file) && sha256(blob.stdout) === file.sha256
+      ? `git -C ${shellWord(dir)} --no-replace-objects --literal-pathspecs restore --source=${commit} --worktree -- ${shellWord(path)}`
+      : null;
+    return { role: 'agent', field: finding.path, awaits: finding.path, command,
+      act: command ? 'Restore the recorded part image from the verified HEAD bytes.' : finding.remedy ?? finding.message };
+  });
+  if (partRepairs.length > 0) {
+    result = { ...result, moves: [...partRepairs, ...result.moves],
+      awaits: [...new Set([...partRepairs.map(move => move.awaits), ...result.awaits])] };
   }
   if (partsDisplayNotice) result = { ...result, warnings: [...(result.warnings ?? []), partsDisplayNotice] };
   result = { ...result, ...reportStages };

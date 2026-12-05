@@ -149,7 +149,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
     expect(source.sha256).toBe(hash);
 
     for (const [path, byte, code] of [
-      [join(dir, parts, 'parts/torso.png'), '\0', skipSignoffs ? 'PLANNED_STEP_INCOMPLETE' : 'SIGNOFF_TARGET_STALE'],
+      [join(dir, parts, 'parts/torso.png'), '\0', 'CURRENT_PART_IMAGE_CHANGED'],
       [reportPath, '\n', 'PARTS_CHECK_CHANGED'],
     ] as const) {
       const original = readFileSync(path);
@@ -269,11 +269,9 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
               // #1426: the first remedy points at the changed Parts, before derived rig and motion rows.
               const path = join(dir, 'project.json');
               const before = readFileSync(path);
-              const face = join(dir, 'outputs/parts/rig/parts/face.png');
-              const original = readFileSync(face);
-              const torso = readFileSync(join(dir, 'outputs/parts/rig/parts/torso.png'));
-              expect(torso.equals(original)).toBe(false);
-              writeFileSync(face, torso);
+              const painting = join(dir, 'outputs/parts/rig/painting_in_rig.png');
+              const original = readFileSync(painting);
+              appendFileSync(painting, Buffer.of(0));
               try {
                 const checked = checkProject(dir, undefined, { now, readOnly: true });
                 expect(checked.refusals).toEqual([]);
@@ -290,7 +288,7 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
                 }));
                 expect(readFileSync(path)).toEqual(before);
               } finally {
-                writeFileSync(face, original);
+                writeFileSync(painting, original);
               }
             }
           }
@@ -498,7 +496,7 @@ function partsBoundary(explicitStatus: boolean) {
     move => move.command?.includes(' --retain-parts-check '),
   );
   return { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove,
-    part: join(dir, 'outputs/parts/rig/parts/torso.png') };
+    painting: join(dir, 'outputs/parts/rig/painting_in_rig.png') };
 }
 
 if (process.argv[2] === '--render-picked-candidate') {
@@ -525,13 +523,13 @@ if (process.argv[2] === '--render-picked-candidate') {
   }
 
   test('#1375 next withholds --retain-parts-check on stale Parts with explicit status rows', () => {
-    const { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove, part } = partsBoundary(true);
+    const { dir, projectFile, projectBytes, reportFile, reportBytes, next, retainMove, painting } = partsBoundary(true);
     const before = retainMove(next());
     expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
 
-    const original = readFileSync(part);
+    const original = readFileSync(painting);
     try {
-      appendFileSync(part, Buffer.of(0));
+      appendFileSync(painting, Buffer.of(0));
       const damagedTree = treeDigest(dir);
       expect(() => advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW))
         .toThrow(expect.objectContaining({ code: 'PARTS_CHECK_STALE' }));
@@ -548,7 +546,7 @@ if (process.argv[2] === '--render-picked-candidate') {
       expect(readFileSync(projectFile)).toEqual(projectBytes);
       expect(readFileSync(reportFile)).toEqual(reportBytes);
     } finally {
-      writeFileSync(part, original);
+      writeFileSync(painting, original);
     }
     expect(retainMove(next())).toEqual(before);
     expect(readFileSync(projectFile)).toEqual(projectBytes);
@@ -556,7 +554,7 @@ if (process.argv[2] === '--render-picked-candidate') {
   });
 
   test('#1375 next prints a runnable Parts rebuild for stale compact rows', () => {
-    const { dir, next, retainMove, part } = partsBoundary(false);
+    const { dir, next, retainMove, painting } = partsBoundary(false);
     const bin = join(dir, 'node_modules/.bin');
     mkdirSync(bin, { recursive: true });
     symlinkSync(join(import.meta.dir, '../node_modules/.bin/rig-parts'), join(bin, 'rig-parts'));
@@ -565,7 +563,7 @@ if (process.argv[2] === '--render-picked-candidate') {
 
     const before = retainMove(next());
     expect(before?.command).toBe(`rig-create advance rigging ${dir} --retain-parts-check evidence/parts-check.json`);
-    appendFileSync(part, Buffer.of(0));
+    appendFileSync(painting, Buffer.of(0));
     const stale = expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.parts' });
     const stdout = next();
     const report = JSON.parse(stdout) as NextReport;

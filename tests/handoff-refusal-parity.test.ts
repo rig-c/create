@@ -3,9 +3,11 @@ import { randomUUID } from 'node:crypto';
 import { appendFileSync, cpSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { declaredPartsFiles, readPartsManifest } from '@rig-c/parts/src/parts.ts';
+import { readPng, writePng } from '@rig-c/parts/src/raster/png.ts';
 import { JOB_COMMENT_ONLY_ACT_SCHEMA, type JobOwnerHost } from '@rig-c/review/job-host';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
 import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
@@ -110,6 +112,51 @@ function expectParityResults(checked: ReturnType<typeof run>, handedOff: ReturnT
   expect(findingKeys(handoffReport.refusals)).toEqual(findingKeys(report.refusals));
   return report;
 }
+
+test('#1527 a changed recorded part image refuses check and handoff and next restores it', () => {
+  const dir = generateExampleCurrent(join(realpathSync(tempDir()), 'walk'), 'post_composition', undefined, false);
+  const env = gitEnv();
+  const recorded = run(['git', 'log', '-1', '--format=%H', '--grep=^parts:'], dir, env);
+  expect(recorded.code, recorded.stderr).toBe(0);
+  expect(recorded.stdout.trim()).toMatch(/^[a-f0-9]{40}$/);
+  const checkout = run(['git', 'checkout', '--detach', '--quiet', recorded.stdout.trim()], dir, env);
+  expect(checkout.code, checkout.stderr).toBe(0);
+
+  const file = 'outputs/parts/rig/parts/lantern.png';
+  const bytes = readFileSync(join(dir, 'project.json'));
+  const project = load(join(dir, 'project.json'));
+  expect(project.stage).toBe('parts');
+  expect(Object.keys(obj(project.current))).toEqual(['parts']);
+  const files = arr(obj(obj(project.current).parts).files).map(obj);
+  const index = files.findIndex(row => row.path === file);
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(checkedWithoutRefusals(dir).warnings).toEqual([]);
+  expectHandoffOnlyRefusal(dir, 'RIG_VERSION_UNACCEPTED', 'current.rig:');
+
+  const image = readPng(join(dir, file));
+  image.data[0] = image.data[0]! ^ 1;
+  writePng(join(dir, file), image);
+  const path = `current.parts.files[${index}]`;
+  const report = expectParity(dir, [{ code: 'CURRENT_PART_IMAGE_CHANGED', path }]);
+  expect(report.refusals[0]?.message).toContain(file);
+  expect(report.refusals[0]?.message).toContain(String(files[index]!.sha256));
+  expect(report.refusals[0]?.message).toContain(sha256(readFileSync(join(dir, file))));
+  const advance = cli(dir, 'advance', 'rigging', '--retain-parts-check', 'evidence/parts-check-2/parts-check.json');
+  expect(advance.code, advance.stderr || advance.stdout).toBe(1);
+  expect(advance.stderr).toContain(`CURRENT_PART_IMAGE_CHANGED: ${path}:`);
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+
+  const next = cli(dir, 'next', '--json');
+  const { moves } = JSON.parse(next.stdout) as NextReport;
+  const move = moves.find(move => move.field === path);
+  expect(move?.command).toContain(`restore --source=${recorded.stdout.trim()} --worktree`);
+  const restored = run(['sh', '-ec', move!.command!], dir, env);
+  expect(restored.code, restored.stderr).toBe(0);
+  expect(sha256(readFileSync(join(dir, file)))).toBe(String(files[index]!.sha256));
+  expect(checkedWithoutRefusals(dir).warnings).toEqual([]);
+  expectHandoffOnlyRefusal(dir, 'RIG_VERSION_UNACCEPTED', 'current.rig:');
+  expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+});
 
 test.each([
   ['constraints', 'physics_declaration_required', 'PLANNED_RIG_PHYSICS_UNDECLARED', 'plan.steps[constraints].physics_required'],
@@ -1016,13 +1063,22 @@ test('#1489 substituted rig files warn before the rig cutoff and refuse check an
   expectParity(dir, [CHANGED_RIG_FILES]);
 }, 15_000);
 
-test('documented handoff-only exception: OUTPUT_STALE for current.rig is a check warning', () => {
-  const dir = currentProject();
+test.each([
+  ['accepted', RIG_CONFIG],
+  ['accepted', 'specs/rig/interview-requirements.json'],
+  ['motion', RIG_CONFIG],
+] as const)('#1527 documented handoff split at %s after %s changes', (stage, file) => {
+  const dir = stage === 'accepted' ? currentProject() : fixture(retainMotionBoundary, 'example-current/project.json');
   expectClean(dir, { record: 'current.rig' });
-  appendFileSync(join(dir, RIG_CONFIG), '\n');
+  appendFileSync(join(dir, file), '\n');
   const report = checkedWithoutRefusals(dir);
   expect(report.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
+  const summary = cli(dir, 'interview', '--check');
+  expect(summary.code, summary.stderr).toBe(0);
+  expect(summary.stdout).toContain('handoff will refuse until the stale rig is rebuilt and recorded');
   expectHandoffOnlyRefusal(dir, 'OUTPUT_STALE', 'current.rig:');
+  const next = JSON.parse(cli(dir, 'next', '--json').stdout) as NextReport;
+  expect(next.moves).toContainEqual(expect.objectContaining({ field: 'current.rig' }));
 }, 15_000);
 
 test('#1489 #1512 an open output comment warns on check, direction advance and handoff', () => {

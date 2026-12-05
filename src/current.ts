@@ -43,6 +43,7 @@ export const CURRENT_RIG_FILES_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
 export const CURRENT_PARTS_PUBLICATION_CHANGED = 'CURRENT_PARTS_PUBLICATION_CHANGED';
+export const CURRENT_PART_IMAGE_CHANGED = 'CURRENT_PART_IMAGE_CHANGED';
 export const CURRENT_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 export const OUTPUT_CONFIG_UNAFFECTED = 'OUTPUT_CONFIG_UNAFFECTED';
@@ -1420,6 +1421,18 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   }
   const parts = nodes.get('parts');
   if (parts) {
+    const version = adoptedVersion(parts);
+    const imageDirs = version === undefined ? [`${outputRoot('parts')}/rig/parts`]
+      : [`outputs/v${version}/out/parts`, `outputs/v${version}/plate-assemble/rig/parts`];
+    for (const [index, file] of (parts.files as JsonObject[]).entries()) {
+      const filename = String(file.path);
+      if (posix.extname(filename) !== '.png' || !imageDirs.includes(posix.dirname(filename))) continue;
+      const digest = regularProjectFile(dir, filename) && currentHash(dir, filename);
+      if (digest === undefined || digest === file.sha256) continue;
+      refusals.push(withProjectRestore(CURRENT_PART_IMAGE_CHANGED, `current.parts.files[${index}]`,
+        `${filename} differs from the recorded part image SHA-256 (recorded ${String(file.sha256)}, found ${digest})`,
+        `Restore the exact ${filename} from the recording, or run rig-create next to see the verified Git restore command when available.`));
+    }
     const publicationChange = currentPartsPublicationFinding(dir, project, parts, info?.now);
     const historical = Date.parse(String(parts.at)) < Date.parse(CURRENT_PARTS_PUBLICATION_SINCE);
     if (publicationChange) (historical ? warnings : refusals).push(publicationChange);

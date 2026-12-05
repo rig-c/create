@@ -1168,7 +1168,7 @@ test('#1543 a plain remark closes without a second owner reply', () => {
   const result = runCommentCli(args);
   expect(result.code, result.stderr).toBe(0);
   expect(load(dir).comment_closures).toEqual([
-    expect.objectContaining({ comment: 0, act_sha256: actSha, by: 'agent', no_change: true, after: [], reason }),
+    { comment: 0, act_sha256: actSha, by: 'agent', no_change: true, after: [], reason, at: testClock.iso() },
   ]);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [], comments: [
     expect.objectContaining({ comment: 0, closed: true }),

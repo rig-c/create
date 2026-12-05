@@ -16,6 +16,7 @@ import { Refusal, USAGE_EXIT } from '../src/refusal.ts';
 import { directionPin, existingShapes, framedRigPin, HISTORICAL_DIRECTION_VALUE, TIME_ONLY_BASIS } from './comment-anchor-shapes.ts';
 import { CORRECTION_LEGACY_VIEW_SINCE, pendingMeshDeltaRevision } from '../src/corrections.ts';
 import { commentCommand } from '../src/comment-act.ts';
+import { checkCommentClosures } from '../src/comment-closures.ts';
 import { recordCommand } from '../src/record.ts';
 import { readVersions } from '../src/review.ts';
 import { formatNext, nextProject } from '../src/next.ts';
@@ -1926,6 +1927,15 @@ test('#982 a comment act carrying mesh edits records the corrections with no ver
   expect(() => commentCommand(['--close', '0', root, '--act-sha256', jobHash(bytes), '--no-change', '--reason', 'Keep the output.'],
     legacyMeshCutoff)).toThrow(expect.objectContaining({ code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED' }));
   expect(readFileSync(join(root, 'project.json'))).toEqual(beforeClose);
+  const legacy = checkCommentClosures(root, { ...project, comment_closures: [{
+    comment: 0, act_sha256: jobHash(bytes), by: 'agent', at: new Date(legacyMeshCutoff).toISOString(),
+    after: [], no_change: true, reason: 'Keep the displayed rig.',
+  }] }, legacyMeshCutoff);
+  expect(legacy.findings).toEqual([]);
+  expect(legacy.warnings).toEqual([expect.objectContaining({
+    code: 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED', path: 'comment_closures[0]',
+  })]);
+  expect(legacy.closed.has(0)).toBe(true);
   expect(checkProject(root, project).refusals).toEqual([]);
   expect(reviewActFindings({ ...project, corrections: [] }).map(finding => finding.code)).toEqual(['REVIEW_ACT_LEDGER_INVALID']);
   const recorded = treeSnapshot(root);

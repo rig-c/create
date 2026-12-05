@@ -44,8 +44,10 @@ For a comment that carries a mesh edit, a landmark edit or an explicit
 correction, relay the owner’s exact reply to keep the output as is. Add
 `--answers-comment <hash> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>`.
 The reply must follow the comment and name its retained act hash. For a
-remark without an edit or correction, the reply is optional. The agent
-can record the reason for keeping the output using `--no-change`.
+remark without an edit or correction, the reply is optional. Using
+`--no-change` without a reply records the agent and the reason for keeping
+the output. Earlier closures of plain remarks with that same record shape
+also stand without an owner-reply warning.
 New acceptances with closed comments carry `comment_dispositions`, listing
 each comment, its retained act SHA-256, the closure index and its disposition.
 The acceptance summary and text handoff show the original words and the

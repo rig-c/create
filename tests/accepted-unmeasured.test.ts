@@ -609,7 +609,7 @@ test.each([
   if (stamped) direction.motion_seams_required = true;
   else delete direction.motion_seams_required;
   if (evidence === 'missing') removeRecordedMotionSeams(dir, direction);
-  if (outcome === 'warn') direction.at = '2026-12-05T00:00:00.000Z';
+  if (outcome === 'warn') direction.at = new Date(EXAMPLE_NOW).toISOString();
   if (evidence === 'tampered') {
     appendFileSync(join(dir, frame), 'changed frame');
     const bytes = readFileSync(join(dir, frame));
@@ -627,7 +627,7 @@ test.each([
   // the acceptance, is not accepted until it is published and accepted again.
   const unaccepted = evidence === 'intact' ? [] : [{ code: 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED', path: 'current.direction' }];
   const refusals = [...unaccepted, ...(outcome === 'refuse' ? [finding] : [])];
-  const now = Date.parse('2026-12-05T00:01:00.000Z');
+  const now = EXAMPLE_NOW + 60_000;
   const checked = checkProject(dir, undefined, { now, readOnly: true });
   expect(checked.ok).toBe(refusals.length === 0);
   expect(checked.stage).toBe('accepted');

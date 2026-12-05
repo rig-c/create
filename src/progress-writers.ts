@@ -185,7 +185,7 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
       retainAdvanceDirectionPublication(dir, project, entry);
       const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
       if (unmeasured !== undefined) entry.unmeasured = unmeasured;
-      const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true);
+      const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true, now);
       if (sway.length > 0) entry.measured = sway;
       const ownerRules = ownerRuleRows(dir, project, now);
       if (ownerRules.length > 0) entry.owner_rules = ownerRules;

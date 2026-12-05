@@ -61,17 +61,20 @@ function stageReport(dir: string, reading: JsonObject) {
 }
 
 test.each([{ status: 'PASS', excursion_px: 2 }, { status: 'FAIL', excursion_px: 0 }])(
-  'record and handoff carry a numeric visible sway %j without deriving a measurement', reading => {
+  '#1529 record and handoff carry a numeric advisory visible sway %j without deriving a measurement', reading => {
     const dir = copy();
     stageReport(dir, { ...samples, ...reading });
     expect(JSON.parse(record(dir).stdout).visible_sway_required).toBe(true);
     expect(check(dir).refusals).toEqual([]);
     const expected = { name: 'VISIBLE_SWAY', field: 'visible_sway', unit: 'output_px', threshold_px: 2,
-      report: `${RIG}/${REPORT}`, ...reading };
-    expect(measuredVisibleSway(dir, project(dir), true)).toEqual([expect.objectContaining(expected)]);
+      report: `${RIG}/${REPORT}`, ...reading, advisory: true, requested_by: 'agent' };
+    expect(measuredVisibleSway(dir, project(dir), true, EXAMPLE_NOW)).toEqual([expect.objectContaining(expected)]);
     const result = handoff(dir);
     expect(result.exit, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout).measured).toContainEqual(expect.objectContaining(expected));
+    const text = handoffCommand([dir], EXAMPLE_NOW);
+    expect(text.exit).toBe(0);
+    expect(text.stdout).toContain(`VISIBLE_SWAY: ${reading.status} (advisory, requested by agent) — ${reading.excursion_px} output px (threshold 2)`);
   });
 
 test('SKIP is unmeasured, and a missing stamped report is refused by check and handoff', () => {

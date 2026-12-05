@@ -1,11 +1,12 @@
-import { isObject } from './check.ts';
+import { asArray, isObject } from './check.ts';
 import { readFileSync } from './check-reads.ts';
 import { literalFile } from './choices.ts';
 import { currentFileBinding, outputRoot, sha256, type CurrentKind } from './current.ts';
 import { MOTION_SEAMS_REPORT, MOTION_SEAMS_UNMEASURED } from './direction-motion-seams.ts';
 import { PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2, partsCheckV2Report } from './parts-check.ts';
+import { activeOwnerRule, barRuleOutput, readBarPolicy } from './plan-bar-amendments.ts';
 import { parseRigCheckReport, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
-import { currentVisibleSway, type SwayOutput } from './visible-sway.ts';
+import { currentVisibleSway, readVisibleSwayRule, type SwayOutput } from './visible-sway.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 type ProducerRow<Status extends string> = {
@@ -21,15 +22,26 @@ type ProducerRow<Status extends string> = {
 // Stored rows can carry extra fields. Handoff renders detail when it is a string.
 export type UnmeasuredRow = ProducerRow<'SKIP' | 'HOLE'> & { detail?: Json };
 export type PassingBar = ProducerRow<'PASS'>;
-export type MeasuredSway = ProducerRow<'PASS' | 'FAIL'> & { excursion_px: number; threshold_px: number; unit: 'output_px' };
+export type MeasuredSway = ProducerRow<'PASS' | 'FAIL'> & {
+  excursion_px: number;
+  threshold_px: number;
+  unit: 'output_px';
+  advisory?: true;
+  requested_by?: 'agent';
+};
 const VISIBLE_SWAY_ROW = 'VISIBLE_SWAY';
 
-export function measuredVisibleSway(dir: string, project: JsonObject, includeDirection: boolean): MeasuredSway[] {
+export function measuredVisibleSway(dir: string, project: JsonObject, includeDirection: boolean, now: number): MeasuredSway[] {
+  const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
+  const policy = readBarPolicy(project, [], now);
   return (includeDirection ? ['rig', 'direction'] as const : ['rig'] as const).flatMap(kind => {
     const { reading, source } = currentVisibleSway(dir, project, kind);
     if (!source || !reading || reading.status === 'SKIP') return [];
+    const required = steps.some(step => barRuleOutput(step) === kind
+      && readVisibleSwayRule(activeOwnerRule(project, step, now, policy)?.rule) !== undefined);
     return [{ name: VISIBLE_SWAY_ROW, status: reading.status, field: 'visible_sway', ...source,
-      excursion_px: reading.excursion_px, threshold_px: reading.threshold_px, unit: 'output_px' }];
+      excursion_px: reading.excursion_px, threshold_px: reading.threshold_px, unit: 'output_px',
+      ...(required ? {} : { advisory: true, requested_by: 'agent' }) }];
   });
 }
 

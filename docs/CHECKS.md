@@ -2646,7 +2646,7 @@ closed shape and key order Parts writes. A recorded reading stamps
 
 | Code | Fires when | Remedy |
 | --- | --- | --- |
-| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
+| `VISIBLE_SWAY` | An acceptance or handoff result from a SHA-256-bound Parts check, with a measured excursion and threshold or a producer SKIP reason. When no active owner rule requires the reading, a measured PASS or FAIL is advisory and handoff still succeeds. The measured row in handoff JSON and new acceptance records adds `advisory: true` and `requested_by: "agent"`. Handoff text labels the same row as advisory. | Inspect the referenced `visible_sway` block and rerun Parts check if the owner requires a passing reading. |
 | `VISIBLE_SWAY_SPEC_UNSUPPORTED` | The bound report's visible-sway spec is unknown | Produce a report using `rig-parts-visible-sway/1` and record it again. |
 | `VISIBLE_SWAY_INVALID` | The producer reading or its writer requirement stamp is malformed | Restore the retained evidence or rerun Parts check and record the output again. |
 | `VISIBLE_SWAY_REQUIRED` | A current record or active owner rule requires a visible-sway reading and it is absent | Rerun Parts check with the recorded visible-sway requirement, then record the output. |

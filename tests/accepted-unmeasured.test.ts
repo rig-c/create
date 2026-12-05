@@ -836,8 +836,10 @@ test('a changed bound direction report cannot mint an acceptance receipt', () =>
 test.each([
   { sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
     physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'FAIL', excursion_px: 0 },
+  { sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
+    physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'PASS', excursion_px: 2 },
   { sampling: null, frames_measured: 0, frames_excluded: 0, status: 'SKIP', reason: 'missing_idle' },
-] as JsonObject[])('acceptance and handoff retain the producer visible-sway outcome %j', reading => {
+] as JsonObject[])('#1529 acceptance and handoff retain the producer visible-sway outcome %j', reading => {
   const { dir, project } = workedProject();
   const path = reportPaths.rig;
   const report = read(dir, path);
@@ -860,12 +862,25 @@ test.each([
   const common = { name: 'VISIBLE_SWAY', status: reading.status, report: path, report_sha256, field: 'visible_sway' };
   const field = reading.status === 'SKIP' ? 'unmeasured' : 'measured';
   const expected = reading.status === 'SKIP' ? { ...common, reason: reading.reason }
-    : { ...common, excursion_px: 0, threshold_px: 2, unit: 'output_px' };
+    : { ...common, excursion_px: reading.excursion_px, threshold_px: 2, unit: 'output_px', advisory: true, requested_by: 'agent' };
   expect(arr(accepted[field])).toContainEqual(expected);
   expect(arr(handoff[field])).toContainEqual(expected);
+  expect(accepted).not.toHaveProperty('owner_rules');
+
+  if (field === 'measured') {
+    const legacy = read(dir);
+    const row = arr(obj(arr(legacy.advances).at(-1)).measured).map(obj).find(value => value.name === 'VISIBLE_SWAY')!;
+    delete row.advisory;
+    delete row.requested_by;
+    save(dir, legacy);
+    const bytes = readFileSync(join(dir, 'project.json'));
+    expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).refusals).toEqual([]);
+    expect(handoffJson(dir)).toEqual(handoff);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+  }
 });
 
-test.each([false, true])('acceptance lists every owner rule with its state: active with its outcome, replaced by its entry, withdrawn with the words (carried by a revise: %p)', carried => {
+test.each([false, true, 'FAIL'] as const)('#1529 acceptance lists every owner rule with its state (carried by a revise or failing: %p)', control => {
   const { dir, project } = workedProject();
   const path = reportPaths.rig;
   const report = read(dir, path);
@@ -873,7 +888,8 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
     unit: 'output_px', comparator: 'gte', subject: { part: 'tip', slot: 'tip', attachment: 'tip' }, threshold_px: 2,
     model_sha256: obj(report.build).model_sha256!,
     sampling: { start_s: 0, end_s: 1, fps: 2, viewport: { x: 0, y: 0, width: 12, height: 10, scale: 1, pixelWidth: 12, pixelHeight: 10 },
-      physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0, status: 'PASS', excursion_px: 2 };
+      physics: 'off', preroll: 0, frames_sha256: 'a'.repeat(64) }, frames_measured: 2, frames_excluded: 0,
+    status: control === 'FAIL' ? 'FAIL' : 'PASS', excursion_px: control === 'FAIL' ? 0 : 2 };
   const bytes = Buffer.from(partsJson(report));
   const report_sha256 = sha(bytes);
   writeFileSync(join(dir, path), bytes);
@@ -897,12 +913,13 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
       reason: 'Relay the owner.', verbatim: `Owner words ${seconds}.` };
   };
   const reference = (row: JsonObject) => ({ step: obj(row.step).id as string, sha256: row.sha256 as string, generation: 0, at: row.at });
-  const first = entry('motion', 40, { rule: rule(3) });
+  const ruleStep = control === 'FAIL' ? 'constraints' : 'motion';
+  const first = entry(ruleStep, 40, { rule: rule(3) });
   const bones = entry('bones', 30, { rule: rule(2) });
-  const replacement = entry('motion', 20, { rule: rule(2), supersedes: reference(first) });
+  const replacement = entry(ruleStep, 20, { rule: rule(2), supersedes: reference(first) });
   const withdrawal = entry('bones', 10, { rule: null, supersedes: reference(bones) });
   plan.bar_amendments = [first, bones, replacement, withdrawal];
-  if (carried) {
+  if (control === true) {
     // What plan revise writes for the unchanged motion row: its retained version and a carry of the active rule.
     const motion = steps.find(row => row.id === 'motion')!;
     plan.replaced = [{ step: structuredClone(motion), sha256: stepHash(motion), action: 'revised', at: new Date(EXAMPLE_NOW - 5000).toISOString(),
@@ -910,6 +927,16 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
     plan.bar_carries = [{ step: 'motion', sha256: stepHash(motion), generation: 1, carries: reference(replacement) }];
   }
   save(dir, project);
+  if (control === 'FAIL') {
+    const bytes = readFileSync(join(dir, 'project.json'));
+    const refusal = expect.objectContaining({ code: 'VISIBLE_SWAY_FAILED', path: 'plan.steps[constraints].rule' });
+    expect(checkProject(dir, undefined, { now: EXAMPLE_NOW, readOnly: true }).refusals).toContainEqual(refusal);
+    const handoff = handoffCommand([dir, '--json'], EXAMPLE_NOW);
+    expect(handoff.exit).toBe(1);
+    expect(JSON.parse(handoff.stdout).refusals).toContainEqual(refusal);
+    expect(readFileSync(join(dir, 'project.json'))).toEqual(bytes);
+    return;
+  }
   const cite = reference;
   const expected: JsonObject[] = [
     { step: 'motion', rule: rule(3), entry: cite(first), verbatim: 'Owner words 40.', state: 'replaced', replaced_by: cite(replacement) },
@@ -918,4 +945,11 @@ test.each([false, true])('acceptance lists every owner rule with its state: acti
   ];
   const accepted = accept(dir);
   expect(accepted.owner_rules).toEqual(expected);
+  for (const rows of [accepted.measured, handoffJson(dir).measured]) {
+    const sway = arr(rows).map(obj).find(row => row.name === 'VISIBLE_SWAY');
+    expect(sway).toMatchObject({ status: 'PASS' });
+    expect(sway).not.toHaveProperty('advisory');
+    expect(sway).not.toHaveProperty('requested_by');
+  }
+  expect(handoffCommand([dir], EXAMPLE_NOW).stdout).toContain('VISIBLE_SWAY: PASS —');
 });

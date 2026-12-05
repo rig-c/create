@@ -352,7 +352,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
   const storedRows = stored?.filter(row => !visibleRow(row) || swaySkips.some(skip => matchesSway(row, skip)));
   const newSkips = swaySkips.filter(skip => !storedRows?.some(row => matchesSway(row, skip)));
   const unmeasured = newSkips.length === 0 ? storedRows : [...(storedRows ?? []), ...newSkips];
-  const measured = [...collectPassingBars(dir, project, includeDirection), ...measuredVisibleSway(dir, project, includeDirection)];
+  const measured = [...collectPassingBars(dir, project, includeDirection), ...measuredVisibleSway(dir, project, includeDirection, now)];
   return { ok: true, project_dir: dir, record: 'current.rig', at: node.at as string, files,
     ...(warnings.length ? { warnings } : {}), ...(measured.length ? { measured } : {}), ...(unmeasured === undefined ? {} : { unmeasured }),
     ...(notApplicable === undefined ? {} : { not_applicable: notApplicable }) };
@@ -481,9 +481,10 @@ export function handoffCommand(args: string[], now: number): { stdout: string; e
       ...(h.warnings ?? []).map(warning => `  WARN ${warning.code}: ${warning.message}`),
       ...[...(h.measured ?? []), ...(h.unmeasured ?? [])].map(row => {
         const reason = row.reason === undefined ? '' : ` — ${row.reason}`;
+        const advisory = 'advisory' in row && row.advisory ? ' (advisory, requested by agent)' : '';
         const detail = 'excursion_px' in row ? ` — ${row.excursion_px} output px (threshold ${row.threshold_px})`
           : row.status === 'SKIP' && typeof row.detail === 'string' ? ` — ${row.detail}` : '';
-        return `  ${row.name}: ${row.status}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
+        return `  ${row.name}: ${row.status}${advisory}${reason}${detail} (${row.report}#${row.field})${row.code ? ` [${row.code}]` : ''}`;
       }),
       ...(h.not_applicable ? ['  Not applicable:', ...h.not_applicable.map(row =>
         `  ${row.name}: NOT APPLICABLE — ${row.reason} (${row.report}#${row.field})`)] : [])].join('\n'),

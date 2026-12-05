@@ -56,7 +56,9 @@ test('#1536 next drafts the rig with an explicit bust choice and keeps the recor
   const move = json.moves.find(entry => entry.command?.includes('rig-parts rig --config '));
   expect(move?.command).toBe(`(cd ${shellWord(dir)} && rig-parts rig --config ${CONFIG} --parts ${PARTS_ROOT} --out ${STAGED})`);
   expect(text).toContain('copy only the needed sections from bones, meshes, regions and motion into a separate rig config');
-  expect(text).toContain('--no-bust "<reason>"');
+  expect(text).not.toMatch(/bust-landmarks --from-act|temporary --no-bust/);
+  expect(text).toContain('apex_r');
+  expect(text).toContain('apex_l');
   const proposal = text.split('\n').map(line => line.trim()).find(line => line.startsWith('rig-parts propose '));
   if (!proposal) throw new Error(text);
   expect(proposal).not.toContain('--write-config');

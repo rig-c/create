@@ -4,14 +4,17 @@ import { cpSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'nod
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { main } from '../src/cli.ts';
+import { currentRigConfigBinding, sha256 } from '../src/current.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
 import { shellWord } from '../src/shell-word.ts';
+import { currentStepPlan } from '../src/stages.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
 const example = join(import.meta.dir, '../templates/example-current');
 const config = 'specs/rig/config.json';
 const assembly = 'specs/rig/assemble.json';
+const requirements = 'specs/rig/interview-requirements.json';
 const parts = 'outputs/parts/rig';
 const painting = 'inputs/painting.png';
 const layers = 'inputs/layers';
@@ -19,7 +22,7 @@ const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
 
-function riggingProject({ excluded = false, physics = false } = {}) {
+function riggingProject({ excluded = false, physics = false, addBottomwear = true } = {}) {
   const scratch = tempDir('create-1542-');
   const dir = join(scratch, 'project');
   const gitIdentity = {
@@ -78,19 +81,20 @@ function riggingProject({ excluded = false, physics = false } = {}) {
 
   cpSync(join(example, layers), join(dir, layers), { recursive: true });
   cpSync(join(example, assembly), join(dir, assembly));
-  // The bottomwear is an authored layer of the same painted colour and dimensions.
-  // It also gives the proposer distinct chest and hip art, as in the Review chest fixture.
-  const skirt = new Uint8Array(48 * 55 * 4);
-  for (let offset = 0; offset < skirt.length; offset += 4) skirt.set([64, 144, 192, 255], offset);
-  writeFileSync(join(dir, layers, 'skirt.png'), encodePng(48, 55, skirt));
-  const layerIndex = read(`${layers}/layers.json`);
-  (layerIndex.layers as Json[]).push({
-    name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
-  });
-  json(`${layers}/layers.json`, layerIndex);
   const spec = read(assembly);
-  ((spec.assemble as JsonObject).plan as Json[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
-  json(assembly, spec);
+  if (addBottomwear) {
+    // The bottomwear gives the proposer distinct chest and hip art.
+    const skirt = new Uint8Array(48 * 55 * 4);
+    for (let offset = 0; offset < skirt.length; offset += 4) skirt.set([64, 144, 192, 255], offset);
+    writeFileSync(join(dir, layers, 'skirt.png'), encodePng(48, 55, skirt));
+    const layerIndex = read(`${layers}/layers.json`);
+    (layerIndex.layers as Json[]).push({
+      name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
+    });
+    json(`${layers}/layers.json`, layerIndex);
+    ((spec.assemble as JsonObject).plan as Json[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
+    json(assembly, spec);
+  }
 
   create('derived', 'add', dir, '--source', painting, '--file', layers);
   shell(`rig-parts assemble --source ${painting} --full ${layers} --config ${assembly} --out outputs/parts.next`);
@@ -112,7 +116,14 @@ function riggingProject({ excluded = false, physics = false } = {}) {
   });
 
   const next = (...flags: string[]) => nextCommand([dir, ...flags], now + 1).stdout;
-  return { dir, next, shell, json, read };
+  const relayRiggingFeedback = (words: string): string => {
+    const saidAt = new Date(now).toISOString();
+    create('plan', 'feedback', 'rigging', dir, '--words-file', write('scratch/rigging-feedback.txt', words),
+      '--by', 'synthetic-owner', '--said-at', saidAt, '--relayed-by', 'synthetic-operator');
+    return saidAt;
+  };
+  const recordRig = () => create('record', 'rig', dir, '--from', staged, '--config', config);
+  return { dir, next, shell, json, read, relayRiggingFeedback, recordRig };
 }
 
 function rigMove(project: ReturnType<typeof riggingProject>) {
@@ -155,18 +166,78 @@ function stageShownRig(project: ReturnType<typeof riggingProject>, proposalComma
   expect(treeDigest(join(project.dir, parts))).toEqual(beforeParts);
 }
 
-test('#1542 a kept bust names the Review act and the Parts landmarks producer', () => {
+test('#1546 a kept bust runs the printed proposal with owner rig-pixel landmarks', () => {
   const project = riggingProject();
   const { move, text } = rigMove(project);
-  expect(move?.act).toContain('rig-review/act@10');
-  const producer = /\x60(rig-parts bust-landmarks [^\x60]+)\x60/.exec(text)?.[1];
-  expect(producer).toBe(`rig-parts bust-landmarks --from-act '<act.json>' --parts ${parts} --config ${config} --out '<file>'`);
-  expect(shownProposal(text)).toContain("--bust-landmarks '<file>'");
-});
+  expect(move?.act).toContain('owner’s supplied landmarks');
+  expect(move?.act).toContain('in rig pixels');
+  expect(text).toMatch(/\[x,\s*y\]/);
+  expect(text).toContain('apex_r');
+  expect(text).toContain('apex_l');
+  expect(text).toMatch(/optional[^\n]*cleavage|cleavage[^\n]*optional/i);
+  expect(text).not.toMatch(/bust-landmarks --from-act|temporary --no-bust/);
+  const command = shownProposal(text);
+  expect(command).toContain("--bust-landmarks '<file>'");
+
+  const landmarks = { apex_r: [52, 76], apex_l: [76, 76], cleavage: [64, 76] };
+  project.json('scratch/owner landmarks.json', landmarks);
+  const projectBefore = readFileSync(join(project.dir, 'project.json'));
+  const configBefore = readFileSync(join(project.dir, config));
+  project.shell(command.replace("'<file>'", shellWord('scratch/owner landmarks.json')));
+  expect(project.read(`${proposal}/proposal.json`)).toMatchObject({
+    meshes: { torso: { contour: { bust: landmarks } } },
+  });
+  expect(readFileSync(join(project.dir, 'project.json'))).toEqual(projectBefore);
+  expect(readFileSync(join(project.dir, config))).toEqual(configBefore);
+
+  const planBefore = currentStepPlan(project.read('project.json'), 'rigging');
+  expect(planBefore?.feedback).toEqual([]);
+  expect(move?.act).toContain('rig-create plan feedback rigging can optionally retain their exact words');
+  const words = 'Use [52, 76] for the right apex, [76, 76] for the left apex, and [64, 76] for the cleavage.';
+  const saidAt = project.relayRiggingFeedback(words);
+  const planAfter = currentStepPlan(project.read('project.json'), 'rigging');
+  expect(planAfter?.sha256).toBe(planBefore?.sha256 ?? '');
+  expect(planAfter?.feedback).toMatchObject([{
+    source: 'owner chat, relayed', owner_words: words, by: 'synthetic-owner',
+    said_at: saidAt, relayed_by: 'synthetic-operator',
+  }]);
+  expect(shownProposal(rigMove(project).text)).toBe(command);
+}, 30_000);
+
+test.each([['keeps', false], ['excludes', true]] as const)(
+  '#1546 recorded rig handoff checks the bound no-bust config when meshes %s the bust',
+  (_choice, excluded) => {
+    const project = riggingProject({ excluded, addBottomwear: false });
+    for (const path of [config, requirements]) cpSync(join(example, path), join(project.dir, path));
+    expect(project.read(config).meshes).toEqual({});
+    project.shell(`rig-parts rig --config ${config} --parts ${parts} --out ${staged}`);
+    project.shell(`rig-parts check --rig ${staged} --parts ${parts} --source ${painting} --requirements ${requirements} --out ${staged}/check`);
+    expect(project.read(`${staged}/check/check.json`).PASS).toBe(true);
+    project.recordRig();
+
+    const binding = currentRigConfigBinding(project.dir, project.read('project.json'));
+    expect(binding).toEqual({ path: config, sha256: sha256(readFileSync(join(project.dir, config))) });
+    const report = JSON.parse(project.next('--json')) as NextReport;
+    expect(report.refusals).toEqual([]);
+    const open = report.moves.find(move => move.field === 'current.rig'
+      && move.command?.startsWith('rig-create job open ') && move.command.includes(' --current rig '));
+    expect(open, project.next()).toBeDefined();
+    const note = `The recorded meshes decision keeps the bust, but the bound rig config ${config} has no contour.bust.`;
+    if (excluded) {
+      expect(open?.act).not.toContain(note);
+      expect(project.next()).not.toContain(note);
+    } else {
+      expect(open?.act).toContain(note);
+      expect(project.next()).toContain(note);
+    }
+  },
+  30_000,
+);
 
 test('#1542 a recorded bust exclusion is ready to run with the exact reason', () => {
   const project = riggingProject({ excluded: true });
-  const { text } = rigMove(project);
+  const { move, text } = rigMove(project);
+  expect(move?.act).toContain('only for an explicit exclusion in the recorded meshes decision');
   const command = shownProposal(text);
   expect(command).toContain(`--no-bust ${shellWord(reason)}`);
   expect(command).not.toContain('--bust-landmarks');

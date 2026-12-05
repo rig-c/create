@@ -85,7 +85,8 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
     }));
     project.stage = 'accepted';
     save();
-    writeFileSync(join(dir, files[0]!.path), 'changed');
+    const packedReport = files.find(file => file.path.endsWith('/check/build-report.json'))!;
+    writeFileSync(join(dir, packedReport.path), 'changed');
     const drift = handoffCommand([dir, '--json'], now);
     expect(drift.exit).toBe(1);
     expect(JSON.parse(drift.stdout).refusals).toEqual([
@@ -93,6 +94,7 @@ test('handoff verifies the current rig when the retained numbered rig differs', 
       ...(Date.parse(String(rig.at)) >= Date.parse(CURRENT_RIG_FILES_SINCE)
         ? [expect.objectContaining({ code: 'CURRENT_RIG_FILES_CHANGED', path: 'current.rig.files' })]
         : []),
+      expect.objectContaining({ code: 'PLANNED_RIG_PHYSICS_UNAVAILABLE', path: 'plan.steps[constraints].physics_required' }),
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });

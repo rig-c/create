@@ -591,8 +591,9 @@ export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step:
   if (required !== true && !requireCount) return;
   const count = currentRigPhysicsConstraintCount(dir, project);
   if (count === undefined && requireDeclaration) {
-    return { code: PLANNED_RIG_PHYSICS_UNAVAILABLE, path,
-      message: `${path}: the recorded rig has no verifiable physics constraint count in its successful packed Core build report. Run rig-create next ${shellWord(dir)} and follow its rig build, check and record commands to restore that report.` };
+    return withProjectRestore(PLANNED_RIG_PHYSICS_UNAVAILABLE, path,
+      'the recorded rig has no verifiable physics constraint count in its successful packed Core build report',
+      `If rebuilding, run rig-create next ${shellWord(dir)} and follow its rig build, check and record commands to produce a valid report.`);
   }
   if (required !== true || count !== 0) return;
   return { code: PLANNED_RIG_PHYSICS_MISSING, path,

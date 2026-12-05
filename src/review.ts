@@ -332,6 +332,7 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || warning.code === PLANNED_RIG_PHYSICS_MISSING
     || warning.code === UNPLANNED_RIG_PHYSICS_PRESENT
     || warning.code === 'STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED'
+    || warning.code === 'PLAN_PHYSICS_FEEDBACK_UNRECORDED'
     || warning.code === PLANNED_SEETHROUGH_LAYERS_MISSING
     || warning.code.startsWith('VISIBLE_SWAY_')
     || warning.code === 'DIRECTION_MOTION_SEAMS_MISSING'

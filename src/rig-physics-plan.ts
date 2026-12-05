@@ -14,6 +14,7 @@ export const STEP_PLAN_PHYSICS_REQUIRED_INVALID = 'STEP_PLAN_PHYSICS_REQUIRED_IN
 export const STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED = 'STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED';
 export const STEP_PLAN_PHYSICS_FEEDBACK_INVALID = 'STEP_PLAN_PHYSICS_FEEDBACK_INVALID';
 export const PLAN_PHYSICS_FEEDBACK_REQUIRED = 'PLAN_PHYSICS_FEEDBACK_REQUIRED';
+export const PLAN_PHYSICS_FEEDBACK_UNRECORDED = 'PLAN_PHYSICS_FEEDBACK_UNRECORDED';
 export const PLAN_PHYSICS_DECLARATION_MISMATCH = 'PLAN_PHYSICS_DECLARATION_MISMATCH';
 export const PLAN_PHYSICS_BINDING_INVALID = 'PLAN_PHYSICS_BINDING_INVALID';
 
@@ -118,7 +119,6 @@ export function attachRigPhysicsFeedbackToDeclaration(project: JsonObject, targe
 type PhysicsPolicy = ReturnType<typeof rigPhysicsPolicy>;
 export function physicsChoices(policy: PhysicsPolicy, flags = [true, false]): boolean[] {
   if (!policy.current) return policy.hasFeedback ? [] : flags;
-  if (policy.hasFeedback && policy.confirmed?.proposal.index !== policy.current.index) return [];
   return flags.filter(required => required === policy.current?.required);
 }
 
@@ -133,7 +133,7 @@ export function stepPlanPhysicsFeedbackFinding(dir: string, entry: JsonObject, f
 }
 
 /** The retained plan receipt makes deletion of the live declaration or its row binding observable. */
-export function rigPhysicsDeclarationFindings(dir: string, project: JsonObject, refusals: Finding[]): void {
+export function rigPhysicsDeclarationFindings(dir: string, project: JsonObject, refusals: Finding[], warnings?: Finding[]): void {
   if (!isObject(project.plan)) return;
   const plan = project.plan;
   const row = asArray(plan.steps).filter(isObject).find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
@@ -153,13 +153,18 @@ export function rigPhysicsDeclarationFindings(dir: string, project: JsonObject, 
         message: `${field}: the constraints declaration, its binding and its retained proposal or feedback no longer agree. Restore the intact record, or run rig-create next ${shellWord(dir)} to re-author the row against the matching proposal and actual owner feedback, if required.` });
     }
   }
-  const { confirmed } = rigPhysicsPolicy(project);
-  if (row && confirmed && required !== confirmed.proposal.required) {
+  const { current, confirmed, hasFeedback } = rigPhysicsPolicy(project);
+  const currentFeedback = current && confirmed?.proposal.index === current.index ? confirmed : undefined;
+  if (row && currentFeedback && required !== currentFeedback.proposal.required) {
     refusals.push({ code: PLAN_PHYSICS_DECLARATION_MISMATCH, path: PHYSICS_PLAN_PATH,
-      message: `${PHYSICS_PLAN_PATH}: the current declaration does not match the latest typed rigging proposal with bound owner feedback; run ${physicsRowCommand(dir, confirmed.proposal.required)} to match it.` });
-  } else if (row && confirmed && receipt === undefined && rowRef === undefined) {
+      message: `${PHYSICS_PLAN_PATH}: the current declaration does not match the latest typed rigging proposal with bound owner feedback; run ${physicsRowCommand(dir, currentFeedback.proposal.required)} to match it.` });
+  } else if (row && currentFeedback && receipt === undefined && rowRef === undefined) {
     refusals.push({ code: PLAN_PHYSICS_BINDING_INVALID, path: ROW_BINDING,
-      message: `${ROW_BINDING}: a declaration covered by typed feedback must retain its proposal and feedback binding; run ${physicsRowCommand(dir, confirmed.proposal.required)} to bind the row.` });
+      message: `${ROW_BINDING}: a declaration covered by typed feedback must retain its proposal and feedback binding; run ${physicsRowCommand(dir, currentFeedback.proposal.required)} to bind the row.` });
+  } else if (current && hasFeedback && !currentFeedback && isObject(receipt) && isObject(receipt.proposal)
+    && receipt.proposal.index === current.index && receipt.feedback === undefined) {
+    warnings?.push({ code: PLAN_PHYSICS_FEEDBACK_UNRECORDED, path: PLAN_BINDING,
+      message: `${PLAN_BINDING}: the current declaration binds the new proposal. Earlier feedback stays on the plan it answered. Continue the work; if the owner replies to the new plan, relay their actual words with ${physicsFeedbackCommand(dir, physicsPlanLocator(current))}.` });
   }
 }
 
@@ -170,45 +175,42 @@ export function applyRigPhysicsDeclaration(
   const before = rowDeclaration(previous);
   const after = rowDeclaration(updated);
   const { current, confirmed, hasFeedback } = rigPhysicsPolicy(project);
-  if (before === after && after !== undefined && hasFeedback && !confirmed) {
+  if (hasFeedback && !confirmed) {
     const existing: Finding[] = [];
     rigPhysicsDeclarationFindings(dir, project, existing);
     const broken = existing.find(finding => finding.code === PLAN_PHYSICS_BINDING_INVALID);
     if (broken) return broken;
   }
-  // Repairing a row that disagrees with the last covered value need not wait for an
-  // unconfirmed draft. It does not implement any change proposed by that draft.
+  // If a later draft exists, an unchanged row may still need its existing binding repaired.
   const bindingFindings: Finding[] = [];
   if (confirmed && before === confirmed.proposal.required && after === before && current?.index !== confirmed.proposal.index) {
     rigPhysicsDeclarationFindings(dir, project, bindingFindings);
   }
-  const retained = isObject(project.plan) && project.plan.rig_physics_declaration !== undefined;
-  const restoreConfirmed = confirmed !== undefined && after === confirmed.proposal.required && (previous !== undefined || retained)
-    && (before !== after || bindingFindings.some(finding => finding.code === PLAN_PHYSICS_BINDING_INVALID));
+  const restoreConfirmed = confirmed !== undefined && after === confirmed.proposal.required
+    && bindingFindings.some(finding => finding.code === PLAN_PHYSICS_BINDING_INVALID);
   const target = restoreConfirmed ? confirmed.proposal : current;
   const covered = target !== undefined && confirmed?.proposal.index === target.index;
   if (before !== after) {
     if (after === undefined && hasFeedback) {
       return { code: PLAN_PHYSICS_FEEDBACK_REQUIRED, path: PHYSICS_PLAN_PATH,
-        message: `${PHYSICS_PLAN_PATH}: removing this declaration would drop a value covered by rigging plan feedback. Retain the row with ${physicsRowCommand(dir, before!)}. To change the value, propose a typed revision and relay new owner feedback before revising the row.` };
+        message: `${PHYSICS_PLAN_PATH}: removing this declaration would drop a value covered by rigging plan feedback. Retain the row with ${physicsRowCommand(dir, before!)}. To change the value, propose a typed revision, tell the owner the plan once, and revise the row to match.` };
     }
-    if (after !== undefined && hasFeedback && (!target || !covered)) {
-      const flag = current?.required ?? after;
-      const proposal = current ? '' : `First run ${physicsProposalCommand(dir, flag)}. `;
-      const relay = physicsFeedbackCommand(dir, current ? physicsPlanLocator(current) : "'<index>:<sha256>'");
+    if (after !== undefined && hasFeedback && !target) {
+      const row = updated && previous ? physicsRowCommand(dir, after)
+        : `rig-create plan add constraints ${shellWord(dir)} --by agent ${physicsFlag(after)}`;
       return { code: PLAN_PHYSICS_FEEDBACK_REQUIRED, path: PHYSICS_PLAN_PATH,
-        message: `${PHYSICS_PLAN_PATH}: existing rigging feedback does not cover this declaration on the current typed plan. ${proposal}Show the typed proposal to the owner and relay the actual reply with ${relay}; then run ${physicsRowCommand(dir, flag)}.` };
+        message: `${PHYSICS_PLAN_PATH}: earlier feedback did not bind a typed physics proposal. Run ${physicsProposalCommand(dir, after)}, tell the owner the new plan once, then run ${row}. Relay the owner's words only if they reply.` };
     }
     if (after !== undefined && target && target.required !== after) {
       return { code: PLAN_PHYSICS_DECLARATION_MISMATCH, path: PHYSICS_PLAN_PATH,
-        message: `${PHYSICS_PLAN_PATH}: the requested declaration disagrees with the typed rigging proposal. Run ${physicsRowCommand(dir, target.required)} on an existing row, or rig-create plan add constraints ${shellWord(dir)} --by agent ${physicsFlag(target.required)} if the row is absent. To change the plan, run ${physicsProposalCommand(dir, after)}${hasFeedback ? ' and relay new owner feedback before changing the row' : ''}.` };
+        message: `${PHYSICS_PLAN_PATH}: the requested declaration disagrees with the typed rigging proposal. Run ${physicsRowCommand(dir, target.required)} on an existing row, or rig-create plan add constraints ${shellWord(dir)} --by agent ${physicsFlag(target.required)} if the row is absent. To change the plan, run ${physicsProposalCommand(dir, after)} and tell the owner the revised plan once before updating the row.` };
     }
   }
   if (after === undefined) {
     if (before !== undefined && !hasFeedback) delete plan.rig_physics_declaration;
     return;
   }
-  if (updated && target?.required === after && (!hasFeedback || covered)) {
+  if (updated && target?.required === after) {
     writeBinding(plan, updated, target, covered ? confirmed?.feedback : undefined);
   } else if (updated && previous?.physics_plan !== undefined) {
     updated.physics_plan = previous.physics_plan;

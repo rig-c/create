@@ -171,8 +171,13 @@ test.each([
   const current = obj(project.current);
   const doneAt = id === 'constraints' ? Date.parse(String(obj(current.rig).at)) + 2 : Date.parse(String(obj(current.parts).at)) - 1;
   expect(doneAt).toBeGreaterThan(Date.parse('2026-12-03T18:00:00Z'));
-  if (id === 'constraints') delete row.physics_required;
-  else project.derived = [];
+  if (id === 'constraints') {
+    // The earlier constraints completion belongs to a rig recorded before the count stamp existed.
+    delete obj(current.rig).physics_constraint_count_required;
+    delete row.physics_required;
+    // Keep the Parts stamp and rebind the synthetic signoff and post options to that rig.
+    setRigPartsPublicationStamp(dir, project, true);
+  } else project.derived = [];
   Object.assign(row, {
     does: `Prepare synthetic ${id}.`,
     produces: `Synthetic ${id} evidence.`,
@@ -221,6 +226,8 @@ test('#1521 a pending physics step cannot record zero constraints and a stamped 
   Object.assign(row, { does: 'Prepare synthetic constraints.', produces: 'Physics evidence.',
     status: 'pending', physics_required: true });
   const rig = obj(obj(project.current).rig);
+  // Start from the earlier recording that warns on zero constraints, then stamp it below to exercise refusal.
+  delete rig.physics_constraint_count_required;
   save(file, project);
   const key = { code: 'PLANNED_RIG_PHYSICS_MISSING', path: 'plan.steps[constraints].physics_required' };
   const { checkReport, handoffReport } = expectClean(dir, { record: 'current.rig' });

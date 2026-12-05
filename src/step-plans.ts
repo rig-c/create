@@ -78,7 +78,7 @@ export function checkStepPlans(
   unstampedAcceptance = false,
 ): void {
   const interview = isObject(project.interview) ? project.interview : {};
-  rigPhysicsDeclarationFindings(dir, project, refusals);
+  rigPhysicsDeclarationFindings(dir, project, refusals, warnings);
   if (interview.step_plans === undefined) return;
   if (!Array.isArray(interview.step_plans)) {
     refusals.push({ code: 'STEP_PLAN_INVALID', path: 'interview.step_plans', message: 'interview.step_plans: must be a list of step plans; restore it or record plans with plan propose' });
@@ -127,7 +127,7 @@ export function checkStepPlans(
       if (physics) refusals.push(physics);
       else if (entry.step === 'rigging' && typeof entry.physics_required !== 'boolean' && physicsIndicated) {
         warnings.push({ code: STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED, path: feedbackPath,
-          message: `${feedbackPath}: this earlier feedback did not bind a machine-readable physics requirement. The feedback stands as discussion but does not authorize a new or changed declaration. Run rig-create next to propose the typed plan and relay actual feedback before writing the value.` });
+          message: `${feedbackPath}: this earlier feedback did not bind a machine-readable physics requirement. It stays on the plan it answered. Run rig-create next to propose and share the typed plan before changing the declaration. Relay actual feedback if the owner replies.` });
       }
     });
   });

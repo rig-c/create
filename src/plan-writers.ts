@@ -44,8 +44,8 @@ export const PLAN_HELP = `plan add|revise|remove|replace <id> [<project dir>] --
   Add and revise stamp the current step's drafted_at. Revise/remove/replace retain the full previous step in plan.replaced[].
   Any step may be revised, removed or replaced, signed or completed; no amendment is required
   except for the physics declaration after rigging feedback as described below.
-  A revision of an explicit physics declaration after rigging plan feedback needs feedback on the
-  typed proposal for the new value. Removing that declaration is refused.
+  After rigging plan feedback, propose a typed rigging plan and tell the owner before changing
+  its physics declaration. Relay actual feedback if the owner replies. Removing the declaration is refused.
   Dates follow approval ownership: parts/legacy rig update drafted_at and drafted_by,
   production rigging updates rigging_drafted_at, and post preserves plan dates.
   Each candidate passes check's refusal delta before writing.

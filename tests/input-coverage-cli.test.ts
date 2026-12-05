@@ -52,6 +52,7 @@ test('an accepted clone recovers its signed record by restoring the original bou
     'CURRENT_RIG_FILES_CHANGED', 'DIRECTION_LOOP_SEAM_INVALID', 'DIRECTION_OUTPUT_INTEGRITY',
     'INTERVIEW_OPTIONS_STALE', 'MOTION_LOOP_SEAM_INVALID',
     'PLANNED_MOTION_RENDER_MISSING',
+    'PLANNED_RIG_PHYSICS_UNAVAILABLE',
     'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE', 'SIGNOFF_TARGET_STALE',
   ]);
   expect(report.refusals).toContainEqual(expect.objectContaining({

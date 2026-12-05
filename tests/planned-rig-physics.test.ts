@@ -18,7 +18,7 @@ import { STEP_STATUS_SCHEMA } from '../src/stage-progress.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { Json, JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
-import { arr, byId, fixture, obj, retimeFixture, step } from './fixtures.ts';
+import { arr, byId, fixture, obj, retimeFixture, setRigPartsPublicationStamp, step } from './fixtures.ts';
 import { tempDir } from './helpers.ts';
 
 const code = 'PLANNED_RIG_PHYSICS_MISSING';
@@ -43,7 +43,7 @@ const revise = (dir: string, args: string[], now = TEST_NOW): void => {
 
 /** Use the current example's producer evidence, but exercise the explicit-row journey. */
 function explicitProject(mutate: (project: JsonObject) => void): string {
-  return fixture(project => {
+  const dir = fixture(project => {
     // The explicit cohort predates the compact plan's creation marker.
     delete project.created_at;
     const outputs = obj(project.current);
@@ -71,8 +71,15 @@ function explicitProject(mutate: (project: JsonObject) => void): string {
         ],
       });
     }
-    mutate(project);
   }, 'example-current/project.json');
+  const project = read(dir);
+  // These explicit-row fixtures start with an earlier rig recording, before the count stamp existed.
+  delete obj(obj(project.current).rig).physics_constraint_count_required;
+  // Keep the existing Parts stamp and rebind the synthetic signoff and post options to the earlier rig.
+  setRigPartsPublicationStamp(dir, project, true);
+  mutate(project);
+  writeFileSync(join(dir, 'project.json'), `${JSON.stringify(project, null, 2)}\n`);
+  return dir;
 }
 
 function motionProject(mutate: (project: JsonObject) => void = () => {}): string {

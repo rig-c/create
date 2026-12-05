@@ -769,17 +769,18 @@ function physicsPlanRepairMoves(dir: string, project: JsonObject, findings: read
   const rowMismatch = findings.some(finding => finding.code === PLAN_PHYSICS_DECLARATION_MISMATCH
     || finding.code === PLAN_PHYSICS_BINDING_INVALID);
   const moves: NextMove[] = [];
-  if (rowMismatch && (confirmed || (!hasFeedback && current))) {
-    const required = (confirmed?.proposal ?? current)!.required;
+  const bindingBroken = findings.some(finding => finding.code === PLAN_PHYSICS_BINDING_INVALID);
+  const target = bindingBroken && hasFeedback && !confirmed ? undefined : current;
+  if (target && (rowMismatch || (row && row.physics_required !== target.required))) {
+    const required = target.required;
     const add = `rig-create plan add constraints ${shellWord(dir)} --by agent ${physicsFlag(required)}`;
     const command = row ? physicsRowCommand(dir, required) : derivedPlanFields(project, PHYSICS_PLAN_STEP) ? add
       : `${add} --phase rig --order '<order>' --does '<work>' --produces '<result>' --rests-on constraints --bar '<acceptance bar>'`;
     moves.push({ role: 'agent', field: PHYSICS_PLAN_PATH, awaits: PHYSICS_PLAN_PATH,
       command,
-      act: 'Align the constraints declaration with the retained rigging proposal. If an explicit constraints step is already done, reopen it before changing a declaration that requires a new output.' });
+      act: 'Tell the owner the typed rigging plan once, then align the constraints declaration. Relay actual feedback if they reply. If an explicit constraints step is already done, reopen it before changing a declaration that requires a new output.' });
   }
-  if (current && hasFeedback && current.index !== confirmed?.proposal.index
-    && (row?.physics_required !== current.required || rowMismatch)) {
+  if (current && bindingBroken && hasFeedback && current.index !== confirmed?.proposal.index) {
     const field = `interview.step_plans[${current.index}].feedback`;
     if (findings.some(finding => finding.code === 'STEP_PLAN_STALE' && finding.path === `interview.step_plans[${current.index}]`)) {
       moves.push({ role: 'agent', field: 'interview.step_plans', awaits: field,
@@ -788,14 +789,14 @@ function physicsPlanRepairMoves(dir: string, project: JsonObject, findings: read
     } else {
       moves.push({ role: 'agent', field, awaits: field,
         command: physicsFeedbackCommand(dir, physicsPlanLocator(current)),
-        act: `Before applying the revised physics declaration (physics_required=${String(current.required)}), show this proposal and relay the owner's actual reply. The proposal alone does not authorize that change.` });
+        act: 'Restore the retained binding and feedback. If the owner actually replies to the current proposal, relay that reply against the exact proposal.' });
     }
   } else if (!current && (findings.some(finding => finding.code === STEP_PLAN_PHYSICS_FEEDBACK_UNTYPED)
     || (project.stage === 'rigging' && (hasFeedback || hasRigPhysicsIntent(project))))) {
     for (const required of [true, false]) {
       moves.push({ role: 'agent', field: 'interview.step_plans', awaits: PHYSICS_PLAN_PATH,
         command: physicsProposalCommand(dir, required),
-        act: `If the rigging plan calls for ${required ? 'physics' : 'no physics'}, state it in the Markdown and propose this typed revision. ${hasFeedback ? 'Show the proposal and relay new owner feedback before changing the constraints declaration.' : 'Feedback stays optional.'}` });
+        act: `If the rigging plan calls for ${required ? 'physics' : 'no physics'}, state it in the Markdown and propose this typed revision. Tell the owner the plan once, then update the declaration. Relay actual feedback if they reply.` });
     }
   }
   return moves;
@@ -3015,6 +3016,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
   const planChat = planStep && stepPlanChatMove(dir, project, planStep, [...report.refusals, ...report.warnings]);
   if (planChat) result = { ...result, moves: [...result.moves, planChat] };
+  let hasPhysicsRepair = false;
   if (currentPath && result.stage !== PAUSED_STAGE) {
     const wording = [...report.refusals, ...report.warnings];
     const physicsRepairs = physicsPlanRepairMoves(dir, project, wording);
@@ -3027,10 +3029,11 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
         act: `Optional: rebuild and record a rig without physics constraints to match the declared plan. Before recording, verify the successful packed Core build report counts zero physics constraints. ${repair.act}` });
     }
     const commands = new Set(physicsRepairs.flatMap(move => move.command ?? []));
+    hasPhysicsRepair = physicsRepairs.length > 0;
     result = { ...result, moves: [...result.moves.filter(move => !commands.has(move.command ?? '')), ...physicsRepairs] };
   }
   result.moves = result.moves.flatMap(({ [BUILD_ADVICE]: advice, ...move }: BuildMove) => advice ? [...advice, move] : [move]);
-  if (hasForwardRoute || result.moves.length > 0) {
+  if (hasForwardRoute || hasPhysicsRepair) {
     if (currentPath && result.accepted && result.refusals.length === 0
       && isObject(project.current) && isObject(project.current.rig)) {
       try {
@@ -3051,7 +3054,12 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
   }
   const code = 'NEXT_NO_FORWARD_MOVE';
   const message = `project.json.stage: no move was derived at effective stage ${result.effective_stage}; inspect the checked record and report the missing workflow route`;
-  return { ...result, refusals: [{ code, field: 'project.json.stage', message, fix: remedyForFinding(code, message) }] };
+  const moves = result.moves.length > 0 ? result.moves : [{
+    role: 'agent' as const, field: 'project.json.stage', awaits: 'project.json.stage',
+    command: `rig-create interview --check ${shellWord(dir)}`,
+    act: 'Inspect the checked record for the blocking finding before retrying next.',
+  }];
+  return { ...result, moves, refusals: [{ code, field: 'project.json.stage', message, fix: remedyForFinding(code, message) }] };
 }
 
 function directionCommentFields(direction: Json | undefined, openComments: NextComment[]): string[] {

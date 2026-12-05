@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { FALLBACK_IDENTITY, GITIGNORE, IGNORED_DIRS, TRACKED_EMPTY_DIRS, describeInit, packageNameFor } from '../src/init.ts';
 import { DERIVED_PLAN_SINCE } from '../src/derived-plan.ts';
 import { CREATE_PACKAGE, PINNED_PACKAGES, initDependencies, runningCreateVersion } from '../src/pins.ts';
-import { checkProject } from '../src/check.ts';
+import { checkProject } from './clock.ts';
 import { readTemplate } from '../src/templates.ts';
 import { cli, gitEnv, run, stagedCreateRegistry, tempDir, type Run } from './helpers.ts';
 import { lazySuiteTempDir, suiteGitEnv } from './lazy-suite-temp.ts';
@@ -112,7 +112,7 @@ describe('init --no-install into an empty folder', () => {
     expect(pkg.dependencies).toEqual(initDependencies());
     expect(pkg.dependencies[CREATE_PACKAGE]).toBe(runningCreateVersion());
     expect(pkg.private).toBe(true);
-    const warnings = checkProject(dir, undefined, { now: Date.now(), readOnly: true }).warnings.map(f => f.code);
+    const warnings = checkProject(dir, undefined, { readOnly: true }).warnings.map(f => f.code);
     expect(warnings).not.toContain('CREATE_PIN_MISSING');
     expect(warnings).not.toContain('CREATE_PIN_MISMATCH');
   });

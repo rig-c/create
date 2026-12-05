@@ -29,7 +29,7 @@ import * as cli from '../src/cli.ts';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
 import type { JsonObject } from '../src/templates.ts';
 
-/** Twelve hours after the latest `*_SINCE` contract date: after every synthetic example event. */
+/** Five minutes after the latest `*_SINCE` contract date: after every synthetic example event. */
 export const TEST_NOW = EXAMPLE_NOW;
 
 let current = TEST_NOW;
@@ -44,7 +44,7 @@ export const testClock = {
   reset: (): void => { current = TEST_NOW; },
 };
 
-export const checkProject = (dir: string, candidate?: JsonObject, options: { forwardWrite?: boolean; runningCreateVersion?: string } = {}): check.CheckReport =>
+export const checkProject = (dir: string, candidate?: JsonObject, options: { forwardWrite?: boolean; readOnly?: boolean; runningCreateVersion?: string } = {}): check.CheckReport =>
   check.checkProject(dir, candidate, { ...options, now: current });
 export const checkCorrections = (ctx: Parameters<typeof corrections.checkCorrections>[0]): void => corrections.checkCorrections(ctx, current);
 export const checkDirections = (ctx: Parameters<typeof direction.checkDirections>[0], selected?: number, currentOverride?: boolean): void =>

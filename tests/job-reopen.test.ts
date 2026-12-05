@@ -13,7 +13,6 @@ import type { JsonObject } from '../src/templates.ts';
 import { TEST_NOW } from './clock.ts';
 import { arr, fixture, obj } from './fixtures.ts';
 import { seedStoredSignoffAct } from './historical-review-fixture.ts';
-import { CLI } from './helpers.ts';
 
 const roots: string[] = [];
 const recordBytes = (root: string): Buffer => readFileSync(join(root, 'project.json'));
@@ -29,8 +28,8 @@ afterEach(() => {
   }
 });
 
-async function cli(root: string, args: string[], now?: number) {
-  const entry = now === undefined ? [CLI] : [join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()];
+async function cli(root: string, args: string[], now = TEST_NOW) {
+  const entry = [join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()];
   const child = Bun.spawn([process.execPath, ...jobRuntimeExecArgv(), ...entry, ...args], { cwd: root, stdout: 'pipe', stderr: 'pipe' });
   const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
   return { stdout, stderr, exit };
@@ -115,8 +114,8 @@ function seedSignoffAct(host: JobOwnerHost, askId: string, words: string, actId:
 
 /** Seed a retained Review publication that predates removal of the Create writer.
  * Review asks the subjects it still supports; retired reopen and signoff asks are seeded as Review stored them. */
-async function openLegacyPlan(root: string, subjects: RecordPlanSubject[]) {
-  const host = await openCreateJob(root, reviewer, Date.now(), options => startJobHost({
+async function openLegacyPlan(root: string, subjects: RecordPlanSubject[], now = TEST_NOW) {
+  const host = await openCreateJob(root, reviewer, now, options => startJobHost({
     ...options,
     readRecordPublished: ((request: RecordPublicationRequest) => {
       const context = readRecordPublished(request);

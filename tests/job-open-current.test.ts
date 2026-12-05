@@ -1195,7 +1195,7 @@ test('record rig accepts the chest Parts replacement before any owner Parts disp
   expect(asArray(project.signoffs).filter(isObject).some(signoff => signoff.parts_publication !== undefined)).toBe(false);
 
   await buildAndRecordChestRig(root);
-  const checked = checkProject(root, undefined, { now: NOW, readOnly: true });
+  const checked = checkProject(root, undefined, { now: Math.max(EXAMPLE_NOW, Date.now()), readOnly: true });
   expect(checked.refusals.map(finding => finding.code)).not.toContain(RIG_PARTS_MEMBERSHIP_CHANGED);
 }, 90_000);
 

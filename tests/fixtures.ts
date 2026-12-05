@@ -40,6 +40,8 @@ export function copyLegacyCurrentExample(dir: string): void {
   // The historical direction inventory predates the producer bundle.
   rmSync(join(dir, 'outputs/direction/motion-seams'), { recursive: true, force: true });
   cpSync(join(import.meta.dir, 'fixtures/legacy-current-example'), dir, { recursive: true });
+  // The advance and current Parts record bind the same historical report bytes.
+  cpSync(join(dir, 'evidence/parts-check.json'), join(dir, 'outputs/parts/check/parts-check.json'));
   unlinkSync(join(dir, 'plans/direction.md'));
 }
 

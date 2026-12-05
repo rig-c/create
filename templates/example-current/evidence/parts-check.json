@@ -1,5 +1,5 @@
 {
-  "spec": "rig-parts-parts-check/1",
+  "spec": "rig-parts-parts-check/2",
   "stage": "parts",
   "inputs": [
     {
@@ -1193,6 +1193,10 @@
     },
     "painting_allocation": []
   },
+  "route": {
+    "value": "unknown",
+    "source": null
+  },
   "refusals": [],
   "reported": [],
   "holes": [
@@ -1239,5 +1243,6 @@
       "line": "PARTS_PAINTING_ALLOCATION: HOLE — painting_allocation.json is absent; painting-edge transfer membership is unavailable"
     }
   ],
+  "not_applicable": [],
   "exit_code": 0
 }

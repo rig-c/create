@@ -111,7 +111,10 @@ test('#1500 next offers the record command for a valid staged compose receipt', 
 test.each([true, false])('#1500 next reports an invalid staged compose receipt with check present = %s', hasCheck => {
   const dir = postFixture(true);
   const path = `${from}/${COMPOSE_RUN_PATH}`;
-  const malformed = JSON.stringify({ ...read(dir, path), parts_version: '7.4.2' });
+  const receipt = read(dir, path);
+  // Append the field out of order even when the producer already wrote it after spec.
+  delete receipt.parts_version;
+  const malformed = JSON.stringify({ ...receipt, parts_version: '7.4.2' });
   writeFileSync(join(dir, path), malformed);
   if (!hasCheck) rmSync(join(dir, reportPath));
   const before = readFileSync(join(dir, 'project.json'));

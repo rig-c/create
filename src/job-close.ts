@@ -13,6 +13,7 @@ import {
   type JobPublicationReader,
 } from '@rig-c/review/job-host';
 import { asArray, checkProject } from './check.ts';
+import { relocatedReviewJobRemedy } from './check-review-comments.ts';
 import { pendingActRemedy, pendingJobActs, pendingJobAsksForTarget, readHostActs, readHostActsAndAsks, shellWord, type JobAskTarget } from './job-acts.ts';
 import { hostPortRefuses } from './job-host-state.ts';
 import { reportOwnerSubmitRefusal } from './job-refusal.ts';
@@ -126,7 +127,8 @@ function assertStoredCloseBinding(root: string, binding: WriterBinding): void {
     refuse('JOB_BINDING_INVALID', 'project.json: malformed private live-job binding; reopen the job through rig-create job open');
   }
   if (identity.root !== root) {
-    refuse('JOB_HOST_REUSE_MISMATCH', `project.json: root expected=${JSON.stringify(identity.root)} found=${JSON.stringify(root)}; restore the bound host configuration, then run rig-create job close`);
+    const remedy = relocatedReviewJobRemedy(root, identity)?.message ?? 'restore the bound host configuration, then run rig-create job close';
+    refuse('JOB_HOST_REUSE_MISMATCH', `project.json: root expected=${JSON.stringify(identity.root)} found=${JSON.stringify(root)}. ${remedy}`);
   }
   let project: { review_job?: unknown };
   try {

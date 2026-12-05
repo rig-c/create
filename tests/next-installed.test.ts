@@ -49,15 +49,15 @@ test.skipIf(process.env.RIG_CREATE_NETWORK !== '1')('next text and JSON commands
   expect(json.code, json.stderr).toBe(0);
   const report = JSON.parse(json.stdout) as NextReport;
   const move = report.moves.find(move => move.field === 'interview.step_plans');
-  expect(move?.command).toBe(plan(dir));
+  expect(move?.command).toBe(inProject(dir, plan(dir)));
   const text = next([]).stdout;
   for (const entry of report.moves) {
     if (entry.command === null) {
       expect(entry.runnable_command).toBeUndefined();
       continue;
     }
-    expect(entry.command).toStartWith('rig-create ');
-    expect(entry.runnable_command).toBe(inProject(dir, entry.command!));
+    expect(entry.command).toStartWith(`(cd ${shellWord(dir)} && ${local} rig-create `);
+    expect(entry.runnable_command).toBe(entry.command);
     expect(entry.runnable_command).not.toMatch(/export PATH=|node_modules\/\.bin/);
     const lines = text.split('\n').filter(line => line.endsWith(entry.runnable_command!));
     expect(lines).toHaveLength(1);
@@ -67,7 +67,7 @@ test.skipIf(process.env.RIG_CREATE_NETWORK !== '1')('next text and JSON commands
   const moveText = text.split('\n').find(line => line.includes('(interview.step_plans -> '))!;
   const printed = moveText.slice(moveText.indexOf(') ') + 2);
   copiedPlan(dir, root, printed, { ...env, ...pureShellEnv() });
-  copiedPlan(dir, root, move!.runnable_command!, { ...env, ...pureShellEnv() });
+  copiedPlan(dir, root, move!.command!, { ...env, ...pureShellEnv() });
 
   const nested = join(dir, "outputs/rig.next/child's check");
   mkdirSync(nested, { recursive: true });
@@ -104,8 +104,8 @@ test('next runs a plan template with a space and apostrophe in the filename', ()
   const writer = [process.execPath, join(import.meta.dir, 'cli-at.ts'), testClock.iso()];
   writeFileSync(join(bin, 'rig-create'), `#!/bin/sh\nexec ${writer.map(shellWord).join(' ')} "$@"\n`, { mode: 0o700 });
   const move = pick(readNext());
-  expect(move?.command).toBe(plan(dir));
-  const command = move!.runnable_command!;
+  const command = move!.command!;
+  expect(move?.runnable_command).toBe(command);
   expect(command).toBe(inProject(dir, plan(dir)));
   const text = nextCommand([dir], testClock.now()).stdout;
   const lines = text.split('\n').filter(line => line.endsWith(command));
@@ -156,17 +156,19 @@ test('collection next preserves the member links and uses the available local to
   expect(json.collection_dir).toBe(noInstall.collection_dir);
   expect(text).toStartWith(`next (collection): ${dir} — stage: `);
   expect(text).not.toMatch(/export PATH=|node_modules\/\.bin/);
-  expect(json.members[0]).toEqual({ ...raw.members[0], runnable_command: inProject(dir, raw.members[0]!.command) });
-  expect(json.moves?.[0]).toEqual({ ...raw.moves![0]!, runnable_command: inProject(dir, raw.moves![0]!.command!) });
+  const memberCommand = inProject(dir, raw.members[0]!.command);
+  const collectionCommand = inProject(dir, raw.moves![0]!.command!);
+  expect(json.members[0]).toEqual({ ...raw.members[0], command: memberCommand, runnable_command: memberCommand });
+  expect(json.moves?.[0]).toEqual({ ...raw.moves![0]!, command: collectionCommand, runnable_command: collectionCommand });
   const lines = text.split('\n');
   expect(lines.filter(line => line.endsWith(json.members[0]!.runnable_command!))).toHaveLength(1);
   expect(lines.filter(line => line.endsWith(json.moves![0]!.runnable_command!))).toHaveLength(1);
 
   const memberRaw = nextProject(member.dir, testClock.now());
   const memberJson = JSON.parse(nextCommand([member.dir, '--json'], testClock.now()).stdout) as NextReport;
-  expect(memberJson.moves[0]?.command).toBe(memberRaw.moves[0]?.command);
-  expect(memberJson.moves[0]?.runnable_command).toBe(inProject(member.dir, memberRaw.moves[0]!.command!));
-  const readMember = shell(json.members[0]!.runnable_command!, dirname(dir));
+  expect(memberJson.moves[0]?.command).toBe(inProject(member.dir, memberRaw.moves[0]!.command!));
+  expect(memberJson.moves[0]?.runnable_command).toBe(memberJson.moves[0]?.command);
+  const readMember = shell(json.members[0]!.command, dirname(dir));
   expect(readMember.code, readMember.stderr).toBe(0);
   expect(readMember.stdout).toContain('next: actor');
 });
@@ -235,14 +237,16 @@ test('a copied stale Parts command checks and records from the bound assemble in
   const parts = readFileSync(join(dir, manifest));
   appendFileSync(join(dir, layers), '\n');
   const move = partsMove(dir, env);
-  const command = move!.runnable_command!;
+  const command = move!.command!;
+  expect(move?.runnable_command).toBe(command);
   expect(move?.role).toBe('producer');
   expect(move?.awaits).toBe('current.parts');
   expect(typeof command, JSON.stringify(move)).toBe('string');
   expect(command).toContain('rig-parts assemble --source inputs/painting.png --full derived/layers --config specs/rig/assemble.json');
   expect(command).toContain(` && ${local} rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check`);
   expect(move!.command).toContain(shellWord(dir));
-  expect(command).toBe(`(cd ${shellWord(dir)} && ${move!.command!.replaceAll(/ && (?=rig-parts |rig-create )/g, ` && ${local} `)})`);
+  const raw = nextProject(dir).moves.find(entry => entry.field === 'current.parts')!.command!;
+  expect(command).toBe(`(cd ${shellWord(dir)} && ${raw.replaceAll(/ && (?=rig-parts |rig-create )/g, ` && ${local} `)})`);
   expect(command).not.toMatch(/export PATH=|node_modules\/\.bin/);
 
   // Reserve the name after reading next to verify the copied command also refuses to reuse it.

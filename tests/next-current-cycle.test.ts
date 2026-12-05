@@ -280,9 +280,10 @@ async function replay(destination: string, skipSignoffs = false): Promise<void> 
                 expect(checked.warnings).toContainEqual(expect.objectContaining({ code: 'OUTPUT_STALE', path: 'current.rig' }));
                 const repair = nextProject(dir, now);
                 const rebuild = repair.moves.find(move => move.field === 'current.parts');
-                expect(rebuild?.command?.match(/rig-parts (?:assemble|check-parts)|rig-create record parts/g)).toEqual([
-                  'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
-                ]);
+                expect(rebuild).toMatchObject({
+                  command: null,
+                  act: expect.stringMatching(/PROJECT_COMMIT_DIRTY.*outputs\/parts\/rig\/parts\/face\.png/),
+                });
                 expect(commands(repair, 'rig-create advance direction')).toEqual([]);
                 expect(() => advanceCommand(args.slice(1), at)).toThrow(expect.objectContaining({
                   code: 'OUTPUT_STALE',
@@ -572,13 +573,19 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(report.refusals, stdout).toEqual([]);
     expect(report.warnings ?? [], stdout).toContainEqual(stale);
     expect(retainMove(stdout)).toBeUndefined();
-    expect(() => advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW))
-      .toThrow(expect.objectContaining({
-        code: 'PLANNED_STEP_INCOMPLETE',
-        message: expect.stringContaining(
-          `Use rig-create next ${shellWord(dir)} to prepare missing Layers or run the Parts assemble/check/record chain it prints before advancing.`,
-        ),
-      }));
+    let refusal: Refusal | undefined;
+    try { advanceCommand(['rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], EXAMPLE_NOW); }
+    catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+      refusal = error;
+    }
+    expect(refusal).toMatchObject({
+      code: 'PLANNED_STEP_INCOMPLETE',
+      message: expect.stringContaining('The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.'),
+    });
+    const copiedNext = refusal?.message.split('\n').at(-1)?.trim();
+    if (!copiedNext) throw new Error('advance omitted the runnable next remedy');
+    expect(copiedNext).toBe(`(cd ${shellWord(dir)} && bun x --no-install rig-create next ${shellWord(dir)})`);
     const rebuild = report.moves.find(move => move.field === 'current.parts');
     expect(rebuild).toMatchObject({ role: 'producer', awaits: 'current.parts' });
     const command = rebuild?.runnable_command;
@@ -586,7 +593,12 @@ if (process.argv[2] === '--render-picked-candidate') {
     expect(command.match(/\b(?:rig-parts (?:assemble|check-parts)|rig-create record parts)\b/g)).toEqual([
       'rig-parts assemble', 'rig-parts check-parts', 'rig-create record parts',
     ]);
-    expect(nextCommand([dir], EXAMPLE_NOW).stdout).toContain(command);
+    const outside = realpathSync(tempDir());
+    const node = Bun.which('node');
+    const nextEnv = { ...gitEnv(), PATH: [dirname(process.execPath), ...(node ? [dirname(node)] : []), '/usr/bin', '/bin'].join(':') };
+    const nextFromRefusal = run(['/bin/sh', '-c', copiedNext], outside, nextEnv);
+    expect(nextFromRefusal.code, `${nextFromRefusal.stdout}\n${nextFromRefusal.stderr}`).toBe(0);
+    expect(nextFromRefusal.stdout).toContain(command);
 
     const result = run(['/bin/sh', '-c', command], dir, { ...gitEnv(), SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH });
     expect(result.code, `${result.stdout}\n${result.stderr}`).toBe(0);

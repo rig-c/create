@@ -395,8 +395,8 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   expect(text).toContain('WARN [REBUILD_PRODUCER_VERSION_MISMATCH]');
   const json = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
   const move = json.moves.find(move => move.field === 'current.rig');
-  expect(move?.command).toBe(command);
-  const runnable = move!.runnable_command!;
+  const runnable = move!.command!;
+  expect(move?.runnable_command).toBe(runnable);
   const launched = command!
     .replace(' && rig-parts build ', ' && bun x --no-install rig-parts build ')
     .replace(' && rigc render ', ' && bun x --no-install rigc render ')
@@ -408,7 +408,9 @@ test('rig replay uses fresh sibling and nested directories, unchanged argv and p
   expect(text.split('\n').filter(line => line.endsWith(runnable))).toHaveLength(1);
   renameSync(join(bin, 'rigc'), join(bin, 'missing-rigc'));
   const partial = JSON.parse(nextCommand([dir, '--json'], testClock.now()).stdout) as NextReport;
-  const partialCommand = partial.moves.find(entry => entry.field === 'current.rig')?.runnable_command;
+  const partialMove = partial.moves.find(entry => entry.field === 'current.rig');
+  const partialCommand = partialMove?.command;
+  expect(partialMove?.runnable_command).toBe(partialCommand);
   expect(partialCommand).toContain(' && rigc render ');
   expect(partialCommand).toContain(' && bun x --no-install rig-parts build ');
   expect(partialCommand).not.toContain('bun x --no-install rigc');

@@ -51,14 +51,20 @@ export function directionBytes(dir: string, path: string): Buffer { return retai
 function retainedBytes(dir: string, path: string, boundOutput: boolean): Buffer {
   try {
     if (isAbsolute(path) || path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('literal project-relative POSIX path required');
-    if (!boundOutput && structurePathIsIgnored(dir, path) && !/^derived\/review\/v[1-9][0-9]*\/out\/check\/build\/skeleton\.model\.json$/.test(path)) throw Error('path is ignored; retain the source in a non-ignored project folder such as evidence/direction-src/ and pass that project-relative path');
+    if (!boundOutput && structurePathIsIgnored(dir, path) && !/^derived\/review\/v[1-9][0-9]*\/out\/check\/build\/skeleton\.model\.json$/.test(path)) {
+      throw new DirectionError('DIRECTION_FILE', path, 'path is ignored',
+        'copy the source to a retained folder such as evidence/direction-src/ and retry with the new project-relative path');
+    }
     let current = realpathSync(dir);
     for (const [i, segment] of path.split('/').entries()) {
       current = join(current, segment); const stat = lstatSync(current);
       if (stat.isSymbolicLink() || (i === path.split('/').length - 1 ? !stat.isFile() : !stat.isDirectory())) throw Error('symlink or nonregular file');
     }
     return readFileSync(current);
-  } catch (e) { return directionFail('DIRECTION_FILE', path, e instanceof Error ? e.message : String(e)); }
+  } catch (e) {
+    if (e instanceof DirectionError) throw e;
+    return directionFail('DIRECTION_FILE', path, e instanceof Error ? e.message : String(e));
+  }
 }
 /** A rig version's idle render, which lives under ignored outputs/. */
 export const directionIdlePath = (path: string): boolean => /^outputs\/v[1-9][0-9]*\/idle\//.test(path);

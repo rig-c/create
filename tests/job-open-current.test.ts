@@ -968,9 +968,11 @@ test('#1370 job acts and next show the pending comment and next drops it after i
     const read = `rig-create job acts ${shellWord(root)} --json --omit-images`;
     const nextReport = JSON.parse(nextJson.stdout);
     expect(nextReport.awaits).toContain(field);
-    expect(nextReport.moves.filter((move: { field: string }) => move.field === field)).toEqual([
-      expect.objectContaining({ command: read, awaits: field }),
-      expect.objectContaining({ command: listed.command, runnable_command: expected, awaits: field }),
+    const nextMoves = nextReport.moves.filter((move: { field: string }) => move.field === field);
+    const runnableRead = `(cd ${shellWord(root)} && bun x --no-install ${read})`;
+    expect(nextMoves).toEqual([
+      expect.objectContaining({ command: runnableRead, runnable_command: runnableRead, awaits: field }),
+      expect.objectContaining({ command: expected, runnable_command: expected, awaits: field }),
     ]);
     expect(nextText.stdout).toContain(`bun x --no-install ${read}`);
     expect(nextText.stdout).toContain(expected);
@@ -979,7 +981,7 @@ test('#1370 job acts and next show the pending comment and next drops it after i
       PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(delimiter),
       BUN_INSTALL_CACHE_DIR: join(outside, 'cache'),
     };
-    for (const command of [printed!, listed.runnable_command]) {
+    for (const command of [nextMoves[0].command, nextMoves[1].command, printed!, listed.runnable_command]) {
       const copied = run(['/bin/sh', '-c', command], outside, env);
       expect(copied.code, copied.stdout + copied.stderr).toBe(0);
     }

@@ -1,4 +1,6 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { isAbsolute } from 'node:path';
+import type { JobHostOptions } from '@rig-c/review/job-host';
 import type { Finding } from './check.ts';
 import { realpathSync } from './check-reads.ts';
 import type { PendingJobAct } from './job-acts.ts';
@@ -17,6 +19,9 @@ const unreadableCode = 'JOB_ACTS_READ_REFUSED';
 // REVIEW_ACT_FETCH_TIMEOUT_MS (10 s). A loaded machine must not turn a live host into a read refusal;
 // a stopped host fails on connection refusal well before this bound.
 const STANDING_ACTS_READ_TIMEOUT_MS = 15_000;
+
+// The worked-example generator supplies its Review seed only for its own live read.
+export const standingReviewSeed = new AsyncLocalStorage<NonNullable<JobHostOptions['seeded']>>();
 
 export type StandingReviewComment = Pick<PendingJobAct, 'actId' | 'at' | 'command' | 'runnable_command'> & {
   recordedOutput?: CurrentPublicationOutput;
@@ -73,7 +78,8 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
     reopen = `rig-create job open ${shellWord(dir)} --reviewer ${shellWord(reviewer.id)} --role ${reviewer.role}`;
     const projectHash = project === undefined ? undefined : jobHash(JSON.stringify(project));
     const child = Bun.spawnSync(jobRuntimeCommand('standing-acts'), {
-      stdin: Buffer.from(JSON.stringify({ root: dir, projectHash })), stdout: 'pipe', stderr: 'ignore', timeout: STANDING_ACTS_READ_TIMEOUT_MS,
+      stdin: Buffer.from(JSON.stringify({ root: dir, projectHash, seeded: standingReviewSeed.getStore() })),
+      stdout: 'pipe', stderr: 'ignore', timeout: STANDING_ACTS_READ_TIMEOUT_MS,
     });
     if (child.success) {
       const acts: unknown = JSON.parse(child.stdout.toString());
@@ -94,16 +100,24 @@ export function readStandingReviewComments(dir: string, project?: JsonObject): {
 }
 
 export function checkStandingReviewComments(
-  dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[],
+  dir: string, project: JsonObject, refusals: Finding[], warnings: Finding[], accepting: boolean,
 ): void {
   const { acts, unavailable } = readStandingReviewComments(dir, project);
   if (unavailable) {
-    const { bindingCreatedAt, finding } = unavailable;
-    (standingReadEnforced(bindingCreatedAt) ? refusals : warnings).push(finding);
+    const { bindingCreatedAt, resolution } = unavailable;
+    let finding = unavailable.finding;
+    if (accepting && resolution.relocated) {
+      finding = { ...finding, message: 'project.json: the binding points to a Review job at the previous location. Resume the original project and bound Review job there, resolve its pending comments, then retry acceptance there. Pending acts stay with that job.' };
+    } else if (accepting && resolution.reopen !== undefined) {
+      const render = projectCommandRenderer(dir);
+      const retry = render(`rig-create advance accepted ${shellWord(dir)}`);
+      finding = { ...finding, message: `project.json: could not read pending comments from the bound Review host; run ${render(resolution.reopen)}, then retry ${retry}` };
+    }
+    (accepting || standingReadEnforced(bindingCreatedAt) ? refusals : warnings).push(finding);
   }
   for (const act of acts) {
     if (act.recordedOutput === undefined) continue;
-    (Date.parse(act.at) < cutoff ? warnings : refusals).push({
+    (!accepting && Date.parse(act.at) < cutoff ? warnings : refusals).push({
       code: pendingCode, path: 'review_acts',
       message: `project.json.review_acts: Review comment act ${act.actId} on current.${act.recordedOutput} is awaiting ingestion; run ${act.runnable_command ?? act.command}`,
     });

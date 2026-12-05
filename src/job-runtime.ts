@@ -3,7 +3,7 @@ import { CANDIDATE_STORAGE_PATH } from './candidate-storage.ts';
 /** Private stdin transport for synchronous writers. Capabilities never enter argv. */
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { startJobHost } from '@rig-c/review/job-host';
+import { startJobHost, type JobHostOptions } from '@rig-c/review/job-host';
 import { assertNoPendingJobAsk, attachCreateJobForClose, closeCreateJob, withdrawCreateJobAct } from './job-close.ts';
 import { assertRequestedCurrent, assertRequestedDraft, assertRequestedRig, listCreateJobActs, openCreateJob, openCurrentPublication, openDraftPublication, openRecordPublication, requestedRecordResult, publishPending, reconcileCreateJob, type JobOpenGitState } from './job-host.ts';
 import { failPublication, pendingPublications, readWriterBinding, reconcilePublication } from './job-outbox.ts';
@@ -47,7 +47,7 @@ export function candidateAttachFailure(error: unknown, root: string): Refusal | 
 }
 
 async function run(): Promise<void> {
-  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; omitImages?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate; projectHash?: string };
+  const input = JSON.parse(readFileSync(0, 'utf8')) as { root: string; id?: string; actId?: string; askTarget?: JobWriteAskTarget; reviewer?: string; role?: 'owner' | 'delegate'; draft?: string; rig?: string; current?: string; question?: Parameters<typeof requestedRecordResult>[1]; plan?: boolean; now: number; retireRefused?: boolean; discardActs?: Record<string, string>; json?: boolean; omitImages?: boolean; timeoutMs?: number; jobId?: string; listenerIncarnation?: string; update?: JobProgressUpdate; projectHash?: string; seeded?: JobHostOptions['seeded'] };
   const root = resolve(input.root);
   switch (process.argv[2]) {
     case 'progress': {
@@ -91,7 +91,9 @@ async function run(): Promise<void> {
       break;
     }
     case 'standing-acts': {
-      const { acts } = await listCreateJobActs(root, undefined, undefined, { projectHash: input.projectHash });
+      const attach = input.seeded === undefined ? undefined
+        : (options: JobHostOptions) => startJobHost({ ...options, seeded: input.seeded });
+      const { acts } = await listCreateJobActs(root, attach, undefined, { projectHash: input.projectHash });
       console.log(JSON.stringify(acts.map(({ actId, at, command, runnable_command, recordedOutput }) => ({
         actId, at, command, runnable_command, recordedOutput,
       }))));

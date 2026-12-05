@@ -4345,8 +4345,10 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
     report = { ...report, awaits: [...report.awaits, field], moves: [...report.moves.slice(0, at), close, ...report.moves.slice(at)] };
   }
   const fields: string[] = [];
+  let hasPendingOutputIngest = false;
   const moves = acts.flatMap((act): NextMove[] => {
     if (act.command === null) return [];
+    if (act.recordedOutput !== undefined) hasPendingOutputIngest = true;
     const field = `review_comments[${act.actId}]`;
     fields.push(field);
     return [
@@ -4358,7 +4360,15 @@ function withStandingReviewComments(dir: string, report: NextReport): NextReport
       },
     ];
   });
-  return moves.length ? { ...report, awaits: [...report.awaits, ...fields], moves: [...moves, ...report.moves] } : report;
+  if (moves.length === 0) return report;
+  const withIngest = [...moves, ...report.moves];
+  if (!hasPendingOutputIngest) return { ...report, awaits: [...report.awaits, ...fields], moves: withIngest };
+  // Remove a refused acceptance only when an existing ingestion command can resolve it.
+  const available = withIngest.filter(move => !move.command?.startsWith('rig-create advance accepted '));
+  const removed = withIngest.filter(move => !available.includes(move));
+  const awaits = [...report.awaits, ...fields].filter(field =>
+    !removed.some(move => move.awaits === field) || available.some(move => move.awaits === field));
+  return { ...report, awaits, moves: available };
 }
 
 function visibleSwayRepair(dir: string, project: JsonObject, projectHash: string, finding: Finding, now: number) {

@@ -8,7 +8,7 @@ import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { amendmentLapsedSteps } from '../src/amend.ts';
 import type { CheckReport, Finding } from '../src/check.ts';
-import { OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
+import { checkStandingReviewComments, OUTPUT_COMMENT_UNINGESTED_SINCE } from '../src/check-review-comments.ts';
 import { choiceVerbatim } from '../src/choices.ts';
 import { commentEntry } from '../src/comment-record.ts';
 import { CURRENT_PARTS_PUBLICATION_CHANGED, CURRENT_PARTS_PUBLICATION_SINCE, CURRENT_RIG_FILES_SINCE, DIRECTION_OUTPUT_INTEGRITY, DIRECTION_OUTPUT_INTEGRITY_SINCE, sha256 } from '../src/current.ts';
@@ -1337,14 +1337,29 @@ describe('#1490 recorded Review comment closure', () => {
     expect(sha256(readFileSync(join(staged, RENDER_RUN)))).not.toBe(sha256(readFileSync(join(current, RENDER_RUN))));
   }, 30_000);
 
-  test('ingesting and closing with a changed after-hash restores check and handoff', async () => {
+  test('#1525 advance refuses unread or open Review comments; ingesting and closing restores acceptance, check and handoff', async () => {
     const host = await publishDirectionForReview(dir);
     try {
       const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF);
+      const file = join(dir, 'project.json');
+      const beforePending = readFileSync(file);
+      const pending = await liveCli(dir, ['advance', 'accepted']);
+      expect(pending.code).toBe(1);
+      expect(pending.stderr).toContain('OUTPUT_COMMENT_UNINGESTED');
+      expect(pending.stderr).toContain(`comment --from-review ${actId}`);
+      expect(readFileSync(file)).toEqual(beforePending);
+      expectParityResults(await liveCli(dir, ['interview', '--check']), await liveCli(dir, ['handoff']),
+        [{ code: 'OUTPUT_COMMENT_UNINGESTED', path: 'review_acts' }]);
       const ingested = await liveCli(dir, ['comment', '--from-review', actId]);
       expect(ingested.code, ingested.stderr || ingested.stdout).toBe(0);
       const receipt = obj(arr(load(join(dir, 'project.json')).review_acts).at(-1));
       expect(receipt).toMatchObject({ actId, kind: 'comments', comment: 0 });
+      const beforeOpen = readFileSync(file);
+      const open = await liveCli(dir, ['advance', 'accepted']);
+      expect(open.code).toBe(1);
+      expect(open.stderr).toContain(OPEN_COMMENT.code);
+      expect(open.stderr).toContain('comment --close 0');
+      expect(readFileSync(file)).toEqual(beforeOpen);
       expectParityResults(
         await liveCli(dir, ['interview', '--check']),
         await liveCli(dir, ['handoff']),
@@ -1373,6 +1388,79 @@ describe('#1490 recorded Review comment closure', () => {
       expect(JSON.parse(ready.stdout)).toMatchObject({ ok: true, record: 'current.rig' });
     } finally { host.stop(); }
   });
+});
+
+test('#1525 next withholds the direction acceptance move when ingestion is runnable', async () => {
+  const dir = fixture(project => {
+    project.stage = 'direction';
+    project.advances = arr(project.advances).filter(move => obj(move).stage !== 'accepted');
+    retainSignoffs(project, signoff => signoff.stage !== 'direction-review');
+  }, 'example-current/project.json');
+  const host = await publishDirectionForReview(dir);
+  const acceptanceMove = (move: NextReport['moves'][number]) => move.command?.startsWith('rig-create advance accepted ');
+  const moves = async () => {
+    const result = await liveCli(dir, ['next']);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    return (JSON.parse(result.stdout) as NextReport).moves;
+  };
+  try {
+    expect((await moves()).some(acceptanceMove)).toBe(true);
+    const actId = await submitDirectionComment(host, LIVE_REVIEW_CUTOFF - 1);
+    const pending = await moves();
+    expect(pending.some(acceptanceMove)).toBe(false);
+    expect(pending.some(move => move.command?.includes(`--from-review ${actId}`))).toBe(true);
+    const file = join(dir, 'project.json');
+    const before = readFileSync(file);
+    const advance = await liveCli(dir, ['advance', 'accepted']);
+    expect(advance.code, advance.stderr || advance.stdout).toBe(1);
+    expect(advance.stderr).toContain('OUTPUT_COMMENT_UNINGESTED');
+    expect(readFileSync(file)).toEqual(before);
+  } finally { host.stop(); }
+});
+
+test('#1525 advance refuses a stopped Review host even on a binding that the readers warn about', async () => {
+  const dir = copyAcceptedProject(tempDir());
+  const file = join(dir, 'project.json');
+  const host = await publishDirectionForReview(dir);
+  host.stop();
+  const before = readFileSync(file);
+  const stopped = await liveCli(dir, ['advance', 'accepted']);
+  expect(stopped.code).toBe(1);
+  expect(stopped.stderr).toContain('JOB_ACTS_READ_REFUSED');
+  const reopen = `rig-create job open ${shellWord(dir)} --reviewer synthetic-owner --role owner`;
+  expect(stopped.stderr).toContain(reopen);
+  expect(readFileSync(file)).toEqual(before);
+  for (const args of [['interview', '--check'], ['handoff']]) {
+    const result = await liveCli(dir, args);
+    expect(result.code, result.stderr || result.stdout).toBe(0);
+    expect(JSON.parse(result.stdout).warnings).toContainEqual(expect.objectContaining({ code: 'JOB_ACTS_READ_REFUSED' }));
+  }
+  const reopened = await openCreateJob(dir, LIVE_REVIEWER, LIVE_NOW);
+  try {
+    const accepted = await liveCli(dir, ['advance', 'accepted'], LIVE_NOW + 1);
+    expect(accepted.code, accepted.stderr || accepted.stdout).toBe(0);
+    expect(load(file).stage).toBe('accepted');
+    expect(readFileSync(file)).not.toEqual(before);
+  } finally { reopened.stop(); }
+});
+
+test('#1525 acceptance recovery keeps relocated bindings on the original Review job', async () => {
+  const original = copyAcceptedProject(tempDir());
+  const relocated = join(realpathSync(tempDir()), 'relocated');
+  const host = await publishDirectionForReview(original);
+  try {
+    await submitDirectionComment(host, LIVE_REVIEW_CUTOFF);
+    cpSync(original, relocated, { recursive: true });
+    const file = join(relocated, 'project.json');
+    const before = readFileSync(file);
+    const findings: Finding[] = [];
+    checkStandingReviewComments(relocated, load(file), findings, [], true);
+    expect(findings).toEqual([expect.objectContaining({
+      code: 'JOB_ACTS_READ_REFUSED', message: expect.stringContaining('Resume the original project and bound Review job there'),
+    })]);
+    expect(findings[0]!.message).not.toContain('job open');
+    expect(readFileSync(file)).toEqual(before);
+  } finally { host.stop(); }
 });
 
 type Reader = 'check' | 'handoff' | 'next';

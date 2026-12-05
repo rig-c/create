@@ -1017,6 +1017,8 @@ interface CheckOptions {
   readOnly?: boolean;
   /** Reader entry points can check pending comments on the accepted project's bound Review job. */
   includeLiveReviewComments?: boolean;
+  /** The stored record before a new acceptance, which is what the job reader can verify. */
+  beforeAcceptance?: JsonObject;
   recordReads?: boolean;
   recordPublication?: boolean;
   /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
@@ -1439,8 +1441,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
         message: `project.json.${open.path}: an earlier release recorded this acceptance with comment dispositions optional, so check and handoff only warn; a new rig-create advance accepted is refused until each open comment has a disposition.` });
     } else warnings.push(open);
   }
-  if (options.includeLiveReviewComments && currentPath && stage === 'accepted') {
-    checkStandingReviewComments(dir, project, refusals, warnings);
+  if (currentPath && stage === 'accepted' && (options.includeLiveReviewComments || options.beforeAcceptance)) {
+    checkStandingReviewComments(dir, options.beforeAcceptance ?? project, refusals, warnings, options.beforeAcceptance !== undefined);
   }
   const draftAmendments = amendments.filter(amendment => amendment.target.kind === 'draft');
   for (const [index, raw] of asArray(project.signoffs).entries()) {

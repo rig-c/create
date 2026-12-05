@@ -336,7 +336,9 @@ function currentHandoff(dir: string, project: JsonObject, now: number, checked: 
     || warning.code === DIRECTION_OUTPUT_INTEGRITY
     || isCommentClosureWarning(warning)
     || warning.code === 'POST_COMPOSITION_PICK_CHRONOLOGY'
+    || warning.code === 'SIGNOFF_PREDATES_PROJECT'
     || warning.code === 'SIGNOFF_PREDATES_OUTPUT'
+    || warning.code === 'SIGNOFF_PARTS_PUBLICATION_INVALID'
     || warning.code === 'INTERVIEW_PICK_PREDATES_OPTIONS'
     || warning.code === 'INTERVIEW_PICK_PREDATES_PUBLICATION'
     || warning.code === 'STEP_PLAN_FEEDBACK_PREDATES_PLAN'

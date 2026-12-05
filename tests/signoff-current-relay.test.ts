@@ -8,7 +8,7 @@ import { DIRECTION_CONTRACT } from '../src/direction.ts';
 import { JOB_BINDING_FILE, acknowledgedDirectionCitation, writePrivateJson } from '../src/job-outbox.ts';
 import { currentJobIdentity } from '../src/job-publication.ts';
 import { signoffCommand as rawSignoff } from '../src/signoff.ts';
-import { currentSignoffTimingFinding } from '../src/signoff-target.ts';
+import { currentSignoffTimingFinding, SIGNOFF_RECORD_TIME } from '../src/signoff-target.ts';
 import { signoffIdentity } from '../src/stage-progress.ts';
 import { PROJECT_STAGE_ORDER, stageIndex } from '../src/stages.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
@@ -78,6 +78,34 @@ function refusesUnchanged(dir: string, code: string, write: () => unknown): void
   expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
 }
 
+test('#1523 signoff writer refuses early relay clocks and stamps valid relays on a public-writer project', () => {
+  // This sealed synthetic project was built from init through acceptance by the public writers.
+  const dir = fixture(undefined, 'example-current/project.json', { 'words.txt': words });
+  const project = load(dir);
+  expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
+  const earlier = (value: unknown) => new Date(Date.parse(String(value)) - 1).toISOString();
+  const args = (stage: string, said: string) => ['signoff', stage, dir, '--by', 'owner', '--json',
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
+  const call = (stage: string, said: string) => Bun.spawnSync([process.execPath, ...clockedCli(), ...args(stage, said)],
+    { stdout: 'pipe', stderr: 'pipe' });
+  for (const [stage, kind] of [
+    ['parts', 'parts'], ['rigging', 'rig'], ['accepted', 'direction'],
+    ['parts-review', 'parts'], ['rig-review', 'rig'], ['direction-review', 'direction'],
+  ] as const) {
+    const outputAt = String(obj(obj(project.current)[kind]).at);
+    const before = readFileSync(join(dir, 'project.json'));
+    for (const [time, code] of [[earlier(project.created_at), 'SIGNOFF_PREDATES_PROJECT'], [earlier(outputAt), 'SIGNOFF_PREDATES_OUTPUT']] as const) {
+      const result = call(stage, time);
+      expect(result.exitCode, String(result.stderr)).toBe(1);
+      expect(String(result.stderr)).toContain(code);
+      expect(readFileSync(join(dir, 'project.json'))).toEqual(before);
+    }
+    const signed = call(stage, outputAt);
+    expect(signed.exitCode, String(signed.stderr)).toBe(0);
+    expect(JSON.parse(String(signed.stdout))).toMatchObject({ stage, said_at: outputAt, relay_chronology_checked: SIGNOFF_RECORD_TIME });
+  }
+}, 30_000);
+
 test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and check detects changed output bytes', kind => {
   const stage = kind === 'rig' ? 'rig-review' : 'direction-review';
   const dir = setup(kind === 'rig' ? 'rig-review' : 'post');
@@ -93,7 +121,7 @@ test.each(['rig', 'direction'] as const)('relays owner chat to current.%s and ch
   const canonical = { ...node, rebuild: { note: 'synthetic fixture', recorded: false } };
   const signed = {
     stage, checkpoint: null, by: 'owner', at: writtenAt, verbatim: words,
-    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator', relay_chronology_checked: true,
+    source: 'owner chat, relayed', said_at: saidAt, relayed_by: 'operator', relay_chronology_checked: SIGNOFF_RECORD_TIME,
     target: { subject: `current.${kind}`, record_sha256: createHash('sha256').update(JSON.stringify(canonical)).digest('hex'), files_sha256: node.files_sha256 },
   };
   expect(JSON.parse(result.stdout)).toEqual(signed);
@@ -133,7 +161,10 @@ test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owne
 
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
   refusesUnchanged(dir, code, () => signoffCommand(args(early)));
-  expect(signoffCommand(args(finish)).exit).toBe(0);
+  const project = load(dir);
+  const clocks = [project.created_at, obj(obj(project.current)[kind]).at].map(value => Date.parse(String(value)));
+  // The intentionally retimed producer output can precede init in this fixture.
+  expect(signoffCommand(args(new Date(Math.max(...clocks)).toISOString())).exit).toBe(0);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 
   const stored = load(dir);
@@ -148,7 +179,7 @@ test.each(['parts', 'rig', 'direction'] as const)('current.%s signoff dates owne
   expect(current.refusals).toContainEqual(finding);
   expect(current.warnings).not.toContainEqual(finding);
 
-  expect(signature.relay_chronology_checked).toBe(true);
+  expect(signature.relay_chronology_checked).toBe(SIGNOFF_RECORD_TIME);
   delete signature.relay_chronology_checked;
   const legacy = checkProject(dir, stored);
   expect(legacy.refusals).not.toContainEqual(finding);
@@ -250,7 +281,7 @@ test.each([directionBuildRun, directionRenderRun])('direction signoff uses the l
   const args = (said: string) => ['direction-review', dir, '--by', 'owner', '--json',
     '--owner-chat', join(dir, 'words.txt'), '--said-at', said, '--relayed-by', 'operator'];
   refusesUnchanged(dir, 'SIGNOFF_PREDATES_OUTPUT', () => signoffCommand(args(betweenFinishes)));
-  expect(signoffCommand(args(laterFinish)).exit).toBe(0);
+  expect(signoffCommand(args(String(directionOf(load(dir)).at))).exit).toBe(0);
   expect(checkProject(dir)).toMatchObject({ refusals: [], warnings: [] });
 
   const stored = load(dir);
@@ -353,7 +384,7 @@ test('direction signoff stays valid with both canonical receipts absent', () => 
   }, currentExample, { 'words.txt': words });
   for (const path of [directionBuildRun, directionRenderRun]) rmSync(join(dir, path));
   expect(signoffCommand(['direction-review', dir, '--by', 'owner', '--json',
-    '--owner-chat', join(dir, 'words.txt'), '--said-at', new Date(outputTimingCutoff - 1).toISOString(), '--relayed-by', 'operator']).exit).toBe(0);
+    '--owner-chat', join(dir, 'words.txt'), '--said-at', String(directionOf(load(dir)).at), '--relayed-by', 'operator']).exit).toBe(0);
   expect(checkProject(dir)).toMatchObject({ stage: 'direction', refusals: [], warnings: [] });
 });
 

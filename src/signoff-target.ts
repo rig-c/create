@@ -18,11 +18,12 @@ import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { sorted } from './step-hash.ts';
 import { signoffPairFinding } from './signoff-pair.ts';
+import { shellWord } from './shell-word.ts';
 import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
-export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
+export const SIGNOFF_RECORD_TIME = 'record-time';
 
 export function outputsHash(outputs: Json[]): string {
   return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');
@@ -39,6 +40,22 @@ function validBinding(value: Json | undefined): value is JsonObject {
 }
 
 type CurrentTargetKind = 'parts' | 'rig' | 'direction';
+
+function stageOutput(stage: string): CurrentTargetKind | undefined {
+  switch (stage) {
+    case 'parts': return 'parts';
+    case 'rigging': return 'rig';
+    case 'accepted': return 'direction';
+  }
+}
+
+export function checksSignoffRecordTime(signoff: JsonObject): boolean {
+  return stageOutput(String(signoff.stage)) !== undefined || signoffTargetFormat(signoff.target) === 'current';
+}
+
+export const isSignoffChronologyRefusal = (code: string): boolean =>
+  code === 'SIGNOFF_PREDATES_PROJECT' || code === 'SIGNOFF_PREDATES_OUTPUT' || code === 'SIGNOFF_PARTS_PUBLICATION_INVALID'
+  || code === 'SIGNOFF_CHRONOLOGY_RELAY_MISSING';
 
 export function signoffTargetFormat(target: Json | undefined): 'current' | 'numbered' | 'mixed' | undefined {
   if (!isObject(target)) return;
@@ -115,6 +132,70 @@ export function currentSignoffTimingFinding(dir: string, project: JsonObject, si
     message: `${field}: ${String(signoff.said_at)} is before the signed current.${kind} output's finish ${finish} in ${receipt.path}. Relay approval the owner gave after seeing this output, with the actual --said-at.` };
 }
 
+function signoffRecordTimeFinding(project: JsonObject, signoff: JsonObject, path: string, writing: boolean): Finding | undefined {
+  if (!checksSignoffRecordTime(signoff) || signoff.source !== OWNER_CHAT_SOURCE || ownerChatFinding(signoff, path)) return;
+  const said = Date.parse(String(signoff.said_at));
+  const field = `${path}.said_at`;
+  if (said < Date.parse(String(project.created_at))) {
+    return { code: 'SIGNOFF_PREDATES_PROJECT', path: field,
+      message: `${field}: ${String(signoff.said_at)} is before project.json.created_at ${String(project.created_at)}.` };
+  }
+  const bareKind = stageOutput(String(signoff.stage));
+  const target = signoff.target;
+  const kind = bareKind ?? (['parts', 'rig', 'direction'] as const).find(kind => isObject(target) && target.subject === `current.${kind}`);
+  if (!kind || !isObject(project.current)) return;
+  const node = project.current[kind];
+  if (!isObject(node) || !isPublicationTime(node.at)) return;
+  // A replacement written later cannot set the lower bound for earlier words.
+  if (bareKind ? !writing && Date.parse(node.at) > Date.parse(String(signoff.at))
+    : !isObject(target) || target.record_sha256 !== currentRecordHash(node) || target.files_sha256 !== node.files_sha256) return;
+  if (said < Date.parse(node.at)) {
+    return { code: 'SIGNOFF_PREDATES_OUTPUT', path: field,
+      message: `${field}: ${String(signoff.said_at)} is before the signed current.${kind}.at ${node.at}.` };
+  }
+}
+
+export function signoffRecordTimeWriteFinding(project: JsonObject, signoff: JsonObject, path: string): Finding | undefined {
+  const finding = signoffRecordTimeFinding(project, signoff, path, true);
+  if (!finding) return;
+  const remedy = `Relay the owner's actual words spoken after the named time with rig-create signoff ${String(signoff.stage)} --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>.`;
+  return { ...finding, message: `${finding.message} ${remedy}` };
+}
+
+function reportSignoffChronology(
+  dir: string, project: JsonObject, signoff: JsonObject, path: string, refusals: Finding[], warnings: Finding[],
+): void {
+  const stamp = signoff.relay_chronology_checked;
+  const outputFinish = currentSignoffTimingFinding(dir, project, signoff, path);
+  const recordTime = signoffRecordTimeFinding(project, signoff, path, false);
+  const publication = signoff.parts_publication;
+  const clock = isObject(publication) && publication.published_at !== undefined ? 'published_at' : 'observed_at';
+  const publicationAt = isObject(publication) ? publication[clock] : undefined;
+  let publicationTime: Finding | undefined;
+  if (isObject(publication) && typeof publication.publication_id === 'string' && isPublicationTime(publicationAt)
+    && signoff.stage === 'parts-review' && !ownerChatAuthorityFinding(signoff, path, signoff.verbatim)
+    && Date.parse(String(signoff.said_at)) < Date.parse(publicationAt)) {
+    const field = `${path}.parts_publication`;
+    publicationTime = { code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field,
+      message: `${field}: the owner words at ${String(signoff.said_at)} predate publication ${JSON.stringify(publication.publication_id)} (${clock} ${publicationAt}).` };
+  }
+  // Generic owner-chat validation already handles partial evidence. With all
+  // relay metadata removed, only the signoff's writer stamp can require it.
+  const missingRelay = stamp === SIGNOFF_RECORD_TIME && signoff.source === undefined && signoff.said_at === undefined
+    && signoff.relayed_by === undefined ? { code: 'SIGNOFF_CHRONOLOGY_RELAY_MISSING', path,
+      message: `${path}: the recorded chronology check requires the original owner-chat relay fields.` } : undefined;
+  const finding = outputFinish ?? publicationTime ?? recordTime ?? missingRelay;
+  if (!finding) return;
+  if (stamp === undefined || (finding === recordTime && stamp !== SIGNOFF_RECORD_TIME)) {
+    warnings.push({ ...finding,
+      message: `${finding.path}: this signoff was relayed by an earlier release without this chronology check. The signoff stands; no action is needed.` });
+    return;
+  }
+  const remedy = `git -C ${shellWord(dir)} restore --source="$RIG_CREATE_VERIFIED_COMMIT" -- project.json`;
+  refusals.push({ ...finding, remedy,
+    message: `${finding.message} Set RIG_CREATE_VERIFIED_COMMIT to the verified revision containing the intact signed project record and run ${remedy}.` });
+}
+
 function currentRemedy(kind: CurrentTargetKind, stage: string): string {
   return `restore the reviewed current.${kind} record and its outputs or record them with rig-create record ${kind}, then sign ${stage} again`;
 }
@@ -148,6 +229,7 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
   const stage = String(signoff.stage);
   const target = signoff.target;
   const format = signoffTargetFormat(target);
+  reportSignoffChronology(dir, project, signoff, path, refusals, warnings);
   const currentParts = stage === 'parts-review' && (format === 'current' || format === 'mixed'
     || (format === undefined && !hasNumberedOutputs(project) && signoff.source === OWNER_CHAT_SOURCE
       && signoff.draft_id === undefined && signoff.evidence === undefined));
@@ -206,30 +288,10 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
     } catch (error) { reason = error instanceof Error ? error.message : String(error); }
   }
   if (!reason) {
-    if (current) {
-      const timing = currentSignoffTimingFinding(dir, project, signoff, path);
-      if (timing) {
-        if (signoff.relay_chronology_checked !== undefined) refusals.push(timing);
-        else warnings.push({ ...timing,
-          message: `${timing.path}: this signoff was relayed by an earlier release without this chronology check. The signoff stands; no action is needed.` });
-      }
-    }
     if (currentParts) {
       const authority = ownerChatAuthorityFinding(signoff, path, signoff.verbatim);
       // The generic owner-chat scan already reports malformed relay fields.
       if (authority?.code === 'OWNER_CHAT_REQUIRED') refusals.push(authority);
-      const publication = signoff.parts_publication;
-      if (!authority && isObject(publication) && typeof publication.publication_id === 'string') {
-        const clock = publication.published_at === undefined ? 'observed_at' : 'published_at';
-        const publicationAt = publication[clock];
-        if (isPublicationTime(publicationAt) && Date.parse(String(signoff.said_at)) < Date.parse(publicationAt)) {
-          const field = `${path}.parts_publication`;
-          (signedAt < Date.parse(SIGNOFF_PARTS_PUBLICATION_SINCE) ? warnings : refusals).push({
-            code: 'SIGNOFF_PARTS_PUBLICATION_INVALID', path: field,
-            message: `${field}: the owner words at ${String(signoff.said_at)} predate publication ${JSON.stringify(publication.publication_id)} (${clock} ${publicationAt}); relay the owner's words spoken at or after that time.`,
-          });
-        }
-      }
       checkCurrentPartsStructure(dir, project, signoff, path, refusals, historical);
       return;
     }

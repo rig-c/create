@@ -5,7 +5,7 @@ import { literalFile, pendingInterviewOptions, pendingInterviewOptionsPath } fro
 import { partsPublicationForSignoff } from './current.ts';
 import { assertSignoffCandidate } from './parts-signoff.ts';
 import { selectAnswerHashes, staleSignoffAnswer } from './signoff-answers.ts';
-import { currentSignoffTimingFinding, selectSignoffTarget } from './signoff-target.ts';
+import { checksSignoffRecordTime, currentSignoffTimingFinding, selectSignoffTarget, SIGNOFF_RECORD_TIME, signoffRecordTimeWriteFinding } from './signoff-target.ts';
 import { signoffPairFinding } from './signoff-pair.ts';
 import { assertCorrectionApproval } from './correction-writers.ts';
 import { randomUUID } from 'node:crypto';
@@ -275,9 +275,10 @@ function recordSignoff(stage: string, positional: string[], opts: Record<string,
     };
     // Capture signing evidence, while keeping unrelated producer-output validation outside the record closure.
     const prepared = preview ? recordCheckReads(dir, prepare) : { value: prepare(), reads: [] };
-    const timing = currentSignoffTimingFinding(dir, project, signoff, `signoffs[${project.signoffs.length}]`);
+    const signingPath = `signoffs[${project.signoffs.length}]`;
+    const timing = currentSignoffTimingFinding(dir, project, signoff, signingPath) ?? signoffRecordTimeWriteFinding(project, signoff, signingPath);
     if (timing) refuse(timing.code, timing.message);
-    if (chat && currentTarget) signoff.relay_chronology_checked = true;
+    if (chat && checksSignoffRecordTime(signoff)) signoff.relay_chronology_checked = SIGNOFF_RECORD_TIME;
     project.signoffs.push(signoff);
     const pair = signoffPairFinding(project, signoff, `signoffs[${project.signoffs.length - 1}]`, true);
     if (pair) refuse(pair.code, pair.message);

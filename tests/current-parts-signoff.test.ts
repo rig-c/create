@@ -12,6 +12,7 @@ import { PARTS_CHECK_SPEC } from '../src/parts-check.ts';
 import { PARTS_CLI_RECEIPT } from '../src/parts-verdict-record.ts';
 import { PINNED_PACKAGES } from '../src/pins.ts';
 import { recordCommand } from '../src/record.ts';
+import { SIGNOFF_RECORD_TIME } from '../src/signoff-target.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { sorted } from '../src/step-hash.ts';
 import { currentPartsReviewContext } from '../src/structure.ts';
@@ -157,7 +158,7 @@ test('current parts requires every owner relay flag, refuses a draft, and signs 
   const result = signoffCommand(chat.args(), signedAt);
   expect(result.exit).toBe(0);
   const signed = { stage, checkpoint: null, by: owner, at: iso(signedAt), verbatim: words,
-    source: 'owner chat, relayed', said_at: chat.saidAt, relayed_by: operator, target, structure, relay_chronology_checked: true };
+    source: 'owner chat, relayed', said_at: chat.saidAt, relayed_by: operator, target, structure, relay_chronology_checked: SIGNOFF_RECORD_TIME };
   expect(JSON.parse(result.stdout)).toEqual(signed);
   expect(project(dir)).toEqual({ ...before, signoffs: [...arr(before.signoffs), signed] });
   expect(check(dir, signedAt)).toEqual({ exit: 0, refusals: [] });

@@ -88,7 +88,7 @@ import { openDirectionFeedback, type OpenDirectionComment } from './feedback.ts'
 import { resolveAdoptSource } from './record-adopt.ts';
 import { handoff, humanReviewVerdicts, latestAccepted, readVersions } from './review.ts';
 import { commentChestAct, decodeReviewAct, SIGNOFF_TARGET_KINDS } from './review-act.ts';
-import { selectSignoffTarget } from './signoff-target.ts';
+import { isSignoffChronologyRefusal, selectSignoffTarget } from './signoff-target.ts';
 import { currentPartsStructureBinding } from './signoff.ts';
 import { bustLandmarkCommands, currentUsesBustVersion } from './review-bust.ts';
 import {
@@ -2524,6 +2524,14 @@ function publicationRecoveryMove(dir: string, holes: readonly Finding[]): NextMo
 export function nextProject(projectDirArg: string, now: number = Date.now(), onGeneratorProvenance?: (notice: string) => void): NextReport {
   let checked: Finding[] = [];
   const report = projectNext(projectDirArg, now, onGeneratorProvenance, findings => { checked = findings; });
+  const signoffRepairs: NextMove[] = report.refusals
+    .filter(finding => isSignoffChronologyRefusal(finding.code))
+    .map(finding => ({ role: 'human', field: finding.field, awaits: finding.field, command: finding.fix,
+      act: 'Restore the intact signed project record from the verified revision.' }));
+  if (signoffRepairs.length) {
+    report.moves = [...signoffRepairs, ...report.moves];
+    report.awaits = [...new Set([...signoffRepairs.map(move => move.awaits), ...report.awaits])];
+  }
   return withVisibleSwayRemedies(report, checked);
 }
 

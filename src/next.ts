@@ -635,7 +635,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
         });
       } else {
         const placement = item.id === CURRENT_POST_QUESTION
-          ? '. Set fragment.compose.character.scale to a positive number (default 1) that multiplies the character’s rig-pixel lengths and positions about the rig stage’s top-left. After scaling, place the scaled stage’s top-left at fragment.compose.character.offset, [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas (x right, y down).'
+          ? '. Use fragment.compose.character.scale = 1 (the default) when the rig has nonzero physics wind or gravity on a constraint or in animation keys or curves, an image-sized attachment generator, a track property or length-key value Parts cannot scale exactly, or a numeric with_idle repeat, and rebuild at another assemble.rig_scale if such a character needs resizing. A positive non-unit scale multiplies the character’s rig-pixel lengths and positions about the rig stage’s top-left. After scaling, place the scaled stage’s top-left at fragment.compose.character.offset, [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas (x right, y down).'
           : '';
         moves.push({
           role: 'agent',
@@ -2066,6 +2066,22 @@ function adoptedDirectionInputProblem(dir: string, project: JsonObject, rig: Jso
 const COMPOSE_MOTION_SEAMS_REQUIREMENTS = 'specs/direction/requirements.json';
 const MOTION_LOOP_SEAM_STARTING_BUDGET = 'For a starting budget, use {"channel_delta":8,"pixels_above":0,"warmup_cap":12}.';
 
+function stagedMotionUsesOldRig(dir: string, project: JsonObject, from: string): boolean {
+  const path = `${from}/render-run.json`;
+  try {
+    const { spec, record } = validateRunRecord(readFileSync(literalFile(dir, path)), path);
+    if (spec !== 'rigc-run/2' || record.command !== 'render') return false;
+    const inputs = asArray(record.inputs).filter(isObject);
+    return ([['skeleton', 'skeleton.json'], ['atlas', 'skeleton.atlas'], ['model', 'skeleton.model.json']] as const)
+      .some(([role, file]) => {
+        const drawn = inputs.find(input => input.role === role);
+        const recorded = currentRigFileBinding(project, `check/build/${file}`);
+        return drawn !== undefined && recorded !== undefined
+          && (drawn.sha256 !== recorded.sha256 || posix.join(from, String(drawn.path)) !== recorded.path);
+      });
+  } catch { return false; }
+}
+
 function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' | 'direction', now: number, directionRecord?: NextMove,
   adoptedBuild = false, tiledIntent?: TiledDirectionIntent, rebuild?: PostRebuild): NextMove | undefined {
   const inProject = (command: string) => `(cd ${shellWord(dir)} && ${command})`;
@@ -2084,7 +2100,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const facts = motionPlanFactsAt(project, now);
     const hasFrames = existsSync(join(dir, from, 'frames.json'));
     const occupied = (seam || facts) && retouchPathExists(dir, from);
-    if (hasFrames || (occupied && facts?.idle_fps !== undefined)) {
+    const oldRigRender = hasFrames && stagedMotionUsesOldRig(dir, project, from);
+    if (!oldRigRender && (hasFrames || (occupied && facts?.idle_fps !== undefined))) {
       const inventory = seam || facts?.idle_fps !== undefined ? stagedSeamInventory(dir, root, from, kind) : new Map<string, string>();
       if (facts) {
         const frameIndex = { path: `${from}/frames.json`, sha256: inventory.get(`${root}/frames.json`) };
@@ -2097,7 +2114,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       }
       return currentOutputMove(dir, kind, shellWord);
     }
-    if (occupied) return preserveStaging(`Inspect the incomplete render in ${from}.`);
+    if (occupied && !oldRigRender) return preserveStaging(`Inspect the incomplete render in ${from}.`);
     const periodProblem = facts && compareMotionPlanFacts(dir, project, facts).findings[0];
     if (periodProblem) return { role: 'agent', field, awaits: field, command: null,
       act: `${periodProblem.code}: ${periodProblem.message}. Run next again after repairing the rig or proposing the intended period.` };
@@ -2110,9 +2127,12 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const fpsSource = fps === undefined
       ? ` Fill <frames-per-second> with the fps from ${planSource}the notes in proposal.json in the rig-parts propose --out folder (look for “once per ... idle at ... fps”).`
       : '';
+    const preserveOldRender = oldRigRender
+      ? `${from}/render-run.json binds different rig inputs. Preserve ${from} by moving the whole tree to an unused path before running the render command. ` : '';
+    const freshDestination = oldRigRender ? `test ! -e ${from} && test ! -L ${from} && ` : '';
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
-      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
-      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. ${MOTION_LOOP_SEAM_STARTING_BUDGET} --max defaults to 256 pixels on the long side.${fpsSource}` };
+      command: inProject(`${freshDestination}rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
+      act: `${preserveOldRender}Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. ${MOTION_LOOP_SEAM_STARTING_BUDGET} --max defaults to 256 pixels on the long side.${fpsSource}` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);

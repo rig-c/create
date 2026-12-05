@@ -1237,7 +1237,7 @@ function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Fin
 }
 
 function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: Finding, quote: ShellWord, warnings: Finding[],
-  now: number, allowRigPartial: boolean): NextMove {
+  now: number, partialRigParts?: JsonObject): NextMove {
   if (kind === 'parts' && isObject(node.replacement)) return partsReplacementRebuildMove(dir, node, finding, quote);
   const field = finding.path;
   const why = staleOutputReason(kind, finding);
@@ -1274,7 +1274,8 @@ function rebuildMove(dir: string, kind: CurrentKind, node: JsonObject, finding: 
   else if (kind === 'rig' && !hasBuild) tasks.push(`Obtain the missing rig build arguments from the operator and build the rig into a fresh ${target} before running any recorded check or render.`);
   else if (kind === 'direction') tasks.push(directionRebuildSteps(dir, target, quote, now));
   else if (!complete) tasks.push(`Obtain the render arguments from the operator and render into a fresh ${target}.`);
-  if (allowRigPartial && kind === 'rig' && !hasBuild && producer) {
+  if (kind === 'rig' && !hasBuild && producer && partialRigParts
+    && (config === undefined || rigInputAssemblyChanges(dir, partialRigParts, config).length === 0)) {
     tasks.push('Run the recorded producer steps once the rig is staged.');
     if (config === undefined) tasks.push(`Then run ${record} with --config set to the exact producer config.`);
     else tasks.push('The command records the checked output after the producer succeeds.');
@@ -1638,7 +1639,8 @@ export function withStaleOutputs(dir: string, current: JsonObject, warnings: Fin
       }
     }
     return finding && isObject(node)
-      ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings, now, !partsStale && !amendment)]] as const : [];
+      ? [[kind, rebuildMove(dir, kind, node, finding, quote, replayWarnings, now,
+        !partsStale && !amendment && isObject(current.parts) ? current.parts : undefined)]] as const : [];
   }));
 
   const firstStale = stale.keys().next().value;

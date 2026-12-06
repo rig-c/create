@@ -462,3 +462,15 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   expect(accepted.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED' }));
   expect(readFileSync(linkedPath)).toEqual(linkedBytes);
 }, 60_000);
+
+test('#1581 the wind clip pointer names a heading that exists in the pinned Core authoring guide', () => {
+  const source = readFileSync(join(import.meta.dir, '..', 'src', 'next.ts'), 'utf8');
+  const match = /node_modules\/@rig-c\/core\/docs\/AUTHORING\.md#([^\s'.`]+)/.exec(source);
+  expect(match?.[1]).toBe('44-tracks--one-target-one-property');
+  const guide = readFileSync(join(import.meta.dir, '..', 'node_modules', '@rig-c', 'core', 'docs', 'AUTHORING.md'), 'utf8');
+  const anchors = new Set(guide.split('\n').flatMap(line => {
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    return heading ? [(heading[1] as string).trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')] : [];
+  }));
+  expect(anchors.has(match?.[1] as string)).toBe(true);
+});

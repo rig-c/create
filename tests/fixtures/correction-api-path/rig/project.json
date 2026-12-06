@@ -16,7 +16,7 @@
     "paused"
   ],
   "interview": {
-    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.79.0)",
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.79.1)",
     "turn_question": "rig-create/turn-question@1",
     "held": false,
     "date": null,
@@ -296,8 +296,8 @@
       "answers_feedback": [],
       "review_origin": {
         "feedback": {
-          "path": "evidence/review-reads/561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393.json",
-          "sha256": "561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393"
+          "path": "evidence/review-reads/99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58.json",
+          "sha256": "99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58"
         },
         "review_read": {
           "route": "cli",
@@ -309,8 +309,8 @@
             "json"
           ],
           "stdout": {
-            "path": "evidence/review-reads/561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393.json",
-            "sha256": "561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393"
+            "path": "evidence/review-reads/99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58.json",
+            "sha256": "99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58"
           },
           "tool": {
             "name": "@rig-c/review",
@@ -334,18 +334,18 @@
             ],
             "producer": {
               "name": "@rig-c/parts",
-              "version": "2.79.0"
+              "version": "2.79.1"
             },
             "op": {
               "cmd": "rig",
               "args": []
             }
           },
-          "patchSha256": "acc8ac310fa906e72bebdf2294d625a08e6ccec9365893d9a67bb9e9418be24b",
+          "patchSha256": "4c849ef472c26a8478109811d3e0e51550da1ee47997ac4c3c6906be1dc6f60a",
           "configHash": "02006a00e6bd712880b53463501c5e0ce676f1dfd276197c40114c7f9d7b8069",
           "producer": {
             "package": "@rig-c/parts",
-            "version": "2.79.0"
+            "version": "2.79.1"
           },
           "compiler": {
             "package": "@rig-c/core",
@@ -428,8 +428,8 @@
         "state": "applied-and-checked",
         "feedback": {
           "file": {
-            "path": "evidence/review-reads/561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393.json",
-            "sha256": "561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393"
+            "path": "evidence/review-reads/99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58.json",
+            "sha256": "99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58"
           },
           "item_id": "synthetic-apply"
         },
@@ -443,8 +443,8 @@
             "json"
           ],
           "stdout": {
-            "path": "evidence/review-reads/561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393.json",
-            "sha256": "561b595d896171ab46629bee1c7714a4eb8d7411ff1110ce37e03fd2f2e68393"
+            "path": "evidence/review-reads/99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58.json",
+            "sha256": "99fce669a9ba42d43834f1537bc0cf2dd6097fcf0026afb9fe8194dc1403fd58"
           },
           "tool": {
             "name": "@rig-c/review",

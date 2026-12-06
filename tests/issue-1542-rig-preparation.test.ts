@@ -26,10 +26,10 @@ const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
 
-function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale, followNext = false }: {
-  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number; followNext?: boolean;
+function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale,
+  followNext = false, scratch = tempDir('create-1542-') }: {
+  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number; followNext?: boolean; scratch?: string;
 } = {}) {
-  const scratch = tempDir('create-1542-', followNext ? { scope: 'suite' } : undefined);
   const dir = join(scratch, 'project');
   const gitIdentity = {
     GIT_AUTHOR_NAME: 'Synthetic operator', GIT_COMMITTER_NAME: 'Synthetic operator',
@@ -511,8 +511,9 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
 }, 60_000);
 
 describe.each([['physics', true], ['no physics', false]] as const)('#1592 first rig build (%s)', (_plan, physics) => {
+  const scratch = tempDir('create-1542-', { scope: 'suite' });
   let project: ReturnType<typeof riggingProject>;
-  beforeAll(() => { project = riggingProject({ excluded: true, physics, followNext: true }); });
+  beforeAll(() => { project = riggingProject({ excluded: true, physics, followNext: true, scratch }); });
 
   test('follows next from recorded Parts through the first rig build', () => {
     project.prepareRigging();

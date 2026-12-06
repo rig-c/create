@@ -578,8 +578,9 @@ function plannedLayersProject(paintingName?: string) {
     expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
   };
   const runShown = (prefix: string, now: number): void => {
-    const command = next(dir, now).moves.find(move => move.command?.startsWith(`${prefix} `))?.command;
-    expect(command).toBeDefined();
+    const report = next(dir, now);
+    const command = report.moves.find(move => move.command?.startsWith(`${prefix} `))?.command;
+    expect(command, `${prefix}\n${JSON.stringify(report)}`).toBeDefined();
     runCommand(command!, now);
   };
   const original = join(source, 'painting.png');
@@ -707,7 +708,7 @@ test('#1561 next runs assemble, propose and check with the registered flattened 
   create(['step-status', 'seethrough', 'in-progress', dir, '--by', 'agent'], now++);
 
   const path = [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH ?? ''].join(delimiter);
-  const runPrinted = (operation: string, placeholders: Readonly<Record<string, string>> = {}, usesPainting = true): void => {
+  const runPrinted = (operation: string, placeholders: Readonly<Record<string, string>> = {}, usesPainting = true, exit = 0): string => {
     const printed = nextCommand([dir], now++).stdout;
     const prefix = `rig-parts ${operation} `;
     const command = printed.split('\n').map(line => line.trim().replace(/^\[producer\] \([^)]*\) /, ''))
@@ -725,7 +726,8 @@ test('#1561 next runs assemble, propose and check with the registered flattened 
       cwd: dir, env: { ...process.env, PATH: path, SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH },
       stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
     });
-    expect(result.exitCode, `${invocation}\n${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(result.exitCode, `${invocation}\n${result.stdout}\n${result.stderr}`).toBe(exit);
+    return `${result.stdout}\n${result.stderr}`;
   };
 
   runPrinted('layers --export', { '<layered-input>': art }, false);
@@ -743,7 +745,7 @@ test('#1561 next runs assemble, propose and check with the registered flattened 
   write(dir, assembly, assembleSpec);
   runPrinted('assemble');
   runPrinted('check-parts', {}, false);
-  create(['record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembly], now++);
+  runShown('rig-create record parts', now++);
   create(['structure-snapshot', dir], now++);
   create(['advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json'], now++);
 
@@ -763,21 +765,35 @@ test('#1561 next runs assemble, propose and check with the registered flattened 
   for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
     create(['plan', 'add', step, dir, '--by', 'agent', ...(step === 'constraints' ? ['--no-physics-required'] : [])], now++);
   }
-  create(['advance', 'motion', dir], now++);
+  runShown('rig-create advance motion', now++);
+  const draft = nextCommand([dir], now).stdout;
+  expect(draft).toContain('list its exact part name under not_swinging');
+  expect(draft).toContain('AUTHORING.md#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT');
+  expect(existsSync(join(dir, 'outputs/rig.next'))).toBe(false);
   const proposal = 'scratch/rig proposal';
   runPrinted('propose', { '<new-proposal-folder>': proposal });
-  expect(arr(read(dir, `${proposal}/proposal.json`).bones).length).toBeGreaterThan(0);
+  const proposed = read(dir, `${proposal}/proposal.json`);
+  expect(arr(proposed.bones).length).toBeGreaterThan(0);
+  expect(arr(obj(proposed.motion).tracks)).toContainEqual(expect.objectContaining({ chain: 'skirt_c' }));
 
   // Author the small, independently checked example rig after the exploratory proposal.
   const rigSpec = read(example, rigConfig);
   rigSpec.assemble = assembleSpec.assemble!;
   obj(rigSpec.regions).skirt = 'body';
   write(dir, rigConfig, rigSpec);
-  // The fitted skirt rides the body as a rigid region throughout the idle.
-  write(dir, requirements, { ...read(example, requirements), not_swinging: ['skirt'] });
+  const requirementSpec = read(example, requirements);
+  write(dir, requirements, requirementSpec);
+  expect(nextCommand([dir], now).stdout).not.toContain('not_swinging');
   runPrinted('rig', {}, false);
   const rig = read(dir, 'outputs/rig.next/rig.json');
   expect(rig.slots).toContainEqual(expect.objectContaining({ name: 'skirt', bone: 'body', attachment: 'skirt' }));
+  const reportPath = 'outputs/rig.next/check/check.json';
+  const red = runPrinted('check', {}, true, 1);
+  const report = read(dir, reportPath);
+  expect(red).toContain('CHECK_TIP_OVER_ROOT');
+  expect(report).toMatchObject({ PASS: false, TIP_OVER_ROOT: { status: 'FAIL' }, BREATH_VISIBLE: { status: 'PASS' } });
+  // The fitted skirt rides the body as a rigid region throughout the idle.
+  write(dir, requirements, { ...requirementSpec, not_swinging: ['skirt'] });
   runPrinted('check');
   expect(read(dir, 'outputs/rig.next/check/check.json')).toMatchObject({
     PASS: true,

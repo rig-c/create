@@ -148,7 +148,7 @@ describe('#1598 next guides a writer-produced composition', () => {
       expect(question?.act).toContain('128x128 canvas');
       expect(question?.act).toContain('clip: "empty"');
       expect(question?.act).toContain('fragment.compose.character.offset');
-      expect(question?.act).toContain('keeps the character in frame');
+      expect(question?.act).toContain('keeps the bounds of the assembled part boxes in frame');
       expect(text).toContain(question!.act);
       expect(text).toContain('post_option_context');
 
@@ -187,7 +187,7 @@ describe('#1598 next guides a writer-produced composition', () => {
         const question = report.moves.find(row => row.field === 'interview.post.items[post_composition].guide');
         expect(question?.command).toBe(`rig-create interview-options post_composition ${project.dir} --file '<option-set.json>'`);
         expect(question?.act).toContain('bounds [0, 200, 128, 328]');
-        expect(question?.act).toContain('keeps the character in frame');
+        expect(question?.act).toContain('keeps the bounds of the assembled part boxes in frame');
       };
       checkEmptyMove();
       project.stage(source);

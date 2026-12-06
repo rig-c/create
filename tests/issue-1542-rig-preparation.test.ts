@@ -182,7 +182,7 @@ test('#1552 a kept bust runs the printed proposal with scaled and rounded painti
   const { move, text } = rigMove(project);
   const propose = "rig-parts propose --parts outputs/parts/rig --source inputs/painting.png --out '<new-proposal-folder>' --bust-landmarks '<file>'";
   const preparation = [
-    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into a separate rig config. Use that file for rig --config.',
+    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in a separate rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Use that file for rig --config.',
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Each coordinate must be a multiple of 1/256 px within ±32768 px, inclusive. For points given in painting pixels, multiply each coordinate by assemble.rig_scale in the recorded Parts assembly config, then round to the nearest 1/256 rig px. Omitting the bust changes the meshes decision; it is not a way to get landmarks.',
     'If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.',
@@ -348,6 +348,37 @@ test('#1542 a physics declaration gives a runnable cloth recipe and its installe
   expect(project.read(config).constraints).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'physics' })]));
 });
 
+test.each([['all rigid regions', false], ['cloth physics', true]] as const)(
+  '#1590 the printed proposal instructions build a rig with %s',
+  (_kind, physics) => {
+    const project = riggingProject({ excluded: true, physics });
+    const { move, text } = rigMove(project);
+    project.shell(shownProposal(text));
+    const { bones, meshes: proposedMeshes, regions: proposedRegions, motion, constraints } =
+      project.read(`${proposal}/proposal.json`);
+    // The rigid rig's art direction uses a rigid attachment for every proposed mesh.
+    const meshes = physics ? proposedMeshes : {};
+    const regions = physics ? proposedRegions : {
+      ...(proposedRegions as JsonObject),
+      ...Object.fromEntries(Object.keys(proposedMeshes as JsonObject).map(part => [part, 'root'])),
+    };
+    if (physics) {
+      expect(constraints).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'physics' })]));
+    }
+
+    const draft = { ...project.read(config), bones, regions, motion };
+    // The old instruction says to copy only needed sections, so an empty mesh map is skipped.
+    const keepsEmptySections = text.includes('include all four sections (bones, meshes, regions and motion)');
+    project.json(config, {
+      ...draft,
+      ...(keepsEmptySections || physics ? { meshes } : {}),
+      ...(physics ? { constraints } : {}),
+    });
+    project.shell(move!.runnable_command ?? move!.command!);
+    expect(keepsEmptySections).toBe(true);
+  },
+);
+
 function renderedProducer(project: ReturnType<typeof riggingProject>, field: string, prefix: string) {
   const report = JSON.parse(project.next('--json')) as NextReport;
   const move = report.moves.find(row => row.field === field && row.command?.includes(prefix));
@@ -374,7 +405,7 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   const proposalTemplate = `rig-parts propose --parts ${parts} --source ${painting} --out '<new-proposal-folder>' --no-bust ${shellWord(reason)} --cloth ${splitConfig}`;
   const rigNotes = [
     `Start the separate rig config at the --cloth path shown below from the recorded Parts assembly config. Keep the recorded bytes of the Parts-bound config ${config}.`,
-    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then copy only the needed sections from bones, meshes, regions and motion into that rig config.',
+    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in that rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map.',
     'Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (node_modules/@rig-c/parts/docs/AUTHORING.md, §3, “Recipe: cloth and hair that answer the world”).',
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'Use --no-bust <reason> only for an explicit exclusion in the recorded meshes decision, with its recorded reason. This omits the bust; it is not a landmarks route.',

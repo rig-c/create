@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readNpmJson } from '../scripts/npm-json.ts';
 
@@ -27,6 +27,13 @@ function sameRepositoryUrls(markdown: string): string[] {
 }
 
 test('shipped documentation links resolve: the README in the repository, the guides inside the npm package', () => {
+  const index = existsSync(join(root, '.git'))
+    ? Bun.spawnSync(['git', 'rev-parse', '--git-path', 'index'], { cwd: root })
+    : null;
+  if (!index || index.exitCode !== 0 || !existsSync(resolve(root, index.stdout.toString().trimEnd()))) {
+    throw new Error('SHIPPED_DOC_LINKS_GIT_INDEX_REQUIRED: missing Git index for this checkout; run from a checkout with its Git index.');
+  }
+
   const result = Bun.spawnSync(['npm', 'pack', '--dry-run', '--json'], { cwd: root });
   expect(result.exitCode).toBe(0);
   const { name } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { name: string };

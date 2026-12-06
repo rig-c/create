@@ -129,7 +129,7 @@ import {
 } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, isRetiredPostQuestion, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
-import { currentCameraChoice } from './camera-choice.ts';
+import { currentCameraChoice, hasKeyedCamera } from './camera-choice.ts';
 import { CURRENT_SCENE_PATH, currentScene, currentSceneRig, partsSceneBuildPath, plateRegistration, sceneBinding, sceneBytes, SceneError, validateCurrentScene } from './scene.ts';
 import { ACCEPTED_TURN_VALUES, depthPlanMoves, turnExtraGroupMoves } from './rig-version.ts';
 import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
@@ -2167,21 +2167,39 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   let sealedComposePath: string | undefined;
   const sceneVariant = (resealingRebuiltRig = false) => derivableChoice
     && compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig);
-  const pickedNeedsClip = () => {
-    if (!derivableChoice || derivableChoice.camera_scene) return false;
+  const emptyPlacementMove = (
+    placement: NonNullable<ReturnType<typeof recordedComposePlacement>>,
+    canvas?: { width: number; height: number },
+    picked = compChoice?.picked,
+  ): NextMove | undefined => {
+    if (!postItem) return;
+    const size = canvas ? `${canvas.width}x${canvas.height} ` : '';
+    return {
+      role: 'agent', field: postItem.path, awaits: postItem.path,
+      command: optionCommand(postItem.id, dir),
+      act: `Parts reports an empty canvas placement${formatCompositionChoiceRef(picked)}: character ${JSON.stringify(placement.id)} bounds [${placement.bounds.join(', ')}] lie outside the ${size}canvas (clip: "empty"), so compose would fail. Draft a fresh ${postItem.id} option set with a fragment.compose.character.offset that keeps the character in frame, register it, then run next to preview and relay the owner's pick in chat.`,
+    };
+  };
+  const pickedPlacement = () => {
+    if (!derivableChoice || derivableChoice.camera_scene) return undefined;
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
-    if (!model) return false;
+    if (!model) return undefined;
     try {
       const { bytes } = deriveFixedCompositionScene(dir, project, derivableChoice, model.path, false);
-      return recordedComposePlacement(dir, project, directionJson(bytes, PARTS_SCENE_PATH))?.clip === 'ok';
+      return recordedComposePlacement(dir, project, directionJson(bytes, PARTS_SCENE_PATH));
     } catch (error) {
       if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-      return false;
+      return undefined;
     }
   };
-  const fromComposition = (variant: ReturnType<typeof sceneVariant>): NextMove | undefined => {
+  const fromComposition = (
+    variant: ReturnType<typeof sceneVariant>,
+    knownPlacement?: ReturnType<typeof recordedComposePlacement>,
+  ): NextMove | undefined => {
     if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
-    const clip = variant === 'clip' || ((variant === 'absent' || variant === 'fixed') && pickedNeedsClip());
+    const placement = knownPlacement ?? (variant === 'keyed' ? undefined : pickedPlacement());
+    if (placement?.clip === 'empty') return emptyPlacementMove(placement, derivableChoice?.canvas);
+    const clip = variant === 'clip' || ((variant === 'absent' || variant === 'fixed') && placement?.clip === 'ok');
     return {
       role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
       command: clip ? `${compositionWriter} --canvas-clip` : compositionWriter,
@@ -2343,6 +2361,17 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       return preserveStaging(`Inspect the incomplete compose output and the Parts diagnostics for ${from}.`, clip);
     }
   }
+  let cachedPlacement: ReturnType<typeof recordedComposePlacement>;
+  let placementRead = false;
+  const scenePlacement = () => {
+    if (!placementRead) {
+      placementRead = true;
+      cachedPlacement = !input.chosen.camera_scene && !hasKeyedCamera(input.scene)
+        ? recordedComposePlacement(dir, project, input.scene)
+        : undefined;
+    }
+    return cachedPlacement;
+  };
   const buildReady = currentComposeBuildMatches(dir, project, input.build);
   if (!buildReady) {
     const problem = input.build === outputRoot('rig')
@@ -2351,6 +2380,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (problem) {
       return { role: 'agent', field, awaits: field, command: null,
         act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.${clip}` };
+    }
+    if (!composed && scenePlacement()?.clip === 'empty') {
+      const empty = emptyPlacementMove(scenePlacement()!, input.chosen.canvas, input.pickedChoice);
+      if (empty) return empty;
     }
     if (!exactChat || composed) {
       return { role: 'agent', field, awaits: field, command: stage,
@@ -2361,8 +2394,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
-  if (clip && exactChat && input.timing === undefined && recordedComposePlacement(dir, project, input.scene)?.clip === 'ok') {
-    return fromComposition('clip');
+  const placement = scenePlacement();
+  if (placement?.clip === 'empty') {
+    const empty = emptyPlacementMove(placement, input.chosen.canvas, input.pickedChoice);
+    if (empty) return empty;
+  }
+  if (clip && exactChat && input.timing === undefined && placement?.clip === 'ok') {
+    return fromComposition('clip', placement);
   }
   // currentDirectionSource has already validated that the take loops.
   const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0

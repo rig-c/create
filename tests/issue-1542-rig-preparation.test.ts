@@ -25,7 +25,7 @@ const layers = 'inputs/layers';
 const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
-const stillParts = "If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON before rig-parts check (see node_modules/@rig-c/parts/docs/AUTHORING.md#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT).";
+const stillParts = "If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON (see node_modules/@rig-c/parts/docs/AUTHORING.md#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT). Before running rig-parts rig, set the rig config's requirements field to that JSON file's path relative to the config. If the field already names a file, add not_swinging to that file.";
 
 function riggingProject({ excluded = false, physics = false, addBottomwear = true, withSleeves = false, sharedConfig = false, rigScale,
   followNext = false, scratch = tempDir('create-1542-') }: {
@@ -647,4 +647,42 @@ test('#1581 the wind clip pointer names a heading that exists in the pinned Core
     return heading ? [(heading[1] as string).trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')] : [];
   }));
   expect(anchors.has(match?.[1] as string)).toBe(true);
+});
+
+test.each([['undeclared', false], ['declared', true]] as const)('#1612 printed rig check (%s)', (_case, declared) => {
+  const project = riggingProject({ excluded: true, followNext: true, withSleeves: true });
+  project.prepareRigging();
+  const draft = renderedProducer(project, 'current.rig', 'rig-parts rig --config');
+  const seed = project.read(assembly);
+  project.json(config, seed);
+  project.shell(shownProposal(draft.text));
+  const { bones, meshes, regions, motion, proposed_rig_scale } = project.read(`${proposal}/proposal.json`);
+  const { skirt: _skirt, ...keptMeshes } = meshes as JsonObject;
+  const filename = 'idle requirements.json';
+  const path = `specs/rig/${filename}`;
+  if (declared) {
+    expect(draft.text).toContain(stillParts);
+    project.json(path, { spec: 'spine-parts-requirements/1', fps: 12, requirements: [],
+      not_swinging: ['skirt', 'sleeve_r', 'sleeve_l'] });
+  }
+  // The synthetic torso needs a stronger breath than the exploratory proposal.
+  const breath = ((motion as JsonObject).tracks as JsonObject[]).filter(track => track.bone === 'chest')
+    .map(track => ({ ...track, amp: Number(track.amp) * 5 }));
+  project.json(config, {
+    ...seed, proposed_rig_scale,
+    ...(declared ? { requirements: filename } : {}),
+    bones: (bones as JsonObject[]).filter(bone => typeof bone.chain !== 'string' || !bone.chain.startsWith('skirt_')),
+    meshes: keptMeshes, regions: { ...(regions as JsonObject), skirt: 'hip' },
+    motion: { duration: (motion as JsonObject).duration, tracks: breath },
+  });
+  project.shell((draft.move.runnable_command ?? draft.move.command!).replace("'<rig-config.json>'", config));
+  const check = renderedProducer(project, 'current.rig', 'rig-parts check --rig');
+  const requirementFlag = declared ? ` --requirements ${shellWord(path)}` : '';
+  expect(check.move.command).toBe(`(cd ${shellWord(project.dir)} && rig-parts check --rig ${staged} --parts ${parts} --source ${painting}${requirementFlag} --out ${staged}/check)`);
+  const command = check.move.runnable_command ?? check.move.command!;
+  const result = project.runShell(command);
+  const output = `${result.stdout}\n${result.stderr}`;
+  expect(result.exitCode, `${command}\n${output}`).toBe(declared ? 0 : 1);
+  const failures = [...new Set(output.match(/(?<=FAIL  )CHECK_[A-Z_]+/g))].sort();
+  expect(failures).toEqual(declared ? [] : ['CHECK_CARRIER_NOT_EXCITED', 'CHECK_TIP_OVER_ROOT']);
 });

@@ -55,7 +55,7 @@ test('#1536 next drafts the rig with an explicit bust choice and keeps the recor
   const text = nextCommand([dir], EXAMPLE_NOW).stdout;
   const move = json.moves.find(entry => entry.command?.includes('rig-parts rig --config '));
   expect(move?.command).toBe(`(cd ${shellWord(dir)} && rig-parts rig --config ${CONFIG} --parts ${PARTS_ROOT} --out ${STAGED})`);
-  expect(text).toContain('copy only the needed sections from bones, meshes, regions and motion into a separate rig config');
+  expect(text).toContain('include all four sections (bones, meshes, regions and motion) in a separate rig config');
   expect(text).not.toMatch(/bust-landmarks --from-act|temporary --no-bust/);
   expect(text).toContain('apex_r');
   expect(text).toContain('apex_l');

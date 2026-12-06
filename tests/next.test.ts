@@ -3642,6 +3642,6 @@ test('#773 a reopened rigging reports retired draft review and registration with
     act: expect.stringContaining('Draft bones, meshes, regions, motion with rig-parts propose'),
   }));
   expect(withCurrent.moves.find(move => move.field === 'current.rig')?.act)
-    .toContain('copy only the needed sections from bones, meshes, regions and motion into a separate rig config');
+    .toContain('include all four sections (bones, meshes, regions and motion) in a separate rig config');
   expect(withCurrent.moves.some(move => move.command?.startsWith('rig-create rig-version '))).toBe(false);
 });

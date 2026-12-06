@@ -1040,6 +1040,22 @@ const RENDER_PATH_ROLES = new Map([['atlas', 'atlas'], ['environment', 'environm
 const MOTION_RIG_ROLES = new Map([['skeleton', 'check/build/skeleton.json'], ['atlas', 'check/build/skeleton.atlas'],
   ['model', 'check/build/skeleton.model.json']]);
 
+/** Compare the valid render stamp's rig bindings as record motion does. */
+export function stagedMotionRigStatus(dir: string, project: JsonObject): 'matches' | 'stale' | undefined {
+  const path = `${MOTION_STAGE}/${RENDER_RECEIPT}`;
+  try {
+    const bytes = readFileSync(literalFile(dir, path));
+    const { record } = validateRunRecord(bytes, path, { specs: ['rigc-run/2'] });
+    for (const input of record.inputs as JsonObject[]) {
+      const relative = MOTION_RIG_ROLES.get(String(input.role));
+      if (relative === undefined) continue;
+      const expected = currentRigFileBinding(project, relative);
+      if (expected?.path !== posix.join(MOTION_STAGE, String(input.path)) || expected.sha256 !== input.sha256) return 'stale';
+    }
+    return 'matches';
+  } catch { return undefined; }
+}
+
 function verifyStagedRenderArgv(record: JsonObject, inputs: Map<string, string>): void {
   const argv = record.argv as string[];
   const paths = new Map<string, string>();

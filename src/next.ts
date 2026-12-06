@@ -137,7 +137,7 @@ import { validateRunRecord } from './run-record.ts';
 import { matchesCitationSurface, postCompositionSetOffersScene, resolveAnswerValue } from './scene-authority.ts';
 import { DirectionError, directionBytes, directionJson, directionPath, missingDirectionStepApprovals, missingPostPlanRows, POST_PLAN_ROWS } from './direction.ts';
 import { isOpenOutputCommentFinding, type NextComment, withCurrentComments } from './comment-closures.ts';
-import { adoptedRigInventoryMatches, amendedRigConfig, currentOutputMove, rigVisibleSwayMove, withStaleOutputs } from './next-stale.ts';
+import { adoptedRigInventoryMatches, amendedRigConfig, currentOutputMove, rigVisibleSwayMove, stagedMotionRigStatus, withStaleOutputs } from './next-stale.ts';
 import { activeOwnerRule, barRuleOutput } from './plan-bar-amendments.ts';
 import { readVisibleSwayRule } from './visible-sway.ts';
 
@@ -2082,9 +2082,11 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
     if (!model) return;
     const facts = motionPlanFactsAt(project, now);
+    const stagedRig = stagedMotionRigStatus(dir, project);
+    const staleRig = stagedRig === 'stale';
     const hasFrames = existsSync(join(dir, from, 'frames.json'));
-    const occupied = (seam || facts) && retouchPathExists(dir, from);
-    if (hasFrames || (occupied && facts?.idle_fps !== undefined)) {
+    const occupied = (seam || facts || stagedRig !== undefined) && retouchPathExists(dir, from);
+    if (!staleRig && (hasFrames || (occupied && facts?.idle_fps !== undefined))) {
       const inventory = seam || facts?.idle_fps !== undefined ? stagedSeamInventory(dir, root, from, kind) : new Map<string, string>();
       if (facts) {
         const frameIndex = { path: `${from}/frames.json`, sha256: inventory.get(`${root}/frames.json`) };
@@ -2095,9 +2097,10 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
         const [problem] = motionLoopSeamFindings(dir, seam, inventory, root, from);
         if (problem) return preserveStaging(`${problem.code}: ${problem.message}.`);
       }
-      return currentOutputMove(dir, kind, shellWord);
+      const record = currentOutputMove(dir, kind, shellWord);
+      return stagedRig === 'matches' ? { ...record, act: 'Record the staged motion.' } : record;
     }
-    if (occupied) return preserveStaging(`Inspect the incomplete render in ${from}.`);
+    if (occupied && !staleRig) return preserveStaging(`Inspect the incomplete render in ${from}.`);
     const periodProblem = facts && compareMotionPlanFacts(dir, project, facts).findings[0];
     if (periodProblem) return { role: 'agent', field, awaits: field, command: null,
       act: `${periodProblem.code}: ${periodProblem.message}. Run next again after repairing the rig or proposing the intended period.` };
@@ -2110,9 +2113,13 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     const fpsSource = fps === undefined
       ? ` Fill <frames-per-second> with the fps from ${planSource}the notes in proposal.json in the rig-parts propose --out folder (look for “once per ... idle at ... fps”).`
       : '';
+    const reserve = staleRig ? `mkdir -- ${from} && ` : '';
+    const preserve = staleRig
+      ? `${from}/render-run.json binds different rig inputs. Preserve ${from} by moving the whole tree to an unused path, then run this render command. Run next again after rendering for the record command. `
+      : '';
     return { role: 'producer', field: 'current.motion', awaits: 'current.motion',
-      command: inProject(`rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
-      act: `Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. ${MOTION_LOOP_SEAM_STARTING_BUDGET} --max defaults to 256 pixels on the long side.${fpsSource}` };
+      command: inProject(`${reserve}rigc render --candidate ${shellWord(posix.dirname(model.path))} --out ${from} --animation idle --fps ${fps ?? "'<frames-per-second>'"}${flags}`),
+      act: `${preserve}Render the recorded rig at the requested sample rate${motionSeamNote}, then record the staged motion. ${MOTION_LOOP_SEAM_STARTING_BUDGET} --max defaults to 256 pixels on the long side.${fpsSource}` };
   }
   if (!isObject(project.current) || !isObject(project.current.motion)) return;
   const compChoice = currentCompositionChoice(dir, project);
@@ -2807,9 +2814,11 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       const physicsRepair = [...report.refusals, ...report.warnings].some(finding =>
         finding.code === PLANNED_RIG_PHYSICS_MISSING || finding.code === PLANNED_RIG_PHYSICS_UNAVAILABLE)
         ? derived.moves.find(move => move.field === 'current.rig') : undefined;
-      const plannedMotion = stale('motion') && motionPlanFactsAt(project, now);
-      const motionMove = plannedMotion
-        ? (stale('parts') || stale('rig') ? null : currentPostOutputMove(dir, project, 'motion', now) ?? null)
+      const staleMotion = stale('motion');
+      const rigReady = !stale('parts') && !stale('rig');
+      const stampedMotion = staleMotion && rigReady && stagedMotionRigStatus(dir, project) !== undefined;
+      const motionMove = staleMotion && (stampedMotion || motionPlanFactsAt(project, now))
+        ? (rigReady ? currentPostOutputMove(dir, project, 'motion', now) ?? null : null)
         : undefined;
       next = withStaleOutputs(dir, current, outputWarnings, derived, shellWord, missing, project,
         currentPath && Boolean(report.amendments?.length), now, { rigInputConfig, rigRepair: physicsRepair, motionMove });

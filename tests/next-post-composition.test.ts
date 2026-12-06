@@ -238,6 +238,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
   expect(registrations[0]?.act).toBe("draft an option-set file for post_composition, then register it for the owner's pick in chat"
     + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
+    + ' Keep the whole character inside the canvas unless the owner requested otherwise.'
     + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
@@ -251,6 +252,30 @@ test('#1305 records motion before entering direction, then offers one compositio
   const set = JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
   set.drafted_at = iso(now + 3);
   set.context = optionContext(read(), 'post-interview', now + 4, dir);
+
+  const red = structuredClone(set);
+  red.id = 'pending-off-canvas';
+  const low = arr(obj(arr(red.asks)[0]).options).map(obj).find(option => option.id === 'alternative')!;
+  obj(obj(low.fragment).compose).character = { scale: 1, offset: [8, 320] };
+  const redPath = 'evidence/interview/pending-off-canvas.json';
+  writeFileSync(join(dir, redPath), JSON.stringify(red));
+  expect(JSON.parse(interviewOptionsCommand(['post_composition', dir, '--file', redPath], now + 3))).toMatchObject({ path: redPath });
+  const beforeRedNext = readFileSync(recordPath);
+  const redNext = JSON.parse(nextCommand([dir, '--json'], now + 4).stdout) as NextReport;
+  expect(redNext.refusals).toEqual([]);
+  const redraft = redNext.moves.find(move => move.field === COMPOSITION_ANSWER);
+  expect(redraft).toMatchObject({ role: 'agent', command: registrations[0]?.command, awaits: COMPOSITION_ANSWER });
+  expect(redraft?.act).toContain(`option "alternative" in ${redPath}`);
+  expect(redraft?.act).toContain('clip: "empty"');
+  expect(redNext.moves.some(move => move.field === 'interview.post.items[post_composition].pending_options')).toBe(false);
+  const redText = nextCommand([dir], now + 4).stdout;
+  expect(redText).toContain(redraft!.act);
+  expect(redText).not.toContain('candidate open');
+  expect(redText).not.toContain('ask the owner in chat');
+  expect(compositionItem(read()).guide).toBeNull();
+  expect(readFileSync(recordPath)).toEqual(beforeRedNext);
+  expect(existsSync(join(dir, CANDIDATE_STORAGE_PATH))).toBe(false);
+
   const keep = arr(obj(arr(set.asks)[0]).options).map(obj).find(option => option.id === 'keep')!;
   const placement = { scale: 0.75, offset: [8, 12] };
   obj(obj(keep.fragment).compose).character = placement;

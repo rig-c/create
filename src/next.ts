@@ -4,11 +4,12 @@ import { readRequirements } from '@rig-c/parts/src/requirements.ts';
 import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
 import { activePostRebuild, postRebuildWarning, POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { pendingCandidateComments } from './candidate-command.ts';
+import { resolveCandidateSet } from './candidate.ts';
 import { ASSEMBLE_VALUE_OPTIONS } from './assemble-answers.ts';
 import { RIG_TYPES } from './cg-gates.ts';
 import { answerValueCandidates } from './answer-value-candidates.ts';
 import { BUST_DEFAULT, MESHES_KEY_HINT, MESHES_WAYPOINT } from './meshes-bust.ts';
-import { composableOptions, type ComposeValueSpec } from './compose-value.ts';
+import { composableOptions, ComposeValueError, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLARED, readComposeWind, type PhysicsOnlyClip } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -28,7 +29,7 @@ import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSea
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
 import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunFinding, missingDirectionMotionSeamsError, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
 import { composeBuildDestinationProblem, currentComposeBuildMatches, recordedComposePlacement } from './scene-stage-compose.ts';
-import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
+import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch, validateComposeDuration, type CompositionChoiceRef } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
 import { currentAdvanceOutputFinding, isPublishAdvanceStage, retainAdvanceDirectionPublication } from './job-advance.ts';
@@ -378,6 +379,67 @@ function optionCommand(id: string, dir: string): string {
   return `rig-create interview-options ${shellWord(id)} ${shellWord(dir)} --file '<option-set.json>'`;
 }
 
+function emptyPlacementMove(dir: string, item: Item, placement: NonNullable<ReturnType<typeof recordedComposePlacement>>,
+  canvas?: { width: number; height: number }, choice?: CompositionChoiceRef, authoredCamera = false): NextMove {
+  const size = canvas ? `${canvas.width}x${canvas.height} ` : '';
+  const cameraRedraft = authoredCamera
+    ? ' For the redraft, retain a fresh keyed Parts scene with the same offset and bind its path and SHA-256 in fragment.compose.camera_scene.'
+    : '';
+  return {
+    role: 'agent', field: item.path, awaits: item.path,
+    command: optionCommand(item.id, dir),
+    act: `Parts reports an empty canvas placement${formatCompositionChoiceRef(choice)}: character ${JSON.stringify(placement.id)} bounds [${placement.bounds.join(', ')}] lie outside the ${size}canvas (clip: "empty"), so compose would fail. Draft a fresh ${item.id} option set with a fragment.compose.character.offset that keeps the character in frame, register it, then run next to preview and relay the owner's pick in chat.${cameraRedraft}`,
+  };
+}
+
+function authoredCandidatePlacement(dir: string, project: JsonObject, value: ComposeValueSpec, binding: JsonObject) {
+  const source = { path: String(binding.path), sha256: String(binding.sha256) };
+  const snapshots = new Map<string, Buffer>();
+  const bytes = sceneBytes(dir, source.path, 'INTERVIEW_CAMERA_SCENE_INVALID', snapshots);
+  if (sha256(bytes) !== source.sha256) return;
+  const scene = directionJson(bytes, source.path);
+  const { build, character, idle, registered } = readComposeSceneInputs(dir, project, source, scene, snapshots);
+  if (composeValueMismatch(value, scene, character, idle, registered) || typeof idle.duration !== 'number') return;
+  validateComposeDuration(source.path, { value, take: idle.duration, sceneIdle: idle.duration });
+  const rig = isObject(project.current) ? project.current.rig : undefined;
+  const buildMatches = isObject(rig) && isObject(rig.adopted)
+    ? adoptedComposeBuildMatches(dir, project, build)
+    : currentComposeBuildMatches(dir, project, build);
+  // The scratch query reads recorded Parts bytes, so require the authored build to match them first.
+  if (buildMatches) return recordedComposePlacement(dir, project, scene);
+}
+
+function pendingCompositionPlacement(dir: string, project: JsonObject, item: Item, now: number): NextMove | undefined {
+  const binding = pendingInterviewOptions(item);
+  if (!sceneBinding(binding)) return;
+  try {
+    const { set } = optionFile(dir, binding);
+    const selection = resolveCandidateSet(dir, project, item.id, String(set.id), now);
+    const { rig } = currentSceneRig(dir, project);
+    if (!sceneBinding(rig.model)) return;
+    for (const option of selection.options) {
+      try {
+        const value = readComposeValue(option.compose, `options[${option.optionId}].fragment.compose`);
+        const camera = value.camera_scene;
+        let placement: ReturnType<typeof recordedComposePlacement>;
+        if (camera !== undefined) {
+          if (!sceneBinding(camera)) continue;
+          placement = authoredCandidatePlacement(dir, project, value, camera);
+        } else {
+          const { bytes } = deriveFixedCompositionScene(dir, project, value, String(rig.model.path), true);
+          placement = recordedComposePlacement(dir, project, directionJson(bytes, PARTS_SCENE_PATH));
+        }
+        if (placement?.clip === 'empty') return emptyPlacementMove(dir, item, placement, value.canvas,
+          { setPath: String(selection.binding.path), optionId: option.optionId }, camera !== undefined);
+      } catch (error) {
+        if (!(error instanceof ComposeValueError || error instanceof DirectionError || error instanceof SceneError)) throw error;
+      }
+    }
+  } catch (error) {
+    if (!(error instanceof ChoiceError || error instanceof Refusal || error instanceof SceneError)) throw error;
+  }
+}
+
 /** Registration precedes every consumer, including a scene blocked on its missing input row. */
 function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: number): NextMove[] {
   const paths = new Set<string>();
@@ -659,6 +721,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
       } else {
         const placement = item.id === CURRENT_POST_QUESTION
           ? '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
+            + ' Keep the whole character inside the canvas unless the owner requested otherwise.'
             + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.'
           : '';
         moves.push({
@@ -1745,7 +1808,7 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in ${destination}, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings.${separate ? '' : ' Use that file for rig --config.'}`);
   }
   if (sections.includes('motion')) {
-    steps.push(`If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON before rig-parts check (see ${PARTS_AUTHORING}#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT).`);
+    steps.push(`If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON (see ${PARTS_AUTHORING}#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT). Before running rig-parts rig, set the rig config's requirements field to that JSON file's path relative to the config. If the field already names a file, add not_swinging to that file.`);
   }
   if (draftPhysics) {
     const cloth = separate ? '--cloth' : `--cloth ${shellWord(config)}`;
@@ -2170,19 +2233,6 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   let sealedComposePath: string | undefined;
   const sceneVariant = (resealingRebuiltRig = false) => derivableChoice
     && compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig);
-  const emptyPlacementMove = (
-    placement: NonNullable<ReturnType<typeof recordedComposePlacement>>,
-    canvas?: { width: number; height: number },
-    picked = compChoice?.picked,
-  ): NextMove | undefined => {
-    if (!postItem) return;
-    const size = canvas ? `${canvas.width}x${canvas.height} ` : '';
-    return {
-      role: 'agent', field: postItem.path, awaits: postItem.path,
-      command: optionCommand(postItem.id, dir),
-      act: `Parts reports an empty canvas placement${formatCompositionChoiceRef(picked)}: character ${JSON.stringify(placement.id)} bounds [${placement.bounds.join(', ')}] lie outside the ${size}canvas (clip: "empty"), so compose would fail. Draft a fresh ${postItem.id} option set with a fragment.compose.character.offset that keeps the character in frame, register it, then run next to preview and relay the owner's pick in chat.`,
-    };
-  };
   const pickedPlacement = () => {
     if (!derivableChoice || derivableChoice.camera_scene) return undefined;
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
@@ -2201,7 +2251,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   ): NextMove | undefined => {
     if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
     const placement = knownPlacement ?? (variant === 'keyed' ? undefined : pickedPlacement());
-    if (placement?.clip === 'empty') return emptyPlacementMove(placement, derivableChoice?.canvas);
+    if (placement?.clip === 'empty') return postItem
+      ? emptyPlacementMove(dir, postItem, placement, derivableChoice?.canvas, compChoice?.picked) : undefined;
     const clip = variant === 'clip' || ((variant === 'absent' || variant === 'fixed') && placement?.clip === 'ok');
     return {
       role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
@@ -2384,9 +2435,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
       return { role: 'agent', field, awaits: field, command: null,
         act: `${problem}. Set characters[0].build in ${input.source.path} to a separate in-project staging folder, reseal the scene and direction specs, then run ${stage}.${clip}` };
     }
-    if (!composed && scenePlacement()?.clip === 'empty') {
-      const empty = emptyPlacementMove(scenePlacement()!, input.chosen.canvas, input.pickedChoice);
-      if (empty) return empty;
+    if (!composed && postItem && scenePlacement()?.clip === 'empty') {
+      return emptyPlacementMove(dir, postItem, scenePlacement()!, input.chosen.canvas, input.pickedChoice ?? compChoice?.picked);
     }
     if (!exactChat || composed) {
       return { role: 'agent', field, awaits: field, command: stage,
@@ -2398,9 +2448,8 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
   }
   const placement = scenePlacement();
-  if (placement?.clip === 'empty') {
-    const empty = emptyPlacementMove(placement, input.chosen.canvas, input.pickedChoice);
-    if (empty) return empty;
+  if (placement?.clip === 'empty' && postItem) {
+    return emptyPlacementMove(dir, postItem, placement, input.chosen.canvas, input.pickedChoice ?? compChoice?.picked);
   }
   if (clip && exactChat && input.timing === undefined && placement?.clip === 'ok') {
     return fromComposition('clip', placement);
@@ -3139,6 +3188,14 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
     const { direction_intent_follow_up: _prematureIntent, ...rest } = result;
     result = { ...rest, moves: [...questions, ...remaining],
       awaits: [...new Set([...questions.map(move => move.awaits), ...result.awaits.filter(field => !directionFields.has(field))])] };
+  }
+  const pendingComposition = allItems.find(item => item.kind === 'post' && item.id === CURRENT_POST_QUESTION);
+  if (pendingComposition) {
+    const field = pendingInterviewOptionsPath(pendingComposition);
+    const preview = result.moves.find(move => move.field === field && move.command?.startsWith('rig-create candidate open '));
+    const redraft = preview && pendingCompositionPlacement(dir, project, pendingComposition, now);
+    if (redraft) result = { ...result, moves: result.moves.flatMap(move =>
+      move === preview ? [redraft] : move.field === field && move.awaits === pendingComposition.path ? [] : [move]) };
   }
   result = { ...result, ...reportStages };
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;

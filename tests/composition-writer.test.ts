@@ -39,7 +39,8 @@ describe('#1598 next guides a writer-produced composition', () => {
     pendingProject = generateExampleCurrent(join(root, 'seed'), 'post_composition');
   }, 150_000);
 
-  function pick(name: string, y: number, setId = 'placement-crop', installWrapper = false) {
+  function pick(name: string, y: number, setId = 'placement-crop',
+    { installWrapper = false, seedHistoricalPick = false } = {}) {
     const dir = join(root, name);
     cpSync(pendingProject, dir, { recursive: true });
     if (installWrapper) {
@@ -68,6 +69,7 @@ describe('#1598 next guides a writer-produced composition', () => {
       expect(move?.command, JSON.stringify(report)).toBeString();
       return move!.runnable_command ?? move!.command!;
     };
+    let registered: { path: string; sha256: string } | undefined;
     if (y !== 0) {
       const set = read(optionPath);
       set.id = setId;
@@ -77,14 +79,24 @@ describe('#1598 next guides a writer-produced composition', () => {
       obj(obj(obj(option.fragment).compose).character).offset = [0, y];
       const path = `evidence/interview/${setId}.json`;
       writeFileSync(join(dir, path), JSON.stringify(set));
-      invoke(['rig-create', 'interview-options', 'post_composition', dir, '--file', path]);
+      registered = JSON.parse(invoke(['rig-create', 'interview-options', 'post_composition', dir, '--file', path]));
       now += 1000;
     }
-    writeFileSync(join(dir, 'scratch/placement-pick.txt'), 'Use the first offered position.\n');
-    execute(offered(command => command.includes('interview-answer post_composition')
-      && command.includes('post_composition=<option-id>'))
-      .replace('<option-id>', 'keep').replace('<words file>', 'scratch/placement-pick.txt')
-      .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', new Date(now).toISOString()));
+    const wordsFile = 'scratch/placement-pick.txt';
+    const saidAt = new Date(now).toISOString();
+    writeFileSync(join(dir, wordsFile), 'Use the first offered position.\n');
+    if (seedHistoricalPick) {
+      // Exercise post-pick recovery for a choice the preflight now sends to redraft.
+      if (!registered) throw new Error('historical pick requires a freshly registered set');
+      invoke(['rig-create', 'interview-answer', 'post_composition', dir, '--set', registered.path, '--sha256', registered.sha256,
+        '--pick', 'post_composition=keep', '--by', 'owner', '--owner-chat', wordsFile, '--said-at', saidAt, '--relayed-by', 'agent']);
+      now += 1000;
+    } else {
+      execute(offered(command => command.includes('interview-answer post_composition')
+        && command.includes('post_composition=<option-id>'))
+        .replace('<option-id>', 'keep').replace('<words file>', wordsFile)
+        .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', saidAt));
+    }
     execute(offered(command => command.includes('plan add composition')));
     const writer = () => offered(command => command.includes('scene write') && command.includes('--from-composition'));
     return {
@@ -121,7 +133,8 @@ describe('#1598 next guides a writer-produced composition', () => {
 
   test('#1601 an empty pick names the empty placement, prints no failing compose, and recovers via post_composition', () => {
     for (const wrapped of [false, true]) {
-      const project = pick(wrapped ? 'empty-wrapped' : 'empty-bare', 200, 'placement-empty', wrapped);
+      const project = pick(wrapped ? 'empty-wrapped' : 'empty-bare', 200, 'placement-empty',
+        { installWrapper: wrapped, seedHistoricalPick: true });
       const report = project.next();
       const text = project.nextText();
       expect(report.moves.some(row =>
@@ -165,7 +178,7 @@ describe('#1598 next guides a writer-produced composition', () => {
 
   test('#1601 a pre-sealed empty pick names the empty placement instead of printing compose', () => {
     for (const clipped of [false, true]) {
-      const project = pick(clipped ? 'empty-sealed-clip' : 'empty-sealed-plain', 200, 'placement-empty');
+      const project = pick(clipped ? 'empty-sealed-clip' : 'empty-sealed-plain', 200, 'placement-empty', { seedHistoricalPick: true });
       project.invoke(['rig-create', 'scene', 'write', project.dir, '--from-composition', ...(clipped ? ['--canvas-clip'] : [])]);
       const source = String(obj(project.read(CURRENT_SCENE_PATH).compose).path);
       const checkEmptyMove = () => {

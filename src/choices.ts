@@ -980,6 +980,8 @@ function checkWindChoice(ctx: Ctx, item: Item, answer: JsonObject, set: JsonObje
   }
   const value = decision ? decision.value : answer.value;
   if (value === undefined || legacyAccepted) return;
+  if (value === null && !decision
+    && asArray(answer.asks).some(ask => isObject(ask) && ask.state === 'other-pending')) return;
   const path = `${item.path}${decision ? '.agent_decision' : ''}.value`;
   const finding = composeWindDeclaration(value, clips, path);
   if (finding) (pickEnforced ? ctx.refusals : ctx.warnings).push(finding);

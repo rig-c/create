@@ -65,8 +65,8 @@ when `motion` advances directly to `accepted`.
   source cannot be confirmed. The PSD path and hash must match the input
   registration. The derived record binds the run files by hash. The flattened
   painting passed to Parts `assemble --source` is the assembly reference.
-  See Parts 2.79.1's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.79.1/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
-  and [The correction loop](https://github.com/rig-c/parts/blob/v2.79.1/docs/AUTHORING.md#the-correction-loop-issue-359).
+  See Parts 2.80.0's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.80.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  and [The correction loop](https://github.com/rig-c/parts/blob/v2.80.0/docs/AUTHORING.md#the-correction-loop-issue-359).
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
   `rig-create record motion --from <render out>`. For an explicitly tracked

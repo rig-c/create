@@ -112,6 +112,8 @@ test('next names the Parts clip and the normal compose CLI gives exact tiling ad
   const f = candidateFixture();
   addWindClip(f);
   f.write('project.json', f.project);
+  const build = 'derived/compose-character';
+  rmSync(join(f.root, build), { recursive: true });
   const { stdout } = nextCommand([f.root], CANDIDATE_NOW);
   expect(stdout).toContain('Parts physics-only clips: "wind" (6 s, constraints ["body_wind"])');
   expect(stdout).toContain('physicsOnlyClips from @rig-c/parts/physics-clips');
@@ -119,18 +121,29 @@ test('next names the Parts clip and the normal compose CLI gives exact tiling ad
   expect(stdout).toContain('SCENE_WITH_IDLE_DURATION');
   const json = JSON.parse(nextCommand([f.root, '--json'], CANDIDATE_NOW).stdout);
   expect(json.post_composition_physics_clips).toEqual([{ ...clips[0], constraint_count: 1 }]);
-  const command = json.post_composition_physics_guidance.split('\n')[1]?.trim();
-  expect(command).toBe("rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'");
+  const [stage, compose] = (json.post_composition_physics_guidance as string).split('\n').map(line => line.trim())
+    .filter(line => line.startsWith('rig-'));
+  expect(stage).toBe("rig-create scene stage-compose --compose-scene '<Parts-scene.json>'");
+  expect(compose).toBe("rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'");
 
   const scenePath = 'specs/direction/compose-wind-draft.json';
   const scene = f.read('specs/direction/compose-scene.json');
   obj(arr(scene.characters)[0]).with_idle = { wind: 1 };
-  f.write('derived/compose-character/rig/motion.json', f.read(motionPath));
+  expect(existsSync(join(f.root, scenePath))).toBe(false);
   f.write(scenePath, scene);
+  const project = readFileSync(join(f.root, 'project.json'));
+  const create = join(import.meta.dir, 'cli-at.ts');
+  const stageArgs = stage!.replace("'<Parts-scene.json>'", scenePath).split(' ').slice(1);
+  const staged = run([process.execPath, ...jobRuntimeExecArgv(), create, new Date(CANDIDATE_NOW).toISOString(), ...stageArgs], f.root, gitEnv());
+  expect(staged.code, staged.stdout + staged.stderr).toBe(0);
+  expect(readFileSync(join(f.root, build, 'rig/motion.json'))).toEqual(readFileSync(join(f.root, motionPath)));
+  expect(readFileSync(join(f.root, 'project.json'))).toEqual(project);
   const partsCli = join(import.meta.dir, '../node_modules/@rig-c/parts/cli.ts');
-  const compose = (source: string, out: string) => Bun.spawnSync([process.execPath, partsCli, 'compose', '--scene', source, '--out', out],
-    { cwd: f.root, stdout: 'pipe', stderr: 'pipe' });
-  const first = compose(scenePath, 'outputs/wind-draft');
+  const trial = (source: string, out: string) => {
+    const args = compose!.replace("'<Parts-scene.json>'", source).replace("'<fresh-output>'", out).split(' ').slice(1);
+    return Bun.spawnSync([process.execPath, partsCli, ...args], { cwd: f.root, stdout: 'pipe', stderr: 'pipe' });
+  };
+  const first = trial(scenePath, 'outputs/wind-draft');
   expect(first.exitCode).toBe(1);
   expect(first.stdout.toString()).toContain('SCENE_WITH_IDLE_DURATION: scene.characters[0].with_idle["wind"]');
   expect(first.stdout.toString()).toContain('Write idle_repeats: 3, with_idle.wind: 2, scene.repeats.idle: 3, and scene.animations.idle.duration: 12');
@@ -138,7 +151,7 @@ test('next names the Parts clip and the normal compose CLI gives exact tiling ad
   const noSceneIdle = 'specs/direction/compose-wind-no-scene-idle.json';
   delete scene.animations;
   f.write(noSceneIdle, scene);
-  const partial = compose(noSceneIdle, 'outputs/wind-no-scene-idle');
+  const partial = trial(noSceneIdle, 'outputs/wind-no-scene-idle');
   expect(partial.exitCode).toBe(1);
   expect(partial.stdout.toString()).toContain('SCENE_WITH_IDLE_DURATION: scene.characters[0].with_idle["wind"]');
   expect(partial.stdout.toString()).toContain('Write idle_repeats: 3 and with_idle.wind: 2 (12 s). Cannot name a scene.repeats count');

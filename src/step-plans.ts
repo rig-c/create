@@ -146,13 +146,23 @@ export function checkStepPlans(
       warnings.push({ code: 'STEP_PLAN_VALUE_SUPERSEDED', path,
         message: `${path}: the ${item.id} decision cites an earlier rigging proposal. Review the value against the current plan. To record a current decision and retain the earlier one in history, run rig-create interview-decision ${item.id} <project-dir> --by agent --reasoning-file <why.md> --value-file <value.json> --plan-quote-file <plan sentence>` });
     }
-    const quote = typeof item.state.answer.plan_quote === 'string' ? collapseWhitespace(item.state.answer.plan_quote) : '';
-    const text = current && insidePath(current.path) ? planText(dir, current.path) : undefined;
-    // Only whitespace is normalized. The substring must match case and punctuation.
-    if (quote !== '' && text !== undefined && collapseWhitespace(text).includes(quote)) continue;
-    warnings.push({ code: 'STEP_PLAN_VALUE_UNSAID', path: item.path,
-      message: `${item.path}: the ${item.id} value's plan_quote does not match text in the current ${step} plan${current ? ` (${String(current.path)})` : ''}. Copy the plan's wording with the same case and punctuation into --plan-quote-file when re-recording with interview-decision ${item.id}. If the value is missing, state it in the plan and propose the plan again first.` });
+    const warning = stepPlanQuoteFinding(dir, item, step, current, item.state.answer.plan_quote);
+    if (warning) warnings.push(warning);
   }
+}
+
+export function stepPlanQuoteFinding(dir: string, item: Pick<Item, 'id' | 'path'>, step: PlanStep,
+  current: JsonObject | undefined, rawQuote: unknown, showExpectedQuote = false): Finding | undefined {
+  const quote = typeof rawQuote === 'string' ? collapseWhitespace(rawQuote) : '';
+  const text = current && insidePath(current.path) ? planText(dir, current.path) : undefined;
+  const normalized = text === undefined ? undefined : collapseWhitespace(text);
+  // Only whitespace is normalized. The substring must match case and punctuation.
+  if (quote !== '' && normalized?.includes(quote)) return;
+  const message = `${item.path}: the ${item.id} value's plan_quote does not match text in the current ${step} plan${current ? ` (${String(current.path)})` : ''}. Copy the plan's wording with the same case and punctuation into --plan-quote-file when re-recording with interview-decision ${item.id}. If the value is missing, state it in the plan and propose the plan again first.`;
+  // A case-only match identifies the plan wording. Other mismatches keep the general remedy.
+  const expected = showExpectedQuote && quote !== '' ? normalized?.match(new RegExp(quote.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'iu'))?.[0] : undefined;
+  return { code: 'STEP_PLAN_VALUE_UNSAID', path: item.path,
+    message: expected === undefined ? message : `${message} Matching plan text: ${JSON.stringify(expected)}` };
 }
 
 function collapseWhitespace(text: string): string { return text.replace(/\s+/g, ' ').trim(); }

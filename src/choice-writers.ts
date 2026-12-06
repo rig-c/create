@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { answered, asArray, checkProject, collectItems, isObject, loadCollection, collectionAnswer, type Item } from './check.ts';
 import { currentStepPlan, planStepOfGuide, STEP_PLAN_SOURCE, stepPlanValue, VALUE_QUESTIONS } from './stages.ts';
+import { stepPlanQuoteFinding } from './step-plans.ts';
 import { CURRENT_POST_QUESTION, SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
 import { readProject } from './feedback.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
@@ -609,12 +610,14 @@ function stepPlanDecision(opts: Args, now: number): string {
       ...(asks ? { asks } : {}), agent_decision: { by, at, reasoning, value } };
     assertTurnBody(item.id, answer, item.path);
     assertStepPlanMeshesValue(item.id, answer, item.path);
+    const warning = stepPlanQuoteFinding(dir, item, step, plan, quote, true);
     if (prior) item.record.history = [...asArray(item.record.history), prior];
     item.record[item.kind === 'framing' ? 'answer' : 'guide'] = answer;
     // Like every other answer writer: steps resting on the new value are marked for revision, not refused.
     save(file,dir,project,next,now,[],[{ id: item.id, correction: false }],bytes,() => assertCleanProjectStep(dir, ['project.json']));
     commitToolWrite(dir, 'interview-decision', ['project.json'], bytes,
       toolSubject('interview-decision', `${item.id} (${step} plan ${String(plan.sha256).slice(0, 8)})`));
+    if (warning) process.stderr.write(`rig-create: WARN ${warning.code}: ${warning.message}\n`);
     return JSON.stringify(answer);
   } finally { release(); }
 }

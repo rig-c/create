@@ -238,7 +238,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
   expect(registrations[0]?.act).toBe("draft an option-set file for post_composition, then register it for the owner's pick in chat"
     + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
-    + ' Keep the whole character inside the canvas unless the owner requested otherwise.'
+    + ' Keep the bounds of the assembled part boxes inside the canvas unless the owner requested otherwise.'
     + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
@@ -267,6 +267,7 @@ test('#1305 records motion before entering direction, then offers one compositio
   expect(redraft).toMatchObject({ role: 'agent', command: registrations[0]?.command, awaits: COMPOSITION_ANSWER });
   expect(redraft?.act).toContain(`option "alternative" in ${redPath}`);
   expect(redraft?.act).toContain('clip: "empty"');
+  expect(redraft?.act).toContain('keeps the bounds of the assembled part boxes in frame');
   expect(redNext.moves.some(move => move.field === 'interview.post.items[post_composition].pending_options')).toBe(false);
   const redText = nextCommand([dir], now + 4).stdout;
   expect(redText).toContain(redraft!.act);

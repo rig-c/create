@@ -388,7 +388,7 @@ function emptyPlacementMove(dir: string, item: Item, placement: NonNullable<Retu
   return {
     role: 'agent', field: item.path, awaits: item.path,
     command: optionCommand(item.id, dir),
-    act: `Parts reports an empty canvas placement${formatCompositionChoiceRef(choice)}: character ${JSON.stringify(placement.id)} bounds [${placement.bounds.join(', ')}] lie outside the ${size}canvas (clip: "empty"), so compose would fail. Draft a fresh ${item.id} option set with a fragment.compose.character.offset that keeps the character in frame, register it, then run next to preview and relay the owner's pick in chat.${cameraRedraft}`,
+    act: `Parts reports an empty canvas placement${formatCompositionChoiceRef(choice)}: character ${JSON.stringify(placement.id)} bounds [${placement.bounds.join(', ')}] lie outside the ${size}canvas (clip: "empty"), so compose would fail. Draft a fresh ${item.id} option set with a fragment.compose.character.offset that keeps the bounds of the assembled part boxes in frame, register it, then run next to preview and relay the owner's pick in chat.${cameraRedraft}`,
   };
 }
 
@@ -721,7 +721,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
       } else {
         const placement = item.id === CURRENT_POST_QUESTION
           ? '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
-            + ' Keep the whole character inside the canvas unless the owner requested otherwise.'
+            + ' Keep the bounds of the assembled part boxes inside the canvas unless the owner requested otherwise.'
             + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.'
           : '';
         moves.push({

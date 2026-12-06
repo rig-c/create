@@ -329,6 +329,7 @@ test('#1542 a recorded bust exclusion is ready to run with the exact reason', ()
   expect(command).toContain(`--no-bust ${shellWord(reason)}`);
   expect(command).not.toContain('--bust-landmarks');
   expect(command).not.toContain('--cloth');
+  expect(text).not.toContain('For a physics-only wind clip');
   stageShownRig(project, command);
   expect(JSON.stringify(project.read(`${proposal}/proposal.json`).bones)).not.toContain('"boob_r"');
 });
@@ -399,9 +400,13 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   json(splitConfig, { ...read(splitConfig), bones, meshes, regions, motion, constraints });
   const build = renderedProducer(project, 'current.rig', 'rig-parts rig --config');
   expect(build.move.command).toBe(rigCommand);
-  const buildAct = `Use the separate rig config at ${splitConfig}. Keep the recorded bytes of the Parts-bound config ${config}.`;
-  expect(build.move.act).toBe(buildAct);
-  expect(build.text).toBe(`  [producer] (current.rig -> current.rig) ${runnableRig}\n    ${buildAct}`);
+  const buildNotes = [
+    `Use the separate rig config at ${splitConfig}. Keep the recorded bytes of the Parts-bound config ${config}.`,
+    'For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.',
+  ];
+  expect(build.move.act).toBe(buildNotes.join('\n'));
+  expect(build.text).toBe([`  [producer] (current.rig -> current.rig) ${runnableRig}`,
+    ...buildNotes.map(line => `    ${line}`)].join('\n'));
   shell(build.move.runnable_command ?? build.move.command!);
   const check = renderedProducer(project, 'current.rig', 'rig-parts check --rig').move;
   shell(check.runnable_command ?? check.command!);

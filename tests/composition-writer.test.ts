@@ -39,22 +39,29 @@ describe('#1598 next guides a writer-produced composition', () => {
     pendingProject = generateExampleCurrent(join(root, 'seed'), 'post_composition');
   }, 150_000);
 
-  function pick(name: string, y: number) {
+  function pick(name: string, y: number, setId = 'placement-crop', installWrapper = false) {
     const dir = join(root, name);
     cpSync(pendingProject, dir, { recursive: true });
+    if (installWrapper) {
+      const localBin = join(dir, 'node_modules/.bin');
+      mkdirSync(localBin, { recursive: true });
+      writeFileSync(join(localBin, 'rig-create'), '#!/bin/sh\nexec "$CREATE_TEST_BUN" "$CREATE_TEST_CLI" "$CREATE_TEST_AT" "$@"\n', { mode: 0o700 });
+    }
     let now = EXAMPLE_NOW;
     const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
     const invoke = (argv: string[]) => {
       const child = Bun.spawnSync(argv, {
         cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
         env: { ...process.env, CREATE_TEST_BUN: process.execPath, CREATE_TEST_CLI: atCli,
-          CREATE_TEST_AT: new Date(now).toISOString(), PATH: [bin, process.env.PATH ?? ''].join(delimiter) },
+          CREATE_TEST_AT: new Date(now).toISOString(),
+          PATH: [bin, resolve(import.meta.dir, '../node_modules/.bin'), process.env.PATH ?? ''].join(delimiter) },
       });
       expect(child.exitCode, `${argv.join(' ')}\n${child.stdout}\n${child.stderr}`).toBe(0);
       return child.stdout.toString();
     };
     const execute = (command: string) => { invoke(['sh', '-c', command]); now += 1000; };
     const next = () => JSON.parse(invoke(['rig-create', 'next', dir, '--json'])) as NextReport;
+    const nextText = () => invoke(['rig-create', 'next', dir]);
     const offered = (predicate: (command: string) => boolean) => {
       const report = next();
       const move = report.moves.find(row => row.command && predicate(row.command));
@@ -63,12 +70,12 @@ describe('#1598 next guides a writer-produced composition', () => {
     };
     if (y !== 0) {
       const set = read(optionPath);
-      set.id = 'placement-crop';
+      set.id = setId;
       set.drafted_at = new Date(now).toISOString();
       set.context = optionContext(read('project.json'), 'post-interview', now, dir);
       const option = arr(obj(arr(set.asks)[0]).options).map(obj).find(row => row.id === 'keep')!;
       obj(obj(obj(option.fragment).compose).character).offset = [0, y];
-      const path = 'evidence/interview/placement-crop.json';
+      const path = `evidence/interview/${setId}.json`;
       writeFileSync(join(dir, path), JSON.stringify(set));
       invoke(['rig-create', 'interview-options', 'post_composition', dir, '--file', path]);
       now += 1000;
@@ -80,7 +87,10 @@ describe('#1598 next guides a writer-produced composition', () => {
       .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', new Date(now).toISOString()));
     execute(offered(command => command.includes('plan add composition')));
     const writer = () => offered(command => command.includes('scene write') && command.includes('--from-composition'));
-    return { dir, execute, next, read, writer, stage: (path: string) => invoke(['rig-create', 'scene', 'stage-compose', dir, '--compose-scene', path]) };
+    return {
+      dir, invoke, execute, next, nextText, offered, read, writer, now: () => now,
+      stage: (path: string) => invoke(['rig-create', 'scene', 'stage-compose', dir, '--compose-scene', path]),
+    };
   }
 
   test('a crop gets the clipped writer and seals the exact scene Parts says can clip', () => {
@@ -107,6 +117,119 @@ describe('#1598 next guides a writer-produced composition', () => {
 
   test('an inside pick keeps the plain writer', () => {
     expect(pick('inside', 0).writer()).toEndWith('--from-composition');
+  });
+
+  test('#1601 an empty pick names the empty placement, prints no failing compose, and recovers via post_composition', () => {
+    for (const wrapped of [false, true]) {
+      const project = pick(wrapped ? 'empty-wrapped' : 'empty-bare', 200, 'placement-empty', wrapped);
+      const report = project.next();
+      const text = project.nextText();
+      expect(report.moves.some(row =>
+        row.command?.includes('scene write') || row.command?.includes('stage-compose') || row.command?.includes('rig-parts compose'))).toBe(false);
+      const question = report.moves.find(row => row.field === 'interview.post.items[post_composition].guide');
+      expect(question?.command).toBe(`rig-create interview-options post_composition ${project.dir} --file '<option-set.json>'`);
+      if (wrapped) expect(question?.runnable_command).toContain('bun x --no-install rig-create interview-options post_composition ');
+      else expect(question?.runnable_command).toBeUndefined();
+      expect(question?.act).toContain('empty canvas placement');
+      expect(question?.act).toContain('bounds [0, 200, 128, 328]');
+      expect(question?.act).toContain('128x128 canvas');
+      expect(question?.act).toContain('clip: "empty"');
+      expect(question?.act).toContain('fragment.compose.character.offset');
+      expect(question?.act).toContain('keeps the character in frame');
+      expect(text).toContain(question!.act);
+      expect(text).toContain('post_option_context');
+
+      const set = project.read(optionPath);
+      set.id = 'placement-in-frame';
+      set.drafted_at = new Date(project.now()).toISOString();
+      set.context = report.post_option_context!;
+      const path = 'evidence/interview/placement-in-frame.json';
+      writeFileSync(join(project.dir, path), JSON.stringify(set));
+      project.execute((question!.runnable_command ?? question!.command!).replace("'<option-set.json>'", path));
+
+      writeFileSync(join(project.dir, 'scratch/in-frame.txt'), 'Keep the character centered in frame.\n');
+      project.execute(project.offered(cmd => cmd.includes('interview-answer post_composition')
+        && cmd.includes('post_composition=<option-id>'))
+        .replace('<option-id>', 'keep').replace('<words file>', 'scratch/in-frame.txt')
+        .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', new Date(project.now()).toISOString()));
+      project.execute(project.offered(cmd => cmd.includes('plan revise composition'))
+        .replace("'<why this step fits the recorded answer>'", "'Keep the character in frame.'"));
+      const writer = project.writer();
+      expect(writer).toEndWith(wrapped ? '--from-composition)' : '--from-composition');
+      project.execute(writer);
+      project.execute(project.offered(cmd => cmd.includes('rig-parts compose --scene ')));
+      project.execute(project.offered(cmd => cmd.includes('record direction ')));
+      expect(checkProject(project.dir, project.read('project.json'), { now: project.now() }).refusals).toEqual([]);
+    }
+  }, 90_000);
+
+  test('#1601 a pre-sealed empty pick names the empty placement instead of printing compose', () => {
+    for (const clipped of [false, true]) {
+      const project = pick(clipped ? 'empty-sealed-clip' : 'empty-sealed-plain', 200, 'placement-empty');
+      project.invoke(['rig-create', 'scene', 'write', project.dir, '--from-composition', ...(clipped ? ['--canvas-clip'] : [])]);
+      const source = String(obj(project.read(CURRENT_SCENE_PATH).compose).path);
+      const checkEmptyMove = () => {
+        const report = project.next();
+        expect(report.moves.some(row => row.command?.includes('stage-compose') || row.command?.includes('rig-parts compose'))).toBe(false);
+        const question = report.moves.find(row => row.field === 'interview.post.items[post_composition].guide');
+        expect(question?.command).toBe(`rig-create interview-options post_composition ${project.dir} --file '<option-set.json>'`);
+        expect(question?.act).toContain('bounds [0, 200, 128, 328]');
+        expect(question?.act).toContain('keeps the character in frame');
+      };
+      checkEmptyMove();
+      project.stage(source);
+      expect(queryScenePlacement(join(project.dir, source))).toEqual([
+        { id: 'actor', bounds: [0, 200, 128, 328], overflow: true, clip: 'empty' },
+      ]);
+      checkEmptyMove();
+    }
+  });
+
+  test('#1601 placement query refusals and unaffected picks keep their next output unchanged', () => {
+    const normal = pick('inside-control', 0);
+    const expectedText = normal.nextText().split(normal.dir).join('<PROJECT>');
+    const expectedJson = JSON.stringify(normal.next()).split(normal.dir).join('<PROJECT>');
+
+    const dir = join(root, 'query-refused');
+    cpSync(pendingProject, dir, { recursive: true });
+    const now = EXAMPLE_NOW;
+    const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
+    const invoke = (argv: string[]) => {
+      const child = Bun.spawnSync(argv, {
+        cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
+        env: { ...process.env, CREATE_TEST_BUN: process.execPath, CREATE_TEST_CLI: atCli,
+          CREATE_TEST_AT: new Date(now).toISOString(),
+          PATH: [bin, resolve(import.meta.dir, '../node_modules/.bin'), process.env.PATH ?? ''].join(delimiter) },
+      });
+      expect(child.exitCode, `${argv.join(' ')}\n${child.stdout}\n${child.stderr}`).toBe(0);
+      return child.stdout.toString();
+    };
+    const set = read(optionPath);
+    set.id = 'placement-nonfinite';
+    set.drafted_at = new Date(now).toISOString();
+    set.context = optionContext(read('project.json'), 'post-interview', now, dir);
+    const option = arr(obj(arr(set.asks)[0]).options).map(obj).find(row => row.id === 'keep')!;
+    // Finite inputs whose placed x1 overflows IEEE-754 make queryScenePlacement throw SCENE_CHARACTER_CLIP_BOUNDS.
+    obj(obj(option.fragment).compose).character = { offset: [1e308, 0], scale: 1e308 };
+    const setFile = 'evidence/interview/placement-nonfinite.json';
+    writeFileSync(join(dir, setFile), JSON.stringify(set));
+    invoke(['rig-create', 'interview-options', 'post_composition', dir, '--file', setFile]);
+    writeFileSync(join(dir, 'scratch/nonfinite.txt'), 'Use the first offered position.\n');
+    const answerMove = (JSON.parse(invoke(['rig-create', 'next', dir, '--json'])) as NextReport).moves
+      .find(row => row.command?.includes('interview-answer post_composition') && row.command.includes('post_composition=<option-id>'))!;
+    invoke(['sh', '-c', answerMove.command!
+      .replace('<option-id>', 'keep').replace('<words file>', 'scratch/nonfinite.txt')
+      .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', new Date(now).toISOString())]);
+    const planMove = (JSON.parse(invoke(['rig-create', 'next', dir, '--json'])) as NextReport).moves
+      .find(row => row.command?.includes('plan add composition'))!;
+    invoke(['sh', '-c', planMove.command!]);
+    const refusedReport = JSON.parse(invoke(['rig-create', 'next', dir, '--json'])) as NextReport;
+    expect(refusedReport.moves.find(row => row.field === CURRENT_SCENE_PATH)?.command).toEndWith('--from-composition');
+    expect(refusedReport.moves.some(row => row.field === 'interview.post.items[post_composition].guide')).toBe(false);
+
+    const checkInside = pick('inside-after', 0);
+    expect(checkInside.nextText().split(checkInside.dir).join('<PROJECT>')).toBe(expectedText);
+    expect(JSON.stringify(checkInside.next()).split(checkInside.dir).join('<PROJECT>')).toBe(expectedJson);
   });
 });
 

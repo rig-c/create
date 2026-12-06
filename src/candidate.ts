@@ -16,6 +16,7 @@ import { COMPOSE_CAMERA_REPORT_SPEC, composeGreenRemedy, refuseComposeChoiceMism
 import { directionFail, directionJson, objects } from './direction.ts';
 import { refuse } from './refusal.ts';
 import { currentSceneRig, sceneBinding, sceneBytes } from './scene.ts';
+import { shellWord } from './shell-word.ts';
 import type { JsonObject } from './templates.ts';
 
 const CANDIDATE_OPTION_SET_STALE = 'CANDIDATE_OPTION_SET_STALE';
@@ -165,10 +166,24 @@ function hasComposeArtifact(root: string, path: string): boolean {
   return lstatSync(join(root, path), { throwIfNoEntry: false }) !== undefined;
 }
 
+/** A completed red Parts check can exit without a structured compose refusal. */
+function completedCheckCodes(stdout: Buffer): string[] {
+  const lines = stdout.toString('utf8').trimEnd().split(/\r?\n/);
+  const stop = /^compose: stopped at check; ([1-9]\d*) bar\(s\) or requirement\(s\) not met \(/.exec(lines.pop() ?? '');
+  if (!stop || !lines.pop()?.startsWith('[check] check: FAIL — ')) return [];
+  const count = Number(stop[1]);
+  if (count > lines.length) return [];
+  const rows = lines.slice(-count).map(line =>
+    /^\[check\]   FAIL  ([A-Z][A-Z0-9_]+): .+ — .+ \(see rig-parts guide \1\)$/.exec(line));
+  return rows.every(match => match !== null) ? rows.map(match => match![1]!) : [];
+}
+
 /** Invoke the same pinned Parts producer used by the recorded-direction path. */
 export async function composeCandidate(root: string, project: JsonObject, from: string,
-  input: ReturnType<typeof prepareCandidateScene>, snapshots: Map<string, Buffer>) {
+  input: ReturnType<typeof prepareCandidateScene>, snapshots: Map<string, Buffer>,
+  selection?: { question: string; optionId: string }) {
   const partsCli = fileURLToPath(import.meta.resolve('@rig-c/parts/cli.ts'));
+  const option = selection ? ` for option ${JSON.stringify(selection.optionId)}` : '';
   const run = async () => {
     const attempt = new Map<string, Buffer>();
     let windScene: Buffer | undefined;
@@ -183,16 +198,20 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
     const exit = await child.exited;
     let reportBytes: Buffer | undefined;
     let report: ComposeRefusal | undefined;
+    let reportAbsent = false;
     if (exit !== 0) {
       const path = `${from}/${COMPOSE_REFUSAL_PATH}`;
       try {
         if (!hasComposeArtifact(root, `${from}/${COMPOSE_RUN_PATH}`)) {
-          reportBytes = sceneBytes(root, path, 'DIRECTION_COMPOSE_GREEN', attempt);
-          report = readComposeRefusal(reportBytes, path, input.source);
+          reportAbsent = !hasComposeArtifact(root, path);
+          if (!reportAbsent) {
+            reportBytes = sceneBytes(root, path, 'DIRECTION_COMPOSE_GREEN', attempt);
+            report = readComposeRefusal(reportBytes, path, input.source);
+          }
         }
-      } catch { /* An unavailable or contradictory report gives only the generic remedy. */ }
+      } catch { /* A present but unreadable report gives neither codes nor recovery evidence. */ }
     }
-    return { stdout, exit, attempt, windScene, evidenceError, reportBytes, report };
+    return { stdout, exit, attempt, windScene, evidenceError, reportBytes, report, reportAbsent };
   };
   let result = await run();
   // Parts owns the bounds decision. Retry only its single bound refusal for this actor.
@@ -230,10 +249,22 @@ export async function composeCandidate(root: string, project: JsonObject, from: 
       }
     }
     const idleSearchExhausted = eligibleWindRefusalClips(input.scene, refusalFindings.filter(idleSearchLimitReached)).length > 0;
-    directionFail('DIRECTION_COMPOSE_GREEN', from, `${composeGreenRemedy(idleSearchExhausted)}${evidenceFailure} Resolve the diagnostic and run candidate open again.`);
+    const isWindRefusal = clips.length > 0 || refusalFindings.some(row =>
+      row.code === 'SCENE_WITH_IDLE_DURATION' && row.object.startsWith('scene.characters[0].with_idle['));
+    const windRemedy = isWindRefusal ? ` ${composeGreenRemedy(idleSearchExhausted)}${evidenceFailure}` : '';
+    const codes = [...new Set(result.report?.findings.map(row => row.code)
+      ?? (result.reportAbsent ? completedCheckCodes(result.stdout) : []))];
+    const diagnostic = codes.length ? `Parts reported ${codes.join(', ')}` : 'Parts compose failed';
+    const failure = `${diagnostic}${option}.${windRemedy}`;
+    if (selection?.question === 'post_composition') {
+      const dir = shellWord(root);
+      refuse('DIRECTION_COMPOSE_GREEN', `${from}: ${failure} Address the Parts diagnostic for the named option. For framing, revise its fragment.compose.character.offset. Write a fresh post_composition option set with a new id and file, then run:\n`
+        + `  rig-create interview-options post_composition ${dir} --file '<option-set.json>'\n  rig-create next ${dir}`);
+    }
+    directionFail('DIRECTION_COMPOSE_GREEN', from, `${failure} Resolve the diagnostic and run candidate open again.`);
   }
   if (hasComposeArtifact(root, `${from}/${COMPOSE_REFUSAL_PATH}`)) {
-    directionFail('DIRECTION_COMPOSE_GREEN', from, 'Parts left a compose refusal after reporting success. Preserve the output and compose into a fresh directory.');
+    directionFail('DIRECTION_COMPOSE_GREEN', from, `Parts left a compose refusal after reporting success${option}. Preserve the output and compose into a fresh directory.`);
   }
   // Check the literal scene again after the producer has consumed it.
   readCandidateScene(root, input.source, new Map());

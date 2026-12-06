@@ -296,7 +296,8 @@ async function openBatch(root: string, storage: string, request: Request, owned:
       mkdirSync(row, { mode: 0o700 });
       const snapshots = new Map<string, Buffer>();
       const scene = prepareCandidateScene(root, project, option, asRelative(root, join(row, 'camera-free.scene.json')), snapshots);
-      const { input, output } = await composeCandidate(root, project, asRelative(root, join(row, 'compose')), scene, snapshots);
+      const { input, output } = await composeCandidate(root, project, asRelative(root, join(row, 'compose')), scene, snapshots,
+        { question, optionId: option.optionId });
       const label = question === 'post_composition'
         ? compositionOptionLabel(project, option.label, input.keyed, output.duration) : option.label;
       writeCandidatePackage(root, row, batch, { ...option, label }, input, output, project);

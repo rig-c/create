@@ -1745,6 +1745,9 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     const cloth = separate ? '--cloth' : `--cloth ${shellWord(config)}`;
     steps.push(`Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with ${cloth} and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (${PARTS_AUTHORING}, §3, “Recipe: cloth and hair that answer the world”).`);
   }
+  if (asArray(spec?.constraints).some(value => isObject(value) && value.type === 'physics')) {
+    steps.push('For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.');
+  }
   if (spec?.bones === undefined) {
     steps.push(`For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, ${PARTS_AUTHORING}, §3).`);
   }

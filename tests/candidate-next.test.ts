@@ -1,14 +1,16 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openCandidateHost } from '../src/candidate-host.ts';
 import { candidateBatchPath, candidateStorage, CANDIDATE_STORAGE_PATH } from '../src/candidate-storage.ts';
-import { interviewAnswerCommand } from '../src/choice-writers.ts';
+import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
+import { optionContext } from '../src/choices.ts';
 import { agentCall } from '../src/job-acts.ts';
 import { writePrivateJson } from '../src/job-outbox.ts';
 import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
-import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, literalDigest } from './candidate-fixture.ts';
+import { candidateFixture, CANDIDATE_NOW, CANDIDATE_QUESTION, CANDIDATE_SET, CANDIDATE_SET_PATH, literalDigest } from './candidate-fixture.ts';
+import { arr, obj } from './fixtures.ts';
 
 const CANDIDATE_FIELD = 'interview.post.items[post_composition].pending_options';
 const ANSWER_FIELD = 'interview.post.items[post_composition].guide';
@@ -49,6 +51,55 @@ test('#1171 candidate next offers preview beside the independent owner chat rout
   expect(existsSync(join(f.root, CANDIDATE_STORAGE_PATH))).toBe(false);
   expect(nextProject(f.root, CANDIDATE_NOW).moves.some(move => move.command === open)).toBe(false);
 });
+
+test.each(['bound', 'no-clip', 'stale-build', 'different-choice', 'in-frame'] as const)(
+  '#1613 keyed pending placement uses only a matching current build and authored scene (%s)', variant => {
+    const f = candidateFixture();
+    f.write('project.json', f.project);
+    const set = f.read(CANDIDATE_SET_PATH);
+    set.id = 'authored-keyed-placement';
+    set.drafted_at = new Date(CANDIDATE_NOW).toISOString();
+    set.context = optionContext(f.project, 'post-interview', CANDIDATE_NOW, f.root);
+    const keep = obj(arr(obj(arr(set.asks)[0]).options)[0]);
+    const value = obj(obj(keep.fragment).compose);
+    const authoredPath = 'specs/direction/keyed-pending.scene.json';
+    const authored = f.read('specs/direction/compose-scene.json');
+    const actor = obj(arr(authored.characters)[0]);
+    actor.offset = [0, variant === 'in-frame' ? 0 : 200];
+    if (variant !== 'no-clip' && variant !== 'in-frame') actor.canvas_clip = true;
+    obj(value.character).offset = variant === 'different-choice' ? [0, 0] : actor.offset;
+    authored.camera = { backdrop: 'backdrop', tracks: { idle: [
+      { t: 0, pan: [0, 0], zoom: 1 }, { t: 4, pan: [0, 0], zoom: 1 },
+    ] } };
+    value.camera_scene = f.write(authoredPath, authored);
+    const setPath = 'evidence/interview/authored-keyed-placement.json';
+    const binding = f.write(setPath, set);
+    expect(JSON.parse(interviewOptionsCommand([CANDIDATE_QUESTION, f.root, '--file', setPath], CANDIDATE_NOW))).toEqual(binding);
+    if (variant === 'stale-build') appendFileSync(join(f.root, 'derived/compose-character/parts.json'), '\n');
+
+    const before = readFileSync(join(f.root, 'project.json'));
+    const sceneBefore = readFileSync(join(f.root, authoredPath));
+    const report = nextProject(f.root, CANDIDATE_NOW + 1000);
+    const opens = report.moves.filter(move => move.command?.startsWith('rig-create candidate open '));
+    const redraft = report.moves.find(move => move.field === ANSWER_FIELD
+      && move.command?.startsWith('rig-create interview-options post_composition '));
+    expect(report.refusals).toEqual([]);
+    if (variant === 'bound' || variant === 'no-clip') {
+      expect(opens).toHaveLength(0);
+      expect(report.moves.some(move => move.field === CANDIDATE_FIELD)).toBe(false);
+      expect(redraft?.act).toContain(`option "keep" in ${setPath}`);
+      expect(redraft?.act).toContain('bounds [0, 200, 128, 328]');
+      expect(redraft?.act).toContain('bind its path and SHA-256 in fragment.compose.camera_scene');
+    } else {
+      expect(opens).toHaveLength(1);
+      expect(report.moves.some(move => move.field === CANDIDATE_FIELD && move.role === 'human')).toBe(true);
+      expect(redraft).toBeUndefined();
+    }
+    expect(readFileSync(join(f.root, 'project.json'))).toEqual(before);
+    expect(readFileSync(join(f.root, authoredPath))).toEqual(sceneBefore);
+    expect(existsSync(join(f.root, CANDIDATE_STORAGE_PATH))).toBe(false);
+  },
+);
 
 async function nextWhileServing(root: string): Promise<NextReport> {
   // The subprocess leaves this process free to serve Review's strict attach probe.

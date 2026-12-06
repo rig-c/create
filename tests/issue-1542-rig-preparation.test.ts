@@ -25,6 +25,7 @@ const layers = 'inputs/layers';
 const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
+const stillParts = "If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON before rig-parts check (see node_modules/@rig-c/parts/docs/AUTHORING.md#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT).";
 
 function riggingProject({ excluded = false, physics = false, addBottomwear = true, withSleeves = false, sharedConfig = false, rigScale,
   followNext = false, scratch = tempDir('create-1542-') }: {
@@ -250,6 +251,7 @@ test('#1552 a kept bust runs the printed proposal with scaled and rounded painti
   const propose = "rig-parts propose --parts outputs/parts/rig --source inputs/painting.png --out '<new-proposal-folder>' --bust-landmarks '<file>'";
   const preparation = [
     'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in a separate rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings. Use that file for rig --config.',
+    stillParts,
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Each coordinate must be a multiple of 1/256 px within ±32768 px, inclusive. For points given in painting pixels, multiply each coordinate by assemble.rig_scale in the recorded Parts assembly config, then round to the nearest 1/256 rig px. Omitting the bust changes the meshes decision; it is not a way to get landmarks.',
     'If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.',
@@ -473,6 +475,7 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   const rigNotes = [
     `Start the separate rig config at the --cloth path shown below from the recorded Parts assembly config. Keep the recorded bytes of the Parts-bound config ${config}.`,
     'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in that rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings.',
+    stillParts,
     'Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (node_modules/@rig-c/parts/docs/AUTHORING.md, §3, “Recipe: cloth and hair that answer the world”).',
     'For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.',
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',

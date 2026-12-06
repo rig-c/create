@@ -375,7 +375,7 @@ function recordCandidateRigAndStageMotion(dir: string, at: number, physics: bool
     '--requirements', `${specs}/interview-requirements.json`, '--out', `${staged}/check`,
     '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes']);
   expect(recordCommand(['rig', dir, '--from', staged, '--config', rigConfig], at).exit).toBe(0);
-  produce('@rig-c/core/bin/rigc.cjs', ['render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+  produce('@rig-c/core/bin/rigc', ['render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
     '--animation', 'idle', '--fps', '2', '--max', '32', '--poser', 'core', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12']);
 }
 

@@ -1907,8 +1907,11 @@ function currentBuildMove(dir: string, project: JsonObject, kind: 'parts' | 'rig
   const requirementsPath = typeof requirements === 'string' && !posix.isAbsolute(requirements)
     ? posix.join(posix.dirname(staged.config), requirements) : '<requirements-file>';
   const flag = requirements === undefined ? '' : ` --requirements ${shellWord(requirementsPath.startsWith('../') ? '<requirements-file>' : requirementsPath)}`;
+  const checkReport = `${from}/check/${RIG_CHECK_REPORT_FILE}`;
+  const failureHint = existsSync(join(dir, checkReport))
+    ? ` If the check failed, read ${checkReport} for the failed bar and that check's console output for its remedy.` : '';
   const move = producer(`rig-parts check --rig ${from} --parts ${parts} --source ${source}${flag} --out ${from}/check`,
-    `Check the staged rig against ${flattenedPainting === undefined ? 'the recorded painting' : 'the opaque working copy of the recorded painting'} and the requirements named by its spec. Supply any requested check options that the spec leaves open.`);
+    `Check the staged rig against ${flattenedPainting === undefined ? 'the recorded painting' : 'the opaque working copy of the recorded painting'} and the requirements named by its spec. Supply any requested check options that the spec leaves open.${failureHint}`);
   return spec ? withAdvice(move, staged.config, spec) : move;
 }
 

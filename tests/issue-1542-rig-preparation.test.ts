@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { encodePng } from '@rig-c/core/plate';
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
@@ -26,10 +26,10 @@ const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
 
-function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale }: {
-  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number;
+function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale,
+  followNext = false, scratch = tempDir('create-1542-') }: {
+  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number; followNext?: boolean; scratch?: string;
 } = {}) {
-  const scratch = tempDir('create-1542-');
   const dir = join(scratch, 'project');
   const gitIdentity = {
     GIT_AUTHOR_NAME: 'Synthetic operator', GIT_COMMITTER_NAME: 'Synthetic operator',
@@ -37,6 +37,7 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   };
   const env = {
     ...process.env,
+    ...gitIdentity,
     PATH: [dirname(process.execPath), join(dir, 'node_modules/.bin'), process.env.PATH ?? ''].join(delimiter),
     SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
   };
@@ -73,11 +74,41 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   };
   const json = (path: string, value: Json) => write(path, JSON.stringify(value));
   const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8')) as JsonObject;
-  const plan = (step: string, line: string) => create('plan', 'propose', step, dir, '--by', 'agent',
-    '--file', write(`plans/${step}.md`, `${line}\n`));
-  const decide = (id: string, value: Json, quote: string) => create('interview-decision', id, dir, '--by', 'agent',
-    '--reasoning-file', write('scratch/reason.txt', 'Use the proposed treatment.\n'),
-    '--value-file', json('scratch/value.json', value), '--plan-quote-file', write('scratch/quote.txt', quote));
+  const next = (...flags: string[]) => nextCommand([dir, ...flags], now + 1).stdout;
+  const walkOutputs: string[] = [];
+  let moves = '';
+  const readMoves = () => {
+    moves = next();
+    walkOutputs.push(moves);
+  };
+  const runMove = (prefix: string, substitutions: Record<string, string> = {}, suffix = '') => {
+    const wrapped = `(cd ${shellWord(dir)} && bun x --no-install rig-create `;
+    let command = moves.split('\n').flatMap(line => {
+      const shown = /^  \[agent\] \([^)]+\) (.*)$/.exec(line)?.[1];
+      if (shown?.startsWith(wrapped) && shown.endsWith(')')) return [shown.slice(wrapped.length, -1)];
+      return shown?.startsWith('rig-create ') ? [shown.slice('rig-create '.length)] : [];
+    }).find(args => args.startsWith(`${prefix} `) && args.endsWith(suffix));
+    if (!command) throw new Error(`Missing ${prefix}${suffix} in next:\n${moves}`);
+    for (const [placeholder, path] of Object.entries(substitutions)) {
+      command = command.replace(`'${placeholder}'`, shellWord(path));
+    }
+    // Preserve the shell quoting in the printed arguments and call the CLI at the fixture clock.
+    const argv = runShell(`printf '%s\\0' ${command}`);
+    expect(argv.exitCode, argv.stderr.toString()).toBe(0);
+    create(...argv.stdout.toString().split('\0').slice(0, -1));
+  };
+  const plan = (step: string, line: string, fromNext = false) => {
+    const file = write(`plans/${step}.md`, `${line}\n`);
+    if (fromNext) runMove(`plan propose ${step}`, { [`<plans/${step}.md>`]: file });
+    else create('plan', 'propose', step, dir, '--by', 'agent', '--file', file);
+  };
+  const decide = (id: string, value: Json, quote: string, fromNext = false) => {
+    const why = write('scratch/reason.txt', 'Use the proposed treatment.\n');
+    const input = json('scratch/value.json', value);
+    const sentence = write('scratch/quote.txt', quote);
+    if (fromNext) runMove(`interview-decision ${id}`, { '<why.md>': why, '<value.json>': input, '<plan sentence>': sentence });
+    else create('interview-decision', id, dir, '--by', 'agent', '--reasoning-file', why, '--value-file', input, '--plan-quote-file', sentence);
+  };
 
   create('init', dir, '--no-install', '--owner-language', 'en', '--painting', join(example, painting),
     '--origin', 'Synthetic geometric painting.', '--projects-root', scratch);
@@ -111,22 +142,37 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   shell(`rig-parts assemble --source ${painting} --full ${layers} --config ${assembleConfig} --out outputs/parts.next`);
   shell('rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check');
   create('record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig);
-  create('structure-snapshot', dir);
-  create('advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json');
-  plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'}`);
-  plan('motion', 'Give the body a four-second breathing loop.');
-  decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
-  decide('meshes', excluded ? { bust: { excluded: true, reason } } : {}, excluded ? reason : 'Keep the bust.');
-  for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
-    create('plan', 'add', step, dir, '--by', 'agent', ...(step === 'constraints'
-      ? [physics ? '--physics-required' : '--no-physics-required'] : []));
-  }
-  create('advance', 'motion', dir);
-  if (!sharedConfig) json(config, {
-    ...spec, ...(physics ? { cloth: { bottomwear: { chains: 1, links: 2, wind: [2, 10], gravity: [5, 30] } } } : {}),
-  });
+  const prepareRigging = () => {
+    if (followNext) {
+      readMoves();
+      runMove('structure-snapshot');
+      runMove('advance rigging');
+      readMoves();
+    } else {
+      create('structure-snapshot', dir);
+      create('advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json');
+    }
+    const constraintsPlan = followNext ? (physics ? 'Use physics for the skirt.' : 'Use no physics.') : '';
+    plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim(), followNext);
+    plan('motion', 'Give the body a four-second breathing loop.', followNext);
+    if (followNext) readMoves();
+    decide('turn', { mode: 'fixed' }, 'Keep the painted view.', followNext);
+    decide('meshes', excluded ? { bust: { excluded: true, reason } } : {}, excluded ? reason : 'Keep the bust.', followNext);
+    for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
+      const flag = step === 'constraints' ? (physics ? '--physics-required' : '--no-physics-required') : undefined;
+      if (followNext) runMove(`plan add ${step}`, {}, flag ? ` ${flag}` : '');
+      else create('plan', 'add', step, dir, '--by', 'agent', ...(flag ? [flag] : []));
+    }
+    if (followNext) {
+      readMoves();
+      runMove('advance motion');
+    } else create('advance', 'motion', dir);
+    if (!followNext && !sharedConfig) json(config, {
+      ...spec, ...(physics ? { cloth: { bottomwear: { chains: 1, links: 2, wind: [2, 10], gravity: [5, 30] } } } : {}),
+    });
+  };
+  if (!followNext) prepareRigging();
 
-  const next = (...flags: string[]) => nextCommand([dir, ...flags], now + 1).stdout;
   const relayRiggingFeedback = (words: string): string => {
     const saidAt = new Date(now).toISOString();
     create('plan', 'feedback', 'rigging', dir, '--words-file', write('scratch/rigging-feedback.txt', words),
@@ -134,7 +180,7 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
     return saidAt;
   };
   const recordRig = (path = config) => create('record', 'rig', dir, '--from', staged, '--config', path);
-  return { dir, next, runShell, shell, json, read, write, relayRiggingFeedback, recordRig, create, now: () => now };
+  return { dir, next, runShell, shell, json, read, write, relayRiggingFeedback, recordRig, create, prepareRigging, walkOutputs, now: () => now };
 }
 
 function rigMove(project: ReturnType<typeof riggingProject>) {
@@ -407,6 +453,7 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
     `Start the separate rig config at the --cloth path shown below from the recorded Parts assembly config. Keep the recorded bytes of the Parts-bound config ${config}.`,
     'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in that rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map.',
     'Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (node_modules/@rig-c/parts/docs/AUTHORING.md, §3, “Recipe: cloth and hair that answer the world”).',
+    'For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.',
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'Use --no-bust <reason> only for an explicit exclusion in the recorded meshes decision, with its recorded reason. This omits the bust; it is not a landmarks route.',
     'Use an unused project-relative folder for <new-proposal-folder>.',
@@ -493,6 +540,39 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   expect(accepted.warnings ?? []).not.toContainEqual(expect.objectContaining({ code: 'OUTPUT_CONFIG_UNAFFECTED' }));
   expect(readFileSync(linkedPath)).toEqual(linkedBytes);
 }, 60_000);
+
+describe.each([['physics', true], ['no physics', false]] as const)('#1592 first rig build (%s)', (_plan, physics) => {
+  const scratch = tempDir('create-1542-', { scope: 'suite' });
+  let project: ReturnType<typeof riggingProject>;
+  beforeAll(() => { project = riggingProject({ excluded: true, physics, followNext: true, scratch }); });
+
+  test('follows next from recorded Parts through the first rig build', () => {
+    project.prepareRigging();
+    const pointer = 'For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.';
+    expect(existsSync(join(project.dir, config))).toBe(false);
+    expect(existsSync(join(project.dir, staged))).toBe(false);
+    const first = project.next();
+    const label = '  [producer] (current.rig -> current.rig) ';
+    const build = first.split('\n').find(line => line.startsWith(label) && line.includes('rig-parts rig --config'));
+    if (!build) throw new Error(first);
+    const proposalCommand = shownProposal(first).replace("'<rig-config.json>'", config);
+    project.json(config, { ...project.read(assembly),
+      ...(physics ? { cloth: { bottomwear: { chains: 1, links: 2, wind: [2, 10], gravity: [5, 30] } } } : {}),
+    });
+    project.shell(proposalCommand);
+    const { bones, meshes, regions, motion, constraints } = project.read(`${proposal}/proposal.json`);
+    expect(Array.isArray(constraints) && constraints.some(entry =>
+      entry !== null && typeof entry === 'object' && !Array.isArray(entry) && entry.type === 'physics')).toBe(physics);
+    project.json(config, { ...project.read(config), bones, meshes, regions, motion,
+      ...(constraints === undefined ? {} : { constraints }) });
+    project.shell(build.slice(label.length).replace("'<rig-config.json>'", config));
+    const built = project.next();
+    expect(built).toContain('rig-parts check --rig');
+    const observed = { earlier: project.walkOutputs.some(output => output.includes(pointer)),
+      first: first.includes(pointer), built: built.includes(pointer) };
+    expect(observed).toEqual({ earlier: false, first: physics, built: false });
+  });
+});
 
 test('#1581 the wind clip pointer names a heading that exists in the pinned Core authoring guide', () => {
   const source = readFileSync(join(import.meta.dir, '..', 'src', 'next.ts'), 'utf8');

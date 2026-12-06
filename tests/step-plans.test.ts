@@ -319,14 +319,18 @@ function proposeParts(dir: string, text: string): void {
   expect(planCommand(['propose', 'parts', dir, '--file', 'plans/parts.md', '--by', 'agent']).exit).toBe(0);
 }
 
-function decide(dir: string, question: string, value: unknown, quote: string): string {
+function decisionArgs(dir: string, question: string, value: unknown, quote: string): string[] {
   const files = join(tempDir(), 'decision');
   mkdirSync(files, { recursive: true });
   writeFileSync(join(files, 'why.md'), 'The plan states this value.\n');
   writeFileSync(join(files, 'value.json'), JSON.stringify(value));
   writeFileSync(join(files, 'quote.txt'), quote);
-  return interviewDecisionCommand([question, dir, '--by', 'agent', '--reasoning-file', join(files, 'why.md'),
-    '--value-file', join(files, 'value.json'), '--plan-quote-file', join(files, 'quote.txt')], testClock.now());
+  return [question, dir, '--by', 'agent', '--reasoning-file', join(files, 'why.md'),
+    '--value-file', join(files, 'value.json'), '--plan-quote-file', join(files, 'quote.txt')];
+}
+
+function decide(dir: string, question: string, value: unknown, quote: string): string {
+  return interviewDecisionCommand(decisionArgs(dir, question, value, quote), testClock.now());
 }
 
 const PARTS_PLAN = `${PLAN_TEXT}This is a standing character with an idle loop.
@@ -431,6 +435,25 @@ test.each([
   const warnings = report.warnings.filter(w => w.code === 'STEP_PLAN_VALUE_UNSAID');
   expect(warnings.map(w => w.path)).toEqual(warns ? ['interview.framing[rig_type].answer'] : []);
   if (warns) expect(warnings[0]?.message).toContain('same case and punctuation');
+});
+
+test.each([
+  ['rig_type', 'character.idle', 'This is a standing character with an idle loop.', 'interview.framing[rig_type].answer'],
+  ['assemble', { project: 'core', ground: 'plain' }, 'The parts are projected from their core masks on a plain ground.', 'interview.waypoints[assemble].guide'],
+] as const)('#1580 interview-decision prints the expected plan wording for a case-only %s mismatch', (question, value, sentence, path) => {
+  for (const differs of [true, false]) {
+    const dir = freshProject();
+    proposeParts(dir, PARTS_PLAN);
+    const quote = differs ? sentence.charAt(0).toLowerCase() + sentence.slice(1) : sentence;
+    const result = cli(['interview-decision', ...decisionArgs(dir, question, value, quote)]);
+    expect(result.code).toBe(0);
+    if (differs) {
+      expect(result.stderr).toStartWith(`rig-create: WARN STEP_PLAN_VALUE_UNSAID: ${path}:`);
+      expect(result.stderr).toContain(JSON.stringify(sentence));
+    } else {
+      expect(result.stderr).toBe('');
+    }
+  }
 });
 
 test('#983 an absent plan quote warns and re-recording a matching quote clears it', () => {

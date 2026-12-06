@@ -97,16 +97,16 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
     expect(argv.exitCode, argv.stderr.toString()).toBe(0);
     create(...argv.stdout.toString().split('\0').slice(0, -1));
   };
-  const plan = (step: string, line: string) => {
+  const plan = (step: string, line: string, fromNext = false) => {
     const file = write(`plans/${step}.md`, `${line}\n`);
-    if (followNext) runMove(`plan propose ${step}`, { [`<plans/${step}.md>`]: file });
+    if (fromNext) runMove(`plan propose ${step}`, { [`<plans/${step}.md>`]: file });
     else create('plan', 'propose', step, dir, '--by', 'agent', '--file', file);
   };
-  const decide = (id: string, value: Json, quote: string) => {
+  const decide = (id: string, value: Json, quote: string, fromNext = false) => {
     const why = write('scratch/reason.txt', 'Use the proposed treatment.\n');
     const input = json('scratch/value.json', value);
     const sentence = write('scratch/quote.txt', quote);
-    if (followNext) runMove(`interview-decision ${id}`, { '<why.md>': why, '<value.json>': input, '<plan sentence>': sentence });
+    if (fromNext) runMove(`interview-decision ${id}`, { '<why.md>': why, '<value.json>': input, '<plan sentence>': sentence });
     else create('interview-decision', id, dir, '--by', 'agent', '--reasoning-file', why, '--value-file', input, '--plan-quote-file', sentence);
   };
 
@@ -153,11 +153,11 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
       create('advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json');
     }
     const constraintsPlan = followNext ? (physics ? 'Use physics for the skirt.' : 'Use no physics.') : '';
-    plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim());
-    plan('motion', 'Give the body a four-second breathing loop.');
+    plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim(), followNext);
+    plan('motion', 'Give the body a four-second breathing loop.', followNext);
     if (followNext) readMoves();
-    decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
-    decide('meshes', excluded ? { bust: { excluded: true, reason } } : {}, excluded ? reason : 'Keep the bust.');
+    decide('turn', { mode: 'fixed' }, 'Keep the painted view.', followNext);
+    decide('meshes', excluded ? { bust: { excluded: true, reason } } : {}, excluded ? reason : 'Keep the bust.', followNext);
     for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
       const flag = step === 'constraints' ? (physics ? '--physics-required' : '--no-physics-required') : undefined;
       if (followNext) runMove(`plan add ${step}`, {}, flag ? ` ${flag}` : '');

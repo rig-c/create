@@ -3233,7 +3233,7 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       return { ...result, moves: [...result.moves, {
         role: 'agent', field: 'current.rig', awaits: 'current.rig',
         command: `rig-create handoff ${shellWord(dir)} --json`,
-        act: 'Read the handed-off rig files and their sha256 hashes.',
+        act: 'Cycle complete. Use this read-only handoff at any time to list the accepted rig files and their SHA-256 hashes.',
       }] };
     }
     return result;

@@ -3198,6 +3198,15 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       move === preview ? [redraft] : move.field === field && move.awaits === pendingComposition.path ? [] : [move]) };
   }
   result = { ...result, ...reportStages };
+  if (currentPath && project.stage === 'parts' && project.painting === undefined
+    && !(isObject(project.current) && project.current.parts !== undefined)) {
+    const move: NextMove = {
+      role: 'agent', field: 'painting', awaits: 'painting',
+      command: `rig-create input add 'inputs/<painting-file>' ${shellWord(dir)} --origin '<origin>' --painting`,
+      act: 'Copy the source painting into inputs/, replace <painting-file> with its filename, and replace <origin> with its actual source.',
+    };
+    result = { ...result, moves: [move, ...result.moves], awaits: ['painting', ...result.awaits] };
+  }
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
   const planChat = planStep && stepPlanChatMove(dir, project, planStep, report);

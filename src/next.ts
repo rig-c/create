@@ -835,9 +835,16 @@ function stepPlanChatMove(dir: string, project: JsonObject, step: PlanStep,
   // The motion feedback chronology warning explicitly retains earlier-release feedback.
   const feedbackFindings = [...refusals, ...warnings.filter(finding =>
     step !== 'motion' || finding.code !== 'STEP_PLAN_FEEDBACK_PREDATES_PLAN')];
-  const hasFeedback = asArray(plan.feedback).some((entry, index) => {
-    const path = `${field}[${index}]`;
-    return isObject(entry) && !feedbackFindings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
+  // A rigging revision can answer feedback while the reply remains on the proposal the owner saw.
+  const hasFeedback = plans.some((proposal, proposalIndex) => {
+    if (!isObject(proposal) || proposal.step !== step || proposalIndex > index
+      || (step !== 'rigging' && proposalIndex !== index)) return false;
+    const proposalPath = `interview.step_plans[${proposalIndex}]`;
+    if (feedbackFindings.some(finding => finding.path === proposalPath)) return false;
+    return asArray(proposal.feedback).some((entry, feedbackIndex) => {
+      const path = `${proposalPath}.feedback[${feedbackIndex}]`;
+      return isObject(entry) && !feedbackFindings.some(finding => finding.path === path || finding.path.startsWith(`${path}.`));
+    });
   });
   if (hasFeedback) return;
   const target = step === 'motion' && validMotionPlanFacts(plan.motion_facts)

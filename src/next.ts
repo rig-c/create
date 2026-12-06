@@ -306,7 +306,23 @@ function isOpenInterviewTodo(finding: Finding, effectiveStage: string, openPaths
   return finding.code === 'INTERVIEW_INCOMPLETE' || finding.code === 'INTERVIEW_CHOICE_REQUIRED';
 }
 
-const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write each label and effect as one plain 해요체 sentence. Register the new set for an owner pick, then cite that pick in scene write';
+const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write the option text in the owner’s declared language. Register the new set for an owner pick, then cite that pick in scene write';
+const COMPOSE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete composition options with fragment.compose. Start from the retained compose options and preserve the physics-only clip declarations in fragment.compose.character.with_idle when present. Write the prompts, labels, effects and recommendation reasons in the owner’s declared language. Register the new set, relay a concrete pick, then run next for the scene writer';
+
+function pendingComposeOther(dir: string, item: Item): boolean {
+  if (item.id !== CURRENT_POST_QUESTION || !hasPendingOther(item)) return false;
+  const choice = isObject(item.raw) && isObject(item.raw.choice) ? item.raw.choice : undefined;
+  try {
+    return composableOptions(optionFile(dir, choice?.set).set).some(option => option.askId === item.id);
+  } catch (error) {
+    if (!(error instanceof ChoiceError)) throw error;
+    return false;
+  }
+}
+
+function postCompositionOtherFollowUp(dir: string, item: Item): string {
+  return pendingComposeOther(dir, item) ? COMPOSE_OTHER_FOLLOW_UP : SCENE_OTHER_FOLLOW_UP;
+}
 const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
 const POST_CONTEXT_REMEDY_SOURCE = ' (from rig-create next)';
@@ -519,13 +535,20 @@ function ownerChatPickMoves(dir: string, project: JsonObject, move: NextMove, qu
     const delegation = typeof auto?.id === 'string' && recommendedValueOption(compositionOptions)
       ? `. If the owner hands the choice back, pass the set's auto option id with --pick ${shellWord(`${question}=${auto.id}`)} to select the recommended option.`
       : '';
+    const other = compositionOptions.find(option => option.kind === 'other');
+    const relay = `rig-create interview-answer ${shellWord(question)} ${shellWord(dir)} --set ${shellWord(binding.path)} --sha256 ${shellWord(binding.sha256)} ${OWNER_CHAT_COMMAND_FLAGS}`;
     const ask = options.length ? { ...move, act: [move.act, ...options].join('\n') } : move;
     return [ask, {
       ...move,
-      command: `rig-create interview-answer ${shellWord(question)} ${shellWord(dir)} --set ${shellWord(binding.path)} --sha256 ${shellWord(binding.sha256)} ${OWNER_CHAT_COMMAND_FLAGS}${picks}`,
+      command: `${relay}${picks}`,
       act: `relay the owner chat answer for ${question} and explicit option ids from the displayed set${delegation}`,
       review_act: undefined,
-    }];
+    }, ...(typeof other?.id === 'string' && composableOptions(set).length > 0 ? [{
+      ...move,
+      command: `${relay} --pick ${shellWord(`${question}=${other.id}`)} --other ${shellWord(`${question}=<words file>`)}`,
+      act: 'If the owner chose Other, use the same file of their exact words for both placeholders, then run next for the redraft.',
+      review_act: undefined,
+    }] : [])];
   } catch { /* The check's named option-file refusal supplies the repair route. */ }
   return [move];
 }
@@ -623,7 +646,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
         moves.push(move);
       } else if (hasPendingOther(item)) {
         const followUp = item.id === 'post_composition'
-          ? SCENE_OTHER_FOLLOW_UP
+          ? postCompositionOtherFollowUp(dir, item)
           : `redraft the option-set file for ${item.id} with a tailored value option and register it for an owner pick, or re-answer with --other-fragment`;
         moves.push({
           role: 'agent',
@@ -3029,6 +3052,18 @@ function projectNext(projectDirArg: string, now: number, onGeneratorProvenance?:
       moves: [...moves, ...result.moves], awaits: [...new Set([...moves.map(move => move.awaits), ...result.awaits])] };
   }
   if (partsDisplayNotice) result = { ...result, warnings: [...(result.warnings ?? []), partsDisplayNotice] };
+  const composeOther = currentPath && result.stage !== PAUSED_STAGE
+    ? allItems.find(item => pendingComposeOther(dir, item)) : undefined;
+  if (composeOther) {
+    const directionFields = new Set([CURRENT_SCENE_PATH, CURRENT_DIRECTION_PATH, 'current.direction']);
+    const questions = runnableNextMoves(dir, project, result.effective_stage,
+      interviewQuestionMoves(dir, [composeOther], result.effective_stage));
+    const questionFields = new Set(questions.map(move => move.field));
+    const remaining = result.moves.filter(move => !directionFields.has(move.field) && !questionFields.has(move.field));
+    const { direction_intent_follow_up: _prematureIntent, ...rest } = result;
+    result = { ...rest, moves: [...questions, ...remaining],
+      awaits: [...new Set([...questions.map(move => move.awaits), ...result.awaits.filter(field => !directionFields.has(field))])] };
+  }
   result = { ...result, ...reportStages };
   const hasForwardRoute = result.accepted || result.moves.length || result.awaits.length || result.refusals.length;
   const planStep = currentPath ? PLAN_STEPS.find(step => step === projectStage) : undefined;
@@ -3188,13 +3223,17 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
 
   const pendingOtherFindings: Finding[] = allItems
     .filter(item => hasPendingOther(item) && !report.refusals.some(r => r.code === 'INTERVIEW_CHOICE_REQUIRED' && r.path === item.path))
-    .map(item => ({
-      code: 'INTERVIEW_CHOICE_REQUIRED',
-      path: item.path,
-      message: `${item.path}: Other is pending; ${item.id === 'post_composition'
-        ? SCENE_OTHER_FOLLOW_UP
-        : 'redraft with a tailored value option and have the person explicitly pick it before approval'}`,
-    }));
+    .map(item => {
+      const composition = item.id === CURRENT_POST_QUESTION;
+      const followUp = composition ? postCompositionOtherFollowUp(dir, item)
+        : 'redraft with a tailored value option and have the person explicitly pick it before approval';
+      return {
+        code: 'INTERVIEW_CHOICE_REQUIRED',
+        path: item.path,
+        message: `${item.path}: Other is pending; ${followUp}`,
+        ...(composition ? { remedy: followUp } : {}),
+      };
+    });
   const allRefusalFindings: Finding[] = [...report.refusals, ...bustRefusals, ...pendingOtherFindings, ...holes];
   const postContextKind = postOptionContext && typeof postOptionContext.kind === 'string'
     ? postOptionContext.kind

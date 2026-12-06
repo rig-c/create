@@ -25,10 +25,11 @@ const layers = 'inputs/layers';
 const staged = 'outputs/rig.next';
 const proposal = 'scratch/proposal';
 const reason = "The costume's rigid breastplate keeps its painted shape.";
+const stillParts = "If you drop proposed motion tracks and intentionally hold a handwear or bottomwear part still, list its exact part name under not_swinging in the rig's requirements JSON before rig-parts check (see node_modules/@rig-c/parts/docs/AUTHORING.md#CHECK_CARRIER_NOT_EXCITED and #CHECK_TIP_OVER_ROOT).";
 
-function riggingProject({ excluded = false, physics = false, addBottomwear = true, sharedConfig = false, rigScale,
+function riggingProject({ excluded = false, physics = false, addBottomwear = true, withSleeves = false, sharedConfig = false, rigScale,
   followNext = false, scratch = tempDir('create-1542-') }: {
-  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; sharedConfig?: boolean; rigScale?: number; followNext?: boolean; scratch?: string;
+  excluded?: boolean; physics?: boolean; addBottomwear?: boolean; withSleeves?: boolean; sharedConfig?: boolean; rigScale?: number; followNext?: boolean; scratch?: string;
 } = {}) {
   const dir = join(scratch, 'project');
   const gitIdentity = {
@@ -126,13 +127,34 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   if (rigScale !== undefined) assemble.rig_scale = rigScale;
   if (addBottomwear) {
     // The bottomwear gives the proposer distinct chest and hip art.
-    const skirt = new Uint8Array(48 * 55 * 4);
+    const top = withSleeves ? 76 : 65;
+    const bottom = withSleeves ? 126 : 120;
+    const skirt = new Uint8Array(48 * (bottom - top) * 4);
     for (let offset = 0; offset < skirt.length; offset += 4) skirt.set([64, 144, 192, 255], offset);
-    writeFileSync(join(dir, layers, 'skirt.png'), encodePng(48, 55, skirt));
+    writeFileSync(join(dir, layers, 'skirt.png'), encodePng(48, bottom - top, skirt));
     const layerIndex = read(`${layers}/layers.json`);
     (layerIndex.layers as Json[]).push({
-      name: 'bottomwear', filename: 'skirt.png', left: 40, top: 65, right: 88, bottom: 120, depth_median: null,
+      name: 'bottomwear', filename: 'skirt.png', left: 40, top, right: 88, bottom, depth_median: null,
     });
+    if (withSleeves) {
+      // A short bodice gives the proposer two trunk carriers and distinct sleeve seams.
+      const shirt = (layerIndex.layers as JsonObject[]).find(layer => layer.name === 'topwear')!;
+      const shirtPixels = new Uint8Array(48 * 28 * 4);
+      for (let offset = 0; offset < shirtPixels.length; offset += 4) shirtPixels.set([96, 128, 192, 255], offset);
+      writeFileSync(join(dir, layers, 'torso.png'), encodePng(48, 28, shirtPixels));
+      shirt.bottom = 84;
+      for (const [side, left] of [['r', 16], ['l', 86]] as const) {
+        const pixels = new Uint8Array(26 * 44 * 4);
+        for (let offset = 0; offset < pixels.length; offset += 4) pixels.set([160, 80, 48, 255], offset);
+        const name = `sleeve_${side}`;
+        const tag = `handwear-${side}`;
+        writeFileSync(join(dir, layers, `${name}.png`), encodePng(26, 44, pixels));
+        (layerIndex.layers as Json[]).push({
+          name: tag, filename: `${name}.png`, left, top: 54, right: left + 26, bottom: 98, depth_median: null,
+        });
+        (assemble.plan as Json[]).splice(2, 0, [name, 'full', tag]);
+      }
+    }
     json(`${layers}/layers.json`, layerIndex);
     (assemble.plan as Json[]).splice(2, 0, ['skirt', 'full', 'bottomwear']);
   }
@@ -228,7 +250,8 @@ test('#1552 a kept bust runs the printed proposal with scaled and rounded painti
   const { move, text } = rigMove(project);
   const propose = "rig-parts propose --parts outputs/parts/rig --source inputs/painting.png --out '<new-proposal-folder>' --bust-landmarks '<file>'";
   const preparation = [
-    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in a separate rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Use that file for rig --config.',
+    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in a separate rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings. Use that file for rig --config.',
+    stillParts,
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Each coordinate must be a multiple of 1/256 px within ±32768 px, inclusive. For points given in painting pixels, multiply each coordinate by assemble.rig_scale in the recorded Parts assembly config, then round to the nearest 1/256 rig px. Omitting the bust changes the meshes decision; it is not a way to get landmarks.',
     'If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.',
@@ -451,7 +474,8 @@ test('#1549 the printed cloth and render moves preserve the Parts-bound config t
   const proposalTemplate = `rig-parts propose --parts ${parts} --source ${painting} --out '<new-proposal-folder>' --no-bust ${shellWord(reason)} --cloth ${splitConfig}`;
   const rigNotes = [
     `Start the separate rig config at the --cloth path shown below from the recorded Parts assembly config. Keep the recorded bytes of the Parts-bound config ${config}.`,
-    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in that rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map.',
+    'Draft bones, meshes, regions, motion with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in that rig config, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings.',
+    stillParts,
     'Author the cloth block for the matching Parts tags in the separate rig config. Run the proposal with --cloth and copy its physics constraints and the chain’s bones, meshes, regions and tracks into the rig config (node_modules/@rig-c/parts/docs/AUTHORING.md, §3, “Recipe: cloth and hair that answer the world”).',
     'For a physics-only wind clip in motion.animations_from, see node_modules/@rig-c/core/docs/AUTHORING.md#44-tracks--one-target-one-property.',
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
@@ -572,6 +596,45 @@ describe.each([['physics', true], ['no physics', false]] as const)('#1592 first 
       first: first.includes(pointer), built: built.includes(pointer) };
     expect(observed).toEqual({ earlier: false, first: physics, built: false });
   });
+});
+
+test('#1599 the printed rig draft keeps required sections without adding unplanned chains or proposal seams', () => {
+  const project = riggingProject({ excluded: true, followNext: true, withSleeves: true });
+  project.prepareRigging();
+  const draft = renderedProducer(project, 'current.rig', 'rig-parts rig --config');
+  expect(draft.text).toContain('Drop unused chains and unplanned motion or physics.');
+  expect(draft.text).toContain('Leave notes and proposed motion_seams in the proposal.');
+  const build = (draft.move.runnable_command ?? draft.move.command!).replace("'<rig-config.json>'", config);
+
+  const seed = project.read(assembly);
+  project.json(config, seed);
+  project.shell(shownProposal(draft.text));
+  const { bones, meshes, regions, motion, motion_seams, proposed_rig_scale } = project.read(`${proposal}/proposal.json`);
+  expect(seed.motion_seams).toBeUndefined();
+  expect(motion_seams).toEqual(expect.arrayContaining([expect.objectContaining({ part: 'torso', neighbour: 'sleeve_r' })]));
+  expect(proposed_rig_scale).toBe((seed.assemble as JsonObject).rig_scale);
+
+  const sections = { bones, meshes, regions, motion, proposed_rig_scale };
+  project.json(config, { ...seed, ...sections, motion_seams });
+  const stale = project.runShell(build);
+  expect(stale.exitCode).toBe(1);
+  expect(`${stale.stdout}\n${stale.stderr}`).toContain('ASSEMBLY_CONFIG_STALE');
+
+  // Only the breath is planned. Keep the sleeve chains their meshes still reference,
+  // and use a rigid skirt attachment so its unneeded chains can be removed.
+  const { skirt: _skirt, ...keptMeshes } = meshes as JsonObject;
+  const tracks = (motion as JsonObject).tracks as JsonObject[];
+  expect(tracks).toContainEqual(expect.objectContaining({ chain: 'skirt_r' }));
+  const breath = tracks.filter(track => track.bone === 'chest');
+  expect(breath.length).toBeGreaterThan(0);
+  project.json(config, {
+    ...seed, proposed_rig_scale,
+    bones: (bones as JsonObject[]).filter(bone => typeof bone.chain !== 'string' || !bone.chain.startsWith('skirt_')),
+    meshes: keptMeshes, regions: { ...(regions as JsonObject), skirt: 'hip' },
+    motion: { duration: (motion as JsonObject).duration, tracks: breath },
+  });
+  project.shell(build);
+  expect(project.next()).toContain('rig-parts check --rig');
 });
 
 test('#1581 the wind clip pointer names a heading that exists in the pinned Core authoring guide', () => {

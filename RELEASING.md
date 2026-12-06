@@ -36,8 +36,10 @@ publisher for the convenience alias `rig-create`.
    that the selection skipped.
    Any full-suite census run ahead of the release PR runs with the version
    already bumped in `package.json`, through `bun scripts/run-registry-ci.ts` or
-   `bun test --timeout 30000` (the suite's own timeout; bare `bun test` times
-   out on the longest cases). Running Create's version feeds checks such
+   `bun test`. The preload in `tests/test-timeout.ts`, registered in
+   `bunfig.toml`, sets the 30-second default, which `--timeout` cannot override,
+   so a test that needs a different deadline sets its own per-test timeout.
+   Running Create's version feeds checks such
    as `CREATE_PIN_MISMATCH`, so a census at the old version cannot see what the
    bump changes: the 2.0.0 candidate went red on 49 tests that a census at
    1.27.0 passed.

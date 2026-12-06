@@ -82,14 +82,14 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
     moves = next();
     walkOutputs.push(moves);
   };
-  const runMove = (prefix: string, substitutions: Record<string, string> = {}, suffix = '') => {
+  const runMove = (prefix: string, substitutions: Record<string, string> = {}, suffix = '', output = moves) => {
     const wrapped = `(cd ${shellWord(dir)} && bun x --no-install rig-create `;
-    let command = moves.split('\n').flatMap(line => {
+    let command = output.split('\n').flatMap(line => {
       const shown = /^  \[agent\] \([^)]+\) (.*)$/.exec(line)?.[1];
       if (shown?.startsWith(wrapped) && shown.endsWith(')')) return [shown.slice(wrapped.length, -1)];
       return shown?.startsWith('rig-create ') ? [shown.slice('rig-create '.length)] : [];
     }).find(args => args.startsWith(`${prefix} `) && args.endsWith(suffix));
-    if (!command) throw new Error(`Missing ${prefix}${suffix} in next:\n${moves}`);
+    if (!command) throw new Error(`Missing ${prefix}${suffix} in next:\n${output}`);
     for (const [placeholder, path] of Object.entries(substitutions)) {
       command = command.replace(`'${placeholder}'`, shellWord(path));
     }
@@ -164,7 +164,7 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
   shell(`rig-parts assemble --source ${painting} --full ${layers} --config ${assembleConfig} --out outputs/parts.next`);
   shell('rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check');
   create('record', 'parts', dir, '--from', 'outputs/parts.next', '--config', assembleConfig);
-  const prepareRigging = () => {
+  const enterRigging = () => {
     if (followNext) {
       readMoves();
       runMove('structure-snapshot');
@@ -174,6 +174,9 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
       create('structure-snapshot', dir);
       create('advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json');
     }
+  };
+  const prepareRigging = () => {
+    enterRigging();
     const constraintsPlan = followNext ? (physics ? 'Use physics for the skirt.' : 'Use no physics.') : '';
     plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim(), followNext);
     plan('motion', 'Give the body a four-second breathing loop.', followNext);
@@ -202,8 +205,45 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
     return saidAt;
   };
   const recordRig = (path = config) => create('record', 'rig', dir, '--from', staged, '--config', path);
-  return { dir, next, runShell, shell, json, read, write, relayRiggingFeedback, recordRig, create, prepareRigging, walkOutputs, now: () => now };
+  return { dir, next, runShell, shell, json, read, write, relayRiggingFeedback, recordRig, create, enterRigging, prepareRigging,
+    runMove, walkOutputs, now: () => now };
 }
+
+test.each([true, false])('#1614 next after re-proposing a rigging plan (owner replied: %s)', replied => {
+  const project = riggingProject({ followNext: true });
+  project.enterRigging();
+  const offer = project.next();
+  const file = project.write('plans/rigging.md', 'Keep the painted view. Use no physics.\n');
+  const propose = () => project.runMove('plan propose rigging', { '<plans/rigging.md>': file }, '', offer);
+  const feedbackCommand = 'rig-create plan feedback rigging ';
+  propose();
+  const before = project.next();
+  expect(before).toContain(feedbackCommand);
+  const words = 'Keep the hips still.';
+  if (replied) {
+    project.runMove('plan feedback rigging', {
+      '<words file>': project.write('scratch/rigging-feedback.txt', words),
+      '<owner>': 'synthetic-owner',
+      '<ISO date>': new Date(project.now()).toISOString(),
+      '<operator>': 'synthetic-operator',
+    }, '', before);
+    expect(project.next()).not.toContain(feedbackCommand);
+  }
+  project.write('plans/rigging.md', 'Keep the painted view and hold the hips still. Use no physics.\n');
+  propose();
+  const proposals = ((project.read('project.json').interview as JsonObject).step_plans as JsonObject[])
+    .filter(plan => plan.step === 'rigging');
+  expect(proposals).toHaveLength(2);
+  expect(proposals[0]?.sha256).not.toBe(proposals[1]?.sha256);
+  expect(proposals[0]?.feedback).toEqual(replied ? [expect.objectContaining({ owner_words: words })] : []);
+  expect(proposals[1]?.feedback).toEqual([]);
+  const after = project.next();
+  if (replied) expect(after).not.toContain(feedbackCommand);
+  else {
+    expect(after).toContain(`--sha256 ${proposals[1]?.sha256}`);
+    console.log('NO_REPLY_NEXT_SHA256', sha256(after.replaceAll(project.dir, '<project>')));
+  }
+});
 
 function rigMove(project: ReturnType<typeof riggingProject>) {
   const before = readFileSync(join(project.dir, 'project.json'));

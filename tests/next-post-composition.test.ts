@@ -353,7 +353,8 @@ function recordCandidateRigAndStageMotion(dir: string, at: number, physics: bool
   // Keep the real compose and render quick with a one-second loop.
   const idle = obj(config.motion);
   idle.duration = 1;
-  obj(arr(idle.tracks)[0]).period = 1;
+  // The translated torso still has to clear Parts' visible-breath check.
+  Object.assign(obj(arr(idle.tracks)[0]), { period: 1, amp: 2 });
   if (physics) {
     obj(arr(config.bones)[0]).tip = [64, 16];
     config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0, wind: 0.1 }];

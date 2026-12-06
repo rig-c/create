@@ -1742,7 +1742,7 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
   const sections = ['bones', 'meshes', 'regions', 'motion'].filter(field => spec?.[field] === undefined);
   if (sections.length > 0) {
     const destination = separate ? 'that rig config' : 'a separate rig config';
-    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in ${destination}, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map.${separate ? '' : ' Use that file for rig --config.'}`);
+    steps.push(`Draft ${sections.join(', ')} with rig-parts propose from the recorded Parts and source painting. Run the proposal without --write-config. Review proposal.json against render/landmarks.png, then include all four sections (bones, meshes, regions and motion) in ${destination}, keeping at least one bone and both motion.duration and motion.tracks, and using {} for an unused meshes or regions map. Keep referenced bones and chains. Drop unused chains and unplanned motion or physics. Copy proposed_rig_scale and plan-required limbs, constraints or turn. Leave notes and proposed motion_seams in the proposal. Preserve recorded assembly settings.${separate ? '' : ' Use that file for rig --config.'}`);
   }
   if (draftPhysics) {
     const cloth = separate ? '--cloth' : `--cloth ${shellWord(config)}`;

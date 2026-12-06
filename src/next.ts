@@ -751,7 +751,10 @@ function stepPlanQuestions(dir: string, project: JsonObject, stageItems: Item[],
   const moves = PLAN_STEPS.filter(step => steps.has(step)).map((step): NextMove => ({
     role: 'agent', field: 'interview.step_plans', awaits: `interview.step_plans[step=${step}]`,
     command: `rig-create plan propose ${step} ${shellWord(dir)} --file '<plans/${step}.md>' --by agent`,
-    act: `write one ${step} plan for the whole figure: what you will do and why, in the owner's language. Propose it at once and talk the direction through in chat or Review comments; record what the person says with plan feedback. Feedback is discussion, not a gate`,
+    act: `write one ${step} plan for the whole figure: what you will do and why, in the owner's language. Propose it at once and talk the direction through in chat or Review comments; record what the person says with plan feedback. Feedback is discussion, not a gate`
+      + (currentPath && step === 'motion'
+        ? '. For a rig with a tagged torso, plan a visible chest breath in the idle (a translate track on the bone that moves the torso), since the rig check requires it and offers no waiver.'
+        : ''),
     unanswered_by_record: `interview.step_plans[step=${step}]`,
   }));
   return { questionItems, moves: [...moves, ...values] };

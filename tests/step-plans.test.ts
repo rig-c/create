@@ -871,6 +871,11 @@ test('#1054 a fresh project records current parts and advances with a retained c
   expect(arrived.refusals.map(({ code, path }) => [code, path])).toEqual(
     ['bones', 'meshes', 'constraints', 'turn', 'motion'].map(id => ['INTERVIEW_INCOMPLETE', `interview.waypoints[${id}].guide`]),
   );
+  const planMoves = next().moves.filter(move => move.command?.startsWith('rig-create plan propose '));
+  const motion = planMoves.find(move => move.awaits === 'interview.step_plans[step=motion]');
+  expect(motion?.act).toContain('plan a visible chest breath in the idle (a translate track on the bone that moves the torso)');
+  expect(motion?.act).toContain('the rig check requires it and offers no waiver.');
+  expect(planMoves.filter(move => move.act?.includes('visible chest breath'))).toEqual([motion!]);
   const words = join(root, 'parts-approval.txt');
   writeFileSync(words, 'Approve the synthetic parts.\n');
   testClock.set(testClock.now() + 1000);

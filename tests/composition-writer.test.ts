@@ -222,7 +222,8 @@ test.each(['without wind', 'with wind'])('#1574 pending Other on a compose quest
   execute(scene!.command!);
   const character = obj(arr(f.read(String(f.source().path)).characters)[0]);
   expect(character.offset).toEqual([2, 0]);
-  expect(character.with_idle).toEqual(wind ? { wind: 1 } : undefined);
+  if (wind) expect(character.with_idle).toEqual({ wind: 1 });
+  else expect(character.with_idle).toBeUndefined();
 });
 
 test('composition writer quotes exact recorded chat and retains manual and prior generated inputs across a re-pick', () => {

@@ -1,8 +1,10 @@
-import { expect, test } from 'bun:test';
+import { queryScenePlacement } from '@rig-c/parts/scene-placement';
+import { beforeAll, describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import { EXAMPLE_NOW } from '../scripts/example-time.ts';
+import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
 import { checkProject } from '../src/check.ts';
 import { interviewAnswerCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { choiceVerbatim, optionContext } from '../src/choices.ts';
@@ -10,7 +12,7 @@ import { outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { COMPOSE_CHECK_PATH, CURRENT_DIRECTION_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
-import { nextProject } from '../src/next.ts';
+import { nextProject, type NextReport } from '../src/next.ts';
 import { planCommand } from '../src/plan-writers.ts';
 import { CURRENT_SCENE_PATH } from '../src/scene.ts';
 import { sceneCommand } from '../src/scene-writers.ts';
@@ -25,6 +27,88 @@ const optionPath = 'evidence/interview/post_composition.json';
 const words = '  이번에는 중앙으로 해 주세요.\nUse the centered take.\n';
 const example = resolve(import.meta.dir, '../templates/example-current');
 const atCli = join(import.meta.dir, 'cli-at.ts');
+
+describe('#1598 next guides a writer-produced composition', () => {
+  const root = tempDir('rig-create-placement-walk-', { scope: 'suite' });
+  const bin = join(root, 'bin');
+  let pendingProject: string;
+
+  beforeAll(() => {
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'rig-create'), '#!/bin/sh\nexec "$CREATE_TEST_BUN" "$CREATE_TEST_CLI" "$CREATE_TEST_AT" "$@"\n', { mode: 0o700 });
+    pendingProject = generateExampleCurrent(join(root, 'seed'), 'post_composition');
+  }, 150_000);
+
+  function pick(name: string, y: number) {
+    const dir = join(root, name);
+    cpSync(pendingProject, dir, { recursive: true });
+    let now = EXAMPLE_NOW;
+    const read = (path: string): JsonObject => JSON.parse(readFileSync(join(dir, path), 'utf8'));
+    const invoke = (argv: string[]) => {
+      const child = Bun.spawnSync(argv, {
+        cwd: dir, stdout: 'pipe', stderr: 'pipe', timeout: 20_000,
+        env: { ...process.env, CREATE_TEST_BUN: process.execPath, CREATE_TEST_CLI: atCli,
+          CREATE_TEST_AT: new Date(now).toISOString(), PATH: [bin, process.env.PATH ?? ''].join(delimiter) },
+      });
+      expect(child.exitCode, `${argv.join(' ')}\n${child.stdout}\n${child.stderr}`).toBe(0);
+      return child.stdout.toString();
+    };
+    const execute = (command: string) => { invoke(['sh', '-c', command]); now += 1000; };
+    const next = () => JSON.parse(invoke(['rig-create', 'next', dir, '--json'])) as NextReport;
+    const offered = (predicate: (command: string) => boolean) => {
+      const report = next();
+      const move = report.moves.find(row => row.command && predicate(row.command));
+      expect(move?.command, JSON.stringify(report)).toBeString();
+      return move!.runnable_command ?? move!.command!;
+    };
+    if (y !== 0) {
+      const set = read(optionPath);
+      set.id = 'placement-crop';
+      set.drafted_at = new Date(now).toISOString();
+      set.context = optionContext(read('project.json'), 'post-interview', now, dir);
+      const option = arr(obj(arr(set.asks)[0]).options).map(obj).find(row => row.id === 'keep')!;
+      obj(obj(obj(option.fragment).compose).character).offset = [0, y];
+      const path = 'evidence/interview/placement-crop.json';
+      writeFileSync(join(dir, path), JSON.stringify(set));
+      invoke(['rig-create', 'interview-options', 'post_composition', dir, '--file', path]);
+      now += 1000;
+    }
+    writeFileSync(join(dir, 'scratch/placement-pick.txt'), 'Use the first offered position.\n');
+    execute(offered(command => command.includes('interview-answer post_composition')
+      && command.includes('post_composition=<option-id>'))
+      .replace('<option-id>', 'keep').replace('<words file>', 'scratch/placement-pick.txt')
+      .replace('<owner>', 'owner').replace('<operator>', 'agent').replace('<ISO date>', new Date(now).toISOString()));
+    execute(offered(command => command.includes('plan add composition')));
+    const writer = () => offered(command => command.includes('scene write') && command.includes('--from-composition'));
+    return { dir, execute, next, read, writer, stage: (path: string) => invoke(['rig-create', 'scene', 'stage-compose', dir, '--compose-scene', path]) };
+  }
+
+  test('a crop gets the clipped writer and seals the exact scene Parts says can clip', () => {
+    const project = pick('crop', 60);
+    const writer = project.writer();
+    expect(writer).toEndWith('--from-composition --canvas-clip');
+    project.execute(writer);
+    const source = String(obj(project.read(CURRENT_SCENE_PATH).compose).path);
+    expect(obj(arr(project.read(source).characters)[0]).canvas_clip).toBe(true);
+    expect(project.next().moves.some(row => row.command?.includes(`rig-parts compose --scene ${source} `))).toBe(true);
+    project.stage(source);
+    expect(queryScenePlacement(join(project.dir, source))).toEqual([
+      { id: 'actor', bounds: [0, 60, 128, 188], overflow: true, clip: 'ok' },
+    ]);
+  });
+
+  test('a plain seal for a crop gets the clipped writer before any compose', () => {
+    const project = pick('plain-seal', 60);
+    project.execute(project.writer().replace(/ --canvas-clip$/, ''));
+    const moves = project.next().moves;
+    expect(moves.find(row => row.field === CURRENT_SCENE_PATH)?.command).toEndWith('--from-composition --canvas-clip');
+    expect(moves.some(row => row.command?.includes('rig-parts compose --scene'))).toBe(false);
+  });
+
+  test('an inside pick keeps the plain writer', () => {
+    expect(pick('inside', 0).writer()).toEndWith('--from-composition');
+  });
+});
 
 function fixture(at?: number, historical = false) {
   const dir = join(tempDir(), 'project with spaces');
@@ -423,9 +507,12 @@ test('hand-written scene and intent still seal with the historical rendered choi
   expect(readFileSync(join(f.dir, CURRENT_DIRECTION_PATH))).toEqual(sealed);
 });
 
-test('next offers conditional canvas clipping after a real Parts refusal and preserves occupied staging', () => {
+test('next uses Parts placement before composing and preserves occupied staging after a real refusal', () => {
   const f = fixture();
   f.repick('alternative', 'Use the take with clipping.\n');
+  for (const path of [manualScene, manualIntent]) rmSync(join(f.dir, path));
+  expect(f.next().moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
   expect(f.seal().exit).toBe(0);
   const scene = String(f.source().path);
   const from = 'outputs/direction.next';
@@ -437,25 +524,27 @@ test('next offers conditional canvas clipping after a real Parts refusal and pre
   expect(red.code).toBe(1);
   expect(red.stdout + red.stderr).toContain('SCENE_CHARACTER_INSIDE_CANVAS');
 
-  const retry = (command: string | null) => {
+  const occupied = () => {
     const move = f.next().moves.find(entry => entry.field === 'current.direction');
-    expect(move).toMatchObject({ command });
+    expect(move).toMatchObject({ command: null });
     expect(move?.act).toContain('If Parts reports SCENE_CHARACTER_INSIDE_CANVAS');
     expect(move?.act).toContain('--from-composition --canvas-clip');
     return move;
   };
-  const composeCommand = expect.stringContaining(`rig-parts compose --scene ${scene} --out ${from}`);
   if (existsSync(join(f.dir, from))) {
     const refused = treeDigest(f.dir);
-    expect(retry(null)?.act).toContain(`Preserve ${from}`);
+    expect(occupied()?.act).toContain(`Preserve ${from}`);
     expect(treeDigest(f.dir)).toEqual(refused);
     renameSync(join(f.dir, from), join(f.dir, 'outputs/direction.refused'));
   }
-  retry(composeCommand);
+  const unoccupied = f.next();
+  expect(unoccupied.moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
+  expect(unoccupied.moves.some(entry => entry.command?.includes('rig-parts compose --scene'))).toBe(false);
   mkdirSync(join(f.dir, from), { recursive: true });
   writeFileSync(join(f.dir, from, 'prior-output'), 'retain this output\n');
   const before = treeDigest(f.dir);
-  expect(retry(null)?.act).toContain(`Preserve ${from}`);
+  expect(occupied()?.act).toContain(`Preserve ${from}`);
   expect(treeDigest(f.dir)).toEqual(before);
   expect(f.seal('--canvas-clip').exit).toBe(0);
   expect(obj(arr(f.read(String(f.source().path)).characters)[0]).canvas_clip).toBe(true);
@@ -503,7 +592,7 @@ test('next prints a runnable scene write for a generated scene after a rig rebui
   expect(existsSync(join(f.dir, manualIntent))).toBe(false);
 });
 
-test('next carries the canvas clipping retry into a composition-only rebuild', () => {
+test('next offers clipped resealing in a composition-only rebuild and preserves occupied staging', () => {
   const f = fixture();
   f.repick('alternative', 'Use the take with clipping.\n');
   expect(f.seal().exit).toBe(0);
@@ -514,12 +603,14 @@ test('next carries the canvas clipping retry into a composition-only rebuild', (
   obj(obj(project.current).motion).at = new Date(f.now - 19_000).toISOString();
   f.put('project.json', project);
   const next = f.next();
-  const move = next.moves.find(entry => entry.field === 'current.direction');
-  const from = /--out (outputs\/direction\.next-[a-f0-9]{64})/.exec(move?.command ?? '')?.[1];
-  expect(from, JSON.stringify(next.moves)).toBeDefined();
-  expect(move?.act).toContain('If Parts refuses, read the failure code in the terminal.');
-  expect(move?.act).toContain('If Parts reports SCENE_CHARACTER_INSIDE_CANVAS');
-  expect(move?.act).toContain('--from-composition --canvas-clip');
+  expect(next.moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
+  expect(next.moves.some(entry => entry.command?.includes('rig-parts compose --scene'))).toBe(false);
+  expect(f.seal('--canvas-clip').exit).toBe(0);
+  const compose = f.next().moves.find(entry => entry.field === 'current.direction');
+  const from = /--out (outputs\/direction\.next-[a-f0-9]{64})/.exec(compose?.command ?? '')?.[1];
+  expect(from, JSON.stringify(next)).toBeDefined();
+  expect(f.seal().exit).toBe(0);
   mkdirSync(join(f.dir, from!), { recursive: true });
   writeFileSync(join(f.dir, from!, 'prior-output'), 'retain this output\n');
   const before = treeDigest(f.dir);

@@ -27,7 +27,7 @@ import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-com
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
 import { boundComposeSeamFps, COMPOSE_CHECK_PATH, COMPOSE_RUN_PATH, composeValueMismatch, CURRENT_DIRECTION_PATH, currentDirectionSource, DIRECTION_MOTION_SEAMS_SINCE, missingComposeRunFinding, missingDirectionMotionSeamsError, readComposedMotionSeams, readComposeSceneInputs } from './current-direction.ts';
-import { composeBuildDestinationProblem, currentComposeBuildMatches } from './scene-stage-compose.ts';
+import { composeBuildDestinationProblem, currentComposeBuildMatches, recordedComposePlacement } from './scene-stage-compose.ts';
 import { currentCompositionChoice, formatCompositionChoiceRef, readComposeRun, refuseComposeChoiceMismatch } from './direction-compose.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { MOTION_SEAMS_REQUEST_SPEC } from './direction-motion-seams.ts';
@@ -2167,11 +2167,24 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   let sealedComposePath: string | undefined;
   const sceneVariant = (resealingRebuiltRig = false) => derivableChoice
     && compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig);
+  const pickedNeedsClip = () => {
+    if (!derivableChoice || derivableChoice.camera_scene) return false;
+    const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
+    if (!model) return false;
+    try {
+      const { bytes } = deriveFixedCompositionScene(dir, project, derivableChoice, model.path, false);
+      return recordedComposePlacement(dir, project, directionJson(bytes, PARTS_SCENE_PATH))?.clip === 'ok';
+    } catch (error) {
+      if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
+      return false;
+    }
+  };
   const fromComposition = (variant: ReturnType<typeof sceneVariant>): NextMove | undefined => {
     if (!variant || variant === 'diverged' || (manualIntent && !(sealedComposePath && isGeneratedCompositionScene(sealedComposePath)))) return;
+    const clip = variant === 'clip' || ((variant === 'absent' || variant === 'fixed') && pickedNeedsClip());
     return {
       role: 'agent', field: CURRENT_SCENE_PATH, awaits: CURRENT_SCENE_PATH,
-      command: variant === 'clip' ? `${compositionWriter} --canvas-clip` : compositionWriter,
+      command: clip ? `${compositionWriter} --canvas-clip` : compositionWriter,
       act: `Seal the Parts scene and direction from the recorded owner pick${choiceNote}. Then run next for the Parts compose command.`,
     };
   };
@@ -2347,6 +2360,9 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   if (composed) {
     if (rebuild) rebuild.green = true;
     return directionRecord ?? currentOutputMove(dir, kind, shellWord);
+  }
+  if (clip && exactChat && input.timing === undefined && recordedComposePlacement(dir, project, input.scene)?.clip === 'ok') {
+    return fromComposition('clip');
   }
   // currentDirectionSource has already validated that the take loops.
   const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0

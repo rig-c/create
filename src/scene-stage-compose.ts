@@ -1,5 +1,8 @@
+import { queryScenePlacement } from '@rig-c/parts/scene-placement';
+import { PartsError } from '@rig-c/parts/src/errors.ts';
 import { PAINTING_IN_RIG_FILE } from '@rig-c/parts/src/parts.ts';
-import { closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, rmdirSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches, stageAdoptedCompose } from './adopted-compose.ts';
 import { asArray, isObject } from './check.ts';
@@ -139,6 +142,38 @@ function verifyBytes(dir: string, path: string, expected: string): Buffer {
   const bytes = read(dir, path);
   if (sha256(bytes) !== expected) fail(path, `bytes differ from recorded SHA256 ${expected}`);
   return bytes;
+}
+
+/** Adapt the recorded inputs to Parts' path-based query without staging anything in the project. */
+export function recordedComposePlacement(dir: string, project: JsonObject, scene: JsonObject) {
+  const characters = asArray(scene.characters);
+  const [actor] = characters;
+  if (!isObject(actor) || characters.length !== 1) return undefined;
+  let scratch: string | undefined;
+  try {
+    const copies = copyPlan(project);
+    const manifest = copies.get('parts.json')!;
+    const parts = verifyBytes(dir, manifest.path, manifest.sha256);
+    const { painting_in_rig: painting } = object(parts, manifest.path);
+    const raster = copies.get(PAINTING_IN_RIG_FILE);
+    if (painting !== undefined && (!isObject(painting) || painting.path !== PAINTING_IN_RIG_FILE || painting.sha256 !== raster?.sha256)) {
+      return undefined;
+    }
+    scratch = mkdtempSync(join(tmpdir(), 'rig-create-placement-'));
+    writeFileSync(join(scratch, 'parts.json'), parts);
+    if (painting !== undefined && raster) {
+      writeFileSync(join(scratch, PAINTING_IN_RIG_FILE), verifyBytes(dir, raster.path, raster.sha256));
+    }
+    const path = join(scratch, 'scene.json');
+    writeFileSync(path, JSON.stringify({ ...scene, characters: [{ ...actor, build: '.' }] }));
+    return queryScenePlacement(path)[0];
+  } catch (error) {
+    if (!(error instanceof SceneError || error instanceof DirectionError || error instanceof PartsError)
+      && !(error instanceof Error && 'code' in error)) throw error;
+    return undefined;
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 function verifySources(dir: string, copies: CopyPlan, adoptedModel?: string): void {

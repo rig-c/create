@@ -423,9 +423,12 @@ test('hand-written scene and intent still seal with the historical rendered choi
   expect(readFileSync(join(f.dir, CURRENT_DIRECTION_PATH))).toEqual(sealed);
 });
 
-test('next offers conditional canvas clipping after a real Parts refusal and preserves occupied staging', () => {
+test('next uses Parts placement before composing and preserves occupied staging after a real refusal', () => {
   const f = fixture();
   f.repick('alternative', 'Use the take with clipping.\n');
+  for (const path of [manualScene, manualIntent]) rmSync(join(f.dir, path));
+  expect(f.next().moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
   expect(f.seal().exit).toBe(0);
   const scene = String(f.source().path);
   const from = 'outputs/direction.next';
@@ -437,25 +440,27 @@ test('next offers conditional canvas clipping after a real Parts refusal and pre
   expect(red.code).toBe(1);
   expect(red.stdout + red.stderr).toContain('SCENE_CHARACTER_INSIDE_CANVAS');
 
-  const retry = (command: string | null) => {
+  const occupied = () => {
     const move = f.next().moves.find(entry => entry.field === 'current.direction');
-    expect(move).toMatchObject({ command });
+    expect(move).toMatchObject({ command: null });
     expect(move?.act).toContain('If Parts reports SCENE_CHARACTER_INSIDE_CANVAS');
     expect(move?.act).toContain('--from-composition --canvas-clip');
     return move;
   };
-  const composeCommand = expect.stringContaining(`rig-parts compose --scene ${scene} --out ${from}`);
   if (existsSync(join(f.dir, from))) {
     const refused = treeDigest(f.dir);
-    expect(retry(null)?.act).toContain(`Preserve ${from}`);
+    expect(occupied()?.act).toContain(`Preserve ${from}`);
     expect(treeDigest(f.dir)).toEqual(refused);
     renameSync(join(f.dir, from), join(f.dir, 'outputs/direction.refused'));
   }
-  retry(composeCommand);
+  const unoccupied = f.next();
+  expect(unoccupied.moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
+  expect(unoccupied.moves.some(entry => entry.command?.includes('rig-parts compose --scene'))).toBe(false);
   mkdirSync(join(f.dir, from), { recursive: true });
   writeFileSync(join(f.dir, from, 'prior-output'), 'retain this output\n');
   const before = treeDigest(f.dir);
-  expect(retry(null)?.act).toContain(`Preserve ${from}`);
+  expect(occupied()?.act).toContain(`Preserve ${from}`);
   expect(treeDigest(f.dir)).toEqual(before);
   expect(f.seal('--canvas-clip').exit).toBe(0);
   expect(obj(arr(f.read(String(f.source().path)).characters)[0]).canvas_clip).toBe(true);
@@ -503,7 +508,7 @@ test('next prints a runnable scene write for a generated scene after a rig rebui
   expect(existsSync(join(f.dir, manualIntent))).toBe(false);
 });
 
-test('next carries the canvas clipping retry into a composition-only rebuild', () => {
+test('next offers clipped resealing in a composition-only rebuild and preserves occupied staging', () => {
   const f = fixture();
   f.repick('alternative', 'Use the take with clipping.\n');
   expect(f.seal().exit).toBe(0);
@@ -514,12 +519,14 @@ test('next carries the canvas clipping retry into a composition-only rebuild', (
   obj(obj(project.current).motion).at = new Date(f.now - 19_000).toISOString();
   f.put('project.json', project);
   const next = f.next();
-  const move = next.moves.find(entry => entry.field === 'current.direction');
-  const from = /--out (outputs\/direction\.next-[a-f0-9]{64})/.exec(move?.command ?? '')?.[1];
-  expect(from, JSON.stringify(next.moves)).toBeDefined();
-  expect(move?.act).toContain('If Parts refuses, read the failure code in the terminal.');
-  expect(move?.act).toContain('If Parts reports SCENE_CHARACTER_INSIDE_CANVAS');
-  expect(move?.act).toContain('--from-composition --canvas-clip');
+  expect(next.moves.find(entry => entry.field === CURRENT_SCENE_PATH)?.command)
+    .toEndWith('--from-composition --canvas-clip');
+  expect(next.moves.some(entry => entry.command?.includes('rig-parts compose --scene'))).toBe(false);
+  expect(f.seal('--canvas-clip').exit).toBe(0);
+  const compose = f.next().moves.find(entry => entry.field === 'current.direction');
+  const from = /--out (outputs\/direction\.next-[a-f0-9]{64})/.exec(compose?.command ?? '')?.[1];
+  expect(from, JSON.stringify(next)).toBeDefined();
+  expect(f.seal().exit).toBe(0);
   mkdirSync(join(f.dir, from!), { recursive: true });
   writeFileSync(join(f.dir, from!, 'prior-output'), 'retain this output\n');
   const before = treeDigest(f.dir);

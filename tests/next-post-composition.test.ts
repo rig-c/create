@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
-import { cpSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
+import { EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { candidateBatchPaths, candidateOptionPaths, CANDIDATE_STORAGE_PATH } from '../src/candidate-storage.ts';
 import { checkProject, collectItems } from '../src/check.ts';
 import { interviewAnswerCommand, interviewDecisionCommand, interviewOptionsCommand } from '../src/choice-writers.ts';
 import { optionContext } from '../src/choices.ts';
@@ -8,6 +10,7 @@ import { sha256 } from '../src/current.ts';
 import { currentCompositionChoice } from '../src/direction-compose.ts';
 import { directionCommand } from '../src/direction-writers.ts';
 import { inputCommand } from '../src/inputs.ts';
+import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { planCommand } from '../src/plan-writers.ts';
@@ -20,6 +23,7 @@ import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER } from '../src/stages.ts';
 import { stepStatusEntry } from '../src/stage-progress.ts';
 import type { JsonObject } from '../src/templates.ts';
+import { CANDIDATE_NOW, CANDIDATE_QUESTION } from './candidate-fixture.ts';
 import { withPublishedCurrentDirection } from './current-direction-publication-fixture.ts';
 import { arr, copyLegacyCurrentExample, obj, step } from './fixtures.ts';
 import { ownerChatArgs, run, tempDir } from './helpers.ts';
@@ -233,7 +237,8 @@ test('#1305 records motion before entering direction, then offers one compositio
   const registrations = ready.moves.filter(move => move.command?.startsWith('rig-create interview-options '));
   expect(registrations.map(move => move.command!.split(' ')[2])).toEqual(['post_composition']);
   expect(registrations[0]?.act).toBe("draft an option-set file for post_composition, then register it for the owner's pick in chat"
-    + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).');
+    + '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
+    + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.');
   expect(ready.moves.some(move => move.field === 'stage')).toBe(false);
 
   const draftText = nextCommand([dir], now + 4).stdout;
@@ -339,6 +344,151 @@ test('#1305 records motion before entering direction, then offers one compositio
   const report = obj(JSON.parse(readFileSync(join(from, 'scene.json'), 'utf8')));
   expect(arr(report.characters)[0]).toMatchObject({ ...placement, bounds: [8, 12, 104, 108], shift: [-8, 20] });
   expect(obj(JSON.parse(readFileSync(join(from, 'check/check.json'), 'utf8'))).PASS).toBe(true);
+}, 30_000);
+
+function recordWindRigAndStageMotion(dir: string, at: number): void {
+  const specs = 'specs/rig';
+  const config = obj(JSON.parse(readFileSync(join(dir, specs, 'config.json'), 'utf8')));
+  const windConfig = `${specs}/wind-config.json`;
+  const animations = 'wind-animations.json';
+  obj(arr(config.bones)[0]).tip = [64, 16];
+  config.constraints = [{ type: 'physics', name: 'body_wind', bone: 'body', rotate: 1, inertia: 0 }];
+  obj(config.motion).animations_from = animations;
+  writeFileSync(join(dir, windConfig), JSON.stringify(config));
+  writeFileSync(join(dir, specs, animations), JSON.stringify({
+    spec: 'rigc-motion/1',
+    animations: { wind: { duration: 4, loop: true, tracks: [
+      { physics: 'body_wind', property: 'wind', keys: [{ t: 0, v: [0] }, { t: 2, v: [1] }, { t: 4, v: [0] }] },
+    ] } },
+  }));
+
+  const produce = (bin: string, args: string[]) => {
+    const result = run([process.execPath, Bun.fileURLToPath(import.meta.resolve(bin)), ...args], dir, {
+      ...process.env,
+      PATH: [dirname(process.execPath), join(import.meta.dir, '../node_modules/.bin'), process.env.PATH].join(delimiter),
+      SOURCE_DATE_EPOCH: EXAMPLE_SOURCE_DATE_EPOCH,
+    });
+    expect(result.code, `${args[0]}: ${result.stdout}\n${result.stderr}`).toBe(0);
+  };
+  const parts = '@rig-c/parts/bin/rig-parts.cjs';
+  const staged = 'outputs/rig.next';
+  produce(parts, ['rig', '--config', windConfig, '--parts', 'outputs/parts/rig', '--out', staged]);
+  produce(parts, ['check', '--rig', staged, '--parts', 'outputs/parts/rig', '--source', 'inputs/painting.png',
+    '--requirements', `${specs}/interview-requirements.json`, '--out', `${staged}/check`,
+    '--page-edges', 'free', '--pack-shape', 'polygon', '--no-extremes']);
+  expect(recordCommand(['rig', dir, '--from', staged, '--config', windConfig], at).exit).toBe(0);
+  produce('@rig-c/core/bin/rigc', ['render', '--candidate', 'outputs/rig/check/build', '--out', 'outputs/motion.next',
+    '--animation', 'idle', '--fps', '1', '--max', '32', '--poser', 'core', '--loop-seam-bar', '8,0', '--loop-seam-cap', '12']);
+}
+
+test.each(['nonphysics', 'physics'] as const)('#1573 %s scale-1 offset drafts open and reuse real candidate previews', async variant => {
+  const { dir: copy } = motionProject();
+  const dir = realpathSync(copy);
+  const now = CANDIDATE_NOW;
+  const wind = variant === 'physics';
+  if (wind) recordWindRigAndStageMotion(dir, now - 5);
+  else renameSync(join(dir, 'outputs/motion'), join(dir, 'outputs/motion.next'));
+  expect(recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now - 4).exit).toBe(0);
+  expect(stepStatusCommand(['motion', 'done', dir, '--by', 'agent'], now - 3).exit).toBe(0);
+  expect(advanceCommand(['direction', dir], now - 2).exit).toBe(0);
+  const plan = 'plans/direction.md';
+  writeFileSync(join(dir, plan), 'Keep the camera fixed and adjust the framing with an offset.\n');
+  expect(planCommand(['propose', 'direction', dir, '--file', plan, '--by', 'agent'], now - 1).exit).toBe(0);
+
+  const draft = nextProject(dir, now);
+  const registration = draft.moves.find(move => move.command?.startsWith(`rig-create interview-options ${CANDIDATE_QUESTION} `));
+  expect(registration?.act).toContain('Keep fragment.compose.character.scale at 1');
+  expect(draft.post_composition_physics_clips ?? []).toEqual(wind
+    ? [{ name: 'wind', duration: 4, constraints: ['body_wind'], constraint_count: 1 }] : []);
+  expect(draft.post_option_context).toBeDefined();
+  const set = obj(JSON.parse(readFileSync(join(dir, 'evidence/interview/post_composition.json'), 'utf8')));
+  set.id = 'unit-scale-offset';
+  set.drafted_at = iso(now);
+  set.context = draft.post_option_context!;
+  const options = arr(obj(arr(set.asks)[0]).options).map(obj);
+  const keep = options.find(option => option.id === 'keep')!;
+  const alternative = options.find(option => option.id === 'alternative')!;
+  const offset = [8, 12];
+  const alternativeOffset = [4, 8];
+  obj(obj(keep.fragment).compose).character = { scale: 1, offset, ...(wind ? { with_idle: { wind: 1 } } : {}) };
+  if (wind) {
+    // Both value options must declare the bound wind clip; keep both previews valid at unit scale.
+    obj(obj(alternative.fragment).compose).character = { scale: 1, offset: alternativeOffset, with_idle: { wind: false } };
+  } else {
+    // The second value remains a framing choice, but does not need a Parts preview in this control.
+    alternative.fragment = { scene: { background: { path: 'inputs/background.png', rect: { x: -64, y: 0, width: 128, height: 128 } } } };
+  }
+  const setPath = 'evidence/interview/unit-scale-offset.json';
+  writeFileSync(join(dir, setPath), JSON.stringify(set));
+  expect(JSON.parse(interviewOptionsCommand([CANDIDATE_QUESTION, dir, '--file', setPath], now))).toMatchObject({ path: setPath });
+
+  const offered = (JSON.parse(nextCommand([dir, '--json'], now).stdout) as NextReport).moves
+    .find(move => move.command?.startsWith('rig-create candidate open '))?.command;
+  if (!offered) throw Error('next did not print a candidate open command');
+  const cli = [process.execPath, SOURCE_CONDITION_FLAG, join(import.meta.dir, 'cli-at.ts'), iso(now)].map(shellWord).join(' ');
+  const command = offered.replace(/^rig-create /, `${cli} `).replace("'<reviewer>'", 'owner');
+  const open = (timeout?: number) => Bun.spawn(['/bin/sh', '-c', `exec ${command}`], {
+    cwd: dir, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', timeout,
+  });
+
+  const recordPath = join(dir, 'project.json');
+  const before = readFileSync(recordPath);
+  const storage = join(dir, CANDIDATE_STORAGE_PATH);
+  const host = open();
+  const startup = setTimeout(() => host.kill(), 22_000);
+  const hostStderr = new Response(host.stderr).text();
+  const reader = host.stdout.getReader();
+  const decoder = new TextDecoder();
+  const count = wind ? 2 : 1;
+  let links = '';
+  try {
+    while (links.split('\n').length <= count) {
+      const chunk = await reader.read();
+      if (chunk.done) throw Error(`initial candidate open exited ${await host.exited}: ${await hostStderr}`);
+      links += decoder.decode(chunk.value, { stream: true });
+    }
+    // The first open prints while holding the batch lock, then stays alive as the preview host.
+    while (existsSync(join(storage, '.lock'))) {
+      if (host.exitCode !== null || host.signalCode !== null) throw Error(`candidate host stopped: ${await hostStderr}`);
+      await Bun.sleep(10);
+    }
+    clearTimeout(startup);
+    for (const line of links.trimEnd().split('\n')) {
+      const url = new URL(line.slice(line.lastIndexOf(' ') + 1));
+      expect(url.protocol).toBe('http:');
+      expect(url.hostname).toBe('127.0.0.1');
+      const response = await fetch(url, { signal: AbortSignal.timeout(1_000) });
+      await response.body?.cancel();
+      expect(response.status).toBe(200);
+    }
+    const rows = candidateBatchPaths(storage).flatMap(candidateOptionPaths);
+    expect(rows).toHaveLength(count);
+    for (const row of rows) {
+      const { optionId } = obj(JSON.parse(readFileSync(join(row, 'package/candidate.json'), 'utf8')));
+      expect(['keep', ...(wind ? ['alternative'] : [])]).toContain(String(optionId));
+      const scene = obj(JSON.parse(readFileSync(join(row, 'camera-free.scene.json'), 'utf8')));
+      const placed = optionId === 'keep' ? offset : alternativeOffset;
+      expect(arr(scene.characters)).toEqual([expect.objectContaining({
+        scale: 1, offset: placed,
+        ...(wind ? { with_idle: { wind: optionId === 'keep' ? 1 : false } } : {}),
+      })]);
+      const report = obj(JSON.parse(readFileSync(join(row, 'producer/scene.json'), 'utf8')));
+      expect(arr(report.characters)).toEqual([expect.objectContaining({ offset: placed })]);
+      expect(obj(JSON.parse(readFileSync(join(row, 'producer/check.json'), 'utf8'))).PASS).toBe(true);
+    }
+
+    const reuse = open(5_000);
+    const [exit, stdout, stderr] = await Promise.all([reuse.exited, new Response(reuse.stdout).text(), new Response(reuse.stderr).text()]);
+    expect(exit, stderr).toBe(0);
+    expect(stdout).toBe(links);
+    expect(host.exitCode).toBeNull();
+    expect(readFileSync(recordPath)).toEqual(before);
+  } finally {
+    clearTimeout(startup);
+    reader.releaseLock();
+    if (host.exitCode === null && host.signalCode === null) host.kill();
+    await Promise.all([host.exited, hostStderr]);
+  }
 }, 30_000);
 
 test('#1487 the relayed pick checks the latest direction plan and all named inputs before writing', () => {

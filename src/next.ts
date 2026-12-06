@@ -636,6 +636,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
       } else {
         const placement = item.id === CURRENT_POST_QUESTION
           ? '. Set fragment.compose.character.offset to [x, y] in pixels from the top-left of the output canvas sized by fragment.compose.canvas, placing the character rig stage’s top-left there (x right, y down).'
+            + ' Keep fragment.compose.character.scale at 1 because compose may refuse other scales, and if the owner asks to resize the character in frame, explain that this release has no supported resize and offer an offset adjustment.'
           : '';
         moves.push({
           role: 'agent',

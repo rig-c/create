@@ -10,7 +10,7 @@
   ],
   "producer": {
     "name": "@rig-c/parts",
-    "version": "2.79.0"
+    "version": "2.79.1"
   },
   "op": {
     "cmd": "rig",

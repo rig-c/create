@@ -1,6 +1,6 @@
 {
  "spec": "rig-compose-run/1",
- "parts_version": "2.79.0",
+ "parts_version": "2.79.1",
  "scene": {
   "path": "specs/direction/compose-scene.json",
   "sha256": "6bcd155f803ed798444df4847397311bc886f38fbbcae9edb22867914b1c7106"

@@ -25,8 +25,11 @@ export const COMPOSE_WIND_COMMAND = "rig-parts compose --scene '<Parts-scene.jso
 
 export const COMPOSE_WIND_GUIDANCE =
   'Use physicsOnlyClips from @rig-c/parts/physics-clips on the parsed source rig motion.json for each clip name, duration and constraints. '
-    + 'Declare each clip in characters[0].with_idle by source name. To try playing a clip whose count is unknown, start with a count of 1 in the intended scene. '
-    + `Run the normal Parts compose from the project folder:\n    ${COMPOSE_WIND_COMMAND}\n`
+    + 'Declare each clip in characters[0].with_idle by source name. To try playing a clip whose count is unknown, start with a count of 1 in the intended Parts scene. '
+    + 'Save that scene inside the project. If the project has a current.rig record, set characters[0].build to a separate staging folder relative to the scene, '
+    + 'for example wind-trial-character for scratch/wind-trial.scene.json. From the project folder, stage the recorded Parts and rig files for that scene:\n'
+    + "    rig-create scene stage-compose --compose-scene '<Parts-scene.json>'\n"
+    + `Run the normal Parts compose from the project folder with the same scene and a fresh output folder:\n    ${COMPOSE_WIND_COMMAND}\n`
     + 'At scale 1, a numeric count whose played length differs from the idle produces SCENE_WITH_IDLE_DURATION. '
     + 'For full tiling advice, start with scene.animations.idle.duration set to the source idle period and leave the repeat fields unset. '
     + 'When Parts prints a tiled solution, copy characters[0].with_idle.<clip>, characters[0].idle_repeats, scene.repeats.idle and scene.animations.idle.duration into '

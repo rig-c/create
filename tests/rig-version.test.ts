@@ -1536,6 +1536,11 @@ describe('#514 producer depth bindings in frozen registration reader', () => {
       expect(move?.act).toContain('--groups head');
       expect(move?.act).toContain('turn.body');
       expect(move?.act).toContain('DEPTH_GROUP_LEFT_OUT');
+      expect(move?.act).toContain('If you are keeping that registered rig, use the note route below.');
+      expect(move?.act).toContain('this is not a complete current-rig recording route');
+      expect(move?.act).toContain('pending (or no stored status) goes to in-progress');
+      expect(move?.act).toContain('in-progress or a legacy at-checkpoint goes to done');
+      expect(move?.act).toContain('rig-create step-status --help');
       obj(arr(obj(project.plan).steps).map(obj).find(s => s.id === 'turn')).status = 'done';
       expect(turnExtraGroupMoves(dir, project)).toEqual([]);
       expect(codes(dir, project)).toHaveLength(1);

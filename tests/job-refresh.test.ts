@@ -455,12 +455,30 @@ async function reviewedMeshPreview(verdict: 'approved' | 'changes-requested') {
 }
 
 test('#712A model-less rigging changes-requested feeds the next draft', async () => {
-  const { root, opening, act, evidence } = await reviewedMeshPreview('changes-requested');
+  const { root, opening, act, evidence, manifestPath } = await reviewedMeshPreview('changes-requested');
   const next = nextProject(root, testClock.now());
   const feedback = next.moves.find(move => move.field === `drafts[${MESH_DRAFT}]` && move.role === 'agent');
   expect(feedback?.command).toBeNull();
   expect(feedback?.act).toContain(String(evidence.path));
   expect(feedback?.act).toContain(String(evidence.sha256));
+
+  // Mutate only the retained view manifest, not the draft record or the saved act.
+  const file = join(root, manifestPath);
+  const manifest = readFileSync(file);
+  const record = readFileSync(join(root, 'project.json'));
+  writeFileSync(file, Buffer.concat([manifest, Buffer.from(' ')]));
+  try {
+    const result = await cli(root, ['next', root, '--json']);
+    expectExit0(result);
+    const stale = (JSON.parse(result.stdout) as NextReport).moves.find(move => move.field === `drafts[${MESH_DRAFT}]`);
+    expect(stale).toMatchObject({ role: 'agent', awaits: `drafts[${MESH_DRAFT}]`, command: null });
+    expect(stale?.act).toContain('REVIEW_ACT_SOURCE_STALE');
+    expect(stale?.act).toContain('normally outputs/parts.next');
+    expect(stale?.act).toContain('assembly config named by its run.json');
+    expect(readFileSync(join(root, 'project.json'))).toEqual(record);
+  } finally {
+    writeFileSync(file, manifest);
+  }
 
   const id = 'mesh-revision';
   const before = read(root);

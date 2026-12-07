@@ -1461,7 +1461,7 @@ test('job acts asks for a working config only in the numbered chest comment comm
   const command = `rig-create comment --from-review synthetic-act ${shellWord(root)}`;
   expect(numbered?.args).toEqual(['comment', root, '--from-review', base.actId]);
   expect(numbered?.command).toBe(current?.command);
-  expect(numbered?.runnable_command).toBe(`${command} --config '<project-relative working config>'`);
+  expect(numbered?.runnable_command).toBe(`${command} --config '<project-relative editable copy of numbered rig registration.config_source matching its SHA-256 before edits>'`);
   expect(current?.runnable_command).toBe(command);
 });
 

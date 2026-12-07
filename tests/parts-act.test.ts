@@ -24,7 +24,7 @@ import { OWNER_CHAT_SOURCE } from '../src/owner-chat.ts';
 import { latestPartsApproval } from '../src/structure.ts';
 import { diffClassesCommand } from '../src/diff-classes.ts';
 import { derivedCommand } from '../src/prepared-inputs.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, nextProject, type NextReport } from '../src/next.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { assertPartsActSource, partsActDraftHash, partsActFindings } from '../src/parts-act.ts';
@@ -299,6 +299,41 @@ test('an uncovered part edit leaves step completion runnable and historical part
   const act = await submit(root, host);
   expect(ingestSyntheticFetch(root, act).exit).toBe(0);
   expect(findings()).toEqual([]);
+
+  // Reuse the same part bytes and put the new derived event after the retained verdict.
+  const prior = read(root);
+  const retained = (prior.review_acts as JsonObject[]).at(-1)!;
+  const verdictAt = Date.parse(decodeReviewAct(String(retained.bytes), 'parts-verdict').at);
+  const later = verdictAt + 1_000;
+  const now = later + 1;
+  const edit = derivedCommand(['add', root, '--source', 'inputs/painting.png', '--file', 'derived/drafts/chain/input/parts/torso.png',
+    '--operation', 'repeat synthetic part edit', '--json'], later);
+  expect(edit.exit).toBe(0);
+  const event = JSON.parse(edit.stdout) as JsonObject;
+  const first = (prior.derived as JsonObject[])[0]!;
+  expect(event).toMatchObject({ path: first.path, sha256: first.sha256, at: new Date(later).toISOString() });
+  const stored = read(root);
+  expect(stored.derived).toEqual([first, event]);
+  expect(recordedPartsVerdict(root, stored, 'chain').partsFile).toBe(join(root, 'derived/drafts/chain/input/parts.json'));
+
+  const before = readFileSync(join(root, 'project.json'));
+  const checked = checkProject(root, undefined, { now, readOnly: true, rawStageReport: true });
+  expect(checked).toMatchObject({ stage: 'parts-review', effective_stage: 'parts-review', refusals: [] });
+  const code = 'PART_EDIT_UNCOVERED';
+  const field = 'derived[1]';
+  const holes = checked.holes?.filter(finding => finding.code === code) ?? [];
+  expect(holes).toEqual([expect.objectContaining({
+    code, path: field, message: expect.stringContaining('record parts --from <producer out> --config <rig config>'),
+  })]);
+  const result = nextCommand([root, '--json'], now);
+  expect(result.exit).toBe(0);
+  const report = JSON.parse(result.stdout) as NextReport;
+  expect(report.refusals).toContainEqual(expect.objectContaining({ code, field, message: holes[0]!.message }));
+  const move = report.moves.find(row => row.field === field);
+  expect(move).toMatchObject({ role: 'agent', awaits: field, command: null });
+  expect(move?.act).toContain('normally outputs/parts.next');
+  expect(move?.act).toContain('assembly config named by its run.json');
+  expect(readFileSync(join(root, 'project.json'))).toEqual(before);
 }, MULTI_SPAWN_TIMEOUT_MS);
 
 for (const verdict of ['approved', 'changes-requested'] as const) {

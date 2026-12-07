@@ -10,6 +10,7 @@ import { COMPOSE_REFUSAL_PATH } from '../src/compose-refusal.ts';
 import { hasNumberedOutputs, outputSetHash, sha256, treeFiles } from '../src/current.ts';
 import { COMPOSE_RUN_PATH } from '../src/current-direction.ts';
 import { directionCommand } from '../src/direction-writers.ts';
+import { MOTION_LOOP_SEAM_POLICY_PATH } from '../src/motion-loop-seam.ts';
 import { formatNext, nextProject } from '../src/next.ts';
 import { advanceCommand } from '../src/progress-writers.ts';
 import { recordCommand } from '../src/record.ts';
@@ -163,12 +164,14 @@ function prepare(dir: string) {
 }
 
 function create(dir: string, now: number, ...args: string[]): string {
+  return createWithExit(dir, now, 0, ...args).stdout.toString();
+}
+
+function createWithExit(dir: string, now: number, expected: number, ...args: string[]) {
   const command = [process.execPath, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString(), ...args];
   const result = Bun.spawnSync(command, { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
-  if (result.exitCode !== 0) {
-    throw new Error(`${command.map(arg => JSON.stringify(arg)).join(' ')} exited ${result.exitCode}\n${result.stdout}${result.stderr}`);
-  }
-  return result.stdout.toString();
+  expect(result.exitCode, `${command.map(arg => JSON.stringify(arg)).join(' ')}\n${result.stdout}${result.stderr}`).toBe(expected);
+  return result;
 }
 
 test('a strength-only rebuild carries timing, verifies the pair through real Parts compose, then records direction', () => {
@@ -690,10 +693,39 @@ function buildWindPrefix() {
   cli('scene', 'write', '.', '--compose-scene', scenePath);
   cli('direction', 'write', '.', '--file', intentPath);
   cli('scene', 'stage-compose', '.', '--compose-scene', scenePath);
+  // #1550 row 4: read the recorded wind rig with no optional seam budget.
+  const budget = join(dir, MOTION_LOOP_SEAM_POLICY_PATH);
+  const heldBudget = `${budget}.held`;
+  renameSync(budget, heldBudget);
+  try {
+    const offered = JSON.parse(create(dir, clock.now, 'next', '.', '--json')) as ReturnType<typeof nextProject>;
+    const compose = offered.moves.find(move => move.field === 'current.direction' && move.role === 'producer');
+    expect(compose).toMatchObject({
+      command: expect.stringContaining(`rig-parts compose --scene ${scenePath} --out outputs/direction.next `),
+      act: expect.stringContaining('Fill <periods> with a positive whole number of idle cycles, such as 3. See rig-parts build --help.'),
+    });
+  } finally {
+    renameSync(heldBudget, budget);
+  }
   const request = 'outputs/direction.next.motion-seams-request.json';
   writeFileSync(join(dir, request), `${idleSeamRequest}\n`);
   produce(dir, partsCli, 'compose', '--scene', scenePath, '--out', 'outputs/direction.next', ...seamFlags, '--motion-seams', request);
-  cli('record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', directionPath);
+  // #1550 row 7: the first compose still cites the legacy pick written before any rig replacement.
+  const stagedScene = 'outputs/direction.next/scene.json';
+  const stagedSceneFile = join(dir, stagedScene);
+  const originalScene = readFileSync(stagedSceneFile);
+  const staged = read(stagedScene);
+  obj(arr(staged.characters)[0]).idle_duration = 2;
+  writeFileSync(stagedSceneFile, JSON.stringify(staged));
+  const directionRecord = ['record', 'direction', '.', '--from', 'outputs/direction.next', '--direction', directionPath];
+  try {
+    const refused = createWithExit(dir, clock.now, 1, ...directionRecord);
+    expect(refused.stderr.toString()).toMatch(/DIRECTION_COMPOSE_DURATION:.*post_timing.seconds=1.*report.characters\[0\].idle_duration=2/);
+    expect(refused.stderr.toString()).toContain('--sha256 <sha256 printed by interview-options for this set>');
+  } finally {
+    writeFileSync(stagedSceneFile, originalScene);
+  }
+  cli(...directionRecord);
   return { dir, now: clock.now, firstComposition, outputs: treeFiles(dir, 'outputs') };
 }
 

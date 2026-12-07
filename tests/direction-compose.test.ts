@@ -54,7 +54,7 @@ test('DIRECTION_COMPOSE_DURATION names the mismatched tiled source period and th
     return readDirection(f.dir, f.load(), 2, true);
   }).toThrow(expect.objectContaining({
     code: 'DIRECTION_COMPOSE_DURATION',
-    message: expect.stringMatching(/post_timing.seconds=4.*report.characters\[0\]\.idle_duration=5.*rig-create interview-options post_timing.*rig-create interview-answer post_timing.*--owner-chat.*rig-create record direction --from <compose-output> --direction specs\/direction\/direction.json/),
+    message: expect.stringMatching(/post_timing.seconds=4.*report.characters\[0\]\.idle_duration=5.*rig-create interview-options post_timing.*rig-create interview-answer post_timing.*--sha256 <sha256 printed by interview-options for this set>.*--owner-chat.*direction write --file <retained direction intent JSON with the corrected take and citations>.*rig-create record direction --from <compose-output> --direction specs\/direction\/direction.json/),
   }));
 });
 

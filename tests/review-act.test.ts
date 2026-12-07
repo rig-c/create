@@ -2045,7 +2045,7 @@ test.each(['numbered', 'adopted'] as const)('#1043 applies a chest comment on th
   }
   const result = shown === undefined
     ? await ingest(['--config', workingConfig])
-    : await invoke(['/bin/sh', '-c', `rig-create() { ${entry.map(shellWord).join(' ')} "$@"; }\n${shown} --json`]);
+    : await invoke(['/bin/sh', '-c', `${shown.replace(/^rig-create(?= )/, () => entry.map(shellWord).join(' '))} --json`]);
   expect(result.exit, result.stderr).toBe(0);
   const out = JSON.parse(result.stdout);
   expect(out.warnings?.map((w: { code: string }) => w.code) ?? []).not.toContain('COMMENT_CARRIER_UNSUPPORTED');

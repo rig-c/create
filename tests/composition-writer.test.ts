@@ -149,14 +149,15 @@ describe('#1598 next guides a writer-produced composition', () => {
     const field = `inputs[path=${plate}]`;
     const registration = () => project.next().moves.find(move => move.field === field);
     const move = registration();
-    expect(move).toMatchObject({
-      role: 'agent', awaits: field,
-      command: expect.stringContaining(`input add ${plate} `),
-      act: expect.stringContaining("Fill <origin> with the name of the plate's source asset or provider, or describe how you made it."),
-    });
+    if (move?.command == null) throw new Error(`next did not offer input registration for ${plate}`);
+    const { command, runnable_command: runnable, act } = move;
+    expect(move.role).toBe('agent');
+    expect(move.awaits).toBe(field);
+    expect(command).toContain(`input add ${plate} `);
+    expect(command).toEndWith(" --origin '<origin>'");
+    expect(act).toContain("Fill <origin> with the name of the plate's source asset or provider, or describe how you made it.");
     const origin = 'Alternate copy of the synthetic backdrop from Parts assemble.';
-    expect(move?.command).toEndWith(" --origin '<origin>'");
-    project.execute((move!.runnable_command ?? move!.command!).replace("'<origin>'", `'${origin}'`));
+    project.execute((runnable ?? command).replace("'<origin>'", `'${origin}'`));
     expect(arr(project.read('project.json').inputs)).toContainEqual(expect.objectContaining({
       path: plate, origin, sha256: sha256(readFileSync(join(project.dir, plate))),
     }));

@@ -35,7 +35,7 @@ function project() {
   const shown = (command: string) => {
     testClock.set(testClock.now() + 1000);
     const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
-    return clean(run(['/bin/sh', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], dir, env));
+    return clean(run(['/bin/sh', '-c', command.replace(/^rig-create(?= )/, () => entry)], dir, env));
   };
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8'));
   const next = () => {

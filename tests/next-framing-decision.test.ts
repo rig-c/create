@@ -149,7 +149,7 @@ test('#1550 the writer-produced Auto pick offers a JSON fragment file path', () 
     .replace(shellWord(`${QUESTION}=<json>`), shellWord(`${QUESTION}=${fragment}`));
   testClock.set(testClock.now() + 1000);
   const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
-  const written = run(['/bin/sh', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], dir, env);
+  const written = run(['/bin/sh', '-c', command.replace(/^rig-create(?= )/, () => entry)], dir, env);
   expect(written.code, written.stderr).toBe(0);
   expect(JSON.parse(written.stdout)).toMatchObject({
     reasoning: rationale, covers: QUESTION, fragments: [{ ask: QUESTION, fragment: 'character.idle' }], value: 'character.idle',

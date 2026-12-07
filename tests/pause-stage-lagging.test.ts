@@ -55,7 +55,7 @@ test.each([
   const command = pausedMove!.command!.replace("'<who>'", 'owner').replace("'<file>'", shellWord(resumePath));
   testClock.set(now += 1000);
   const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
-  const resumed = spawn(['/bin/sh', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], dir, process.env as Record<string, string>);
+  const resumed = spawn(['/bin/sh', '-c', command.replace(/^rig-create(?= )/, () => entry)], dir, process.env as Record<string, string>);
   expect({ code: resumed.code, stderr: resumed.stderr }).toEqual({ code: 0, stderr: '' });
   expect(read()).toEqual({
     ...before,

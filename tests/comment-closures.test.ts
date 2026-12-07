@@ -1235,7 +1235,7 @@ test.each(['anchored', 'mixed'] as const)('#1543 %s comments require an owner re
   const command = moves[1]!.command!.replace(/'<(?:reason|owner|file|ISO|operator)>'/g, () => shellWord(substitutions.shift()!));
   expect(substitutions).toEqual([]);
   const entry = [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli()].map(shellWord).join(' ');
-  const result = Bun.spawnSync(['/bin/sh', '-c', `rig-create() { ${entry} "$@"; }\n${command} --json`], { cwd: dir });
+  const result = Bun.spawnSync(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${command} --json`], { cwd: dir });
   expect(result.exitCode, result.stderr.toString()).toBe(0);
   const closure = { comment: 0, act_sha256: actSha, at: testClock.iso(), after: [], no_change: true, reason, ...retainedReply(actSha, words) };
   expect(JSON.parse(result.stdout.toString())).toMatchObject({ entry: closure });

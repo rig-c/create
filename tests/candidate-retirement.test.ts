@@ -786,7 +786,7 @@ test('#1171 candidate open verifies a check retained only in adopted rig registr
   expect(readFileSync(recordPath)).toEqual(before);
 }, TIMEOUT_MS);
 
-test('#1630 next offers only a runnable closure for a live candidate comment', async () => {
+test('#1171 next shows a recorded candidate comment while its package is live', async () => {
   const { root } = retirementProject();
   const project = record(root);
   const interview = obj(project.interview);
@@ -827,6 +827,7 @@ test('#1630 next offers only a runnable closure for a live candidate comment', a
       cpSync(join(row, 'package', path), shadow, { errorOnExist: true, force: false });
     }
 
+    // #1630: the printed closure must be runnable for the candidate Review act.
     const moves = live.moves.filter(move => move.field === field);
     const close = ['comment', '--close', '0', root, '--act-sha256', live.comments![0]!.act_sha256!];
     const command = `rig-create ${close.map(shellWord).join(' ')}`;

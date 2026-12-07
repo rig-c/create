@@ -711,9 +711,11 @@ test('#1550 next names the Parts, recipe, destination and manifest sources for d
   expect(next).toMatchObject({ stage: 'motion', effective_stage: 'motion', refusals: [] });
   const prepare = next.moves.find(row => row.field === 'plan.steps[turn].moves[0]');
   const bind = next.moves.find(row => row.field === 'plan.steps[turn].moves[1]');
-  for (const move of [prepare, bind]) expect(move).toMatchObject({
-    role: 'agent', awaits: 'versions[].registration.depth', command: null,
+  const apply = next.moves.find(row => row.field === 'plan.steps[turn].moves[2]');
+  for (const move of [prepare, bind, apply]) expect(move).toMatchObject({
+    role: 'agent', awaits: 'current.rig', command: null,
   });
+  expect(next.awaits).not.toContain('versions[].registration.depth');
   expect(prepare?.act).toContain('outputs/parts/rig for canonical current.parts');
   expect(prepare?.act).toContain('Author a separate rig-parts-depth/1 recipe');
   expect(prepare?.act).toContain('Choose an unused project-relative inference directory outside the input tree.');
@@ -721,6 +723,12 @@ test('#1550 next names the Parts, recipe, destination and manifest sources for d
   expect(bind?.act).toContain('use its part value and resolve its input path relative to that manifest');
   expect(bind?.act).toContain('map path declared for the part in the recipe, relative to the recipe file');
   expect(bind?.act).toContain('never bind an old map');
+  expect(apply?.act).toContain('--source-sha256 <digest>');
+  expect(apply?.act).toContain('replacementTreeDigest from @rig-c/parts/replace-parts');
+  expect(apply?.act).toContain('rig-create record parts --from outputs/parts.next --replacement-record <receipt>');
+  expect(apply?.act).toContain('Read replacement_record from outputs/parts.next/rig/parts.json');
+  expect(apply?.act).toContain('rig-parts rig --parts outputs/parts/rig');
+  expect(apply?.act).toContain('rig-create record rig --from outputs/rig.next --config <bundle>/config.json');
   expect(readFileSync(join(project.dir, 'project.json'))).toEqual(before);
 });
 

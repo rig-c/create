@@ -3,7 +3,7 @@ import { encodePng } from '@rig-c/core/plate';
 import { cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { EXAMPLE_ANCHOR, EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
-import type { Finding } from '../src/check.ts';
+import { checkProject, collectItems, type Finding } from '../src/check.ts';
 import { optionContext } from '../src/choices.ts';
 import { main } from '../src/cli.ts';
 import { currentRigConfigBinding, sha256 } from '../src/current.ts';
@@ -175,13 +175,18 @@ function riggingProject({ excluded = false, physics = false, addBottomwear = tru
       create('advance', 'rigging', dir, '--retain-parts-check', 'evidence/parts-check.json');
     }
   };
-  const prepareRigging = () => {
+  const prepareRigging = ({ depth = false } = {}) => {
     enterRigging();
     const constraintsPlan = followNext ? (physics ? 'Use physics for the skirt.' : 'Use no physics.') : '';
-    plan('rigging', `Keep the painted view. ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim(), followNext);
+    const turn = depth ? 'Turn the head with per-part depth.' : 'Keep the painted view.';
+    plan('rigging', `${turn} ${excluded ? reason : 'Keep the bust.'} ${constraintsPlan}`.trim(), followNext);
     plan('motion', 'Give the body a four-second breathing loop.', followNext);
+    if (depth) create('plan', 'add', 'turn', dir, '--by', 'agent', '--phase', 'rig', '--order', '2.5',
+      '--does', 'Prepare a per-part depth turn.', '--produces', 'Bound head depth.', '--rests-on', 'turn',
+      '--bar', 'Use the recorded Parts as the depth source.');
     if (followNext) readMoves();
-    decide('turn', { mode: 'fixed' }, 'Keep the painted view.', followNext);
+    decide('turn', { mode: depth ? 'depth' : 'fixed' }, turn, followNext);
+    if (depth) create('plan', 'revise', 'turn', dir, '--by', 'agent', '--reason', 'The recorded depth decision matches the turn step.');
     decide('meshes', excluded ? { bust: { excluded: true, reason } } : {}, excluded ? reason : 'Keep the bust.', followNext);
     for (const step of ['bones', 'meshes', 'constraints', 'motion']) {
       const flag = step === 'constraints' ? (physics ? '--physics-required' : '--no-physics-required') : undefined;
@@ -295,6 +300,7 @@ test('#1552 a kept bust runs the printed proposal with scaled and rounded painti
     'For pose-guided limb cuts, author the painted joint positions as a keypoints JSON file and pass it to rig-parts propose --keypoints. Keypoints are optional for an ordinary draft. Limb cuts need joint origins in the declared bones (rig-parts propose --help, node_modules/@rig-c/parts/docs/AUTHORING.md, §3).',
     'For a kept bust, use the owner’s supplied landmarks, preferably given inline in chat. Put them in a JSON file: a top-level object with required apex_r and apex_l and optional cleavage, no other keys. Each point is a finite numeric [x, y] pair in rig pixels (crop origin at top left, y down). Each coordinate must be a multiple of 1/256 px within ±32768 px, inclusive. For points given in painting pixels, multiply each coordinate by assemble.rig_scale in the recorded Parts assembly config, then round to the nearest 1/256 rig px. Omitting the bust changes the meshes decision; it is not a way to get landmarks.',
     'If the owner supplied those points in words about the existing rigging plan, rig-create plan feedback rigging can optionally retain their exact words as plan discussion. It does not write or bind the landmarks file, or gate progress.',
+    'Use an unused project-relative folder for <new-proposal-folder>.',
   ];
   const cwd = shellWord(project.dir);
   const rig = `rig-parts rig --config ${config} --parts ${parts} --out ${staged}`;
@@ -687,6 +693,35 @@ test('#1581 the wind clip pointer names a heading that exists in the pinned Core
     return heading ? [(heading[1] as string).trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/g, '-')] : [];
   }));
   expect(anchors.has(match?.[1] as string)).toBe(true);
+});
+
+test('#1550 next names the Parts, recipe, destination and manifest sources for depth prepare and bind', () => {
+  const project = riggingProject({ excluded: true, followNext: true, addBottomwear: false });
+  project.prepareRigging({ depth: true });
+  const before = readFileSync(join(project.dir, 'project.json'));
+  const record = JSON.parse(before.toString()) as JsonObject;
+  const turn = collectItems(record, { collection: null }).find(item => item.id === 'turn');
+  expect(turn?.state).toMatchObject({
+    state: 'delegated', decided: true, answer: { agent_decision: { value: { mode: 'depth' } } },
+  });
+  // The motion cursor starts production rigging while current.rig is absent.
+  const checked = checkProject(project.dir, undefined, { now: project.now() + 1, readOnly: true, rawStageReport: true });
+  expect(checked).toMatchObject({ stage: 'motion', effective_stage: 'rigging', refusals: [] });
+  const next = JSON.parse(project.next('--json')) as NextReport;
+  expect(next).toMatchObject({ stage: 'motion', effective_stage: 'motion', refusals: [] });
+  const prepare = next.moves.find(row => row.field === 'plan.steps[turn].moves[0]');
+  const bind = next.moves.find(row => row.field === 'plan.steps[turn].moves[1]');
+  for (const move of [prepare, bind]) expect(move).toMatchObject({
+    role: 'agent', awaits: 'versions[].registration.depth', command: null,
+  });
+  expect(prepare?.act).toContain('outputs/parts/rig for canonical current.parts');
+  expect(prepare?.act).toContain('Author a separate rig-parts-depth/1 recipe');
+  expect(prepare?.act).toContain('Choose an unused project-relative inference directory outside the input tree.');
+  expect(bind?.act).toContain('parts[] row of the manifest.json written by depth-prepare');
+  expect(bind?.act).toContain('use its part value and resolve its input path relative to that manifest');
+  expect(bind?.act).toContain('map path declared for the part in the recipe, relative to the recipe file');
+  expect(bind?.act).toContain('never bind an old map');
+  expect(readFileSync(join(project.dir, 'project.json'))).toEqual(before);
 });
 
 test.each([['undeclared', false], ['declared', true]] as const)('#1612 printed rig check (%s)', (_case, declared) => {

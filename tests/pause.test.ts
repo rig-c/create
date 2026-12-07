@@ -317,7 +317,7 @@ describe('next --json on a paused project', () => {
         field: 'pauses',
         awaits: 'project.stage',
         command: `rig-create resume ${resumeTarget} --by '<who>' --verbatim-file '<file>' '${clone}'`,
-        act: `resume paused project to ${resumeTarget}`,
+        act: `resume paused project to ${resumeTarget}. For --verbatim-file <file>, save the exact words from the person asking to resume in a UTF-8 file and pass its path (relative to where you run the command, or absolute).`,
       });
       expect('review_act' in move!).toBe(false);
       expect(move!.review_act).toBeUndefined();

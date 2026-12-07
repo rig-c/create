@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
 import { checkProject, isObject } from '../src/check.ts';
 import { currentShapeFindings, PARTS_REPLACEMENT_SPEC, sha256, treeFiles } from '../src/current.ts';
-import { nextProject } from '../src/next.ts';
+import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { partsReplacementApi } from '../src/record-replacement.ts';
 import { handoff } from '../src/review.ts';
@@ -442,7 +442,9 @@ function expectReplacementStaleAfterLayerEdit(dir: string, now: number, commands
   expect(report.refusals).toEqual([]);
   expect(report.warnings).toContainEqual(stale);
 
-  const next = nextProject(dir, now);
+  const result = nextCommand([dir, '--json'], now);
+  expect(result.exit).toBe(0);
+  const next = JSON.parse(result.stdout) as NextReport;
   expect(next.refusals).toEqual([]);
   expect(next.warnings).toContainEqual(stale);
   expect(next.moves[0]).toMatchObject({ field: 'current.parts', awaits: 'current.parts', command: null });
@@ -451,6 +453,14 @@ function expectReplacementStaleAfterLayerEdit(dir: string, now: number, commands
   expect(replay).not.toBeNull();
   const producers = Array.from((replay?.[1] ?? '').matchAll(/\brig-parts (?:replace-parts|depth-apply)\b/g), match => match[0]);
   expect(producers).toEqual(commands);
+  expect(act).toContain(`use the replacement_record path in ${NEXT}/rig/parts.json, resolved from ${NEXT}/rig and passed relative to the project`);
+  if (commands.includes('rig-parts depth-apply')) {
+    expect(act).toContain('depth-apply --source-sha256 <current Parts tree digest>');
+    expect(act).toContain('use replacementTreeDigest from @rig-c/parts/replace-parts on the newly recorded outputs/parts/rig, without result mode');
+    expect(act).toContain('stage the produced bundle’s set directory');
+  } else {
+    expect(act).not.toContain('--source-sha256');
+  }
   expect(next.moves.some(move => move.command?.startsWith('rig-create handoff '))).toBe(false);
   expect(readFileSync(file)).toEqual(before);
   expect(treeDigest(join(dir, PARTS))).toEqual(outputs);

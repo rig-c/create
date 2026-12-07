@@ -27,16 +27,19 @@ function scenario() {
     edit(options);
     const binding = f.write(`evidence/interview/${id}.json`, set);
 
+    let registered: { path: string; sha256: string } | undefined;
     function register() {
-      return interviewOptionsCommand([question, f.root, '--file', binding.path], ++now);
+      registered = JSON.parse(interviewOptionsCommand([question, f.root, '--file', binding.path], ++now)) as { path: string; sha256: string };
+      return registered;
     }
 
     function answer(pick: string, fragment?: JsonObject) {
+      if (!registered) throw new Error('The writer did not register this option set');
       const words = join(f.root, 'owner-words.txt');
       writeFileSync(words, `I choose ${pick}.\n`);
       const extra = fragment ? ['--other', `${question}=${words}`, '--other-fragment',
         `${question}=${join(f.root, f.write('other-fragment.json', fragment).path)}`] : [];
-      return JSON.parse(interviewAnswerCommand([question, f.root, '--set', binding.path, '--sha256', binding.sha256,
+      return JSON.parse(interviewAnswerCommand([question, f.root, '--set', registered.path, '--sha256', registered.sha256,
         '--pick', `${question}=${pick}`, '--by', 'owner', '--owner-chat', words, '--said-at', new Date(now).toISOString(),
         '--relayed-by', 'operator', ...extra], ++now)) as JsonObject;
     }
@@ -55,6 +58,7 @@ function scenario() {
       expect((refusal as Error).message).toContain(text);
     }
     expect(projectBytes()).toEqual(before);
+    return (refusal as Error).message;
   }
 
   return { ...f, projectBytes, draft, rejects };
@@ -82,11 +86,15 @@ test('composition registration refuses 12s timing for a 4s source idle and succe
   timing.register();
   timing.answer('alternative');
   const composition = f.draft('post_composition', 'tiled-composition', tile);
-  f.rejects(composition.register, timingPath, 12);
+  // #1550 row 7: the refusal explains how to consume the writer's fresh registration.
+  expect(f.rejects(composition.register, timingPath, 12)).toContain('--sha256 <sha256 printed by interview-options for this set>');
 
   const reask = f.draft('post_timing', 'reasked-timing', compatibleTiming);
-  reask.register();
-  expect(reask.answer('alternative').value).toEqual({ seconds: 4, loop: true, beats: [] });
+  const registered = reask.register();
+  expect(reask.answer('alternative')).toMatchObject({
+    value: { seconds: 4, loop: true, beats: [] },
+    choice: { set: registered },
+  });
   composition.register();
   expect(obj(obj(composition.answer('keep').value).compose).idle).toEqual({ duration: 12 });
 });

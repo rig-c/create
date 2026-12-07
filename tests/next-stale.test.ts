@@ -112,10 +112,12 @@ function motionReplayCommand(dir: string): string {
     + `rig-create record motion ${dir} --from outputs/motion.next`;
 }
 
+const staleDirectionIntentSource = 'Fill <intent.json> with the project-relative path to a retained JSON file containing {take, citations}. See rig-create direction --help.';
+
 function directionWriters(dir: string, scene: string): string {
   const target = 'outputs/direction.next';
   const request = `${target}.motion-seams-request.json`;
-  return `Run rig-create scene write ${dir} --compose-scene ${scene}, then rig-create direction write ${dir} --file '<intent.json>'. `
+  return `${staleDirectionIntentSource} Run rig-create scene write ${dir} --compose-scene ${scene}, then rig-create direction write ${dir} --file '<intent.json>'. `
     + `Read the idle fps from the frame manifest sealed by the new scene. Write ${request} with spec rig-parts-motion-seams-request/1, animation idle, and that numeric fps. `
     + `Then obtain the compose arguments from the operator and run rig-parts compose from the project root with the same Parts scene into a fresh ${target} with --motion-seams ${request}. `
     + `Verify with rig-parts compose --verify-motion-seams ${target} --motion-seams ${request}. Proceed to record after a bound PASS, or when verification exits 1 and prints the "bound motion seams: SKIP" receipt with its reason, verified frame count and binding SHA-256 on stdout. For other verification failures, inspect the Parts diagnostics before recording. `
@@ -1011,8 +1013,9 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   const recorded = recordCommand(['motion', dir, '--from', 'outputs/motion.next'], now);
   expect(recorded.exit, recorded.stderr).toBe(0);
 
+  // #1550 row 5: motion was replaced by the writer and next must explain the intent operand.
   const stale = { code: 'OUTPUT_STALE', path: 'current.direction' };
-  const report = nextProject(dir, now);
+  const report = JSON.parse(run('rig-create next . --json')) as NextReport;
   expect(report.refusals).toEqual([]);
   expect(report.warnings).toContainEqual(expect.objectContaining(stale));
   expect(readObject(dir, DIRECTION_RUN).spec).toBe('rig-compose-run/1');
@@ -1021,6 +1024,7 @@ test('#1239 the printed stale direction steps stage, rewrite and record the publ
   expect(move?.act).not.toContain('unknown producer run spec');
   expect(move?.act).not.toContain('RUN_RECORD_SPEC_UNKNOWN');
   expect(move?.act).not.toContain('Rebuild arguments need operator review');
+  expect(move?.act).toContain(staleDirectionIntentSource);
   expect(nextCommand([dir], now).stdout).toContain(move!.act);
   const command = (pattern: RegExp): string => {
     const printed = move!.act.match(pattern)?.[1];

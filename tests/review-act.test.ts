@@ -19,8 +19,9 @@ import { commentCommand } from '../src/comment-act.ts';
 import { checkCommentClosures } from '../src/comment-closures.ts';
 import { recordCommand } from '../src/record.ts';
 import { readVersions } from '../src/review.ts';
-import { formatNext, nextProject } from '../src/next.ts';
+import { formatNext, nextProject, type NextReport } from '../src/next.ts';
 import { selectSignoffTarget } from '../src/signoff-target.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { stepHash } from '../src/step-hash.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { advanceCommand, checkProject, inputCommand, planCommand, signoffCommand, stepStatusCommand, testClock } from './clock.ts';
@@ -1979,7 +1980,7 @@ test('#1043 Review rejects a chest carrier bound to a different file before writ
 }, 30_000);
 
 test.each(['numbered', 'adopted'] as const)('#1043 applies a chest comment on the live %s rig and replays without writing', async mode => {
-  const { root, host, act, publication, uiRequest, agent } = await publishedChest();
+  const { root, host, act, publication, uiRequest, agent, sha256 } = await publishedChest();
   let live = publication;
   if (mode === 'adopted') {
     expect(recordCommand(['rig', root, '--adopt'], testClock.now()).exit).toBe(0);
@@ -2004,26 +2005,64 @@ test.each(['numbered', 'adopted'] as const)('#1043 applies a chest comment on th
   if (!submitted.ok) throw Error(submitted.error.code);
   const { actId, at } = submitted.value;
   testClock.set(Math.max(testClock.now(), Date.parse(at)));
-  async function ingest(flags: string[]) {
-    const child = Bun.spawn([process.execPath, ...clockedCli(), 'comment', '--from-review', actId, root, '--json', ...flags],
-      { stdout: 'pipe', stderr: 'pipe' });
+  const entry = [process.execPath, ...jobRuntimeExecArgv(), ...clockedCli()];
+  // Standing reads attach in a child; keep the parent event loop free to serve the live host.
+  async function invoke(argv: string[]) {
+    const child = Bun.spawn(argv, { cwd: root, stdout: 'pipe', stderr: 'pipe' });
     const [stdout, stderr, exit] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     return { stdout, stderr, exit };
   }
+  const ingest = (flags: string[]) => invoke([...entry, 'comment', '--from-review', actId, root, '--json', ...flags]);
   const recordBefore = readFileSync(join(root, 'project.json'));
   const missing = await ingest([]);
   expect(missing.exit).toBe(2);
   expect(missing.stderr).toContain('REVIEW_OPTION_MISSING');
   expect(readFileSync(join(root, 'project.json'))).toEqual(recordBefore);
 
-  const result = await ingest(['--config', workingConfig]);
-  expect(result.exit).toBe(0);
+  const field = `review_comments[${actId}]`;
+  let shown: string | undefined;
+  if (mode === 'numbered') {
+    const listed = await invoke([...entry, 'next', root, '--json']);
+    expect(listed.exit, listed.stderr).toBe(0);
+    const report: NextReport = JSON.parse(listed.stdout);
+    expect(report.warnings?.some(finding => finding.code === 'JOB_ACTS_READ_REFUSED') ?? false).toBe(false);
+    expect(report.awaits).toContain(field);
+    const ingestMoves = report.moves.filter(move => move.field === field && move.command?.includes('--from-review'));
+    expect(ingestMoves).toHaveLength(1);
+    const base = ['rig-create', 'comment', '--from-review', actId, root].map(shellWord).join(' ');
+    const placeholder = "<project-relative editable copy of numbered rig registration.config_source matching its SHA-256 before edits>";
+    const runnable = `${base} --config ${shellWord(placeholder)}`;
+    expect(ingestMoves[0]).toMatchObject({ role: 'agent', field, awaits: field,
+      command: ['rig-create', 'comment', root, '--from-review', actId].map(shellWord).join(' '),
+      runnable_command: runnable,
+      act: `Record Review comment act ${actId}.`,
+    });
+    const plain = await invoke([...entry, 'next', root]);
+    expect(plain.exit, plain.stderr).toBe(0);
+    expect(plain.stdout).toContain(`  [agent] (${field} -> ${field}) ${runnable}`);
+    expect(readFileSync(join(root, 'project.json'))).toEqual(recordBefore);
+    shown = ingestMoves[0]!.runnable_command!.replace(shellWord(placeholder), shellWord(workingConfig));
+  }
+  const result = shown === undefined
+    ? await ingest(['--config', workingConfig])
+    : await invoke(['/bin/sh', '-c', `${shown.replace(/^rig-create(?= )/, () => entry.map(shellWord).join(' '))} --json`]);
+  expect(result.exit, result.stderr).toBe(0);
   const out = JSON.parse(result.stdout);
   expect(out.warnings?.map((w: { code: string }) => w.code) ?? []).not.toContain('COMMENT_CARRIER_UNSUPPORTED');
   const after = projectAt(root);
   expect(after.versions).toEqual(before.versions);
   expect(after.corrections).toEqual(before.corrections);
   const receipt = (after.review_acts as JsonObject[]).at(-1)!;
+  expect(receipt.bust_config).toEqual({ path: workingConfig, sha256 });
+  expect(jobHash(readFileSync(join(root, frozenConfig)))).toBe(sha256);
+  expect(jobHash(readFileSync(join(root, workingConfig)))).toBe(sha256);
+  if (mode === 'numbered') {
+    const listed = await invoke([...entry, 'next', root, '--json']);
+    expect(listed.exit, listed.stderr).toBe(0);
+    const report: NextReport = JSON.parse(listed.stdout);
+    expect(report.warnings?.some(finding => finding.code === 'JOB_ACTS_READ_REFUSED') ?? false).toBe(false);
+    expect(report.moves.some(move => move.field === field)).toBe(false);
+  }
   const bytes = Buffer.from(String(receipt.bytes));
   expect((after.comments as JsonObject[]).at(-1)?.carriers).toMatchObject([{ kind: 'chest-landmarks', edits: 1 }]);
   const beforeClose = readFileSync(join(root, 'project.json'));

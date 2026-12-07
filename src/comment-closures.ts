@@ -667,7 +667,7 @@ function commentCloseMoves(
     command: replyOptional ? `${close} --no-change --reason '<reason>'` : kept,
     act: replyOptional
       ? `If the comment asks for no change, record why the output was kept. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
-      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it.`,
+      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it. For --reason, write a brief explanation of why the output was kept, based on that reply. Put the exact reply in the --owner-chat file.`,
   };
   // Candidate saw paths identify files inside the published package. Changed
   // closures require project-relative evidence from the viewed output.

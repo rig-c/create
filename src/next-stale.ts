@@ -690,7 +690,7 @@ function directionRebuildSteps(dir: string, target: string, quote: ShellWord, no
   const scene = quote(character?.scene ?? '<Parts scene file>');
   const build = character && character.build !== outputRoot('rig') ? ` at ${quote(character.build)}` : '';
   steps.push(`Run rig-create scene stage-compose ${quote(dir)} --compose-scene ${scene} to verify and stage the recorded Parts and rig files${build}. Preserve any occupied staging build with different bytes at an unused path first.`);
-  steps.push(`Run rig-create scene write ${quote(dir)} --compose-scene ${scene}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
+  steps.push(`Fill <intent.json> with the project-relative path to a retained JSON file containing {take, citations}. See rig-create direction --help. Run rig-create scene write ${quote(dir)} --compose-scene ${scene}, then rig-create direction write ${quote(dir)} --file '<intent.json>'.`);
   const requireMotionSeams = now >= Date.parse(DIRECTION_MOTION_SEAMS_SINCE);
   const request = quote(`${target}.motion-seams-request.json`);
   if (requireMotionSeams) {
@@ -1270,14 +1270,14 @@ function partsReplacementRebuildMove(dir: string, node: JsonObject, finding: Fin
   const assemble = currentOutputMove(dir, 'parts', quote, config ?? '<assemble-config.json>');
   const reapply = partsReplacementChain(node).filter(entry => isObject(entry.replacement)).map(entry => {
     const change = entry.replacement as JsonObject;
-    return change.change === 'depth' ? 'rig-parts depth-apply --source-sha256 <current Parts tree digest>' : 'rig-parts replace-parts';
+    return change.change === 'depth' ? 'rig-parts depth-apply --source-sha256 <current Parts tree digest> (use replacementTreeDigest from @rig-c/parts/replace-parts on the newly recorded outputs/parts/rig, without result mode; stage the produced bundle’s set directory)' : 'rig-parts replace-parts';
   }).join(', then ');
   const inputs = config === undefined ? 'the original assemble config and inputs' : `${quote(config)} and the original assemble inputs`;
   const act = [
     `${staleOutputReason('parts', finding)}. Preserve the existing Parts tree and replacement receipts at an unused backup path.`,
     `Re-assemble with ${inputs}, run rig-parts check-parts in ${target}, then record the assemble with ${assemble.command}.`,
     `Re-apply the recorded changes in order: ${reapply}. Obtain the original arguments and regenerate inputs for the newly recorded Parts set as needed.`,
-    `For each step, stage the new set under ${target}/rig, run rig-parts check-parts with output under ${target}/check, and run rig-create record parts ${quote(dir)} --from ${target} --replacement-record <staged receipt> before starting the next step or rebuilding the rig.`,
+    `For each step, stage the new set under ${target}/rig, run rig-parts check-parts with output under ${target}/check, and run rig-create record parts ${quote(dir)} --from ${target} --replacement-record <staged receipt> before starting the next step or rebuilding the rig. For <staged receipt>, use the replacement_record path in ${target}/rig/parts.json, resolved from ${target}/rig and passed relative to the project.`,
   ].join(' ');
   return { role: 'agent', field: finding.path, awaits: finding.path, command: null, act };
 }

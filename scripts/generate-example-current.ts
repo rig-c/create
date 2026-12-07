@@ -208,7 +208,7 @@ function* walkExampleCurrent(
   propose('rigging', 'Keep the painted view. Keep the torso rigid.\n');
   propose('motion', 'Give the body a four-second breathing loop.\n');
   decide('turn', { mode: 'fixed' }, 'Keep the painted view.');
-  decide('meshes', {}, 'Keep the torso rigid.');
+  decide('meshes', { bust: { excluded: true, reason: 'Keep the torso rigid.' } }, 'Keep the torso rigid.');
   rigSteps.forEach(plan);
   advance('motion');
   const manifest = JSON.parse(readFileSync(join(dir, partsRoot, 'parts.json'), 'utf8')) as { parts: { name: string }[] };

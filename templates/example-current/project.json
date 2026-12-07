@@ -273,7 +273,12 @@
             "by": "agent",
             "at": "2026-12-04T12:00:15.000Z",
             "reasoning": "Follow the proposed synthetic plan.\n",
-            "value": {}
+            "value": {
+              "bust": {
+                "excluded": true,
+                "reason": "Keep the torso rigid."
+              }
+            }
           }
         },
         "history": []
@@ -2134,10 +2139,10 @@
       "direction_publication": {
         "subject": "current.direction",
         "job_id": "b192e699-1c54-86f2-af1b-7137af896a41",
-        "publication_id": "0c9dd051-fbec-87af-a8dd-2859baca2cd8",
+        "publication_id": "97cadfff-62f9-86a2-b126-4d56ea8b7afc",
         "generation": 1,
-        "request_sha256": "e4cf82853c4fe387e9aa7f082e834107f0622740de0b4b46e767568fbe631d06",
-        "record_sha256": "1586b21c002f42eedf7887a61246f0e2c66dfc7ce407e11a4ee489c2ae7e803d",
+        "request_sha256": "dcac4bf5785f9921368cb682d917b4f662ae2e1508137589ffb18bf5d9535651",
+        "record_sha256": "2d586f904a1a08b5e4e259eb2a8b92345bc3ae8c1d037205408a6339547575d0",
         "version_sha256": "a9af9860973537e50ed6045686d4822ed2e8ed1040121332221f97992ff001ec",
         "seeded": true
       },

@@ -662,25 +662,27 @@ function commentCloseMoves(
   const close = closeCommand(dir, view.comment, view.act_sha256, replaces, quote);
   const [changed, kept] = closureCommands(close, view.act_sha256);
   const move = { role: 'agent' as const, field, awaits: field };
-  const action = view.status === 'earlier'
-    ? `Check the current output against comment ${view.comment} (project.json.${field}).`
-    : `Read comment ${view.comment} and act on it (project.json.${field}).`;
-  const after = view.subject?.kind === 'candidate'
-    ? 'Candidate saw paths are relative to the published package. If the owner asks to keep the output, use the owner-reply command below.'
-    : "For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file.";
-  const physics = view.subject?.kind === 'candidate' ? ''
-    : ' For a request to change physics motion, tune inertia, strength, damping, mass, wind, gravity or mix on the affected physics constraints in the rig config.';
-  return [{
-    ...move,
-    command: changed,
-    act: `${action} ${after}${physics}`,
-  }, {
+  const keep = {
     ...move,
     command: replyOptional ? `${close} --no-change --reason '<reason>'` : kept,
     act: replyOptional
       ? `If the comment asks for no change, record why the output was kept. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
       : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it. For --reason, write a brief explanation of why the output was kept, based on that reply. Put the exact reply in the --owner-chat file.`,
-  }];
+  };
+  // Candidate saw paths identify files inside the published package. Changed
+  // closures require project-relative evidence from the viewed output.
+  if (view.subject?.kind === 'candidate') return [keep];
+
+  const action = view.status === 'earlier'
+    ? `Check the current output against comment ${view.comment} (project.json.${field}).`
+    : `Read comment ${view.comment} and act on it (project.json.${field}).`;
+  const after = "For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file.";
+  const physics = ' For a request to change physics motion, tune inertia, strength, damping, mass, wind, gravity or mix on the affected physics constraints in the rig config.';
+  return [{
+    ...move,
+    command: changed,
+    act: `${action} ${after}${physics}`,
+  }, keep];
 }
 
 export function isOpenOutputCommentFinding(finding: Finding): boolean {

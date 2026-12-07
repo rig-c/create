@@ -800,10 +800,6 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
     const { act } = await collectComment(hosts[0]!, 'The head is cut off.');
     const now = Date.parse(act.at) + 1;
     const run = (args: string[]) => runCli(root, args, undefined, undefined, now);
-    const ingest = await run(['comment', root, '--candidate-job', act.jobId, '--from-review', act.actId, '--json']);
-    expect(ingest).toMatchObject({ exit: 0, stderr: '' });
-    const field = (JSON.parse(ingest.stdout) as { comment: string }).comment;
-
     const next = async (): Promise<NextReport> => {
       const result = await run(['next', root, '--json']);
       expect(result).toMatchObject({ exit: 0, stderr: '' });
@@ -813,9 +809,15 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
       return report;
     };
 
+    const beforeComment = await next();
+    const ingestCommand = `rig-create comment --from-review ${act.actId} ${shellWord(root)} --candidate-job ${act.jobId}`;
+    expect(beforeComment.moves).toContainEqual(expect.objectContaining({ field: 'comments', runnable_command: ingestCommand }));
+    const ingest = await run(['comment', root, '--candidate-job', act.jobId, '--from-review', act.actId, '--json']);
+    expect(ingest).toMatchObject({ exit: 0, stderr: '' });
+    const field = (JSON.parse(ingest.stdout) as { comment: string }).comment;
     const live = await next();
     expect(live.comments).toEqual([expect.objectContaining({ status: 'current', closed: false })]);
-    expect(live.moves).toContainEqual(expect.objectContaining({ field, command: expect.stringContaining('comment --close') }));
+    expect(live.moves.filter(move => move.field !== field)).toEqual(beforeComment.moves.filter(move => move.field !== 'comments'));
 
     const row = candidateBatchPaths(storage(root)).flatMap(candidateOptionPaths)
       .find(path => candidateHostBinding(path)?.jobId === act.jobId)!;
@@ -824,10 +826,36 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
       mkdirSync(dirname(shadow), { recursive: true });
       cpSync(join(row, 'package', path), shadow, { errorOnExist: true, force: false });
     }
+
+    // #1630: the printed closure must be runnable for the candidate Review act.
+    const moves = live.moves.filter(move => move.field === field);
+    const close = ['comment', '--close', '0', root, '--act-sha256', live.comments![0]!.act_sha256!];
+    const command = `rig-create ${close.map(shellWord).join(' ')}`;
+    const changed = moves.find(move => move.command?.includes(' --after '));
+    if (changed) {
+      // A same-named project file is unrelated to the published package.
+      const { path } = act.source.model!;
+      const file = join(root, path);
+      const bytes = Buffer.concat([readFileSync(file), Buffer.from('\n')]);
+      writeFileSync(file, bytes);
+      const binding = `${path}=${sha256(bytes)}`;
+      expect(changed.command?.replace("'<path>=<sha256>'", shellWord(binding)))
+        .toBe(`${command} --after ${shellWord(binding)}`);
+      const before = readFileSync(join(root, 'project.json'));
+      const printed = await run([...close, '--after', binding]);
+      expect(readFileSync(join(root, 'project.json'))).toEqual(before);
+      throw Error(`next offered --after for a candidate: exit ${printed.exit}, ${printed.stderr.trim()}`);
+    }
+    expect(moves.map(move => move.command)).toEqual([`${command} --no-change --reason '<reason>'`]);
+
     expect(await run(closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
     const retired = await next();
     expect(retired.comments).toEqual([expect.objectContaining({ status: 'earlier', closed: false })]);
     expect(retired.moves.some(move => move.field === field)).toBe(false);
+
+    const closed = await run([...close, '--no-change', '--reason', 'The published preview was kept for comparison.']);
+    expect(closed).toMatchObject({ exit: 0, stderr: '' });
+    expect((await next()).comments).toEqual([expect.objectContaining({ status: 'earlier', closed: true })]);
   } finally {
     for (const host of hosts) host.stop();
     await batch.stop();

@@ -8,7 +8,7 @@ import { nextCommand, type NextReport } from '../src/next.ts';
 import { recordCommand } from '../src/record.ts';
 import { shellWord } from '../src/shell-word.ts';
 import type { JsonObject } from '../src/templates.ts';
-import { arr, fixture, obj } from './fixtures.ts';
+import { arr, byId, fixture, obj } from './fixtures.ts';
 
 const PARTS_ROOT = 'outputs/parts/rig';
 const PAINTING = 'inputs/painting.png';
@@ -19,7 +19,7 @@ const PROPOSAL = 'scratch/keypoints-proposal';
 const RECEIPT = 'specs/rig/propose-write-config.json';
 const STAGED = 'outputs/rig.next';
 
-function beforeRig(): string {
+function beforeRig({ keepBust = false }: { keepBust?: boolean } = {}): string {
   // Start at the worked example's motion boundary, before a rig or any downstream output was recorded.
   const dir = fixture(project => {
     project.stage = 'motion';
@@ -31,6 +31,10 @@ function beforeRig(): string {
     plan.steps = arr(plan.steps).filter(row => obj(row).phase === 'rig');
     const interview = obj(project.interview);
     interview.step_plans = arr(interview.step_plans).filter(row => obj(row).step !== 'direction');
+    if (keepBust) {
+      const meshes = byId(arr(interview.waypoints), 'meshes');
+      obj(obj(meshes.guide).agent_decision).value = {};
+    }
     const post = obj(interview.post);
     post.held = false;
     post.date = null;
@@ -44,7 +48,7 @@ function beforeRig(): string {
 }
 
 test('#1536 next drafts the rig with an explicit bust choice and keeps the recorded Parts config', () => {
-  const dir = beforeRig();
+  const dir = beforeRig({ keepBust: true });
   const assembly = join(dir, 'specs/rig/assemble.json');
   const rigConfig = join(dir, CONFIG);
   const original = readFileSync(assembly);

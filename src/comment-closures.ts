@@ -671,7 +671,12 @@ function commentCloseMoves(
   };
   // Candidate saw paths identify files inside the published package. Changed
   // closures require project-relative evidence from the viewed output.
-  if (view.subject?.kind === 'candidate') return [keep];
+  if (view.subject?.kind === 'candidate') {
+    return [{
+      ...keep,
+      act: `${keep.act} If the comment asks for a change, relay the owner's words as the Other answer for that question with rig-create interview-answer <question> … --pick '<question>=other' --other …, then run next for the redraft. Answering retires this candidate and marks this comment earlier.`,
+    }];
+  }
 
   const action = view.status === 'earlier'
     ? `Check the current output against comment ${view.comment} (project.json.${field}).`

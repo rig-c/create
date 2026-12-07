@@ -847,6 +847,12 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
       throw Error(`next offered --after for a candidate: exit ${printed.exit}, ${printed.stderr.trim()}`);
     }
     expect(moves.map(move => move.command)).toEqual([`${command} --no-change --reason '<reason>'`]);
+    // #1632: the keep move also points a change request to the question's Other redraft.
+    const keepAct = moves[0]!.act ?? '';
+    expect(keepAct).toContain('If the comment asks for no change');
+    expect(keepAct).toContain('rig-create interview-answer');
+    expect(keepAct).toContain("=other'");
+    expect(keepAct).toContain('Answering retires this candidate and marks this comment earlier.');
 
     expect(await run(closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
     const retired = await next();

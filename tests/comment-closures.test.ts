@@ -1170,8 +1170,8 @@ test('#1543 a plain remark closes without a second owner reply', () => {
   const keep = next.moves.find(move => move.field === 'comments[0]' && move.command?.includes(' --no-change '));
   expect(keep).toMatchObject({ role: 'agent', field: 'comments[0]', awaits: 'comments[0]',
     command: `rig-create comment --close 0 ${shellWord(dir)} --act-sha256 ${actSha} --no-change --reason '<reason>'`,
-    act: expect.stringContaining('If the comment asks for no change, record why the output was kept.'),
   });
+  expect(keep?.act).toContain('If the comment asks for no change, record why the output was kept.');
   expect(keep?.act).not.toContain('based on that reply.');
   const args = ['comment', '--close', '0', dir, '--act-sha256', actSha, '--no-change', '--reason', reason];
   const result = runCommentCli(args);

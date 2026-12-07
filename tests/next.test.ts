@@ -61,7 +61,7 @@ test('#1371 next adds one value shape for each step-plan decision and preserves 
   expect(decisions).toHaveLength(2);
   for (const [question, example] of [['rig_type', '"character.idle"'], ['assemble', '"project" set to "core" or "visible"']] as const) {
     const move = decisions.find(move => move.command?.startsWith(`rig-create interview-decision ${question} `));
-    expect(move?.act).toBe(`record the ${question} value the parts plan states in plain words; the quote file holds that sentence of the plan`);
+    expect(move?.act).toBe(`record the ${question} value the parts plan states in plain words. Put that exact sentence in the quote file. Write your rationale for the plan-stated value in a UTF-8 text file and pass its path as --reasoning-file <why.md>.`);
     expect(move?.value_shape).toContain(example);
     expect(plain.split('\n').filter(line => line === `    Accepted value for <value.json> — ${move?.value_shape}.`)).toHaveLength(1);
     expect(plain).toContain(`    ${move!.act}`);

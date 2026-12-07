@@ -21,7 +21,7 @@ export const composeScenePath = (n: number): string => `evidence/compose-src/v${
 
 const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
 
-export const POST_TIMING_REASK = 'Register a fresh set with rig-create interview-options post_timing --file <option-set.json>, ask the owner in chat, and relay the new pick with rig-create interview-answer post_timing --set <option-set.json> --sha256 <shown-sha> --pick post_timing=<option-id> --by <owner> --owner-chat <words-file> --said-at <ISO-date> --relayed-by <operator>';
+export const POST_TIMING_REASK = 'Register a fresh set with rig-create interview-options post_timing --file <option-set.json>, ask the owner in chat, and relay the new pick with rig-create interview-answer post_timing --set <option-set.json> --sha256 <sha256 printed by interview-options for this set> --pick post_timing=<option-id> --by <owner> --owner-chat <words-file> --said-at <ISO-date> --relayed-by <operator>';
 
 export function composeGreenRemedy(idleSearchExhausted = false): string {
   const fields = 'For physics-only clips, follow the Parts compose diagnostic for the declarations and exact timing.';
@@ -154,7 +154,7 @@ export function validateComposeDuration(path: string, { value, take, sceneIdle, 
         : ` For current direction, use the source idle period as post_timing.seconds with loop:true. ${POST_TIMING_REASK}.`
       : '';
     directionFail('DIRECTION_COMPOSE_DURATION', path,
-      `${figures.join(', ')}. Restore the matching evidence for a stored numbered post.${reask} For a current take, align the cited take duration with the scene and composed output. Reseal any edited scene with rig-create scene write --compose-scene <Parts-scene.json>. Refresh the spec with rig-create direction write --file <direction-intent.json>, then compose and run rig-create record direction --from <compose-output> --direction specs/direction/direction.json`);
+      `${figures.join(', ')}. Restore the matching evidence for a stored numbered post.${reask} For a current take, align the cited take duration with the scene and composed output. Reseal any edited scene with rig-create scene write --compose-scene <Parts-scene.json>. Refresh the spec with rig-create direction write --file <retained direction intent JSON with the corrected take and citations>, then compose and run rig-create record direction --from <compose-output> --direction specs/direction/direction.json`);
   }
 }
 

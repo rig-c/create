@@ -131,6 +131,38 @@ describe('#1598 next guides a writer-produced composition', () => {
     expect(pick('inside', 0).writer()).toEndWith('--from-composition');
   });
 
+  test('#1550 row 13 registers a scene plate using the origin named by next', () => {
+    const project = pick('scene-plate-registration', 0);
+    const plate = 'inputs/alternate-background.png';
+    cpSync(join(project.dir, 'inputs/background.png'), join(project.dir, plate));
+    const set = project.read(optionPath);
+    set.id = 'alternate-backdrop';
+    set.drafted_at = new Date(project.now()).toISOString();
+    set.context = optionContext(project.read('project.json'), 'post-interview', project.now(), project.dir);
+    const keep = arr(obj(arr(set.asks)[0]).options).map(obj).find(option => option.id === 'keep')!;
+    obj(arr(obj(obj(keep.fragment).compose).plates)[0]).image = plate;
+    const path = 'evidence/interview/alternate-backdrop.json';
+    writeFileSync(join(project.dir, path), JSON.stringify(set));
+    const registrationOutput = project.invoke(['rig-create', 'interview-options', 'post_composition', project.dir, '--file', path]);
+    expect(JSON.parse(registrationOutput)).toMatchObject({ path });
+
+    const field = `inputs[path=${plate}]`;
+    const registration = () => project.next().moves.find(move => move.field === field);
+    const move = registration();
+    expect(move).toMatchObject({
+      role: 'agent', awaits: field,
+      command: expect.stringContaining(`input add ${plate} `),
+      act: expect.stringContaining("Fill <origin> with the name of the plate's source asset or provider, or describe how you made it."),
+    });
+    const origin = 'Alternate copy of the synthetic backdrop from Parts assemble.';
+    expect(move?.command).toEndWith(" --origin '<origin>'");
+    project.execute((move!.runnable_command ?? move!.command!).replace("'<origin>'", `'${origin}'`));
+    expect(arr(project.read('project.json').inputs)).toContainEqual(expect.objectContaining({
+      path: plate, origin, sha256: sha256(readFileSync(join(project.dir, plate))),
+    }));
+    expect(registration()).toBeUndefined();
+  });
+
   test('#1601 an empty pick names the empty placement, prints no failing compose, and recovers via post_composition', () => {
     for (const wrapped of [false, true]) {
       const project = pick(wrapped ? 'empty-wrapped' : 'empty-bare', 200, 'placement-empty',
@@ -171,6 +203,26 @@ describe('#1598 next guides a writer-produced composition', () => {
       expect(writer).toEndWith(wrapped ? '--from-composition)' : '--from-composition');
       project.execute(writer);
       project.execute(project.offered(cmd => cmd.includes('rig-parts compose --scene ')));
+      // #1550 row 6: use this walk's staged Parts output before recording it.
+      if (!wrapped) {
+        const path = join(project.dir, 'outputs/direction.next/scene.json');
+        const original = readFileSync(path);
+        const report = project.read('outputs/direction.next/scene.json');
+        expect(report.idle_duration).toBe(4);
+        const rejected = Buffer.from(JSON.stringify({ ...report, idle_duration: 5 }));
+        writeFileSync(path, rejected);
+        try {
+          const repair = project.next().moves.find(move => move.field === 'current.direction');
+          expect(repair).toMatchObject({ role: 'producer', awaits: 'current.direction', command: null });
+          expect(repair?.act).toContain('DIRECTION_COMPOSE_DURATION:');
+          expect(repair?.act).toContain('report.idle_duration=5');
+          expect(repair?.act).toContain('--file <retained direction intent JSON with the corrected take and citations>');
+          expect(project.nextText()).toContain(repair!.act);
+          expect(readFileSync(path)).toEqual(rejected);
+        } finally {
+          writeFileSync(path, original);
+        }
+      }
       project.execute(project.offered(cmd => cmd.includes('record direction ')));
       expect(checkProject(project.dir, project.read('project.json'), { now: project.now() }).refusals).toEqual([]);
     }

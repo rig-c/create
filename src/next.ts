@@ -500,7 +500,7 @@ function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: n
     const field = `inputs[path=${path}]`;
     return [{ role: 'agent' as const, field, awaits: field,
       command: `rig-create input add ${shellWord(path.startsWith('-') ? `./${path}` : path)} ${shellWord(dir)} --origin '<origin>'`,
-      act: `register ${path} with its source origin before using it in the option set or scene` }];
+      act: `register ${path} with its source origin before using it in the option set or scene. Fill <origin> with the name of the plate's source asset or provider, or describe how you made it.` }];
   });
 }
 
@@ -752,7 +752,7 @@ function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage:
         field: answerField,
         awaits: decisionField,
         command: decisionCommand(dir, item),
-        act: `record agent decision and rationale for ${decisionField}`,
+        act: `record agent decision and rationale for ${decisionField}. For each Auto ask, write the decision fragment to a JSON file. In --fragment ASK=<json>, replace <json> with the path to that file.`,
         unanswered_by_record: decisionField,
       } : {
         role: 'human',
@@ -781,7 +781,7 @@ function codeReadValueMove(dir: string, item: Item): NextMove {
   return {
     role: 'agent', field: item.path, awaits: item.path,
     command: `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<why.md>' --value-file '<value.json>' --plan-quote-file '<plan sentence>'`,
-    act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words; the quote file holds that sentence of the plan`,
+    act: `record the ${item.id} value the ${planStepOfGuide(item.id, item.kind === 'post')} plan states in plain words. Put that exact sentence in the quote file. Write your rationale for the plan-stated value in a UTF-8 text file and pass its path as --reasoning-file <why.md>.`,
     ...(shape === undefined ? {} : { value_shape: shape }),
     unanswered_by_record: item.path,
   };
@@ -1233,7 +1233,7 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     const binding = source ? wrapperLayersBinding(dir, folder, source.path, original, flattenedPainting)
       : layersBinding(dir, project, folder, original, flattenedPainting);
     return { role: 'agent', field, awaits: field, command: binding.command,
-      act: `Bind the prepared layers before marking seethrough done. ${binding.act} If the source is unknown or different, prepare a fresh run in a separate folder.` };
+      act: `Bind the prepared layers before marking seethrough done. ${binding.act} If --source shows <registered-painting>, use the painting registration move and rerun next. Use the path of the registered PNG only if that PNG produced these layers. If the source is unknown or different, prepare a fresh run in a separate folder.` };
   }
   const target = existsSync(join(dir, retained)) || runs.has(join(dir, retained)) ? '<new-layer-folder>' : retained;
   const source = flattenedPainting === undefined ? original : shellWord(flattenedPainting);
@@ -1244,7 +1244,9 @@ function layersOutputMove(dir: string, project: JsonObject, flattenedPainting?: 
     command: `(cd ${shellWord(dir)} && rig-parts layers --export ${shellWord(target)} ${shellWord('<layered-input>')})`,
     act: [
       `Prepare the See-through output from ${source} or export an authored PSD. Restore any missing previously bound files first.`,
-      'For an authored PSD, copy it into the project under inputs/ and register that project-relative path with the command below. Use the same relative path for <layered-input> in the export command.',
+      'If <registered-painting> is shown, follow the painting registration move and rerun next before preparing PNG-sourced layers.',
+      'If the export shows <new-layer-folder>, inputs/layers already exists or is already bound. Use derived/layers if it is unused. Use the same path for export and --file in the binding command. Assembly checks inputs/layers first, then derived/layers. If both paths already exist or are bound, this move has no unused destination that assembly can discover.',
+      'For an authored PSD, copy it into the project under inputs/ and register that project-relative path with the command below. Use the same relative path for <layered-input> in the export command. For --origin, describe where the authored PSD actually came from, such as the owner handoff or source asset.',
       ...(authored ? [authored] : []),
       binding.act,
       'After export, bind the Layers run with the derived add command below.',
@@ -1840,7 +1842,7 @@ function rigPreparation(dir: string, project: JsonObject, spec: JsonObject | und
     }
     const bust = reason === undefined ? "--bust-landmarks '<file>'" : `--no-bust ${shellWord(reason)}`;
     const cloth = draftPhysics ? ` --cloth ${shellWord(config)}` : '';
-    if (separate) steps.push('Use an unused project-relative folder for <new-proposal-folder>.');
+    steps.push('Use an unused project-relative folder for <new-proposal-folder>.');
     steps.push(`rig-parts propose --parts ${parts} --source ${source} --out '<new-proposal-folder>' ${bust}${cloth}`);
   }
   return steps;
@@ -2463,7 +2465,7 @@ function currentPostOutputMove(dir: string, project: JsonObject, kind: 'motion' 
   }
   // currentDirectionSource has already validated that the take loops.
   const seamGuidance = !rebuild && !seam && !seamProblem && (currentRigPhysicsConstraintCount(dir, project) ?? 0) > 0
-    ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics.'
+    ? ' For standalone rig loop images, use rig-parts build --loop --lead-in <periods> to warm up physics. Fill <periods> with a positive whole number of idle cycles, such as 3. See rig-parts build --help.'
       + ` To judge the physics-on seam of this composed take, optionally declare channel_delta, pixels_above and warmup_cap in ${MOTION_LOOP_SEAM_POLICY_PATH}.`
       + ` ${MOTION_LOOP_SEAM_STARTING_BUDGET}`
       + ' A positive warmup_cap lets compose try lead-in periods.'
@@ -3611,7 +3613,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       if (partsEditHoles.length > 0 && (draftState.hasApprovedPartsVerdict || runnableDraftMoves.length === 0)) {
         for (const hole of partsEditHoles) runnableDraftMoves.push({
           role: 'agent', field: hole.path, awaits: hole.path, command: null,
-          act: `${hole.message}. If the stage is already signed, record the owner's amendment before continuing with a replacement.`,
+          act: `${hole.message}. For a current Parts record, use the checked Parts assemble output (normally outputs/parts.next) for --from and the assembly config named by its run.json for --config, not a later rig-only config. See rig-create record parts --help. If the stage is already signed, record the owner's amendment before continuing with a replacement.`,
         });
       }
       for (const move of runnableDraftMoves) addAwait(move.awaits);
@@ -3659,7 +3661,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
         });
       } catch (error) {
         if (!(error instanceof Refusal)) throw error;
-        moves.push({ role: 'agent', field, awaits: field, command: null, act: `${error.code} ${error.message}` });
+        moves.push({ role: 'agent', field, awaits: field, command: null, act: `${error.code} ${error.message}. For a current Parts record, use the checked Parts assemble output (normally outputs/parts.next) for --from and the assembly config named by its run.json for --config, not a later rig-only config. See rig-create record parts --help.` });
       }
       return { schema: NEXT_SCHEMA, project_id: String(project.name ?? ''), stage, effective_stage: effectiveStage,
         accepted: false, refusals, ...warningFields, awaits: awaitsList, moves };
@@ -4029,7 +4031,7 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       field: 'pauses',
       awaits: 'project.stage',
       command: `rig-create resume ${shellWord(resumeTarget)} --by '<who>' --verbatim-file '<file>' ${shellWord(dir)}`,
-      act: `resume paused project to ${resumeTarget}`,
+      act: `resume paused project to ${resumeTarget}. For --verbatim-file <file>, save the exact words from the person asking to resume in a UTF-8 file and pass its path (relative to where you run the command, or absolute).`,
     });
   } else if (isOpenInterviewStage(effectiveStage)) {
     const stepPlans = stepPlanQuestions(dir, project, stageItems, currentPath, compositionReady);

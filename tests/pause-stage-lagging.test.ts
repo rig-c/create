@@ -1,12 +1,13 @@
 import { afterEach, expect, test } from 'bun:test';
-import { cpSync, readFileSync, realpathSync } from 'node:fs';
+import { cpSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CheckReport } from '../src/check.ts';
 import type { NextReport } from '../src/next.ts';
+import { shellWord } from '../src/shell-word.ts';
 import { PROJECT_STAGE_ORDER, STAGE_VALUES } from '../src/stages.ts';
 import type { JsonObject } from '../src/templates.ts';
 import { testClock } from './clock.ts';
-import { cli, ownerChatArgs, tempDir } from './helpers.ts';
+import { cli, clockedCli, ownerChatArgs, run as spawn, tempDir } from './helpers.ts';
 
 afterEach(() => testClock.reset());
 
@@ -43,16 +44,26 @@ test.each([
     command: `rig-create resume parts --by '<who>' --verbatim-file '<file>' ${realpathSync(dir)}`,
   });
   expect(pausedMove?.review_act).toBeUndefined();
+  const hint = 'For --verbatim-file <file>, save the exact words from the person asking to resume in a UTF-8 file and pass its path (relative to where you run the command, or absolute).';
+  expect(pausedMove?.act).toBe(`resume paused project to parts. ${hint}`);
+  expect(run(['next'])).toContain(hint);
 
   const before = read();
-  run(['resume', 'parts', '--by', 'owner', '--verbatim-file', words]);
+  const resumeWords = "\uFEFFPlease resume.  \r\n";
+  const resumePath = join(dir, "evidence/owner's resume words.txt");
+  writeFileSync(resumePath, resumeWords);
+  const command = pausedMove!.command!.replace("'<who>'", 'owner').replace("'<file>'", shellWord(resumePath));
+  testClock.set(now += 1000);
+  const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
+  const resumed = spawn(['/bin/sh', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], dir, process.env as Record<string, string>);
+  expect({ code: resumed.code, stderr: resumed.stderr }).toEqual({ code: 0, stderr: '' });
   expect(read()).toEqual({
     ...before,
     stage: 'parts',
     stage_values: [...STAGE_VALUES],
     pauses: [
       ...(before.pauses as JsonObject[]),
-      { from_stage: 'paused', stage: 'parts', order: PROJECT_STAGE_ORDER, by: 'owner', at: testClock.iso(), verbatim: readFileSync(join(dir, words), 'utf8') },
+      { from_stage: 'paused', stage: 'parts', order: PROJECT_STAGE_ORDER, by: 'owner', at: testClock.iso(), verbatim: resumeWords },
     ],
   });
   const resumedNext: NextReport = JSON.parse(run(['next', '--json']));

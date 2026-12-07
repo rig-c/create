@@ -163,7 +163,7 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
         runnableArgs = ['comment', '--from-review', act.actId, ...args.slice(1)];
         if (act.schema === JOB_COMMENT_ONLY_ACT_SCHEMA && act.source.selector?.kind === 'rig'
           && act.value.carriers?.some(carrier => carrier.kind === 'chest-landmarks')) {
-          runnableArgs.push('--config', '<project-relative working config>');
+          runnableArgs.push('--config', '<project-relative editable copy of numbered rig registration.config_source matching its SHA-256 before edits>');
         }
         break;
       }

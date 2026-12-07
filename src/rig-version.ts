@@ -842,8 +842,20 @@ function replayConfigAdapter(
 }
 
 
+function currentDepthRecordingRoute(groupFlag: string): string {
+  return [
+    `Run rig-parts depth-apply --parts <accepted assembled parts> --manifest <inference/manifest.json> --config <depth recipe> --rig-config <config.json> --out <bundle> --source-sha256 <digest>${groupFlag}.`,
+    'Use replacementTreeDigest from @rig-c/parts/replace-parts on the recorded directory passed to --parts, before applying depth. Choose a fresh project-relative bundle directory and omit result mode.',
+    'Stage <bundle>/set at outputs/parts.next/rig. Run rig-parts check-parts --parts outputs/parts.next/rig --out outputs/parts.next/check.',
+    'Run rig-create record parts --from outputs/parts.next --replacement-record <receipt>. Read replacement_record from outputs/parts.next/rig/parts.json, resolve it from outputs/parts.next/rig, and pass the resulting project-relative path.',
+    'Run rig-parts rig --parts outputs/parts/rig --config <bundle>/config.json --out outputs/rig.next.',
+    'Run rig-parts check --rig outputs/rig.next --parts outputs/parts/rig --source <recorded painting> --out outputs/rig.next/check. Use the opaque working copy if the ordinary rig check calls for it, and supply the check options and requirements for this rig.',
+    'Keep <inference/manifest.json>, each <map.binding.json> and <bundle>/depth-report.json> in tracked project paths. Run rig-create record rig --from outputs/rig.next --config <bundle>/config.json.',
+  ].join(' ');
+}
+
 /** The optional plan step consumes approved parts before the ordinary rig step. */
-export function depthPlanMoves(project: JsonObject, collection: JsonObject | null = null): { role: 'agent'; field: string; awaits: string; command: null; act: string }[] {
+export function depthPlanMoves(project: JsonObject, collection: JsonObject | null = null, currentPath = false): { role: 'agent'; field: string; awaits: string; command: null; act: string }[] {
   const { answer, mode, body } = depthAnswer(project, collection);
   if (mode !== 'depth') return [];
   const answerAt = typeof answer.at === 'string' ? Date.parse(answer.at) : -Infinity;
@@ -854,8 +866,11 @@ export function depthPlanMoves(project: JsonObject, collection: JsonObject | nul
     : 'when the depth recipe also has a body group, pass --groups head and remove turn.body from the working config, because Parts refuses DEPTH_GROUP_LEFT_OUT otherwise';
   const steps = ["Record the chosen depth route and reason in the turn plan step text. Default per-part sequence: rig-parts depth-prepare --parts <accepted assembled parts> --config <depth recipe> --out <inference directory>. Use the recorded directory containing parts.json: outputs/parts/rig for canonical current.parts, the directory of the retained parts.json for adopted Parts, or the accepted draft’s recorded parts.path for numbered Parts. Author a separate rig-parts-depth/1 recipe for the selected parts and groups (see node_modules/@rig-c/parts/docs/DEPTH.md). Choose an unused project-relative inference directory outside the input tree.",
     "Run the supplied depth model on each prepared image; retain raw rig-parts-map/1 maps (face normals, scalar depth for other parts). Immediately after each inference run rig-parts depth-bind --map <numeric-map.json> --input <prepared.png> --part <name>. Take <name> and the prepared image from the same parts[] row of the manifest.json written by depth-prepare: use its part value and resolve its input path relative to that manifest. Use the numeric map from inference on that image at the map path declared for the part in the recipe, relative to the recipe file. Reuse a map and its existing receipt only when the prepared inputSha256 is unchanged. If input changes, re-infer and bind a new map filename; never bind an old map to a freshly prepared input or overwrite a receipt.",
-    `rig-parts depth-apply --parts <accepted assembled parts> --manifest <inference/manifest.json> --config <depth recipe> --rig-config <config.json> --out <mapped directory> (${groupNote}); then rig-parts rig --parts <mapped directory> --config <mapped/config.json> --out <rig directory>. Keep <inference/manifest.json>, each <map.binding.json> and <mapped/depth-report.json> in tracked project paths, then check and record with rig-create record rig --from <check/build dir> --config <mapped/config.json>.`];
-  return steps.map((act, i) => ({ role: 'agent', field: `plan.steps[turn].moves[${i}]`, awaits: 'versions[].registration.depth', command: null, act }));
+    currentPath
+      ? `For the selected groups, ${groupNote}. ${currentDepthRecordingRoute('')}`
+      : `rig-parts depth-apply --parts <accepted assembled parts> --manifest <inference/manifest.json> --config <depth recipe> --rig-config <config.json> --out <mapped directory> (${groupNote}); then rig-parts rig --parts <mapped directory> --config <mapped/config.json> --out <rig directory>. Keep <inference/manifest.json>, each <map.binding.json> and <mapped/depth-report.json> in tracked project paths, then check and record with rig-create record rig --from <check/build dir> --config <mapped/config.json>.`];
+  const awaits = currentPath ? 'current.rig' : 'versions[].registration.depth';
+  return steps.map((act, i) => ({ role: 'agent', field: `plan.steps[turn].moves[${i}]`, awaits, command: null, act }));
 }
 
 function depthAnswer(project: JsonObject, collection: JsonObject | null = null): { answer: JsonObject; mode: Json | undefined; body: boolean } {
@@ -1013,14 +1028,17 @@ export function turnExtraGroup(dir: string, project: JsonObject, collection: Jso
 }
 
 /** `next` names the unused dial while the turn step can still carry a note. */
-export function turnExtraGroupMoves(dir: string, project: JsonObject, collection: JsonObject | null = null): { role: 'agent'; field: string; awaits: string; command: null; act: string }[] {
+export function turnExtraGroupMoves(dir: string, project: JsonObject, collection: JsonObject | null = null, currentPath = false): { role: 'agent'; field: string; awaits: string; command: null; act: string }[] {
   const extra = turnExtraGroup(dir, project, collection);
   const plan = isObject(project.plan) ? project.plan : {};
   const step = asArray(plan.steps).filter(isObject).find(s => s.id === 'turn');
   if (extra === null || extra.recorded || step === undefined || step.status === 'done') return [];
   const field = 'plan.steps[turn].status_history[].note';
+  const rebuild = currentPath
+    ? `To prepare a head-only rebuild, remove turn.body from the working config (Parts refuses DEPTH_GROUP_LEFT_OUT if it remains). ${currentDepthRecordingRoute(' --groups head')}`
+    : 'With canonical current.parts, the mapped set is not the recorded Parts input and this is not a complete current-rig recording route. To prepare a head-only rebuild, remove turn.body from the working config, re-run rig-parts depth-apply --parts <accepted assembled parts> --manifest <inference/manifest.json> --config <depth recipe> --rig-config <config.json> --out <mapped directory> --groups head (Parts refuses DEPTH_GROUP_LEFT_OUT if turn.body remains). The existing record command, rig-create record rig --from <dir> --config <file>, needs the checked rig producer root and the generated config used to build it.';
   return [{ role: 'agent', field, awaits: field, command: null,
-    act: `RIG_TURN_EXTRA_GROUP: the head-only answer leaves dial ${extra.dial} of rig v${extra.version} unused. If you are keeping that registered rig, use the note route below. The rebuild alternative needs the retained prepare manifest and its original recipe; the recipe digest is not a file path. With canonical current.parts, the mapped set is not the recorded Parts input and this is not a complete current-rig recording route. To prepare a head-only rebuild, remove turn.body from the working config, re-run rig-parts depth-apply --parts <accepted assembled parts> --manifest <inference/manifest.json> --config <depth recipe> --rig-config <config.json> --out <mapped directory> --groups head (Parts refuses DEPTH_GROUP_LEFT_OUT if turn.body remains). The existing record command, rig-create record rig --from <dir> --config <file>, needs the checked rig producer root and the generated config used to build it. For the note route, keep the depth recipe and record the unused dial with the turn step's next status move: rig-create step-status turn <next status> <project dir> --by agent --note-file <file naming ${extra.dial} as unused>. Use plan.steps[turn].status: pending (or no stored status) goes to in-progress, and in-progress or a legacy at-checkpoint goes to done. See rig-create step-status --help. Write the note as UTF-8 text naming the unused dial.` }];
+    act: `RIG_TURN_EXTRA_GROUP: the head-only answer leaves dial ${extra.dial} of rig v${extra.version} unused. If you are keeping that registered rig, use the note route below. The rebuild alternative needs the retained prepare manifest and its original recipe; the recipe digest is not a file path. ${rebuild} For the note route, keep the depth recipe and record the unused dial with the turn step's next status move: rig-create step-status turn <next status> <project dir> --by agent --note-file <file naming ${extra.dial} as unused>. Use plan.steps[turn].status: pending (or no stored status) goes to in-progress, and in-progress or a legacy at-checkpoint goes to done. See rig-create step-status --help. Write the note as UTF-8 text naming the unused dial.` }];
 }
 
 function turnExtraGroupFindings(dir: string, project: JsonObject, warnings: Finding[], collection: JsonObject | null): void {

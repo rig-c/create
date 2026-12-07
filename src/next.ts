@@ -4236,11 +4236,13 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
       }
     }
   } else if (effectiveStage === 'rigging' || effectiveStage === 'rig-review') {
-    if (effectiveStage === 'rigging') for (const move of depthPlanMoves(project, collection)) {
+    // Older writers could record a rig built from mapped Parts without binding the canonical Parts input.
+    const currentDepthRoute = currentPath && !report.warnings.some(finding => finding.code === 'RIG_PARTS_INPUT_UNSTAMPED');
+    if (effectiveStage === 'rigging') for (const move of depthPlanMoves(project, collection, currentDepthRoute)) {
       addAwait(move.awaits);
       moves.push(move);
     }
-    if (effectiveStage === 'rigging') for (const move of turnExtraGroupMoves(dir, project, collection)) {
+    if (effectiveStage === 'rigging') for (const move of turnExtraGroupMoves(dir, project, collection, currentDepthRoute)) {
       addAwait(move.awaits);
       moves.push(move);
     }

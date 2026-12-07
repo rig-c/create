@@ -1541,6 +1541,12 @@ describe('#514 producer depth bindings in frozen registration reader', () => {
       expect(move?.act).toContain('pending (or no stored status) goes to in-progress');
       expect(move?.act).toContain('in-progress or a legacy at-checkpoint goes to done');
       expect(move?.act).toContain('rig-create step-status --help');
+      const [currentMove] = turnExtraGroupMoves(dir, project, null, true);
+      expect(currentMove?.act).toContain('--source-sha256 <digest> --groups head');
+      expect(currentMove?.act).toContain('rig-create record parts --from outputs/parts.next --replacement-record <receipt>');
+      expect(currentMove?.act).toContain('rig-parts rig --parts outputs/parts/rig');
+      expect(currentMove?.act).toContain('rig-create record rig --from outputs/rig.next --config <bundle>/config.json');
+      expect(currentMove?.act).not.toContain('this is not a complete current-rig recording route');
       obj(arr(obj(project.plan).steps).map(obj).find(s => s.id === 'turn')).status = 'done';
       expect(turnExtraGroupMoves(dir, project)).toEqual([]);
       expect(codes(dir, project)).toHaveLength(1);

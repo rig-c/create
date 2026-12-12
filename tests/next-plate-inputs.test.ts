@@ -279,6 +279,8 @@ test('#1235 direction background registration starts after motion, clears when p
   expect(initial.stage).toBe('direction');
   expect(initial.awaits).toContain('inputs');
   expect(initial.moves.filter(move => move.field === 'inputs').map(move => move.command)).toEqual([placeholderCommand]);
+  expect(initial.moves.find(move => move.command === placeholderCommand)?.act)
+    .toContain('run rig-parts assemble with config.scene in a separate output directory and use --mask-from figure-mask:<assemble-out>/rig');
 
   // Copy two plates into inputs/; registering only the first leaves the second unregistered so the move stays.
   cpSync(join(dir, 'outputs/parts/rig/parts/background.png'), join(dir, 'inputs/background.png'));

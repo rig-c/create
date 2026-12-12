@@ -15,6 +15,7 @@ import { COMPOSE_WIND_GUIDANCE, composeTilesIdle, DIRECTION_PHYSICS_CLIP_UNDECLA
 import { isDeepStrictEqual as equal } from 'node:util';
 import { advanceStepSnapshot, derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
 import { BASELINE_PATHS, projectStepDirtyPaths } from './project-step-commit.ts';
+import { spawnGitSync } from './git-spawn.ts';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { missingPickSignoffSteps, pickSignoffEvidence, requiredInterviewSteps } from './pick-signoff.ts';
 import { ChoiceError, FRAMING_DECISION_MISSING, compositionOptionText, expectedRigContextKind, hasPendingOther, isUndecidedDelegation, literalFile, optionContext, optionFile, pendingInterviewOptions, pendingInterviewOptionsPath, recommendedValueOption, selection } from './choices.ts';
@@ -23,7 +24,7 @@ import { checkpointEnabled, checkpointRequired, completedPlanStepNeedsAmendment,
 import { createHash } from 'node:crypto';
 import type { Dirent } from 'node:fs';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { CURRENT_KINDS, currentFileBinding, currentHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, readBoundFileBytes, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
+import { CURRENT_KINDS, currentFileBinding, currentHash, currentPartsManifestHash, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, hasNumberedOutputs, isCurrentInputCoverageWarning, isCurrentProject, matchesCurrentPartsAssembly, OUTPUT_CONFIG_UNAFFECTED, outputRoot, partsConfigPath, partsPublicationTime, partsReplacementChain, PHYSICS_PLAN_PATH, PHYSICS_PLAN_STEP, PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE, PLANNED_RIG_PHYSICS_UNDECLARED, readBoundFileBytes, RIG_PARTS_MANIFEST_REBUILT, RIG_PARTS_MEMBERSHIP_CHANGED, RUN_RECORD_NAME, sha256, stagedRigPartsMembership, verifiedLegacyMotionProvenance, type CurrentKind, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt, stepPlanProposalHash, validMotionPlanFacts } from './motion-plan.ts';
@@ -440,13 +441,55 @@ function pendingCompositionPlacement(dir: string, project: JsonObject, item: Ite
   }
 }
 
+const BACKGROUND_PLATE_MASK = ' To generate a background plate with the assembled figure mask,';
+const ASSEMBLE_PLATE_MASK = ' run rig-parts assemble with config.scene in a separate output directory and use --mask-from figure-mask:<assemble-out>/rig.';
+
+function backgroundPlateMaskGuidance(dir: string, project: JsonObject): string {
+  const fallback = BACKGROUND_PLATE_MASK + ASSEMBLE_PLATE_MASK;
+  const parts = isObject(project.current) && isObject(project.current.parts) ? project.current.parts : undefined;
+  if (!parts) return fallback;
+  const [source] = partsReplacementChain(parts);
+  const root = 'outputs/parts';
+  const runPath = `${root}/${RUN_RECORD_NAME}`;
+  const maskPath = `${root}/rig/figure_rig.png`;
+  if (!source || !isObject(source.run) || source.run.path !== runPath) return fallback;
+  const mask = asArray(source.files).filter(isObject).find(file => file.path === maskPath);
+  const manifestHash = currentPartsManifestHash(source);
+  if (!mask || !manifestHash) return fallback;
+  if (source === parts) {
+    return BACKGROUND_PLATE_MASK + ' use --mask-from figure-mask:outputs/parts/rig.';
+  }
+
+  const log = spawnGitSync(['log', '--format=%H', '--diff-filter=AM', '--', runPath],
+    { cwd: dir, encoding: 'utf8', replaceObjects: false, optionalLocks: false });
+  const bindings = [
+    { path: runPath, sha256: source.run.sha256 },
+    { path: `${root}/rig/parts.json`, sha256: manifestHash },
+    { path: maskPath, sha256: mask.sha256 },
+  ];
+  const commit = log.status === 0 && log.stdout.trim().split('\n').find(sha =>
+    /^[a-f0-9]{40,64}$/.test(sha) && bindings.every(binding => {
+      const file = spawnGitSync(['show', `${sha}:./${binding.path}`], { cwd: dir, replaceObjects: false });
+      return file.status === 0 && sha256(file.stdout) === binding.sha256;
+    }));
+  if (!commit) return fallback;
+  return BACKGROUND_PLATE_MASK + ' restore the original stamped assemble tree. Run this from the project root.'
+    + `\n    scratch=$(mktemp -d) && git --no-replace-objects archive --prefix=outputs/parts/ ${commit}:./outputs/parts | tar -xf - -C "$scratch"`
+    + '\n    Use --mask-from "figure-mask:$scratch/outputs/parts/rig".';
+}
+
 /** Registration precedes every consumer, including a scene blocked on its missing input row. */
-function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: number): NextMove[] {
+function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: number, guideBackground: boolean): NextMove[] {
   const paths = new Set<string>();
-  const addPath = (path: Json | undefined): void => { if (typeof path === 'string') paths.add(path); };
+  const backgrounds = new Set<string>();
+  const addPath = (path: Json | undefined, background: boolean): void => {
+    if (typeof path !== 'string') return;
+    paths.add(path);
+    if (background) backgrounds.add(path);
+  };
   const scenePaths = (scene: JsonObject): void => {
-    for (const role of ['background', 'foreground']) if (isObject(scene[role])) addPath(scene[role].path);
-    for (const plate of asArray(scene.plates).filter(isObject)) addPath(plate.path ?? plate.image);
+    for (const role of ['background', 'foreground']) if (isObject(scene[role])) addPath(scene[role].path, role === 'background');
+    for (const plate of asArray(scene.plates).filter(isObject)) addPath(plate.path ?? plate.image, plate.role === 'background');
   };
   const valuePaths = (value: Json | undefined): void => {
     if (Array.isArray(value)) { value.forEach(valuePaths); return; }
@@ -487,6 +530,7 @@ function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: n
     if (!(error instanceof SceneError) && !(error instanceof SyntaxError)) throw error;
     // The check owns malformed or changed scene refusals.
   }
+  let guidance: string | undefined;
   return [...paths].flatMap(path => {
     // A changed registered input needs restoration, never a duplicate input add.
     if (asArray(project.inputs).some(input => isObject(input) && input.path === path)) return [];
@@ -498,9 +542,10 @@ function plateInputMoves(dir: string, project: JsonObject, items: Item[], now: n
       return []; // Only existing, readable, project-contained plate files can be registered.
     }
     const field = `inputs[path=${path}]`;
+    const mask = guideBackground && backgrounds.has(path) ? guidance ??= backgroundPlateMaskGuidance(dir, project) : '';
     return [{ role: 'agent' as const, field, awaits: field,
       command: `rig-create input add ${shellWord(path.startsWith('-') ? `./${path}` : path)} ${shellWord(dir)} --origin '<origin>'`,
-      act: `register ${path} with its source origin before using it in the option set or scene. Fill <origin> with the name of the plate's source asset or provider, or describe how you made it.` }];
+      act: `register ${path} with its source origin before using it in the option set or scene. Fill <origin> with the name of the plate's source asset or provider, or describe how you made it.${mask}` }];
   });
 }
 
@@ -3487,13 +3532,15 @@ function deriveNextProject(dir: string, project: JsonObject, report: CheckReport
     : needsLayerOutput ? [layersOutputMove(dir, project, flattenedPainting, report.parts?.version)] : [];
   const beforeDirection = currentPath && (stage === 'motion'
     || (matchesStageValues(project.stage_values, STAGE_VALUES) && (stage === 'parts' || stage === 'rigging')));
-  const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now);
+  const guideBackground = currentPath && stage === 'direction';
+  const registrations = beforeDirection ? [] : plateInputMoves(dir, project, allItems, now, guideBackground);
   const allowPostOptions = !beforeDirection && currentPath && effectiveStage === 'post-interview';
   if (allowPostOptions && registrations.length === 0 && needsPostPlateRegistration(dir, project, layerInputPaths) && stageItems.some(item =>
     item.id === 'post_composition' && item.state.state === 'silent' && !pendingInterviewOptions(item))) {
     registrations.push({ role: 'agent', field: 'inputs', awaits: 'inputs',
       command: `rig-create input add '<background-image>' ${shellWord(dir)} --origin '<origin>'`,
-      act: "If the owner's intended background is unregistered, put it inside the project and register it with its source origin." });
+      act: "If the owner's intended background is unregistered, put it inside the project and register it with its source origin."
+        + (guideBackground ? backgroundPlateMaskGuidance(dir, project) : '') });
   }
   if (blockingHoles.length > 0 || blockingRefusals.length > 0) {
     const signoffs = asArray(project.signoffs);

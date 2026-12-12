@@ -1,9 +1,10 @@
 import { decodePng, encodePng } from '@rig-c/core/plate';
 import { expect, test } from 'bun:test';
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { EXAMPLE_NOW, EXAMPLE_SOURCE_DATE_EPOCH } from '../scripts/example-time.ts';
+import { generateExampleCurrent } from '../scripts/generate-example-current.ts';
 import { checkProject, isObject } from '../src/check.ts';
 import { currentShapeFindings, PARTS_REPLACEMENT_SPEC, sha256, treeFiles } from '../src/current.ts';
 import { nextCommand, type NextReport } from '../src/next.ts';
@@ -13,7 +14,8 @@ import { handoff } from '../src/review.ts';
 import { signoffCommand } from '../src/signoff.ts';
 import { structureSnapshotCommand } from '../src/structure-snapshot.ts';
 import { readTemplate, TEMPLATES_DIR, type JsonObject } from '../src/templates.ts';
-import { tempDir, treeDigest } from './helpers.ts';
+import { gitEnv, run, tempDir, treeDigest } from './helpers.ts';
+import { lazySuiteTempDir } from './lazy-suite-temp.ts';
 
 const load = createRequire(import.meta.url);
 const PARTS = 'outputs/parts';
@@ -301,12 +303,12 @@ const depthTest = (name: string, body: () => void) => hasDepthVerifier
   ? test(name, body, 30_000)
   : test.skip(`${name} (requires the Parts #1643 depth replacement verifier and CLI)`, body);
 
-function depthProject(): string {
-  const dir = project();
+function depthProject(dir = project(), additionalConfig: JsonObject = {}): string {
   // Parts binds the turn configuration at assembly. Use the same config
   // for assembly and depth-apply so the source stamp remains valid.
   writeFileSync(join(dir, DEPTH_CONFIG), JSON.stringify({ ...json(join(dir, 'specs/rig/config.json')),
     turn: { body: { bone: 'body', pivot: 15, roles: { [DEPTH_PART]: 'surface' } } },
+    ...additionalConfig,
   }));
   runParts(dir, ['assemble', '--source', 'inputs/painting.png', '--full', 'derived/layers',
     '--config', DEPTH_CONFIG, '--out', NEXT]);
@@ -347,6 +349,81 @@ function stageDepthReplacement(dir: string, source = `${PARTS}/rig`, relief = 2)
   expect(parsed.result_sha256).toBe(replacementTreeDigest(join(dir, NEXT, 'rig'), { result: true }));
   return { receipt, parsed };
 }
+
+const PLATE_MASK_FILES = [`${PARTS}/run.json`, `${PARTS}/rig/parts.json`, `${PARTS}/rig/figure_rig.png`];
+const MASK_ASSEMBLE_FALLBACK = 'run rig-parts assemble with config.scene in a separate output directory and use --mask-from figure-mask:<assemble-out>/rig';
+
+function runSuccessfully(args: string[], dir: string): string {
+  const result = run(args, dir, gitEnv());
+  expect(result.code, `${args.join(' ')}\n${result.stdout}\n${result.stderr}`).toBe(0);
+  return result.stdout.trim();
+}
+
+let plateProject: string | undefined;
+const newPlateProjectRoot = lazySuiteTempDir('record-plate-mask-');
+function directionPlateProject(): string {
+  if (plateProject !== undefined) return plateProject;
+  const dir = generateExampleCurrent(join(newPlateProjectRoot(), 'out'), 'post_composition');
+  const arrival = runSuccessfully(['git', 'log', '-1', '--format=%H', '--grep=^advance: motion -> direction$'], dir);
+  expect(arrival).toMatch(/^[0-9a-f]{40}$/);
+  runSuccessfully(['git', 'switch', '--detach', arrival], dir);
+  plateProject = depthProject(dir, { scene: {} });
+  return plateProject;
+}
+
+function printedDirection(dir: string): string {
+  const next = nextCommand([dir], EXAMPLE_NOW + 1_000);
+  expect(next.exit, next.stderr).toBe(0);
+  expect(next.stdout).toMatch(/^next: .+ — stage: direction$/m);
+  expect(next.stdout).toContain("input add '<background-image>'");
+  return next.stdout;
+}
+
+test('#1640 direction next points directly at the plain recorded assemble mask', () => {
+  const dir = directionPlateProject();
+  const commit = runSuccessfully(['git', 'log', '-1', '--format=%B'], dir);
+  expect(commit).toContain('command: record parts');
+  expect(commit).toContain(`--config ${DEPTH_CONFIG}`);
+  expect(printedDirection(dir)).toContain('--mask-from figure-mask:outputs/parts/rig.');
+}, 90_000);
+
+const maskDepthTest = hasDepthVerifier ? test : test.skip;
+maskDepthTest('#1640 direction next restores the plain mask after a committed depth replacement', () => {
+  const dir = join(tempDir('record-depth-plate-mask-'), 'project');
+  cpSync(directionPlateProject(), dir, { recursive: true });
+  const plainCommit = runSuccessfully(['git', 'rev-parse', 'HEAD'], dir);
+  const plain = (json(join(dir, 'project.json')).current as JsonObject).parts as JsonObject;
+  const bindings = (plain.files as { path: string; sha256: string }[]).filter(row => PLATE_MASK_FILES.includes(row.path));
+  expect(bindings.map(row => row.path).sort()).toEqual([...PLATE_MASK_FILES].sort());
+  const { receipt } = stageDepthReplacement(dir);
+  expect(record(dir, receipt).exit).toBe(0);
+  const replacement = runSuccessfully(['git', 'log', '-1', '--format=%B'], dir);
+  expect(replacement).toContain('command: record parts');
+  expect(replacement).toContain(`--replacement-record ${receipt}`);
+  expect(existsSync(join(dir, PARTS, 'run.json'))).toBe(false);
+
+  const printed = printedDirection(dir);
+  const archive = printed.split('\n').map(line => line.trim()).find(line => line.startsWith('scratch=$(mktemp -d)'));
+  expect(archive).toBeDefined();
+  expect(archive).toContain(` ${plainCommit}:./outputs/parts `);
+  expect(printed).toContain('--mask-from "figure-mask:$scratch/outputs/parts/rig"');
+  const scratch = runSuccessfully(['/bin/sh', '-c', `${archive} && printf '%s\\n' "$scratch"`], dir);
+  try {
+    for (const binding of bindings) {
+      expect(sha256(readFileSync(join(scratch, binding.path)))).toBe(binding.sha256);
+    }
+  } finally {
+    // The scratch folder belongs to the printed command, outside the test project.
+    rmSync(scratch, { recursive: true });
+  }
+
+  const shallow = join(tempDir('record-shallow-plate-mask-'), 'project');
+  runSuccessfully(['git', 'clone', '--no-local', '--depth=1', dir, shallow], dir);
+  expect(run(['git', 'cat-file', '-e', plainCommit], shallow, gitEnv()).code).not.toBe(0);
+  const noHistory = printedDirection(shallow);
+  expect(noHistory).toContain(MASK_ASSEMBLE_FALLBACK);
+  expect(noHistory).not.toContain('git --no-replace-objects archive');
+}, 90_000);
 
 depthTest('depth replacement records a Parts-produced depth set on top of a colour replacement', () => {
   const dir = depthProject();

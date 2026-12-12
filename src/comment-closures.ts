@@ -16,11 +16,13 @@ import { candidateHostBinding } from './candidate-host.ts';
 import { CANDIDATE_PROOF_FILE, type CandidateProof } from './candidate-proof.ts';
 import { candidateBatchPaths, candidateOptionKey, CANDIDATE_STORAGE_PATH, readCandidateBatchIdentity } from './candidate-storage.ts';
 import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, collectItems, isObject, type Finding } from './check.ts';
+import { optionFile } from './choices.ts';
 import { commentEntryFinding } from './comment-record.ts';
 import { isCurrentProject, outputRoot, sha256 } from './current.ts';
+import { intakeItem, INTAKE_QUESTION } from './intake.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
-import { OWNER_CHAT_USAGE, ownerChatAuthorityFinding, readOwnerChat } from './owner-chat.ts';
+import { matchesOwnerChatQuote, OWNER_CHAT_USAGE, ownerChatAuthorityFinding, readOwnerChat } from './owner-chat.ts';
 import { Refusal, refuse } from './refusal.ts';
 import { decodeReviewAct, reviewActBy } from './review-act.ts';
 import { shellWord } from './shell-word.ts';
@@ -32,6 +34,7 @@ const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 const outputUnchangedCode = 'COMMENT_CLOSURE_OUTPUT_UNCHANGED';
+const COMMENT_OTHER_GUIDANCE = "If the comment asks for a change, relay the owner's words as the Other answer for that question";
 export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
 export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
 
@@ -156,11 +159,6 @@ function commentReceipt(project: JsonObject, index: number): JsonObject | undefi
     && row.kind === 'comments' && row.comment === index && hex64(row.sha256)
     && typeof row.bytes === 'string' && jobHash(row.bytes) === row.sha256);
   return matches.length === 1 ? matches[0] : undefined;
-}
-
-function commentReceiptSha(project: JsonObject, index: number): string | null {
-  const hash = commentReceipt(project, index)?.sha256;
-  return typeof hash === 'string' ? hash : null;
 }
 
 function receiptSource(receipt: JsonObject): JsonObject | undefined {
@@ -617,6 +615,48 @@ export function prepareCommentClosure(
   return { row, index, replay: false };
 }
 
+interface OptionSetCommentGuidance {
+  readonly replyOptional: boolean;
+  readonly relayedOther: boolean;
+  readonly relay?: CommentFileBinding & { readonly questionId: string };
+}
+
+// Shared by the open warning and next without adding fields to the comment view.
+const optionSetCommentGuidance = new WeakMap<NextComment, OptionSetCommentGuidance>();
+
+function optionSetGuidance(
+  dir: string, project: JsonObject, entry: JsonObject, receipt: JsonObject,
+): OptionSetCommentGuidance | undefined {
+  const source = receiptSource(receipt);
+  const selection = source?.selection;
+  const file = source?.optionSetFile;
+  if (!isObject(selection) || selection.kind !== 'option-set' || !nonblank(selection.questionId) || !nonblank(selection.setId)
+    || !isObject(file) || !nonblank(file.path) || !hex64(file.sha256) || !verifiedCommentProjection(entry, receipt)) return;
+
+  const { questionId, setId } = selection;
+  const binding = { path: file.path, sha256: file.sha256 };
+  const intake = questionId === INTAKE_QUESTION;
+  const item = intake ? intakeItem(project) : collectItems(project, { collection: null }).find(row => row.id === questionId);
+  const relayedOther = [item?.raw, ...asArray(item?.record.history)].some(answer => {
+    if (!isObject(answer) || !(clock(answer.at) >= clock(entry.at)) || !isObject(answer.choice)
+      || !equal(answer.choice.set, binding)) return false;
+    return asArray(answer.choice.picks).some(pick => isObject(pick) && nonblank(pick.other_text)
+      && matchesOwnerChatQuote(answer, pick.other_text));
+  });
+  const guidance = { replyOptional: !requiresNoChangeOwnerReply(entry), relayedOther };
+  if (relayedOther || (intake && project.stage !== 'parts') || !equal(item?.record.pending_options, binding)) return guidance;
+  try {
+    const { set } = optionFile(dir, binding);
+    const asks = asArray(set.asks);
+    const [ask] = asks;
+    if (set.id === setId && set.question === questionId && asks.length === 1 && isObject(ask) && ask.id === questionId
+      && asArray(ask.options).some(option => isObject(option) && option.id === 'other' && option.kind === 'other')) {
+      return { ...guidance, relay: { ...binding, questionId } };
+    }
+  } catch { /* The option-file check supplies the repair. */ }
+  return guidance;
+}
+
 /** Project `comments[]` views with live `current` / `earlier` status and closure state. */
 export function projectCommentViews(
   dir: string,
@@ -627,12 +667,13 @@ export function projectCommentViews(
   if (!enabled || !Array.isArray(project.comments) || project.comments.length === 0) return [];
   return project.comments.flatMap((raw, index): NextComment[] => {
     if (!isObject(raw)) return [];
+    const receipt = commentReceipt(project, index);
     const saw = asArray(raw.saw).filter(isObject)
       .filter(item => typeof item.path === 'string' && typeof item.sha256 === 'string')
       .map(item => ({ path: String(item.path), sha256: String(item.sha256) }));
-    return [{
+    const view: NextComment = {
       comment: index,
-      act_sha256: commentReceiptSha(project, index),
+      act_sha256: typeof receipt?.sha256 === 'string' ? receipt.sha256 : null,
       source: raw.source ?? null,
       ...(isObject(raw.subject) ? { subject: raw.subject } : {}),
       at: raw.at ?? null,
@@ -641,7 +682,12 @@ export function projectCommentViews(
       closed: closed.has(index),
       saw,
       comments: asArray(raw.comments),
-    }];
+    };
+    if (!view.closed && receipt) {
+      const guidance = optionSetGuidance(dir, project, raw, receipt);
+      if (guidance) optionSetCommentGuidance.set(view, guidance);
+    }
+    return [view];
   });
 }
 
@@ -658,23 +704,38 @@ function commentCloseMoves(
 ): CommentActMove[] {
   if (view.closed || view.act_sha256 === null) return [];
   if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
+  const optionSet = optionSetCommentGuidance.get(view);
+  const canKeepAsAgent = optionSet?.replyOptional ?? replyOptional;
   const field = `comments[${view.comment}]`;
   const close = closeCommand(dir, view.comment, view.act_sha256, replaces, quote);
   const [changed, kept] = closureCommands(close, view.act_sha256);
   const move = { role: 'agent' as const, field, awaits: field };
+  const output = optionSet ? 'displayed options' : 'output';
+  const reason = optionSet ? 'why the displayed options were kept' : 'why the output was kept';
   const keep = {
     ...move,
-    command: replyOptional ? `${close} --no-change --reason '<reason>'` : kept,
-    act: replyOptional
-      ? `If the comment asks for no change, record why the output was kept. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
-      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the output, relay their exact reply to close it. For --reason, write a brief explanation of why the output was kept, based on that reply. Put the exact reply in the --owner-chat file.`,
+    command: canKeepAsAgent ? `${close} --no-change --reason '<reason>'` : kept,
+    act: canKeepAsAgent
+      ? `If the comment asks for no change, record ${reason}. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
+      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the ${output}, relay their exact reply to close it. For --reason, write a brief explanation of ${reason}, based on that reply. Put the exact reply in the --owner-chat file.`,
   };
+  if (optionSet) {
+    if (optionSet.relay) {
+      const { questionId, path, sha256 } = optionSet.relay;
+      const answer = `rig-create interview-answer ${quote(questionId)} ${quote(dir)} --set ${quote(path)} --sha256 ${quote(sha256)} --pick ${quote(`${questionId}=other`)} --other ${quote(`${questionId}=<words file>`)} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'`;
+      return [{ ...keep, act: `${keep.act} ${COMMENT_OTHER_GUIDANCE}. Use the same file of exact words for --other and --owner-chat. Then run next for this project's redraft. After the redraft, use the keep command above and explain in --reason that the owner's words went to Other.\n${answer}` }];
+    }
+    const followUp = optionSet.relayedOther
+      ? "An Other answer is already recorded for this option set. Follow next for any remaining redraft, then use the keep command above. If that answer carried this comment, explain in --reason that the owner's words went to Other."
+      : 'Use the current interview guidance in next for any change the comment requests.';
+    return [{ ...keep, act: `${keep.act} ${followUp}` }];
+  }
   // Candidate saw paths identify files inside the published package. Changed
   // closures require project-relative evidence from the viewed output.
   if (view.subject?.kind === 'candidate') {
     return [{
       ...keep,
-      act: `${keep.act} If the comment asks for a change, relay the owner's words as the Other answer for that question with rig-create interview-answer <question> … --pick '<question>=other' --other …, then run next for the redraft. Answering retires this candidate and marks this comment earlier.`,
+      act: `${keep.act} ${COMMENT_OTHER_GUIDANCE} with rig-create interview-answer <question> … --pick '<question>=other' --other …, then run next for the redraft. Answering retires this candidate and marks this comment earlier.`,
     }];
   }
 

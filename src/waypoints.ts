@@ -19,6 +19,8 @@ export type Placement =
 const wp = (waypoint: string): Placement => ({ kind: 'waypoint', waypoint });
 const none = (why: string): Placement => ({ kind: 'none', why });
 
+export const SETUP_PAINTING_MEASUREMENT_GUIDANCE = 'Measure limits using SETUP_MATCHES_PAINTING.regions[].pixel_count in check.json from a rig-parts check measuring pass and record their source.';
+
 export const SECTION_PLACEMENT: Readonly<Record<string, Placement>> = {
   seethrough: wp('seethrough'),
   assemble: wp('assemble'),
@@ -38,8 +40,7 @@ export const SECTION_PLACEMENT: Readonly<Record<string, Placement>> = {
   generation: none('a record of a run'),
   proposed_rig_scale: none('a value the tool proposes'),
   requirements: none(
-    "a path to a checks file. Declare setup_painting.required: true, with limits from parts' own pixel_count per region "
-    + 'on the build accepted at the split checkpoint, recorded as a "no worse than the accepted split" bar with its source. '
+    `a path to a checks file. Declare setup_painting.required: true. ${SETUP_PAINTING_MEASUREMENT_GUIDANCE} `
     + 'A busy project declares setup_painting.figure_mask from a named matte of the original painting at alpha ≥ 128 (parts coverage convention) minus any foreground plane, recorded with derived add. '
     + 'Translated guide sentences land here, after they are asked',
   ),

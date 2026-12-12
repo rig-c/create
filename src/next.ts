@@ -4506,7 +4506,9 @@ export function formatNext(report: NextReport | NextCollectionReport, renderComm
     if (!c.closed) lines.push(`  comment comments[${c.comment}] [${c.status}]: ${c.comments.length} comment(s)`);
   }
   for (const command of report.bust_landmark_runnable_commands ?? report.bust_landmark_commands ?? []) lines.push(command);
-  if (report.post_composition_physics_clips?.length) {
+  // Historical post-interview and post cursors are reported as motion, but
+  // only a report checked at or past post-interview carries the clip list.
+  if ((report.stage === 'direction' || report.stage === 'motion') && report.post_composition_physics_clips?.length) {
     const clips = report.post_composition_physics_clips.map(clip =>
       `${JSON.stringify(clip.name)} (${clip.duration} s, constraints ${JSON.stringify(clip.constraints)})`).join(', ');
     lines.push(`  post_composition: Parts physics-only clips: ${clips}. Each composition option states which clips it plays.`);

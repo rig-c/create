@@ -102,6 +102,7 @@ test('an accepted pre-cutoff take with an undeclared clip warns with rebuild com
   f.write('project.json', f.project);
   const { stdout } = nextCommand([f.root], CANDIDATE_NOW);
   expect(stdout).toContain('WARN [DIRECTION_PHYSICS_CLIP_UNDECLARED]');
+  expect(stdout).not.toContain('post_composition: Parts physics-only clips:');
   expect(stdout).toContain("rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'");
   expect(stdout).toContain('SCENE_WITH_IDLE_DURATION');
   expect(stdout).toContain('value.compose.character.with_idle.<clip>, character.idle_repeats, repeats.idle and idle.duration');

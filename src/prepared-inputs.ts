@@ -96,6 +96,8 @@ export function hashRunFolder(dir: string, folder: string, readLayersManifest?: 
 type CheckedFile = { record: JsonObject; at: string; optional: boolean };
 
 export const DERIVED_LAYERS_SOURCE_MISMATCH = 'DERIVED_LAYERS_SOURCE_MISMATCH';
+const DERIVED_RUN_MISSING_LAYERS = 'DERIVED_RUN_MISSING_LAYERS';
+const LAYERS_RUN_FILE_GUIDANCE = "Pass each Layers run folder containing 'layers.json' separately to --file.";
 
 type LayersExportSource =
   | ({ kind: 'psd' } & FileBinding)
@@ -161,7 +163,7 @@ function checkRunEntry(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: J
     return;
   }
   if (!members.some((m) => m.path === 'layers.json')) {
-    ctx.refusals.push({ code: 'DERIVED_RUN_MISSING_LAYERS', path, message: `${path}: run folder '${entry.path}' must contain 'layers.json'` });
+    ctx.refusals.push({ code: DERIVED_RUN_MISSING_LAYERS, path, message: `${path}: run folder '${entry.path}' must contain 'layers.json'` });
     return;
   }
   verifySourceFiles(ctx, sourceFiles, entry);
@@ -357,6 +359,7 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
 
 export const DERIVED_HELP = `derived add [<project dir>] --source <file> [--source <file> …] --file <file> [--operation <text>] [--receipt <path>] [--json]
   --operation is required unless --receipt names a mask receipt (${MASK_RECEIPT_SPECS}).
+  ${LAYERS_RUN_FILE_GUIDANCE}
   Records an operation already run by another tool, with the files' sha256s.
   Paths are relative to the project. No files are transformed; no stage moves.`;
 
@@ -421,8 +424,8 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const path = `derived[${entries.length}]`;
     let entry: JsonObject;
     let outputPaths: string[];
+    let run: ReturnType<typeof hashRunFolder> | undefined;
     if (isRun) {
-      let run: { members: FileBinding[]; sha256: string };
       let producerSource: ReturnType<typeof layersExportSource>;
       try { run = hashRunFolder(dir, output, bytes => { producerSource = layersExportSource(bytes); }); }
       catch (error) {
@@ -476,6 +479,12 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     const ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'> = { dir, refusals: [], warnings: [] };
     checkPreparedInput(ctx, entry, path);
     const finding = ctx.refusals[0];
+    if (finding?.code === DERIVED_RUN_MISSING_LAYERS && run) {
+      const children = run.members.filter(member => /^[^/]+\/layers\.json$/.test(member.path))
+        .map(member => JSON.stringify(joinMember(toRel(output), dirname(member.path))));
+      const discovered = children.length ? ` Found run folders: ${children.join(', ')}.` : '';
+      refuse(finding.code, `${finding.message}. ${LAYERS_RUN_FILE_GUIDANCE}${discovered}`);
+    }
     if (finding) refuse(finding.code, finding.message);
     const psd = authoredLayersSource(entry);
     if (psd && registeredLayersPsdPath(dir, project, psd) === undefined) {

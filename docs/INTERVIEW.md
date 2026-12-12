@@ -65,8 +65,8 @@ when `motion` advances directly to `accepted`.
   source cannot be confirmed. The PSD path and hash must match the input
   registration. The derived record binds the run files by hash. The flattened
   painting passed to Parts `assemble --source` is the assembly reference.
-  See Parts 2.80.0's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.80.0/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
-  and [The correction loop](https://github.com/rig-c/parts/blob/v2.80.0/docs/AUTHORING.md#the-correction-loop-issue-359).
+  See Parts 2.81.1's [For artists: your own layered file](https://github.com/rig-c/parts/blob/v2.81.1/docs/AUTHORING.md#for-artists-your-own-layered-file-issue-359)
+  and [The correction loop](https://github.com/rig-c/parts/blob/v2.81.1/docs/AUTHORING.md#the-correction-loop-issue-359).
   Keep the run folder under `inputs/` when a clone must carry it.
 - `motion` needs the recorded render. Render the recorded rig and run
   `rig-create record motion --from <render out>`. For an explicitly tracked
@@ -386,7 +386,7 @@ The agent writes the checks file named by the config's `requirements` path.
 For a measuring pass, declare `setup_painting.rgb_tolerance` and named regions
 with native-stage boxes `[x, y, width, height]`. Leave `required` unset or
 `false` and omit any `max_pixels` budgets still to be authored. With Parts
-2.80.0, run `rig-parts check --rig <rig-dir> --parts <assembly-dir> --source <painting.png> --requirements <file.json> --out <check-dir>`.
+2.81.1, run `rig-parts check --rig <rig-dir> --parts <assembly-dir> --source <painting.png> --requirements <file.json> --out <check-dir>`.
 Use the directory holding `parts.json` and `parts/` for `--parts`, normally
 `outputs/parts/rig`. Read `SETUP_MATCHES_PAINTING.regions[].pixel_count` at the
 root of `<check-dir>/check.json`.
@@ -395,10 +395,17 @@ counts are the basis for a no-regression budget, retain the report and record
 which rig and painting it measured. An approved, independently authored budget
 can be declared up front with its source and rationale. Author every region's
 `max_pixels` and set `setup_painting.required: true` before the enforcing check.
-Parts refuses missing limits with `SETUP_PAINTING_REQUIRED_LIMIT`. Rebuild any
-outputs that `next` marks stale before recording the checked rig.
-The file also needs an authored `fps`, which has no
-default. Create writes no config or requirements file during init.
+With `required: true`, Parts refuses a missing `rgb_tolerance`, `regions` or
+region `max_pixels` with `SETUP_PAINTING_REQUIRED_LIMIT`.
+For a budget-only edit, rerun `check` on the existing rig. Editing only
+`required` and the region budgets leaves the Parts 2.81.1 assembly digest
+unchanged. That digest binds `rgb_tolerance` for seeded region takes and the
+figure mask for busy, visible assembly. If `next` reports a stale output,
+resolve the named cause before recording the checked rig. A legacy assembly
+stamp with the old `requirements.setup_painting` row needs one reassembly.
+Supply a positive `fps` when declared requirements sample an animation. Parts
+has no default for those measurements. Create writes no config or requirements
+file during init.
 
 A section that cannot be placed on this table when it appears is a question for
 the user before it is written. The table lives as data in `src/waypoints.ts`,

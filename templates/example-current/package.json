@@ -5,6 +5,6 @@
   "dependencies": {
     "@rig-c/core": "3.13.0",
     "@rig-c/create": "3.1.6",
-    "@rig-c/parts": "2.80.0"
+    "@rig-c/parts": "2.81.1"
   }
 }

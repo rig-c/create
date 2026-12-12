@@ -32,10 +32,10 @@ function project() {
     testClock.set(testClock.now() + 1000);
     return clean(cli(args, dir, env));
   };
-  const shown = (command: string) => {
+  const runShown = (command: string) => {
     testClock.set(testClock.now() + 1000);
     const entry = [process.execPath, ...clockedCli()].map(shellWord).join(' ');
-    return clean(run(['/bin/sh', '-c', command.replace(/^rig-create(?= )/, () => entry)], dir, env));
+    return run(['/bin/sh', '-c', command.replace(/^rig-create(?= )/, () => entry)], dir, env);
   };
   const read = (path: string) => JSON.parse(readFileSync(join(dir, path), 'utf8'));
   const next = () => {
@@ -54,8 +54,32 @@ function project() {
   };
   testClock.set(TEST_NOW);
   clean(cli(['init', dir, '--no-install', '--owner-language', 'en'], root, env));
-  return { dir, create, shown, read, next, painting, retainPainting, propose };
+  return { dir, create, shown: (command: string) => clean(runShown(command)), runShown, read, next, painting, retainPainting, propose };
 }
+
+test('#1638 the binding command printed before layer preparation names the completed run folders on refusal', () => {
+  const { dir, create, runShown, next, painting, retainPainting, propose } = project();
+  retainPainting();
+  create('input', 'add', painting, '--painting', '--origin', 'Synthetic PNG');
+  propose();
+  create('plan', 'add', 'seethrough', '--by', 'agent');
+
+  const { plain } = next();
+  const bind = plain.split('\n').map(line => line.trim())
+    .find(line => line.startsWith('rig-create derived add '));
+  expect(bind).toEndWith('--file inputs/layers');
+  for (const child of ['full', 'head', 'extra/nested']) {
+    cpSync(join(example, 'inputs/layers'), join(dir, 'inputs/layers', child), { recursive: true });
+  }
+  const record = join(dir, 'project.json');
+  const before = readFileSync(record);
+  const refused = runShown(bind!);
+  expect(refused.code).toBe(1);
+  expect(refused.stderr).toContain('DERIVED_RUN_MISSING_LAYERS');
+  expect(refused.stderr).toContain('Found run folders: "inputs/layers/full", "inputs/layers/head".');
+  expect(refused.stderr).not.toContain('extra/nested');
+  expect(readFileSync(record)).toEqual(before);
+});
 
 test('#1550 export names one unused folder for export and binding, and the actual PSD origin', () => {
   const { dir, create, shown, read, next, painting, retainPainting, propose } = project();

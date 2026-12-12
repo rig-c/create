@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 
 import { asArray, asString, isObject, type Ctx } from './check.ts';
 import { readObject } from './cg-gates.ts';
+import { SETUP_PAINTING_MEASUREMENT_GUIDANCE } from './waypoints.ts';
 
 export const SETUP_PAINTING_SINCE = '2026-11-06T00:00:00Z';
 
@@ -46,7 +47,7 @@ export function checkSetupPainting(ctx: Ctx, oneOwner = true): void {
     const finding = {
       code: legacy ? 'SETUP_PAINTING_LEGACY' : code,
       path: missing ? path : `${label}.provenance.config ${SETUP_PAINTING_DECLARATION}`,
-      message: `${label}: ${detail}. Measure limits with parts' own pixel_count per region on the accepted split build and record their source.${legacy ? ` This record predates ${SETUP_PAINTING_SINCE} or has no readable date (${code}).` : ''}`,
+      message: `${label}: ${detail}. ${SETUP_PAINTING_MEASUREMENT_GUIDANCE}${legacy ? ` This record predates ${SETUP_PAINTING_SINCE} or has no readable date (${code}).` : ''}`,
     };
     (legacy ? ctx.warnings : ctx.refusals).push(finding);
   });

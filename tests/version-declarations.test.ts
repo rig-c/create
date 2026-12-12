@@ -89,7 +89,7 @@ describe('checkVersionDeclarations names every missing declaration in one run', 
       ...['assemble.editor_receipts.trace_parts', 'requirements', 'requirements seam_over_motion.required', 'requirements boundary_colour.max_step_excess']
         .map(field => `versions[v3].provenance.config ${field}`),
     ]);
-    expect(report.refusals.at(-1)?.message).toContain("parts' own pixel_count per region");
+    expect(report.refusals.at(-1)?.code).toBe('SETUP_PAINTING_REQUIRED_MISSING');
     expect(readFileSync(join(dir, 'project.json')).equals(before)).toBe(true);
     expect(report.registration_only).toEqual([]);
 

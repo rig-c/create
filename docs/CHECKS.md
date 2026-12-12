@@ -1119,8 +1119,8 @@ An absent or unread requirements file already refused by `CG_GATE_UNDECLARED`
 or `CG_GATES_UNREAD` keeps that single CG finding. The setup check adds no
 second finding for the same path. Parts owns limit validation and measurement;
 frozen registration checks report every missing declaration in order (§ Frozen rig registration).
-Limits come from parts' own `pixel_count` per region on the accepted split
-build, recorded with their source as a "no worse than the accepted split" bar.
+Measure limits using `SETUP_MATCHES_PAINTING.regions[].pixel_count` in
+`check.json` from a `rig-parts check` measuring pass and record their source.
 The filled example retains its historical config references. Synthetic tests
 supply readable configs and requirements files without inventing measured limits.
 

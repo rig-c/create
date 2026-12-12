@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { repinNumberedCopy } from '../scripts/check-example-numbered.ts';
 import { optionContext } from '../src/choices.ts';
 import { recordCommand } from '../src/record.ts';
 import { stageAdoptedCompose } from '../src/adopted-compose.ts';
-import type { JobCommentOnlyAct, JobOwnerHost } from '@rig-c/review/job-host';
+import type { ActV3, JobCommentOnlyAct, JobDisplayReceipt, JobOwnerHost, JobResult } from '@rig-c/review/job-host';
 import { attachCandidateHost, candidateHostBinding } from '../src/candidate-host.ts';
 import { CANDIDATE_PROOF_FILE } from '../src/candidate-proof.ts';
 import { listCandidateActs } from '../src/candidate-runtime.ts';
@@ -16,13 +16,17 @@ import { currentRigFileBinding, sha256 } from '../src/current.ts';
 import { objects } from '../src/direction.ts';
 import type { NextReport } from '../src/next.ts';
 import { shellWord } from '../src/shell-word.ts';
+import { openCreateJob } from '../src/job-host.ts';
 import { jobPrivateRoot, readWriterBinding, writePrivateJson } from '../src/job-outbox.ts';
 import { candidateAttachFailure } from '../src/job-runtime.ts';
+import { SOURCE_CONDITION_FLAG } from '../src/job-writer.ts';
 import { fetchReviewAct } from '../src/review-act.ts';
+import type { JsonObject } from '../src/templates.ts';
 import { candidateFixture, CANDIDATE_QUESTION, CANDIDATE_SET_PATH } from './candidate-fixture.ts';
 import {
-  commentOverHttp, finalizeComment, NOW, openArgs, question, record, retirementProject, runCli, stageRecord, standingQuestion, startCli, TIMEOUT_MS, TIMING, type TraceRow,
+  commentOverHttp, finalizeComment, NOW, openArgs, question, record, retirementProject, REVIEWER, runCli, stageRecord, standingQuestion, startCli, TIMEOUT_MS, TIMING, type TraceRow,
 } from './candidate-retirement-fixture.ts';
+import { runChild } from './child-deadline.ts';
 import { arr, obj } from './fixtures.ts';
 import { tempDir, treeDigest } from './helpers.ts';
 
@@ -847,12 +851,10 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
       throw Error(`next offered --after for a candidate: exit ${printed.exit}, ${printed.stderr.trim()}`);
     }
     expect(moves.map(move => move.command)).toEqual([`${command} --no-change --reason '<reason>'`]);
-    // #1632: the keep move also points a change request to the question's Other redraft.
-    const keepAct = moves[0]!.act ?? '';
-    expect(keepAct).toContain('If the comment asks for no change');
-    expect(keepAct).toContain('rig-create interview-answer');
-    expect(keepAct).toContain("=other'");
-    expect(keepAct).toContain('Answering retires this candidate and marks this comment earlier.');
+    expect(moves[0]!.act).toBe('If the comment asks for no change, record why the output was kept.'
+      + ' An owner reply can be added with --answers-comment <act-sha256> --by <owner> --owner-chat <file> --said-at <ISO> --relayed-by <operator>.'
+      + " If the comment asks for a change, relay the owner's words as the Other answer for that question with rig-create interview-answer <question> … --pick '<question>=other' --other …, then run next for the redraft."
+      + ' Answering retires this candidate and marks this comment earlier.');
 
     expect(await run(closeArgs(root))).toEqual({ exit: 0, stdout: '', stderr: '' });
     const retired = await next();
@@ -866,6 +868,125 @@ test('#1171 next shows a recorded candidate comment while its package is live', 
     for (const host of hosts) host.stop();
     await batch.stop();
   }
+}, TIMEOUT_MS);
+
+async function ingestGeneralReviewComment(root: string, target: string[], words: string, sourceBinding: object) {
+  const host = await openCreateJob(root, REVIEWER, NOW, undefined, target[0] === '--question');
+  try {
+    const opened = await runCli(root, ['job', 'open', root, '--reviewer', REVIEWER.id, '--role', REVIEWER.role, ...target]);
+    expect(opened).toMatchObject({ exit: 0, stderr: '' });
+    const { publication, generation } = host.session.status();
+    if (!publication) throw Error('Expected a published Review page');
+    const { publicationId, source } = publication;
+    const pageId = randomUUID();
+    const post = async <T>(route: string, body: object): Promise<T> => {
+      const response = await fetch(`${host.origin}/jobs/${host.session.jobId}/ui/${route}`, {
+        method: 'POST', body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { Origin: host.origin, 'Content-Type': 'application/json', 'X-Review-Capability': host.session.hostCredentials().ui },
+      });
+      const reply = await response.json() as JobResult<T>;
+      if (!reply.ok) throw Error(`Review ${route} refused: ${response.status} ${reply.error.code}`);
+      expect(response.status).toBe(200);
+      return reply.value;
+    };
+    const { displayedNonce } = await post<JobDisplayReceipt>('displayed', { publicationId, pageId, sourceHash: source.sourceHash });
+    const act = await post<ActV3>('acts', {
+      kind: 'comments', publicationId, pageId, displayedNonce, expectedGeneration: generation,
+      submissionId: randomUUID(), value: { comments: [{ text: words }] },
+    });
+    expect(act).toMatchObject({ kind: 'comments', source: sourceBinding, value: { comments: [{ text: words }] } });
+    const now = Math.max(NOW, Date.parse(act.at)) + 1;
+    const ingested = await runCli(root, ['comment', root, '--from-review', act.actId, '--json'], undefined, undefined, now);
+    expect(ingested).toMatchObject({ exit: 0, stderr: '' });
+    expect(JSON.parse(ingested.stdout)).toMatchObject({ comment: 'comments[0]' });
+    const next = async () => {
+      const result = await runCli(root, ['next', root, '--json'], undefined, undefined, now);
+      expect(result.exit, result.stderr).toBe(0);
+      return JSON.parse(result.stdout) as NextReport;
+    };
+    return { act, initial: await next(), next, now };
+  } finally {
+    host.stop();
+  }
+}
+
+test('#1635 a general option-set comment records Other and closes using the printed keep move', async () => {
+  const scratch = realpathSync(tempDir());
+  const root = join(scratch, 'project');
+  const seed = join(import.meta.dir, '../templates/example-chain/checkpoints/0a-interview-options');
+  const initialized = await runCli(scratch, ['init', root, '--no-install', '--owner-language', 'en',
+    '--painting', join(seed, 'inputs/painting.png'), '--origin', 'Synthetic geometric painting.', '--projects-root', scratch]);
+  expect(initialized).toMatchObject({ exit: 0, stderr: '' });
+
+  const setPath = 'evidence/interview/rig_type.json';
+  mkdirSync(dirname(join(root, setPath)), { recursive: true });
+  const set = JSON.parse(readFileSync(join(seed, setPath), 'utf8')) as JsonObject;
+  const setBytes = JSON.stringify({ ...set, drafted_at: new Date(NOW).toISOString(), context: optionContext(record(root), 'interview', NOW, root) });
+  writeFileSync(join(root, setPath), setBytes);
+  const binding = { path: setPath, sha256: sha256(Buffer.from(setBytes)) };
+  const registered = await runCli(root, ['interview-options', 'rig_type', root, '--file', setPath]);
+  expect(registered).toMatchObject({ exit: 0, stderr: '' });
+  expect(JSON.parse(registered.stdout)).toEqual(binding);
+
+  const words = 'Please offer an overhead view of the character.';
+  const { act, initial, next, now } = await ingestGeneralReviewComment(root, ['--question', 'rig_type'], words, {
+    selection: { kind: 'option-set', questionId: 'rig_type', setId: set.id }, optionSetFile: binding,
+  });
+  const field = 'comments[0]';
+  const expectedOther = `rig-create interview-answer rig_type ${shellWord(root)} --set ${setPath} --sha256 ${binding.sha256}`
+    + " --pick 'rig_type=other' --other 'rig_type=<words file>' --by '<owner>' --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'";
+  expect(initial.comments).toEqual([expect.objectContaining({ comment: 0, closed: false, act_sha256: expect.stringMatching(/^[a-f0-9]{64}$/) })]);
+  const keep = `rig-create comment --close 0 ${shellWord(root)} --act-sha256 ${initial.comments![0]!.act_sha256} --no-change --reason '<reason>'`;
+  const commentMoves = (report: NextReport) => report.moves.filter(move => move.field === field);
+  expect(commentMoves(initial)).toEqual([{ role: 'agent', field, awaits: field, command: keep, act: expect.stringContaining('displayed options') }]);
+  const otherCommand = commentMoves(initial)[0]!.act.split('\n').at(-1)!;
+  expect(otherCommand).toBe(expectedOther);
+  expect(commentMoves(initial)[0]!.act).not.toContain('--after');
+
+  const entry = [process.execPath, SOURCE_CONDITION_FLAG, join(import.meta.dir, 'cli-at.ts'), new Date(now).toISOString()].map(shellWord).join(' ');
+  const executePrinted = async (command: string) => {
+    const result = await runChild(['bash', '-c', `rig-create() { ${entry} "$@"; }\n${command}`], { cwd: root, timeoutMs: TIMEOUT_MS });
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+  };
+  const wordsFile = 'owner words.txt';
+  writeFileSync(join(root, wordsFile), words);
+  await executePrinted(otherCommand.replace("'rig_type=<words file>'", shellWord(`rig_type=${wordsFile}`))
+    .replace("'<words file>'", shellWord(wordsFile)).replace("'<owner>'", 'owner')
+    .replace("'<ISO>'", shellWord(act.at)).replace("'<operator>'", 'operator'));
+  expect(question(root, 'rig_type').answer).toMatchObject({ owner_words: words,
+    choice: { set: binding, picks: [{ ask: 'rig_type', option_id: 'other', other_text: words }] },
+  });
+
+  const followUp = commentMoves(await next());
+  expect(followUp).toEqual([{ role: 'agent', field, awaits: field, command: keep,
+    act: expect.stringContaining('An Other answer is already recorded for this option set.'),
+  }]);
+  expect(followUp[0]!.act).not.toContain('rig-create interview-answer');
+  const openFindings = () => {
+    const { refusals, warnings } = checkProject(root, undefined, { now });
+    return [...refusals, ...warnings].filter(finding => finding.code === 'OUTPUT_COMMENT_OPEN');
+  };
+  expect(openFindings()).toEqual([expect.objectContaining({ path: field })]);
+  await executePrinted(followUp[0]!.command!.replace("'<reason>'", shellWord("The owner's words went to Other.")));
+  const closed = await next();
+  expect(closed.comments).toEqual([expect.objectContaining({ comment: 0, closed: true })]);
+  expect(commentMoves(closed)).toEqual([]);
+  expect(openFindings()).toEqual([]);
+}, TIMEOUT_MS);
+
+test('#1635 a general comment on a recorded rig still offers both output closures', async () => {
+  const root = realpathSync(tempDir());
+  cpSync(join(import.meta.dir, '../templates/example-current'), root, { recursive: true });
+  const { initial: report } = await ingestGeneralReviewComment(root, ['--current', 'rig'], 'Please adjust the torso.', {
+    selector: { kind: 'current', output: 'rig' }, optionSet: null,
+  });
+  const close = `rig-create comment --close 0 ${shellWord(root)} --act-sha256 ${report.comments![0]!.act_sha256}`;
+  const moves = report.moves.filter(move => move.field === 'comments[0]');
+  expect(moves.map(move => move.command)).toEqual([
+    `${close} --after '<path>=<sha256>'`,
+    `${close} --no-change --reason '<reason>'`,
+  ]);
+  expect(moves[1]!.act).toContain('why the output was kept');
 }, TIMEOUT_MS);
 
 test('#1209 job acts lists and imports finalized candidate comments after candidate open stops', async () => {

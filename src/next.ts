@@ -441,8 +441,10 @@ function pendingCompositionPlacement(dir: string, project: JsonObject, item: Ite
   }
 }
 
-const BACKGROUND_PLATE_MASK = ' To generate a background plate with the assembled figure mask,';
-const ASSEMBLE_PLATE_MASK = ' run rig-parts assemble with config.scene in a separate output directory and use --mask-from figure-mask:<assemble-out>/rig.';
+const BACKGROUND_PLATE_MASK = ' The assembled figure mask needs the original painting on the same pixel grid. '
+  + 'If the dimensions differ, run rig-parts comfy matte on the painting and use --mask-from matte:<matte-out>. '
+  + 'To use the assembled figure mask,';
+const ASSEMBLE_PLATE_MASK = ' run rig-parts assemble with config.scene in a separate output directory and use --mask-from figure-mask:<assemble-out>/rig. Assemble at the painting pixel dimensions for this mask.';
 
 function backgroundPlateMaskGuidance(dir: string, project: JsonObject): string {
   const fallback = BACKGROUND_PLATE_MASK + ASSEMBLE_PLATE_MASK;

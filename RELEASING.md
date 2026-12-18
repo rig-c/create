@@ -26,7 +26,12 @@ publisher for the convenience alias `rig-create`.
 3. Apply the complete dependency-pin checklist below for any release-pin bump.
    Do not move a pin to an unpublished version or substitute a sibling checkout.
 4. Run typecheck, lint and the tests mechanically identified from the changed
-   paths and module references, following the current validation policy. Review
+   paths and module references, following the current validation policy. For a
+   focused checkout run, use `bun test --timeout 30000 <test-file> ...`.
+   Checkout runs require the explicit `--timeout 30000` flag to apply CI's
+   30-second default across every file. The preload in `tests/test-timeout.ts`
+   only sets the default for the first file Bun runs. A test that needs a
+   different deadline sets its own per-test timeout. Review
    every command's exit and first error. Required PR checks and the cross-family
    review in `AGENTS.md` must pass at the candidate head before release.
    Before the release PR opens, run the whole suite once at the candidate
@@ -36,9 +41,7 @@ publisher for the convenience alias `rig-create`.
    that the selection skipped.
    Any full-suite census run ahead of the release PR runs with the version
    already bumped in `package.json`, through `bun scripts/run-registry-ci.ts` or
-   `bun test`. The preload in `tests/test-timeout.ts`, registered in
-   `bunfig.toml`, sets the 30-second default, which `--timeout` cannot override,
-   so a test that needs a different deadline sets its own per-test timeout.
+   `bun test --timeout 30000`.
    Running Create's version feeds checks such
    as `CREATE_PIN_MISMATCH`, so a census at the old version cannot see what the
    bump changes: the 2.0.0 candidate went red on 49 tests that a census at

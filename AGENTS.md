@@ -119,8 +119,10 @@ that comment exists. Codex's own review of it does not count.
 
    No old release version string remains in current pin declarations.
    Source CI runs typecheck, lint and the full suite with isolated source
-   links. The single required check, `source-linked`, verifies exact-name
-   coverage and child resolution across all six source shards. Registry `check`
+   links. Its generated workspace has no lockfile and overrides `@types/bun`
+   to the exact workflow Bun version; move both together. The single
+   required check, `source-linked`, verifies exact-name coverage
+   and child resolution across all six source shards. Registry `check`
    runs on main pushes, manual dispatches and PRs labelled `release` (the
    explicit Create release trigger), so a PR that breaks consumer-entry
    generation is caught on main, not on the PR.

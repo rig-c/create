@@ -67,6 +67,8 @@ jobs:
       - name: Guard source pins against release tags
         working-directory: create
         run: bun scripts/check-source-pins.ts
+      # This generated root has no lockfile, so ranges resolve fresh. Keep the @types/bun override
+      # on the bun-version above; a pin in Create alone leaves the siblings' newer copy loaded too.
       - name: Install external workspace with isolated linker
         run: |
           bun -e '
@@ -78,7 +80,8 @@ jobs:
                 "@rig-c/core": "workspace:*",
                 "@rig-c/parts": "workspace:*",
                 "@rig-c/play": "workspace:*",
-                "@rig-c/review": "workspace:*"
+                "@rig-c/review": "workspace:*",
+                "@types/bun": "1.4.5"
               }
             }, null, 2) + "\n");
           '

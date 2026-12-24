@@ -184,8 +184,8 @@ test('CI and release share the exact proven toolchain and original staging comma
   'oven-sh/setup-bun@v2','actions/setup-node@v4','npm install -g npm@12.2.2\nnpm --version\n',
   'bun install --frozen-lockfile','bun scripts/verify-example-seals.ts --stage "$RUNNER_TEMP/create-release-source"',
  ]);
- expect(setupSteps[0]!.with).toEqual({'bun-version':'1.5.0'});
- expect(ci.jobs['source-linked'].steps.find(step=>step.uses==='oven-sh/setup-bun@v2')?.with).toEqual({'bun-version':'1.5.0'});
+ expect(setupSteps[0]!.with).toEqual({'bun-version':'1.4.5'});
+ expect(ci.jobs['source-linked'].steps.find(step=>step.uses==='oven-sh/setup-bun@v2')?.with).toEqual({'bun-version':'1.4.5'});
  expect(setupSteps[1]!.with).toEqual({'node-version':22,'registry-url':'https://registry.npmjs.org'});
  const smoke=smokeSteps[pack]!.run!;
  expect(smoke).toContain('staged="$RUNNER_TEMP/create-release-source"');

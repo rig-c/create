@@ -50,7 +50,7 @@ test('weighted plans partition the current Bun file inventory deterministically 
 test('the Bun JUnit census counts repeated describe file paths once and still requires exact files', () => {
   const runRecord = 'tests/run-record.test.ts';
   const signoff = 'tests/signoff.test.ts';
-  // Bun 1.5.0 gives both file-level and nested describe suites a file attribute.
+  // Bun 1.4.5 gives both file-level and nested describe suites a file attribute.
   // Place a second file's suite between observations of the first path.
   const report = `<?xml version="1.0" encoding="UTF-8"?>
 <testsuites name="bun test" tests="3" assertions="3" failures="0" skipped="0" time="0.03">

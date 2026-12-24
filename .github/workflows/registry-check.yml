@@ -39,6 +39,11 @@ jobs:
           RIG_CREATE_CI_SHARD: ${{ matrix.shard }}
           RIG_CREATE_CI_RECEIPT: ${{ runner.temp }}/suite.json
         run: bun scripts/run-registry-ci.ts
+      # The linter needs Bun 1.5. It comes last so that everything above runs on the pinned Bun.
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        with:
+          bun-version-file: .bun-version
       - name: Lint
         if: ${{ !cancelled() && matrix.shard == 1 }}
         run: bun run lint

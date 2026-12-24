@@ -26,7 +26,8 @@ publisher for the convenience alias `rig-create`.
 3. Apply the complete dependency-pin checklist below for any release-pin bump.
    Do not move a pin to an unpublished version or substitute a sibling checkout.
 4. Run typecheck, lint and the tests mechanically identified from the changed
-   paths and module references, following the current validation policy. For a
+   paths and module references, following the current validation policy. Lint
+   and the pre-commit hook need the Bun in `.bun-version` or newer. For a
    focused checkout run, use `bun test --timeout 30000 <test-file> ...`.
    Checkout runs require the explicit `--timeout 30000` flag to apply CI's
    30-second default across every file. The preload in `tests/test-timeout.ts`

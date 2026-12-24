@@ -95,16 +95,21 @@ jobs:
         if: matrix.shard == 1
         working-directory: create
         run: bun run typecheck
-      - name: Lint source workspace
-        if: matrix.shard == 1
-        working-directory: create
-        run: bun run lint
       - name: Verify sibling source resolution and run assigned test files
         working-directory: create
         env:
           RIG_CREATE_CI_SHARD: ${{ matrix.shard }}
           RIG_CREATE_CI_RECEIPT: ${{ runner.temp }}/suite.json
         run: bun --conditions=@rig-c/source scripts/run-source-ci.ts
+      # The linter needs Bun 1.5. It comes last so that everything above runs on the pinned Bun.
+      - uses: oven-sh/setup-bun@v2
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        with:
+          bun-version-file: create/.bun-version
+      - name: Lint source workspace
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+        working-directory: create
+        run: bun run lint
       - uses: actions/upload-artifact@v4
         with:
           name: source-ci-shard-${{ matrix.shard }}

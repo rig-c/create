@@ -44,5 +44,8 @@ test('a Review CLI that a signal ended is refused and named', () => {
   mkdirSync(review, { recursive: true });
   writeFileSync(join(review, 'package.json'), JSON.stringify({ name: '@rig-c/review', version: '0.0.0', bin: { 'rig-review': 'cli.ts' } }));
   writeFileSync(join(review, 'cli.ts'), "process.kill(process.pid, 'SIGTERM');\n");
-  expect(() => readReview(dir, 'manifest.json')).toThrow('could not run: process terminated by signal SIGTERM');
+  expect(() => readReview(dir, 'manifest.json')).toThrow(expect.objectContaining({
+    code: 'REVIEW_READ_INVALID',
+    message: expect.stringContaining('could not run: process terminated by signal SIGTERM'),
+  }));
 });

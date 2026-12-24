@@ -335,7 +335,7 @@ test('#543 source-linked real build alpha receipt rebuild draft binds edited byt
     ]);
     let openingFailure: { error: unknown } | undefined;
     let cleanupFailure: { error: unknown } | undefined;
-    let closed: { exitCode: number; stdout: Buffer; stderr: Buffer } | undefined;
+    let closed: { exitCode: number | null; stdout: Buffer; stderr: Buffer } | undefined;
     try {
       const prefix = `job: draft ${depthId} published `;
       const published = (line: string) => line.startsWith(prefix)

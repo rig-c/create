@@ -24,7 +24,7 @@ function copy(checkpoint?: string): string {
   copyWithRunningPins(checkpoint === undefined ? chain : join(chain, 'checkpoints', checkpoint), dir);
   return dir;
 }
-function run(dir: string, ...args: string[]): { exit: number; stdout: string; stderr: string } {
+function run(dir: string, ...args: string[]): { exit: number | null; stdout: string; stderr: string } {
   const result = Bun.spawnSync([process.execPath, ...clockedCli(), ...args], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });
   return { exit: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }

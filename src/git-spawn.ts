@@ -1,4 +1,5 @@
 import { spawnSync, type SpawnSyncReturns, type StdioOptions } from 'node:child_process';
+import { constants } from 'node:os';
 
 /** Single shared output buffer ceiling across synchronous Git and CLI spawns (256 MiB). */
 export const SPAWN_MAX_BUFFER = 256 * 1024 * 1024;
@@ -96,4 +97,14 @@ export function commandSpawnError(
     return stderr || (result.signalCode ? `process terminated by signal ${result.signalCode}` : 'process exited without a status');
   }
   return undefined;
+}
+
+/** The exit code to report for a synchronous child: 128 plus the signal number when a signal ended it, as `Subprocess.exited` gives. */
+export function commandExitCode(
+  result: { readonly exitCode: number | null; readonly signalCode?: NodeJS.Signals | number },
+): number {
+  if (result.exitCode !== null) return result.exitCode;
+  const signal = result.signalCode;
+  if (signal === undefined) return 1;
+  return 128 + (typeof signal === 'number' ? signal : constants.signals[signal]);
 }

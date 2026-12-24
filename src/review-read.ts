@@ -113,8 +113,7 @@ function runReview(dir: string, argv: string[]): ReviewReadResult {
     if (pkg.name !== '@rig-c/review' || typeof pkg.version !== 'string' || typeof pkg.bin?.['rig-review'] !== 'string')
         return invalid('installed Review has no rig-review CLI');
     const result = spawnCommandSync([process.execPath, ...jobRuntimeExecArgv(), join(root, pkg.bin['rig-review']), ...argv.slice(1)], { cwd: dir, timeout: 60_000 });
-    const spawnErr = commandSpawnError(result);
-    if (spawnErr) return invalid(`${argv[1]} could not run: ${spawnErr}`);
+    if (result.exitCode === null) return invalid(`${argv[1]} could not run: ${commandSpawnError(result)}`);
     return { stdout: Buffer.from(result.stdout), stderr: result.stderr.toString('utf8'), exitCode: result.exitCode, tool: { name: pkg.name, version: pkg.version } };
 }
 /** The one spawn path: resolve Review, run `rig-review <argv>`, then check its exit code and tool identity. */

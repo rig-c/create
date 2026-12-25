@@ -32,8 +32,8 @@
     "test": "bun test"
   },
   "dependencies": {
-    "@rig-c/core": "3.13.0",
-    "@rig-c/parts": "2.81.1",
+    "@rig-c/core": "3.14.0",
+    "@rig-c/parts": "2.81.2",
     "@rig-c/review": "5.7.1"
   },
   "devDependencies": {

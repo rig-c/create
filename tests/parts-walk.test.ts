@@ -66,7 +66,7 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
   for (const path of ['evidence/parts-check.json', 'evidence/diff-components.json', 'evidence/diff-triage.json']) rmSync(join(dir, path), { force: true });
 
   const bin = join(createRequire(import.meta.url).resolve('@rig-c/parts/package.json'), '..', 'cli.ts');
-  const ran: { command: string; exit: number }[] = [];
+  const ran: { command: string; exit: number | null }[] = [];
   for (let turn = 0; turn < 20; turn++) {
     const next = nextProject(dir, NOW);
     if (next.stage === 'rigging') break;
@@ -74,7 +74,7 @@ test('#681 seethrough and assemble walk to done and advance into parts-review wi
     const move = next.moves.find(m => m.command !== null && (m.role === 'agent' || m.role === 'producer'));
     expect({ turn, moves: next.moves, move }).toMatchObject({ move: expect.anything() });
     const argv = words(move!.command!);
-    let exit: number;
+    let exit: number | null;
     if (argv[0] === 'rig-parts') {
       if (argv[1] === 'check-parts') expect(argv[argv.indexOf('--out') + 1]).toBe(join(dir, 'evidence'));
       const result = Bun.spawnSync([process.execPath, bin, ...argv.slice(1)], { cwd: dir, stdout: 'pipe', stderr: 'pipe' });

@@ -8,6 +8,7 @@ import { INTAKE_HELP, intakeCommand, intakeReportCommand } from './intake.ts';
 import { DIRECTION_HELP, directionCommand } from './direction-writers.ts';
 import { SCENE_HELP, sceneCommand } from './scene-writers.ts';
 import { join } from 'node:path';
+import { commandExitCode } from './git-spawn.ts';
 import { runningCreateVersion } from './pins.ts';
 
 import { CHOICE_HELP, interviewOptionsCommand, interviewAnswerCommand, interviewDecisionCommand } from './choice-writers.ts';
@@ -492,7 +493,7 @@ export function main(argv: string[], now: number): number {
       const child = Bun.spawnSync(jobRuntimeCommand(action!, runtime), {
         stdin, stdout: 'inherit', stderr: 'inherit',
       });
-      return child.exitCode;
+      return commandExitCode(child);
     }
     if (first === undefined || first === '--help' || first === '-h' || first === 'help') {
       process.stdout.write(HELP);

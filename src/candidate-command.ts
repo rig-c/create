@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { candidateBatchPaths, candidateStorage, CANDIDATE_STORAGE_PATH } from './candidate-storage.ts';
 import { tryJobDirectoryLock } from './job-outbox.ts';
 import { jobRuntimeCommand } from './job-writer.ts';
+import { commandExitCode } from './git-spawn.ts';
 import type { PendingJobAct } from './job-acts.ts';
 import { type CandidateSubmitRefusal } from './candidate-submit.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
@@ -36,7 +37,7 @@ export function candidateCommand(args: string[], now: number): number {
     reviewer: verb === 'open' ? { id: options.get('--reviewer'), role } : undefined, now,
   }));
   if (verb === 'close') {
-    return Bun.spawnSync(candidateRuntimeCommand(verb), { stdin, stdout: 'inherit', stderr: 'inherit' }).exitCode;
+    return commandExitCode(Bun.spawnSync(candidateRuntimeCommand(verb), { stdin, stdout: 'inherit', stderr: 'inherit' }));
   }
   const child = Bun.spawn(candidateRuntimeCommand(verb), { stdin, stdout: 'inherit', stderr: 'inherit' });
   const onInt = () => child.kill('SIGINT');

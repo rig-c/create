@@ -1,4 +1,4 @@
-import { constants } from 'node:os';
+import { commandExitCode } from '../src/git-spawn.ts';
 
 // The hosted mesh comment test completed in 28.67 s in the slowest green
 // sample. Its 20 s child deadline cut off a later run under load.
@@ -68,11 +68,7 @@ export function runChildSyncBytes(cmd: string[], options: ChildOptions): ChildRe
   if (result.exitedDueToTimeout) {
     throw deadlineError(cmd, options, started, [result.stdout], [result.stderr], true);
   }
-  const signal = result.signalCode;
-  const code = signal === undefined
-    ? result.exitCode
-    : 128 + (typeof signal === 'number' ? signal : constants.signals[signal]);
-  return { code, stdout: result.stdout, stderr: result.stderr };
+  return { code: commandExitCode(result), stdout: result.stdout, stderr: result.stderr };
 }
 
 export function runChildSync(cmd: string[], options: ChildOptions): ChildResult {

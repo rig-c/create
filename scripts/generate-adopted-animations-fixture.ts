@@ -74,6 +74,15 @@ function generate(work: string): string {
     'npm', 'install', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact',
     '--lockfile-version=3', '--include=optional', `@rig-c/create@${createRelease}`]);
   const modules = join(install, 'node_modules');
+  // The released Core in this install compresses PNGs with the runtime's zlib, whose bytes changed in
+  // Bun 1.5.0. The recorded fixture holds the bytes of Bun 1.4.x, and the deflate the pinned Core
+  // carries writes those on any runtime, so this copy uses it. Throws unless the call is there exactly once.
+  const plate = join(modules, '@rig-c/core/tools/plate.ts');
+  const source = readFileSync(plate, 'utf8');
+  const call = 'deflateSync(raw, { level: 9 })';
+  if (source.split(call).length !== 2) throw Error(`${plate}: expected exactly one ${call}`);
+  const pinned = JSON.stringify(import.meta.resolve('@rig-c/core/plate'));
+  writeFileSync(plate, `import { deflate9 } from ${pinned};\n${source.replace(call, 'deflate9(raw)')}`);
   const historical = (at: string, ...args: string[]) =>
     run(dir, [process.execPath, '--preload', clock, join(modules, '@rig-c/create/src/cli.ts'), ...args], at);
   const current = (...args: string[]) =>

@@ -120,8 +120,9 @@ that comment exists. Codex's own review of it does not count.
    No old release version string remains in current pin declarations.
    Source CI runs typecheck, lint and the full suite with isolated source
    links. Its generated workspace has no lockfile and overrides `@types/bun`
-   to the exact workflow Bun version; move both together. Lint alone runs on
-   the Bun in `.bun-version`, set up last in shard 1. The single
+   to the exact workflow Bun version; move both together. Every CI job and the
+   release path run on that one Bun, lint included; `.bun-version` names the
+   same version for local lint. The single
    required check, `source-linked`, verifies exact-name coverage
    and child resolution across all six source shards. Registry `check`
    runs on main pushes, manual dispatches and PRs labelled `release` (the
@@ -186,7 +187,7 @@ and refuse an existing path. Held by `tests/generator-check-table.test.ts`.
 
 | Script | Exact check invocation | What it verifies |
 | --- | --- | --- |
-| `scripts/generate-adopted-animations-fixture.ts` | `bun scripts/generate-adopted-animations-fixture.ts <fresh dir> --check` | `tests/fixtures/adopted-animations/` reproduced through released rig registration and review writers, followed by current rig and Parts adoption. |
+| `scripts/generate-adopted-animations-fixture.ts` | `bun scripts/generate-adopted-animations-fixture.ts <fresh dir> --check` | `tests/fixtures/adopted-animations/` reproduced through released rig registration and review writers, followed by current rig and Parts adoption. The released Core in the temporary install writes PNGs with the deflate of the pinned Core, so the bytes do not depend on the Bun version. |
 | `scripts/generate-collection-pin-fixture.ts` | `bun scripts/generate-collection-pin-fixture.ts <fresh dir> --check` | `tests/fixtures/collection-pin.json` reproduced through the collection pin writer with a seeded historical explicit lock. |
 | `scripts/generate-composed-direction-fixture.ts` | `bun scripts/generate-composed-direction-fixture.ts --check`; `bun scripts/generate-composed-direction-fixture.ts --clip --check`; `bun scripts/generate-composed-direction-fixture.ts --wind --check` | Input inventories, bytes and Parts `rig` + `check` builds for `templates/example-composed-direction/`, `templates/example-composed-clip/` and `templates/example-composed-wind/`. |
 | `scripts/generate-correction-fixture.ts` | `bun scripts/generate-correction-fixture.ts <fresh dir> --check` | `tests/fixtures/correction-api-path/` consumer correction records and review-read receipts. |

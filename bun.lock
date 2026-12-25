@@ -5,8 +5,8 @@
     "": {
       "name": "@rig-c/create",
       "dependencies": {
-        "@rig-c/core": "3.13.0",
-        "@rig-c/parts": "2.81.1",
+        "@rig-c/core": "3.14.0",
+        "@rig-c/parts": "2.81.2",
         "@rig-c/review": "5.7.1",
       },
       "devDependencies": {
@@ -41,9 +41,9 @@
 
     "@napi-rs/canvas-win32-x64-msvc": ["@napi-rs/canvas-win32-x64-msvc@1.0.11", "", { "os": "win32", "cpu": "x64" }, "sha512-DFYp/ZQRdKunI/LPc0UkRXG1vlNjJKOJf8O8Ctb8+wm2Nt2ELg9Eamc31D2VoakkfGo8L+z0Iejz6WtFbQwyGw=="],
 
-    "@rig-c/core": ["@rig-c/core@3.13.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-zQ1JdHYKhQtDveGnR44dR8tseBBcpSB0FS5aOvU4359CUogp0GoVzepMKsMq9nAng8E64Dxd3jIC5lld584tDA=="],
+    "@rig-c/core": ["@rig-c/core@3.14.0", "", { "bin": { "rigc": "bin/rigc.cjs" } }, "sha512-L4K8cOjFLDnaCk0CXGxhw7Vgx97ltrlhlvv7HvZ+RGQJJFpwh/J4Lov26w0+8u5XPR/sA0NVOkaxnWzo7MURPg=="],
 
-    "@rig-c/parts": ["@rig-c/parts@2.81.1", "", { "dependencies": { "@rig-c/core": "3.13.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-O7cQNJLtxwWdzuvuPBIFBURKCQM3ilD5X5HRfqjkr4gQ/k8olyWeUULw6BlBYCYc5iKnMjOhbdf52KwBO+vb8A=="],
+    "@rig-c/parts": ["@rig-c/parts@2.81.2", "", { "dependencies": { "@rig-c/core": "3.14.0", "ag-psd": "^31.0.2" }, "bin": { "rig-parts": "bin/rig-parts.cjs", "spine-parts": "bin/rig-parts.cjs" } }, "sha512-pISWaEjkYPbD+LwbFR+GfudC1fzb4Y25EVpit2b8zevjmd1L5QrVGsojCw9oU+VfpKD30CSROVsYXml+y0ZKqQ=="],
 
     "@rig-c/play": ["@rig-c/play@1.28.0", "", {}, "sha512-R52yiuBi6fj6/2OAgC5mb4qKKVTRVTJMCkAvrx+pPprScIaYWu0nv5UVSvSRMgpVX13GjEQ8ZdpEcFwn5CNvhQ=="],
 

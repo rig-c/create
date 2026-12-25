@@ -3,7 +3,7 @@
  * file the check reads goes through src/check-reads.ts, and a copy of exactly
  * the recorded files gives the check the same result.
  */
-import { afterAll, expect, mock, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { cpSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import * as intake from '../src/intake.ts';
@@ -83,16 +83,17 @@ test.each(EXAMPLES)('%s: strict check throws nothing, its findings are unchanged
 
 test('a planted direct read in a check module makes strict mode throw CHECK_READ_UNRECORDED', () => {
   const dir = realpathSync(fixture(() => {}, 'example-numbered/example-project.json'));
-  const original = { ...intake };
-  mock.module('../src/intake.ts', () => ({ ...original, intakeWarnings: (root: string, project: never) => {
+  const original = intake.intakeWarnings;
+  // Not mock.module: on Bun 1.5.0 it can miss a module that an earlier test file already loaded.
+  const planted = spyOn(intake, 'intakeWarnings').mockImplementation((root, project) => {
     readFileSync(join(root, 'project.json'));
-    return original.intakeWarnings(root, project);
-  } }));
+    return original(root, project);
+  });
   try {
     expect(() => checkProject(dir, undefined, { now: TEST_NOW, readOnly: true, recordReads: true })).toThrow(expect.objectContaining({ code: 'CHECK_READ_UNRECORDED' }));
     // Outside a recording session the same direct read is ordinary.
     expect(checkProject(dir, undefined, { now: TEST_NOW, readOnly: true }).refusals).toEqual([]);
   } finally {
-    mock.module('../src/intake.ts', () => original);
+    planted.mockRestore();
   }
 });

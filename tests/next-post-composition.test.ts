@@ -612,7 +612,7 @@ function registeredCompositionSet(drafted = 4) {
 
 test('#1487 every option registration writer stamps the stored post_composition set', () => {
   // Only interview-options assigns pending_options; the destructuring in current-direction drops the set.
-  const writers = readdirSync(join(import.meta.dir, '../src')).filter(name => name.endsWith('.ts')).flatMap(name =>
+  const writers = readdirSync(join(import.meta.dir, '../src')).filter(name => name.endsWith('.ts')).sort().flatMap(name =>
     readFileSync(join(import.meta.dir, '../src', name), 'utf8').split('\n')
       .filter(line => /(?:\.pending_options\s*=(?!=)|[{,]\s*pending_options\s*:)/.test(line))
       .map(line => `${name}: ${line.trim()}`));

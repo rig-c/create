@@ -684,7 +684,8 @@ test('#1599 the printed rig draft keeps required sections without adding unplann
 });
 
 test('#1581 the wind clip pointer names a heading that exists in the pinned Core authoring guide', () => {
-  const source = readFileSync(join(import.meta.dir, '..', 'src', 'next.ts'), 'utf8');
+  const source = ['next.ts', 'next-layers-parts.ts', 'next-derive.ts']
+    .map(file => readFileSync(join(import.meta.dir, '..', 'src', file), 'utf8')).join('\n');
   const match = /node_modules\/@rig-c\/core\/docs\/AUTHORING\.md#([^\s'.`]+)/.exec(source);
   expect(match?.[1]).toBe('44-tracks--one-target-one-property');
   const guide = readFileSync(join(import.meta.dir, '..', 'node_modules', '@rig-c', 'core', 'docs', 'AUTHORING.md'), 'utf8');

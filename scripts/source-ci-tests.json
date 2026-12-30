@@ -345,7 +345,7 @@
     "reason": "Exercises published Review behavior under sibling source resolution"
   },
   {
-    "file": "tests/next.test.ts",
+    "file": "tests/next-frozen-plants.test.ts",
     "name": "plant 5 (parts-verdict receipts): legacy CLI approval retains snapshot repair; API approval follows prepared evidence",
     "displayName": "Frozen Bar 5 \u2014 Plants (lapsed approval, changed bound input DRAFT_RIG_FILE, accepted project) > plant 5 (parts-verdict receipts): legacy CLI approval retains snapshot repair; API approval follows prepared evidence",
     "reason": "Exercises published Review behavior under sibling source resolution"

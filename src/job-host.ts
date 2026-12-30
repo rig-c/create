@@ -2,29 +2,29 @@ import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSy
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationV3, type JobReviewerBinding } from '@rig-c/review/job-host';
-import { asArray, checkProject, collectItems, loadCollection, isObject, type Finding } from './check.ts';
+import { asArray, checkProject, isObject, type Finding } from './check.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
-import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, readAssembleOnlyDraftTarget } from './draft-layout.ts';
-import { DirectionError } from './direction.ts';
-import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
-import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, draftPublicationStage, draftPublishedContext, eligibleRigDraftModel, inspectCurrentPublication, inspectDraftPublication, inspectNumberedPostPublication, currentJobIdentity, optionPublicationRemedy, optionPublicationStage, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, publicationSelector, publishedDraft, readPublished, readRecordPublished, recordOptionSets, riggingDraftPartsChange, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
-import { acknowledgePublication, acquireJobLock, assertJobIdentity, CURRENT_PUBLICATION_OUTPUTS, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isPublicationTime, isRecordResult, type AcknowledgedPartsDisplay, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type NumberedPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
+import { Refusal, refuse } from './refusal.ts';
+import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, inspectCurrentPublication, inspectDraftPublication, currentJobIdentity, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, readPublished, readRecordPublished, recordOptionSets, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
+import { acknowledgePublication, acquireJobLock, assertJobIdentity, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isPublicationTime, isRecordResult, type AcknowledgedPartsDisplay, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { draftPublicationResult } from './job-writer.ts';
 import { attachCreateJobForClose, refusePendingJobAsks } from './job-close.ts';
-import { actionablePendingAct, ingestedJobActs, ingestedSummary, pendingJobActs, readHostActsAndAsks, shellWord, type IngestedJobAct, type PendingJobAct } from './job-acts.ts';
-import { checkReviewPackages } from './review-package.ts';
+import { actionablePendingAct, ingestedJobActs, ingestedSummary, pendingJobActs, readHostActsAndAsks, type IngestedJobAct, type PendingJobAct } from './job-acts.ts';
 import type { JsonObject } from './templates.ts';
 import { recoverReplacedJobHostState, replacedRootRefusal } from './job-host-state.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
 import { postJobProgress } from './job-progress.ts';
 import { reportOwnerSubmitRefusal } from './job-refusal.ts';
-import { hasStageOrder, interviewStageOfGuide } from './stages.ts';
-import { pendingInterviewOptionsPath } from './choices.ts';
 import { isCurrentProject } from './current.ts';
 import { reviewInterviewPublication } from './interview-publication.ts';
 import type { StandingReviewComment } from './check-review-comments.ts';
+import { assertRequestedDraft, assertRequestedRig } from './job-host-requests.ts';
+import { type QuestionSelection, requestedRecordPublication } from './job-host-record.ts';
+
+export { assertRequestedDraft, assertRequestedRig, assertRequestedCurrent } from './job-host-requests.ts';
+export { requestedRecordResult } from './job-host-record.ts';
 
 /** Shared for the binding and publication phases of one job open. */
 export interface JobOpenGitState {
@@ -561,109 +561,6 @@ async function reconcileOpenPublication(
   return { publicationId, others: pendingPublishedLines(published, target) };
 }
 
-/** The stages whose record consumes a draft: `job open` publishes the latest one there. */
-const DRAFT_OPEN_STAGES = ['parts', 'parts-review'];
-
-export function assertRequestedDraft(root: string, requested?: string, now = Date.now()): { bytes: Buffer; ids: string[]; stage: string | null; draftId?: string } {
-  root = realpathSync(root);
-  const bytes = readFileSync(join(root, 'project.json'));
-  const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
-  const ids = (Array.isArray(project.drafts) ? project.drafts : []).map(draft => (draft as { id?: unknown })?.id).filter((id): id is string => typeof id === 'string');
-  if (requested !== undefined && !ids.includes(requested)) {
-    refuse('JOB_DRAFT_UNKNOWN', `project.json.drafts: no recorded draft has id ${requested}; drafts[] is read-only — name a recorded draft id, or record current outputs with rig-create record parts --from <dir> --config <file> and inspect with rig-create job open --current parts`);
-  }
-  const stage = draftPublicationStage(root, project, now);
-  if (requested !== undefined && stage === 'rigging') {
-    const draft = publishedDraft(project, requested);
-    const change = riggingDraftPartsChange(root, project, draft, stage);
-    if (change) refuse(change.code, change.message);
-    if (eligibleRigDraftModel(draft)) draftPublishedContext(root, project, requested);
-  }
-  const draftId = requested ?? (DRAFT_OPEN_STAGES.includes(String(stage)) ? ids.at(-1) : undefined);
-  return { bytes, ids, stage, ...(draftId === undefined ? {} : { draftId }) };
-}
-
-/** Validate an explicit registered rig or post before job open installs a binding or starts a host. */
-export function assertRequestedRig(root: string, requested?: string, draft?: string): NumberedPublicationSelector | undefined {
-  if (requested === undefined) return undefined;
-  if (draft !== undefined) refuse('JOB_BINDING_INVALID', 'project.json: job open takes either --draft <id> or --rig <n>; choose one recorded result');
-  const n = Number(requested.replace(/^v/, ''));
-  if (!Number.isSafeInteger(n) || n < 1) {
-    assertDraftHasRig(readAssembleOnlyDraftTarget(root, requested), 'project.json.versions');
-    refuse('JOB_PUBLICATION_INVALID', 'project.json.versions: --rig needs a positive registered rig or post version (1 or v1); choose its recorded number');
-  }
-  root = realpathSync(root);
-  const project = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
-  assertDraftHasRig(assembleOnlyDraftTarget(project, requested), 'project.json.versions');
-  const matches = asArray(project.versions).filter(version => isObject(version) && version.n === n);
-  if (matches.length === 1 && isObject(matches[0])) {
-    const finding = assembleOnlyVersionFinding(root, project, matches[0], `versions[v${n}]`);
-    if (finding) refuse(finding.code, finding.message);
-  }
-  if (matches.length !== 1 || !isObject(matches[0]) || !['rig', 'post'].includes(String(matches[0].kind))) {
-    refuse('JOB_PUBLICATION_INVALID', `versions[v${n}]: --rig needs one recorded rig or post version; choose an existing result number`);
-  }
-  const selector = publicationSelector(project, n);
-  const rig = selector.kind === 'post' ? selector.rigVersion : n;
-  if (selector.kind === 'post') assertDraftHasRig(assembleOnlyDraftTarget(project, rig), `versions[v${n}].rig_version`);
-  const parents = asArray(project.versions).filter(version => isObject(version) && version.n === rig && version.kind === 'rig');
-  if (parents.length !== 1 || !isObject(parents[0])) refuse('JOB_PUBLICATION_INVALID', `versions[v${n}].rig_version: restore the one recorded parent rig before job open`);
-  const rigVersion = parents[0];
-  if (selector.kind === 'post') {
-    const finding = assembleOnlyVersionFinding(root, project, rigVersion, `versions[v${rig}]`);
-    if (finding) refuse(finding.code, finding.message);
-    try {
-      // A composed post is sealed by its own build, while still binding the recorded parent above.
-      if (inspectNumberedPostPublication(root, project, n).composed) return selector;
-    } catch (error) {
-      if (error instanceof DirectionError) refuse(error.code, error.message);
-      throw error;
-    }
-  }
-  const pkg = rigVersion.review_package;
-  if (!isObject(pkg) || !Array.isArray(pkg.files) || pkg.files.length === 0) {
-    refuse('JOB_PUBLICATION_INVALID', `versions[v${rig}].review_package: retained package identity is missing; restore the recorded package before job open`);
-  }
-  publicationFile(root, `derived/review/v${rig}/out/check/build/skeleton.model.json`);
-  const context = {
-    dir: root,
-    // Explicit publication requires package integrity even for a pre-interview rig.
-    project: { ...project, versions: asArray(project.versions).map(version => version === rigVersion ? { ...rigVersion, pre_interview: false } : version) },
-    refusals: [] as Finding[], warnings: [] as Finding[],
-  };
-  checkReviewPackages(context);
-  const failure = context.refusals[0];
-  if (failure) refuse(failure.code, `${failure.message}; restore the frozen review package before job open`);
-  return selector;
-}
-
-/** Validate `--current <parts|rig|direction>` before any file write or Review host startup. */
-export function assertRequestedCurrent(
-  root: string,
-  requested?: string,
-  draft?: string,
-  rig?: string,
-): CurrentPublicationSelector | undefined {
-  if (requested === undefined) return undefined;
-  if (draft !== undefined || rig !== undefined) {
-    refuse('JOB_BINDING_INVALID', 'project.json: job open takes one of --draft, --rig or --current; choose one recorded result', USAGE_EXIT);
-  }
-  if (!(CURRENT_PUBLICATION_OUTPUTS as readonly string[]).includes(requested)) {
-    refuse('JOB_BINDING_INVALID', 'project.json: job open --current expects parts, rig or direction', USAGE_EXIT);
-  }
-  const output = requested as CurrentPublicationOutput;
-  root = realpathSync(root);
-  const bytes = readFileSync(join(root, 'project.json'));
-  const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
-  requireOwnerLanguage(project);
-  const record = jobHash(bytes);
-  // An existing host may reuse its acknowledged publication with older record
-  // bytes. Count the new record under the lock only if the page is republished.
-  const hasLocalBinding = output === 'direction' && readWriterBinding(root)?.identity.root === root;
-  inspectCurrentPublication(root, project, output, record, [], hasLocalBinding ? 0 : bytes.length);
-  return { kind: 'current', output, record };
-}
-
 function selectorResult(root: string, selector: CreateJobSelector, rigging = false): PendingPublication['result'] {
   if (selector.kind === 'draft') return draftPublicationResult(selector.id, rigging);
   if (selector.kind === 'current') return { path: CURRENT_LIVE_MANIFEST, selector };
@@ -676,68 +573,6 @@ function selectorLabel(selector: CreateJobSelector): string {
   return `${selector.kind} v${selector.version}`;
 }
 
-/** A single --question, repeated --question values, or --questions for the stage. */
-type QuestionSelection = string | readonly string[] | true;
-
-/** Resolve the requested current record subjects before opening a host. */
-export function requestedRecordResult(root: string, question?: QuestionSelection, plan = false, now = Date.now()): RecordPublicationResult | undefined {
-  return requestedRecordPublication(root, question, plan, now)?.result;
-}
-
-function requestedRecordPublication(root: string, question: QuestionSelection | undefined, plan: boolean, now: number): {
-  result: RecordPublicationResult;
-  recordHash: string;
-  subjects: readonly PublicationSubject[];
-} | undefined {
-  if (question === undefined && !plan) return undefined;
-  if (question !== undefined && plan) refuse('JOB_BINDING_INVALID', 'project.json: choose one of --question, --questions or --plan');
-  const bytes = readFileSync(join(root, 'project.json'));
-  const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
-  requireOwnerLanguage(project);
-  let result: RecordPublicationResult = { kind: 'plan' };
-  if (question !== undefined) {
-    const items = collectItems(project, { collection: loadCollection(root, project) });
-    let questions: readonly string[];
-    if (question === true) {
-      const effectiveStage = checkProject(root, project, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage;
-      const stage = optionPublicationStage(project, effectiveStage, now);
-      questions = items.filter(item => item.record.pending_options !== undefined
-        && interviewStageOfGuide(item.id, item.kind === 'post', hasStageOrder(project)) === stage).map(item => item.id);
-    } else {
-      questions = typeof question === 'string' ? [question] : question;
-    }
-    const check = `rig-create interview --check ${shellWord(root)} --json`;
-    if (questions.length === 0) {
-      refuse('JOB_RECORD_SUBJECT_INVALID', `project.json.interview: no pending option sets selected for publication; run ${check} to inspect the current stage and questions`);
-    }
-    if (questions.length > 64) {
-      refuse('JOB_RECORD_SUBJECT_INVALID', `project.json.interview: select at most 64 current pending sets per publication with repeated --question on rig-create job open`);
-    }
-    const sets = questions.map(questionId => {
-      const matches = items.filter(item => item.id === questionId);
-      if (matches.length !== 1) {
-        refuse('JOB_RECORD_SUBJECT_INVALID', `project.json.interview: requested question ${JSON.stringify(questionId)} is absent or ambiguous; run ${check} and select an existing, uniquely recorded question`);
-      }
-      const item = matches[0]!;
-      const path = `project.json.${pendingInterviewOptionsPath(item)}`;
-      const binding = item.record.pending_options;
-      if (binding === undefined) {
-        const stage = checkProject(root, project, { now, readOnly: true, recordPublication: true, rawStageReport: true }).effective_stage;
-        refuse('JOB_RECORD_SUBJECT_INVALID', `${path}: no pending option set at effective stage ${stage ?? 'unknown'}; ${optionPublicationRemedy(root, project, item, stage, now)}`);
-      }
-      if (!isObject(binding) || typeof binding.path !== 'string') {
-        refuse('JOB_RECORD_SUBJECT_INVALID', `${path}: invalid pending option set binding; run ${check} and restore the retained binding`);
-      }
-      const set = JSON.parse(publicationFile(root, binding.path).toString('utf8')) as JsonObject;
-      if (typeof set.id !== 'string') refuse('JOB_RECORD_SUBJECT_INVALID', `${path}: pending option set has no id; run ${check} and restore its original identity`);
-      return { questionId, setId: set.id };
-    });
-    result = { kind: 'option-set', ...sets[0]!, ...(sets.length > 1 ? { sets } : {}) };
-  }
-  const recordHash = jobHash(bytes);
-  const { subjects } = readRecordPublished({ root, record: { path: 'project.json', sha256: recordHash }, result, phase: 'inventory' }, now);
-  return { result, recordHash, subjects };
-}
 export async function openRecordPublication(root: string, host: JobOwnerHost, question: QuestionSelection | undefined, plan: boolean, now: number, git: JobOpenGitState = {}): Promise<string[]> {
   const release = acquireJobLock(root)!;
   let publicationId: string;

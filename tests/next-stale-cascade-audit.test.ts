@@ -229,9 +229,8 @@ test('#1670 staged motion distinguishes a matching rig, changed role hashes, a r
   writeFileSync(file(STAMP), original.subarray(0, 32));
   expect(status()).toBeUndefined();
   const before = readFileSync(file('project.json'));
-  const refused = recordCommand(['motion', dir, '--from', 'outputs/motion.next'], EXAMPLE_NOW);
-  expect(refused.exit).not.toBe(0);
-  expect(refused.stderr).toContain('RECORD_RUN_INVALID');
+  expect(() => recordCommand(['motion', dir, '--from', 'outputs/motion.next'], EXAMPLE_NOW))
+    .toThrow(expect.objectContaining({ code: 'RECORD_RUN_INVALID' }));
   expect(readFileSync(file('project.json'))).toEqual(before);
   expect(readFileSync(file(STAMP))).toEqual(original.subarray(0, 32));
   writeFileSync(file(STAMP), original);

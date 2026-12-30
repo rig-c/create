@@ -1,33 +1,3 @@
-import { checkCandidateReceipts } from './candidate-check.ts';
-import { shellWord } from './shell-word.ts';
-import { derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
-import { ownerChatFinding } from './owner-chat.ts';
-import { ownerLanguageFinding } from './owner-language.ts';
-import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
-import { checkScratchBindings } from './scratch-bindings.ts';
-import { checkPublicationGenerations } from './job-publication.ts';
-import { collectBarAmendments, effectiveBar, producerBarFinding } from './plan-bar-amendments.ts';
-import { partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict, recordedPartsFinding } from './parts-verdict-record.ts';
-import { partsActFindings } from './parts-act.ts';
-import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
-import { checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, projectCommentViews, type NextComment } from './comment-closures.ts';
-import { checkStandingReviewComments } from './check-review-comments.ts';
-import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
-import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
-import { checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage, checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA } from './stage-progress.ts';
-import { checkPartsChecks, type PendingPartsCheck } from './parts-check.ts';
-import { pendingPublicationHoles } from './job-outbox.ts';
-import { checkSignoffAnswers } from './signoff-answers.ts';
-import { checkSignoffTarget, isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target.ts';
-import { checkOverrides } from './overrides.ts';
-import { intakeWarnings } from './intake.ts';
-import { checkDirections } from './direction.ts';
-import { checkCurrentDirectionCamera, checkCurrentDirectionMotionSeams } from './current-direction.ts';
-import { checkScenes } from './scene.ts';
-import { checkCorrections } from './corrections.ts';
-import { partEditHoles } from './part-edit-coverage.ts';
-import type { PartImageIdentity } from './edited-part-inputs.ts';
-import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEvents, type AmendmentSummary } from './amend.ts';
 /**
  * `interview --check`: reads a project's `project.json` and reports, by name,
  * every place the record breaks the contract in docs/INTERVIEW.md and
@@ -46,19 +16,57 @@ import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEv
  * CG gates a full-screen scene's rig versions declare (src/cg-gates.ts), and the
  * bust's default or reasoned exclusion at `meshes` (src/meshes-bust.ts).
  */
-import { existsSync, readFileSync, recordCheckReads, type CheckRead } from './check-reads.ts';
-import { basename, join, resolve } from 'node:path';
-import { checkCollectionBinding, loadCollectionForDir, withCandidateProject } from './collection-binding-reader.ts';
 
+import { checkCandidateReceipts } from './candidate-check.ts';
+import { shellWord } from './shell-word.ts';
+import { derivedPlanFields, derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
+import { ownerChatFinding } from './owner-chat.ts';
+import { ownerLanguageFinding } from './owner-language.ts';
+import { agentGuideWarnings, createPinWarning, packageUpgradeFindings, packageUpgradeWarnings } from './package-upgrades.ts';
+import { checkScratchBindings } from './scratch-bindings.ts';
+import { checkPublicationGenerations } from './job-publication.ts';
+import { collectBarAmendments, effectiveBar, producerBarFinding } from './plan-bar-amendments.ts';
+import {
+  partsReadFindings, latestPartsVerdictFinding, PARTS_VERDICT_LATEST_SINCE, recordedPartsVerdict,
+  recordedPartsFinding,
+} from './parts-verdict-record.ts';
+import { partsActFindings } from './parts-act.ts';
+import { isDiscardReceipt, reviewActFindings, type VerifiedInterviewPick } from './review-act.ts';
+import {
+  checkCommentClosures, isOpenOutputCommentFinding, openOutputCommentFinding, projectCommentViews,
+} from './comment-closures.ts';
+import { checkStandingReviewComments } from './check-review-comments.ts';
+import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
+import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
+import {
+  checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage,
+  checkRiggingInterviewPainting, checkStepStatusHistory, isUnsignedCurrentPause, STEP_STATUS_SCHEMA,
+} from './stage-progress.ts';
+import { checkPartsChecks, type PendingPartsCheck } from './parts-check.ts';
+import { pendingPublicationHoles } from './job-outbox.ts';
+import { checkSignoffAnswers } from './signoff-answers.ts';
+import { checkSignoffTarget, isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target.ts';
+import { checkOverrides } from './overrides.ts';
+import { intakeWarnings } from './intake.ts';
+import { checkDirections } from './direction.ts';
+import { checkCurrentDirectionCamera, checkCurrentDirectionMotionSeams } from './current-direction.ts';
+import { checkScenes } from './scene.ts';
+import { checkCorrections } from './corrections.ts';
+import { partEditHoles } from './part-edit-coverage.ts';
+import type { PartImageIdentity } from './edited-part-inputs.ts';
+import { amendmentSummaries, collectAmendments, liveRecordedSignoff, stepLapseEvents } from './amend.ts';
+import { existsSync, recordCheckReads } from './check-reads.ts';
+import { basename, join, resolve } from 'node:path';
+import { checkCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
 import { PartsUnreadable, readPartsSections, type PartsSections } from './parts-sections.ts';
 import { checkRiggingContext } from './structure.ts';
 import { checkDrafts, draftVersionFindings } from './drafts.ts';
-import { checkFixLedger, type LedgerSummary } from './fix-ledger.ts';
+import { checkFixLedger } from './fix-ledger.ts';
 import { checkCgGates } from './cg-gates.ts';
 import { checkFigureMask } from './figure-mask.ts';
 import { checkSetupPainting } from './setup-painting.ts';
 import { checkChoices, hasPendingOther, pendingInterviewOptions } from './choices.ts';
-import { translateInvariants, type InvariantsDocument } from './invariants.ts';
+import { translateInvariants } from './invariants.ts';
 import { checkAskCoverage } from './ask-coverage.ts';
 import { checkAgentBounces } from './agent-bounce.ts';
 import { checkInputs } from './inputs.ts';
@@ -66,54 +74,62 @@ import { paintingBorderWarning } from './painting-opacity.ts';
 import { checkPreparedInputs } from './prepared-inputs.ts';
 import { checkMeshesBust } from './meshes-bust.ts';
 import { checkComposeValues } from './compose-value.ts';
-import { checkProvenance, formatProvenance, type ProvenanceSummary } from './provenance.ts';
-import { checkFeedback, formatFeedback, type FeedbackSummary } from './feedback.ts';
+import { checkProvenance, formatProvenance } from './provenance.ts';
+import { checkFeedback, formatFeedback } from './feedback.ts';
 import { checkDiffMap } from './diff-map.ts';
 import { checkReviews, latestAccepted, readVersions } from './review.ts';
 import { checkAppliedReview } from './applied-review.ts';
 import { checkReviewPackages } from './review-package.ts';
 import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
-import { currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot, PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo, type CurrentKind, type RigPartsMembership } from './current.ts';
+import {
+  currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot,
+  PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo,
+  type RigPartsMembership, type CurrentKind,
+} from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
 import { withProjectRestore } from './project-carry.ts';
-import { projectCommandRenderer } from './project-command.ts';
 import {
-  HISTORICAL_STAGE_VALUES,
-  PARTS_REVIEW,
-  PARTS_REVIEW_SINCE,
-  PARTS_STEPS,
-  PAUSED_STAGE,
-  PROJECT_STAGE_ORDER,
-  approvalStageOfStep,
-  approvalStageOfGuide,
-  canonicalProjectStage,
-  coveredByStepPlan,
-  currentStepPlan,
-  hasStageOrder,
-  interviewStageOfGuide,
-  isProjectStage,
-  LEGACY_STAGES,
-  LEGACY_STAGE_VALUES,
-  matchesStageValues,
-  silentInterviewItems,
-  SKIPPED_WHEN_NO_POST,
-  STAGE_VALUES,
-  STAGES,
-  stageIndex,
-  stageOfStep,
-  stepPlanValue,
-  type ProjectStage,
+  HISTORICAL_STAGE_VALUES, PARTS_REVIEW, PARTS_REVIEW_SINCE, PARTS_STEPS, PAUSED_STAGE,
+  PROJECT_STAGE_ORDER, approvalStageOfStep, canonicalProjectStage, coveredByStepPlan, currentStepPlan,
+  hasStageOrder, interviewStageOfGuide, isProjectStage, LEGACY_STAGE_VALUES, matchesStageValues,
+  silentInterviewItems, STAGE_VALUES, stageIndex, stageOfStep, stepPlanValue, type ProjectStage,
 } from './stages.ts';
 import { generatorProvenanceNotice } from './generator-provenance.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
-import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals,
-  completedPlanStepNeedsAmendment, planStepCompleted } from './plan-history.ts';
-import { CURRENT_POST_QUESTION, deriveWaypoints, FRAMING_IDS, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
+import {
+  collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals,
+  completedPlanStepNeedsAmendment, planStepCompleted,
+} from './plan-history.ts';
+import { deriveWaypoints, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
+import {
+  type Finding, type CheckReport, type Item, type Signoff, type Step, type Ctx, isObject, asArray,
+  asString, time, readJsonObject, collectSteps, effectiveIndex, stepFor,
+} from './check-context.ts';
+import {
+  collectSignoffs, signed, latestSignoff, firstUnsignedStage, planApprovedBeforePartsReview,
+  checkpointStages,
+} from './check-signoffs.ts';
+import {
+  classify, answered, loadCollection, collectItems, itemFor, compositionOnlyPostQuestions, checkDerived,
+  checkAnswers,
+} from './check-interview.ts';
+import { PLANNED_STEP_INCOMPLETE, stepOutputChecks } from './check-step-outputs.ts';
+
+export {
+  type Finding, type CheckReport, type AnswerState, type Item, type Step, type Ctx, isObject, asArray,
+  asString, readJsonObject,
+} from './check-context.ts';
+export { collectSignoffs } from './check-signoffs.ts';
+export {
+  collectionQuestion, collectionAnswer, classify, isDecision, answered, loadCollection, collectItems,
+  itemFor, postNotPassed,
+} from './check-interview.ts';
+export { PLANNED_STEP_OUTPUTS_SINCE } from './check-step-outputs.ts';
 
 export const PROJECT_SCHEMA = 'rig-create/project@0';
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
@@ -161,335 +177,6 @@ export function appearanceBarWarnings(project: JsonObject, now = Date.now()): Fi
   return warnings;
 }
 
-export interface Finding {
-  readonly code: string;
-  /** The object refused, as a path into project.json: `interview.waypoints[bones].guide`, `plan.steps[assemble]`, `signoffs[2]`, `stage`. */
-  readonly path: string;
-  readonly message: string;
-  /** When present, use this finding-specific remedy in next instead of the code catalogue. */
-  readonly remedy?: string;
-}
-
-export interface CheckReport {
-  readonly ok: boolean;
-  readonly project_dir: string;
-  readonly stage: string | null;
-  /** The stage the checks were applied as, including paused and numbered amendment resume rules. */
-  readonly effective_stage: string | null;
-  readonly parts: { version: string; read_from: string; dir: string } | null;
-  readonly derived: { waypoints: string[]; post_items: string[] } | null;
-  /** Current guide translation, not a rig check or a stored project field. */
-  readonly invariants: InvariantsDocument | null;
-  /** Per version built from a config: whether the config file was read to list its sections (docs/CHECKS.md § Provenance). */
-  readonly provenance: ProvenanceSummary[];
-  /** Verified numbered co-registration for adopted current motion, including eligible records without a stored marker. */
-  readonly current_motion_provenance?: JsonObject;
-  /** Project-relative folder verified against the Layers run bound to the painting. */
-  readonly bound_layers?: string;
-  /** Per human bounced verdict: its items counted by cause, and the versions that answer it (docs/CHECKS.md § Polish feedback). */
-  readonly feedback: FeedbackSummary[];
-  /** Present only on amended records, preserving the report shape of older projects. */
-  readonly amendments?: AmendmentSummary[];
-  /** Per draft bound to a ledger report: fixes, known regressions and accepted failures (docs/CHECKS.md § Fix ledger). */
-  readonly ledger?: LedgerSummary[];
-  /** Current-output comments with their live `current` / `earlier` status and closure flag (#1064). */
-  readonly comments?: NextComment[];
-  readonly refusals: Finding[];
-  readonly warnings: Finding[];
-  /** Local delivery gaps, distinct from record-validation refusals. */
-  readonly holes?: Finding[];
-  /** Present only with `recordReads`: every project file the check read, as `{path, sha256}` sorted by path (src/check-reads.ts). */
-  readonly reads?: readonly CheckRead[];
-}
-
-type Phase = 'rig' | 'post';
-
-export type AnswerState =
-  | { state: 'silent'; via?: string }
-  | { state: 'user'; answer: JsonObject }
-  | { state: 'delegated'; answer: JsonObject; decided: boolean }
-  | { state: 'not_applicable'; answer: JsonObject }
-  | { state: 'malformed'; why: string }
-  | { state: 'unresolved'; why: string };
-
-export interface Item {
-  readonly id: string;
-  readonly path: string;
-  readonly kind: 'framing' | 'waypoint' | 'post';
-  readonly record: JsonObject;
-  readonly raw: Json;
-  readonly state: AnswerState;
-}
-
-interface Signoff {
-  readonly index: number;
-  readonly stage: string;
-  readonly checkpoint: string | null;
-  readonly at: number;
-  /** For a plan re-sign: the steps re-approved; `null` means every step. */
-  readonly steps: string[] | null;
-  /** The record as written, for the fields one stage reads (`parts-review`'s `evidence`). */
-  readonly record: JsonObject;
-}
-
-export interface Step {
-  readonly index: number;
-  readonly id: string;
-  readonly path: string;
-  readonly phase: Phase;
-  readonly record: JsonObject;
-}
-
-export interface Ctx {
-  readonly dir: string;
-  readonly project: JsonObject;
-  readonly refusals: Finding[];
-  readonly warnings: Finding[];
-  readonly items: Item[];
-  readonly signoffs: Signoff[];
-  readonly steps: Step[];
-  readonly stage: string;
-  readonly effectiveStage: string;
-  readonly collection: JsonObject | null;
-  /**
-   * Set when the project passed `plan-approved` before `parts` and
-   * `parts-review` existed (src/stages.ts `PARTS_REVIEW_SINCE`): the date of
-   * its first `plan-approved` sign-off. Such a project is warned about, not
-   * refused, and its parts steps' checkpoints may name `rigging`, as they were
-   * signed then.
-   */
-  readonly predatesPartsReview: string | null;
-}
-
-// ---------------------------------------------------------------- JSON access
-
-export function isObject(v: Json | undefined): v is JsonObject {
-  return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v);
-}
-export function asArray(v: Json | undefined): Json[] {
-  return Array.isArray(v) ? v : [];
-}
-export function asString(v: Json | undefined): string | null {
-  return typeof v === 'string' ? v : null;
-}
-function time(v: Json | undefined): number {
-  const s = asString(v);
-  if (s === null) return Number.NaN;
-  return Date.parse(s);
-}
-
-type ReadJson = { ok: true; value: JsonObject } | { ok: false; error: string };
-
-export function readJsonObject(file: string): ReadJson {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, error: 'not a JSON object' };
-  return { ok: true, value: parsed as JsonObject };
-}
-
-// ------------------------------------------------------------- answer states
-
-/** Looks an answer up in a collection's interview by question id (COLLECTIONS.md § What the collection owns). */
-/** The question record a collection answer sits on (its `history[]` lives there), or undefined. */
-export function collectionQuestion(collection: JsonObject, question: string): JsonObject | undefined {
-  const interview = isObject(collection.interview) ? collection.interview : {};
-  const post = isObject(interview.post) ? interview.post : {};
-  for (const list of [interview.questions, interview.framing, interview.waypoints, post.items]) {
-    for (const q of asArray(list)) if (isObject(q) && q.id === question) return q;
-  }
-  return undefined;
-}
-
-export function collectionAnswer(collection: JsonObject, question: string): Json | undefined {
-  const interview = isObject(collection.interview) ? collection.interview : {};
-  for (const q of asArray(interview.questions)) if (isObject(q) && q.id === question) return q.answer;
-  for (const q of asArray(interview.framing)) if (isObject(q) && q.id === question) return q.answer;
-  for (const w of asArray(interview.waypoints)) if (isObject(w) && w.id === question) return w.guide;
-  const post = isObject(interview.post) ? interview.post : {};
-  for (const p of asArray(post.items)) if (isObject(p) && p.id === question) return p.guide;
-  return undefined;
-}
-
-export function classify(raw: Json | undefined, ctx: Pick<Ctx, 'collection'>, depth = 0): AnswerState {
-  if (raw === null || raw === undefined) return { state: 'silent' };
-  if (!isObject(raw)) return { state: 'malformed', why: 'an answer is an object or null' };
-  if ('deferred' in raw) return { state: 'malformed', why: 'deferral belongs only to a collection-scope question; record a member answer or delegation' };
-  if (raw.basis === 'inherited') {
-    const from = isObject(raw.from) ? raw.from : null;
-    const collectionName = from === null ? null : asString(from.collection);
-    const question = from === null ? null : asString(from.question);
-    if (collectionName === null || question === null) return { state: 'malformed', why: 'inherited needs from.collection and from.question' };
-    if (ctx.collection === null) {
-      return { state: 'unresolved', why: `inherits from collection '${collectionName}', but this project is not under <collection>/members/<name>/ with a collection.json` };
-    }
-    if (ctx.collection.name !== collectionName) {
-      return { state: 'unresolved', why: `inherits from collection '${collectionName}'; the parent collection is '${String(ctx.collection.name)}'` };
-    }
-    const answer = collectionAnswer(ctx.collection, question);
-    if (answer === undefined) return { state: 'unresolved', why: `inherits '${question}', which the collection '${collectionName}' does not ask` };
-    if (depth > 2) return { state: 'unresolved', why: 'inheritance chain too deep' };
-    if (isObject(answer) && 'deferred' in answer) return { state: 'silent', via: `collection '${collectionName}' deferred '${question}'; this member must answer it` };
-    const resolved = classify(answer, { collection: null }, depth + 1);
-    if (resolved.state === 'silent') return { state: 'silent', via: `collection '${collectionName}' answer '${question}' is null` };
-    if (resolved.state === 'user' && resolved.answer.value === 'per-member') {
-      return { state: 'silent', via: `collection '${collectionName}' answered '${question}' per-member; this member must answer it` };
-    }
-    return resolved;
-  }
-  if (raw.not_applicable === true) {
-    if (asString(raw.because) === null || raw.because === '') return { state: 'malformed', why: 'not applicable needs a reason in `because`' };
-    return { state: 'not_applicable', answer: raw };
-  }
-  if (raw.delegated === true) {
-    return { state: 'delegated', answer: raw, decided: isDecision(raw.agent_decision) };
-  }
-  if (raw.delegated === false) {
-    if (!('value' in raw) || !('verbatim' in raw)) return { state: 'malformed', why: 'a user answer carries verbatim and value' };
-    return { state: 'user', answer: raw };
-  }
-  return { state: 'malformed', why: 'neither a user answer (delegated: false), a delegation (delegated: true) nor not applicable' };
-}
-
-/**
- * A written agent decision: it carries its choice (`value`) and a non-empty
- * `reasoning`. An empty object is not a decision.
- */
-export function isDecision(raw: Json | undefined): boolean {
-  return isObject(raw) && 'value' in raw && typeof raw.reasoning === 'string' && raw.reasoning.trim() !== '';
-}
-
-export function answered(state: AnswerState): boolean {
-  return state.state === 'user' || state.state === 'delegated' || state.state === 'not_applicable';
-}
-
-// ------------------------------------------------------------------ loading
-
-export function loadCollection(dir: string, project?: JsonObject): JsonObject | null {
-  return loadCollectionForDir(dir, project);
-}
-
-export function collectItems(project: JsonObject, ctx: Pick<Ctx, 'collection'>): Item[] {
-  const interview = isObject(project.interview) ? project.interview : {};
-  const items: Item[] = [];
-  for (const q of asArray(interview.framing)) {
-    if (!isObject(q) || asString(q.id) === null) continue;
-    const id = q.id as string;
-    items.push({ id, kind: 'framing', path: `interview.framing[${id}].answer`, record: q, raw: q.answer ?? null, state: classify(q.answer, ctx) });
-  }
-  for (const w of asArray(interview.waypoints)) {
-    if (!isObject(w) || asString(w.id) === null) continue;
-    const id = w.id as string;
-    items.push({ id, kind: 'waypoint', path: `interview.waypoints[${id}].guide`, record: w, raw: w.guide ?? null, state: classify(w.guide, ctx) });
-  }
-  const post = isObject(interview.post) ? interview.post : {};
-  for (const p of asArray(post.items)) {
-    if (!isObject(p) || asString(p.id) === null) continue;
-    const id = p.id as string;
-    items.push({ id, kind: 'post', path: `interview.post.items[${id}].guide`, record: p, raw: p.guide ?? null, state: classify(p.guide, ctx) });
-  }
-  return items;
-}
-
-function collectSteps(project: JsonObject, refusals: Finding[]): Step[] {
-  const plan = isObject(project.plan) ? project.plan : {};
-  const steps: Step[] = [];
-  asArray(plan.steps).forEach((s, index) => {
-    const path = `plan.steps[${index}]`;
-    if (!isObject(s) || asString(s.id) === null) {
-      refusals.push({ code: 'STEP_MALFORMED', path, message: `${path}: a step is an object with a string id` });
-      return;
-    }
-    const id = s.id as string;
-    if (s.phase !== 'rig' && s.phase !== 'post') {
-      refusals.push({ code: 'STEP_MALFORMED', path: `plan.steps[${id}]`, message: `plan.steps[${id}]: phase is 'rig' or 'post', got ${JSON.stringify(s.phase ?? null)}` });
-      return;
-    }
-    steps.push({ index, id, path: `plan.steps[${id}]`, phase: s.phase, record: s });
-  });
-  return steps;
-}
-
-export function collectSignoffs(project: JsonObject, refusals: Finding[]): Signoff[] {
-  const out: Signoff[] = [];
-  asArray(project.signoffs).forEach((s, index) => {
-    const path = `signoffs[${index}]`;
-    if (!isObject(s)) {
-      refusals.push({ code: 'SIGNOFF_MALFORMED', path, message: `${path}: not an object` });
-      return;
-    }
-    const stage = asString(s.stage);
-    const missing = ['stage', 'by', 'at', 'verbatim'].filter((k) => asString(s[k]) === null);
-    if (missing.length > 0) {
-      refusals.push({ code: 'SIGNOFF_MALFORMED', path, message: `${path}: missing ${missing.join(', ')} (a sign-off is stage, checkpoint, by, at, verbatim)` });
-      return;
-    }
-    if ((s.by as string).toLowerCase() === 'agent') {
-      refusals.push({ code: 'SIGNOFF_NOT_HUMAN', path, message: `${path} (stage ${stage}): signed by 'agent'; a stage moves only on a human sign-off` });
-      return;
-    }
-    const checkpoint = asString(s.checkpoint);
-    const steps = Array.isArray(s.steps) ? s.steps.filter((x): x is string => typeof x === 'string') : null;
-    out.push({ index, stage: stage as string, checkpoint, at: time(s.at), steps, record: s });
-  });
-  return out;
-}
-
-// ------------------------------------------------------------------- helpers
-
-function signoffsFor(ctx: Pick<Ctx, 'signoffs'>, stage: string): Signoff[] {
-  return ctx.signoffs.filter((s) => s.stage === stage && s.checkpoint === null);
-}
-function signed(ctx: Ctx, stage: string): boolean {
-  return signoffsFor(ctx, stage).length > 0;
-}
-function effectiveIndex(ctx: Ctx): number {
-  return stageIndex(ctx.effectiveStage);
-}
-function stepFor(ctx: Ctx, id: string): Step | undefined {
-  return ctx.steps.find((s) => s.id === id);
-}
-export function itemFor(ctx: Ctx, id: string): Item | undefined {
-  return ctx.items.find((i) => i.id === id);
-}
-/** Every post item answered not applicable — the project may skip `post` and `direction-review`. */
-export function postNotPassed(ctx: Pick<Ctx, 'items'>): boolean {
-  const post = ctx.items.filter((i) => i.kind === 'post');
-  return post.length > 0 && post.every((i) => i.state.state === 'not_applicable');
-}
-
-/**
- * Where a paused project resumes, and what its checks are applied as: the
- * first stage closed by a sign-off that has none, or, before it, a `bar` stage
- * that names its steps (`parts`) while one of them in the plan is not `done`.
- * Amendments resume at unfinished bars only within an amended stage suffix.
- * Ordinary paused records retain their previous resume behavior.
- */
-function firstUnsignedStage(signoffs: Signoff[], steps: Step[], predatesPartsReview: boolean, newOrder = false, amendedFrom = Infinity, noPost = false): string {
-  const amended = Number.isFinite(amendedFrom);
-  for (const s of newOrder ? STAGES : LEGACY_STAGES) {
-    if (amended && noPost && SKIPPED_WHEN_NO_POST.includes(s.id)) continue;
-    // A project that predates parts-review resumes where it would have before the two stages existed.
-    if (predatesPartsReview && (s.id === PARTS_REVIEW || s.id === 'parts')) continue;
-    const enforceBar = amended ? stageIndex(s.id) >= amendedFrom : s.steps !== undefined;
-    if (s.closed_by === 'bar' && enforceBar) {
-      if (steps.some((x) => (amended ? stageOfStep(x.phase, x.id) === s.id : s.steps?.includes(x.id)) && (asString(x.record.status) ?? 'pending') !== 'done')) return s.id;
-      continue;
-    }
-    if (s.closed_by === 'signoff' && !signoffs.some((x) => x.stage === s.id && x.checkpoint === null)) return s.id;
-  }
-  return STAGES[STAGES.length - 1]?.id ?? 'accepted';
-}
-
-function compositionOnlyPostQuestions(project: JsonObject, items: readonly Item[]): boolean {
-  const post = items.filter(item => item.kind === 'post');
-  return hasStageOrder(project) && post.some(item => item.id === CURRENT_POST_QUESTION)
-    && !post.some(item => isRetiredPostQuestion(item.id));
-}
-
 export function isCurrentPathProject(project: JsonObject, items: readonly Item[]): boolean {
   // Adoption starts the current walk while retaining numbered evidence.
   if (isCurrentProject(project)) return true;
@@ -506,8 +193,6 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
 
 export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISSING';
 export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
-const PLANNED_STEP_INCOMPLETE = 'PLANNED_STEP_INCOMPLETE';
-export const PLANNED_STEP_OUTPUTS_SINCE = '2026-12-03T18:00:00Z';
 export const ADVANCE_STALE_PARTS_SINCE = '2026-12-04T04:00:00Z';
 
 type DeclaredStepOutput =
@@ -623,28 +308,6 @@ export function interpretProjectStage(project: JsonObject, items: readonly Item[
   return stepCursor ? stepCursorSubstage(project, raw, items, statusOf) : raw;
 }
 
-/**
- * The date of the project's first `plan-approved` sign-off when it is before
- * `PARTS_REVIEW_SINCE`, else `null`. Read from the sign-off, not from
- * `stage_values` or a schema mark: leaving `plan-approved` is what put a
- * project past the place the two stages now stand, and that sign-off is the
- * dated, human act that did it. An undated sign-off does not count.
- */
-function planApprovedBeforePartsReview(signoffs: Signoff[]): string | null {
-  const since = Date.parse(PARTS_REVIEW_SINCE);
-  const times = signoffs.filter((s) => s.stage === 'plan-approved' && s.checkpoint === null && !Number.isNaN(s.at)).map((s) => s.at);
-  if (times.length === 0) return null;
-  const first = Math.min(...times);
-  return first < since ? new Date(first).toISOString() : null;
-}
-
-/** The stages a step's checkpoint sign-off may name: its stage, and for a parts step of a project that predates `parts`, `rigging` as well. */
-function checkpointStages(ctx: Ctx, step: Step): string[] {
-  const stage = stageOfStep(step.phase, step.id);
-  const legacy = stageOfStep(step.phase, '');
-  return ctx.predatesPartsReview !== null && stage !== legacy ? [stage, legacy] : [stage];
-}
-
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
 export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections,
   items = collectItems(project, { collection: null })): DerivedSet {
@@ -653,122 +316,6 @@ export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections
     || interview.turn_question === TURN_QUESTION_SPEC;
   const legacyPost = !compositionOnlyPostQuestions(project, items);
   return deriveWaypoints(parts.sections, turnInterview, legacyPost);
-}
-
-// -------------------------------------------------------------------- checks
-
-function checkDerived(ctx: Ctx, parts: PartsSections, derived: DerivedSet): void {
-  const interview = isObject(ctx.project.interview) ? ctx.project.interview : {};
-  for (const section of derived.unplaced) {
-    ctx.refusals.push({
-      code: 'SECTION_UNPLACED',
-      path: `@rig-c/parts ${parts.version} section '${section}'`,
-      message: `@rig-c/parts ${parts.version} has section '${section}', which the placement table does not place; decide whether it is a waypoint, a post item or not a direction call (src/waypoints.ts, docs/INTERVIEW.md § Waypoints)`,
-    });
-  }
-  for (const section of derived.retired) {
-    ctx.warnings.push({ code: 'SECTION_RETIRED', path: `src/waypoints.ts '${section}'`, message: `the placement table places '${section}', which @rig-c/parts ${parts.version} no longer has` });
-  }
-  const questionSet = asString(interview.question_set) ?? '';
-  if (!questionSet.includes(`@rig-c/parts ${parts.version}`)) {
-    ctx.warnings.push({
-      code: 'QUESTION_SET_STALE',
-      path: 'interview.question_set',
-      message: `interview.question_set is ${JSON.stringify(questionSet)}; the installed @rig-c/parts is ${parts.version}; run rig-create packages upgrade --by <operator> to record the move`,
-    });
-  }
-  const recordWaypoints = ctx.items.filter((i) => i.kind === 'waypoint');
-  for (const d of derived.waypoints) {
-    const w = recordWaypoints.find((i) => i.id === d.id);
-    if (w === undefined) {
-      ctx.refusals.push({ code: 'WAYPOINT_MISSING', path: `interview.waypoints[${d.id}]`, message: `interview.waypoints has no '${d.id}', which @rig-c/parts ${parts.version} passes (sections ${d.config.join(', ')}); the question was never asked` });
-      continue;
-    }
-    const listed = asArray(w.record.config).filter((c): c is string => typeof c === 'string').sort();
-    const expected = [...d.config].sort();
-    if (listed.join(',') !== expected.join(',')) {
-      ctx.warnings.push({ code: 'WAYPOINT_CONFIG_STALE', path: `interview.waypoints[${d.id}].config`, message: `interview.waypoints[${d.id}].config lists [${listed.join(', ')}]; @rig-c/parts ${parts.version} places [${expected.join(', ')}] there; run rig-create packages upgrade --by <operator> to regenerate it` });
-    }
-  }
-  for (const w of recordWaypoints) {
-    if (!derived.waypoints.some((d) => d.id === w.id)) {
-      ctx.warnings.push({ code: 'WAYPOINT_UNKNOWN', path: `interview.waypoints[${w.id}]`, message: `interview.waypoints[${w.id}] is not derived from @rig-c/parts ${parts.version}; no section is placed there` });
-    }
-  }
-  const recordPost = ctx.items.filter((i) => i.kind === 'post');
-  for (const d of derived.post_items) {
-    if (!recordPost.some((i) => i.id === d.id)) {
-      ctx.refusals.push({ code: 'POST_ITEM_MISSING', path: `interview.post.items[${d.id}]`, message: `interview.post.items has no '${d.id}'${d.config.length > 0 ? ` (sections ${d.config.join(', ')})` : ''}` });
-    }
-  }
-  for (const id of FRAMING_IDS) {
-    if (!ctx.items.some((i) => i.kind === 'framing' && i.id === id)) {
-      ctx.refusals.push({ code: 'FRAMING_MISSING', path: `interview.framing[${id}]`, message: `interview.framing has no '${id}'` });
-    }
-  }
-}
-
-function checkAnswers(ctx: Ctx, currentPath: boolean): void {
-  const cur = effectiveIndex(ctx);
-  const interviewIdx = stageIndex('interview');
-  const postInterviewIdx = stageIndex('post-interview');
-  for (const item of ctx.items) {
-    const { state, path } = item;
-    const interviewStage = interviewStageOfGuide(item.id, item.kind === 'post', hasStageOrder(ctx.project));
-    const ownInterview = stageIndex(interviewStage);
-    if (state.state === 'malformed') {
-      ctx.refusals.push({ code: 'ANSWER_MALFORMED', path, message: `${path}: ${state.why}` });
-      continue;
-    }
-    if (state.state === 'unresolved') {
-      ctx.refusals.push({ code: 'INHERITED_UNRESOLVED', path, message: `${path}: ${state.why}` });
-      continue;
-    }
-    if (state.state === 'silent') {
-      if (currentPath && item.kind === 'post' && isRetiredPostQuestion(item.id)) continue;
-      if (hasStageOrder(ctx.project) && cur < ownInterview) continue;
-      // A proposed step plan answers its step's questions as a whole (INTERVIEW.md § Step plans).
-      if (coveredByStepPlan(ctx.project, item)) continue;
-      const via = state.via === undefined ? '' : ` (${state.via})`;
-      if (item.kind === 'post') {
-        if (cur < postInterviewIdx) continue;
-        const postRemedy = `register options with rig-create interview-options ${item.id} and relay the owner's choice with rig-create interview-answer ${item.id} --owner-chat`;
-        if (cur === postInterviewIdx) {
-          ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via} in stage direction; ${postRemedy}` });
-        } else {
-          ctx.refusals.push({ code: 'POST_ITEM_SILENT', path, message: `${path}: no guide and no delegation${via} after the direction interview phase; ${postRemedy}` });
-        }
-        continue;
-      }
-      const stageName = canonicalProjectStage(interviewStage) ?? 'parts';
-      const planStep = path === 'interview.waypoints[motion].guide' ? 'motion' : interviewStageOfGuide(item.id, false, true) === 'interview' ? 'parts' : 'rigging';
-      const guideRemedy = `propose the ${planStep} step plan with rig-create plan propose ${planStep} (and record any code-read value with rig-create interview-decision ${item.id}) or relay an owner choice with rig-create interview-answer ${item.id} --owner-chat`;
-      if (cur <= (hasStageOrder(ctx.project) ? ownInterview : interviewIdx)) {
-        ctx.refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet${via} in stage ${stageName}; ${guideRemedy}` });
-      } else {
-        const code = item.kind === 'framing' ? 'FRAMING_SILENT' : 'WAYPOINT_SILENT';
-        ctx.refusals.push({ code, path, message: `${path}: no guide and no delegation${via} after the ${stageName} interview phase; ${guideRemedy}` });
-      }
-      continue;
-    }
-    if (item.kind !== 'framing' && state.state === 'user' && 'agent_decision' in state.answer) {
-      const decision = state.answer.agent_decision;
-      const covers = isObject(decision) ? asString(decision.covers) : null;
-      if (covers === null || covers.trim() === '') {
-        ctx.refusals.push({ code: 'GUIDE_PARTIAL_UNMARKED', path, message: `${path}: a partial guide's agent_decision needs nonempty covers naming the remainder delegated to the agent` });
-      }
-      const approvedBy = approvalStageOfGuide(item.id, item.kind === 'post', hasStageOrder(ctx.project));
-      if (signed(ctx, approvedBy) && !isDecision(decision)) {
-        ctx.refusals.push({ code: 'DELEGATION_UNDECIDED', path, message: `${path}: the partially delegated remainder needs agent_decision.value and nonempty reasoning before ${approvedBy} is signed` });
-      }
-    }
-    if (state.state === 'delegated' && !state.decided) {
-      const approvedBy = approvalStageOfGuide(item.id, item.kind === 'post', hasStageOrder(ctx.project));
-      if (signed(ctx, approvedBy)) {
-        ctx.refusals.push({ code: 'DELEGATION_UNDECIDED', path, message: `${path}: delegated, but agent_decision is missing and ${approvedBy} is signed; the agent's decision is written before the plan is signed` });
-      }
-    }
-  }
 }
 
 const curStageIndex = (ctx: Ctx): number => stageIndex(ctx.effectiveStage);
@@ -976,18 +523,6 @@ function checkPartsVerdictDrafts(ctx: Ctx, history: readonly Signoff[]): void {
     const finding = recordedPartsFinding(ctx.dir, ctx.project, s.record, `signoffs[${s.index}]`);
     if (finding) (finding.code === 'PARTS_VERDICT_FILE_LEGACY' ? ctx.warnings : ctx.refusals).push(finding);
   }
-}
-
-/** The latest stage-level sign-off, optionally covering a step, by date then array position. Undated counts as earliest. */
-function latestSignoff(ctx: Pick<Ctx, 'signoffs'>, stage: string, stepId?: string): Signoff | undefined {
-  let best: Signoff | undefined;
-  for (const s of signoffsFor(ctx, stage)) {
-    if (stepId !== undefined && s.steps !== null && !s.steps.includes(stepId)) continue;
-    const at = Number.isNaN(s.at) ? -Infinity : s.at;
-    const bestAt = best === undefined || Number.isNaN(best.at) ? -Infinity : best.at;
-    if (best === undefined || at >= bestAt) best = s;
-  }
-  return best;
 }
 
 function currentTargetSignoffs(signoffs: Signoff[]): Signoff[] {
@@ -1203,50 +738,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     return derivedKind(step) !== undefined || !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA)
       || replaced.some(entry => entry.action === 'removed' && isObject(entry.step) && entry.step.id === step.id && entry.at === step.record.drafted_at);
   }) : [];
-  const explicitDone = (id: string): Step | undefined => outputSteps.find(step => step.id === id
-    && derivedKind(step) === undefined && step.record.status === 'done');
-  const move = options.forwardWrite ? asArray(project.advances).at(-1) : undefined;
-  const from = !options.recordPublication && isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage
-    && isProjectStage(move.from_stage) && move.from_stage !== PAUSED_STAGE ? STAGE_VALUES.indexOf(move.from_stage) : -1;
-  const advanceAt = isObject(move) ? time(move.at) : NaN;
-  const since = Date.parse(PLANNED_STEP_OUTPUTS_SINCE);
-  const crosses = (stepId: string): boolean => {
-    const boundary = STAGE_VALUES.indexOf(stepId === 'seethrough' ? 'rigging' : 'direction');
-    return from >= 0 && from < boundary && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) >= boundary;
-  };
-  const explicitDoneAt = (step: Step | undefined): number => {
-    const completion = asArray(step?.record.status_history).findLast(event => isObject(event) && event.status === 'done');
-    return isObject(completion) ? time(completion.at) : NaN;
-  };
-  const current = isObject(project.current) ? project.current : {};
-  const plannedOutput = (id: 'seethrough' | 'motion', kind: 'parts' | 'motion') => {
-    const explicit = explicitDone(id);
-    if (explicit) return { step: explicit, at: explicitDoneAt(explicit) };
-    const step = outputSteps.find(step => step.id === id && derivedKind(step) === kind);
-    if (!step) return;
-    const bound = current[kind];
-    const draftedAt = time(step.record.drafted_at);
-    const inGeneration = (at: number) => at >= draftedAt && at <= options.now;
-    const snapshotSaysDone = (entry: JsonObject) => asArray(entry.steps_before).some(row => isObject(row)
-      && row.id === step.id && row.phase === step.phase && row.status === 'done');
-    const boundAt = isObject(bound) ? time(bound.at) : NaN;
-    let at = inGeneration(boundAt) ? boundAt : -Infinity;
-    // The live derived status already depends on this evidence check. Use the
-    // recorded output and earlier advance snapshots to date its obligation.
-    for (const entry of asArray(project.advances)) {
-      if (!isObject(entry) || entry === move || entry.order !== PROJECT_STAGE_ORDER) continue;
-      const snapshotAt = time(entry.at);
-      if (inGeneration(snapshotAt) && snapshotSaysDone(entry)) at = Math.max(at, snapshotAt);
-    }
-    const claimsDoneAtAdvance = crosses(id) && (step.record.status === 'done' || (isObject(move) && snapshotSaysDone(move)));
-    if (isObject(bound) || Number.isFinite(at) || claimsDoneAtAdvance) return { step, at };
-  };
-  const outputFindings = (completed: Step | undefined, doneAt = explicitDoneAt(completed)): Finding[] => {
-    if (!completed) return warnings;
-    // A status candidate carries its own completion event. A new boundary crossing
-    // rechecks the live output, including for a row completed before the contract.
-    return doneAt >= since || (advanceAt >= since && crosses(completed.id)) ? refusals : warnings;
-  };
+  const { advanceAt, crosses, current, explicitDone, plannedOutput, outputFindings, checkIncomplete } =
+    stepOutputChecks(ctx, cursor, outputSteps, derivedKind, options);
   const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
   const layersOutput = plannedOutput('seethrough', 'parts');
   const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
@@ -1258,29 +751,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const { flattenedPainting, boundLayers, layerInputPaths } = options.recordPublication ? {}
     : checkPreparedInputs(preparedFindings, layersOutput !== undefined || derivedLayers !== undefined || (needsStepOutputs && effectiveCursor === 'parts'),
       transparent, options.onLayerInputPaths !== undefined);
-  for (const step of outputSteps) {
-    if (!crosses(step.id)) continue;
-    const status = stepStatus(step) ?? 'pending';
-    if (status === 'done') continue;
-    const path = `${step.path}.status`;
-    const kind = derivedKind(step);
-    let finish: string;
-    if (kind === 'parts') {
-      const next = `rig-create next ${shellWord(dir)}`;
-      const command = existsSync(dir) ? projectCommandRenderer(dir)(next) : next;
-      const guidance = boundLayers
-        ? 'The Layers run is verified. Run the command below and follow the prerequisite or Parts rebuild it reports.'
-        : 'Run the command below to see which prerequisite, Layers preparation or Parts rebuild is needed.';
-      finish = `${guidance}\n  ${command}`;
-    } else if (kind === 'motion') {
-      finish = `Render the current rig and run rig-create record motion ${shellWord(dir)} --from <render-out> before advancing.`;
-    } else {
-      finish = kind ? `Complete the declared evidence and record current.${kind} before advancing.`
-        : `Record its bound output and finish the step with rig-create step-status ${step.id} <next-status> --by agent before advancing.`;
-    }
-    (advanceAt >= since ? refusals : warnings).push({ code: PLANNED_STEP_INCOMPLETE, path,
-      message: `${path}: ${step.id} is ${String(status)}. ${finish}` });
-  }
+  checkIncomplete(stepStatus, boundLayers);
   refusals.push(...preparedFindings.refusals);
   warnings.push(...preparedFindings.warnings);
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);

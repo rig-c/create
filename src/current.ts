@@ -5,22 +5,29 @@
  * or when a node upstream of it is stale.
  * A producer run record is provenance, not product: an output-set hash leaves it out, and no `built_from` names it (§4.1).
  */
-import { assemblyConfigChanges } from '@rig-c/parts/assembly-reading';
-import { declaredPartsFiles, readPartsManifest, type PartsFile } from '@rig-c/parts/src/parts.ts';
-import { createHash } from 'node:crypto';
+
+import {
+  CURRENT_KINDS, type CurrentKind, type FileBinding, RUN_RECORD_NAME, REBUILD_RUN_SPECS,
+  type RebuildRunSpec, isRunRecordFile, outputRoot, sha256, hex64, literal, builtFromNameAllowed,
+  outputSetHash, treeFiles, upstreamKind, adoptedVersion, legacyMotionRoot, CURRENT_MOTION_FRAMES,
+  motionSetHash, currentHash, regularProjectFile, readBoundFileBytes,
+} from './current-inventory.ts';
+import {
+  PARTS_MANIFEST, currentPartsManifestHash, partsReplacementChain, partsUpstreamBindings,
+  producerOutputMatches, boundPartsManifest, partsAssemblyManifest,
+} from './current-assembly.ts';
+import type { PartsFile } from '@rig-c/parts/src/parts.ts';
 import { join, posix } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject, type Finding, type Step } from './check.ts';
+import { existsSync, lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
+import { asArray, isObject, type Finding, type Step } from './check-context.ts';
 import { successfulBuildReportGates } from './build-report.ts';
 import { literalFile } from './choices.ts';
 import { LOOP_SEAM_REPORT_SINCE, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, recordedMotionPlanFacts, MOTION_PLAN_FACTS_SINCE } from './motion-plan.ts';
 import { directionLoopSeamFindings } from './direction-loop-seam.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
-import { committedPartsPublication, currentPartsPublicationVersion, currentPartsPublications, laterAcknowledgedPartsDisplay, readAcknowledgedPublication, retainedPartsPublications, validPartsDisplay, type AcknowledgedPartsDisplay, type AcknowledgedPublication, type PublishedPartsInventory } from './job-outbox.ts';
-import { publicationIdentifier } from './interview-publication.ts';
-import { ownerChatAuthorityFinding } from './owner-chat.ts';
+import { laterAcknowledgedPartsDisplay, retainedPartsPublications } from './job-outbox.ts';
 import { retainedPartsInputs } from './parts-check.ts';
 import { sourceIdlePeriodBinding } from './post-timing.ts';
 import { adoptedOutputBindings, legacyMotionRegistration } from './record-adopt.ts';
@@ -30,10 +37,29 @@ import { reviewedPartsAct } from './review-act.ts';
 import { currentVisibleSway } from './visible-sway.ts';
 import { rigKeypointsReceiptFinding } from './rig-keypoints-receipt.ts';
 import { runArgvProblem, validateRunRecord } from './run-record.ts';
-import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
+import {
+  membershipDiff, type RetainedPartsComparison, type RigPartsMembership, displayedPartImages,
+  servedPartsComparison, boundPartImages, publicationRelayed, currentPartsPublicationFinding,
+  laterPartsDisplayCoversRig, partsPublicationRelayRemedy,
+} from './current-parts-publication.ts';
+import { currentStaleness } from './current-staleness.ts';
 
-export const CURRENT_KINDS = ['parts', 'rig', 'motion', 'direction'] as const;
+export {
+  CURRENT_KINDS, type CurrentKind, isCurrentProject, hasNumberedOutputs, RUN_RECORD_NAME,
+  REBUILD_RUN_SPECS, type RebuildRunSpec, isRunRecordFile, outputRoot, sha256, currentRecordHash,
+  builtFromNameAllowed, outputSetHash, treeFiles, CURRENT_RIG_MODEL, CURRENT_MOTION_FRAMES,
+  rigModelAtlasRelatives, currentHash, readBoundFileBytes,
+} from './current-inventory.ts';
+export {
+  currentPartsManifestHash, supersededByPartsReplacement, partsReplacementChain, partsAssemblyManifest,
+  matchesCurrentPartsAssembly,
+} from './current-assembly.ts';
+export {
+  CURRENT_PARTS_PUBLICATION_CHANGED, type RigPartsMembership, partsPublicationTime,
+  partsPublicationForSignoff,
+} from './current-parts-publication.ts';
+
 export const PARTS_REPLACEMENT_SPEC = 'rig-parts-replacement/1';
 export const PARTS_WRAPPER_PNGS_UNBOUND = 'PARTS_WRAPPER_PNGS_UNBOUND';
 export const RIG_BUILD_WRAPPER_PNGS_SINCE = '2026-12-04T02:00:00Z';
@@ -41,7 +67,6 @@ export const CURRENT_RIG_FILES_CHANGED = 'CURRENT_RIG_FILES_CHANGED';
 export const CURRENT_RIG_FILES_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MEMBERSHIP_CHANGED = 'RIG_PARTS_MEMBERSHIP_CHANGED';
 export const RIG_PARTS_MEMBERSHIP_REPUBLISHED = 'RIG_PARTS_MEMBERSHIP_REPUBLISHED';
-export const CURRENT_PARTS_PUBLICATION_CHANGED = 'CURRENT_PARTS_PUBLICATION_CHANGED';
 export const CURRENT_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 export const RIG_PARTS_MANIFEST_REBUILT = 'RIG_PARTS_MANIFEST_REBUILT';
 export const OUTPUT_CONFIG_UNAFFECTED = 'OUTPUT_CONFIG_UNAFFECTED';
@@ -55,22 +80,9 @@ const CURRENT_INPUT_COVERAGE_CODES = new Set([
   'ADOPTED_OUTPUT_INPUTS_UNBOUND',
   'CURRENT_RIG_CONFIG_AMBIGUOUS',
 ]);
-export type CurrentKind = (typeof CURRENT_KINDS)[number];
-type FileBinding = { path: string; sha256: string };
 
 export function isCurrentInputCoverageWarning(finding: Finding): boolean {
   return CURRENT_INPUT_COVERAGE_CODES.has(finding.code);
-}
-
-export function isCurrentProject(project: JsonObject): boolean {
-  return project.current !== undefined;
-}
-
-/** A `versions[]` row with `pre_interview: true` is migrated history, not a numbered output (#1075). */
-export function hasNumberedOutputs(project: JsonObject): boolean {
-  return asArray(project.drafts).length > 0
-    || asArray(project.versions).some(entry => !isObject(entry) || entry.pre_interview !== true)
-    || asArray(project.scenes).length > 0;
 }
 
 /** Only a recorded, producer-backed replacement can make a current signature historical. */
@@ -80,87 +92,12 @@ export function currentOutputSupersedesSignoff(project: JsonObject, kind: Curren
     && Date.parse(String(node.at)) > signedAt && currentShapeFindings(kind, node, project).length === 0;
 }
 
-export const RUN_RECORD_NAME = 'run.json';
-export const REBUILD_RUN_SPECS = ['rig-run/2', 'rig-run/3', 'rigc-run/2'] as const;
-export type RebuildRunSpec = (typeof REBUILD_RUN_SPECS)[number];
-/**
- * The producers' own rule for run records: a file named `run.json` (`rig-run/1`, `rigc-run/1`) or ending in `-run.json`
- * (core's `render-run.json`, Parts' `rig-run/2` `check-run.json` and `build-run.json`).
- */
-/** Whether `path` names a producer run record: the one rule for output identity and `built_from`. */
-export function isRunRecordFile(path: string): boolean {
-  const name = posix.basename(path);
-  return name === RUN_RECORD_NAME || name.endsWith('-run.json');
-}
-/** The compose check report carries absolute paths in its reasons, so no `built_from` names it (§4.1). */
-const COMPOSE_CHECK_REPORT = 'outputs/direction/check/check.json';
-
-export const outputRoot = (kind: CurrentKind): string => `outputs/${kind}`;
-export const sha256 = (bytes: Buffer | string): string => createHash('sha256').update(bytes).digest('hex');
-export const currentRecordHash = (node: JsonObject): string => sha256(JSON.stringify(sorted(node)));
-export function supersededByPartsReplacement(parts: Json | undefined, kind: CurrentKind, node: JsonObject): boolean {
-  const replacement = isObject(parts) && isObject(parts.replacement) ? parts.replacement : undefined;
-  const superseded = isObject(replacement?.superseded) ? replacement.superseded : undefined;
-  const digest = superseded?.[kind];
-  return typeof digest === 'string' && digest === currentRecordHash(node);
-}
-const hex64 = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const literal = (path: Json | undefined): path is string => typeof path === 'string' && path.length > 0 && !path.startsWith('/')
-  && !/^[A-Za-z]:/.test(path) && !path.includes('\\') && !path.includes('\0')
-  && path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-
-/** Whether a `built_from` entry may name `path`: never a run record, never the compose check report. */
-export function builtFromNameAllowed(path: string): boolean {
-  return !isRunRecordFile(path) && path !== COMPOSE_CHECK_REPORT;
-}
-
-/** The output-set hash: sha256 over the sorted `[path, sha256]` pairs of every file that is not a run record. */
-export function outputSetHash(files: readonly { path: string; sha256: string }[]): string {
-  const rows = files.filter(file => !isRunRecordFile(file.path))
-    .map(file => [file.path, file.sha256] as const)
-    .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-  return sha256(JSON.stringify(rows));
-}
-
-/** Every regular file under `root` (project-relative), with its sha256 and size; a symlink or other entry throws. */
-export function treeFiles(dir: string, root: string, recordAs = root): { path: string; sha256: string; bytes: number }[] {
-  const files: { path: string; sha256: string; bytes: number }[] = [];
-  const walk = (rel: string): void => {
-    for (const name of readdirSync(join(dir, root, rel)).sort()) {
-      const child = rel ? `${rel}/${name}` : name;
-      const stat = lstatSync(join(dir, root, child));
-      if (stat.isDirectory()) walk(child);
-      else if (stat.isFile()) {
-        const bytes = readFileSync(join(dir, root, child));
-        files.push({ path: `${recordAs}/${child}`, sha256: sha256(bytes), bytes: bytes.length });
-      } else throw Error(`${root}/${child} is not a regular file or directory`);
-    }
-  };
-  walk('');
-  return files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
-}
-
-const KIND_OF_ROOT = new Map(CURRENT_KINDS.map(kind => [outputRoot(kind), kind]));
-/** The kind whose output tree holds `path`, if any. */
-function upstreamKind(path: string): CurrentKind | undefined {
-  for (const [root, kind] of KIND_OF_ROOT) if (path === root || path.startsWith(`${root}/`)) return kind;
-}
-
 const malformed = (path: string, why: string): Finding => ({ code: 'CURRENT_MALFORMED', path,
   message: `${path}: ${why}; restore the record written by rig-create record, or record the output again with rig-create record <kind>` });
 
 const PROVENANCE_PATH = 'current.motion.provenance';
 const invalidMotionProvenance = (why: string): Finding => ({ code: 'CURRENT_MOTION_PROVENANCE_INVALID', path: PROVENANCE_PATH,
   message: `${PROVENANCE_PATH}: ${why}; restore the accepted numbered registration and its bound render, or render and record motion again with --from` });
-
-function adoptedVersion(node: JsonObject): number | undefined {
-  const marker = node.adopted;
-  if (isObject(marker) && Object.keys(marker).length === 1 && typeof marker.version === 'number'
-    && Number.isSafeInteger(marker.version) && marker.version > 0) return marker.version;
-}
-
-const legacyMotionRoot = (version: number): string => `outputs/v${version}/idle`;
-const isLegacyMotionRoot = (path: string): boolean => /^outputs\/v[1-9]\d*\/idle$/.test(path);
 
 function deriveMotionProvenance(project: JsonObject, version: number, files: readonly FileBinding[]): JsonObject | undefined {
   const legacy = legacyMotionRegistration(project, version);
@@ -297,15 +234,6 @@ export function currentShapeFindings(kind: CurrentKind, node: Json | undefined, 
   return findings;
 }
 
-const PARTS_MANIFEST = 'outputs/parts/rig/parts.json';
-type AssemblyManifest = Parameters<typeof assemblyConfigChanges>[1];
-
-/** The canonical parts manifest's hash in an output inventory, including before a staged tree is installed. */
-export function currentPartsManifestHash(node: JsonObject): string | undefined {
-  const file = asArray(node.files).filter(isObject).find(entry => entry.path === PARTS_MANIFEST);
-  return hex64(file?.sha256) ? file.sha256 : undefined;
-}
-
 /** The hash a valid current node records for a named product file. */
 export function currentFileBinding(project: JsonObject, kind: CurrentKind, path: string): { path: string; sha256: string } | undefined {
   const node = isObject(project.current) ? project.current[kind] : undefined;
@@ -344,28 +272,6 @@ export function adoptedRigInventoryProblem(dir: string, project: JsonObject, rig
   }
 }
 
-export const CURRENT_RIG_MODEL = 'outputs/rig/check/build/skeleton.model.json';
-export const CURRENT_MOTION_FRAMES = 'outputs/motion/frames.json';
-const RIG_MODEL_RELATIVE = 'check/build/skeleton.model.json';
-
-/** Historical rig product names compared across output roots, including any declared atlas pages. */
-export function rigModelAtlasRelatives(dir: string, model: FileBinding | undefined): string[] {
-  const paths = new Set([RIG_MODEL_RELATIVE, 'check/build/skeleton.atlas']);
-  const file = model && regularProjectFile(dir, model.path);
-  if (file) {
-    try {
-      const bytes = readFileSync(file);
-      const compiled = sha256(bytes) === model.sha256 ? JSON.parse(bytes.toString('utf8')) as Json : undefined;
-      if (isObject(compiled)) {
-        for (const page of asArray(compiled.pages).filter(isObject)) {
-          if (literal(page.name)) paths.add(`check/build/${page.name}`);
-        }
-      }
-    } catch { /* The producer's recorded model and atlas hashes still apply. */ }
-  }
-  return [...paths];
-}
-
 /** The rig's literal file binding, using a path relative to the rig output root. */
 export function currentRigFileBinding(project: JsonObject, relative: string): FileBinding | undefined {
   const rig = isObject(project.current) ? project.current.rig : undefined;
@@ -381,10 +287,6 @@ export function legacyMotionProvenance(project: JsonObject): JsonObject | undefi
   if (!isObject(motion) || currentShapeFindings('motion', motion, project).length) return undefined;
   const version = adoptedVersion(motion);
   if (version !== undefined) return deriveMotionProvenance(project, version, asArray(motion.files) as FileBinding[]);
-}
-
-function motionSetHash(files: readonly FileBinding[], root: string): string {
-  return outputSetHash(files.map(file => ({ path: `${outputRoot('motion')}${file.path.slice(root.length)}`, sha256: file.sha256 })));
 }
 
 function verifiedMotionInventory(dir: string, project: JsonObject): { binding: FileBinding; files: ReturnType<typeof treeFiles> } | undefined {
@@ -456,62 +358,6 @@ export function verifiedLegacyMotionProvenance(dir: string, project: JsonObject)
   } catch { return undefined; }
 }
 
-/** The hash a `built_from` path has now: a file's sha256, or an output root's output-set hash; undefined when absent. */
-export function currentHash(dir: string, path: string): string | undefined {
-  try {
-    if (!existsSync(join(dir, path))) return undefined;
-    if (KIND_OF_ROOT.has(path) && lstatSync(join(dir, path)).isDirectory()) return outputSetHash(treeFiles(dir, path));
-    if (isLegacyMotionRoot(path)) {
-      if (realpathSync(join(dir, path)) !== join(realpathSync(dir), path) || !lstatSync(join(dir, path)).isDirectory()) return undefined;
-      return motionSetHash(treeFiles(dir, path), path);
-    }
-    if (!lstatSync(join(dir, path)).isFile()) return undefined;
-    return sha256(readFileSync(join(dir, path)));
-  } catch { return undefined; }
-}
-
-function hashStaleWhy(dir: string, binding: JsonObject): string | undefined {
-  const now = currentHash(dir, String(binding.path));
-  if (now === binding.sha256) return undefined;
-  return `${String(binding.path)} ${now === undefined ? 'is missing' : `now hashes ${now.slice(0, 12)}, recorded ${String(binding.sha256).slice(0, 12)}`}`;
-}
-
-function regularProjectFile(dir: string, rel: string): string | undefined {
-  try {
-    const file = join(dir, rel);
-    if (realpathSync(file) !== join(realpathSync(dir), rel) || !lstatSync(file).isFile()) return undefined;
-    return file;
-  } catch { return undefined; }
-}
-
-/** Source records in chronological order, ending with the live Parts record. */
-export function partsReplacementChain(node: JsonObject): JsonObject[] {
-  const chain = [node];
-  let source = node;
-  while (isObject(source.replacement) && isObject(source.replacement.previous)) {
-    source = source.replacement.previous;
-    chain.push(source);
-  }
-  return chain.reverse();
-}
-
-/** Older replacements have no own rows. Read their inputs without changing record identity. */
-function partsUpstreamBindings(chain: JsonObject[]): JsonObject[] {
-  const outputs = new Set<string>();
-  const inputs = new Map<string, JsonObject>();
-  for (const node of chain) {
-    for (const row of asArray(node.files).filter(isObject)) {
-      if (typeof row.path === 'string') outputs.add(row.path);
-    }
-    if (isObject(node.replacement) && typeof node.replacement.source === 'string') outputs.add(node.replacement.source);
-    for (const row of asArray(node.built_from).filter(isObject)) {
-      if (literal(row.path) && hex64(row.sha256) && builtFromNameAllowed(row.path)
-        && upstreamKind(row.path) !== 'parts' && !inputs.has(row.path)) inputs.set(row.path, row);
-    }
-  }
-  return [...inputs.values()].filter(row => !outputs.has(String(row.path)));
-}
-
 function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boolean): Finding | undefined {
   const root = outputRoot('parts');
   const path = `${root}/${RUN_RECORD_NAME}`;
@@ -547,15 +393,6 @@ function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boole
       && (namesManifest || binding.path === legacyManifest));
   });
   if (hasWrapper) return warning;
-}
-
-export function readBoundFileBytes(dir: string, path: string, digest: Json | undefined): Buffer | undefined {
-  try {
-    const file = regularProjectFile(dir, path);
-    if (!file) return;
-    const bytes = readFileSync(file);
-    if (sha256(bytes) === digest) return bytes;
-  } catch { return undefined; }
 }
 
 /** Physics count attested by the bound Core report for the recorded rig's packed artifact. */
@@ -699,98 +536,12 @@ function retainedCheckPartsArg(dir: string, rig: JsonObject): string | undefined
   } catch { return undefined; }
 }
 
-function producerOutputMatches(run: JsonObject, relativePath: string, digest: string): boolean {
-  return asArray(run.outputs).some(row => isObject(row) && row.path === relativePath && row.sha256 === digest);
-}
-
-function boundPartsManifest(dir: string, binding: FileBinding): PartsFile | undefined {
-  if (!readBoundFileBytes(dir, binding.path, binding.sha256)) return;
-  try {
-    const manifest = withExternalCheckRead(() => readPartsManifest(join(dir, binding.path)));
-    if (readBoundFileBytes(dir, binding.path, binding.sha256)) return manifest;
-  } catch { /* Only readable, producer-valid manifests can establish changed membership. */ }
-}
-
 function assembledPartsBinding(dir: string, parts: JsonObject): FileBinding | undefined {
   const baseline = currentPartsManifestHash(parts);
   if (!baseline) return;
   const assemble = readCurrentPartsAssembleRun(dir, parts);
   if (!assemble || !producerOutputMatches(assemble.record, 'rig/parts.json', baseline)) return;
   return { path: PARTS_MANIFEST, sha256: baseline };
-}
-
-function membershipDiff(before: string[], after: string[]): { added: string[]; removed: string[] } {
-  const beforeNames = new Set(before);
-  const afterNames = new Set(after);
-  return {
-    added: after.filter(name => !beforeNames.has(name)).sort(),
-    removed: before.filter(name => !afterNames.has(name)).sort(),
-  };
-}
-
-function partImageName(path: string, role: string): string | undefined {
-  const stem = /^parts\/([^/]+)\.png$/.exec(path)?.[1];
-  if (stem && role === 'part') return stem;
-  if (stem && role === 'alternate') return `alternate:${stem}`;
-}
-
-type PartsPublication = Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'versionHash'> & { partsDisplay: AcknowledgedPartsDisplay };
-type RetainedPartsComparison = {
-  manifestSha: string;
-  images: Map<string, string>;
-  reviewed?: NonNullable<ReturnType<typeof reviewedPartsAct>>;
-  served?: Pick<AcknowledgedPublication, 'jobId' | 'publicationId' | 'generation' | 'partsDisplay'>;
-};
-
-export interface RigPartsMembership {
-  finding: Finding;
-  canPublish: boolean;
-  imageEvidenceUnavailable?: true;
-  publication?: PartsPublication;
-  /** No Parts display or publication exists, so the agent repairs the two records without owner words. */
-  agentOnly?: true;
-}
-
-function displayedPartImages(display: PublishedPartsInventory): Map<string, string> | undefined {
-  const images = new Map<string, string>();
-  for (const image of display.images ?? []) {
-    if (image.role !== 'part' && image.role !== 'alternate') continue;
-    const name = partImageName(image.path, image.role);
-    if (!name || images.has(name)) return;
-    images.set(name, image.sha256);
-  }
-  return images.size ? images : undefined;
-}
-
-function servedPartsComparison(dir: string, consumed: Map<string, string>): RetainedPartsComparison | undefined {
-  const receipts = retainedPartsPublications(dir).sort((a, b) => {
-    if (a.jobId === b.jobId) return b.generation - a.generation;
-    return (b.partsDisplay ? Date.parse(b.partsDisplay.publishedAt ?? b.partsDisplay.observedAt) : 0)
-      - (a.partsDisplay ? Date.parse(a.partsDisplay.publishedAt ?? a.partsDisplay.observedAt) : 0);
-  });
-  let matching: RetainedPartsComparison | undefined;
-  for (const served of receipts) {
-    const inventory = served.partsDisplay?.parts ?? committedPartsPublication(dir, served, PARTS_MANIFEST)?.inventory;
-    if (!inventory || inventory.manifest.path !== PARTS_MANIFEST) continue;
-    const images = displayedPartImages(inventory);
-    if (!images) continue;
-    const comparison = { manifestSha: inventory.manifest.sha256, images, served };
-    if (!isDeepStrictEqual(images, consumed)) return comparison;
-    matching ??= comparison;
-  }
-  return matching;
-}
-
-function boundPartImages(manifest: PartsFile, consumedFile: (relative: string) => FileBinding | undefined): Map<string, string> | undefined {
-  const images = new Map<string, string>();
-  for (const image of declaredPartsFiles(manifest)) {
-    if (image.role !== 'part' && image.role !== 'alternate') continue;
-    const name = partImageName(image.path, image.role);
-    const file = consumedFile(image.path);
-    if (!name || !file || images.has(name)) return;
-    images.set(name, file.sha256);
-  }
-  if (images.size) return images;
 }
 
 function assembledPartComparison(dir: string, project: JsonObject, binding: FileBinding): RetainedPartsComparison | undefined {
@@ -801,171 +552,6 @@ function assembledPartComparison(dir: string, project: JsonObject, binding: File
     return file && readBoundFileBytes(dir, path, file.sha256) ? file : undefined;
   });
   if (images) return { manifestSha: binding.sha256, images };
-}
-
-export function partsPublicationTime(receipt: PartsPublication): string {
-  return receipt.partsDisplay.publishedAt ?? receipt.partsDisplay.observedAt;
-}
-
-function partsPublicationBinding(receipt: PartsPublication): JsonObject {
-  const { sourceHash, publishedAt, observedAt, beforePublishAt, parts } = receipt.partsDisplay;
-  return { job_id: receipt.jobId, publication_id: receipt.publicationId, source_sha256: sourceHash,
-    generation: receipt.generation, version_sha256: receipt.versionHash,
-    parts: { enumeratorVersion: parts.enumeratorVersion, manifest: { ...parts.manifest }, images: parts.images.map(image => ({ ...image })) },
-    observed_at: observedAt, ...(publishedAt === undefined ? {} : { published_at: publishedAt }),
-    ...(beforePublishAt === undefined ? {} : { before_publish_at: beforePublishAt }) };
-}
-
-/** Resolve an explicitly selected publication of the current Parts output. */
-export function partsPublicationForSignoff(dir: string, project: JsonObject, id: string, saidAt: string): {
-  binding: JsonObject;
-} | { reason: string } {
-  const found = currentPartsPublications(dir, project).filter(receipt => receipt.publicationId === id);
-  const receipt = found.length === 1 ? found[0] : undefined;
-  if (!receipt?.partsDisplay) return { reason: `publication ${JSON.stringify(id)} lacks a verified current Parts acknowledgment; publish current.parts in Review and use that publication id` };
-  const resolved: PartsPublication = { ...receipt, partsDisplay: receipt.partsDisplay };
-  const at = partsPublicationTime(resolved);
-  if (!(Date.parse(saidAt) >= Date.parse(at))) {
-    const clock = resolved.partsDisplay.publishedAt === undefined ? 'verified Review acknowledgment observed at' : 'Review publication at';
-    return { reason: `the owner words at ${saidAt} predate the ${clock} ${at}; relay the owner's words spoken at or after that time` };
-  }
-  return { binding: partsPublicationBinding(resolved) };
-}
-
-function partsSignoffTarget(signoff: JsonObject, now?: number): JsonObject | undefined {
-  const target = signoff.target;
-  if (signoff.stage === 'parts-review' && signoff.checkpoint === null && signoff.draft_id === undefined
-    && signoff.evidence === undefined && isObject(target) && target.subject === 'current.parts'
-    && Object.keys(target).length === 3 && hex64(target.record_sha256) && hex64(target.files_sha256)
-    && !ownerChatAuthorityFinding(signoff, 'signoffs.parts-review', signoff.verbatim)
-    && (now === undefined || Date.parse(String(signoff.at)) <= now)) return target;
-}
-
-function partsSignoffMatches(target: JsonObject, node: JsonObject): boolean {
-  return target.files_sha256 === node.files_sha256 && target.record_sha256 === currentRecordHash(node);
-}
-
-function publicationRelayed(project: JsonObject, node: JsonObject, receipt: PartsPublication, now?: number): boolean {
-  const binding = partsPublicationBinding(receipt);
-  const threshold = Date.parse(partsPublicationTime(receipt));
-  return asArray(project.signoffs).filter(isObject).some(signoff => {
-    const target = partsSignoffTarget(signoff, now);
-    return target !== undefined && partsSignoffMatches(target, node) && isDeepStrictEqual(signoff.parts_publication, binding)
-      && Date.parse(String(signoff.said_at)) >= threshold;
-  });
-}
-
-/** The signoff writer retains the verified receipt fields so a clone can read
- * owner authority after the private outbox is gone. */
-function retainedSignoffPublication(signoff: JsonObject): PartsPublication | undefined {
-  const binding = signoff.parts_publication;
-  if (!isObject(binding) || !publicationIdentifier(binding.job_id) || !publicationIdentifier(binding.publication_id)
-    || !Number.isSafeInteger(binding.generation) || Number(binding.generation) < 0 || !hex64(binding.version_sha256)) return;
-  const display = { sourceHash: binding.source_sha256, parts: binding.parts, observedAt: binding.observed_at,
-    publishedAt: binding.published_at, beforePublishAt: binding.before_publish_at };
-  if (!validPartsDisplay(display)) return;
-  const receipt: PartsPublication = { jobId: binding.job_id, publicationId: binding.publication_id,
-    generation: Number(binding.generation), versionHash: binding.version_sha256, partsDisplay: display };
-  if (isDeepStrictEqual(binding, partsPublicationBinding(receipt))
-    && Date.parse(String(signoff.said_at)) >= Date.parse(partsPublicationTime(receipt))) return receipt;
-}
-
-function relayedPartsPublications(project: JsonObject, node: JsonObject, now: number | undefined): PartsPublication[] {
-  const version = currentPartsPublicationVersion(project);
-  return asArray(project.signoffs).filter(isObject).flatMap(signoff => {
-    const target = partsSignoffTarget(signoff, now);
-    if (!target || !partsSignoffMatches(target, node)) return [];
-    const receipt = retainedSignoffPublication(signoff);
-    return receipt && receipt.versionHash === version ? [receipt] : [];
-  });
-}
-
-function laterPartsPublication(receipt: PartsPublication, previous: PartsPublication): boolean {
-  if (receipt.jobId === previous.jobId) return receipt.generation > previous.generation;
-  const freshAt = receipt.partsDisplay.publishedAt ?? receipt.partsDisplay.beforePublishAt;
-  return Date.parse(freshAt ?? '') >= Date.parse(partsPublicationTime(previous));
-}
-
-function currentPartsPublicationFinding(dir: string, project: JsonObject, parts: JsonObject, now?: number): Finding | undefined {
-  if (parts.adopted !== undefined) return;
-  const recordedAt = Date.parse(String(parts.at));
-  type PartsAcknowledgment = AcknowledgedPublication & { partsDisplay: AcknowledgedPartsDisplay };
-  let receipts: PartsAcknowledgment[] | undefined;
-  const acknowledgments = (): PartsAcknowledgment[] => receipts ??= retainedPartsPublications(dir).flatMap(receipt =>
-    receipt.partsDisplay ? [{ ...receipt, partsDisplay: receipt.partsDisplay }] : []);
-  let prior: PartsPublication | undefined;
-  for (const signoff of asArray(project.signoffs).filter(isObject)) {
-    if (!(Date.parse(String(signoff.at)) < recordedAt)) continue;
-    const target = partsSignoffTarget(signoff, now);
-    if (!target || partsSignoffMatches(target, parts)) continue;
-    const explicit = retainedSignoffPublication(signoff);
-    if (explicit) {
-      if (explicit.partsDisplay.parts.manifest.path === PARTS_MANIFEST && displayedPartImages(explicit.partsDisplay.parts)
-        && (!prior || laterPartsPublication(explicit, prior))) prior = explicit;
-    } else if (!prior && signoff.parts_publication === undefined) {
-      // A standalone relay can establish the original display only. Resolve its
-      // node from the acknowledgment's publication commit, never from today's files.
-      const saidAt = Date.parse(String(signoff.said_at));
-      prior = acknowledgments().find(receipt => {
-        const display = receipt.partsDisplay.parts;
-        const images = displayedPartImages(display);
-        if (!images || display.manifest.path !== PARTS_MANIFEST || !(Date.parse(partsPublicationTime(receipt)) <= saidAt)) return false;
-        const committed = committedPartsPublication(dir, receipt, PARTS_MANIFEST);
-        return committed !== undefined && partsSignoffMatches(target, committed.node)
-          && Date.parse(String(committed.node.at)) <= saidAt && isDeepStrictEqual(committed.inventory.manifest, display.manifest)
-          && isDeepStrictEqual(displayedPartImages(committed.inventory), images);
-      });
-    }
-  }
-  const baseline = prior;
-  if (!baseline) return;
-  const manifestSha = currentPartsManifestHash(parts);
-  const current = manifestSha && assembledPartComparison(dir, project, { path: PARTS_MANIFEST, sha256: manifestSha });
-  const previous = displayedPartImages(baseline.partsDisplay.parts);
-  if (!current || !previous || isDeepStrictEqual(previous, current.images)) return;
-
-  const version = currentPartsPublicationVersion(project);
-  const matches = (receipt: PartsPublication): boolean => {
-    const display = receipt.partsDisplay.parts;
-    return receipt.versionHash === version && laterPartsPublication(receipt, baseline)
-      && isDeepStrictEqual(display.manifest, { path: PARTS_MANIFEST, sha256: current.manifestSha })
-      && isDeepStrictEqual(displayedPartImages(display), current.images);
-  };
-  if (relayedPartsPublications(project, parts, now).some(matches)) return;
-  const publication = acknowledgments().find(matches);
-  const guidance = publication ? partsPublicationRelayRemedy(publication)
-    : "Publish the changed set with rig-create job open --current parts, run rig-create structure-snapshot, then relay the owner's fresh words with rig-create signoff parts-review --parts-publication <id>.";
-  const { added, removed } = membershipDiff([...previous.keys()], [...current.images.keys()]);
-  const changed = [...previous].flatMap(([name, digest]) => current.images.has(name) && current.images.get(name) !== digest ? [name] : []).sort();
-  return { code: CURRENT_PARTS_PUBLICATION_CHANGED, path: 'current.parts',
-    message: `current.parts: Part images differ from the signed Parts publication ${baseline.publicationId}. Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels (${changed.length}): ${JSON.stringify(changed)}. ${guidance}` };
-}
-
-function laterPartsDisplayCoversRig(
-  dir: string, project: JsonObject, parts: JsonObject, prior: RetainedPartsComparison,
-  assembled: FileBinding, built: FileBinding, consumed: Map<string, string>, now?: number,
-): PartsPublication[] {
-  if (built.sha256 !== assembled.sha256) return [];
-  const { reviewed, served } = prior;
-  let previous: AcknowledgedPublication | null = null;
-  try { if (reviewed) previous = readAcknowledgedPublication(dir, reviewed.jobId, reviewed.publicationId); }
-  catch { /* A malformed acknowledgment cannot establish generation order. */ }
-  const available = [...currentPartsPublications(dir, project), ...relayedPartsPublications(project, parts, now)];
-  return available.flatMap(receipt => {
-    const display = receipt.partsDisplay;
-    if (!display || receipt.publicationId === reviewed?.publicationId || !isDeepStrictEqual(display.parts.manifest, assembled)
-      || !isDeepStrictEqual(displayedPartImages(display.parts), consumed)) return [];
-    const publication: PartsPublication = { ...receipt, partsDisplay: display };
-    // Generations order one job. Across jobs, require a fresh publication.
-    // A legacy acknowledgment can recover its display from the publication
-    // commit, but carries no clock that can order it against the new display.
-    const freshAt = Date.parse(display.publishedAt ?? display.beforePublishAt ?? '');
-    const later = reviewed
-      ? freshAt >= Date.parse(reviewed.at) && (receipt.jobId !== reviewed.jobId || !previous || receipt.generation > previous.generation)
-      : !served || (receipt.jobId === served.jobId ? receipt.generation > served.generation
-        : Number.isFinite(freshAt) && (!served.partsDisplay || freshAt >= Date.parse(served.partsDisplay.publishedAt ?? served.partsDisplay.observedAt)));
-    return later ? [publication] : [];
-  }).sort((a, b) => Date.parse(partsPublicationTime(b)) - Date.parse(partsPublicationTime(a)));
 }
 
 function reviewedPartImages(
@@ -1045,10 +631,6 @@ function reviewedPartImages(
     code: RIG_PARTS_MANIFEST_REBUILT, path: 'current.rig',
     message: `current.rig: ${hashes} Part names and image hashes match. Recorded files with changed hashes: ${JSON.stringify([...files].sort())}. Show the rebuilt Parts with rig-create job open --current parts to refresh the displayed manifest.`,
   };
-}
-
-function partsPublicationRelayRemedy(publication: PartsPublication): string {
-  return `Review acknowledged publication ${publication.publicationId}. Run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication ${publication.publicationId}. Use words spoken at or after ${partsPublicationTime(publication)}.`;
 }
 
 /**
@@ -1233,72 +815,6 @@ export function partsConfigPath(dir: string, node: JsonObject): string | undefin
   return nonInputs.length === 1 ? String(nonInputs[0]!.path) : undefined;
 }
 
-/** The recorded parts.json's assembly reading; undefined (whole-file hash) unless its bytes match the `files[]` entry recorded for it. */
-export function partsAssemblyManifest(dir: string, node: JsonObject): AssemblyManifest | undefined {
-  try {
-    const file = regularProjectFile(dir, PARTS_MANIFEST);
-    if (!file) return undefined;
-    const bytes = readFileSync(file);
-    if (sha256(bytes) !== currentPartsManifestHash(node)) return undefined;
-    const parsed = JSON.parse(bytes.toString('utf8')) as Json;
-    if (!isObject(parsed) || parsed.assembly_config === undefined) return undefined;
-    return parsed as unknown as AssemblyManifest;
-  } catch { return undefined; }
-}
-
-function partsConfigStaleWhy(dir: string, binding: JsonObject, manifest: AssemblyManifest | undefined): string | undefined {
-  // Legacy parts.json has no assembly_config, where assemblyConfigChanges returns []; keep whole-file sha256 there.
-  if (manifest === undefined) return hashStaleWhy(dir, binding);
-  const path = String(binding.path);
-  const file = regularProjectFile(dir, path);
-  if (!file) return `${path} is missing`;
-  try { readFileSync(file); } catch { return `${path} is missing`; }
-  try {
-    const changes = withExternalCheckRead(() => assemblyConfigChanges(file, manifest));
-    return changes.length === 0 ? undefined : `${path} assembly config changed (${changes.join(', ')})`;
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return `${path} is unreadable (${detail})`;
-  }
-}
-
-/** Whether the proposed rig config preserves the producer-stamped assembly settings. */
-export function matchesCurrentPartsAssembly(dir: string, node: JsonObject, config: string): boolean {
-  const manifest = partsAssemblyManifest(dir, node);
-  return manifest !== undefined && partsConfigStaleWhy(dir, { path: config }, manifest) === undefined;
-}
-
-/** The legacy rig dependency of a shape-checked adopted motion or direction entry. */
-function requiredAdoptedRigVersion(project: JsonObject, kind: CurrentKind, node: JsonObject): number | undefined {
-  const version = isObject(node.adopted) ? node.adopted.version : undefined;
-  if (typeof version !== 'number') return undefined;
-  if (kind === 'motion') return version;
-  if (kind !== 'direction') return undefined;
-  const post = asArray(project.versions).filter(isObject).find(row => row.n === version && row.kind === 'post');
-  const rigVersion = post?.rig_version;
-  if (typeof rigVersion === 'number' && Number.isInteger(rigVersion)) return rigVersion;
-}
-
-/** Paths through adopted outputs keep their literal location, even if a later writer replaces the current node. */
-function numberedUpstream(path: string): { kind: 'rig' | 'motion'; relative: string } | undefined {
-  const motion = /^outputs\/v[1-9]\d*\/idle(?:\/(.+))?$/.exec(path);
-  if (motion) return { kind: 'motion', relative: motion[1] ?? '' };
-  const rig = /^outputs\/v[1-9]\d*\/out\/((?:rig|check)\/.+)$/.exec(path);
-  if (rig) return { kind: 'rig', relative: rig[1]! };
-}
-
-function numberedInputStaleWhy(path: string, binding: JsonObject, nodes: Map<CurrentKind, JsonObject>): string | undefined {
-  const upstream = numberedUpstream(path);
-  const node = upstream && nodes.get(upstream.kind);
-  if (!upstream || !node) return undefined;
-  const version = adoptedVersion(node);
-  const root = version === undefined ? outputRoot(upstream.kind)
-    : upstream.kind === 'motion' ? legacyMotionRoot(version) : `outputs/v${version}/out`;
-  const files = asArray(node.files) as FileBinding[];
-  const hash = upstream.relative ? files.find(file => file.path === `${root}/${upstream.relative}`)?.sha256 : motionSetHash(files, root);
-  if (hash !== binding.sha256) return `${path} differs from the active current.${upstream.kind} binding`;
-}
-
 export interface CurrentFindingInfo {
   motionProvenance?: JsonObject;
   now?: number;
@@ -1410,7 +926,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
   }
   const parts = nodes.get('parts');
   if (parts) {
-    const publicationChange = currentPartsPublicationFinding(dir, project, parts, info?.now);
+    const publicationChange = currentPartsPublicationFinding(dir, project, parts, assembledPartComparison, info?.now);
     const historical = Date.parse(String(parts.at)) < Date.parse(CURRENT_PARTS_PUBLICATION_SINCE);
     if (publicationChange) (historical ? warnings : refusals).push(publicationChange);
   }
@@ -1462,50 +978,7 @@ export function currentFindings(dir: string, project: JsonObject, warnings: Find
     warnings.push({ code: 'ADOPTED_OUTPUT_INPUTS_UNBOUND', path,
       message: `${path}: ${source} is adopted from the numbered v${version} output inventory with limited input provenance. ${remedy} A producer rebuild is not guaranteed to be byte-identical.${kind === 'parts' ? ' Fresh Parts inventories can differ, as observed in adopted Parts reassembly and replacement replay.' : ''} ${nextGuidance}` });
   }
-  const rigVersion = isObject(rig?.adopted) ? rig.adopted.version : undefined;
-  const adoptedRigDependents = new Set<CurrentKind>();
-  // Direct staleness: a replaced rig basis or a changed built_from input.
-  const changed = new Map<CurrentKind, string>();
-  for (const [kind, node] of nodes) {
-    if (supersededByPartsReplacement(nodes.get('parts'), kind, node)) {
-      changed.set(kind, 'the recorded Parts replacement superseded this output');
-      continue;
-    }
-    // Partial adoption can leave current.rig absent.
-    const requiredRig = rig && requiredAdoptedRigVersion(project, kind, node);
-    if (requiredRig !== undefined) {
-      if (rigVersion !== requiredRig) {
-        const replacement = rigVersion === undefined ? 'canonical' : `adopted from v${String(rigVersion)}`;
-        changed.set(kind, `requires upstream rig v${requiredRig} (current.rig is ${replacement})`);
-        continue;
-      }
-      adoptedRigDependents.add(kind);
-    }
-    for (const binding of inputsOf(kind)) {
-      const path = String(binding.path);
-      const why = kind === 'parts' && path === partsConfig
-        ? partsConfigStaleWhy(dir, binding, assembly)
-        : hashStaleWhy(dir, binding) ?? numberedInputStaleWhy(path, binding, nodes);
-      if (why !== undefined) {
-        changed.set(kind, why);
-        break;
-      }
-    }
-  }
-  // Transitive staleness: a bound output path or matching adopted rig is stale upstream.
-  const upstreamOf = (kind: CurrentKind) => [
-    ...inputsOf(kind).map(({ path }) => upstreamKind(String(path)) ?? numberedUpstream(String(path))?.kind),
-    ...(adoptedRigDependents.has(kind) ? ['rig' as const] : []),
-  ];
-  const stale = new Map(changed);
-  for (let grew = true; grew;) {
-    grew = false;
-    for (const kind of nodes.keys()) {
-      if (stale.has(kind)) continue;
-      const upstream = upstreamOf(kind).find(up => up !== undefined && stale.has(up));
-      if (upstream) { stale.set(kind, `upstream ${upstream} is stale`); grew = true; }
-    }
-  }
+  const { stale, upstreamOf } = currentStaleness(dir, project, nodes, inputsOf, partsConfig, assembly);
   for (const [kind, node] of nodes) {
     if (!isObject(node.rebuild) || node.rebuild.recorded !== false) continue;
     const path = `current.${kind}.rebuild`;

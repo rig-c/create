@@ -1534,19 +1534,24 @@ function draftManifest(root: string, project: JsonObject, draft: JsonObject, par
   return { identity, legacyManifest, panels, bytes: Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`) };
 }
 
+function matchesLegacyDraftManifest(existing: Buffer, { legacyManifest, panels }: ReturnType<typeof draftManifest>): boolean {
+  const legacyPanelsBytes = Buffer.from(`${JSON.stringify({ ...legacyManifest, panels }, null, 2)}\n`);
+  const legacyBytes = Buffer.from(`${JSON.stringify(legacyManifest, null, 2)}\n`);
+  return existing.equals(legacyPanelsBytes) || existing.equals(legacyBytes);
+}
+
 export function prepareDraftManifest(root: string, project: JsonObject, id: string, path?: string): string {
   const context = draftPublishedContext(root, project, id);
   const draft = publishedDraft(project, id);
   const rigging = path === undefined
     ? riggingDraftOutput(draft)?.kind === 'mesh' && draftPublicationStage(root, project) === 'rigging'
     : path === draftPackageIdentity(id, true).path;
-  const { identity, legacyManifest, panels, bytes } = draftManifest(root, project, draft, context.parts!, rigging);
+  const manifest = draftManifest(root, project, draft, context.parts!, rigging);
+  const { identity, bytes } = manifest;
   if ((path !== undefined && path !== identity.path) || (rigging && riggingDraftOutput(draft)?.kind !== 'mesh')) {
     refuse('JOB_PUBLICATION_INVALID', `drafts[${id}]: result path differs from its draft publication; restore the writer manifest`);
   }
   path = identity.path;
-  const legacyPanelsBytes = Buffer.from(`${JSON.stringify({ ...legacyManifest, panels }, null, 2)}\n`);
-  const legacyBytes = Buffer.from(`${JSON.stringify(legacyManifest, null, 2)}\n`);
   if (existsSync(join(root, path))) {
     const existing = publicationFile(root, path);
     if (!existing.equals(bytes)) {
@@ -1563,7 +1568,7 @@ export function prepareDraftManifest(root: string, project: JsonObject, id: stri
               && entry.result.path === path && entry.versionHash === prior.revision);
         }
       } catch { /* An unreadable manifest is never evidence of an orphaned revision. */ }
-      if (!orphaned && (rigging || !existing.equals(legacyPanelsBytes) && !existing.equals(legacyBytes))) {
+      if (!orphaned && (rigging || !matchesLegacyDraftManifest(existing, manifest))) {
         refuse('JOB_PUBLICATION_INVALID', `drafts[${id}]: retained publication manifest differs; restore it before reconciling, or run rig-create job close --retire-refused to retire a refused publication`);
       }
       const target = join(root, path);
@@ -1643,7 +1648,14 @@ function readDraftPublished(root: string, project: JsonObject, id: string, path:
   if (rigging && !eligible) {
     refuse('JOB_PUBLICATION_INVALID', `drafts[${id}]: rigging mesh feedback needs the current model-less rigging draft; publish it at rigging or open the current review`);
   }
-  const manifest = rigging ? riggingDraftManifestBytes(root, project, publishedDraft(project, id), context.parts!) : publicationFile(root, path);
+  const draft = publishedDraft(project, id);
+  const manifest = rigging ? riggingDraftManifestBytes(root, project, draft, context.parts!) : publicationFile(root, path);
+  if (!rigging) {
+    const expected = draftManifest(root, project, draft, context.parts!, false);
+    if (!manifest.equals(expected.bytes) && !matchesLegacyDraftManifest(manifest, expected)) {
+      refuse('JOB_PUBLICATION_INVALID', `drafts[${id}]: ${path} differs from the recorded draft; restore the writer manifest`);
+    }
+  }
   return { ...context, files: [...context.files, { path, sha256: jobHash(manifest) }] };
 }
 

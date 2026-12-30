@@ -258,6 +258,8 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'post_composition', file: 'post-timing.ts', empty: 'there is no recorded tiled composition to derive timing from' },
   { question: 'post_composition', file: 'post-rebuild.ts', empty: 'next has no recorded declaration or camera scene binding to carry across a rig rebuild' },
   { question: 'post_composition', file: 'next.ts', empty: 'next prints no scene command citation' },
+  { question: 'post_composition', file: 'next-derive.ts', empty: 'next offers no scene repair for an answered composition set' },
+  { question: 'post_composition', file: 'next-layers-parts.ts', empty: 'next cannot derive a scene from the picked composition' },
   { question: 'post_composition', file: 'project-step-commit.ts', empty: 'history baseline binds no answer camera_scene' },
   { question: 'post_composition', file: 'provenance.ts', empty: 'without matching, valid owner_words in the current or historical answers, a quote must match retained verbatim or additions verbatim or the reader refuses QUOTE_NOT_FOUND' },
   { question: 'post_composition', file: 'scene-authority.ts', empty: 'scene write refuses SCENE_CITATION_MISSING' },

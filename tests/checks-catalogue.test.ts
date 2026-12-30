@@ -10,7 +10,7 @@ const namedDiagnostic = /\b(?:WARN|REFUSED)\s+([A-Z][A-Z0-9_]+):/g;
 
 // These literals are metadata or upstream identifiers at the listed use sites.
 const nonDiagnosticLiterals: Readonly<Record<string, readonly string[]>> = {
-  'src/next-derive.ts': ['AMENDED_STEP'], // next.move.lapse metadata
+  'src/next-derive-lapses.ts': ['AMENDED_STEP'], // next.move.lapse metadata
   'src/parts-sections.ts': ['CONFIG_SECTIONS'], // Parts export name
   'src/job-publication.ts': ['JOB_PREVIOUS_DRAFT_SCHEMA'], // Review export name
   'src/job-close.ts': [ // mapped to JOB_BINDING_INVALID
@@ -60,7 +60,7 @@ function scanTypeScript(file: string, record: (code: string, location: string) =
       for (const [, code] of value.matchAll(namedDiagnostic)) record(code, location);
     }
     // The Pick key names an export. Keep scanning runtime literals of the same name.
-    const schemaKey = file === 'src/next-derive.ts' && ts.isStringLiteral(node)
+    const schemaKey = file === 'src/next-derive-project.ts' && ts.isStringLiteral(node)
       && node.text === 'NEXT_SCHEMA' && ts.isLiteralTypeNode(node.parent);
     if (ts.isStringLiteralLike(node) && !schemaKey) inspect(node.text);
     if (ts.isTemplateExpression(node)) {

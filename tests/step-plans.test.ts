@@ -250,7 +250,7 @@ const NOT_VALUE_READERS: Record<string, string> = {
   'check.ts motion': 'checks for a rig-phase motion plan row before requiring the recorded render; reads only step id and phase',
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
   'next.ts motion': 'checks for a rig-phase motion plan row when offering motion work; reads only step id and phase',
-  'next-derive.ts seethrough': 'checks step id, phase and status when deciding whether to offer a Layers binding move',
+  'next-derive-outputs.ts seethrough': 'checks step id, phase and status when deciding whether to offer a Layers binding move',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;

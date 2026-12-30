@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { readFileSync } from './check-reads.ts';
@@ -16,6 +15,13 @@ import { amendmentResetsStep, collectAmendments, isRiggingMotionAmendment } from
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { missingDirectionProducerChecks } from './unmeasured.ts';
+
+import { isSignoffIdentity, resolveSignoff } from './stage-signoff-identity.ts';
+import { RECORDED_STEP_STATUSES, type RecordedStepStatus, STEP_STATUS_SCHEMA, transitionIssue } from './stage-step-transition.ts';
+import { checkMoveLinkage, eventTime, type Move } from './stage-move-linkage.ts';
+
+export { signoffIdentity, isSignoffIdentity, matchesSignoff } from './stage-signoff-identity.ts';
+export { STEP_STATUS_SCHEMA, nextStepStatus } from './stage-step-transition.ts';
 
 /** Dates a history link break by the earliest recorded event the unrecorded move must follow. */
 export const PROGRESS_HISTORY_SINCE = '2026-11-08T00:00:00Z';
@@ -63,27 +69,6 @@ export function furthestStageSignoff(signoffs: Ctx['signoffs']): Ctx['signoffs']
   return signoffs.filter(s => s.checkpoint === null && STAGES.some(stage => stage.id === s.stage && stage.closed_by === 'signoff'))
     .sort((a, b) => stageIndex(b.stage) - stageIndex(a.stage)
       || (Number.isFinite(b.at) ? b.at : -Infinity) - (Number.isFinite(a.at) ? a.at : -Infinity) || b.index - a.index)[0];
-}
-
-/** Stable approval identity survives insertion and reordering of signoffs[]. */
-export function signoffIdentity(record: JsonObject): JsonObject {
-  return { stage: record.stage!, checkpoint: record.checkpoint ?? null, at: record.at! };
-}
-
-export function isSignoffIdentity(value: Json | undefined): value is JsonObject {
-  return isObject(value) && Object.keys(value).length === 3 && typeof value.stage === 'string'
-    && (value.checkpoint === null || typeof value.checkpoint === 'string')
-    && typeof value.at === 'string' && Number.isFinite(Date.parse(value.at));
-}
-
-export function matchesSignoff(identity: Json | undefined, record: JsonObject): boolean {
-  return isSignoffIdentity(identity) && identity.stage === record.stage
-    && identity.checkpoint === (record.checkpoint ?? null) && identity.at === record.at;
-}
-
-function resolveSignoff(project: JsonObject, identity: Json | undefined): JsonObject | undefined {
-  const matches = asArray(project.signoffs).filter((raw): raw is JsonObject => isObject(raw) && matchesSignoff(identity, raw));
-  return matches.length === 1 ? matches[0] : undefined;
 }
 
 /** The historical stage order an old advance entry's `order` names. */
@@ -414,30 +399,6 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
   else ctx.warnings.push(finding);
 }
 
-const RECORDED_STEP_STATUSES = ['pending', 'in-progress', 'at-checkpoint', 'done'] as const;
-type RecordedStepStatus = typeof RECORDED_STEP_STATUSES[number];
-type StepStatus = Exclude<RecordedStepStatus, 'at-checkpoint'>;
-export const STEP_STATUS_SCHEMA = 'rig-create/step-status@2';
-
-/**
- * Whether `to` may follow `from`: one status forward, or in-progress straight to done for a step
- * that needs no checkpoint (#681). A checkpointed step keeps its at-checkpoint hop.
- */
-function legacyStepStatusFollows(from: Json | undefined, to: Json | undefined, checkpointRequired: Json | undefined): boolean {
-  const a = RECORDED_STEP_STATUSES.indexOf(from as RecordedStepStatus);
-  const b = RECORDED_STEP_STATUSES.indexOf(to as RecordedStepStatus);
-  if (a < 0 || b < 0) return false;
-  // #981: a done step may run again (done → in-progress) without an amendment; dependency decides what is rebuilt.
-  return b === a + 1 || (checkpointRequired === false && from === 'in-progress' && to === 'done') || (from === 'done' && to === 'in-progress');
-}
-
-/** An old step paused at a checkpoint can finish through the current writer. */
-export function nextStepStatus(from: string): StepStatus | undefined {
-  if (from === 'pending' || from === 'done') return 'in-progress';
-  if (from === 'in-progress' || from === 'at-checkpoint') return 'done';
-  return undefined;
-}
-
 export function stepStatusEntry(step: JsonObject, status: string, by: string, now: number): JsonObject {
   const entry: JsonObject = { schema: STEP_STATUS_SCHEMA, from_status: step.status ?? 'pending', status, by, at: new Date(now).toISOString() };
   if (status === 'done' && step.phase === 'rig') {
@@ -449,30 +410,7 @@ export function stepStatusEntry(step: JsonObject, status: string, by: string, no
 
 /** Shared transition validation for the public writer and retained status history. */
 export function statusTransitionFinding(entry: JsonObject, path: string): Finding | null {
-  if ('note' in entry || 'note_sha256' in entry) {
-    if (typeof entry.note !== 'string' || Buffer.byteLength(entry.note, 'utf8') === 0
-      || Buffer.byteLength(entry.note, 'utf8') > 1000 || /[\p{Cc}\p{Cs}]/u.test(entry.note.replace(/\n/g, ''))
-      || typeof entry.note_sha256 !== 'string' || entry.note_sha256 !== createHash('sha256').update(entry.note, 'utf8').digest('hex')) {
-      return { code: 'PROGRESS_OPTION_INVALID', path, message: `${path}: retain both note and its matching note_sha256; record a non-empty UTF-8 note of at most 1,000 bytes with no controls except newline through step-status --note-file` };
-    }
-  }
-  const hasActorAndDate = typeof entry.by === 'string' && entry.by.trim() !== '' && Number.isFinite(Date.parse(String(entry.at)));
-  if (entry.schema === STEP_STATUS_SCHEMA) {
-    // An explicit schema keeps truncated legacy entries subject to the original snapshot checks.
-    const from = entry.from_status;
-    const next = typeof from === 'string' ? nextStepStatus(from) : undefined;
-    if (!hasActorAndDate || next === undefined || entry.status !== next || 'checkpoint_required' in entry || 'signoff' in entry) {
-      const remedy = next === undefined ? 'restore the last recorded status before running step-status'
-        : `from ${String(from)}, use step-status to record ${next}`;
-      return { code: 'STEP_STATUS_TRANSITION', path, message: `${path}: record one status transition with by and at; ${remedy}` };
-    }
-    return null;
-  }
-  if (!legacyStepStatusFollows(entry.from_status, entry.status, entry.checkpoint_required) || typeof entry.checkpoint_required !== 'boolean'
-    || !hasActorAndDate || (entry.signoff !== null && !isSignoffIdentity(entry.signoff))) {
-    return { code: 'STEP_STATUS_TRANSITION', path, message: `${path}: record by, at, boolean checkpoint_required and one forward pending → in-progress → at-checkpoint → done transition (in-progress → done when checkpoint_required is false, done → in-progress to run the step again) with a checkpoint signoff identity or null; use step-status` };
-  }
-  return null;
+  return transitionIssue(entry, path);
 }
 
 export function checkStepStatusHistory(ctx: Ctx): void {
@@ -503,8 +441,6 @@ export function checkStepStatusHistory(ctx: Ctx): void {
   }
 }
 
-const eventTime = (value: Json | undefined): number => Date.parse(String(value));
-
 /**
  * Advances and reopens must chain from the initial stage, and each step's status_history must chain from
  * pending through reopen and amendment resets to the row's status. An omitted status on an explicitly
@@ -523,48 +459,16 @@ export function checkProgressLinkage(ctx: Ctx): void {
     (after >= since ? ctx.refusals : ctx.warnings).push({ code, path, message: `${path}: ${why}; ${remedies[code]!}` });
   };
   const signatures = collectSignoffs(ctx.project, []).filter(s => s.checkpoint === null && Number.isFinite(s.at) && stageIndex(s.stage) >= 0);
-  type Move = { record: JsonObject; path: string; advance: boolean; index: number };
   const moves = [
     ...asArray(ctx.project.advances).map((record, index) => ({ record, path: `advances[${index}]`, advance: true, index })),
     ...asArray(ctx.project.reopens).map((record, index) => ({ record, path: `reopens[${index}]`, advance: false, index })),
   ].filter((move): move is Move => isObject(move.record) && typeof move.record.stage === 'string'
     && typeof move.record.from_stage === 'string' && Number.isFinite(eventTime(move.record.at)));
-
-  let latestAdvance = -Infinity;
-  for (const move of moves.filter(m => m.advance)) {
-    const at = eventTime(move.record.at);
-    if (at < latestAdvance) push('STAGE_MOVE_UNLINKED', move.path, 'is dated before an earlier advances[] entry', latestAdvance);
-    latestAdvance = Math.max(latestAdvance, at);
-  }
-  // Time order; on a tie, prefer the move that links, then advances before reopens as checkStageProgress does.
-  const queue = [...moves].sort((a, b) => eventTime(a.record.at) - eventTime(b.record.at) || Number(b.advance) - Number(a.advance) || a.index - b.index);
-  let stage = 'interview';
-  let stepCursor = false;
-  let previous = -Infinity;
   const stepsMove = (move: Move): boolean => move.advance && move.record.order === PROJECT_STAGE_ORDER;
-  const links = (move: Move): boolean => {
-    const from = move.record.from_stage;
-    if (from === stage || from === PAUSED_STAGE) return true;
-    return stepsMove(move) !== stepCursor && canonicalProjectStage(stage) !== undefined
-      && canonicalProjectStage(from) === canonicalProjectStage(stage);
-  };
-  while (queue.length > 0) {
-    const at = eventTime(queue[0]!.record.at);
-    const tied = queue.filter(m => eventTime(m.record.at) === at);
-    const move = tied.find(links) ?? tied[0]!;
-    queue.splice(queue.indexOf(move), 1);
-    if (!links(move)) {
-      const index = stepsMove(move) ? (id: string) => STAGE_VALUES.indexOf(canonicalProjectStage(id) ?? '') : stageIndex;
-      const from = index(String(move.record.from_stage));
-      const before = signatures.filter(s => index(s.stage) < from && s.at <= at);
-      const furthest = Math.max(...before.map(s => index(s.stage)));
-      const arrival = Math.max(-Infinity, ...before.filter(s => index(s.stage) === furthest).map(s => s.at));
-      push('STAGE_MOVE_UNLINKED', move.path, `from_stage ${String(move.record.from_stage)} does not follow ${stage}, the stage its previous recorded move left`, Math.max(previous, arrival));
-    }
-    stage = String(move.record.stage);
-    stepCursor = stepsMove(move);
-    previous = at;
-  }
+  checkMoveLinkage(moves, signatures, {
+    stepsMove, paused: PAUSED_STAGE, canonical: canonicalProjectStage,
+    stepIndex: id => STAGE_VALUES.indexOf(canonicalProjectStage(id) ?? ''), stageIndex,
+  }, push);
 
   const legacy = collectSignoffs(ctx.project, []).some(s => s.stage === 'plan-approved' && s.checkpoint === null && s.at < Date.parse(PARTS_REVIEW_SINCE));
   const amendments = collectAmendments(ctx.project, []);

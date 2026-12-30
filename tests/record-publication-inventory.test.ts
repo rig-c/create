@@ -140,6 +140,7 @@ test.each(['inventory', 'retained'] as const)('#1692 %s rejects a stale requeste
   const original = request(pending().root);
   const input = phase === 'inventory' ? original : retained(original);
   const before = snapshot(input.root);
-  rejectsUnchanged({ ...input, record: { ...input.record, sha256: '0'.repeat(64) } });
+  const code = phase === 'retained' ? 'JOB_PUBLICATION_INVALID' : 'JOB_RECORD_INCOMPLETE';
+  rejectsUnchanged({ ...input, record: { ...input.record, sha256: '0'.repeat(64) } }, code);
   expect(snapshot(input.root)).toEqual(before);
 });

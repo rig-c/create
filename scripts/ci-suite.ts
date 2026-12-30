@@ -50,7 +50,7 @@ export function readRequiredSourceTests(root: string): SourceOnlyTestEntry[] {
   validateSourceOnlyList(sourceOnly);
   if (sourceOnly.length === 0) throw new Error('source-linked CI requires a non-empty coverage list');
   return [{
-    file: 'tests/job-publication.test.ts',
+    file: 'tests/job-publication-draft.test.ts',
     name: '#382 draft publication binds inputs[0] in producer.source, seals it in files, and refuses missing or drifted painting bytes before manifest write',
     reason: 'Required draft publication coverage.',
   }, ...sourceOnly];

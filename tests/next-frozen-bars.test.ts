@@ -185,7 +185,7 @@ describe('Frozen Bar 2 — No suggested agent move refuses on a scratch copy', (
       const agentMoves = report.moves.filter(m => m.role === 'agent');
       for (const [moveIndex, move] of agentMoves.entries()) {
         // Review workflows require one live host and a human export between commands;
-        // their complete ordered execution is covered in job-acts.test.ts (#502).
+        // their complete ordered execution is covered in job-acts-picks.test.ts (#502).
         if (move.command?.startsWith('rig-create job ') || move.command?.includes('--from-review')) continue;
         // Adoption is offered as an explicit migration and verified by its own read-only next tests.
         if (isRecordAdoption(move.command)) continue;

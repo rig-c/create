@@ -220,7 +220,7 @@
     "reason": "Exercises published Review behavior under sibling source resolution"
   },
   {
-    "file": "tests/job-publication.test.ts",
+    "file": "tests/job-publication-draft.test.ts",
     "name": "#382 source-linked draft publication serves /review-painting and stage-parts painting metadata with and without painting_in_rig",
     "reason": "Exercises published Review behavior under sibling source resolution"
   },
@@ -361,12 +361,12 @@
     "reason": "Exercises release-pinned Review record interview sign-off under sibling source resolution."
   },
   {
-    "file": "tests/job-acts.test.ts",
+    "file": "tests/job-acts-verdicts.test.ts",
     "name": "job acts lists a retained rig verdict with adoption guidance and no writer command",
     "reason": "Exercises retained Review rig-verdict decoding and retirement under sibling source resolution."
   },
   {
-    "file": "tests/job-acts.test.ts",
+    "file": "tests/job-acts-interview.test.ts",
     "name": "merged record-mode host lists finalized picks and its printed writer command ingests them",
     "reason": "Exercises retained Review picks and CLI ingestion under sibling source resolution."
   },
@@ -401,7 +401,7 @@
     "reason": "Exercises retained Review rig approval and askless reopen publication under sibling source resolution."
   },
   {
-    "file": "tests/job-acts.test.ts",
+    "file": "tests/job-acts-wait.test.ts",
     "name": "#698 wait wakes on a finalized retained verdict and reuses the strict attach without timer re-listing",
     "reason": "Exercises the host-bound waiter against the pinned Review source"
   },

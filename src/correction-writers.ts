@@ -1,9 +1,9 @@
+/** Human correction capture through Review's read-only feedback CLI. */
 import { isDeepStrictEqual } from 'node:util';
 import { readReview, selectedReviewFeedback, ReviewReadError, type ReviewReadRunner } from './review-read.ts';
 import { DIRECTION_CORRECTION_SPEC, DirectionError } from './direction.ts';
-/** Human correction capture through Review's read-only feedback CLI. */
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { lstatSync } from './check-reads.ts';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
 import { legacyViewSince } from './correction-legacy-view.ts';
@@ -22,24 +22,15 @@ import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { applyMeshEdits, isMeshEditAct, type MeshEditAct, type MeshEditEntry, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 import { afterWriteTime } from './write-time.ts';
+import { parseCorrectionOptions, usage } from './correction-writers-options.ts';
+import { collectCorrectionBoundPaths, replaceCorrectionRecord } from './correction-writers-files.ts';
+import { checkMeshResult, meshDeltaArtifact } from './correction-writers-mesh.ts';
 
-export const CORRECTION_HELP = `correction --adopt [<dir>]
-correction record [<dir>] --id <id> --path described|made --stage <review-stage>
-  [--parts-file <inventory JSON>]
-  --by <human|agent> [--verbatim-file <UTF-8 file>] [--source <text>] [--resolves <id>]
-  made: (--patch-file <review package> | --feedback-file <review package>) --item <id>
-correction resolve <id> [<dir>]
-  [--parts-file <inventory JSON>]
-  --by agent --reasoning-file <file> [--applied-feedback <review package> --feedback-id <id>]
-  described direction-review: omit --parts-file to bind current.direction.
-  --json prints the recorded object. No command executes a patch or producer.
-  Config patches come only from the selected applied item through Review feedback.
-  For repaint, rebuild with assemble.edited_parts and use rig-create record parts --from <dir> --config <file>.`;
-const common = ['--parts-file', '--by'];
-function usage(why: string): never { refuse('CORRECTION_USAGE', `corrections: ${why}; ${CORRECTION_HELP}`, USAGE_EXIT); }
+export { CORRECTION_HELP } from './correction-writers-options.ts';
+
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }
 function refuseLegacyViewEdit(path: string): never {
   return refuse('CORRECTION_LEGACY_VIEW_READ_ONLY', `${path}: numbered and draft correction views are read-only for new edits; preserve the original evidence and request, and run rig-create next to continue on current outputs`);
@@ -85,22 +76,6 @@ function meshRigIdentity(dir: string, project: JsonObject, n: number): JsonObjec
 function localValidation(dir: string, project: JsonObject, now: number): Finding[] {
   const refusals: Finding[] = []; checkCorrections({dir,project,refusals,warnings:[]},now); return refusals;
 }
-function collectCorrectionBoundPaths(value: Json | undefined, out: string[] = []): string[] {
-  if (Array.isArray(value)) {
-    for (const item of value) collectCorrectionBoundPaths(item, out);
-    return out;
-  }
-  if (!isObject(value)) return out;
-  if (typeof value.path === 'string' && typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256)) {
-    out.push(value.path);
-  }
-  if (typeof value.file === 'string') out.push(value.file);
-  if (Array.isArray(value.files) && value.files.every((entry): entry is string => typeof entry === 'string')) {
-    out.push(...value.files);
-  }
-  for (const child of Object.values(value)) collectCorrectionBoundPaths(child, out);
-  return out;
-}
 /** Like choice ingestion, tolerate unrelated pre-existing holes but never a new finding or this record's own invalidity. */
 function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, subject: string, assets: readonly string[] = []): void {
   const own = localValidation(dir,next,now)[0]; if (own) refuse(own.code,own.message);
@@ -111,9 +86,7 @@ function save(dir: string, file: string, beforeBytes: string, original: JsonObje
   const bound = eligibleBoundPaths(assets.map(p => relative(dir, resolve(dir, p)).split(sep).join('/')));
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, bound, true);
-  const tmp = join(dirname(file),`.correction-${process.pid}-${crypto.randomUUID()}.tmp`);
-  try { writeFileSync(tmp,`${JSON.stringify(next,null,2)}\n`,{flag:'wx'});renameSync(tmp,file); }
-  finally { rmSync(tmp,{force:true}); }
+  replaceCorrectionRecord(file, next);
   commitToolWrite(dir, 'correction', ['project.json', ...bound], Buffer.from(beforeBytes, 'utf8'), subject);
 }
 function openStage(project: JsonObject, stage: string): void {
@@ -148,11 +121,6 @@ export type MeshDeltaCorrectionResult =
 function meshDeltaRefusal(detail: string): never {
   const finding = correctionFinding('CORRECTION_MESH_DELTA_INVALID', 'corrections', detail);
   return refuse(finding.code, finding.message);
-}
-
-function meshDeltaArtifact(act: StagedMeshAct, entry: MeshEditEntry): JsonObject {
-  const { skin, slot, attachment } = entry.edit;
-  return { kind: 'mesh-delta', actId: act.actId, sourceHash: act.source.sourceHash, payloadSha256: entry.sha256, skin, slot, attachment };
 }
 
 function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, now: number): JsonObject {
@@ -204,52 +172,25 @@ function collectMeshDeltaCorrections(
     const entry = entries[index]!;
     const artifact = meshDeltaArtifact(act, entry);
     const key = meshDeltaKey(artifact);
-    const { input } = result;
-    const rig = resolve(input.rig);
-    if (input.actId !== act.actId || input.actSourceHash !== act.source.sourceHash || input.payloadSha256 !== entry.sha256
-      || input.part !== entry.edit.attachment || !isDeepStrictEqual(input.edit, entry.edit) || chainedRig !== undefined && rig !== chainedRig) {
-      return meshDeltaRefusal('Parts result does not follow the act and the current revision chain');
-    }
-    const prior = known.get(key);
-    if (prior && (!isDeepStrictEqual(prior.artifact, artifact) || !isDeepStrictEqual(prior.on, on))) {
-      return meshDeltaRefusal('completed act and attachment have a different source or payload binding');
-    }
-    chainedRig = rig;
-    if (result.status === 'superseded') {
-      if (result.problem.code !== 'REMESH_DELTA_ACT_SUPERSEDED') return meshDeltaRefusal('expected the Parts superseded result');
-      returned.push({ status: 'superseded', ...result.problem });
+    const checked = checkMeshResult(result, {
+      dir, act, entry, artifact, on, prior: known.get(key), chainedRig, meshDeltaRefusal, correctionBinding,
+    });
+    chainedRig = checked.rig;
+    if (checked.status === 'superseded') {
+      returned.push({ status: 'superseded', ...checked.problem });
       continue;
     }
-    const request = result.provenance.request;
-    if (result.provenance.spec !== 'rig-parts-remesh/1' || !isObject(request) || request.act_id !== act.actId
-      || request.act_source_hash !== act.source.sourceHash || request.payload_sha256 !== entry.sha256
-      || request.part !== entry.edit.attachment || !isDeepStrictEqual(request.edit, entry.edit)) {
-      return meshDeltaRefusal('Parts result provenance differs from the finalized act and attachment');
-    }
-    if (result.status === 'replayed') {
-      if (result.written.length || prior && (!isObject(prior.outcome) || !isDeepStrictEqual(prior.outcome.provenance, result.provenance))) {
-        return meshDeltaRefusal('exact replay differs from its recorded Parts result');
-      }
+    if (checked.status === 'replayed') {
       returned.push({ status: 'replayed', code: null, object: null });
       continue;
     }
-    if (prior) return meshDeltaRefusal('Parts reported a new write for an already completed act attachment; replay from the recorded revision');
-    const out = resolve(input.out);
-    chainedRig = out;
-    const revision = relative(dir, out).split(sep).join('/');
-    if (!revision || revision === '..' || revision.startsWith('../')) return meshDeltaRefusal('Parts must return a retained project-relative revision');
-    const written = result.written.map(path => {
-      if (posix.isAbsolute(path) || path.split('/').some(piece => !piece || piece === '.' || piece === '..')) {
-        return meshDeltaRefusal('Parts written paths must be literal paths relative to the revision');
-      }
-      return correctionBinding(dir, `${revision}/${path}`);
-    });
+    const { revision, written, provenance } = checked;
     const record: JsonObject = {
       schema: CORRECTION_SPEC, id: `mesh-${correctionHash(Buffer.from(key)).slice(0, 59)}`, path: 'made',
       by: verdict?.by ?? 'user', at: act.at, verbatim: comment?.trim() ? comment : null, stage: 'rig-review', on, artifact,
       ...(verdict ? { source: verdict.source } : {}),
       resolves: null, closure: { by: 'agent', at: new Date(now).toISOString(), reasoning: 'Applied the finalized Review mesh edit through Parts.' },
-      outcome: { kind: 'mesh-delta', revision, code: null, object: null, provenance: structuredClone(result.provenance), written },
+      outcome: { kind: 'mesh-delta', revision, code: null, object: null, provenance: structuredClone(provenance), written },
     };
     appended.push(record);
     returned.push({ status: 'applied', code: null, object: null, correction: record });
@@ -418,13 +359,7 @@ export function correctionCommand(args: string[], now: number, runner?: ReviewRe
   try { return command(args,now,runner); } catch(e) { if(e instanceof ReviewReadError) refuse(e.code,e.message); if(e instanceof DirectionError) refuse(e.code,e.message); if(e instanceof CorrectionError) { const f=correctionFinding(e.code,'corrections',e.message);refuse(f.code,f.message); } throw e; }
 }
 function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:string;exit:number;stderr?:string} {
-  if(args.some(arg=>arg==='--direction-patch-file'||arg.startsWith('--direction-patch-file=')))refuse('CORRECTION_DIRECTION_PATCH_FILE_REMOVED','project.json.corrections: --direction-patch-file was removed; numbered direction posts are read-only — write the current direction spec with rig-create direction write [<dir>] --file <intent.json> and record the compose output with rig-create record direction --from <compose out> --direction specs/direction/direction.json',USAGE_EXIT);
-  const action=args[0];const opts:Record<string,string>={};const positional:string[]=[];let json=false;
-  const allowed=action==='record'?[...common,'--id','--path','--stage','--verbatim-file','--source','--resolves','--patch-file','--feedback-file','--item']:action==='resolve'?[...common,'--reasoning-file','--applied-feedback','--feedback-id']:[];
-  for(let i=1;i<args.length;i++) {const arg=args[i] as string;if(arg==='--json'){if(json)usage('duplicate --json');json=true;}else if(allowed.includes(arg)){const value=args[++i];if(!value||value.startsWith('--')||opts[arg]!==undefined)usage(`${arg} requires one value`);opts[arg]=value;}else if(arg.startsWith('-'))usage(`unknown ${arg}`);else positional.push(arg);}
-  if(!['--adopt','record','resolve'].includes(action??'')||positional.length>(action==='resolve'?2:1))usage('invalid action or directory count');
-  if(action==='resolve'&&!positional[0])usage('resolve requires correction id');
-  const dir=resolve(positional[action==='resolve'?1:0]??process.cwd());
+  const { action, opts, positional, json, dir } = parseCorrectionOptions(args);
   readProject(dir);
   const release=acquireBoundJobWrite(dir,undefined,true);
   try {

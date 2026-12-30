@@ -1,13 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
-import { lstatSync, readdirSync, readFileSync } from './check-reads.ts';
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-
+import { lstatSync, readFileSync } from './check-reads.ts';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
 import { literalFile } from './choices.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { FLATTEN_PAINTING, opaquePaintingCanvas, type CanvasSize } from './painting-opacity.ts';
-import { sourceSha256, type FileBinding } from './parts-verdict.ts';
+import type { FileBinding } from './parts-verdict.ts';
 import { checkDerivedReceipt, checkPlateRegistrations, derivedReceiptExtraBindings, maskReceiptSpec, MASK_RECEIPT_SPECS, readDerivedReceipt } from './plate-receipt.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
@@ -16,13 +15,11 @@ import { assertNotScratchBinding } from './scratch-bindings.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
+import { nonempty, hex, hash, memberPath, joinMember, RunMemberUnreadable, inside, underFolder, readHash, hashRunFolder, DERIVED_RUN_MISSING_LAYERS, verifySourceFiles, checkRunEntry } from './prepared-inputs-run.ts';
+import { DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, authoredLayersSource, registeredLayersPsdPath, hasPsdHeader } from './prepared-inputs-layers.ts';
 
-const nonempty = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
-const hex = (v: Json | undefined): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/i.test(v);
-const hash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-const memberPath = (v: Json | undefined): v is string =>
-  nonempty(v) && !isAbsolute(v) && !v.includes('\\') && v.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
-const joinMember = (folder: string, member: string): string => `${folder.replace(/\/+$/, '')}/${member}`;
+export { hashRunFolder } from './prepared-inputs-run.ts';
+export { DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs-layers.ts';
 
 export function derivedTime(value: Json | undefined): number {
   if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
@@ -31,191 +28,7 @@ export function derivedTime(value: Json | undefined): number {
   return Number.isFinite(day) && new Date(day).toISOString().slice(0, 10) === value.slice(0, 10) ? at : NaN;
 }
 
-class RunMemberUnreadable extends Error {
-  readonly rel: string;
-  readonly memberPath: string;
-  constructor(folder: string, rel: string) {
-    const full = joinMember(folder, rel);
-    super(full);
-    this.rel = rel;
-    this.memberPath = full;
-  }
-}
-
-function inside(dir: string, path: string): boolean {
-  const rel = relative(dir, resolve(dir, path));
-  return !isAbsolute(path) && rel !== '' && rel !== 'project.json' && rel !== '..' && !rel.startsWith(`..${sep}`);
-}
-
-/** Whether a project-relative path names the folder itself or anything under it. */
-function underFolder(dir: string, folder: string, path: string): boolean {
-  const rel = relative(resolve(dir, folder), resolve(dir, path));
-  return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-function readHash(dir: string, path: string): string {
-  return hash(readFileSync(resolve(dir, path)));
-}
-
-export function hashRunFolder(dir: string, folder: string, readLayersManifest?: (bytes: Buffer) => void): { members: FileBinding[]; sha256: string } {
-  const root = resolve(dir, folder);
-  if (!lstatSync(root).isDirectory()) throw new Error(`${folder} is not a directory`);
-  const members: FileBinding[] = [];
-  const walk = (prefix: string): void => {
-    const current = prefix ? resolve(root, prefix) : root;
-    let names: string[];
-    try { names = readdirSync(current).sort(); }
-    catch (error) {
-      if (prefix) throw new RunMemberUnreadable(folder, prefix);
-      throw error;
-    }
-    for (const name of names) {
-      const rel = prefix ? `${prefix}/${name}` : name;
-      const target = resolve(root, rel);
-      let info;
-      try { info = lstatSync(target); }
-      catch { throw new RunMemberUnreadable(folder, rel); }
-      if (info.isDirectory()) walk(rel);
-      else if (info.isFile()) {
-        try {
-          const bytes = readFileSync(target);
-          members.push({ path: rel, sha256: hash(bytes) });
-          if (rel === 'layers.json') readLayersManifest?.(bytes);
-        }
-        catch { throw new RunMemberUnreadable(folder, rel); }
-      } else {
-        throw new RunMemberUnreadable(folder, rel);
-      }
-    }
-  };
-  walk('');
-  members.sort((a, b) => Buffer.compare(Buffer.from(a.path, 'utf8'), Buffer.from(b.path, 'utf8')));
-  return { members, sha256: sourceSha256(members) };
-}
-
-type CheckedFile = { record: JsonObject; at: string; optional: boolean };
-
-export const DERIVED_LAYERS_SOURCE_MISMATCH = 'DERIVED_LAYERS_SOURCE_MISMATCH';
-const DERIVED_RUN_MISSING_LAYERS = 'DERIVED_RUN_MISSING_LAYERS';
 const LAYERS_RUN_FILE_GUIDANCE = "Pass each Layers run folder containing 'layers.json' separately to --file.";
-
-type LayersExportSource =
-  | ({ kind: 'psd' } & FileBinding)
-  | ({ kind: 'wrapper' } & FileBinding)
-  | { kind: 'invalid-psd' };
-
-export function layersExportSource(bytes: Buffer): LayersExportSource | undefined {
-  let manifest: Json;
-  try { manifest = JSON.parse(bytes.toString('utf8')) as Json; } catch { return undefined; }
-  if (!isObject(manifest) || !isObject(manifest.source)) return undefined;
-  const source = manifest.source;
-  if (!nonempty(source.path) || !hex(source.sha256)
-      || source.sha256 !== source.sha256.toLowerCase() || !nonempty(source.parts_version)
-      || source.command !== 'rig-parts layers --export') {
-    if (source.format === 'psd') return { kind: 'invalid-psd' };
-    return undefined;
-  }
-  if (source.format === 'psd') return { kind: 'psd', path: source.path, sha256: source.sha256 };
-  // The wrapper receipt hashes its manifest. It carries no painting binding.
-  if (source.format === 'wrapper-directory') return { kind: 'wrapper', path: joinMember(source.path, 'layers.json'), sha256: source.sha256 };
-  if (source.format === 'layers.json') return { kind: 'wrapper', path: source.path, sha256: source.sha256 };
-}
-
-/** Return the optional prepared result's bytes only when its hash matches. */
-function verifySourceFiles(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, files: CheckedFile[], entry: JsonObject): Buffer | undefined {
-  let result: Buffer | undefined;
-  for (const { record, at, optional } of files) {
-    const name = record.path as string;
-    let bytes: Buffer;
-    try { bytes = readFileSync(resolve(ctx.dir, name)); } catch (error) {
-      if (optional && error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-        ctx.warnings.push({ code: 'DERIVED_RESULT_MISSING', path: `${at}.path`, message: `${at}: '${name}' is absent; regenerate with the recorded operation: ${entry.operation as string}` });
-        continue;
-      }
-      ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${at}.path`, message: `${at}: cannot read '${name}'; restore the recorded file` });
-      continue;
-    }
-    if (hash(bytes) !== (record.sha256 as string).toLowerCase()) ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${at}.sha256`, message: `${at}: '${name}' no longer matches its recorded sha256` });
-    else if (optional) result = bytes;
-  }
-  return result;
-}
-
-function checkRunEntry(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string, sourceFiles: CheckedFile[]): void {
-  const rawMembers = entry.members;
-  if (
-    sourceFiles.length === 0
-    || (entry.operation !== undefined && !nonempty(entry.operation))
-    || !nonempty(entry.path)
-    || !inside(ctx.dir, entry.path)
-    || !hex(entry.sha256)
-    || sourceFiles.some(({ record }) => !nonempty(record.path) || !inside(ctx.dir, record.path) || !hex(record.sha256))
-    || sourceFiles.some(({ record }) => typeof record.path === 'string' && underFolder(ctx.dir, entry.path as string, record.path))
-    || !Array.isArray(rawMembers)
-    || !rawMembers.every((m): m is JsonObject => isObject(m) && memberPath(m.path) && hex(m.sha256))
-  ) {
-    ctx.refusals.push({ code: 'DERIVED_MALFORMED', path, message: `${path}: run needs source or sources { path, sha256 }, sorted members [{ path, sha256 }], and run folder path and sha256; paths are distinct project-relative paths other than project.json` });
-    return;
-  }
-  const members = rawMembers.map((m) => ({ path: m.path as string, sha256: (m.sha256 as string).toLowerCase() }));
-  if (!members.every((m, idx) => idx === 0 || Buffer.compare(Buffer.from(members[idx - 1]!.path, 'utf8'), Buffer.from(m.path, 'utf8')) < 0)) {
-    ctx.refusals.push({ code: 'DERIVED_MALFORMED', path, message: `${path}: run members must be sorted by unique path` });
-    return;
-  }
-  if (!members.some((m) => m.path === 'layers.json')) {
-    ctx.refusals.push({ code: DERIVED_RUN_MISSING_LAYERS, path, message: `${path}: run folder '${entry.path}' must contain 'layers.json'` });
-    return;
-  }
-  verifySourceFiles(ctx, sourceFiles, entry);
-  const folder = entry.path;
-  let actualRun: { members: FileBinding[]; sha256: string };
-  try {
-    actualRun = hashRunFolder(ctx.dir, folder);
-  } catch (error) {
-    if (error instanceof RunMemberUnreadable) {
-      const idx = members.findIndex((m) => m.path === error.rel);
-      const at = idx >= 0 ? `${path}.members[${idx}]` : path;
-      ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${at}.path`, message: `${at}: cannot read '${error.memberPath}'; restore the recorded file` });
-      return;
-    }
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') {
-      if (sourceSha256(members) !== entry.sha256.toLowerCase()) {
-        ctx.refusals.push({ code: 'DERIVED_MALFORMED', path, message: `${path}: run sha256 does not match the digest of its recorded members` });
-        return;
-      }
-      const regen = nonempty(entry.operation) ? `regenerate with the recorded operation: ${entry.operation}` : 'regenerate the recorded run';
-      ctx.warnings.push({ code: 'DERIVED_RESULT_MISSING', path: `${path}.path`, message: `${path}: '${folder}' is absent; ${regen}` });
-      return;
-    }
-    ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${path}.path`, message: `${path}: cannot read '${folder}'; restore the recorded run folder` });
-    return;
-  }
-  const actualByPath = new Map(actualRun.members.map((m) => [m.path, m.sha256]));
-  const recordedPaths = new Set(members.map((m) => m.path));
-  let memberMismatch = false;
-  members.forEach((m, idx) => {
-    const at = `${path}.members[${idx}]`;
-    const name = joinMember(folder, m.path);
-    const actualSha = actualByPath.get(m.path);
-    if (actualSha === undefined) {
-      memberMismatch = true;
-      ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${at}.path`, message: `${at}: cannot read '${name}'; restore the recorded file` });
-    } else if (actualSha !== m.sha256) {
-      memberMismatch = true;
-      ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${at}.sha256`, message: `${at}: '${name}' no longer matches its recorded sha256` });
-    }
-  });
-  for (const actualMember of actualRun.members) {
-    if (!recordedPaths.has(actualMember.path)) {
-      memberMismatch = true;
-      const name = joinMember(folder, actualMember.path);
-      ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${path}.sha256`, message: `${path}: '${name}' no longer matches its recorded sha256` });
-    }
-  }
-  if (!memberMismatch && actualRun.sha256 !== entry.sha256.toLowerCase()) {
-    ctx.refusals.push({ code: 'DERIVED_FILE_CHANGED', path: `${path}.sha256`, message: `${path}: '${folder}' no longer matches its recorded sha256` });
-  }
-}
 
 interface VerifiedFlattenedPainting extends CanvasSize, FileBinding { sourceSha256: string }
 
@@ -267,26 +80,6 @@ interface PreparedInputs {
   flattenedPainting?: string;
   boundLayers?: string;
   layerInputPaths?: readonly string[];
-}
-
-/** Read the PSD binding on a derived record, including runs written before producer receipts. */
-export function authoredLayersSource(entry: JsonObject): FileBinding | undefined {
-  if (entry.kind !== 'run' || (entry.source !== undefined && entry.sources !== undefined)) return;
-  const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
-  const source = sources[0];
-  if (sources.length === 1 && isObject(source) && nonempty(source.path) && /\.psd$/i.test(source.path) && hex(source.sha256)) {
-    return { path: source.path, sha256: source.sha256.toLowerCase() };
-  }
-}
-
-export function registeredLayersPsdPath(dir: string, project: JsonObject, source: FileBinding): string | undefined {
-  const path = relative(dir, resolve(dir, source.path)).split(sep).join('/');
-  if (asArray(project.inputs).some(input => isObject(input) && input.path === path
-    && hex(input.sha256) && input.sha256.toLowerCase() === source.sha256)) return path;
-}
-
-function hasPsdHeader(bytes: Buffer): boolean {
-  return bytes.length >= 26 && bytes.toString('ascii', 0, 4) === '8BPS' && bytes.readUInt16BE(4) === 1;
 }
 
 /** Only tagged entries carry the prepared file/hash contract. Undated history remains readable. */

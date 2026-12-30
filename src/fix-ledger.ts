@@ -4,10 +4,8 @@
  * project's own check script wrote by its sha256 and spec, and compares only the report's rows with
  * the ledger: coverage, build identity, the rows the predecessor draft passed, and what a draft fixes.
  */
-import { createHash } from 'node:crypto';
 import { JOB_PRIVATE_DIRECTORY, readFileSync, realpathSync, statSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
 import { asArray, isObject, type Finding } from './check.ts';
 import { currentPartsManifestHash } from './current.ts';
 import { assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
@@ -21,84 +19,17 @@ import { readVerbatim, writeRecord } from './record-input.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { newRefusals } from './refusal-baseline.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { hex, text, time, finding, idPattern, CORRECTION_NOTE_REF, type LedgerRow, ledgerRows, liveRows } from './fix-ledger-rows.ts';
+import { FIX_LEDGER_REPORT_SPEC, sha, literal, type AcceptedFailure, type InvalidReport, type LedgerReport, decodeLedgerReport, decodeReport, reportMeasurement, checkAcceptedFailures } from './fix-ledger-report.ts';
+
+export { type LedgerRow, ledgerRows, liveRows } from './fix-ledger-rows.ts';
+export { FIX_LEDGER_REPORT_SPEC } from './fix-ledger-report.ts';
 
 /** Drafts recorded from this date bind a ledger report whenever the ledger has a live row; earlier drafts WARN. */
 export const FIX_LEDGER_SINCE = '2026-11-09T00:00:00Z';
 /** Dates the current parts ledger report requirement by current.parts.at. */
 export const CURRENT_PARTS_LEDGER_SINCE = '2026-11-26T00:00:00Z';
-export const FIX_LEDGER_REPORT_SPEC = 'rig-create/fix-ledger-report@1';
-
-const RESULTS = ['pass', 'fail', 'unmeasurable'] as const;
-type LedgerResult = typeof RESULTS[number];
-interface ReportRow { readonly result: LedgerResult; readonly measured?: Json }
-const ROW_KEYS = ['id', 'note', 'at', 'by', 'check', 'bar', 'retired'];
-const idPattern = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/;
-const CORRECTION_NOTE_REF = /^corrections\[([a-zA-Z0-9][a-zA-Z0-9_-]{0,63})\]$/;
-const NUMBERED_NOTE_REF = /^versions\[v\d+\]\.verdicts\[\d+\]$/;
-const hex = (v: Json | undefined): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
-const text = (v: Json | undefined): v is string => typeof v === 'string' && v.trim() !== '';
-const time = (v: Json | undefined): number => typeof v === 'string' ? Date.parse(v) : NaN;
-const sha = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-const literal = (value: Json | undefined): value is string => typeof value === 'string' && value !== ''
-  && !isAbsolute(value) && !value.includes('\\') && value.split('/').every(segment => segment !== '' && segment !== '.' && segment !== '..');
-const finding = (code: string, path: string, message: string): Finding => ({ code, path, message: `${path}: ${message}` });
-
-export interface LedgerRow { readonly id: string; readonly at: number; readonly retiredAt: number | null }
-
-/** Rows a draft recorded at `at` must cover: written by then and not retired by then. */
-export const liveRows = (rows: readonly LedgerRow[], at: number): LedgerRow[] => rows.filter(r => r.at <= at && (r.retiredAt === null || r.retiredAt > at));
-
-/** The owner words the note's reference points at, or undefined when the record no longer holds it. */
-function noteWords(project: JsonObject, ref: string): string | undefined {
-  const match = CORRECTION_NOTE_REF.exec(ref);
-  if (!match) return undefined;
-  const correction = asArray(project.corrections).filter(isObject).find(c => c.id === match[1]);
-  return typeof correction?.verbatim === 'string' ? correction.verbatim : undefined;
-}
-
-/**
- * Validate `fix_ledger` rows; the ledger writer and check share this. Returns null when the ledger is absent.
- * The row being written (`writing`) must quote a note the record holds. Check does not re-read older rows'
- * notes: a restart retires the record they pointed into, and the row keeps the words it quoted.
- */
-export function ledgerRows(project: JsonObject, refusals: Finding[], now: number, writing?: number): LedgerRow[] | null {
-  if (project.fix_ledger === undefined) return null;
-  if (!Array.isArray(project.fix_ledger)) { refusals.push(finding('FIX_LEDGER_MALFORMED', 'fix_ledger', 'expected a list of rows; restore the rows written by ledger add')); return []; }
-  const rows: LedgerRow[] = [];
-  const ids = new Set<string>();
-  project.fix_ledger.forEach((raw, index) => {
-    const path = `fix_ledger[${index}]`;
-    const bad = (why: string): void => { refusals.push(finding('FIX_LEDGER_MALFORMED', path, `${why}; restore the row ledger add wrote, or retire it with ledger retire`)); };
-    if (!isObject(raw) || Object.keys(raw).some(key => !ROW_KEYS.includes(key))) return bad(`expected only ${ROW_KEYS.join(', ')}`);
-    if (typeof raw.id !== 'string' || !idPattern.test(raw.id) || ids.has(raw.id)) return bad('needs a unique id');
-    ids.add(raw.id);
-    const at = time(raw.at);
-    if (!Number.isFinite(at) || at > now) return bad('needs an at that is not in the future');
-    if (!text(raw.by) || !text(raw.check) || !text(raw.bar)) return bad('needs by, check and bar text');
-    const note = raw.note;
-    if (!isObject(note) || typeof note.ref !== 'string' || !(CORRECTION_NOTE_REF.test(note.ref) || NUMBERED_NOTE_REF.test(note.ref)) || !text(note.verbatim)) {
-      return bad('needs note { ref: corrections[<id>] or versions[v<n>].verdicts[<i>], verbatim }');
-    }
-    let retiredAt: number | null = null;
-    if (raw.retired !== undefined) {
-      const retired = raw.retired;
-      retiredAt = isObject(retired) ? time(retired.at) : NaN;
-      if (!isObject(retired) || !Number.isFinite(retiredAt) || retiredAt < at || retiredAt > now || !text(retired.by) || !text(retired.reason)) {
-        return bad('retired needs { at, by, reason } dated after the row and not in the future');
-      }
-    }
-    if (index === writing) {
-      const words = noteWords(project, note.ref);
-      if (words === undefined) refusals.push(finding('FIX_LEDGER_NOTE_UNKNOWN', `${path}.note.ref`, `${note.ref} names no recorded correction with owner words; quote a correction the record holds`));
-      else if (!words.includes(note.verbatim)) refusals.push(finding('FIX_LEDGER_NOTE_MISMATCH', `${path}.note.verbatim`, `the words are not in ${note.ref}; quote the owner's words verbatim`));
-    }
-    rows.push({ id: raw.id, at, retiredAt });
-  });
-  return rows;
-}
-
 const ignoredReportRoot = (path: string): boolean => [...IGNORED_DIRS, 'node_modules', '.git'].includes(path.split('/')[0]!);
-type InvalidReport = (why: string) => Finding;
 
 /** The report bytes at a project-relative path outside ignored roots. */
 function readReportBytes(dir: string, path: Json | undefined, invalid: InvalidReport, currentParts = false): Buffer | Finding {
@@ -119,30 +50,6 @@ function readReportBytes(dir: string, path: Json | undefined, invalid: InvalidRe
 
 function reportBytes(dir: string, path: Json | undefined, at: string): Buffer | Finding {
   return readReportBytes(dir, path, why => finding('DRAFT_LEDGER_REPORT_INVALID', at, `${why}; drafts[] is read-only — restore the retained report under the project (for example evidence/), or bind a current report with rig-create record parts --from <producer out> --config <rig config> --ledger-report <file>`));
-}
-
-interface LedgerReport { readonly manifest: string; readonly rows: Map<string, ReportRow> }
-
-/** The report's own fields, read and never recomputed. */
-function decodeLedgerReport(bytes: Buffer, invalid: InvalidReport): LedgerReport | Finding {
-  let report: Json;
-  try { report = JSON.parse(bytes.toString('utf8')) as Json; } catch { return invalid('the report is not JSON'); }
-  if (!isObject(report) || report.schema !== FIX_LEDGER_REPORT_SPEC) return invalid(`schema is not ${FIX_LEDGER_REPORT_SPEC}`);
-  if (!isObject(report.build) || !hex(report.build.manifest_sha256)) return invalid('build.manifest_sha256 must be the sha256 of the build\'s parts.json');
-  if (!hex(report.script_sha256)) return invalid('script_sha256 must be the sha256 of the check script');
-  if (!Array.isArray(report.rows)) return invalid('rows must be a list');
-  const rows = new Map<string, ReportRow>();
-  for (const [index, row] of report.rows.entries()) {
-    if (!isObject(row) || typeof row.id !== 'string' || !idPattern.test(row.id) || rows.has(row.id) || !RESULTS.includes(row.result as LedgerResult)) {
-      return invalid(`rows[${index}] needs a unique id and a result of ${RESULTS.join(', ')}`);
-    }
-    rows.set(row.id, { result: row.result as LedgerResult, measured: row.measured });
-  }
-  return { manifest: report.build.manifest_sha256, rows };
-}
-
-function decodeReport(bytes: Buffer, at: string): LedgerReport | Finding {
-  return decodeLedgerReport(bytes, why => finding('DRAFT_LEDGER_REPORT_INVALID', at, `${why}; drafts[] is read-only — restore the ${FIX_LEDGER_REPORT_SPEC} JSON the project's check script wrote for this draft`));
 }
 
 /** The report a draft binds, checked against its binding; null when the draft binds none. */
@@ -258,62 +165,6 @@ export function recordCurrentPartsLedger(dir: string, project: JsonObject, node:
       }
     }
   };
-}
-
-interface AcceptedFailure {
-  readonly id: string;
-  readonly result: 'fail';
-  readonly measured?: Json;
-  readonly reason: string;
-}
-
-// JSON.parse can yield an infinite number for a literal with an out-of-range exponent.
-function finiteMeasurement(value: Json | undefined): boolean {
-  if (typeof value === 'number') return Number.isFinite(value);
-  if (Array.isArray(value)) return value.every(finiteMeasurement);
-  if (isObject(value)) return Object.values(value).every(finiteMeasurement);
-  return true;
-}
-
-/** Use the same JSON representation as project.json, including its treatment of negative zero. */
-function reportMeasurement(value: Json | undefined): { measured?: Json } | null {
-  if (value === undefined) return {};
-  return finiteMeasurement(value) ? { measured: JSON.parse(JSON.stringify(value)) as Json } : null;
-}
-
-function checkAcceptedFailures(raw: Json | undefined, report: LedgerReport | null, path: string, refusals: Finding[]): AcceptedFailure[] {
-  if (raw === undefined) return [];
-  const remedy = "drafts[] is read-only — restore the draft's recorded ledger_report and accepted_failures";
-  const malformed = (at: string, why: string): void => {
-    refusals.push(finding('DRAFT_ACCEPTED_FAIL_MALFORMED', at, `${why}; ${remedy}`));
-  };
-  if (report === null || !Array.isArray(raw) || raw.length === 0) {
-    malformed(path, 'accepted_failures needs a bound ledger_report and a non-empty list');
-    return [];
-  }
-  const accepted: AcceptedFailure[] = [];
-  const ids = new Set<string>();
-  for (const [index, entry] of raw.entries()) {
-    const at = `${path}[${index}]`;
-    if (!isObject(entry) || typeof entry.id !== 'string' || !idPattern.test(entry.id) || ids.has(entry.id)
-      || entry.result !== 'fail' || !text(entry.reason) || Object.keys(entry).some(key => !['id', 'result', 'measured', 'reason'].includes(key))) {
-      malformed(at, 'expected { id, result: "fail", reason } with a unique row id and optional measured');
-      continue;
-    }
-    ids.add(entry.id);
-    const row = report.rows.get(entry.id);
-    if (row?.result !== 'fail') {
-      refusals.push(finding('DRAFT_ACCEPTED_FAIL_ROW', at, `row ${entry.id} is ${row?.result ?? 'absent'} in this draft's report; ${remedy}`));
-      continue;
-    }
-    const measurement = reportMeasurement(row.measured);
-    if (measurement === null || !isDeepStrictEqual(entry.measured, measurement.measured)) {
-      refusals.push(finding('DRAFT_ACCEPTED_FAIL_MISMATCH', `${at}.measured`, `row ${entry.id} must carry the report's JSON measurement exactly, including its presence; retain a report with a representable JSON measurement and ${remedy}`));
-    } else {
-      accepted.push({ id: entry.id, result: 'fail', ...measurement, reason: entry.reason });
-    }
-  }
-  return accepted;
 }
 
 export const hasPartsReceipt = (project: JsonObject, id: string): boolean => asArray(project.review_acts)

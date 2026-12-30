@@ -9,6 +9,7 @@ export const DIRECTION_TIMING_DERIVED_SINCE = '2026-11-30T05:00:00Z';
 export function bindRetainedDirectionCitations<Item, Choice extends { character?: unknown }>(dependencies: () => {
   isObject: (value: Json | undefined) => value is JsonObject;
   objects: (value: Json | undefined) => JsonObject[];
+  projectAtDirectionRecord: (project: JsonObject, cutoff: number) => JsonObject;
   collectItems: (project: JsonObject, ctx: { collection: JsonObject | null }) => Item[];
   loadCollection: (dir: string, project?: JsonObject) => JsonObject | null;
   replacedTiledTiming: (dir: string, project: JsonObject, items: readonly Item[], now: number) => boolean;
@@ -61,32 +62,10 @@ export function bindRetainedDirectionCitations<Item, Choice extends { character?
     return timing;
   }
 
-  function projectAtDirectionRecord(project: JsonObject, cutoff: number): JsonObject {
-    const { isObject, objects } = dependencies();
-    if (!Number.isFinite(cutoff) || !isObject(project.interview) || !isObject(project.interview.post)
-      || !Array.isArray(project.interview.post.items)) return project;
-    let changed = false;
-    const items = project.interview.post.items.map(entry => {
-      if (!isObject(entry) || (entry.id !== 'post_composition' && entry.id !== 'post_timing')) return entry;
-      const guide = entry.guide;
-      const guideAt = isObject(guide) ? Date.parse(String(guide.at)) : NaN;
-      if (!Number.isFinite(guideAt) || guideAt <= cutoff) return entry;
-      const prior = objects(entry.history)
-        .filter(answer => Date.parse(String(answer.at)) <= cutoff)
-        .sort((a, b) => Date.parse(String(b.at)) - Date.parse(String(a.at)))[0];
-      changed = true;
-      const { pending_options: _, ...rest } = entry;
-      return { ...rest, guide: prior ?? null };
-    });
-    return changed
-      ? { ...project, interview: { ...project.interview, post: { ...project.interview.post, items } } }
-      : project;
-  }
-
   /** Replay only the intact, recorded direction inputs. Changed inputs are already OUTPUT_STALE. */
   function checkCurrentDirectionCamera(dir: string, project: JsonObject, refusals: Finding[], warnings?: Finding[]): void {
     const {
-      isObject, objects, sceneBinding, sceneBytes, sha256, directionJson, isTiledTimingCitation, loadCollection,
+      isObject, objects, projectAtDirectionRecord, sceneBinding, sceneBytes, sha256, directionJson, isTiledTimingCitation, loadCollection,
       citedAnswerValues, collectItems, DirectionError, SceneError, hasKeyedCamera, cameraBindingFinding,
       cameraChoiceId, CAMERA_SCENE_BINDING_SINCE,
     } = dependencies();

@@ -53,8 +53,29 @@ export const { missingDirectionMotionSeamsError, boundComposeSeamFps, readCompos
     MOTION_SEAMS_REPORT, motionSeamsIdleFps, readDirectionMotionSeams,
   }));
 
+function projectAtDirectionRecord(project: JsonObject, cutoff: number): JsonObject {
+  if (!Number.isFinite(cutoff) || !isObject(project.interview) || !isObject(project.interview.post)
+    || !Array.isArray(project.interview.post.items)) return project;
+  let changed = false;
+  const items = project.interview.post.items.map(entry => {
+    if (!isObject(entry) || (entry.id !== 'post_composition' && entry.id !== 'post_timing')) return entry;
+    const guide = entry.guide;
+    const guideAt = isObject(guide) ? Date.parse(String(guide.at)) : NaN;
+    if (!Number.isFinite(guideAt) || guideAt <= cutoff) return entry;
+    const prior = objects(entry.history)
+      .filter(answer => Date.parse(String(answer.at)) <= cutoff)
+      .sort((a, b) => Date.parse(String(b.at)) - Date.parse(String(a.at)))[0];
+    changed = true;
+    const { pending_options: _, ...rest } = entry;
+    return { ...rest, guide: prior ?? null };
+  });
+  return changed
+    ? { ...project, interview: { ...project.interview, post: { ...project.interview.post, items } } }
+    : project;
+}
+
 const { readLegacyCurrentTiming, checkCurrentDirectionCamera } = bindRetainedDirectionCitations<Item, ComposeValueSpec>(() => ({
-  isObject, objects, collectItems, loadCollection, replacedTiledTiming, composeTilesIdle, isTiledTimingCitation,
+  isObject, objects, projectAtDirectionRecord, collectItems, loadCollection, replacedTiledTiming, composeTilesIdle, isTiledTimingCitation,
   sourceIdlePeriod, citedValues, citedAnswerValues, DirectionError, SceneError, directionFail, directionJson,
   sceneBinding, sceneBytes, sha256, hasKeyedCamera, cameraChoiceId, cameraBindingFinding, CAMERA_SCENE_BINDING_SINCE,
 }));

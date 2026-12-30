@@ -119,8 +119,12 @@ that comment exists. Codex's own review of it does not count.
 
    No old release version string remains in current pin declarations.
    Source CI runs typecheck, lint and the full suite with isolated source
-   links. Its generated workspace has no lockfile and overrides `@types/bun`
-   to the exact workflow Bun version; move both together. Every CI job and the
+   links. Its generated workspace installs with
+   `--frozen-lockfile` using `scripts/source-ci.bun.lock`. Regenerate it when
+   `scripts/source-ci-pins.json` updates change sibling dependencies, Create's
+   `package.json` dependencies change, or the workflow Bun version and its
+   matching `@types/bun` override move.
+   Every CI job and the
    release path run on that one Bun, lint included; `.bun-version` names the
    same version for local lint. The single
    required check, `source-linked`, verifies exact-name coverage

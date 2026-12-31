@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkProject, isObject, PROJECT_SCHEMA } from './check.ts';
@@ -24,14 +24,15 @@ import {
   type CollectionBindingFinding,
   type CollectionBindingVerification,
 } from './collection-binding-reader.ts';
-import { acquireJobLock, pendingPublications, readWriterBinding } from './job-outbox.ts';
-import { acquireBoundJobWrite } from './job-writer.ts';
+import { hasMemberRegistration } from './collection-binding-interview.ts';
+import { acquireSharedWriteLock, acquireWriteLockWithRetry, type CollectionBindingWriteHooks } from './collection-binding-lock.ts';
 import { toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite, trackedProjectStepPaths } from './project-step-commit.ts';
-import { Refusal, refuse, USAGE_EXIT } from './refusal.ts';
+import { refuse, USAGE_EXIT } from './refusal.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 
+export type { CollectionBindingWriteHooks } from './collection-binding-lock.ts';
 export {
   COLLECTION_BINDING_SPEC,
   COLLECTION_SCHEMA,
@@ -72,107 +73,8 @@ export interface CollectionBindingResult {
   readonly binding: CollectionBindingPointer;
 }
 
-export interface CollectionBindingWriteHooks {
-  /** Called immediately before attempting to acquire the shared job write lock. */
-  readonly beforeLock?: () => void;
-  /** Called on each contention retry while waiting for an active writer lock to release. */
-  readonly onContention?: () => void;
-}
-
 function usage(why: string): never {
   refuse('COLLECTION_BINDING_USAGE', `collection-binding: ${why}; usage: rig-create collection-binding [<member dir>] [--out <path>]`, USAGE_EXIT);
-}
-
-const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
-
-function sleepMs(ms: number): void {
-  if (ms <= 0) return;
-  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
-}
-
-function isLiveJobLockHeld(realRoot: string): boolean {
-  const lock = join(realRoot, '.rig-create-job-write.lock');
-  try {
-    if (!existsSync(lock) || !lstatSync(lock).isDirectory()) return false;
-    const owners = readdirSync(lock);
-    const owner = owners.length === 1 && /^\d+-[a-f0-9-]{36}$/.test(owners[0]!) ? owners[0]! : null;
-    if (!owner) return true;
-    try {
-      process.kill(Number(owner.split('-')[0]), 0);
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code !== 'ESRCH';
-    }
-  } catch {
-    return false;
-  }
-}
-
-function acquireWriteLockWithRetry(
-  realRoot: string,
-  waitMs: number,
-  hooks?: CollectionBindingWriteHooks,
-): () => void {
-  const deadline = Date.now() + Math.max(0, waitMs);
-  for (;;) {
-    if (isLiveJobLockHeld(realRoot)) {
-      hooks?.onContention?.();
-      if (isLiveJobLockHeld(realRoot)) {
-        if (Date.now() < deadline) {
-          sleepMs(10);
-          continue;
-        }
-        refuse('JOB_WRITE_BUSY', 'project.json: a bound writer holds its publication freeze; wait before retrying');
-      }
-    }
-    try {
-      if (readWriterBinding(realRoot)) {
-        return acquireBoundJobWrite(realRoot);
-      }
-      const release = acquireJobLock(realRoot, true)!;
-      try {
-        if (readWriterBinding(realRoot) && pendingPublications(realRoot, true).length) {
-          refuse(
-            'JOB_PUBLISH_PENDING',
-            'project.json: an earlier committed publication is pending; run rig-create job reconcile before another bound write',
-          );
-        }
-      } catch (error) {
-        release();
-        throw error;
-      }
-      return release;
-    } catch (error) {
-      if (error instanceof Refusal && error.code === 'JOB_WRITE_BUSY') {
-        hooks?.onContention?.();
-        if (Date.now() < deadline) {
-          sleepMs(10);
-          continue;
-        }
-      }
-      throw error;
-    }
-  }
-}
-
-/**
- * Acquires the shared `.rig-create-job-write.lock` BEFORE reading `project.json`
- * or `../../collection.json` when the project is bound or a writer lock is active,
- * waiting up to `waitMs` on contention so concurrent writes are serialized rather
- * than overwritten by a stale candidate. When neither a binding nor an active lock
- * is present at entry, defers directory lock creation until validation succeeds so
- * validation refusals leave the member directory metadata (`mtimeMs`/`ctimeMs`) untouched.
- */
-function acquireSharedWriteLock(
-  realRoot: string,
-  waitMs: number,
-  hooks?: CollectionBindingWriteHooks,
-): (() => void) | null {
-  hooks?.beforeLock?.();
-  if (!readWriterBinding(realRoot) && !existsSync(join(realRoot, '.rig-create-job-write.lock'))) {
-    return null;
-  }
-  return acquireWriteLockWithRetry(realRoot, waitMs, hooks);
 }
 
 function ensureSafeDestination(realRoot: string, relPath: string): void {
@@ -186,22 +88,14 @@ function ensureSafeDestination(realRoot: string, relPath: string): void {
   let current = realRoot;
   for (let i = 0; i < pieces.length; i++) {
     current = join(current, pieces[i]!);
-    if (!existsSync(current)) {
-      try {
-        // An existing broken symlink returns false for existsSync but succeeds on lstatSync.
-        if (lstatSync(current)) {
-          refuse('COLLECTION_BINDING_PATH_INVALID', `collection-binding: ${relPath} cannot traverse or overwrite a symlink`);
-        }
-      } catch {
-        continue;
-      }
-    }
     let stat;
     try {
-      stat = lstatSync(current);
+      // lstat also sees dangling links that existsSync would miss.
+      stat = lstatSync(current, { throwIfNoEntry: false });
     } catch {
       refuse('COLLECTION_BINDING_PATH_INVALID', `collection-binding: cannot inspect ${relPath}`);
     }
+    if (!stat) continue;
     if (stat.isSymbolicLink()) {
       refuse('COLLECTION_BINDING_PATH_INVALID', `collection-binding: ${relPath} cannot traverse or overwrite a symlink`);
     }
@@ -340,11 +234,7 @@ export function writeCollectionBinding(
           `project.json: project.collection ${JSON.stringify(project.collection)} does not match parent collection '${collectionName}'`,
         );
       }
-      if (
-        Array.isArray(external.collection.members) &&
-        external.collection.members.length > 0 &&
-        !external.collection.members.some((m) => isObject(m) && m.name === folderMemberName)
-      ) {
+      if (!hasMemberRegistration(external.collection, folderMemberName)) {
         refuse(
           'COLLECTION_BINDING_MEMBER_MISMATCH',
           `project.json: member '${folderMemberName}' is not registered in ${external.file} members[]`,

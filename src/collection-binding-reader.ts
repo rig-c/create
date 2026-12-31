@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
+import {
+  extractCollectionInterviewSnapshot, extractInheritedAnswers, hasMemberRegistration,
+  isObject, matchesBoundInheritedAnswers, projectUsesCollection,
+} from './collection-binding-interview.ts';
+
+export { extractCollectionInterviewSnapshot, extractInheritedAnswers, projectUsesCollection };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
 export const COLLECTION_BINDING_SPEC = 'rig-create/collection-binding@1';
@@ -32,14 +38,6 @@ export interface CollectionBindingVerification {
   readonly boundCollection: JsonObject | null;
   readonly bindingFile: { readonly path: string; readonly sha256: string } | null;
   readonly finding: CollectionBindingFinding | null;
-}
-
-function isObject(v: Json | undefined): v is JsonObject {
-  return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v);
-}
-
-function asArray(v: Json | undefined): Json[] {
-  return Array.isArray(v) ? v : [];
 }
 
 export function sha256Hex(bytes: string | Uint8Array): string {
@@ -175,153 +173,6 @@ export function readExternalCollection(dir: string): {
   return { liveMember: true, file, exists: true, rawBytes, sha256, collection: parsed.value, error: null };
 }
 
-function normalizeQuestionEntries(raw: Json | undefined, valueKey: 'answer' | 'guide'): JsonObject[] | null {
-  if (!Array.isArray(raw)) return null;
-  const out: JsonObject[] = [];
-  for (const entry of raw) {
-    if (!isObject(entry) || typeof entry.id !== 'string' || entry.id.trim() === '') return null;
-    if (entry.history !== undefined && !Array.isArray(entry.history)) return null;
-    const history = Array.isArray(entry.history) ? entry.history : [];
-    if (history.some((h) => !isObject(h))) return null;
-    out.push({
-      id: entry.id,
-      [valueKey]: entry[valueKey] ?? null,
-      history,
-    });
-  }
-  return out;
-}
-
-/**
- * Extracts the exact interview/history snapshot from a `collection.json` record
- * without computing or re-deriving any producer measurements.
- */
-export function extractCollectionInterviewSnapshot(collection: JsonObject): JsonObject | null {
-  if (!isObject(collection.interview)) return null;
-  const interview = collection.interview;
-  const post = isObject(interview.post) ? interview.post : null;
-  if (post === null) return null;
-  const questions = normalizeQuestionEntries(interview.questions, 'answer');
-  const framing = normalizeQuestionEntries(interview.framing, 'answer');
-  const waypoints = normalizeQuestionEntries(interview.waypoints, 'guide');
-  const postItems = normalizeQuestionEntries(post.items, 'guide');
-  if (questions === null || framing === null || waypoints === null || postItems === null) return null;
-  return {
-    questions,
-    framing,
-    waypoints,
-    post: { items: postItems },
-  };
-}
-
-function lookupCollectionAnswer(collection: JsonObject, question: string): Json | undefined {
-  const interview = isObject(collection.interview) ? collection.interview : {};
-  for (const q of asArray(interview.questions)) if (isObject(q) && q.id === question) return q.answer;
-  for (const q of asArray(interview.framing)) if (isObject(q) && q.id === question) return q.answer;
-  for (const w of asArray(interview.waypoints)) if (isObject(w) && w.id === question) return w.guide;
-  const post = isObject(interview.post) ? interview.post : {};
-  for (const p of asArray(post.items)) if (isObject(p) && p.id === question) return p.guide;
-  return undefined;
-}
-
-export function projectUsesCollection(project: JsonObject): boolean {
-  if (typeof project.collection === 'string' && project.collection.trim() !== '') return true;
-  const interview = isObject(project.interview) ? project.interview : {};
-  const post = isObject(interview.post) ? interview.post : {};
-  const lists: [Json | undefined, 'answer' | 'guide'][] = [
-    [interview.framing, 'answer'],
-    [interview.waypoints, 'guide'],
-    [post.items, 'guide'],
-  ];
-  for (const [list, key] of lists) {
-    for (const item of asArray(list)) {
-      if (!isObject(item)) continue;
-      for (const candidate of [item[key], ...asArray(item.history)]) {
-        if (isObject(candidate) && (candidate.basis === 'inherited' || candidate.basis === 'overridden')) return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function extractInheritedAnswers(
-  project: JsonObject,
-  collection: JsonObject,
-):
-  | { readonly ok: true; readonly answers: JsonObject; readonly overridden: JsonObject }
-  | { readonly ok: false; readonly reason: string } {
-  const collectionName = typeof collection.name === 'string' ? collection.name : '';
-  if (!collectionName) return { ok: false, reason: 'collection has no name' };
-  if (project.collection !== undefined && project.collection !== null && project.collection !== collectionName) {
-    return { ok: false, reason: `project.collection is ${JSON.stringify(project.collection)}, not ${JSON.stringify(collectionName)}` };
-  }
-  const interview = isObject(project.interview) ? project.interview : {};
-  const post = isObject(interview.post) ? interview.post : {};
-  const lists: [Json | undefined, 'answer' | 'guide', string][] = [
-    [interview.framing, 'answer', 'interview.framing'],
-    [interview.waypoints, 'guide', 'interview.waypoints'],
-    [post.items, 'guide', 'interview.post.items'],
-  ];
-  const answers: JsonObject = {};
-  const overridden: JsonObject = {};
-  for (const [list, key, prefix] of lists) {
-    for (const item of asArray(list)) {
-      if (!isObject(item) || typeof item.id !== 'string') continue;
-      const raw = item[key];
-      if (isObject(raw) && raw.basis === 'inherited') {
-        const from = isObject(raw.from) ? raw.from : null;
-        const fromCollection = from !== null && typeof from.collection === 'string' ? from.collection : null;
-        const fromQuestion = from !== null && typeof from.question === 'string' ? from.question : null;
-        if (fromCollection === null || fromQuestion === null) {
-          return { ok: false, reason: `${prefix}[${item.id}].${key}: inherited answer needs from.collection and from.question` };
-        }
-        if (fromCollection !== collectionName) {
-          return { ok: false, reason: `${prefix}[${item.id}].${key}: inherits from collection '${fromCollection}', not '${collectionName}'` };
-        }
-        const resolved = lookupCollectionAnswer(collection, fromQuestion);
-        if (resolved === undefined) {
-          return { ok: false, reason: `${prefix}[${item.id}].${key}: collection '${collectionName}' does not ask '${fromQuestion}'` };
-        }
-        if (resolved === null || (isObject(resolved) && ('deferred' in resolved || resolved.value === 'per-member'))) {
-          return { ok: false, reason: `${prefix}[${item.id}].${key}: collection '${collectionName}' answer '${fromQuestion}' is not an inheritable collection answer` };
-        }
-        answers[fromQuestion] = resolved;
-      }
-      for (const entry of [raw, ...asArray(item.history)]) {
-        if (!isObject(entry) || entry.basis !== 'overridden') continue;
-        const ov = isObject(entry.overrides) ? entry.overrides : null;
-        const ovCollection = ov !== null && typeof ov.collection === 'string' ? ov.collection : null;
-        if (ovCollection !== collectionName) {
-          return { ok: false, reason: `${prefix}[${item.id}].${key}: overrides.collection is ${JSON.stringify(ovCollection)}, not '${collectionName}'` };
-        }
-        const ovQuestion = ov !== null && typeof ov.question === 'string' ? ov.question : null;
-        if (ovQuestion !== null && !(ovQuestion in answers)) {
-          const resolved = lookupCollectionAnswer(collection, ovQuestion);
-          if (resolved !== undefined && resolved !== null && !(isObject(resolved) && ('deferred' in resolved || resolved.value === 'per-member'))) {
-            overridden[ovQuestion] = resolved;
-          }
-        }
-      }
-    }
-  }
-  return { ok: true, answers, overridden };
-}
-
-function matchesBoundInheritedAnswers(
-  boundAnswers: JsonObject,
-  expected: { readonly answers: JsonObject; readonly overridden: JsonObject },
-): boolean {
-  for (const [q, val] of Object.entries(expected.answers)) {
-    if (!(q in boundAnswers) || !isDeepStrictEqual(boundAnswers[q], val)) return false;
-  }
-  for (const [q, val] of Object.entries(boundAnswers)) {
-    if (q in expected.answers) continue;
-    if (q in expected.overridden && isDeepStrictEqual(val, expected.overridden[q])) continue;
-    return false;
-  }
-  return true;
-}
-
 function failBinding(path: string, detail: string): CollectionBindingVerification {
   return {
     valid: false,
@@ -442,11 +293,7 @@ export function verifyCollectionBinding(
     if (external.collection.name !== snapshot.collection.name) {
       return failBinding('collection_binding', `external ../../collection.json name is ${JSON.stringify(external.collection.name ?? null)}, not bound '${snapshot.collection.name}'`);
     }
-    if (
-      Array.isArray(external.collection.members) &&
-      external.collection.members.length > 0 &&
-      !external.collection.members.some((m) => isObject(m) && m.name === project.name)
-    ) {
+    if (!hasMemberRegistration(external.collection, project.name)) {
       return failBinding('collection_binding', `member '${project.name}' is not listed in external ../../collection.json members[]`);
     }
     if (external.sha256 !== pointer.collection_sha256) {

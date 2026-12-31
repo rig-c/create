@@ -26,6 +26,8 @@ import {
   RIG_PARTS_MEMBERSHIP_REPUBLISHED, RIG_PARTS_MANIFEST_REBUILT, currentShapeFindings, currentFileBinding,
   currentRigFileBinding,
 } from './current-bindings.ts';
+import { assembleConfigPath, retainedPathArgs } from './current-coverage-paths.ts';
+import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 
 export function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boolean): Finding | undefined {
   const root = outputRoot('parts');
@@ -70,7 +72,9 @@ export function currentRigPhysicsConstraintCount(dir: string, project: JsonObjec
   const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
   if (!bytes) return;
   try {
-    const [gate, ...others] = successfulBuildReportGates(bytes).filter(gate => gate.atlas === 'packed');
+    const gates = successfulBuildReportGates(bytes);
+    checkNoDuplicateKeys(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    const [gate, ...others] = gates.filter(gate => gate.atlas === 'packed');
     if (!isObject(gate?.stats) || others.length > 0) return;
     const count = gate.stats.physicsConstraints;
     if (typeof count === 'number' && Number.isInteger(count) && count >= 0) return count;
@@ -180,15 +184,6 @@ export function currentRigConfigBinding(root: string, project: JsonObject): { pa
   // so the run's relative path cannot resolve a tie in built_from.
   const [match, ...others] = rigConfigMatches(rig, sha256);
   if (match !== undefined && others.length === 0) return { path: match.path, sha256 };
-}
-
-function retainedPathArgs(argv: Json | undefined, flags: readonly string[]): string[] {
-  const args = asArray(argv);
-  return args.flatMap((flag, index) => {
-    const value = args[index + 1];
-    return typeof flag === 'string' && flags.includes(flag) && typeof value === 'string'
-      && value.length > 0 && !value.startsWith('--') && !value.includes('\0') ? [`${flag} ${JSON.stringify(value)}`] : [];
-  });
 }
 
 function retainedCheckPartsArg(dir: string, rig: JsonObject): string | undefined {
@@ -466,22 +461,8 @@ export function rigInputCoverageWarnings(
 export function partsConfigPath(dir: string, node: JsonObject): string | undefined {
   const run = currentPartsRun(dir, node)?.record;
   if (!isObject(run?.config) || typeof run.config.sha256 !== 'string') return undefined;
-  const configSha = run.config.sha256;
-  const matches = asArray(node.built_from)
-    .filter((entry): entry is JsonObject => isObject(entry) && entry.sha256 === configSha && typeof entry.path === 'string');
-  if (matches.length === 1) return String(matches[0]!.path);
-  if (matches.length === 0 || !Array.isArray(run.inputs)) return undefined;
-  const inputPaths = new Set<string>();
-  for (const input of run.inputs) {
-    if (!isObject(input) || typeof input.path !== 'string') continue;
-    const raw = posix.normalize(input.path);
-    inputPaths.add(raw);
-    if (input.role === 'full' || input.role === 'head') {
-      inputPaths.add(raw === '.' ? 'layers.json' : `${raw}/layers.json`);
-    }
-  }
-  const nonInputs = matches.filter(entry => !inputPaths.has(String(entry.path)));
-  return nonInputs.length === 1 ? String(nonInputs[0]!.path) : undefined;
+  return assembleConfigPath(run.config.sha256, asArray(node.built_from).filter(isObject),
+    Array.isArray(run.inputs) ? run.inputs.filter(isObject) : undefined);
 }
 
 export interface CurrentFindingInfo {

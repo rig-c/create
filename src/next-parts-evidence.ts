@@ -1,9 +1,8 @@
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync } from './check-reads.ts';
-import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
+import { existsSync, lstatSync } from './check-reads.ts';
+import { join, posix, resolve } from 'node:path';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
-import { DIFF_MAP_AGENT_SINCE, DIFF_MAP_MAX_FLOOR_PX, DIFF_MAP_MAX_THRESHOLD, diffReportBytes, diffStackCandidates, reportShape, resolveDiffMapPartsFile, validateDiffMapRecord } from './diff-map.ts';
+import { DIFF_MAP_AGENT_SINCE, diffStackCandidates, resolveDiffMapPartsFile, validateDiffMapRecord } from './diff-map.ts';
 import { partsStructureSnapshot, shellWord } from './job-acts.ts';
 import { CURRENT_PARTS_CHECK_ROOT, isPartsCheckMove, newPartsCheckDestination, PARTS_CHECK_FILE, partsCheckFindings, partsCheckRecord, recordedPartsCheck } from './parts-check.ts';
 import { isPartsReviewReceipt, latestPartsVerdictStatus, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -14,6 +13,7 @@ import { currentPartsStructureBinding } from './signoff.ts';
 import type { Json, JsonObject } from './templates.ts';
 import type { NextMove } from './next.ts';
 import { candidateAdvance } from './next-advance.ts';
+import { resolveDiffComponentsMove, resolveDiffClassesCommand } from './next-draft-diff.ts';
 
 function hasApprovedPartsVerdictReceipt(dir: string, project: JsonObject, draftId: string | undefined): boolean {
   if (draftId === undefined) return false;
@@ -23,121 +23,6 @@ function hasApprovedPartsVerdictReceipt(dir: string, project: JsonObject, draftI
   } catch {
     return false;
   }
-}
-
-function resolveDraftStackPath(
-  dir: string,
-  partsRoot: string,
-  draftReport: JsonObject | null,
-): { stackPath: string; singleCandidate: boolean } {
-  const candidates = diffStackCandidates(resolve(dir, partsRoot, 'parts.json'));
-  const present = candidates.filter(file => existsSync(file));
-  if (present.length === 1) {
-    return {
-      stackPath: relative(dir, present[0]!).split(sep).join('/'),
-      singleCandidate: true,
-    };
-  }
-  if (isObject(draftReport?.stack) && typeof draftReport.stack.path === 'string') {
-    const recorded = draftReport.stack.path.trim();
-    if (recorded.length > 0 && existsSync(join(dir, recorded))) {
-      return { stackPath: recorded, singleCandidate: false };
-    }
-  }
-  if (basename(partsRoot) === 'rig' && existsSync(resolve(dir, partsRoot, '..', 'render'))) {
-    return {
-      stackPath: relative(dir, resolve(dir, partsRoot, '..', 'render', 'recomposite_rig.png')).split(sep).join('/'),
-      singleCandidate: false,
-    };
-  }
-  return { stackPath: `${partsRoot}/recomposite_rig.png`, singleCandidate: false };
-}
-
-function resolveDraftFigureMaskPath(dir: string, partsRoot: string, stackPath: string): string | undefined {
-  let maskName: string | undefined;
-  try {
-    const rawParts = JSON.parse(readFileSync(resolve(dir, partsRoot, 'parts.json'), 'utf8')) as Json;
-    if (isObject(rawParts) && isObject(rawParts.scene) && typeof rawParts.scene.figure_mask === 'string') {
-      const trimmed = rawParts.scene.figure_mask.trim();
-      if (trimmed.length > 0) maskName = trimmed;
-    }
-  } catch {
-    // Fallback to checking figure_rig.png presence if parts.json is unreadable.
-  }
-  const names = maskName ? [maskName] : ['figure_rig.png'];
-  const searchDirs = [dirname(stackPath), partsRoot];
-  for (const name of names) {
-    for (const base of searchDirs) {
-      const candidate = resolve(dir, base, name);
-      if (existsSync(candidate)) {
-        return relative(dir, candidate).split(sep).join('/');
-      }
-    }
-  }
-  if (maskName !== undefined) {
-    return relative(dir, resolve(dir, dirname(stackPath), maskName)).split(sep).join('/');
-  }
-  return undefined;
-}
-
-function resolveDiffComponentsMove(
-  dir: string,
-  draftId: string,
-  partsRoot: string,
-  paintingPath: string,
-  reportPath = 'evidence/diff-components.json',
-): { command: string; act: string } {
-  const draftReportPath = `derived/drafts/${draftId}/diff-components.json`;
-  let draftReport: JsonObject | null = null;
-  if (existsSync(join(dir, draftReportPath))) {
-    try {
-      const bytes = diffReportBytes(dir, draftReportPath);
-      const parsed = JSON.parse(bytes.toString('utf8')) as Json;
-      if (isObject(parsed) && reportShape(parsed)) {
-        draftReport = parsed;
-      }
-    } catch {
-      draftReport = null;
-    }
-  }
-
-  const { stackPath, singleCandidate } = resolveDraftStackPath(dir, partsRoot, draftReport);
-  const figureMaskPath = resolveDraftFigureMaskPath(dir, partsRoot, stackPath);
-
-  if (draftReport !== null && singleCandidate) {
-    try {
-      const components = draftReport.components as { id: string }[];
-      const uniqueIds = new Set(components.map(c => c.id)).size === components.length;
-      const definition = draftReport.definition as {
-        floor_px: number;
-        threshold: number;
-        inside_sha256: string | null;
-      };
-      const withinPolicy =
-        definition.floor_px <= DIFF_MAP_MAX_FLOOR_PX && definition.threshold <= DIFF_MAP_MAX_THRESHOLD;
-      const maskSatisfied = figureMaskPath === undefined || definition.inside_sha256 !== null;
-      if (uniqueIds && withinPolicy && maskSatisfied) {
-        const stackSha = createHash('sha256').update(diffReportBytes(dir, stackPath)).digest('hex');
-        const paintingSha = createHash('sha256').update(diffReportBytes(dir, paintingPath)).digest('hex');
-        const recordedStackSha = (draftReport.stack as { sha256: string }).sha256;
-        const recordedPaintingSha = (draftReport.painting as { sha256: string }).sha256;
-        if (stackSha === recordedStackSha && paintingSha === recordedPaintingSha) {
-          return {
-            command: `cp ${shellWord(resolve(dir, draftReportPath))} ${shellWord(resolve(dir, reportPath))}`,
-            act: `copy ${draftReportPath} for drafts[${draftId}] to ${reportPath}`,
-          };
-        }
-      }
-    } catch {
-      // Fall through to rig-parts diff-components command if verification fails.
-    }
-  }
-
-  const figureFlag = figureMaskPath !== undefined ? ` --figure ${shellWord(resolve(dir, figureMaskPath))}` : '';
-  return {
-    command: `rig-parts diff-components --stack ${shellWord(resolve(dir, stackPath))} --painting ${shellWord(resolve(dir, paintingPath))} --parts ${shellWord(resolve(dir, partsRoot, 'parts.json'))}${figureFlag} --floor 2 --threshold 40 --out ${shellWord(resolve(dir, reportPath))}`,
-    act: `run rig-parts diff-components for drafts[${draftId}]`,
-  };
 }
 
 export function hasValidDiffMap(dir: string, project: JsonObject, partsFile = resolveDiffMapPartsFile(dir, project)): boolean {
@@ -167,21 +52,6 @@ export function hasValidDiffMap(dir: string, project: JsonObject, partsFile = re
   return false;
 }
 
-function resolveDiffClassesCommand(dir: string, reportPath = 'evidence/diff-components.json', triagePath = 'evidence/diff-triage.json'): string {
-  if (!existsSync(join(dir, triagePath))) {
-    try {
-      const bytes = diffReportBytes(dir, reportPath);
-      const parsed = JSON.parse(bytes.toString('utf8')) as Json;
-      if (isObject(parsed) && reportShape(parsed) && (parsed.components as unknown[]).length === 0) {
-        return `rig-create diff-classes ${shellWord(dir)} --diff-report ${shellWord(reportPath)} --by agent`;
-      }
-    } catch {
-      // Fall through to default command with --triage-file.
-    }
-  }
-  return `rig-create diff-classes ${shellWord(dir)} --diff-report ${shellWord(reportPath)} --triage-file ${shellWord(triagePath)} --by agent`;
-}
-
 function partsEvidencePaths(draftId: string, retouch: boolean): { directory: string; check: string; diff: string; triage: string } {
   const directory = retouch ? `evidence/parts-${encodeURIComponent(draftId)}` : 'evidence';
   return { directory, check: `${directory}/parts-check.json`, diff: `${directory}/diff-components.json`, triage: `${directory}/diff-triage.json` };
@@ -197,11 +67,30 @@ function hasCurrentPartsCheck(dir: string, report: string, partsRoot: string): b
 export function currentPartsAdvanceMove(dir: string, project: JsonObject, now: number): NextMove | undefined {
   const root = CURRENT_PARTS_CHECK_ROOT;
   const field = 'advances[].parts_check';
+  // ENOTDIR and access errors affect every suffix, so searching cannot succeed.
+  try {
+    if (!lstatSync(join(dir, 'evidence')).isDirectory()) return blocked();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return blocked();
+  }
+  function blocked(): NextMove {
+    return { role: 'agent', field, awaits: field, command: null,
+      act: 'PARTS_CHECK_UNREAD: Restore evidence as a readable project directory before retaining a Parts check.' };
+  }
   const retained = new Set(asArray(project.advances).filter(isObject).flatMap(entry =>
     isObject(entry.parts_check) && typeof entry.parts_check.path === 'string' ? [entry.parts_check.path] : []));
   // A replaced parts tree needs a new report path. Keep earlier bound bytes intact.
   const reportPaths = [`evidence/${PARTS_CHECK_FILE}`];
-  for (let suffix = 1; retained.has(reportPaths.at(-1)!) || retouchPathExists(dir, reportPaths.at(-1)!); suffix++) {
+  for (let suffix = 1; ; suffix++) {
+    const candidate = reportPaths.at(-1)!;
+    if (!retained.has(candidate)) {
+      try { lstatSync(join(dir, candidate)); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT') break;
+        if (code !== 'ENOTDIR' || suffix === 1) return blocked();
+      }
+    }
     reportPaths.push(`evidence/parts-check-${suffix}/${PARTS_CHECK_FILE}`);
   }
   for (const report of new Set([...retained, ...reportPaths])) {
@@ -364,7 +253,10 @@ export function partsDraftEvidenceMoves(
         : undefined;
   const reusedDraftNeedsStack = isObject(latestDraft?.reuse) && partsRoot !== undefined &&
     !diffStackCandidates(resolve(dir, partsRoot, 'parts.json')).some(file => existsSync(file));
-  if (reusedDraftNeedsStack && !currentDiff) {
+  if (!currentDiff && retouchPathExists(dir, evidence.diff) && !existsSync(join(dir, evidence.diff))) {
+    moves.push({ role: 'agent', field: 'diff_map', awaits: evidence.diff, command: null,
+      act: `DIFF_MAP_REPORT: Preserve the occupied path at ${evidence.diff} and restore a readable report or clear the destination before rerunning next.` });
+  } else if (reusedDraftNeedsStack && !currentDiff) {
     moves.push({
       role: 'agent',
       field: `drafts[${draftId}].parts`,

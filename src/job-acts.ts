@@ -1,110 +1,32 @@
-import { candidateCommentSubject } from './comment-record.ts';
 /** Writer routing for finalized acts. No event transport or automatic ingestion. */
-import { JOB_COMMENT_ONLY_ACT_SCHEMA, type ActV3, type JobEventV3, type JobOwnerHost, type JobSelector, type PendingAskV3, type SourceV3 } from '@rig-c/review/job-host';
+import { candidateCommentSubject } from './comment-record.ts';
+import { JOB_COMMENT_ONLY_ACT_SCHEMA, type ActV3, type JobSelector, type PendingAskV3, type SourceV3 } from '@rig-c/review/job-host';
 import { isDeepStrictEqual } from 'node:util';
 import type { RecordPublicationResult } from './job-publication.ts';
 import type { CreateJobSelector } from './job-outbox.ts';
 import { asArray, collectItems, isObject, loadCollection, type Finding } from './check.ts';
-import { existsSync, readFileSync, statSync } from './check-reads.ts';
+import { lstatSync, readFileSync } from './check-reads.ts';
 import { join } from 'node:path';
 import { LAST_NUMBERED_CREATE_RELEASE } from './numbered-retirement.ts';
 import { isRiggingDraftAct } from './parts-act.ts';
-import { refuse, Refusal } from './refusal.ts';
+import { Refusal } from './refusal.ts';
 import { liveSignoff } from './reopen.ts';
 import { isRecordPicksAct, matchesActProjectSource, SIGNOFF_TARGET_KINDS } from './review-act.ts';
 import { readVersions } from './review.ts';
 import { collectAmendments } from './amend.ts';
 import { stageOfStep } from './stages.ts';
 import { checkStructure } from './structure.ts';
-import { createHash, randomUUID } from 'node:crypto';
-import type { Json, JsonObject } from './templates.ts';
+import { createHash } from 'node:crypto';
+import type { JsonObject } from './templates.ts';
 import { shellWord } from './shell-word.ts';
+import type { PendingJobAct, IngestedJobAct } from './job-acts-output.ts';
 
+export { agentCall, jobEvents, readHostActs, readHostActsAndAsks, type AgentReply } from './job-acts-host.ts';
+export {
+  actionablePendingAct, pendingActRemedy, ingestedSummary, jobActsJson, jobActsText,
+  type IngestedJobAct, type PendingJobAct,
+} from './job-acts-output.ts';
 export { shellWord } from './shell-word.ts';
-
-export type AgentReply = {
-  ok?: boolean;
-  error?: { code?: string; message?: string };
-  value?: { events?: unknown; status?: unknown; cursor?: unknown; capabilities?: { progress?: unknown } };
-};
-
-export async function agentCall(host: JobOwnerHost, body: object, send?: (request: Request) => Promise<Response>): Promise<AgentReply> {
-  const request = new Request(`${host.origin}/jobs/${host.session.jobId}/api`, {
-    method: 'POST', headers: { authorization: `Bearer ${host.session.hostCredentials().agent}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ schema: host.session.publicationMode === 'record-and-package' ? 'rig-review/job-api@3' : 'rig-review/job-api@2', jobId: host.session.jobId, requestId: randomUUID(), ...body }),
-  });
-  const response = send ? await send(request) : await host.ports.handleJobApi(request);
-  return await response.json() as AgentReply;
-}
-
-/** The shared agent-next traversal for listing live job events. */
-export async function* jobEvents(host: JobOwnerHost, strict = false, observed?: { cursor?: string | null }): AsyncGenerator<JobEventV3> {
-  let after: unknown = null;
-  for (let page = 0; page < 10_000; page++) {
-    let reply: AgentReply;
-    try { reply = await agentCall(host, { verb: 'next', after, waitMs: 0 }); }
-    catch (error) {
-      if (strict) refuse('JOB_ACTS_READ_REFUSED', 'project.json: live job event read failed; restore the bound host and retry job acts');
-      throw error;
-    }
-    const events = reply.ok ? reply.value?.events : undefined;
-    if (!Array.isArray(events)) {
-      if (strict) refuse('JOB_ACTS_READ_REFUSED', 'project.json: live job refused its event stream; restore the bound host and retry job acts');
-      return;
-    }
-    const cursor = reply.value?.cursor;
-    if (observed && (typeof cursor === 'string' || cursor === null)) observed.cursor = cursor;
-    for (const event of events as JobEventV3[]) yield event;
-    if (reply.value?.status !== 'events' || reply.value.cursor === after) return;
-    after = reply.value.cursor;
-  }
-  if (strict) refuse('JOB_ACTS_READ_REFUSED', 'project.json: live event stream exceeded the paging bound; retry job acts on a quiescent job');
-}
-
-export async function readHostActsAndAsks(host: JobOwnerHost): Promise<{ head: string | null; asks: PendingAskV3[]; acts: ActV3[]; cursor: string | null }> {
-  let head: string | null = null;
-  const asks: PendingAskV3[] = [];
-  const acts: ActV3[] = [];
-  const observed: { cursor?: string | null } = {};
-  for await (const event of jobEvents(host, true, observed)) {
-    if (event.type === 'published') head = event.publication.publicationId;
-    else if (event.type === 'pending') asks.push(event.ask);
-    else if (event.type === 'act') acts.push(event.act);
-  }
-  return { head, asks: asks.filter(ask => ask.publicationId === head), acts, cursor: observed.cursor ?? null };
-}
-
-export async function readHostActs(host: JobOwnerHost): Promise<ActV3[]> {
-  return (await readHostActsAndAsks(host)).acts;
-}
-
-export interface PendingJobAct {
-  actId: string;
-  publicationId?: string;
-  kind: ActV3['kind'];
-  subject: string;
-  at: string;
-  value?: ActV3['value'];
-  args: string[] | null;
-  command: string | null;
-  runnable_command?: string;
-  preconditions?: { command: string | null; act: string }[];
-  unavailable?: { code: 'JOB_ACTS_WRITER_UNAVAILABLE' | 'REOPEN_ACT_RETIRED' | 'NUMBERED_ACT_RETIRED' | 'SIGNOFF_FROM_REVIEW_REMOVED'; message: string };
-  /** A grouped interview page whose other sets have not all submitted: no ingest command yet. */
-  waiting?: { received: number; total: number };
-}
-
-/** What the agent does with a pending act: its command, the grouped page it waits on, or why it has none. */
-export function pendingActRemedy(act: PendingJobAct): string {
-  if (act.command) return act.command;
-  if (act.waiting) return `waiting for ${act.waiting.received}/${act.waiting.total} sets on this page; ingest after the remaining submissions with job acts --wait`;
-  return `${act.unavailable!.code}: ${act.unavailable!.message}`;
-}
-
-/** The act can be acted on now: it is not part of a grouped page that is still waiting for its other sets. */
-export function actionablePendingAct(act: PendingJobAct): boolean {
-  return act.waiting === undefined;
-}
 
 /** A retained snapshot is reusable only for this exact draft and config.
  * Never overwrite unrelated or invalid bytes: choose the next retained name.
@@ -118,9 +40,13 @@ export function partsStructureSnapshot(
   for (let suffix = 0; ; suffix++) {
     const path = `${stem}${suffix === 0 ? '' : `-${suffix}`}.json`;
     const file = join(root, path);
-    if (!read && !existsSync(file)) return { path, valid: false };
+    if (!read) {
+      // A dangling link still occupies the name. Never follow it to inspect a snapshot.
+      const entry = lstatSync(file, { throwIfNoEntry: false });
+      if (!entry) return { path, valid: false };
+      if (!entry.isFile()) continue;
+    }
     try {
-      if (!read && !statSync(file).isFile()) continue;
       const bytes = read ? read(path) : readFileSync(file);
       if (bytes === undefined) return { path, valid: false };
       const errors: Finding[] = [];
@@ -245,19 +171,6 @@ export function pendingJobActs(project: JsonObject, acts: readonly ActV3[], root
   return pending;
 }
 
-/** An act on a current ask that project.json already holds; it needs no ingest. */
-export interface IngestedJobAct {
-  askId: string;
-  actId: string;
-  kind: ActV3['kind'];
-  question?: string;
-  stage?: string;
-  subject: string;
-  at: string;
-  /** Where the act's value sits in project.json now (a superseded answer points at its history row). */
-  recorded: string;
-}
-
 /** Acts already ingested for the asks on the current publication head, so an empty pending list is never read as unanswered. */
 export function ingestedJobActs(project: JsonObject, asks: readonly PendingAskV3[], acts: readonly ActV3[], root: string): IngestedJobAct[] {
   const receipts = asArray(project.review_acts);
@@ -294,56 +207,6 @@ export function ingestedJobActs(project: JsonObject, asks: readonly PendingAskV3
     }
   }
   return rows;
-}
-
-/** Count ingested acts on the current publication, or report that no asks were issued. */
-export function ingestedSummary(result: { ingested?: readonly IngestedJobAct[]; asked?: number }): string {
-  if (!result.asked) return 'none asked on the current publication';
-  return `${result.ingested?.length ?? 0} already ingested for ${result.asked} current ask(s)`;
-}
-
-function actContentLines(value: PendingJobAct['value']): string[] {
-  if (!value || typeof value !== 'object') return [];
-  const lines: string[] = [];
-  if ('verdict' in value && typeof value.verdict === 'string') lines.push(`  verdict: ${value.verdict}`);
-  if ('comments' in value && Array.isArray(value.comments)) {
-    for (const comment of value.comments) {
-      if (comment && typeof comment === 'object' && 'text' in comment && typeof comment.text === 'string') {
-        lines.push(`  comment: ${comment.text}`);
-      }
-    }
-  } else if ('words' in value && typeof value.words === 'string') {
-    lines.push(`  words: ${value.words}`);
-  }
-  return lines;
-}
-
-/** Project only the CLI output. Crop paths refer to the authorized Review job. */
-export function jobActsJson(result: { acts: readonly PendingJobAct[] }, omitImages = false): string {
-  if (!omitImages) return JSON.stringify(result);
-  return JSON.stringify(result, (key, value: Json | undefined) => {
-    if ((key !== 'crop' && key !== 'nativeCrop') || !isObject(value)
-      || typeof value.png !== 'string' || !value.png.startsWith('data:image/png;base64,')
-      || !Number.isSafeInteger(value.width) || !Number.isSafeInteger(value.height)) return value;
-    const { png: _png, ...metadata } = value;
-    return { ...metadata, png_omitted: true };
-  });
-}
-
-export function jobActsText(result: { acts: readonly PendingJobAct[]; ingested?: readonly IngestedJobAct[]; asked?: number }, render?: (command: string) => string): string {
-  if (!result.acts.length) return `job: no un-ingested acts; ${ingestedSummary(result)}`;
-  const printed = new Set<string>();
-  const ready = result.acts.map(act => {
-    const intro = [`${act.actId} ${act.kind} ${act.subject} at ${act.at}`, ...actContentLines(act.value)].join('\n');
-    const preconditions = (act.preconditions ?? []).map(step => `  first: ${(step.command && render ? render(step.command) : step.command) ?? step.act}\n`).join('');
-    const command = act.runnable_command ?? act.command;
-    if (!command) return `${intro}\n${act.waiting ? '' : preconditions}  ${pendingActRemedy(act)}`;
-    if (printed.has(command)) return `${intro}\n  included in the batch command above`;
-    printed.add(command);
-    return `${intro}\n${preconditions}  ${command}`;
-  });
-  if (result.ingested?.length) ready.push(`job: ${ingestedSummary(result)}`);
-  return ready.join('\n');
 }
 
 export interface PendingTargetAsk {

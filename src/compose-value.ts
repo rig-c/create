@@ -18,8 +18,19 @@ import { asArray, isObject, itemFor, type Ctx, type Finding } from './check.ts';
 import { closed, objects } from './direction.ts';
 import { sceneBinding } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
+import {
+  ComposeValueError, composeFail, finite, finitePair, intPair, pathShape, positiveInt, repeatCount, text,
+  type ComposeCharacterSpec, type ComposePlateSpec, type ComposeValueSpec, type ComposeCanvasSpec,
+} from './compose-value-spec.ts';
+import { readIdleTracks } from './compose-value-tracks.ts';
 
-export const COMPOSE_VALUE_INVALID = 'COMPOSE_VALUE_INVALID';
+export {
+  COMPOSE_VALUE_INVALID, COMPOSE_TRACK_PROPERTIES, COMPOSE_VECTOR_TRACK_PROPERTIES, COMPOSE_SCALAR_TRACK_PROPERTIES,
+  ComposeValueError, composeFail, hasComposeIdleDeclaration,
+  type ComposeCharacterSpec, type ComposePlateSpec, type ComposeValueSpec, type ComposeCanvasSpec,
+  type ComposeTrackProperty, type ComposeVectorTrackProperty, type ComposeScalarTrackProperty,
+  type ComposeIdleTrackSpec, type ComposeTrackKeySpec,
+} from './compose-value-spec.ts';
 
 export function composableOptions(set: JsonObject) {
   return objects(set.asks).flatMap(ask => objects(ask.options).flatMap(option => {
@@ -29,127 +40,9 @@ export function composableOptions(set: JsonObject) {
   }));
 }
 
-const COMPOSE_VALUE_REMEDY =
-  'register a fresh option set with rig-create interview-options post_composition and relay a post_composition choice with rig-create interview-answer post_composition --owner-chat (or complete a historical delegated agent_decision) whose value.compose binds {canvas,plates,order,character,idle_tracks,camera_scene?,idle?,repeats?} with empty idle_tracks or a common positive track end';
-
-/**
- * Vector and scalar bone track properties from `@rig-c/core`:
- * cited from `node_modules/@rig-c/core/docs/AUTHORING.md` §4.4 (the `bone` target
- * rows in the track property table, lines 4923–4926, where vector properties key
- * `[x, y]` and scalar properties key `[value]`, and `BONE_TRACKS` in
- * `node_modules/@rig-c/core/src/compile.ts`, where vector properties have
- * `fields: ['x', 'y']` and scalar properties have `fields: ['value']`). `inherit`
- * keys a stepped mode name rather than a number-channel array and is excluded.
- */
-export const COMPOSE_VECTOR_TRACK_PROPERTIES = ['translate', 'scale', 'shear'] as const;
-export const COMPOSE_SCALAR_TRACK_PROPERTIES = [
-  'translatex',
-  'translatey',
-  'scalex',
-  'scaley',
-  'shearx',
-  'sheary',
-  'rotate',
-] as const;
-export const COMPOSE_TRACK_PROPERTIES = [
-  ...COMPOSE_VECTOR_TRACK_PROPERTIES,
-  ...COMPOSE_SCALAR_TRACK_PROPERTIES,
-] as const;
-
-export type ComposeVectorTrackProperty = (typeof COMPOSE_VECTOR_TRACK_PROPERTIES)[number];
-export type ComposeScalarTrackProperty = (typeof COMPOSE_SCALAR_TRACK_PROPERTIES)[number];
-export type ComposeTrackProperty = (typeof COMPOSE_TRACK_PROPERTIES)[number];
-
-export interface ComposeCanvasSpec {
-  width: number;
-  height: number;
-}
-
-export interface ComposePlateSpec {
-  name: string;
-  image: string;
-  at: [number, number];
-  opaque_backdrop?: boolean;
-}
-
-export interface ComposeCharacterSpec {
-  offset: [number, number];
-  scale?: number;
-  with_idle?: Record<string, number | false>;
-  /** Create validates this receipt separately from the Parts scene fields. */
-  with_idle_refused?: Json;
-  idle_repeats?: number;
-}
-
-export interface ComposeTrackKeySpec {
-  t: number;
-  v: [number] | [number, number];
-  curve?: Json;
-}
-
-export interface ComposeIdleTrackSpec {
-  bone: string;
-  property: ComposeTrackProperty;
-  keys: ComposeTrackKeySpec[];
-}
-
-export interface ComposeValueSpec {
-  canvas: ComposeCanvasSpec;
-  plates: ComposePlateSpec[];
-  order: string[];
-  character: ComposeCharacterSpec;
-  idle_tracks: ComposeIdleTrackSpec[];
-  camera_scene?: JsonObject;
-  idle?: { duration: number };
-  repeats?: { idle: number };
-  end?: number;
-}
-
-export function hasComposeIdleDeclaration(value: ComposeValueSpec): boolean {
-  return value.character.with_idle !== undefined || value.character.idle_repeats !== undefined
-    || value.idle !== undefined || value.repeats !== undefined;
-}
-
-export class ComposeValueError extends Error {
-  constructor(
-    readonly code: string,
-    readonly path: string,
-    why: string,
-    remedy = COMPOSE_VALUE_REMEDY,
-  ) {
-    super(`${path}: ${why}; ${remedy}`);
-  }
-}
-
-export function composeFail(path: string, why: string, remedy = COMPOSE_VALUE_REMEDY): never {
-  throw new ComposeValueError(COMPOSE_VALUE_INVALID, path, why, remedy);
-}
-
 export function composeValueFinding(error: ComposeValueError): Finding {
   return { code: error.code, path: error.path, message: error.message };
 }
-
-const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
-const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-const finiteInt = (value: unknown): value is number => finite(value) && Number.isInteger(value);
-const positiveInt = (value: unknown): value is number => finiteInt(value) && value > 0;
-const repeatCount = (value: unknown, minimum: number): value is number =>
-  typeof value === 'number' && Number.isSafeInteger(value) && value >= minimum;
-const pathShape = (value: unknown): value is string =>
-  text(value) &&
-  !value.startsWith('/') &&
-  !value.includes('\\') &&
-  !/^[A-Za-z]:/.test(value) &&
-  value.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-const finiteSingle = (value: unknown): value is [number] =>
-  Array.isArray(value) && value.length === 1 && finite(value[0]);
-const finitePair = (value: unknown): value is [number, number] =>
-  Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1]);
-const intPair = (value: unknown): value is [number, number] =>
-  Array.isArray(value) && value.length === 2 && finiteInt(value[0]) && finiteInt(value[1]);
-
-const vectorPropertySet = new Set<string>(COMPOSE_VECTOR_TRACK_PROPERTIES);
-const trackPropertySet = new Set<string>(COMPOSE_TRACK_PROPERTIES);
 
 /**
  * Validate `post_composition.value.compose` (or a `post_composition.value` wrapper carrying `.compose`).
@@ -343,102 +236,7 @@ export function readComposeValue(value: Json | undefined, path: string): Compose
     repeats = { idle: raw.repeats.idle };
   }
 
-  const tracksPath = `${composePath}.idle_tracks`;
-  if (!Array.isArray(raw.idle_tracks)) {
-    composeFail(tracksPath, 'post_composition value.compose.idle_tracks must be an array');
-  }
-  const idle_tracks: ComposeIdleTrackSpec[] = [];
-  let end: number | undefined;
-  for (const [index, entry] of raw.idle_tracks.entries()) {
-    const trackPath = `${tracksPath}[${index}]`;
-    if (!isObject(entry)) {
-      composeFail(trackPath, 'idle track must be a closed {bone,property,keys} object');
-    }
-    if (!('bone' in entry) || entry.bone === undefined) {
-      composeFail(`${trackPath}.bone`, 'idle track must declare a nonempty bone name');
-    }
-    if (!('property' in entry) || entry.property === undefined) {
-      composeFail(`${trackPath}.property`, 'idle track must declare a property');
-    }
-    if (!('keys' in entry) || entry.keys === undefined) {
-      composeFail(`${trackPath}.keys`, 'idle track must declare keys');
-    }
-    if (!closed(entry, ['bone', 'property', 'keys'])) {
-      composeFail(trackPath, 'idle track allows only bone, property and keys');
-    }
-    if (!text(entry.bone)) {
-      composeFail(`${trackPath}.bone`, 'idle track bone must be a nonempty string');
-    }
-    if (typeof entry.property !== 'string' || !trackPropertySet.has(entry.property)) {
-      composeFail(
-        `${trackPath}.property`,
-        `idle track property must be one of rigc's scalar or vector bone track properties (${COMPOSE_TRACK_PROPERTIES.join(', ')})`,
-      );
-    }
-    const property = entry.property as ComposeTrackProperty;
-    const isVector = vectorPropertySet.has(property);
-    const keysPath = `${trackPath}.keys`;
-    if (!Array.isArray(entry.keys) || entry.keys.length === 0) {
-      composeFail(keysPath, 'idle track keys must be a nonempty array starting at 0 and ending at a positive time');
-    }
-    const keys: ComposeTrackKeySpec[] = [];
-    let prevT = -Infinity;
-    for (const [keyIndex, keyEntry] of entry.keys.entries()) {
-      const keyPath = `${keysPath}[${keyIndex}]`;
-      if (!isObject(keyEntry)) {
-        composeFail(keyPath, 'track key must be a closed {t,v,curve?} object');
-      }
-      if (!('t' in keyEntry) || keyEntry.t === undefined) {
-        composeFail(`${keyPath}.t`, 'track key must declare finite time t');
-      }
-      if (!('v' in keyEntry) || keyEntry.v === undefined) {
-        composeFail(`${keyPath}.v`, 'track key must declare value v');
-      }
-      if (!closed(keyEntry, ['t', 'v'], ['curve'])) {
-        composeFail(keyPath, 'track key allows only t, v and optional curve');
-      }
-      if (!finite(keyEntry.t)) {
-        composeFail(`${keyPath}.t`, 'track key t must be a finite number');
-      }
-      if (keyEntry.t < 0) {
-        composeFail(`${keyPath}.t`, 'track key t must be nonnegative');
-      }
-      if (keyIndex === 0 && keyEntry.t !== 0) {
-        composeFail(`${keyPath}.t`, 'first track key t must be 0');
-      }
-      if (keyIndex > 0 && keyEntry.t <= prevT) {
-        composeFail(`${keyPath}.t`, 'track key times must strictly increase');
-      }
-      if (keyIndex === entry.keys.length - 1) {
-        if (keyEntry.t <= 0) {
-          composeFail(`${keyPath}.t`, 'last track key t must be positive');
-        }
-        if (end === undefined) {
-          end = keyEntry.t;
-        } else if (keyEntry.t !== end) {
-          composeFail(`${keyPath}.t`, `last track key t (${keyEntry.t}) must equal the declared compose end (${end})`);
-        }
-      }
-      prevT = keyEntry.t;
-
-      if (isVector) {
-        if (!finitePair(keyEntry.v)) {
-          composeFail(`${keyPath}.v`, `track key v for vector property "${property}" must be a two-number array [x, y] of finite numbers`);
-        }
-      } else if (!finiteSingle(keyEntry.v)) {
-        composeFail(`${keyPath}.v`, `track key v for scalar property "${property}" must be a one-number array [n] of a finite number`);
-      }
-      const v: [number] | [number, number] = isVector
-        ? [(keyEntry.v as [number, number])[0], (keyEntry.v as [number, number])[1]]
-        : [(keyEntry.v as [number])[0]];
-      keys.push({
-        t: keyEntry.t,
-        v,
-        ...(keyEntry.curve !== undefined ? { curve: keyEntry.curve } : {}),
-      });
-    }
-    idle_tracks.push({ bone: entry.bone, property, keys });
-  }
+  const { idle_tracks, end } = readIdleTracks(raw, composePath, isObject, closed);
 
   return { canvas, plates, order, character, idle_tracks, ...(isObject(cameraScene) ? { camera_scene: cameraScene } : {}),
     ...(idle === undefined ? {} : { idle }), ...(repeats === undefined ? {} : { repeats }),

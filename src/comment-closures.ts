@@ -20,37 +20,17 @@ import { Refusal, refuse } from './refusal.ts';
 import { shellWord } from './shell-word.ts';
 import { PAUSED_STAGE } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { type CommentFileBinding, type CommentClosure, type NextComment, hex64, nonblank, literalPath, clock, diskFileSha256, commentStatus, usesCurrentComments, commentReceipt, receiptSource, verifiedCommentProjection, viewedCurrentOutput, markedPartPaths, isRecordedRebuild, recordedOutputChanged } from './comment-closures-evidence.ts';
+import { type CommentFileBinding, type CommentClosure, type NextComment, hex64, nonblank, clock, diskFileSha256, commentStatus, usesCurrentComments, commentReceipt, receiptSource, verifiedCommentProjection, viewedCurrentOutput, markedPartPaths, isRecordedRebuild, recordedOutputChanged } from './comment-closures-evidence.ts';
+import { fieldName, invalidCode, invalid, invalidNoChange, closureBindings, replacesClosure, parseAfterFlag as parseBinding } from './comment-closures-bindings.ts';
+import { closeCommand, closureCommands, commentCloseMoves, optionSetCommentGuidance, type OptionSetCommentGuidance } from './comment-closures-moves.ts';
 
 export { type CommentStatus, type CommentFileBinding, type CommentClosure, type NextComment, commentStatus, usesCurrentComments } from './comment-closures-evidence.ts';
 
-const fieldName = 'comment_closures';
-const invalidCode = 'COMMENT_CLOSURE_INVALID';
 const unrelatedCode = 'COMMENT_CLOSURE_AFTER_UNRELATED';
 const unattestedCode = 'COMMENT_CLOSURE_RESPONSE_UNATTESTED';
 const outputUnchangedCode = 'COMMENT_CLOSURE_OUTPUT_UNCHANGED';
-const COMMENT_OTHER_GUIDANCE = "If the comment asks for a change, relay the owner's words as the Other answer for that question";
 export const COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED = 'COMMENT_NO_CHANGE_OWNER_REPLY_REQUIRED';
 export const COMMENT_NO_CHANGE_RELAY = `--answers-comment <act-sha256> ${OWNER_CHAT_USAGE}`;
-
-function invalid(path: string, detail: string): never {
-  refuse(invalidCode, `project.json.${path}: ${detail}; use rig-create comment --close <index> --act-sha256 <sha256> --after <path>=<sha256> with the comment receipt hash and the changed file hashes`);
-}
-
-function invalidNoChange(path: string, detail: string): never {
-  refuse(invalidCode, `project.json.${path}: ${detail}; use --no-change with a nonblank --reason or --reason-file and omit --after, or use --after for changed files and omit --no-change`);
-}
-
-function closeCommand(dir: string, comment: number, digest: string, replaces?: number, quote = shellWord): string {
-  return `rig-create comment --close ${comment} ${quote(dir)} --act-sha256 ${digest}${replaces === undefined ? '' : ` --replaces ${replaces}`}`;
-}
-
-function closureCommands(command: string, digest: string): [string, string] {
-  return [
-    `${command} --after '<path>=<sha256>'`,
-    `${command} --no-change --reason '<reason>' --answers-comment ${digest} --by '<owner>' --owner-chat '<file>' --said-at '<ISO>' --relayed-by '<operator>'`,
-  ];
-}
 
 function noChangeOwnerMessage(path: string, detail: string, close: string): string {
   return `project.json.${path}: ${detail}; relay the owner's answer with ${close} --no-change --reason '<reason>' ${COMMENT_NO_CHANGE_RELAY}`;
@@ -89,40 +69,6 @@ function noChangeOwnerProblem(row: JsonObject, comment: JsonObject): string | un
   }
   if (!(clock(row.said_at) > clock(comment.at))) return 'the owner must answer after the comment was made';
   if (row.answers_comment !== row.act_sha256) return 'the owner reply must name the same retained comment receipt';
-}
-
-function closureBindings(row: JsonObject, path: string): CommentFileBinding[] {
-  if (row.no_change === undefined) return parseAfterArray(row.after, path);
-  if (row.no_change !== true || !Array.isArray(row.after) || row.after.length !== 0 || !nonblank(row.reason)) {
-    invalidNoChange(path, 'a no-change closure requires no_change: true, after: [] and a nonblank reason');
-  }
-  return [];
-}
-
-function parseAfterArray(value: unknown, path: string): CommentFileBinding[] {
-  if (!Array.isArray(value) || value.length === 0) {
-    invalid(path, 'after must be a non-empty array of { path, sha256 } bindings for the files changed in response');
-  }
-  const out: CommentFileBinding[] = [];
-  let previous = '';
-  for (const [index, entry] of value.entries()) {
-    const itemPath = `${path}.after[${index}]`;
-    if (!isObject(entry) || Object.keys(entry).length !== 2 || !literalPath(entry.path) || !hex64(entry.sha256)) {
-      invalid(itemPath, 'expected { path, sha256 } with a literal project-relative path and a 64-hex sha256');
-    }
-    if (!(previous < entry.path)) {
-      invalid(itemPath, 'after bindings must sort by path with no duplicate');
-    }
-    previous = entry.path;
-    out.push({ path: entry.path, sha256: entry.sha256 });
-  }
-  return out;
-}
-
-function replacesClosure(row: JsonObject, raw: Json | undefined, previous: number | undefined): boolean {
-  return previous !== undefined && row.replaces === previous
-    && isObject(raw) && raw.response_scope_required === true && raw.no_change === undefined
-    && row.act_sha256 === raw.act_sha256 && clock(row.at) >= clock(raw.at);
 }
 
 interface CommentClosureCheck {
@@ -281,16 +227,7 @@ export function checkCommentClosures(
 }
 
 export function parseAfterFlag(spec: string): CommentFileBinding {
-  const eq = spec.lastIndexOf('=');
-  if (eq <= 0 || eq === spec.length - 1) {
-    invalid(fieldName, `expected <path>=<sha256> for --after, got ${JSON.stringify(spec)}`);
-  }
-  const path = spec.slice(0, eq);
-  const hash = spec.slice(eq + 1);
-  if (!literalPath(path) || !hex64(hash)) {
-    invalid(fieldName, `--after ${JSON.stringify(spec)} must name a literal project-relative path and a 64-hex sha256`);
-  }
-  return { path, sha256: hash };
+  return parseBinding(spec);
 }
 
 export function prepareCommentClosure(
@@ -405,15 +342,6 @@ export function prepareCommentClosure(
   return { row, index, replay: false };
 }
 
-interface OptionSetCommentGuidance {
-  readonly replyOptional: boolean;
-  readonly relayedOther: boolean;
-  readonly relay?: CommentFileBinding & { readonly questionId: string };
-}
-
-// Shared by the open warning and next without adding fields to the comment view.
-const optionSetCommentGuidance = new WeakMap<NextComment, OptionSetCommentGuidance>();
-
 function optionSetGuidance(
   dir: string, project: JsonObject, entry: JsonObject, receipt: JsonObject,
 ): OptionSetCommentGuidance | undefined {
@@ -489,58 +417,6 @@ export interface CommentActMove {
   readonly act: string;
 }
 
-function commentCloseMoves(
-  dir: string, view: NextComment, quote: (value: string) => string, replaces?: number, replyOptional = false,
-): CommentActMove[] {
-  if (view.closed || view.act_sha256 === null) return [];
-  if (view.status === 'earlier' && view.subject?.kind === 'candidate') return [];
-  const optionSet = optionSetCommentGuidance.get(view);
-  const canKeepAsAgent = optionSet?.replyOptional ?? replyOptional;
-  const field = `comments[${view.comment}]`;
-  const close = closeCommand(dir, view.comment, view.act_sha256, replaces, quote);
-  const [changed, kept] = closureCommands(close, view.act_sha256);
-  const move = { role: 'agent' as const, field, awaits: field };
-  const output = optionSet ? 'displayed options' : 'output';
-  const reason = optionSet ? 'why the displayed options were kept' : 'why the output was kept';
-  const keep = {
-    ...move,
-    command: canKeepAsAgent ? `${close} --no-change --reason '<reason>'` : kept,
-    act: canKeepAsAgent
-      ? `If the comment asks for no change, record ${reason}. An owner reply can be added with ${COMMENT_NO_CHANGE_RELAY}.`
-      : `If the owner answers comment ${view.comment} (project.json.${field}) and asks to keep the ${output}, relay their exact reply to close it. For --reason, write a brief explanation of ${reason}, based on that reply. Put the exact reply in the --owner-chat file.`,
-  };
-  if (optionSet) {
-    if (optionSet.relay) {
-      const { questionId, path, sha256 } = optionSet.relay;
-      const answer = `rig-create interview-answer ${quote(questionId)} ${quote(dir)} --set ${quote(path)} --sha256 ${quote(sha256)} --pick ${quote(`${questionId}=other`)} --other ${quote(`${questionId}=<words file>`)} --by '<owner>' --owner-chat '<words file>' --said-at '<ISO>' --relayed-by '<operator>'`;
-      return [{ ...keep, act: `${keep.act} ${COMMENT_OTHER_GUIDANCE}. Use the same file of exact words for --other and --owner-chat. Then run next for this project's redraft. After the redraft, use the keep command above and explain in --reason that the owner's words went to Other.\n${answer}` }];
-    }
-    const followUp = optionSet.relayedOther
-      ? "An Other answer is already recorded for this option set. Follow next for any remaining redraft, then use the keep command above. If that answer carried this comment, explain in --reason that the owner's words went to Other."
-      : 'Use the current interview guidance in next for any change the comment requests.';
-    return [{ ...keep, act: `${keep.act} ${followUp}` }];
-  }
-  // Candidate saw paths identify files inside the published package. Changed
-  // closures require project-relative evidence from the viewed output.
-  if (view.subject?.kind === 'candidate') {
-    return [{
-      ...keep,
-      act: `${keep.act} ${COMMENT_OTHER_GUIDANCE} with rig-create interview-answer <question> … --pick '<question>=other' --other …, then run next for the redraft. Answering retires this candidate and marks this comment earlier.`,
-    }];
-  }
-
-  const action = view.status === 'earlier'
-    ? `Check the current output against comment ${view.comment} (project.json.${field}).`
-    : `Read comment ${view.comment} and act on it (project.json.${field}).`;
-  const after = "For --after, use a changed project-relative file from the comment's saw list with its current SHA-256, or a file and SHA-256 bound by a later recorded rebuild of the same output. Omit project.json and review-live.json. For a Parts mark-only comment, use the marked layer files from saw. Repeat --after for each file.";
-  const physics = ' For a request to change physics motion, tune inertia, strength, damping, mass, wind, gravity or mix on the affected physics constraints in the rig config.';
-  return [{
-    ...move,
-    command: changed,
-    act: `${action} ${after}${physics}`,
-  }, keep];
-}
-
 export function isOpenOutputCommentFinding(finding: Finding): boolean {
   return finding.code === 'OUTPUT_COMMENT_OPEN';
 }
@@ -553,7 +429,7 @@ export function openOutputCommentFinding(
   dir: string, comments: readonly NextComment[], repairable: ReadonlyMap<number, number>,
 ): Finding | undefined {
   const moves = comments.flatMap(view => view.subject?.kind !== 'candidate' && Number.isFinite(clock(view.at))
-    ? commentCloseMoves(dir, view, shellWord, repairable.get(view.comment)) : []);
+    ? commentCloseMoves(COMMENT_NO_CHANGE_RELAY, dir, view, shellWord, repairable.get(view.comment)) : []);
   if (moves.length === 0) return;
   const remedies = moves.map(move => `  project.json.${move.field}: ${move.command}`);
   return { code: 'OUTPUT_COMMENT_OPEN', path: moves[0]!.field,
@@ -585,7 +461,7 @@ export function withCurrentComments<Report extends {
   const entries = project.comments;
   const actMoves = next.stage === PAUSED_STAGE ? [] : comments.flatMap(view => {
     const entry = entries[view.comment];
-    return commentCloseMoves(dir, view, quote, checked.repairable.get(view.comment), isObject(entry) && !requiresNoChangeOwnerReply(entry));
+    return commentCloseMoves(COMMENT_NO_CHANGE_RELAY, dir, view, quote, checked.repairable.get(view.comment), isObject(entry) && !requiresNoChangeOwnerReply(entry));
   });
 
   const awaits = [...next.awaits];

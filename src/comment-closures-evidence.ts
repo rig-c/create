@@ -9,49 +9,8 @@ import { isCurrentProject, outputRoot, sha256 } from './current.ts';
 import { jobHash, privateJson, type CurrentPublicationOutput } from './job-outbox.ts';
 import { decodeReviewAct, reviewActBy } from './review-act.ts';
 import type { Json, JsonObject } from './templates.ts';
-
-export type CommentStatus = 'current' | 'earlier';
-
-export interface CommentFileBinding {
-  readonly path: string;
-  readonly sha256: string;
-}
-
-export interface CommentClosure {
-  readonly comment: number;
-  readonly act_sha256: string;
-  readonly by: string;
-  readonly at: string;
-  readonly after: CommentFileBinding[];
-  readonly response_scope_required?: true;
-  readonly replaces?: number;
-  readonly no_change?: true;
-  readonly reason?: string;
-}
-
-export interface NextComment {
-  subject?: JsonObject;
-  readonly comment: number;
-  readonly act_sha256: string | null;
-  readonly source: Json;
-  readonly at: Json;
-  readonly by: Json;
-  readonly status: CommentStatus;
-  readonly closed: boolean;
-  readonly saw: CommentFileBinding[];
-  readonly comments: Json[];
-}
-
-export const hex64 = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-export const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
-export const literalPath = (path: unknown): path is string => typeof path === 'string' && path.length > 0
-  && !path.startsWith('/') && !path.includes('\\') && !path.includes(':')
-  && path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-
-export function clock(value: unknown): number {
-  return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)
-    ? Date.parse(value) : NaN;
-}
+import { type CommentStatus, type CommentFileBinding, hex64, literalPath, clock } from './comment-closures-bindings.ts';
+export { type CommentStatus, type CommentFileBinding, type CommentClosure, type NextComment, hex64, nonblank, literalPath, clock } from './comment-closures-bindings.ts';
 
 function regularProjectFile(dir: string, rel: string): string | undefined {
   if (!literalPath(rel)) return undefined;

@@ -1,12 +1,9 @@
-/** Human-approved structure declarations, without applying producer patches or measuring meshes. */
-import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { realpathSync } from './check-reads.ts';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
 import { currentFindings, currentHash, currentOutputSupersedesSignoff, currentShapeFindings, isRunRecordFile, sha256 } from './current.ts';
 import { draftFileUnavailable } from './drafts.ts';
-import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { IGNORED_DIRS } from './init.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { latestPartsVerdictStatus, recordedPartsVerdict } from './parts-verdict-record.ts';
@@ -16,25 +13,17 @@ import { validateRunRecord } from './run-record.ts';
 import { hasStageOrder, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { boundPathSyntaxExclusion, isEligibleBoundPath } from './writer-commit-paths.ts';
+import { boundPathSyntaxExclusion } from './writer-commit-paths.ts';
+import { gitExcludedSources } from './structure-git.ts';
+import { currentPartsBytes, retainedJson, type Binding } from './structure-files.ts';
 
+export { retainedJson };
+
+/** Human-approved structure declarations, without applying producer patches or measuring meshes. */
 export const STRUCTURE_SCHEMA = 'rig-create/structure-decisions@0';
-const hash = (b: Buffer): string => createHash('sha256').update(b).digest('hex');
 const add = (out: Finding[], code: string, path: string, why: string): void => {
   out.push({ code, path, message: `${path}: ${why}; numbered draft structure snapshots are historical — restore the retained snapshot and draft config, or record current.parts with rig-create record parts and run rig-create structure-snapshot` });
 };
-
-export function retainedJson(dir: string, binding: Json | undefined): JsonObject {
-  if (!isObject(binding) || typeof binding.path !== 'string' || typeof binding.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(binding.sha256) || isAbsolute(binding.path)) throw new Error('expected project-relative path and sha256');
-  const file = realpathSync(resolve(dir, binding.path));
-  const rel = relative(realpathSync(dir), file);
-  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new Error('file escapes project');
-  const bytes = readFileSync(file);
-  if (hash(bytes) !== binding.sha256) throw new Error(`${binding.path}: bytes changed`);
-  const json: Json = JSON.parse(bytes.toString('utf8'));
-  if (!isObject(json)) throw new Error('expected an object');
-  return json;
-}
 
 export function structurePathIsIgnored(dir: string, path: string): boolean {
   const ignored: readonly string[] = [...IGNORED_DIRS, 'node_modules', '.git'];
@@ -64,77 +53,6 @@ function hardCodedBoundExclusion(dir: string, path: string, options?: BoundPathO
   return undefined;
 }
 
-function projectWorkTree(dir: string): string | undefined {
-  if (!existsSync(join(dir, 'project.json')) && !existsSync(join(dir, 'collection.json'))) return undefined;
-  let canonical: string;
-  try { canonical = realpathSync(dir); } catch { return undefined; }
-  const collection = basename(dirname(canonical)) === 'members' ? dirname(dirname(canonical)) : undefined;
-  const repo = existsSync(join(canonical, '.git'))
-    ? canonical
-    : collection && existsSync(join(collection, 'collection.json')) && existsSync(join(collection, '.git'))
-      ? collection
-      : undefined;
-  if (!repo) return undefined;
-  const root = spawnGitSync(['rev-parse', '--show-toplevel'], {
-    cwd: dir,
-    encoding: 'utf8',
-    optionalLocks: false,
-    env: { ...process.env, LC_MESSAGES: 'C' },
-  });
-  if (gitSpawnError(root) || root.status !== 0) return undefined;
-  try {
-    return realpathSync(root.stdout.replace(/\r?\n$/, '')) === repo ? canonical : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function gitExcludedSources(dir: string, paths: readonly string[]): Map<string, string> {
-  if (!paths.length) return new Map();
-  const canonicalDir = projectWorkTree(dir);
-  if (!canonicalDir) return new Map();
-  const resolvedTargets = new Map<string, string>();
-  const querySet = new Set<string>();
-  for (const path of paths) {
-    querySet.add(path);
-    try {
-      const realRel = relative(canonicalDir, realpathSync(resolve(dir, path))).split(sep).join('/');
-      if (realRel !== path && isEligibleBoundPath(realRel)) {
-        resolvedTargets.set(path, realRel);
-        querySet.add(realRel);
-      }
-    } catch { /* Non-existent path queries its literal path only. */ }
-  }
-  const result = spawnGitSync(['check-ignore', '-v', '-z', '--stdin'], {
-    cwd: dir,
-    encoding: 'utf8',
-    literalPathspecs: false,
-    optionalLocks: false,
-    input: `${[...querySet].join('\0')}\0`,
-    env: { ...process.env, LC_MESSAGES: 'C' },
-  });
-  if (gitSpawnError(result) || (result.status !== 0 && result.status !== 1) || result.status === 1 || !result.stdout) {
-    return new Map();
-  }
-  const matched = new Map<string, string>();
-  const fields = result.stdout.split('\0');
-  for (let i = 0; i + 3 < fields.length; i += 4) {
-    const source = fields[i]!;
-    const line = fields[i + 1]!;
-    const pattern = fields[i + 2]!;
-    const pathname = fields[i + 3]!;
-    if (!pathname || pattern.startsWith('!')) continue;
-    matched.set(pathname, `${source}:${line}:${pattern}`);
-  }
-  const exclusions = new Map<string, string>();
-  for (const path of paths) {
-    const target = resolvedTargets.get(path);
-    const reason = matched.get(path) ?? (target ? matched.get(target) : undefined);
-    if (reason !== undefined) exclusions.set(path, reason);
-  }
-  return exclusions;
-}
-
 /** Return the exclusion rule (`source:line:pattern` from `git check-ignore -v`, or structural fallback) when excluded. */
 export function boundPathExclusion(dir: string, path: string, options?: BoundPathOptions): string | undefined {
   if (
@@ -162,7 +80,6 @@ export function trackableBoundPaths(dir: string, paths: readonly string[], optio
 
 const PARTS_ROOT = 'outputs/parts';
 const PARTS_RUN = `${PARTS_ROOT}/run.json`;
-type Binding = { path: string; sha256: string };
 type CurrentPartsTarget = { subject: 'current.parts'; record_sha256: string; files_sha256: string };
 type CurrentPartsApproval = { index: number; at: number; signoff_at: string; target: CurrentPartsTarget; structure: Binding };
 const digest = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -193,16 +110,6 @@ function currentPartsConfig(parts: JsonObject, producer: JsonObject): Binding {
     throw Error('current.parts.built_from: expected one unambiguous binding for the producer config digest');
   }
   return { path: match.path, sha256: digest };
-}
-
-function currentPartsBytes(dir: string, binding: Binding): Buffer {
-  const file = resolve(dir, binding.path);
-  if (realpathSync(file) !== resolve(realpathSync(dir), binding.path) || !lstatSync(file).isFile()) {
-    throw Error(`${binding.path}: expected a literal regular file in the project`);
-  }
-  const bytes = readFileSync(file);
-  if (hash(bytes) !== binding.sha256) throw Error(`${binding.path}: bytes differ from the retained sha256`);
-  return bytes;
 }
 
 function invalidCurrentParts(error: unknown): never {
@@ -463,7 +370,7 @@ export function structureDelta(snapshot: JsonObject, config: JsonObject): JsonOb
   return asArray(snapshot.entries).flatMap(entry => {
     if (!isObject(entry) || typeof entry.path !== 'string') return [];
     const part = entry.path.slice('/meshes/'.length).replaceAll('~1', '/').replaceAll('~0', '~');
-    const value = isObject(config.meshes) ? config.meshes[part] : undefined;
+    const value = isObject(config.meshes) && Object.hasOwn(config.meshes, part) ? config.meshes[part] : undefined;
     return isDeepStrictEqual(value, entry.value) ? [] : [{ entry: entry.path, snapshot: entry.value!, version: value ?? null }];
   });
 }

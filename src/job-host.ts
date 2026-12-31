@@ -1,12 +1,12 @@
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { startJobHost, waitForJobAct, type JobHostAttachFailure, type JobHostOptions, type JobHostReuseBinding, type JobOwnerHost, type JobPublicationV3, type JobReviewerBinding } from '@rig-c/review/job-host';
-import { asArray, checkProject, isObject, type Finding } from './check.ts';
+import { startJobHost, waitForJobAct, type JobHostOptions, type JobOwnerHost, type JobReviewerBinding } from '@rig-c/review/job-host';
+import { checkProject, isObject, type Finding } from './check.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
 import { Refusal, refuse } from './refusal.ts';
-import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, inspectCurrentPublication, inspectDraftPublication, currentJobIdentity, partsEnumerator, prepareCurrentManifest, prepareDraftManifest, prepareLiveManifest, publicationFile, readPublished, readRecordPublished, recordOptionSets, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
-import { acknowledgePublication, acquireJobLock, assertJobIdentity, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, reconcilePublication, refuseJobIdentityMismatch, writePrivateJson, isPublicationTime, isRecordResult, type AcknowledgedPartsDisplay, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type PublicationResult, type JobIdentity, type PendingPublication, type WriterBinding, type PublicationSubject } from './job-outbox.ts';
+import { CURRENT_LIVE_MANIFEST, liveManifestPath, draftPackageIdentity, inspectCurrentPublication, inspectDraftPublication, currentJobIdentity, prepareLiveManifest, publicationFile, writeCurrentManifest, type RecordPublicationResult } from './job-publication.ts';
+import { acquireJobLock, assertJobIdentity, enqueuePublication, ensureJobPrivateIgnores, failPublication, JOB_BINDING_FILE, jobHash, jobHostStateRoot, pendingPublications, privateDirectory, publicationVersionHash, readAcknowledgedPublication, readWriterBinding, writePrivateJson, isRecordResult, type CreateJobSelector, type CurrentPublicationOutput, type CurrentPublicationSelector, type JobIdentity, type PendingPublication, type WriterBinding } from './job-outbox.ts';
 import { assertCleanProjectStep, commitCurrentPublication, commitKeptToolWrite, projectStepDirtyPaths, trackedProjectStepPaths } from './project-step-commit.ts';
 import { shortHistoryId, toolSubject } from './history-subjects.ts';
 import { draftPublicationResult } from './job-writer.ts';
@@ -15,13 +15,13 @@ import { actionablePendingAct, ingestedJobActs, ingestedSummary, pendingJobActs,
 import type { JsonObject } from './templates.ts';
 import { recoverReplacedJobHostState, replacedRootRefusal } from './job-host-state.ts';
 import { requireOwnerLanguage } from './owner-language.ts';
-import { postJobProgress } from './job-progress.ts';
-import { reportOwnerSubmitRefusal } from './job-refusal.ts';
 import { isCurrentProject } from './current.ts';
-import { reviewInterviewPublication } from './interview-publication.ts';
 import type { StandingReviewComment } from './check-review-comments.ts';
 import { assertRequestedDraft, assertRequestedRig } from './job-host-requests.ts';
 import { type QuestionSelection, requestedRecordPublication } from './job-host-record.ts';
+import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
+import { attachCreateJob as attach, options, type WriterGrant } from './job-host-attachment.ts';
+import { publishPending as publish, reconcileLocked, reconcileOpenPublication, resultLabel, selectorLabel } from './job-host-reconcile.ts';
 
 export { assertRequestedDraft, assertRequestedRig, assertRequestedCurrent } from './job-host-requests.ts';
 export { requestedRecordResult } from './job-host-record.ts';
@@ -69,53 +69,15 @@ function installBinding(root: string, binding: WriterBinding, git: JobOpenGitSta
   writePrivateJson(join(root, JOB_BINDING_FILE), binding, true);
 }
 
-function reuseBinding(identity: JobIdentity): JobHostReuseBinding {
-  return {
-    root: identity.root, stateDir: identity.stateDir, fingerprint: identity.fingerprint,
-    reviewer: { id: identity.reviewer.id, role: identity.reviewer.role },
-    readerId: identity.readerId, bindingId: identity.bindingId,
-    partsEnumeratorId: identity.partsEnumeratorId, partsEnumeratorVersion: identity.enumeratorVersion,
-    apiSchema: identity.apiSchema as JobHostReuseBinding['apiSchema'],
-    actSchema: identity.actSchema as JobHostReuseBinding['actSchema'],
-  };
-}
-
-type WriterGrant = Pick<WriterBinding, 'jobId' | 'origin' | 'fetchCapability'>;
-type RecordPublishedReader = NonNullable<JobHostOptions['readRecordPublished']>;
-
-function options(
-  identity: JobIdentity,
-  install: boolean,
-  binding?: Pick<WriterBinding, 'jobId' | 'origin' | 'listenerIncarnation'>,
-  onGrant?: (grant: WriterGrant) => void,
-  now?: number,
-): JobHostOptions {
-  const readRecord: RecordPublishedReader = now === undefined
-    ? readRecordPublished
-    : (input => readRecordPublished(input, now)) as RecordPublishedReader;
-  return {
-    root: identity.root, stateDir: identity.stateDir, fingerprint: identity.fingerprint, reviewer: identity.reviewer,
-    readerId: identity.readerId, readPublished, partsEnumeratorId: identity.partsEnumeratorId, partsEnumerator,
-    onRefusal: reportOwnerSubmitRefusal,
-    ...(identity.publicationMode ? {
-      publicationMode: identity.publicationMode,
-      readRecordPublished: readRecord,
-    } : {}),
-    bindingId: identity.bindingId,
-    installWriterBinding: async grant => {
-      if (install) onGrant?.(grant);
-    },
-    ...(binding ? {
-      reuseOnly: {
-        expected: {
-          jobId: binding.jobId,
-          origin: binding.origin,
-          listenerIncarnation: binding.listenerIncarnation,
-          binding: reuseBinding(identity),
-        },
-      },
-    } : {}),
-  };
+function readBindingProject(file: string): JsonObject {
+  try {
+    if (!lstatSync(file).isFile()) throw Error('expected a regular file');
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(readFileSync(file));
+    const project = JSON.parse(text);
+    checkNoDuplicateKeys(text);
+    if (isObject(project)) return project;
+  } catch { /* Refuse before rewriting the binding. */ }
+  refuse('PROJECT_JSON_INVALID', 'project.json: restore a regular UTF-8 JSON object with unique keys before job open');
 }
 
 export async function openCreateJob(
@@ -165,8 +127,9 @@ export async function openCreateJob(
     }
     const file = join(root, 'project.json');
     const temporary = join(root, '.rig-create-job-record.tmp');
+    let createdTemporary = false;
     try {
-      const project = JSON.parse(readFileSync(file, 'utf8'));
+      const project = readBindingProject(file);
       const next = git.privateBindingOnly ? project : { ...project, review_job: { jobId: host.session.jobId, origin: host.origin } };
       const changed = !git.privateBindingOnly && !isDeepStrictEqual(project.review_job, next.review_job);
       const nextBytes = changed ? Buffer.from(`${JSON.stringify(next, null, 2)}\n`) : undefined;
@@ -200,8 +163,14 @@ export async function openCreateJob(
         checkOpenPrivateIgnores(root, git);
       }
       if (nextBytes) {
-        writeFileSync(temporary, nextBytes, { flag: 'wx' });
+        try { writeFileSync(temporary, nextBytes, { flag: 'wx' }); }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          refuse('JOB_BINDING_INVALID', 'project.json: .rig-create-job-record.tmp is occupied; inspect the pending file before retrying job open');
+        }
+        createdTemporary = true;
         renameSync(temporary, file);
+        createdTemporary = false;
         if (!git.warning) {
           const warning = commitKeptToolWrite(
             root,
@@ -219,22 +188,8 @@ export async function openCreateJob(
       if (git.warning) printJobGitWarning(git.warning);
       return host;
     } catch (error) { host.stop(); throw error; }
-    finally { if (!git.privateBindingOnly) rmSync(temporary, { force: true }); }
+    finally { if (createdTemporary) rmSync(temporary, { force: true }); }
   } finally { release(); }
-}
-
-function isAttachRefused(error: unknown): error is Extract<JobHostAttachFailure, { code: 'JOB_HOST_ATTACH_REFUSED' }> {
-  return typeof error === 'object' && error !== null
-    && (error as { code?: unknown }).code === 'JOB_HOST_ATTACH_REFUSED'
-    && typeof (error as { reason?: unknown }).reason === 'string'
-    && typeof (error as { phase?: unknown }).phase === 'string';
-}
-
-function isReuseMismatch(error: unknown): error is Extract<JobHostAttachFailure, { code: 'JOB_HOST_REUSE_MISMATCH' }> {
-  return typeof error === 'object' && error !== null
-    && (error as { code?: unknown }).code === 'JOB_HOST_REUSE_MISMATCH'
-    && typeof (error as { field?: unknown }).field === 'string'
-    && 'expected' in error && 'actual' in error;
 }
 
 /** One attachment boundary, using Review's strict reuse-only operation. */
@@ -245,35 +200,7 @@ export async function attachCreateJob(
   startHost: (options: JobHostOptions) => Promise<JobOwnerHost> = startJobHost,
   now?: number,
 ): Promise<JobOwnerHost> {
-  assertJobIdentity(entry.identity, requested);
-  const binding = readWriterBinding(requested.root);
-  if (!binding || binding.jobId !== entry.jobId || binding.origin !== entry.origin) {
-    refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${entry.jobId} found=${binding?.jobId ?? 'absent'}; reopen the original live job before rig-create job reconcile`);
-  }
-  if (!binding.listenerIncarnation) {
-    refuse('JOB_HOST_REUSE_MISMATCH', 'project.json: listenerIncarnation expected=a bound listener found=absent in the private binding; reopen the live job through rig-create job open, then run rig-create job reconcile');
-  }
-  assertJobIdentity(entry.identity, binding.identity);
-  await beforeAttach?.();
-  let host: JobOwnerHost;
-  try { host = await startHost(options(requested, false, binding, undefined, now)); }
-  catch (error) {
-    if (isAttachRefused(error)) {
-      refuse('JOB_HOST_ATTACH_REFUSED', `project.json: live host attach refused (reason=${error.reason}, phase=${error.phase}); reopen or restore the bound live host before rig-create job reconcile`);
-    }
-    if (isReuseMismatch(error)) {
-      refuseJobIdentityMismatch(error.field, error.expected, error.actual);
-    }
-    if (error instanceof Error && (error as Error & { code?: string }).code === 'JOB_HOST_REUSE_MISMATCH') {
-      refuse('JOB_HOST_REUSE_MISMATCH', `project.json: ${error.message}; restore the bound host options before rig-create job reconcile`);
-    }
-    throw error;
-  }
-  if (!host.reused || host.session.jobId !== entry.jobId || host.origin !== entry.origin) {
-    host.stop();
-    refuse('JOB_HOST_REUSE_MISMATCH', `project.json: host incarnation expected=${entry.jobId}@${entry.origin} found=${host.session.jobId}@${host.origin} reused=${host.reused}; restore the original live host before rig-create job reconcile`);
-  }
-  return host;
+  return attach(entry, requested, beforeAttach, startHost, now);
 }
 
 export async function publishPending(
@@ -284,131 +211,7 @@ export async function publishPending(
   onPublished?: (publication: { publicationId: string; replaced: boolean }) => void,
   now?: number,
 ): Promise<void> {
-  const host = await attachCreateJob(entry, requested, beforeAttach, startHost, now);
-  try {
-    const reportsProgress = await postJobProgress(entry.root, host, { phase: 'publish', text: 'Preparing the Review publication', step: { i: 1, n: 2 } });
-    const bytes = readFileSync(join(entry.root, 'project.json'));
-    if (publicationVersionHash(bytes, entry.result) !== entry.versionHash) refuse('JOB_PUBLICATION_STALE', 'project.json: pending version changed; restore its retained entry/files before reconciling');
-    const currentHash = jobHash(bytes);
-    if (currentHash !== entry.recordHash) {
-      entry.recordHash = currentHash;
-      delete entry.generation;
-      delete entry.commit;
-      if (!isRecordResult(entry.result) && entry.result.selector?.kind === 'current') {
-        entry.result = { ...entry.result, selector: { ...entry.result.selector, record: currentHash } };
-      }
-    }
-    const project = JSON.parse(bytes.toString('utf8')) as JsonObject;
-    const selector = entry.result.selector;
-    const isCurrentSelector = selector?.kind === 'current';
-    const viewOnly = isCurrentSelector || (isCurrentProject(project) && (selector?.kind === 'rig' || selector?.kind === 'post'));
-    let subjects: readonly PublicationSubject[];
-    if (isRecordResult(entry.result)) {
-      subjects = readRecordPublished({ root: entry.root, record: { path: 'project.json', sha256: entry.recordHash }, result: entry.result, phase: 'inventory' }, now).subjects;
-    } else {
-      if (!entry.result.selector) refuse('JOB_PUBLICATION_INVALID', 'project.json: a result selector is required for reconciliation');
-      if (entry.result.selector.kind === 'draft') prepareDraftManifest(entry.root, project, entry.result.selector.id, entry.result.path);
-      else if (entry.result.selector.kind === 'current') prepareCurrentManifest(entry.root, project, entry.result.selector.output, entry.recordHash);
-      else prepareLiveManifest(entry.root, project, entry.result.selector.version);
-      subjects = (await readPublished({ root: entry.root, record: { path: 'project.json', sha256: entry.recordHash }, result: entry.result as Parameters<typeof readPublished>[0]['result'] })).subjects;
-    }
-    const beforePublishAt = isCurrentSelector && selector.output === 'parts' ? new Date().toISOString() : undefined;
-    const status = host.session.status();
-    if (entry.generation === undefined) {
-      if (isRecordResult(entry.result)) {
-        // A recovered outbox entry may not have reached its first guarded attempt.
-        await refusePendingJobAsks(entry.root, entry.jobId, host, entry.result);
-      } else if (selector && (viewOnly || selector.kind === 'draft' && status.publication && 'selection' in status.publication.source)) {
-        // A record published earlier in this reconcile can have opened a new ask.
-        await refusePendingJobAsks(entry.root, entry.jobId, host, selector);
-      }
-      entry.generation = status.generation;
-      if (isCurrentSelector) entry.generationKeyed = true;
-    }
-    entry.phase = 'pending';
-    failPublication(entry.root, entry, entry.failure);
-    // Current outputs can return as head at a later generation with identical bytes.
-    // Keep the original key for an in-flight legacy request, including a lost acknowledgment.
-    const attempt = jobHash(JSON.stringify((entry.generationKeyed || isRecordResult(entry.result) || selector?.kind === 'draft')
-      ? [entry.id, entry.recordHash, entry.generation]
-      : [entry.id, entry.recordHash]));
-    const request = {
-      schema: isRecordResult(entry.result) ? 'rig-review/job-api@3' : entry.identity.apiSchema, verb: 'publish', jobId: entry.jobId,
-      requestId: attempt, idempotencyKey: attempt, expectedGeneration: entry.generation,
-      result: entry.result, freeze: { kind: 'producer-held', holdId: entry.id, record: { path: 'project.json', sha256: entry.recordHash } },
-    };
-    if (reportsProgress) {
-      await postJobProgress(entry.root, host, { phase: 'publish', text: 'Sending the publication to Review', step: { i: 2, n: 2 } });
-    }
-    const response = await host.ports.handleJobApi(new Request(`${host.origin}/jobs/${entry.jobId}/api`, {
-      method: 'POST', headers: { authorization: `Bearer ${host.session.hostCredentials().agent}`, 'content-type': 'application/json' },
-      body: JSON.stringify(request),
-    }));
-    const result = await response.json() as { schema: string; ok: boolean; error?: { code: string; message?: string }; value?: {
-      publicationId: string; generation: number;
-      publishedAt?: JobPublicationV3['publishedAt'];
-      source?: JobPublicationV3['source'];
-      seeded?: unknown;
-    } };
-    if (result.schema !== request.schema || !result.ok) {
-      const code = result.error?.code ?? 'JOB_PUBLICATION_INVALID';
-      // Neither rejection applied this request. The next reconcile must run the guard again.
-      const staleGeneration = code === 'JOB_GENERATION_STALE' && (viewOnly || isRecordResult(entry.result));
-      const legacyKeyConflict = code === 'JOB_IDEMPOTENCY_CONFLICT' && isCurrentSelector && !entry.generationKeyed;
-      if (result.schema === request.schema && (staleGeneration || legacyKeyConflict)) delete entry.generation;
-      const reason = typeof result.error?.message === 'string' && result.error.message.trim() ? `: ${result.error.message}` : '';
-      refuse(code, `project.json: publication of record ${entry.recordHash} was refused by review (${code})${reason}; run rig-create job reconcile after restoring the bound sources`);
-    }
-    if (!result.value || typeof result.value !== 'object' || Array.isArray(result.value)) {
-      refuse('JOB_OUTBOX_INVALID', 'project.json: publication response lacks its identity; reconcile the pending publication');
-    }
-    const draftIdentity = selector?.kind === 'draft' ? draftPackageIdentity(selector.id, true) : undefined;
-    let draftSource;
-    if (draftIdentity && entry.result.path === draftIdentity.path) {
-      const source = result.value.source;
-      if (!source || !('package' in source) || source.package?.id !== draftIdentity.id || source.package.revision !== entry.versionHash
-        || !isDeepStrictEqual(source.selector, selector) || source.projectHash !== entry.recordHash
-        || !/^[a-f0-9]{64}$/.test(source.sourceHash)) {
-        refuse('JOB_PUBLICATION_INVALID', 'project.json: Review acknowledged a different rigging draft source; reconcile the retained draft');
-      }
-      draftSource = { sourceHash: source.sourceHash, projectHash: source.projectHash };
-    }
-    const { publicationId, generation, seeded } = result.value;
-    if (seeded !== undefined && seeded !== true) {
-      refuse('JOB_OUTBOX_INVALID', 'project.json: Review publication acknowledgment has an invalid seeded marker; reconcile the original pending publication');
-    }
-    const prior = readAcknowledgedPublication(entry.root, entry.jobId, publicationId);
-    // An exact replay keeps the old receipt's authority for historical act decoders.
-    const replay = prior?.requestId === attempt ? prior : undefined;
-    let partsDisplay: AcknowledgedPartsDisplay | undefined = replay?.partsDisplay;
-    if (!replay && selector?.kind === 'current' && selector.output === 'parts') {
-      const { source, publishedAt } = result.value;
-      if (!source || !('parts' in source) || !source.parts || !isDeepStrictEqual(source.selector, selector) || source.projectHash !== entry.recordHash
-        || !/^[a-f0-9]{64}$/.test(source.sourceHash) || publishedAt !== undefined && !isPublicationTime(publishedAt)) {
-        refuse('JOB_PUBLICATION_INVALID', 'project.json: Review did not acknowledge the sealed current Parts source; publish current Parts again');
-      }
-      // The reply followed Review's commit. The first verified observation is a
-      // conservative floor on older servers, including when the first reply was lost.
-      partsDisplay = { sourceHash: source.sourceHash, parts: source.parts, observedAt: new Date().toISOString(),
-        ...(publishedAt === undefined ? {} : { publishedAt }),
-        ...(beforePublishAt !== undefined && generation > status.generation ? { beforePublishAt } : {}) };
-    }
-    const acknowledgedSubjects = replay ? replay.subjects : viewOnly && !isCurrentSelector
-      ? host.session.retainedSource(publicationId).subjects : subjects;
-    let interview = replay?.interview;
-    if (!replay && isRecordResult(entry.result) && entry.result.kind === 'option-set') {
-      const source = result.value.source;
-      const evidence = source && reviewInterviewPublication({ source, publishedAt: result.value.publishedAt }, entry.recordHash);
-      if (!evidence || !isDeepStrictEqual(evidence.sets.map(({ questionId, setId }) => ({ questionId, setId })), recordOptionSets(entry.result))) {
-        refuse('JOB_PUBLICATION_INVALID', 'project.json: Review acknowledged different interview options; reconcile the retained option-set publication');
-      }
-      interview = evidence;
-    }
-    acknowledgePublication(entry, publicationId, generation, attempt, acknowledgedSubjects,
-      replay ? replay.draftSource : draftSource, replay?.draftReview,
-      { interview, partsDisplay, ...(seeded === true ? { seeded } : {}) });
-    onPublished?.({ publicationId: result.value.publicationId, replaced: Boolean(status.publication && status.publication.publicationId !== result.value.publicationId) });
-  } finally { host.stop(); }
+  return publish(entry, requested, beforeAttach, startHost, onPublished, now);
 }
 
 /** Read through the official strict attachment; never bootstrap, publish or install a writer binding. */
@@ -479,98 +282,10 @@ export async function reconcileCreateJob(root: string, publish?: (entry: Pending
   finally { release(); }
 }
 
-/**
- * Receipt IDs are hashes and carry no order, so pending entries go in record order (#849).
- * Record results go first: a draft or version published before them could invalidate the
- * generation a queued record publication reserved. Drafts follow in project.drafts order,
- * then rig and post versions by number, so the newest version ends as the page head.
- * `last` names the entry the caller asked for; it goes last and ends as the head.
- */
-function inRecordOrder(root: string, entries: PendingPublication[], last?: string): PendingPublication[] {
-  const project = JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')) as JsonObject;
-  const drafts = asArray(project.drafts).map(draft => isObject(draft) ? draft.id : undefined);
-  const unknown = Number.MAX_SAFE_INTEGER;
-  const rank = (entry: PendingPublication): [number, number] => {
-    if (entry.id === last) return [3, 0];
-    if (isRecordResult(entry.result)) return [0, 0];
-    const selector = entry.result.selector;
-    if (selector?.kind === 'draft') {
-      const index = drafts.indexOf(selector.id);
-      return [1, index < 0 ? unknown : index];
-    }
-    return [2, selector && 'version' in selector && typeof selector.version === 'number' ? selector.version : unknown];
-  };
-  return entries.map((entry, index) => ({ entry, index, rank: rank(entry) }))
-    .sort((left, right) => left.rank[0] - right.rank[0] || left.rank[1] - right.rank[1] || left.index - right.index)
-    .map(item => item.entry);
-}
-
-/** The label `job open` prints for a publication result. */
-function resultLabel(result: PublicationResult): string {
-  if (isRecordResult(result)) {
-    return result.kind === 'plan' ? 'plan' : `option-set ${recordOptionSets(result).map(({ questionId, setId }) => `${questionId}/${setId}`).join(', ')}`;
-  }
-  return result.selector ? selectorLabel(result.selector) : 'publication';
-}
-
-/** One line for every pending publication a `job open` published besides the one it asked for (#849). */
-function pendingPublishedLines(published: readonly PendingPublication[], target: string): string[] {
-  return published.filter(entry => entry.id !== target).map(entry => `job: pending ${resultLabel(entry.result)} published`);
-}
-
-/** Publish every pending entry under the caller's job lock. */
-async function reconcileLocked(
-  root: string,
-  publish: (entry: PendingPublication) => Promise<unknown> = entry => publishPending(entry, undefined, undefined, undefined, undefined, now),
-  now?: number,
-  last?: string,
-): Promise<{ count: number; published: PendingPublication[] }> {
-  const published: PendingPublication[] = [];
-  const entries = inRecordOrder(root, pendingPublications(root, true), last);
-  for (const entry of entries) {
-    try {
-      await reconcilePublication(root, entry, async item => {
-        await publish(item);
-      });
-    } catch (error) {
-      const failure = error instanceof Refusal ? { code: error.code, message: error.message }
-        : { code: 'JOB_PUBLISH_PENDING', message: 'project.json: host publication failed; restore the live host before rig-create job reconcile' };
-      failPublication(root, entry, failure);
-      const status = !isRecordResult(entry.result) && entry.result.selector?.kind === 'current'
-        ? `${resultLabel(entry.result)} for record ${entry.recordHash} is awaiting Review acknowledgment`
-        : `record ${entry.recordHash} remains pending`;
-      refuse('JOB_PUBLISH_PENDING', `project.json: ${status} (${failure.code}: ${failure.message}); run rig-create job reconcile after restoring the sources, or job close --retire-refused to archive failed publications and close without publishing them`);
-    }
-    published.push(entry);
-  }
-  return { count: entries.length, published };
-}
-
-/** Keep the requested publication's ID even if reconciliation advances the page head. */
-async function reconcileOpenPublication(
-  root: string, target: string, now: number, last?: string, startHost?: typeof startJobHost,
-) {
-  let publicationId: string | undefined;
-  const { published } = await reconcileLocked(root, entry =>
-    publishPending(entry, undefined, undefined, startHost, publication => {
-      if (entry.id === target) publicationId = publication.publicationId;
-    }, now), now, last);
-  if (publicationId === undefined) {
-    refuse('JOB_OUTBOX_INVALID', 'project.json: reconciliation did not acknowledge the requested publication; inspect the Review job and retry rig-create job open');
-  }
-  return { publicationId, others: pendingPublishedLines(published, target) };
-}
-
 function selectorResult(root: string, selector: CreateJobSelector, rigging = false): PendingPublication['result'] {
   if (selector.kind === 'draft') return draftPublicationResult(selector.id, rigging);
   if (selector.kind === 'current') return { path: CURRENT_LIVE_MANIFEST, selector };
   return { path: liveManifestPath(root, JSON.parse(readFileSync(join(root, 'project.json'), 'utf8')), selector.version), selector };
-}
-
-function selectorLabel(selector: CreateJobSelector): string {
-  if (selector.kind === 'draft') return `draft ${selector.id}`;
-  if (selector.kind === 'current') return `current ${selector.output}`;
-  return `${selector.kind} v${selector.version}`;
 }
 
 export async function openRecordPublication(root: string, host: JobOwnerHost, question: QuestionSelection | undefined, plan: boolean, now: number, git: JobOpenGitState = {}): Promise<string[]> {

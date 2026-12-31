@@ -3,13 +3,12 @@ import { readRequirements } from '@rig-c/parts/src/requirements.ts';
 import { requirementsDeclarationMoves, type BuildRequirements } from './next-requirements.ts';
 import { POST_REBUILD_COMPOSE_REFUSAL_GUIDANCE, verifyPostRebuildCompose, type PostRebuild } from './post-rebuild.ts';
 import { MESHES_WAYPOINT } from './meshes-bust.ts';
-import { type ComposeValueSpec } from './compose-value.ts';
 import { canWriteFromComposition, deriveFixedCompositionScene, isGeneratedCompositionScene, PARTS_SCENE_PATH } from './composition-writer.ts';
 import { composeTilesIdle } from './compose-wind.ts';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { literalFile } from './choices.ts';
 import { existsSync, readFileSync, withExternalCheckRead } from './check-reads.ts';
-import { currentFileBinding, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, matchesCurrentPartsAssembly, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_STEP, sha256, verifiedLegacyMotionProvenance, type RigPartsMembership } from './current.ts';
+import { currentFileBinding, currentRigConfigBinding, currentRigFileBinding, currentRigPhysicsConstraintCount, matchesCurrentPartsAssembly, outputRoot, partsConfigPath, partsPublicationTime, PHYSICS_PLAN_STEP, verifiedLegacyMotionProvenance, type RigPartsMembership } from './current.ts';
 import { ADOPTED_COMPOSE_BUILD, adoptedComposeBuildMatches } from './adopted-compose.ts';
 import { MOTION_LOOP_SEAM_POLICY_PATH, motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanFactsAt } from './motion-plan.ts';
@@ -36,6 +35,8 @@ import { layersBinding, readLayersExportSource, psdLayersBinding, wrapperLayersB
 import { retouchPathExists } from './next-parts-evidence.ts';
 import { currentOpenCommand, bustExclusionReason } from './next-current-open.ts';
 import { stagedBuild, hasStagedBuildCheck, projectConfig } from './next-staging.ts';
+import { compositionSceneVariant, stagedSeamInventory } from './next-composition-evidence.ts';
+import { DERIVED_LAYERS_SOURCE_MISMATCH } from './prepared-inputs.ts';
 
 export { producerHashMatches, optionCommand, emptyPlacementMove, OWNER_CHAT_COMMAND_FLAGS, OPEN_REVIEW_HOST, NEEDS_DIRECTION_PUBLICATION } from './next-move-commands.ts';
 export { candidateAdvance, previewAdvance, nextStageInOrder, stageSignedThrough, resolveLaggingAdvance, stagePlanMove } from './next-advance.ts';
@@ -261,7 +262,15 @@ export function currentBuildMove(dir: string, project: JsonObject, kind: 'parts'
       return true;
     });
     const retainedLayers = 'inputs/layers';
-    const full = [retainedLayers, 'derived/layers'].find(path => existsSync(join(dir, path, 'layers.json')));
+    const full = [retainedLayers, 'derived/layers'].find(path => retouchPathExists(dir, `${path}/layers.json`));
+    if (full) {
+      const manifest = `${full}/layers.json`;
+      try { literalFile(dir, manifest); }
+      catch {
+        return { role: 'agent', field, awaits: field, command: null,
+          act: `${DERIVED_LAYERS_SOURCE_MISMATCH}: Restore ${manifest} as a regular project file without symlinks before assembly.` };
+      }
+    }
     const plan = spec?.assemble;
     const head = isObject(plan) && asArray(plan.plan).some(part => Array.isArray(part) && part[1] === 'head');
     const headArg = head ? ` --head ${shellWord('<head-layers>')}` : '';
@@ -357,34 +366,6 @@ export function partsPublicationMoves(dir: string, membership: RigPartsMembershi
   }];
 }
 
-/** Snapshot only the seam evidence. The record writer inventories the full producer tree. */
-function stagedSeamInventory(dir: string, root: string, from: string, kind: 'motion' | 'direction'): Map<string, string> {
-  const inventory = new Map<string, string>();
-  function include(path: string): Buffer | undefined {
-    try {
-      const bytes = readFileSync(literalFile(dir, `${from}/${path}`));
-      inventory.set(`${root}/${path}`, sha256(bytes));
-      return bytes;
-    } catch { /* The seam reader reports missing or unreadable evidence. */ }
-  }
-  const framesRoot = kind === 'direction' ? 'check/idle_frames/' : '';
-  if (kind === 'direction') include(COMPOSE_CHECK_PATH);
-  const bytes = include(`${framesRoot}frames.json`);
-  if (!bytes) return inventory;
-  let frames: Json;
-  try { frames = JSON.parse(bytes.toString('utf8')); }
-  catch { return inventory; }
-  if (!isObject(frames)) return inventory;
-  for (const set of asArray(frames.sets)) {
-    if (!isObject(set) || typeof set.dir !== 'string' || !/^[^/\\:]+$/.test(set.dir) || set.dir === '.' || set.dir === '..') continue;
-    const path = `${framesRoot}${set.dir}`;
-    if (kind === 'motion' && !include(`${path}/loop-seam.json`)) continue;
-    include(`${path}/f0000.png`);
-    include(`${path}/loop-wrap.png`);
-  }
-  return inventory;
-}
-
 export const DIRECTION_INTENT_PATH = 'specs/direction/intent.json';
 export const directionIntentCommand = (dir: string) => `rig-create direction write ${shellWord(dir)} --file ${DIRECTION_INTENT_PATH}`;
 const COMPOSITION_ONLY_DIRECTION = 'Cite only citations.composition from the current post_composition pick. Use its selected duration for the looping take and seal the direction spec.';
@@ -393,34 +374,6 @@ export function canOfferCompositionWriter(project: JsonObject, item: Item | unde
   const current = isObject(project.current) ? project.current : undefined;
   const adoptedInputs = [current?.rig, current?.motion].some(output => isObject(output) && isObject(output.adopted));
   return !adoptedInputs && (!rebuild || rebuild.compositionOnly) && canWriteFromComposition(item);
-}
-
-function compositionSceneVariant(dir: string, project: JsonObject, choice: ComposeValueSpec, sealed: JsonObject | undefined,
-  resealingRebuiltRig = false) {
-  // An active seal identifies the source in use. Other retained inputs can coexist with it.
-  const path = sealed ? String(sealed.path) : PARTS_SCENE_PATH;
-  if (!sealed && !retouchPathExists(dir, path)) return 'absent';
-  try {
-    const bytes = sceneBytes(dir, path, 'SCENE_FILE_CHANGED');
-    const hash = sha256(bytes);
-    if (sealed && sealed.sha256 !== hash) return 'diverged';
-    if (sceneBinding(choice.camera_scene)) {
-      return choice.camera_scene.path === path && choice.camera_scene.sha256 === hash ? 'keyed' : 'diverged';
-    }
-    const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');
-    if (!model) return 'diverged';
-    if (resealingRebuiltRig && sealed && path === `specs/direction/composition-${hash}.scene.json`) {
-      // The retained generated scene binds the previous build. Keep its clipping choice when resealing.
-      const prior = directionJson(bytes, path);
-      const [character] = asArray(prior.characters);
-      return isObject(character) && character.canvas_clip === true ? 'clip' : 'fixed';
-    }
-    if (bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, false).bytes)) return 'fixed';
-    return bytes.equals(deriveFixedCompositionScene(dir, project, choice, model.path, true).bytes) ? 'clip' : 'diverged';
-  } catch (error) {
-    if (!(error instanceof DirectionError || error instanceof SceneError)) throw error;
-    return 'diverged';
-  }
 }
 
 function stagedGeneratedCompositionRun(dir: string, from: string, snapshots: Map<string, Buffer>): boolean {
@@ -561,7 +514,8 @@ export function currentPostOutputMove(dir: string, project: JsonObject, kind: 'm
   let sealedCompose: JsonObject | undefined;
   let sealedComposePath: string | undefined;
   const sceneVariant = (resealingRebuiltRig = false) => derivableChoice
-    && compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig);
+    && (!sealedCompose && !retouchPathExists(dir, PARTS_SCENE_PATH) ? 'absent'
+      : compositionSceneVariant(dir, project, derivableChoice, sealedCompose, resealingRebuiltRig));
   const pickedPlacement = () => {
     if (!derivableChoice || derivableChoice.camera_scene) return undefined;
     const model = currentRigFileBinding(project, 'check/build/skeleton.model.json');

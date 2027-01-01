@@ -107,7 +107,9 @@ test('#1737 a comment closure cannot rewrite ambiguous retained keys', () => {
   const { dir } = project;
   const sha = ingestComment(dir, buildCommentAct(dir, project));
   const file = join(dir, 'project.json');
-  const input = fs.readFileSync(file, 'utf8').replace('{', '{"comm\\u0065nts":[],');
+  const raw = fs.readFileSync(file, 'utf8');
+  expect(raw.startsWith('{')).toBe(true);
+  const input = `{"comm\\u0065nts":[],${raw.slice(1)}`;
   fs.writeFileSync(file, input);
   expect(() => commentCommand(['--close', '0', dir, '--act-sha256', sha, '--no-change', '--reason', 'Already fixed.'], testClock.now()))
     .toThrow(expect.objectContaining({ code: 'PROJECT_JSON_INVALID', message: `${file}: ${invalidJson}` }));
@@ -449,10 +451,12 @@ describe('review handoff and retained act audit', () => {
   });
 
   test('retained acts refuse a raw lone surrogate whose hash aliases the replacement character', () => {
-    const words = 'Accept \uD800';
+    const surrogate = String.fromCharCode(0xD800);
+    const replacement = String.fromCharCode(0xFFFD);
+    const words = `Accept ${surrogate}`;
     const actRecord = { ...act, value: { ...act.value, words } };
-    const bytes = JSON.stringify(actRecord).replace('\\ud800', '\uD800');
-    expect(jobHash(bytes)).toBe(jobHash(bytes.replace('\uD800', '\uFFFD')));
+    const bytes = JSON.stringify(actRecord).replace('\\ud800', surrogate);
+    expect(jobHash(bytes)).toBe(jobHash(bytes.replace(surrogate, replacement)));
     expect(reviewActFindings(numberedReceipt(bytes, actRecord).project)).toEqual([
       receiptFinding('act is not a JSON object', 'REVIEW_ACT_INVALID'),
     ]);

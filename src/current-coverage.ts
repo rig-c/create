@@ -1,33 +1,68 @@
-import {
-  type FileBinding, RUN_RECORD_NAME, outputRoot, hex64, literal, currentHash, regularProjectFile,
-  readBoundFileBytes,
-} from './current-inventory.ts';
-import { PARTS_MANIFEST, currentPartsManifestHash, producerOutputMatches, boundPartsManifest } from './current-assembly.ts';
-import { type PartsFile } from '@rig-c/parts/src/parts.ts';
+import type { PartsFile } from '@rig-c/parts/src/parts.ts';
 import { join, posix } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
-import { existsSync, readFileSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject, type Finding, type Step } from './check-context.ts';
 import { successfulBuildReportGates } from './build-report.ts';
-import { compareVersions, exactVersion } from './package-upgrades.ts';
-import { laterAcknowledgedPartsDisplay, retainedPartsPublications } from './job-outbox.ts';
-import { retainedPartsInputs } from './parts-check.ts';
-import { partsReplacementApi } from './record-replacement.ts';
-import { reviewedPartsAct } from './review-act.ts';
-import { validateRunRecord } from './run-record.ts';
-import { type Json, type JsonObject } from './templates.ts';
+import { asArray, isObject, type Finding, type Step } from './check-context.ts';
+import { existsSync, readFileSync, withExternalCheckRead } from './check-reads.ts';
+import { PARTS_MANIFEST, currentPartsManifestHash, producerOutputMatches, boundPartsManifest } from './current-assembly.ts';
+import {
+  PARTS_WRAPPER_PNGS_UNBOUND, RIG_BUILD_WRAPPER_PNGS_SINCE,
+  RIG_PARTS_MEMBERSHIP_CHANGED, RIG_PARTS_MEMBERSHIP_REPUBLISHED, RIG_PARTS_MANIFEST_REBUILT,
+  currentShapeFindings, currentFileBinding, currentRigFileBinding,
+} from './current-bindings.ts';
+import {
+  comparePartImages, priorPartsDisplay, RIG_PARTS_MEMBERSHIP_AGENT_REMEDY, RIG_PARTS_MEMBERSHIP_REMEDY,
+} from './current-coverage-membership.ts';
+import { retainedPathArgs } from './current-coverage-paths.ts';
+import { packedPhysicsCount, physicsPlanFinding } from './current-coverage-physics.ts';
+import { coverageRunReaders } from './current-coverage-runs.ts';
+import {
+  type FileBinding, RUN_RECORD_NAME, outputRoot, hex64, literal, currentHash, regularProjectFile, readBoundFileBytes,
+} from './current-inventory.ts';
 import {
   membershipDiff, type RetainedPartsComparison, type RigPartsMembership, displayedPartImages,
   servedPartsComparison, boundPartImages, publicationRelayed, laterPartsDisplayCoversRig,
   partsPublicationRelayRemedy,
 } from './current-parts-publication.ts';
-import {
-  PARTS_WRAPPER_PNGS_UNBOUND, RIG_BUILD_WRAPPER_PNGS_SINCE, RIG_PARTS_MEMBERSHIP_CHANGED,
-  RIG_PARTS_MEMBERSHIP_REPUBLISHED, RIG_PARTS_MANIFEST_REBUILT, currentShapeFindings, currentFileBinding,
-  currentRigFileBinding,
-} from './current-bindings.ts';
-import { assembleConfigPath, retainedPathArgs } from './current-coverage-paths.ts';
-import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
+import { laterAcknowledgedPartsDisplay, retainedPartsPublications } from './job-outbox.ts';
+import { compareVersions, exactVersion } from './package-upgrades.ts';
+import { retainedPartsInputs } from './parts-check.ts';
+import { partsReplacementApi } from './record-replacement.ts';
+import { reviewedPartsAct } from './review-act.ts';
+import { isBuildWrapperRole } from './run-record-spec.ts';
+import { validateRunRecord } from './run-record-validate.ts';
+import type { JsonObject } from './templates.ts';
+
+export {
+  PHYSICS_PLAN_STEP, PHYSICS_PLAN_PATH, PLANNED_RIG_PHYSICS_UNDECLARED,
+  PLANNED_RIG_PHYSICS_MISSING, PLANNED_RIG_PHYSICS_UNAVAILABLE,
+} from './current-coverage-physics.ts';
+
+const {
+  currentPartsRun, currentRigRun, currentDirectionRun, currentRigConfigBinding, partsConfigPath,
+  readCurrentPartsAssembleRun, retainedCheckPartsArg, rigConfigMatches,
+} = coverageRunReaders({
+  asArray, isObject, outputRoot, RUN_RECORD_NAME, readBoundFileBytes, hex64, literal, currentShapeFindings,
+});
+export { currentPartsRun, currentRigRun, currentDirectionRun, currentRigConfigBinding, partsConfigPath };
+
+export interface CurrentFindingInfo {
+  motionProvenance?: JsonObject;
+  now?: number;
+  partsMembership?: RigPartsMembership;
+  onPartsDisplayNotice?: (finding: Finding) => void;
+}
+
+/** Physics count attested by the bound Core report for the recorded rig's packed artifact. */
+export function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): number | undefined {
+  const binding = currentRigFileBinding(project, 'check/build-report.json');
+  const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
+  if (!bytes) return;
+  return packedPhysicsCount(bytes, successfulBuildReportGates);
+}
+
+export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Pick<Step, 'record'>, requireDeclaration: boolean): Finding | undefined {
+  return physicsPlanFinding(step.record.physics_required, requireDeclaration, () => currentRigPhysicsConstraintCount(dir, project));
+}
 
 export function partsWrapperPngWarning(dir: string, node: JsonObject, historical: boolean): Finding | undefined {
   const root = outputRoot('parts');
@@ -49,10 +84,9 @@ export function partsWrapperPngWarning(dir: string, node: JsonObject, historical
   }
   let run: JsonObject;
   try {
-    const raw = JSON.parse(bytes.toString('utf8')) as Json;
-    if (!isObject(raw) || raw.command !== 'assemble' || Object.hasOwn(raw, 'wrapper_pngs')) return;
     run = validateRunRecord(bytes, path, { specs: ['rig-run/1'], allowAssembleInputs: true }).record;
   } catch { return; }
+  if (run.command !== 'assemble' || Object.hasOwn(run, 'wrapper_pngs')) return;
   const hasWrapper = asArray(run.inputs).filter(isObject).some(input => {
     if ((input.role !== 'full' && input.role !== 'head') || typeof input.path !== 'string') return false;
     // New reports name the manifest relative to the original staging directory.
@@ -64,140 +98,6 @@ export function partsWrapperPngWarning(dir: string, node: JsonObject, historical
       && (namesManifest || binding.path === legacyManifest));
   });
   if (hasWrapper) return warning;
-}
-
-/** Physics count attested by the bound Core report for the recorded rig's packed artifact. */
-export function currentRigPhysicsConstraintCount(dir: string, project: JsonObject): number | undefined {
-  const binding = currentRigFileBinding(project, 'check/build-report.json');
-  const bytes = binding && readBoundFileBytes(dir, binding.path, binding.sha256);
-  if (!bytes) return;
-  try {
-    const gates = successfulBuildReportGates(bytes);
-    checkNoDuplicateKeys(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
-    const [gate, ...others] = gates.filter(gate => gate.atlas === 'packed');
-    if (!isObject(gate?.stats) || others.length > 0) return;
-    const count = gate.stats.physicsConstraints;
-    if (typeof count === 'number' && Number.isInteger(count) && count >= 0) return count;
-  } catch { return undefined; }
-}
-
-export const PHYSICS_PLAN_STEP = 'constraints';
-export const PHYSICS_PLAN_PATH = `plan.steps[${PHYSICS_PLAN_STEP}].physics_required`;
-export const PLANNED_RIG_PHYSICS_UNDECLARED = 'PLANNED_RIG_PHYSICS_UNDECLARED';
-export const PLANNED_RIG_PHYSICS_MISSING = 'PLANNED_RIG_PHYSICS_MISSING';
-export const PLANNED_RIG_PHYSICS_UNAVAILABLE = 'PLANNED_RIG_PHYSICS_UNAVAILABLE';
-
-export function plannedRigPhysicsFinding(dir: string, project: JsonObject, step: Pick<Step, 'record'>, requireDeclaration: boolean): Finding | undefined {
-  const required = step.record.physics_required;
-  const path = PHYSICS_PLAN_PATH;
-  if (requireDeclaration && typeof required !== 'boolean') {
-    return { code: PLANNED_RIG_PHYSICS_UNDECLARED, path,
-      message: `${path}: the completed constraints step needs an explicit boolean. Use rig-create plan revise constraints with --physics-required or --no-physics-required to match the plan.` };
-  }
-  if (required !== true) return;
-  const count = currentRigPhysicsConstraintCount(dir, project);
-  if (count === undefined && requireDeclaration) {
-    return { code: PLANNED_RIG_PHYSICS_UNAVAILABLE, path,
-      message: `${path}: the recorded rig has no verifiable physics constraint count in its successful packed Core build report. Check and record a rig with that report.` };
-  }
-  if (count !== 0) return;
-  return { code: PLANNED_RIG_PHYSICS_MISSING, path,
-    message: `${path}: the recorded rig's packed Core build report counts zero physics constraints. Build and record the rig with physics constraints, or use rig-create plan revise constraints --no-physics-required if the plan changes.` };
-}
-
-/** The assemble receipt for this Parts record. Replacement receipts use a different contract. */
-export function currentPartsRun(dir: string, parts: JsonObject): { path: string; record: JsonObject } | undefined {
-  if (parts.replacement !== undefined) return;
-  return readCurrentPartsAssembleRun(dir, parts);
-}
-
-function readCurrentPartsAssembleRun(dir: string, parts: JsonObject): { path: string; record: JsonObject } | undefined {
-  const path = `${outputRoot('parts')}/${RUN_RECORD_NAME}`;
-  if (parts.adopted !== undefined || !isObject(parts.run) || parts.run.path !== path) return;
-  const bytes = readBoundFileBytes(dir, path, parts.run.sha256);
-  if (!bytes) return;
-  try {
-    const { record } = validateRunRecord(bytes, path, { specs: ['rig-run/1'], allowAssembleInputs: true });
-    if (record.command === 'assemble' && Array.isArray(record.inputs)) return { path, record };
-  } catch { return undefined; }
-}
-
-/** The canonical rig writer's primary Parts run, verified against its recorded file identity. */
-export function currentRigRun(root: string, project: JsonObject): { path: string; record: JsonObject } | undefined {
-  const rig = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(rig) || rig.adopted !== undefined || !isObject(rig.run) || currentShapeFindings('rig', rig, project).length) return undefined;
-  const { path, sha256: digest } = rig.run;
-  const split = path === 'outputs/rig/run.json';
-  if (!split && path !== 'outputs/rig/build-run.json') return undefined;
-  const bytes = readBoundFileBytes(root, path, digest);
-  if (!bytes) return undefined;
-  try {
-    const specs = split ? ['rig-run/1'] as const : ['rig-run/2', 'rig-run/3'] as const;
-    const { record } = validateRunRecord(bytes, path, { specs });
-    if (record.command === (split ? 'rig' : 'build')) return { path, record };
-  } catch { return undefined; }
-}
-
-// Parts src/scene.ts runs check under check/. Parts src/check.ts puts the
-// packed build in build/ and the idle render in idle_frames/.
-const DIRECTION_RUN_RECEIPTS = [
-  { relative: 'check/build/run.json', spec: 'rigc-run/1', command: 'build' },
-  { relative: 'check/idle_frames/render-run.json', spec: 'rigc-run/2', command: 'render' },
-] as const;
-
-/** The latest timestamped build or render receipt from the recorded compose output inventory. */
-export function currentDirectionRun(dir: string, direction: JsonObject): { path: string; record: JsonObject } | undefined {
-  if (direction.adopted !== undefined) return;
-  const files = asArray(direction.files).filter(isObject);
-  let latest: { path: string; record: JsonObject } | undefined;
-  let latestFinish = -Infinity;
-  for (const { relative, spec, command } of DIRECTION_RUN_RECEIPTS) {
-    const path = `${outputRoot('direction')}/${relative}`;
-    const binding = files.find(file => file.path === path);
-    if (!binding) continue;
-    const bytes = readBoundFileBytes(dir, path, binding.sha256);
-    if (!bytes) continue;
-    try {
-      const { record } = validateRunRecord(bytes, path, { specs: [spec] });
-      const finish = Date.parse(String(record.finished_at));
-      if (record.command === command && finish > latestFinish) {
-        latest = { path, record };
-        latestFinish = finish;
-      }
-    } catch { continue; }
-  }
-  return latest;
-}
-
-function rigConfigMatches(rig: JsonObject, digest: string): { path: string; index: number }[] {
-  return asArray(rig.built_from).flatMap((entry, index) =>
-    isObject(entry) && entry.sha256 === digest && literal(entry.path) ? [{ path: entry.path, index }] : []);
-}
-
-/** The exact config seal recorded by `record rig`. Callers verify the live config file separately. */
-export function currentRigConfigBinding(root: string, project: JsonObject): { path: string; sha256: string } | undefined {
-  const run = currentRigRun(root, project)?.record;
-  const rig = isObject(project.current) ? project.current.rig : undefined;
-  if (!isObject(rig) || !isObject(run?.config) || !hex64(run.config.sha256)) return undefined;
-  const sha256 = run.config.sha256;
-  // Older writers accepted byte-identical --config aliases. The original --from is not retained,
-  // so the run's relative path cannot resolve a tie in built_from.
-  const [match, ...others] = rigConfigMatches(rig, sha256);
-  if (match !== undefined && others.length === 0) return { path: match.path, sha256 };
-}
-
-function retainedCheckPartsArg(dir: string, rig: JsonObject): string | undefined {
-  const path = 'outputs/rig/check/check-run.json';
-  const file = asArray(rig.files).filter(isObject).find(entry => entry.path === path);
-  if (!file) return undefined;
-  const bytes = readBoundFileBytes(dir, path, file.sha256);
-  if (!bytes) return undefined;
-  try {
-    const { record } = validateRunRecord(bytes, path, { specs: ['rig-run/2'] });
-    if (record.command !== 'check') return undefined;
-    const args = retainedPathArgs(record.argv, ['--parts']);
-    if (args.length === 1) return ` Retained check argv in ${path} names ${args[0]} (relative to the check output directory).`;
-  } catch { return undefined; }
 }
 
 function assembledPartsBinding(dir: string, parts: JsonObject): FileBinding | undefined {
@@ -233,33 +133,15 @@ function reviewedPartImages(
   };
   const consumed = boundPartImages(manifest, consumedFile);
   if (!consumed) return;
-  // A comment on the matching new display does not replace the relayed words.
-  if (prior?.reviewed && isDeepStrictEqual(prior.images, consumed)) {
-    const earlier = reviewedPartsAct(project, PARTS_MANIFEST, act => {
-      const images = act.source.parts && displayedPartImages(act.source.parts);
-      return !!images && !isDeepStrictEqual(images, consumed);
-    });
-    const earlierParts = earlier?.source.parts;
-    const earlierImages = earlierParts && displayedPartImages(earlierParts);
-    if (earlier && earlierParts && earlierImages) {
-      prior = { reviewed: earlier, images: earlierImages, manifestSha: earlierParts.manifest.sha256 };
-    }
-  }
-  if (!prior?.reviewed || isDeepStrictEqual(prior.images, consumed)) {
-    const served = servedPartsComparison(dir, consumed);
-    if (served && (!prior || !isDeepStrictEqual(served.images, consumed))) prior = served;
-  }
+  prior = priorPartsDisplay(dir, project, PARTS_MANIFEST, consumed, prior, {
+    displayedPartImages, servedPartsComparison, reviewedPartsAct,
+  });
   if (!prior) return;
-  const { reviewed, served, images: shown, manifestSha } = prior;
-  const { added, removed } = membershipDiff([...shown.keys()], [...consumed.keys()]);
-  const changed = [...shown].flatMap(([name, digest]) => consumed.has(name) && consumed.get(name) !== digest ? [name] : []).sort();
-  const reference = reviewed ? 'the older retained Parts display'
-    : served ? `the retained Parts publication ${served.publicationId}` : 'the recorded current Parts assembly';
-  const hashes = `${reviewed ? 'the owner saw' : `${reference} binds`} Parts manifest ${manifestSha} and the recorded rig consumed ${built.sha256}.`;
+  const { reviewed, served, manifestSha } = prior;
+  const { reference, hashes, count, changes } = comparePartImages(prior, consumed, built.sha256, membershipDiff);
   const legacyClearance = !!reviewed && built.sha256 === assembled.sha256
     && laterAcknowledgedPartsDisplay(dir, reviewed.jobId, reviewed.publicationId, project);
-  if (added.length || removed.length || changed.length) {
-    const changes = `Added (${added.length}): ${JSON.stringify(added)}. Removed (${removed.length}): ${JSON.stringify(removed)}. Changed pixels (${changed.length}): ${JSON.stringify(changed)}.`;
+  if (changes) {
     const publications = laterPartsDisplayCoversRig(dir, project, parts, prior, assembled, built, consumed, info?.now);
     const cleared = publications.find(receipt => publicationRelayed(project, parts, receipt, info?.now));
     if (cleared) {
@@ -277,7 +159,6 @@ function reviewedPartImages(
     const agentOnly = !publication && !reviewed && !served && !partsShownToOwner(dir, project);
     const guidance = publication ? partsPublicationRelayRemedy(publication)
       : agentOnly ? RIG_PARTS_MEMBERSHIP_AGENT_REMEDY : RIG_PARTS_MEMBERSHIP_REMEDY;
-    const count = reviewed ? `Reviewed ${shown.size} parts` : served ? `Published ${shown.size} parts` : `Recorded current Parts has ${shown.size} parts`;
     const finding: Finding = {
       code: RIG_PARTS_MEMBERSHIP_CHANGED, path: 'current.rig',
       message: `current.rig: ${hashes} ${count}; the rig consumed ${consumed.size}. ${changes} ${guidance}`,
@@ -306,10 +187,6 @@ function partsShownToOwner(dir: string, project: JsonObject): boolean {
     || asArray(project.signoffs).some(row => isObject(row) && row.parts_publication !== undefined)
     || reviewedPartsAct(project, PARTS_MANIFEST) !== undefined;
 }
-
-const RIG_PARTS_MEMBERSHIP_AGENT_REMEDY = 'No Parts publication exists, so the agent repairs this without owner words: record the Parts the rig was built from with rig-create record parts, or rebuild the rig from the recorded Parts and record it with rig-create record rig.';
-
-const RIG_PARTS_MEMBERSHIP_REMEDY = "To keep the earlier Parts, rebuild from that set. To use changed Parts, verify the rig's bound images, record matching Parts, publish with rig-create job open --current parts, run rig-create structure-snapshot, then relay the owner's words with rig-create signoff parts-review --parts-publication before recording or advancing.";
 
 function splitRigConsumesParts(dir: string, parts: JsonObject, rig: JsonObject | undefined, run: JsonObject, rigRoot: string, model?: FileBinding): boolean {
   const input = run.parts_input;
@@ -369,24 +246,6 @@ function rigPartsMembershipWarning(
   return finding;
 }
 
-/** Classify wrapper coverage on an already validated build receipt. */
-export function rigBuildWrapperPngCoverage(
-  run: JsonObject, receiptPath: string, recordedAt: string,
-): { finding: Finding; refusal: boolean } | undefined {
-  if (run.spec !== 'rig-run/3' || run.command !== 'build' || Object.hasOwn(run, 'wrapper_pngs')) return;
-  const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
-    /^(?:alt\[\d+\]\.)?(?:full|head)$/.test(String(input.role)) && posix.basename(String(input.path)) === 'layers.json');
-  if (wrappers.length === 0) return;
-  const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
-  const refusal = !(Date.parse(recordedAt) < Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE));
-  const path = 'current.rig.run';
-  const guidance = refusal
-    ? `Rigs recorded from ${RIG_BUILD_WRAPPER_PNGS_SINCE} require the leaf PNG inventory.`
-    : 'rig-create next can offer optional replay with a complete rig-run/3 recipe, matching manifest bindings, and a Parts producer that stamps the leaf PNGs. The old receipt cannot attest the historical leaf bytes.';
-  return { refusal, finding: { code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path,
-    message: `${path}: ${receiptPath} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. ${guidance}` } };
-}
-
 /** Inspect the checked staging tree for next without installing it or writing a record. */
 export function stagedRigPartsMembership(dir: string, project: JsonObject, now: number): RigPartsMembership | undefined {
   const parts = isObject(project.current) ? project.current.parts : undefined;
@@ -405,6 +264,25 @@ export function stagedRigPartsMembership(dir: string, project: JsonObject, now: 
     rigPartsMembershipWarning(dir, project, undefined, parts, record, info, root);
     return info.partsMembership;
   } catch { return undefined; }
+}
+
+/** Classify wrapper coverage on an already validated build receipt. */
+export function rigBuildWrapperPngCoverage(
+  run: JsonObject, receiptPath: string, recordedAt: string,
+): { finding: Finding; refusal: boolean } | undefined {
+  if (run.spec !== 'rig-run/3' || run.command !== 'build' || Object.hasOwn(run, 'wrapper_pngs')) return;
+  const wrappers = asArray(run.inputs).filter(isObject).filter(input =>
+    typeof input.role === 'string' && isBuildWrapperRole(input.role)
+    && typeof input.path === 'string' && posix.basename(input.path) === 'layers.json');
+  if (wrappers.length === 0) return;
+  const names = wrappers.map(input => `${input.role} ${input.path}`).join(', ');
+  const refusal = !(Date.parse(recordedAt) < Date.parse(RIG_BUILD_WRAPPER_PNGS_SINCE));
+  const path = 'current.rig.run';
+  const guidance = refusal
+    ? `Rigs recorded from ${RIG_BUILD_WRAPPER_PNGS_SINCE} require the leaf PNG inventory.`
+    : 'rig-create next can offer optional replay with a complete rig-run/3 recipe, matching manifest bindings, and a Parts producer that stamps the leaf PNGs. The old receipt cannot attest the historical leaf bytes.';
+  return { refusal, finding: { code: 'RIG_BUILD_WRAPPER_PNGS_UNBOUND', path,
+    message: `${path}: ${receiptPath} binds wrapper manifests (${names}) without producer hashes for their leaf PNGs. Rebuild with a rig-parts version that reports wrapper_pngs, then run rig-create record rig. ${guidance}` } };
 }
 
 export function rigInputCoverageWarnings(
@@ -439,7 +317,7 @@ export function rigInputCoverageWarnings(
       message: `${at}: ${evidence} a rig-run/2 build at ${runPath} without producer input hashes.${inputs} Run rig-parts build with a version that emits rig-run/3 inputs, then run rig-create record rig. Historical payload equality after rebuilding is unverified. rig-create next can offer optional build and record moves from the complete bound original receipt and literal current inputs. If evidence is missing, recover the recipe and verify the inputs before rebuilding.` });
   }
 
-  const coverage = primary && rigBuildWrapperPngCoverage(primary.record, primary.path, String(rig.at));
+  const coverage = primary && typeof rig.at === 'string' && rigBuildWrapperPngCoverage(primary.record, primary.path, rig.at);
   if (coverage) (coverage.refusal ? refusals : warnings).push(coverage.finding);
 
   if (isObject(run?.config) && hex64(run.config.sha256)) {
@@ -451,23 +329,4 @@ export function rigInputCoverageWarnings(
         message: `${path}: rows ${rows} share the bound rig run's config SHA-256, so Review publishes the rig without chest landmark seeds. Rebuild and run rig-create record rig with a uniquely identifiable producer config binding to publish the seeds. For a split rig, rig-create next can offer optional rig/check/record replay when the tied rows repeat the exact same path and the rest of the recipe is verified. Distinct tied paths require the operator to identify the producer config. After disambiguation, a separate OUTPUT_STALE finding can offer a replay command.` });
     }
   }
-}
-
-/**
- * Identify the `current.parts.built_from` entry that `record parts` bound from `--config`:
- * `record parts` verifies `sha256(config) === run.config.sha256` before sorting `built_from`,
- * and disambiguates any hash tie by excluding the assemble `run.inputs[]` paths.
- */
-export function partsConfigPath(dir: string, node: JsonObject): string | undefined {
-  const run = currentPartsRun(dir, node)?.record;
-  if (!isObject(run?.config) || typeof run.config.sha256 !== 'string') return undefined;
-  return assembleConfigPath(run.config.sha256, asArray(node.built_from).filter(isObject),
-    Array.isArray(run.inputs) ? run.inputs.filter(isObject) : undefined);
-}
-
-export interface CurrentFindingInfo {
-  motionProvenance?: JsonObject;
-  now?: number;
-  partsMembership?: RigPartsMembership;
-  onPartsDisplayNotice?: (finding: Finding) => void;
 }

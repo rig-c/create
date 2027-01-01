@@ -25,31 +25,27 @@ import { matchesOwnerChatQuote } from './owner-chat.ts';
  *   direction call and needs a citation, and it cites a post item (or a
  *   framing answer), never a rig waypoint.
  */
-import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from './check-reads.ts';
-import { relative, resolve, sep } from 'node:path';
-
 import { answered, asArray, asString, collectionQuestion, isDecision, isObject, itemFor, type Ctx, type Item } from './check.ts';
 import type { PartsSections } from './parts-sections.ts';
+import { readConfigSections, readProvenanceFile, type ConfigRead } from './provenance-config-read.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { SECTION_PLACEMENT, WAYPOINT_ASKS } from './waypoints.ts';
 import { currentStepPlan, planStepOfGuide } from './stages.ts';
+
+export type { ConfigRead } from './provenance-config-read.ts';
 
 /** A silent question its step plan covers rests on the plan: a delegated entry, or a quote of the plan's text. */
 function stepPlanCites(ctx: Ctx, item: Item, delegated: boolean, quote: string | null): boolean {
   const plan = currentStepPlan(ctx.project, planStepOfGuide(item.id, item.kind === 'post'));
   if (plan === undefined) return false;
   if (delegated) return true;
-  if (quote === null || quote === '' || typeof plan.path !== 'string') return false;
-  try { return readFileSync(resolve(ctx.dir, plan.path), 'utf8').replace(/\s+/g, ' ').includes(quote.replace(/\s+/g, ' ')); } catch { return false; }
+  if (quote === null || quote.trim() === '' || typeof plan.path !== 'string') return false;
+  try {
+    const bytes = readProvenanceFile(ctx.dir, plan.path);
+    return bytes !== undefined && new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+      .replace(/\s+/g, ' ').includes(quote.replace(/\s+/g, ' '));
+  } catch { return false; }
 }
-
-/** How the version's section list was obtained. */
-export type ConfigRead =
-  | 'verified' // the config file was read and its hash matched; its keys are the sections
-  | 'absent' // no file at provenance.config.path under the project; the listed sections were checked
-  | 'changed' // the file is there but its hash differs; the listed sections were checked
-  | 'unreadable'; // the file is there but is not a JSON object, or the path leaves the project
 
 export interface ProvenanceSummary {
   readonly version: string;
@@ -64,14 +60,6 @@ function versionLabel(v: JsonObject, index: number): string {
   return typeof v.n === 'number' ? `versions[v${v.n}]` : `versions[${index}]`;
 }
 
-function sha256(file: string): string | null {
-  try {
-    return createHash('sha256').update(readFileSync(file)).digest('hex');
-  } catch {
-    return null; // a directory or an unreadable file: reported as `unreadable`, never a crash
-  }
-}
-
 /**
  * A top-level key parts reads nothing from: a record (`x-` and at least one
  * character more, any JSON) or an annotation (`note` or `<name>_note`, holding
@@ -83,36 +71,6 @@ function sha256(file: string): string | null {
 function isAnnotationOrRecord(key: string, value: unknown): boolean {
   if (key.length > 2 && key.startsWith('x-')) return true;
   return (key === 'note' || key.endsWith('_note')) && typeof value === 'string';
-}
-
-/**
- * Reads the config's top-level keys when the file is the one the version was
- * built from, leaving out the keys `skip` is true for (a rig config's records
- * and annotations).
- */
-function readConfigSections(
-  dir: string,
-  config: Json | undefined,
-  skip: (key: string, value: unknown) => boolean = () => false,
-): { read: ConfigRead; path: string | null; sections: string[] | null; document?: JsonObject } {
-  const path = isObject(config) ? asString(config.path) : null;
-  if (path === null) return { read: 'absent', path: null, sections: null };
-  const file = resolve(dir, path);
-  const rel = relative(dir, file);
-  if (rel === '' || rel.startsWith('..') || rel.startsWith(sep)) return { read: 'unreadable', path, sections: null };
-  if (!existsSync(file)) return { read: 'absent', path, sections: null };
-  const expected = isObject(config) ? asString(config.sha256) : null;
-  const actual = sha256(file);
-  if (actual === null) return { read: 'unreadable', path, sections: null };
-  if (expected === null || actual !== expected) return { read: 'changed', path, sections: null };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return { read: 'unreadable', path, sections: null };
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { read: 'unreadable', path, sections: null };
-  return { read: 'verified', path, document: parsed as JsonObject, sections: Object.entries(parsed).filter(([k, v]) => !skip(k, v)).map(([k]) => k) };
 }
 
 /**
@@ -206,13 +164,14 @@ function checkCitationAsks(ctx: Ctx, item: Item, raw: JsonObject, path: string):
     }
     return;
   }
-  if (!Array.isArray(raw.asks) || raw.asks.length === 0 || raw.asks.some((id) => typeof id !== 'string' || id === '')
+  if (!Array.isArray(raw.asks) || raw.asks.length === 0 || Array.from(raw.asks).some((id) => typeof id !== 'string' || id === '')
     || new Set(raw.asks).size !== raw.asks.length) {
     ctx.refusals.push({ code: 'CITATION_ASKS_MALFORMED', path, message: `${path}: guide '${item.id}' needs asks as a nonempty list of unique ask ids; name each recorded ask once` });
     return;
   }
+  const asks = Object.hasOwn(WAYPOINT_ASKS, item.id) ? WAYPOINT_ASKS[item.id] : undefined;
   for (const id of raw.asks as string[]) {
-    if (!(item.kind !== 'waypoint' && id === item.id) && !WAYPOINT_ASKS[item.id]?.some((ask) => ask.id === id)) {
+    if (!(item.kind !== 'waypoint' && id === item.id) && !asks?.some((ask) => ask.id === id)) {
       ctx.refusals.push({ code: 'CITATION_ASK_UNKNOWN', path, message: `${path}: guide '${item.id}' has no ask '${id}'; choose an id from its waypoint asks` });
       continue;
     }
@@ -261,8 +220,8 @@ export function checkEntry(ctx: Ctx, kind: 'rig' | 'post', path: string, raw: Js
     ctx.refusals.push({ code: 'CITATION_GUIDE_UNKNOWN', path, message: `${named}: cites '${guide}', which is no framing, waypoint or post item of this interview` });
     return;
   }
-  if (!answered(item.state) && item.state.state === 'silent' && stepPlanCites(ctx, item, delegated, quote)) return;
-  if (!answered(item.state)) {
+  const planCites = item.state.state === 'silent' && stepPlanCites(ctx, item, delegated, quote);
+  if (!answered(item.state) && !planCites) {
     ctx.refusals.push({ code: 'CITATION_GUIDE_SILENT', path, message: `${named}: cites '${guide}', which has no answer (${item.path} is ${item.state.state})` });
     return;
   }
@@ -270,6 +229,7 @@ export function checkEntry(ctx: Ctx, kind: 'rig' | 'post', path: string, raw: Js
     ctx.refusals.push({ code: 'CITATION_WRONG_PHASE', path, message: `${named}: a post version cites rig waypoint '${guide}'; a post config section rests on a post item (or a framing answer) — rig feedback makes a new rig version` });
     return;
   }
+  if (planCites) return;
   checkCitationAsks(ctx, item, raw, path);
   if (quote !== null && quote !== '') {
     const candidates = sentences(item, ctx);
@@ -312,7 +272,9 @@ export function checkProvenance(ctx: Ctx, parts: PartsSections | null): Provenan
     }
     const cited = prov.sections;
     // A rig config's records and annotations are not sections and need no citation; a section parts or the table knows is kept.
-    const read = readConfigSections(ctx.dir, prov.config, kind === 'rig' ? (k, val) => !known.has(k) && isAnnotationOrRecord(k, val) : undefined);
+    const config = isObject(prov.config) ? prov.config : {};
+    const read = readConfigSections(ctx.dir, asString(config.path), asString(config.sha256),
+      kind === 'rig' ? (key, value) => !known.has(key) && isAnnotationOrRecord(key, value) : undefined);
     const sections = kind === 'post' && isObject(prov.direction) ? ['camera', 'timing'] : read.sections ?? Object.keys(cited);
     summaries.push({ version: label, kind, config_path: read.path, config: read.read, sections });
     if (read.read === 'changed') {
@@ -331,11 +293,12 @@ export function checkProvenance(ctx: Ctx, parts: PartsSections | null): Provenan
         }
         continue;
       }
-      entries.forEach((e, i) => {
-        const item = isObject(e) && typeof e.guide === 'string' ? itemFor(ctx, e.guide) : undefined;
-        if (kind === 'post' && isObject(prov.direction) && fixedNotApplicableCamera(section, item, e, read.document)) return;
-        checkEntry(ctx, kind, `${path}[${i}]`, e);
-      });
+      for (const [i, entry] of entries.entries()) {
+        const item = isObject(entry) && typeof entry.guide === 'string' ? itemFor(ctx, entry.guide) : undefined;
+        if (kind === 'post' && isObject(prov.direction) && isObject(entry) && entry.quote !== ''
+          && fixedNotApplicableCamera(section, item, entry, read.document)) continue;
+        checkEntry(ctx, kind, `${path}[${i}]`, entry ?? null);
+      }
     }
     // A citation under a key the config listing skipped (a record or annotation) is still no section.
     if (kind === 'rig') {

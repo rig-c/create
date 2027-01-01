@@ -3,7 +3,6 @@ import { DIRECTION_COMPOSE_SPEC, isTiledTimingCitation, validateComposeDirection
 import { fixedNotApplicableCamera } from './direction-citation.ts';
 import { assembleOnlyDraftPath, assembleOnlyDraftTarget, assembleOnlyVersionFinding, draftRigRequired } from './draft-layout.ts';
 /** Create owns these authored camera/timing bytes. No renderer or external producer runs here. */
-import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
@@ -16,13 +15,19 @@ import { latestAccepted, readVersions } from './review.ts';
 import { stepHash } from './step-hash.ts';
 import { structurePathIsIgnored } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
+import {
+  closed, DIRECTION_SCENE_SPEC, DIRECTION_SPEC, DirectionError, directionContract, directionFail,
+  directionHash, directionJson, directionPath, hex, objects, positiveInt, validateNumberedDirectionShape,
+} from './direction-numbered-document.ts';
 
-export const DIRECTION_SPEC = 'rig-create/direction@1';
-export const DIRECTION_SCENE_SPEC = 'rig-create/direction@2';
+export {
+  closed, DIRECTION_CONTRACT, DIRECTION_SCENE_SPEC, DIRECTION_SPEC, DirectionError, directionContract,
+  directionFail, directionHash, directionJson, directionPath, hex, objects,
+} from './direction-numbered-document.ts';
+
 const CURRENT_DIRECTION_SCHEMA = 'rig-create/direction@4';
 /** Landing day at 00:00Z; earlier direction@1 posts WARN. */
 export const DIRECTION_SCENE_SINCE = '2026-11-08T00:00:00Z';
-export const DIRECTION_CONTRACT = 'rig-create/direction-contract@1';
 export const DIRECTION_PATCH_SINCE = '2026-11-19T00:00:00Z';
 export const DIRECTION_CORRECTION_SPEC = 'rig-create/correction@2';
 export function directionPatchLegacyFinding(path: string): Finding {
@@ -32,25 +37,11 @@ export function directionPatchLegacyFinding(path: string): Finding {
     message: `${path}: historical direction-patch binding predates ${DIRECTION_PATCH_SINCE}; preserve the historical record without reopening the patch file, and author future direction changes on the current path with rig-create direction write [<dir>] --file <intent.json> and rig-create record direction --from <compose out> --direction specs/direction/direction.json`,
   };
 }
-export const directionHash = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex');
-export const directionPath = (n: number): string => `evidence/direction/v${n}.json`;
-export const objects = (v: Json | undefined): JsonObject[] => asArray(v).filter(isObject);
-export const hex = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
-export const closed = (v: unknown, required: string[], optional: string[] = []): v is JsonObject => isObject(v as Json) && required.every(k => k in (v as JsonObject)) && Object.keys(v as JsonObject).every(k => required.includes(k) || optional.includes(k));
-const positiveInt = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0;
-const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-export class DirectionError extends Error {
-  constructor(readonly code: string, readonly path: string, why: string,
-    remedy = 'retain the source bytes, correct this record and retry direction check') {
-    super(`${path}: ${why}; ${remedy}`);
-  }
-}
-export function directionFail(code: string, path: string, why: string): never { throw new DirectionError(code, path, why); }
 export function directionFinding(e: DirectionError): Finding { return { code: e.code, path: e.path, message: e.message }; }
 export function directionBytes(dir: string, path: string): Buffer { return retainedBytes(dir, path, false); }
 function retainedBytes(dir: string, path: string, boundOutput: boolean): Buffer {
   try {
-    if (isAbsolute(path) || path.includes('\\') || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('literal project-relative POSIX path required');
+    if (isAbsolute(path) || path.includes('\\') || Buffer.from(path).toString('utf8') !== path || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('literal project-relative POSIX path required');
     if (!boundOutput && structurePathIsIgnored(dir, path) && !/^derived\/review\/v[1-9][0-9]*\/out\/check\/build\/skeleton\.model\.json$/.test(path)) {
       throw new DirectionError('DIRECTION_FILE', path, 'path is ignored',
         'copy the source to a retained folder such as evidence/direction-src/ and retry with the new project-relative path');
@@ -93,10 +84,6 @@ export function boundDirectionBytes(dir: string, binding: Json | undefined): Buf
   if (directionHash(bytes) !== binding.sha256) directionFail('DIRECTION_HASH', String(binding.path), 'bytes differ from declared SHA256');
   return bytes;
 }
-export function directionJson(bytes: Uint8Array, path: string): JsonObject {
-  try { const v: Json = JSON.parse(Buffer.from(bytes).toString('utf8')); if (!isObject(v)) throw Error('object required'); return v; }
-  catch { return directionFail('DIRECTION_SCHEMA', path, 'JSON object required'); }
-}
 export function directionVersion(project: JsonObject, n: Json | undefined): JsonObject {
   const draft = assembleOnlyDraftTarget(project, n);
   if (draft) {
@@ -107,46 +94,10 @@ export function directionVersion(project: JsonObject, n: Json | undefined): Json
   if (!positiveInt(n) || found.length !== 1) directionFail('DIRECTION_VERSION', 'versions', 'post version must exist uniquely');
   return found[0] as JsonObject;
 }
-export function directionContract(project: JsonObject, now: number): JsonObject | null {
-  const value = project.direction_contract;
-  if (value === undefined) return null;
-  if (!closed(value, ['schema', 'adopted_at', 'grandfathered_posts']) || value.schema !== DIRECTION_CONTRACT || typeof value.adopted_at !== 'string' || !/Z$/.test(value.adopted_at) || !Number.isFinite(Date.parse(value.adopted_at)) || Date.parse(value.adopted_at) > now || !Array.isArray(value.grandfathered_posts) || value.grandfathered_posts.some((n,i,a) => !positiveInt(n) || i > 0 && Number(a[i-1]) >= Number(n))) directionFail('DIRECTION_CONTRACT_INVALID', 'direction_contract', 'invalid explicit adoption');
-  for (const n of value.grandfathered_posts as Json[]) {
-    const v = objects(project.versions).filter(v => v.n === n);
-    if (v.length !== 1 || v[0]?.kind !== 'post' || typeof v[0].at !== 'string' || Date.parse(v[0].at) > Date.parse(String(value.adopted_at))) directionFail('DIRECTION_CONTRACT_INVALID', 'direction_contract.grandfathered_posts', 'grandfathered posts must be existing pre-adoption posts');
-  }
-  return value;
-}
 export function validateDirectionShape(doc: JsonObject, path = 'direction'): void {
   if (doc.schema === DIRECTION_COMPOSE_SPEC) return validateComposeDirectionShape(doc, path);
+  validateNumberedDirectionShape(doc, path);
   const bad = (why: string): never => directionFail('DIRECTION_SCHEMA', path, why);
-  const scene = doc.schema === DIRECTION_SCENE_SPEC;
-  if (!closed(doc, ['schema','rig','take','camera','timing','citations', ...(scene ? ['scene'] : [])]) || ![DIRECTION_SPEC, DIRECTION_SCENE_SPEC].includes(String(doc.schema))) bad('expected closed direction@1 or direction@2');
-  if (scene && (!closed(doc.scene, ['n', 'path', 'sha256']) || !positiveInt(doc.scene.n) || typeof doc.scene.path !== 'string' || !hex(doc.scene.sha256))) bad('scene requires n, path and raw-byte sha256');
-  if (!closed(doc.rig, ['version','model']) || !positiveInt(doc.rig.version) || !closed(doc.rig.model,['path','sha256']) || typeof doc.rig.model.path !== 'string' || !hex(doc.rig.model.sha256)) bad('rig needs version and model file binding');
-  if (!closed(doc.take,['duration','loop']) || !finite(doc.take.duration) || doc.take.duration <= 0 || typeof doc.take.loop !== 'boolean') bad('take duration must be positive finite seconds and loop boolean');
-  const duration = (doc.take as JsonObject).duration as number;
-  for (const section of ['camera','timing'] as const) {
-    const value = doc[section];
-    if (!closed(value, section === 'camera' ? ['space','keys'] : ['keys']) || section === 'camera' && value.space !== 'rig-world-y-up' || !Array.isArray(value.keys) || value.keys.length < (section === 'camera' ? 1 : 2) || value.keys.length > 256) bad(`${section}: invalid space/keys count`);
-    const keys = (value as JsonObject).keys as Json[];
-    let previous = -Infinity; let source = -Infinity;
-    for (const [i, key] of keys.entries()) {
-      if (!closed(key, section === 'camera' ? ['time','box','easing'] : ['time','source_time','easing']) || !finite(key.time) || !['linear','hold','smoothstep'].includes(String(key.easing))) bad(`${section}.keys[${i}]: invalid typed key/easing`);
-      const k = key as JsonObject; const t = k.time as number;
-      if (t < 0 || t > duration || i === 0 && t !== 0 || section === 'timing' && i === keys.length - 1 && t !== duration) directionFail('DIRECTION_KEY_OUTSIDE_TAKE', `${path}.${section}.keys[${i}]`, 'keys must start at zero, stay inside take; timing ends at duration');
-      if (t <= previous) directionFail('DIRECTION_TIME_NON_MONOTONIC', `${path}.${section}.keys[${i}]`, 'take times must strictly increase');
-      previous = t;
-      if (section === 'camera') {
-        const box = k.box;
-        if (!closed(box,['x','y','width','height']) || !Object.values(box).every(finite) || Number(box.width) <= 0 || Number(box.height) <= 0) bad('box needs finite x/y and positive width/height');
-      } else {
-        if (!finite(k.source_time) || k.source_time < 0) bad('source_time must be finite nonnegative seconds');
-        if (Number(k.source_time) < source) directionFail('DIRECTION_TIME_NON_MONOTONIC', `${path}.timing.keys[${i}]`, 'source times cannot decrease');
-        source = Number(k.source_time);
-      }
-    }
-  }
   if (!closed(doc.citations,['camera','timing'])) bad('citations requires camera/timing');
   for (const [section, guide] of [['camera','camera_depth'],['timing','post_timing']]) {
     const citation = (doc.citations as JsonObject)[section as string];

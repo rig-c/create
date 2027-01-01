@@ -5,66 +5,32 @@ import { OWNER_CHAT_FLAGS, readOwnerChat } from './owner-chat.ts';
 import { prepareOwnerChatCommit } from './owner-chat-commit.ts';
 import { validateCameraOptions, validateOtherCameraFragments } from './camera-choice.ts';
 import { prepareInterviewCommentClosure } from './interview-comment-closures.ts';
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { acquireBoundJobWrite } from './job-writer.ts';
-import { dirname, join, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, checkProject, collectItems, isObject, loadCollection, type Item } from './check.ts';
 import { currentStepPlan, planStepOfGuide, STEP_PLAN_SOURCE, stepPlanValue, VALUE_QUESTIONS } from './stages.ts';
 import { stepPlanQuoteFinding } from './step-plans.ts';
 import { CURRENT_POST_QUESTION, SECTIONLESS_POST_ITEMS, WAYPOINT_ASKS } from './waypoints.ts';
-import { readProject } from './feedback.ts';
+import { readInterviewProject, saveInterviewProject } from './choice-project-write.ts';
 import { shortHistoryId, toolListSubject, toolSubject } from './history-subjects.ts';
 import { assertCleanProjectStep, commitToolWrite } from './project-step-commit.ts';
 import { assertStepPlanMeshesValue } from './meshes-bust.ts';
 import { readVerbatim } from './record-input.ts';
 import { assertTurnBody } from './rig-version.ts';
+import { registrationJson } from './registration-json.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
-import { baselineOf, findingKey, newFindings, stoppedEarly } from './refusal-baseline.ts';
 import { CHOICE_ORDER_SPEC, ChoiceError, assembleFragments, choiceAdoption, literalFile, optionFile, postCompositionWindFindings, refusalBaseline, selection, sha256, validateChoice, validateContext, validateSet } from './choices.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths, isEligibleBoundPath } from './writer-commit-paths.ts';
-import { type Args, usage, parse, itemAt, readText, jsonFile, run, checkNewAnswer } from './choice-writer-input.ts';
+import { type Args, usage, parse, itemAt, readText, run, checkNewAnswer } from './choice-writer-input.ts';
 import { validateTiledTiming, offeredPostValues } from './choice-writer-timing.ts';
 import { prepareInterviewAnswer, applyInterviewAnswer, INTERVIEW_OWNER_CHAT_REMEDY, refusePostOwnerChoice } from './choice-answer-draft.ts';
 
 export { CHOICE_HELP } from './choice-writer-input.ts';
-
-/** Partial interviews may retain unrelated pre-existing refusals, but a writer cannot add a new one. */
-export function save(file: string, dir: string, original: JsonObject, candidate: JsonObject, now: number, baseline: JsonObject[] = [],
-  recordedAnswers: readonly { id: string; correction: boolean }[] = [], originalBytes?: Buffer, beforeWrite?: () => void): void {
-  const asRead = checkProject(dir,original,{now,rawStageReport:true});
-  const counts = baselineOf(asRead);
-  // A pending answer's stored baseline widens the record's own; it never stands in for a check that stopped early.
-  if (!stoppedEarly(asRead)) for (const f of baseline) {
-    const k = findingKey({ code: String(f.code), path: String(f.path) });
-    counts.set(k,Math.max(counts.get(k) ?? 0,Number(f.count)));
-  }
-  const findings = newFindings(counts,checkProject(dir,candidate,{now}).refusals);
-  const staleBinding = (finding: (typeof findings)[number], id: string): boolean =>
-    finding.code === 'SIGNOFF_ANSWERS_STALE' && finding.path.endsWith(`.answer_hashes[${id}]`);
-  const unsignedAnswers = recordedAnswers.filter(({ id, correction }) => correction && findings.some(finding => staleBinding(finding, id))).map(({ id }) => id);
-  const stepsToRevise = new Set<string>();
-  if (recordedAnswers.length && isObject(candidate.plan)) {
-    for (const step of asArray(candidate.plan.steps).filter(isObject)) {
-      const basis = asArray(step.rests_on);
-      const stepPath = `plan.steps[${String(step.id)}]`;
-      if (recordedAnswers.some(({ id }) => basis.includes(id))) stepsToRevise.add(stepPath);
-    }
-  }
-  // A guide correction can also require its already-run steps to be re-signed.
-  // Record an answer before asking for additions or revisions to steps that depend on it.
-  const recordsTurn = asRead.effective_stage === 'rigging-interview' && recordedAnswers.some(({ id }) => id === 'turn');
-  const first = findings.find(finding => !unsignedAnswers.some(id => staleBinding(finding, id))
-    && !(finding.code === 'PLAN_STEP_PREDATES_ANSWER' && stepsToRevise.has(finding.path))
-    && !(finding.code === 'RIG_DEPTH_PLAN_MISSING' && finding.path === 'plan.steps[turn]' && recordsTurn));
-  if (first) refuse(first.code,first.message);
-  if (originalBytes && !readFileSync(file).equals(originalBytes)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during interview validation; retry against the current job');
-  beforeWrite?.();
-  const tmp = join(dirname(file), `.interview-${process.pid}-${crypto.randomUUID()}.tmp`);
-  writeFileSync(tmp,`${JSON.stringify(candidate,null,2)}\n`, { flag: 'wx' }); renameSync(tmp,file);
-}
+export { save } from './choice-project-write.ts';
 
 export function interviewOptionsCommand(args: string[], now: number): string { return run(() => {
   const opts = parse(args,['--file','--adopt']);
@@ -75,15 +41,15 @@ export function interviewOptionsCommand(args: string[], now: number): string { r
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   let changedPostSet = false;
   try {
-    const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
+    const snapshot = readInterviewProject(dir);
+    const { project, bytes } = snapshot; const next = structuredClone(project);
     const persist = (output: string, subject: string, assets: readonly string[] = [], revalidate?: () => void): string => {
       const recordPaths = ['project.json'];
-      save(file, dir, project, next, now, [], [], undefined, () => {
+      saveInterviewProject(snapshot, dir, next, now, [], [], () => {
         assertCleanProjectStep(dir, recordPaths);
-        if (!readFileSync(file).equals(bytes)) refuse('INTERVIEW_OPTIONS_STALE', 'project.json: record changed during interview validation; retry against the current record');
         if (assets.length) assertCleanProjectStep(dir, assets, true);
         revalidate?.();
-      });
+      }, 'INTERVIEW_OPTIONS_STALE');
       const paths = [...recordPaths, ...assets];
       commitToolWrite(dir, 'interview-options', paths, bytes, subject);
       return output;
@@ -184,11 +150,12 @@ function closeInterviewComment(args: string[], now: number): string {
   const dir = resolve(directory ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   try {
-    const { file, project, bytes } = readProject(dir);
+    const snapshot = readInterviewProject(dir);
+    const { project, bytes } = snapshot;
     const { row, replay } = prepareInterviewCommentClosure(dir, project, now, { jobId, actId, question, order }, reason, one['--resolved-by-answer']);
     if (!replay) {
       const next = { ...project, interview_comment_closures: [...asArray(project.interview_comment_closures), row] };
-      save(file, dir, project, next, now, [], [], bytes, () => assertCleanProjectStep(dir, ['project.json']));
+      saveInterviewProject(snapshot, dir, next, now, [], [], () => assertCleanProjectStep(dir, ['project.json']));
       commitToolWrite(dir, 'interview-answer', ['project.json'], bytes,
         toolSubject('interview-answer', `close comment ${question} ${shortHistoryId(actId)}#${order}`));
     }
@@ -218,12 +185,8 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
   let candidatePick: CandidatePick | undefined;
   let releaseCandidates: (() => void) | undefined;
   try {
-    const {file,project} = readProject(dir);
-    const original = readFileSync(file);
-    // The parsed record and the hash must describe the same snapshot.
-    let captured: unknown;
-    try { captured = JSON.parse(original.toString('utf8')); } catch { /* The record changed during the read. */ }
-    if (!equal(project, captured)) refuse('REVIEW_ACT_SOURCE_STALE', 'project.json: record changed during interview read; retry against the current job');
+    const snapshot = readInterviewProject(dir);
+    const { project, bytes: original } = snapshot;
     const singleItem = itemAt(project, dir, opts.positional[0]);
     const draft = prepareInterviewAnswer(dir, project, singleItem, opts, now, chat, original);
     const discardReason = opts.one[DISCARD_CANDIDATE_SUBMIT]?.trim();
@@ -246,7 +209,7 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
     assertTurnBody(draft.item.id, draft.answer, draft.item.path);
     applyInterviewAnswer(dir, next, draft);
     const assets = [...draft.assets];
-    save(file,dir,project,next,now,[],[{ id: draft.item.id, correction: draft.correction }],original,() => {
+    saveInterviewProject(snapshot, dir, next, now, [], [{ id: draft.item.id, correction: draft.correction }], () => {
       assertCleanProjectStep(dir, ['project.json']);
       const ownerInput = prepareOwnerChatCommit(dir, opts.one['--owner-chat'], chat);
       if (ownerInput) assets.push(ownerInput.path);
@@ -272,9 +235,15 @@ export function interviewAnswerCommand(args: string[], now: number): string { re
   }
 }); }
 
+/** Decision fragments may be any JSON value, but the source must have a single interpretation. */
+function decisionJson(file: string): Json {
+  try { return registrationJson(readFileSync(file)); }
+  catch { return usage(`invalid JSON file ${file}`); }
+}
+
 /** Asks a waypoint's step-plan value covers, filtered as ask coverage filters them. */
 function stepPlanAsks(dir: string, project: JsonObject, item: Item, value: Json): JsonObject[] | undefined {
-  const asks = item.kind === 'waypoint' ? WAYPOINT_ASKS[item.id] : undefined;
+  const asks = item.kind === 'waypoint' && Object.hasOwn(WAYPOINT_ASKS, item.id) ? WAYPOINT_ASKS[item.id] : undefined;
   if (asks === undefined) return undefined;
   const rig = collectItems(project, { collection: loadCollection(dir) }).find(i => i.id === 'rig_type')?.state;
   const rigValue = rig?.state === 'user' ? rig.answer.value
@@ -291,7 +260,8 @@ function stepPlanDecision(opts: Args, now: number): string {
   const dir = resolve(opts.positional[1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   try {
-    const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
+    const snapshot = readInterviewProject(dir);
+    const { project, bytes } = snapshot; const next = structuredClone(project);
     const item = itemAt(next,dir,opts.positional[0]);
     if (!VALUE_QUESTIONS.includes(item.id)) usage(`${item.id}: no code reads its value; under a step plan it stays unanswered`);
     const step = planStepOfGuide(item.id, item.kind === 'post'); const plan = currentStepPlan(next, step);
@@ -300,7 +270,8 @@ function stepPlanDecision(opts: Args, now: number): string {
     if (prior === null) refuse('INTERVIEW_CHOICE_INVALID', `${item.path}: already answered; a step plan value fills only a silent question`);
     checkNewAnswer(dir,next,item);
     const quote = readText(opts.one['--plan-quote-file'] as string).trim(); if (!quote) usage('--plan-quote-file is empty');
-    const reasoning = readText(opts.one['--reasoning-file'] as string); const value = jsonFile(opts.one['--value-file'] as string);
+    const reasoning = readText(opts.one['--reasoning-file'] as string);
+    const value = decisionJson(opts.one['--value-file'] as string);
     const at = new Date(now).toISOString(); const by = opts.one['--by'] as string; const asks = stepPlanAsks(dir,next,item,value);
     const answer: JsonObject = { delegated: true, by, at, source: STEP_PLAN_SOURCE, step_plan: { step, sha256: plan.sha256 as string }, plan_quote: quote,
       ...(asks ? { asks } : {}), agent_decision: { by, at, reasoning, value } };
@@ -310,7 +281,7 @@ function stepPlanDecision(opts: Args, now: number): string {
     if (prior) item.record.history = [...asArray(item.record.history), prior];
     item.record[item.kind === 'framing' ? 'answer' : 'guide'] = answer;
     // Like every other answer writer: steps resting on the new value are marked for revision, not refused.
-    save(file,dir,project,next,now,[],[{ id: item.id, correction: false }],bytes,() => assertCleanProjectStep(dir, ['project.json']));
+    saveInterviewProject(snapshot, dir, next, now, [], [{ id: item.id, correction: false }], () => assertCleanProjectStep(dir, ['project.json']));
     commitToolWrite(dir, 'interview-decision', ['project.json'], bytes,
       toolSubject('interview-decision', `${item.id} (${step} plan ${String(plan.sha256).slice(0, 8)})`));
     if (warning) process.stderr.write(`rig-create: WARN ${warning.code}: ${warning.message}\n`);
@@ -328,19 +299,20 @@ export function interviewDecisionCommand(args: string[], now: number): string { 
   const dir = resolve(opts.positional[1] ?? process.cwd());
   const release = acquireBoundJobWrite(dir, { kind: 'record-only', writer: 'interview' }, true);
   try {
-    const {file,project,bytes} = readProject(dir); const next = structuredClone(project);
+    const snapshot = readInterviewProject(dir);
+    const { project, bytes } = snapshot; const next = structuredClone(project);
     const item = itemAt(next,dir,opts.positional[0]); checkNewAnswer(dir,next,item);
     if (!isObject(item.raw) || !isObject(item.raw.choice)) refuse('INTERVIEW_CHOICE_INVALID',`${item.path}: explicitly choose auto before writing a decision`);
     const {set} = optionFile(dir,item.raw.choice.set); validateContext(dir,next,set,now,true);
     const result = selection(set,item.raw.choice); const supplied = opts.many['--fragment'] ?? new Map<string,string>();
     if (!result.autos.length || supplied.size !== result.autos.length || [...supplied.keys()].some(k => !result.autos.includes(k))) usage('supply exactly the auto asks with --fragment');
-    const fragments = result.autos.map(ask => ({ask,fragment:jsonFile(supplied.get(ask) as string)}));
+    const fragments = result.autos.map(ask => ({ask,fragment:decisionJson(supplied.get(ask) as string)}));
     const pending = isObject(item.raw.agent_decision) && equal(Object.keys(item.raw.agent_decision),['covers']);
     const baseline = pending ? refusalBaseline(item.raw) : [];
     item.raw.agent_decision = {by:opts.one['--by'],at:new Date(now).toISOString(),reasoning:readText(opts.one['--reasoning-file']),covers:result.autos.join(','),fragments,value:assembleFragments(String((set.assembly as JsonObject).rule),fragments.map(f=>f.fragment))};
     assertTurnBody(item.id,{agent_decision:item.raw.agent_decision},item.path);
     validateChoice(dir,next,item,item.raw);
-    save(file,dir,project,next,now,baseline,[{id:item.id,correction:false}],bytes,() => assertCleanProjectStep(dir, ['project.json']));
+    saveInterviewProject(snapshot, dir, next, now, baseline, [{ id: item.id, correction: false }], () => assertCleanProjectStep(dir, ['project.json']));
     const decisionSubject = result.autos.length === 1 && result.autos[0] === item.id
       ? toolSubject('interview-decision', `${item.id} (auto)`)
       : toolListSubject('interview-decision', `${item.id} (auto `, result.autos, ')');

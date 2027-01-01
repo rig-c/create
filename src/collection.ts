@@ -14,29 +14,37 @@
  * same versions and a cross bar measures one toolchain. `interview --check` in
  * a member reads the collection's install (src/parts-sections.ts).
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
-import { CREATE_DOCS, DERIVED_LINK, PACKAGE_DOCS, READ_FIRST, createDocUrl, packageDocPath, writeAgentGuide } from './agent-guide.ts';
-import { COLLECTION_SCHEMA, collectionAnswer, readJsonObject } from './check.ts';
+import { writeAgentGuide } from './agent-guide.ts';
+import { collectionAnswer } from './check-interview.ts';
+import { isObject } from './collection-binding-interview.ts';
+import {
+  assertAvailableMemberDirectory, readCollectionRegistrationSource, withCollectionMemberRegistration, writeNewMemberDirectory,
+} from './collection-registration-io.ts';
+import {
+  describeCollectionInit, describeMemberInit, renderCollectionGuide, type CollectionInitResult, type MemberInitResult,
+} from './collection-init-presentation.ts';
 import { recordCreationTime } from './derived-plan.ts';
 import {
   checkTarget,
-  FALLBACK_IDENTITY,
   GITIGNORE,
   gitIdentityArgs,
   IGNORED_DIRS,
-  INTERVIEW_DOC_URL,
   run,
   TRACKED_EMPTY_DIRS,
   writePackageJson,
 } from './init.ts';
-import { initDependencies } from './pins.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
-import { CHOICE_ORDER_SPEC } from './choices.ts';
-import { canonicalProjectStage } from './stages.ts';
-import { readTemplate, TEMPLATES_DIR, type Json, type JsonObject } from './templates.ts';
+import { canonicalProjectStage, CHOICE_ORDER_SPEC } from './stages.ts';
+import { readTemplate, type Json, type JsonObject } from './templates.ts';
 import { parseOwnerLanguage, withOwnerLanguage } from './owner-language.ts';
+
+export {
+  COLLECTION_GUIDE_TEMPLATE, describeCollectionInit, describeMemberInit, renderCollectionGuide,
+  type CollectionInitResult, type MemberInitResult,
+} from './collection-init-presentation.ts';
 
 /** The collection's stages, in order (COLLECTIONS.md § Collection stages). */
 export const COLLECTION_STAGES = [
@@ -63,40 +71,11 @@ export function canonicalCollectionStage(stage: string): string | null {
 /** A collection folder holds members/ besides a project's tracked folders. */
 export const COLLECTION_TRACKED_EMPTY_DIRS = ['members', ...TRACKED_EMPTY_DIRS] as const;
 
-export const COLLECTION_GUIDE_TEMPLATE = 'collection-agent-guide.md';
-
 /** A member name is one folder name: it becomes `members/<name>/` and the `from.collection` key nobody retypes. */
 const MEMBER_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-export interface CollectionInitResult {
-  dir: string;
-  name: string;
-  installed: boolean;
-  installError: string | null;
-  committed: string[];
-  commit: string;
-  fallbackIdentity: boolean;
-}
-
-export interface MemberInitResult {
-  collectionDir: string;
-  collection: string;
-  dir: string;
-  name: string;
-  inherited: string[];
-  own: string[];
-  committed: string[];
-  /** `null` when the collection folder is not a git work tree: files are written, nothing is committed. */
-  commit: string | null;
-  fallbackIdentity: boolean;
-}
-
 function writeJson(file: string, value: JsonObject): void {
   writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-function isObject(v: Json | undefined): v is JsonObject {
-  return v !== null && v !== undefined && typeof v === 'object' && !Array.isArray(v);
 }
 
 function commitPaths(dir: string, paths: string[], message: string): { commit: string; fallback: boolean } {
@@ -106,23 +85,6 @@ function commitPaths(dir: string, paths: string[], message: string): { commit: s
   const commit = run(['git', ...identity.args, 'commit', '-q', '-m', message, '--', ...paths], dir);
   if (!commit.ok) refuse('INIT_GIT_FAILED', `git commit failed in ${dir}\n${commit.out}`);
   return { commit: run(['git', 'rev-parse', '--short', 'HEAD'], dir).out, fallback: identity.fallback };
-}
-
-/** The collection's AGENTS.md, from templates/collection-agent-guide.md. */
-export function renderCollectionGuide(): string {
-  const fills: Record<string, string> = {
-    COLLECTIONS_LINK: `[COLLECTIONS.md](${createDocUrl('docs/COLLECTIONS.md')})`,
-    DERIVED_LINK: `[INTERVIEW.md § Derived answers](${createDocUrl(DERIVED_LINK.path, DERIVED_LINK.anchor)})`,
-    READ_FIRST,
-    PACKAGE_DOCS: PACKAGE_DOCS.map((doc) => `- [${doc.package} ${doc.path}](${packageDocPath(doc)}): ${doc.why}.`).join('\n'),
-    CREATE_DOCS: CREATE_DOCS.map((doc) => `- [${doc.path}](${createDocUrl(doc.path)}): ${doc.why}.`).join('\n'),
-  };
-  const template = readFileSync(join(TEMPLATES_DIR, COLLECTION_GUIDE_TEMPLATE), 'utf8');
-  return template.replace(/\{\{([A-Z_]+)\}\}/g, (marker, key: string) => {
-    const fill = fills[key];
-    if (fill === undefined) throw new Error(`${COLLECTION_GUIDE_TEMPLATE}: unknown marker ${marker}`);
-    return fill;
-  });
 }
 
 /**
@@ -176,14 +138,7 @@ export function initCollection(target: string, options: { install: boolean }): C
 
 /** Reads `<dir>/collection.json`, refusing by name when the folder is not a collection. */
 export function readCollection(dir: string): JsonObject {
-  const file = join(dir, 'collection.json');
-  if (!existsSync(file)) refuse('INIT_NOT_A_COLLECTION', `${dir} is not a collection: it has no collection.json (make one with rig-create init --collection <dir>)`);
-  const read = readJsonObject(file);
-  if (!read.ok) refuse('INIT_NOT_A_COLLECTION', `${file}: ${read.error}`);
-  if (read.value.schema !== COLLECTION_SCHEMA) {
-    refuse('INIT_NOT_A_COLLECTION', `${file}: schema is ${JSON.stringify(read.value.schema ?? null)}, not ${COLLECTION_SCHEMA}`);
-  }
-  return read.value;
+  return readCollectionRegistrationSource(dir).value;
 }
 
 /**
@@ -212,23 +167,17 @@ export function initMember(collectionArg: string, name: string, now: Date, owner
   if (!MEMBER_NAME_RE.test(name)) {
     refuse('INIT_MEMBER_NAME_INVALID', `member name ${JSON.stringify(name)} is not one folder name (letters, digits, '.', '_', '-'; not starting with '.', '_' or '-')`);
   }
-  const collection = readCollection(collectionDir);
+  const source = readCollectionRegistrationSource(collectionDir);
+  const collection = source.value;
   const collectionName = typeof collection.name === 'string' && collection.name !== '' ? collection.name : null;
   if (collectionName === null) refuse('INIT_COLLECTION_UNNAMED', `${join(collectionDir, 'collection.json')} has no name; an inherited answer names its collection`);
-  const members = Array.isArray(collection.members) ? collection.members : [];
+  const members = collection.members === undefined ? [] : collection.members;
+  if (!Array.isArray(members)) refuse('INIT_NOT_A_COLLECTION', `${source.file}: restore members as a JSON array before registering '${name}'`);
   const dir = join(collectionDir, 'members', name);
   if (members.some((m) => isObject(m) && m.name === name)) {
     refuse('INIT_MEMBER_EXISTS', `collection '${collectionName}' already has a member '${name}' in members[]`);
   }
-  if (existsSync(dir)) refuse('INIT_MEMBER_EXISTS', `${dir} already exists; collection '${collectionName}' has a folder for '${name}'`);
-
-  const inGit = run(['git', 'rev-parse', '--is-inside-work-tree'], collectionDir).ok;
-  if (inGit) {
-    const dirty = run(['git', 'status', '--porcelain', '--', 'collection.json'], collectionDir).out;
-    if (dirty !== '') {
-      refuse('INIT_COLLECTION_DIRTY', `${join(collectionDir, 'collection.json')} has uncommitted changes; commit them first, so registering '${name}' commits only that`);
-    }
-  }
+  assertAvailableMemberDirectory(collectionDir, collectionName, name);
 
   const at = now.toISOString();
   const template = readTemplate('project.json');
@@ -256,68 +205,40 @@ export function initMember(collectionArg: string, name: string, now: Date, owner
     }
   }
 
-  mkdirSync(dir, { recursive: true });
-  const rel = (p: string): string => `members/${name}/${p}`;
-  const written: string[] = [];
-  writeJson(join(dir, 'project.json'), project);
-  written.push(rel('project.json'));
-  writeFileSync(join(dir, '.gitignore'), GITIGNORE);
-  written.push(rel('.gitignore'));
-  for (const sub of TRACKED_EMPTY_DIRS) {
-    mkdirSync(join(dir, sub), { recursive: true });
-    writeFileSync(join(dir, sub, '.gitkeep'), '');
-    written.push(rel(`${sub}/.gitkeep`));
-  }
-  for (const sub of IGNORED_DIRS) mkdirSync(join(dir, sub), { recursive: true });
-  // The member's guide links the installed docs in the collection's node_modules, two folders up.
-  written.push(...writeAgentGuide(dir, { member: true }).map(rel));
+  return withCollectionMemberRegistration(source, ({ assertUnchanged, publish }) => {
+    const inGit = run(['git', 'rev-parse', '--is-inside-work-tree'], collectionDir).ok;
+    if (inGit) {
+      const status = run(['git', 'status', '--porcelain', '--untracked-files=all', '--', 'collection.json'], collectionDir);
+      if (!status.ok || status.out !== '') {
+        refuse('INIT_COLLECTION_DIRTY', `${source.file} has uncommitted changes; commit them first, so registering '${name}' commits only that`);
+      }
+    }
 
-  collection.members = [...members, { name, project: rel('project.json'), input: null, note: null }];
-  writeJson(join(collectionDir, 'collection.json'), collection);
-  written.push('collection.json');
+    assertUnchanged();
+    const rel = (path: string): string => `members/${name}/${path}`;
+    const written = writeNewMemberDirectory(collectionDir, collectionName, name, memberDir => {
+      const paths = ['project.json', '.gitignore'];
+      writeJson(join(memberDir, 'project.json'), project);
+      writeFileSync(join(memberDir, '.gitignore'), GITIGNORE);
+      for (const sub of TRACKED_EMPTY_DIRS) {
+        mkdirSync(join(memberDir, sub), { recursive: true });
+        writeFileSync(join(memberDir, sub, '.gitkeep'), '');
+        paths.push(`${sub}/.gitkeep`);
+      }
+      for (const sub of IGNORED_DIRS) mkdirSync(join(memberDir, sub), { recursive: true });
+      // The member's guide links the installed docs in the collection's node_modules, two folders up.
+      paths.push(...writeAgentGuide(memberDir, { member: true }));
+      collection.members = [...members, { name, project: rel('project.json'), input: null, note: null }];
+      publish();
+      return [...paths.map(rel), 'collection.json'];
+    });
 
-  let commit: string | null = null;
-  let fallbackIdentity = false;
-  if (inGit) {
-    const made = commitPaths(collectionDir, written, `Add member ${name} to collection ${collectionName}`);
-    commit = made.commit;
-    fallbackIdentity = made.fallback;
-  }
-  return { collectionDir, collection: collectionName, dir, name, inherited, own, committed: written, commit, fallbackIdentity };
-}
-
-export function describeCollectionInit(result: CollectionInitResult): string {
-  const pins = Object.entries(initDependencies()).map(([pkg, version]) => `${pkg} ${version}`).join(', ');
-  const lines = [
-    `Created collection ${result.name} at ${result.dir}`,
-    result.installed
-      ? `  installed ${pins} for every member (bun.lock written)`
-      : result.installError === null
-        ? `  pinned ${pins} for every member; install skipped (--no-install)`
-        : `  pinned ${pins}; bun install FAILED, so bun.lock is not in the first commit`,
-    `  first commit ${result.commit}: ${result.committed.join(', ')}`,
-  ];
-  if (result.fallbackIdentity) lines.push(`  no git identity is configured; the first commit is authored as "${FALLBACK_IDENTITY.name} <${FALLBACK_IDENTITY.email}>"`);
-  lines.push('', 'Next:');
-  let step = 1;
-  if (!result.installed) lines.push(`  ${step++}. cd ${result.dir} && bun install, then commit bun.lock`);
-  lines.push(`  ${step++}. put the group painting in inputs/, then start the collection parts stage: ${INTERVIEW_DOC_URL}`);
-  lines.push(`  ${step++}. add members once the shared answers are given: rig-create init --member ${result.dir} <name>`);
-  return lines.join('\n');
-}
-
-export function describeMemberInit(result: MemberInitResult): string {
-  const lines = [
-    `Created member ${result.name} of collection ${result.collection} at ${result.dir}`,
-    `  inherited from the collection (${result.inherited.length}): ${result.inherited.join(', ') || 'none'}`,
-    `  the member's own to answer (${result.own.length}): ${result.own.join(', ') || 'none'}`,
-    result.commit === null
-      ? `  ${result.collectionDir} is not a git work tree; nothing committed (written: ${result.committed.join(', ')})`
-      : `  commit ${result.commit}: ${result.committed.join(', ')}`,
-  ];
-  if (result.fallbackIdentity) lines.push(`  no git identity is configured; the commit is authored as "${FALLBACK_IDENTITY.name} <${FALLBACK_IDENTITY.email}>"`);
-  lines.push('', 'Next:', `  1. interview the member on what it does not inherit: rig-create interview --check ${result.dir}`);
-  return lines.join('\n');
+    const made = inGit ? commitPaths(collectionDir, written, `Add member ${name} to collection ${collectionName}`) : null;
+    return {
+      collectionDir, collection: collectionName, dir, name, inherited, own, committed: written,
+      commit: made?.commit ?? null, fallbackIdentity: made?.fallback ?? false,
+    };
+  });
 }
 
 /**

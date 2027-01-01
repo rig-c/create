@@ -1,12 +1,22 @@
 import { TextDecoder } from 'node:util';
 import { physicsOnlyClips } from '@rig-c/parts/physics-clips';
-import { asArray, isObject, type Finding } from './check.ts';
+import type { Finding } from './check.ts';
 import { composeStageFindings, idleSearchLimitReached, readComposeRefusal, RETAINED_COMPOSE_REFUSAL_SUFFIX, type ComposeFinding } from './compose-refusal.ts';
 import { COMPOSE_VALUE_INVALID, ComposeValueError, composeValueFinding, readComposeValue } from './compose-value.ts';
 import { currentRigFileBinding, sha256 } from './current.ts';
+import { asArray, isObject } from './job-publication-json.ts';
 import { adoptedOutputBindings } from './record-adopt.ts';
 import { sceneBinding, sceneBytes } from './scene.ts';
 import type { Json, JsonObject } from './templates.ts';
+import { decodeWindJson, eligibleWindClips, legacyEligibleWindRefusalClips, WITH_IDLE } from './compose-wind-evidence-json.ts';
+import {
+  characterOf, composeOf, composeTilesIdle, declarationOf, reasonStatesDuration, windOptions, type PhysicsOnlyClip, type PhysicsOnlyClips,
+} from './compose-wind-values.ts';
+
+export {
+  composeTilesIdle, undeclaredComposeWind,
+  type PhysicsOnlyClip, type PhysicsOnlyClips,
+} from './compose-wind-values.ts';
 
 export const COMPOSE_WIND_DECLARATION = 'COMPOSE_WIND_DECLARATION';
 export const COMPOSE_WIND_DEFAULTED = 'COMPOSE_WIND_DEFAULTED';
@@ -14,12 +24,6 @@ export const DIRECTION_PHYSICS_CLIP_UNDECLARED = 'DIRECTION_PHYSICS_CLIP_UNDECLA
 
 // Pick a past instant after the last record made before the rule existed.
 export const COMPOSE_WIND_SINCE = '2026-11-29T16:00:00Z';
-
-export interface PhysicsOnlyClip {
-  name: string;
-  duration: number;
-  constraints: readonly string[];
-}
 
 export const COMPOSE_WIND_COMMAND = "rig-parts compose --scene '<Parts-scene.json>' --out '<fresh-output>'";
 
@@ -36,8 +40,6 @@ export const COMPOSE_WIND_GUIDANCE =
     + 'value.compose.character.with_idle.<clip>, character.idle_repeats, repeats.idle and idle.duration, respectively. Keep any authored camera terminal key at the period Parts names. '
     + 'Follow any omission instructions in the diagnostic. If Parts cannot name a scene repeat count, declare the source idle period on the untiled scene and run the same command for full advice when that period fits the intended scene. '
     + 'If Parts reports “No pair within 10,000 copies” or SCENE_SCALE_EXACT for numeric wind at non-unit scale, use candidate open on the on option to retain the refusal for an off option, or bring a rig-stage retime or scale change to the owner.';
-
-export type PhysicsOnlyClips = (motion: unknown) => readonly PhysicsOnlyClip[];
 
 interface ComposeWindRead {
   clips?: readonly PhysicsOnlyClip[];
@@ -75,7 +77,8 @@ export function readComposeWindResult(dir: string, project: JsonObject, producer
   try {
     const bytes = sceneBytes(dir, binding.path, 'INTERVIEW_OPTIONS_STALE');
     if (sha256(bytes) !== binding.sha256) return {};
-    motion = JSON.parse(bytes.toString('utf8'));
+    // Keep the motion reader's existing BOM handling while rejecting malformed UTF-8.
+    motion = decodeWindJson(bytes, binding.path, true);
   } catch {
     return {};
   }
@@ -100,45 +103,31 @@ export function composeWindEnforced(at: number): boolean {
   return Number.isFinite(at) && at >= Date.parse(COMPOSE_WIND_SINCE);
 }
 
-function composeOf(value: Json | undefined): JsonObject | undefined {
-  return isObject(value) && isObject(value.compose) ? value.compose : undefined;
-}
-
-function characterOf(compose: JsonObject | undefined): JsonObject | undefined {
-  return isObject(compose?.character) ? compose.character : undefined;
-}
-
-export function composeTilesIdle(compose: { character?: unknown } | undefined): boolean {
-  const character = compose?.character as Json | undefined;
-  if (!isObject(character)) return false;
-  const counts = isObject(character.with_idle) ? Object.values(character.with_idle) : [];
-  return (typeof character.idle_repeats === 'number' && character.idle_repeats > 1)
-    || counts.some(count => typeof count === 'number' && count > 1);
-}
-
-function declarationOf(value: Json | undefined): Json | undefined {
-  return characterOf(composeOf(value))?.with_idle;
-}
-
 function finding(code: string, path: string, why: string, remedy: string): Finding {
   return { code, path, message: `${path}: ${why}; ${remedy}` };
 }
 
 const redraft = 'register a fresh post_composition option set with rig-create interview-options post_composition';
 const refusalRemedy = `offer a Parts-valid on option or cite exact evidence from candidate open and ${redraft}`;
-const WIND_EVIDENCE_ROOT = 'evidence/wind/';
-const WITH_IDLE = 'scene.characters[0].with_idle';
 
+export function composeWindDeclaration(value: Json | undefined, clips: readonly PhysicsOnlyClip[], path: string): Finding | undefined {
+  const declaration = declarationOf(value);
+  if (declaration === undefined && clips.length === 0) return;
+  const names = clips.map(clip => clip.name);
+  const keys = isObject(declaration) ? Object.keys(declaration) : [];
+  const missing = names.filter(name => !keys.includes(name));
+  const extra = keys.filter(key => !names.includes(key));
+  if (isObject(declaration) && !missing.length && !extra.length) return;
+  return finding(COMPOSE_WIND_DECLARATION, `${path}.compose.character.with_idle`,
+    `rig physics-only clips ${JSON.stringify(names)}, missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`,
+    `declare exactly those clips with a Parts repeat count or false and ${redraft}`);
+}
+
+const WIND_EVIDENCE_ROOT = 'evidence/wind/';
 function windRefusalCitation(value: Json | undefined) {
   if (isObject(value) && Object.keys(value).length === 2 && sceneBinding(value.scene) && sceneBinding(value.compose)) {
     return { scene: value.scene, compose: value.compose };
   }
-}
-
-function windOptions(set: JsonObject): JsonObject[] {
-  if (set.question !== 'post_composition') return [];
-  return asArray(set.asks).filter(isObject)
-    .flatMap(ask => asArray(ask.options).filter(isObject).filter(option => option.kind === 'value'));
 }
 
 /** Read sealed citations without requiring the historical rig or its generated outputs on disk. */
@@ -178,27 +167,6 @@ export function eligibleWindRefusalClips(scene: JsonObject, findings: readonly C
     findings.some(row => row.code === 'SCENE_SCALE_EXACT' && row.object === WITH_IDLE && row.data === null));
 }
 
-function eligibleWindClips(scene: JsonObject, noPair: (path: string) => boolean, scaleRefused: boolean): string[] {
-  if (scene.spec !== 'spine-parts-scene/1' || !Array.isArray(scene.characters) || scene.characters.length !== 1
-    || !isObject(scene.characters[0])) return [];
-  const { with_idle: declarations, scale = 1 } = scene.characters[0];
-  if (!isObject(declarations)) return [];
-  const scaled = scaleRefused && typeof scale === 'number' && Number.isFinite(scale) && scale > 0 && scale !== 1;
-  return Object.entries(declarations).flatMap(([clip, count]) =>
-    typeof count === 'number' && Number.isSafeInteger(count) && count > 0
-      && (scaled || noPair(`${WITH_IDLE}[${JSON.stringify(clip)}]`)) ? [clip] : []);
-}
-
-/** Only historical .compose.txt citations can use the old console evidence. */
-function legacyEligibleWindRefusalClips(scene: JsonObject, stdout: string): string[] {
-  const lines = stdout.split(/\r?\n/);
-  const scalePrefix = `[compose]   FAIL  SCENE_SCALE_EXACT: ${WITH_IDLE} — `;
-  return eligibleWindClips(scene, path => {
-    const prefix = `[compose]   FAIL  SCENE_WITH_IDLE_DURATION: ${path} — `;
-    return lines.some(line => line.startsWith(prefix) && line.slice(prefix.length).includes('No pair within'));
-  }, lines.some(line => line.startsWith(scalePrefix) && line.length > scalePrefix.length));
-}
-
 function boundEvidence(dir: string, binding: JsonObject): Buffer {
   const path = String(binding.path);
   const bytes = sceneBytes(dir, path, COMPOSE_WIND_DEFAULTED);
@@ -227,7 +195,7 @@ export function composeWindRefusalProblem(dir: string, project: JsonObject, clip
   let reportBytes: Buffer;
   try {
     boundEvidence(dir, model);
-    authored = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(boundEvidence(dir, scene))) as Json;
+    authored = decodeWindJson(boundEvidence(dir, scene), scenePath);
     reportBytes = boundEvidence(dir, compose);
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
@@ -253,41 +221,6 @@ export function composeWindRefusalProblem(dir: string, project: JsonObject, clip
   const clipPath = `${WITH_IDLE}[${JSON.stringify(clip)}]`;
   const reason = legacy ? 'with "No pair within"' : 'with search result {none: "limit"} at 10000 copies';
   return `${path} lacks a bound Parts SCENE_WITH_IDLE_DURATION failure at ${clipPath} ${reason}, or a SCENE_SCALE_EXACT failure at ${WITH_IDLE} for a non-unit scale`;
-}
-
-export function composeWindDeclaration(value: Json | undefined, clips: readonly PhysicsOnlyClip[], path: string): Finding | undefined {
-  const declaration = declarationOf(value);
-  if (declaration === undefined && clips.length === 0) return;
-  const names = clips.map(clip => clip.name);
-  const keys = isObject(declaration) ? Object.keys(declaration) : [];
-  const missing = names.filter(name => !keys.includes(name));
-  const extra = keys.filter(key => !names.includes(key));
-  if (isObject(declaration) && !missing.length && !extra.length) return;
-  return finding(COMPOSE_WIND_DECLARATION, `${path}.compose.character.with_idle`,
-    `rig physics-only clips ${JSON.stringify(names)}, missing ${JSON.stringify(missing)}, extra ${JSON.stringify(extra)}`,
-    `declare exactly those clips with a Parts repeat count or false and ${redraft}`);
-}
-
-/** Require the take's literal number with a seconds unit in the displayed reason. */
-function reasonStatesDuration(reason: Json | undefined, duration: Json | undefined, language?: string): boolean {
-  if (typeof reason !== 'string' || typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0) return false;
-  const units = ['s', 'sec', 'second', 'seconds', '초'];
-  if (language) {
-    try {
-      for (const unitDisplay of ['short', 'long'] as const) {
-        const label = new Intl.NumberFormat(language, { style: 'unit', unit: 'second', unitDisplay })
-          .formatToParts(duration).find(part => part.type === 'unit')?.value;
-        if (label) units.push(label);
-      }
-    } catch { /* The standard seconds notation remains available for every reason. */ }
-  }
-  for (const match of reason.matchAll(/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/g)) {
-    if (match[0] !== String(duration)) continue;
-    const suffix = reason.slice(match.index + match[0].length).trimStart();
-    if (units.some(unit => suffix.toLowerCase().startsWith(unit.toLowerCase())
-      && (!/\p{Script=Latin}$/u.test(unit) || !/^\p{Script=Latin}/u.test(suffix.slice(unit.length))))) return true;
-  }
-  return false;
 }
 
 interface WindOptionContext {
@@ -354,12 +287,4 @@ export function composeWindOptionFindings(set: JsonObject, clips: readonly Physi
     }
   }
   return findings;
-}
-
-export function undeclaredComposeWind(value: Json | undefined, clips: readonly PhysicsOnlyClip[]): string[] {
-  const declaration = declarationOf(value);
-  return clips.filter(({ name }) => {
-    const count = isObject(declaration) && Object.hasOwn(declaration, name) ? declaration[name] : undefined;
-    return count !== false && !(typeof count === 'number' && Number.isSafeInteger(count) && count > 0);
-  }).map(({ name }) => name);
 }

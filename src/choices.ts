@@ -14,6 +14,8 @@ import { WAYPOINT_ASKS } from './waypoints.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, sha256, text, date, ID_PATTERN, id, objects, ChoiceError, fail, invalid, badChoice, choiceAdoption, optionFile } from './choices-files.ts';
 import { validateContext, validateAnsweredContext } from './choices-context.ts';
+import { assemble, checkConstraints, finiteFragment, sameChoiceValue as sameFragmentValue } from './choices-fragments.ts';
+import { compositionChronology } from './choices-chronology.ts';
 
 export { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, ChoiceError, choiceAdoption, literalFile, optionFile } from './choices-files.ts';
 export { expectedRigContextKind, currentRigOptionContext, optionContext, compositionModelIdleDuration, declaredCompositionDuration, compositionOptionLabel, compositionOptionText, validateContext, optionContextFiles, postOptionRigWasReplaced } from './choices-context.ts';
@@ -28,6 +30,7 @@ function resolvedValue(project: JsonObject, question: string, collection: JsonOb
 /** Ground is applicable if any offered projection can choose visible; a core pick must explicitly constrain it. */
 export function applicableAsks(project: JsonObject, item: Item, set?: JsonObject, collection: JsonObject | null = null): string[] {
   if (item.kind !== 'waypoint') return [item.id];
+  if (!Object.hasOwn(WAYPOINT_ASKS, item.id)) return [];
   const rig = resolvedValue(project, 'rig_type',collection);
   const projection = objects(set?.asks).find(a => a.id === 'projection');
   const offeredVisible = objects(projection?.options).some(o => isObject(o.fragment) && o.fragment.project === 'visible');
@@ -37,44 +40,17 @@ export function applicableAsks(project: JsonObject, item: Item, set?: JsonObject
 }
 
 export function assembleFragments(rule: string, fragments: Json[]): Json {
-  if (rule === 'single') {
-    if (fragments.length !== 1) badChoice('single needs exactly one contribution');
-    return fragments[0] as Json;
-  }
-  if (rule === 'concat') {
-    if (fragments.some(f => !Array.isArray(f))) badChoice('concat contributions must be arrays');
-    return fragments.flatMap(f => f as Json[]);
-  }
-  if (rule === 'merge') {
-    const result: JsonObject = {};
-    for (const fragment of fragments) {
-      if (!isObject(fragment)) badChoice('merge contributions must be objects');
-      for (const [key, value] of Object.entries(fragment)) {
-        if (Object.hasOwn(result, key)) badChoice(`merge key collision: ${key}`);
-        Object.defineProperty(result, key, { value, enumerable: true, writable: true, configurable: true });
-      }
-    }
-    return result;
-  }
-  return invalid('assembly.rule must be single, concat or merge');
-}
-
-// JSON.stringify stores -0 as 0. Retained input files still parse their original numbers.
-function normalizeChoiceZero(value: Json): Json {
-  if (value === 0) return 0;
-  if (Array.isArray(value)) return value.map(normalizeChoiceZero);
-  if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, normalizeChoiceZero(entry)]));
-  return value;
+  return assemble(rule, fragments, badChoice, invalid);
 }
 
 export function sameChoiceValue(left: Json | undefined, right: Json | undefined): boolean {
-  return equal(left, right) || (left !== undefined && right !== undefined && equal(normalizeChoiceZero(left), normalizeChoiceZero(right)));
+  return sameFragmentValue(left, right);
 }
 
 export function validateSet(project: JsonObject, item: Item, set: JsonObject, collection: JsonObject | null = null): void {
   if (set.schema !== OPTIONS_SPEC || !id(set.id) || set.question !== item.id || set.stage !== (item.path === 'intake.choice.answer' ? 'parts' : interviewStageOfGuide(item.id, item.kind === 'post', hasStageOrder(project)))
     || !text(set.drafted_by) || !Number.isFinite(date(set.drafted_at)) || !isObject(set.context) || !Array.isArray(set.asks)
-    || !isObject(set.assembly) || !['single', 'concat', 'merge'].includes(String(set.assembly.rule))) invalid('set identity, author, clock, question, stage, context, asks and assembly are required');
+    || !isObject(set.assembly) || typeof set.assembly.rule !== 'string' || !['single', 'concat', 'merge'].includes(set.assembly.rule)) invalid('set identity, author, clock, question, stage, context, asks and assembly are required');
   const asks = objects(set.asks);
   const expected = applicableAsks(project, item, set,collection);
   if (asks.length !== set.asks.length || !equal(asks.map(a => a.id), expected) || (set.assembly.rule === 'single' && asks.length !== 1)) invalid('asks must list exactly the applicable asks in questionnaire order; single is only for one ask');
@@ -85,7 +61,7 @@ export function validateSet(project: JsonObject, item: Item, set: JsonObject, co
     for (const [i, option] of options.entries()) {
       const missing = [
         ...(option.id === undefined ? ['id'] : []),
-        ...(!['value', 'other', 'auto'].includes(String(option.kind)) ? ['kind'] : []),
+        ...(typeof option.kind !== 'string' || !['value', 'other', 'auto'].includes(option.kind) ? ['kind'] : []),
         ...(!text(option.label) ? ['label'] : []),
         ...(!text(option.effect) ? ['effect'] : []),
         ...(typeof option.recommended !== 'boolean' ? ['explicit recommended boolean'] : []),
@@ -94,6 +70,7 @@ export function validateSet(project: JsonObject, item: Item, set: JsonObject, co
       if (!id(option.id)) fail('INTERVIEW_OPTION_ID_INVALID', `options[${i}].id (${JSON.stringify(option.id)}) must match ${ID_PATTERN}`);
       if (option.kind === 'value') {
         if (!('fragment' in option)) invalid('value options require fragment');
+        if (!finiteFragment(option.fragment)) invalid(`options[${i}].fragment contains a non-finite number; use finite numbers`);
         if ((set.assembly.rule === 'concat' && !Array.isArray(option.fragment)) || (set.assembly.rule === 'merge' && !isObject(option.fragment))) invalid('fragment type does not match assembly rule');
       } else if ('fragment' in option || option.recommended) invalid('Other and auto have no preset fragment and cannot be recommended');
       if (option.recommended) { recommended++; if (!text(option.reason)) invalid('recommended option requires a reason'); }
@@ -143,36 +120,7 @@ export function selection(set: JsonObject, choice: JsonObject): Selection {
 }
 
 export function checkChoiceConstraints(set: JsonObject, choice: JsonObject, fragments: Map<string, Json>): void {
-  const asks = objects(set.asks); const picks = objects(choice.picks);
-  for (const constraint of objects(set.constraints)) {
-    const names = asArray(constraint.asks).map(String);
-    const tuple = names.map(name => {
-      const fragment = fragments.get(name);
-      if (fragment === undefined) return undefined; // Check every landed contribution even while another is pending.
-      const ask = asks.find(a => a.id === name) as JsonObject;
-      const pick = picks.find(p => p.ask === name) as JsonObject;
-      const option = objects(ask.options).find(o => o.id === pick.option_id) as JsonObject;
-      if (option.kind === 'value') return option.id;
-      const options = objects(ask.options).filter(o => o.kind === 'value');
-      const matchesFor = (value: Json | undefined): JsonObject[] => {
-        // Existing constraints resolve an exact match by its retained option ID.
-        const exact = options.filter(o => equal(o.fragment, value));
-        return exact.length ? exact : options.filter(o => sameChoiceValue(o.fragment, value));
-      };
-      const matches = matchesFor(fragment);
-      if (matches.length !== 1) fail('INTERVIEW_CHOICE_CONSTRAINT', `ask ${name}: fragment resolves to ${matches.length} value options; redraft the set to offer that option`);
-      const stored = normalizeChoiceZero(fragment);
-      if (!equal(stored, fragment)) {
-        const storedMatches = matchesFor(stored);
-        if (storedMatches.length !== 1 || storedMatches[0] !== matches[0]) {
-          fail('INTERVIEW_CHOICE_CONSTRAINT', `ask ${name}: writing the fragment would change its matched option; pick the offered option by id or redraft the set`);
-        }
-      }
-      return matches[0]?.id;
-    });
-    if (tuple.some(id => id === undefined)) continue;
-    if (!asArray(constraint.allowed).some(t => equal(t, tuple))) fail('INTERVIEW_CHOICE_CONSTRAINT', 'chosen combination is not allowed; choose an offered allowed combination or redraft the set to offer that option');
-  }
+  checkConstraints(set, choice, fragments, { objects, asArray, fail });
 }
 
 function answersAt(project: JsonObject, at: number, collection: JsonObject | null = null): JsonObject {
@@ -221,73 +169,11 @@ export function checkInterviewPickTime(answer: JsonObject, set: JsonObject, path
     message: `${finding.path}: this pick was relayed by an earlier release without this chronology check. The pick stands; no action is needed.` });
 }
 
-/** Include every offered value and any additional input named by a relayed Other. */
-function compositionPickInputs(set: JsonObject, choice: JsonObject): Map<string, boolean> {
-  const fragments = objects(set.asks).flatMap(ask => objects(ask.options).map(option => option.fragment));
-  fragments.push(...objects(choice.picks).map(pick => pick.other_fragment));
-  const paths = new Map<string, boolean>();
-  for (const fragment of fragments) {
-    if (!isObject(fragment)) continue;
-    if (isObject(fragment.compose)) {
-      const camera = fragment.compose.camera_scene;
-      // A bound camera scene may be questionnaire evidence rather than a registered input.
-      if (isObject(camera) && text(camera.path) && !paths.has(camera.path)) paths.set(camera.path, false);
-      for (const plate of objects(fragment.compose.plates)) {
-        if (text(plate.image)) paths.set(plate.image, true);
-      }
-    }
-    if (isObject(fragment.scene)) {
-      for (const plate of [fragment.scene.background, fragment.scene.foreground]) {
-        if (isObject(plate) && text(plate.path)) paths.set(plate.path, true);
-      }
-    }
-  }
-  return paths;
-}
-
 export function compositionPickTimeFinding(project: JsonObject, answer: JsonObject, set: JsonObject, path: string, writing = false): Finding | undefined {
   if (set.question !== 'post_composition' || answer.source !== OWNER_CHAT_SOURCE || !isObject(answer.choice)) return;
-  const { choice } = answer;
-  const answerAt = date(answer.at);
-  const saidAt = date(answer.said_at);
-  const registeredAt = date(choice.registered_at);
-  const problems: string[] = [];
-  const predates = (target: string, at: Json | undefined) => {
-    if (saidAt < date(at)) problems.push(`owner said_at ${String(answer.said_at)} precedes ${target} at ${String(at)}`);
-  };
-  if (Number.isFinite(registeredAt)) predates('option registration', choice.registered_at);
-  const plan = currentStepPlan(project, 'direction', answerAt);
-  if (plan) predates('the selected direction plan', plan.at);
-  const paths = compositionPickInputs(set, choice);
-  const checkInput = (entry: JsonObject, field: string) => {
-    if (!text(entry.path) || !paths.has(entry.path)) return;
-    predates(`${field} (${entry.path})`, entry.at);
-    if (Number.isFinite(date(entry.at))) paths.set(entry.path, false);
-  };
-  asArray(project.inputs).forEach((entry, index) => {
-    if (isObject(entry)) checkInput(entry, `inputs[${index}]`);
+  return compositionChronology(project, answer, set, answer.choice, path, writing, {
+    date, currentStepPlan, text, asArray, isObject, objects,
   });
-  asArray(project.derived).forEach((entry, index) => {
-    if (isObject(entry) && entry.kind === 'prepared-input') checkInput(entry, `derived[${index}]`);
-  });
-  for (const [input, required] of paths) {
-    if (required) problems.push(`input ${JSON.stringify(input)} has no recorded registration time`);
-  }
-  const invalidStamp = !Number.isFinite(registeredAt) || registeredAt > answerAt || registeredAt < date(set.drafted_at);
-  const field = problems.length ? `${path}.said_at` : `${path}.choice.registered_at`;
-  const earlierRelease = invalidStamp && choice.registered_at === undefined;
-  if (earlierRelease && (!writing || problems.length === 0)) {
-    const details = problems.length ? `${problems.join('. ')}. ` : '';
-    return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
-      message: `${field}: the option set was registered by an earlier release, which did not record its registration time. ${details}The pick stands; no action is needed.` };
-  }
-  if (invalidStamp) {
-    problems.push(earlierRelease
-      ? 'the option set was registered by an earlier release, which did not record its registration time'
-      : 'invalid option registration time from interview-options');
-  }
-  if (problems.length) return { code: 'POST_COMPOSITION_PICK_CHRONOLOGY', path: field,
-    message: `${field}: ${problems.join('. ')}. Retain the direction plan and register the inputs and options before showing them, then relay the owner's actual --said-at.` };
 }
 
 export function ownerDelegationValid(itemId: string, set: JsonObject, answer: JsonObject, projected: Selection): boolean {

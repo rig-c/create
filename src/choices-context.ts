@@ -2,8 +2,8 @@ import { SceneError, committedScene, currentScene, sceneCurrentAt, sceneReferenc
 import { humanReviewVerdicts } from './review.ts';
 import { intakeContext } from './intake.ts';
 import { hasKeyedCamera } from './camera-choice.ts';
-import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { isAbsolute, relative, sep } from 'node:path';
+import { readFileSync } from './check-reads.ts';
+import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, collectSignoffs, isObject } from './check.ts';
 import { adoptedRigInventoryProblem, builtFromNameAllowed, currentOutputSupersedesSignoff, currentRigFileBinding, isRunRecordFile, outputSetHash } from './current.ts';
@@ -21,6 +21,8 @@ import { stageIndex } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { afterWriteTime } from './write-time.ts';
 import { SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, text, date, digest, objects, ChoiceError, fail, literalFile, optionFile } from './choices-files.ts';
+import { contextFiles, readBoundFile } from './choices-context-evidence.ts';
+import { matchContext } from './choices-context-match.ts';
 
 function currentRigApproval(project: JsonObject, reopens: Reopen[], at: number) {
   const cutoffs = reopens.filter(reopen => reopen.at <= at);
@@ -195,16 +197,7 @@ export function optionContext(project: JsonObject, stage: string, at: number, di
 function verifyBinding(dir: string, binding: Json, fresh: boolean, rigKind?: 'current-rig' | 'adopted-rig'): Buffer | undefined {
   if (!isObject(binding) || !text(binding.path) || !digest(binding.sha256) || isAbsolute(binding.path)) fail('INTERVIEW_OPTIONS_STALE', 'invalid context file binding');
   try {
-    if (binding.path.startsWith('derived/drafts/')) {
-      const root = binding.path.split('/').slice(0,3).join('/');
-      if (draftFileUnavailable(dir, binding.path, root)) { if (fresh) throw Error('viewed draft bytes unavailable'); else return; }
-    }
-    const file = literalFile(dir, binding.path);
-    const rel = relative(realpathSync(dir), realpathSync(file));
-    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !lstatSync(file).isFile()) throw Error('context file changed or escaped');
-    const bytes = readFileSync(file);
-    if (sha256(bytes) !== binding.sha256) throw Error('context file changed or escaped');
-    return bytes;
+    return readBoundFile(dir, binding.path, binding.sha256, fresh, { draftFileUnavailable, literalFile, sha256 });
   } catch (e) {
     const remedy = rigKind ? `restore the bound files and redraft with ${rigKind} context from rig-create next` : 'redraft against current retained context';
     fail('INTERVIEW_OPTIONS_STALE', `${String(binding.path)}: ${e instanceof Error ? e.message : String(e)}; ${remedy}`);
@@ -270,22 +263,6 @@ export function compositionOptionText(dir: string, project: JsonObject, option: 
   }
 }
 
-function contextDifference(expected: Json | undefined, actual: Json | undefined, path: string): string {
-  const arrays = Array.isArray(expected) && Array.isArray(actual);
-  if (arrays || (isObject(expected) && isObject(actual))) {
-    const fields = { ...expected } as JsonObject;
-    const supplied = { ...actual } as JsonObject;
-    for (const key of new Set([...Object.keys(fields), ...Object.keys(supplied)])) {
-      const segment = arrays ? `[${key}]` : /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(key) ? `.${key}` : `[${JSON.stringify(key)}]`;
-      const field = path + segment;
-      if (!Object.hasOwn(supplied, key)) return `${field} is missing`;
-      if (!Object.hasOwn(fields, key)) return `${field} is different`;
-      if (!equal(fields[key], supplied[key])) return contextDifference(fields[key], supplied[key], field);
-    }
-  }
-  return `${path} is different`;
-}
-
 function retainedPostOptionSet(dir: string, project: JsonObject, set: JsonObject): boolean {
   const item = collectItems(project, { collection: null }).find(item => item.kind === 'post' && item.id === set.question);
   if (!item) return false;
@@ -323,34 +300,16 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
     const declared = objects(project.inputs);
     if (!Array.isArray(set.context.files) || !set.context.files.length || set.context.files.some(f => !isObject(f) || !declared.some(d => d.path === f.path && d.sha256 === f.sha256 && (d.at === undefined || date(d.at) <= drafted)))) fail('INTERVIEW_OPTIONS_STALE','shown source identity is no longer declared; restore the original inputs');
   } else {
-    const live = (legacyScene: boolean): void => {
-      for (const time of [drafted, at]) {
+    matchContext(set, drafted, at, {
+      expectedAt(time, legacyScene) {
         // A scene that was already current at drafting takes priority. Later scenes do not rewrite the rig ask.
         const basis = currentRig && time === drafted ? project : contextProject;
-        const expected = retainedNumberedParts ? numberedPartsOptionContext(project, time)
+        return retainedNumberedParts ? numberedPartsOptionContext(project, time)
           : optionContext(basis, String(set.stage), time, dir, legacyScene, drafted);
-        const comparable = time === at && (kind === 'current-rig' || kind === 'current-parts')
-          && isObject(set.context) && set.context.signoff_at === undefined && expected.signoff_at !== undefined
-          ? (({ signoff_at: _signoffAt, ...unsigned }) => unsigned)(expected)
-          : expected;
-        if (!equal(comparable, set.context)) {
-          const difference = contextDifference(comparable, set.context, 'context');
-          const remedy = comparable.kind === 'current-rig' || comparable.kind === 'adopted-rig'
-            ? `redraft with ${comparable.kind} context from rig-create next`
-            : 'redraft against current accepted inputs';
-          fail('INTERVIEW_OPTIONS_STALE', `options no longer match the live context: ${difference}; ${remedy}`);
-        }
-      }
-    };
-    if (!isObject(set.context) || set.context.kind !== 'scene' || !(drafted < Date.parse(SCENE_CONTEXT_SINCE))) live(false);
-    else {
-      try { live(false); }
-      catch (error) {
-        if (!(error instanceof ChoiceError)) throw error;
-        live(true);
-        warn?.(`drafted before ${SCENE_CONTEXT_SINCE} on a scene that was not current (${error.message})`);
-      }
-    }
+      },
+      isObject, fail, isChoiceError: (error): error is ChoiceError => error instanceof ChoiceError,
+      sceneContextSince: SCENE_CONTEXT_SINCE, warn,
+    });
   }
   validateContextReopens(collectReopens(project, []), set, drafted, at);
   const rigKind = isObject(set.context) && (set.context.kind === 'current-rig' || set.context.kind === 'adopted-rig')
@@ -361,17 +320,7 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
 
 /** The context file bindings needed when publishing or validating live options. */
 export function optionContextFiles(context: JsonObject): Json[] {
-  if (context.kind === 'current-rig') return [context.run as Json, context.config as Json];
-  const files: Json[] = [...(context.kind === 'inputs' ? asArray(context.files) : isObject(context.parts) ? asArray(context.parts.files) : [])];
-  if (context.kind === 'parts') files.push(context.structure as Json, (context.accepted_parts as JsonObject).evidence as Json);
-  if (context.kind === 'current-parts') files.push(context.structure as Json, context.run as Json, context.config as Json);
-  if (context.kind === 'rig') files.push(context.config as Json);
-  if (context.kind === 'scene') {
-    if (!isObject(context.scene)) fail('INTERVIEW_OPTIONS_STALE', 'retain the scene reference');
-    files.push({ path: context.scene.path as Json, sha256: context.scene.sha256 as Json });
-  }
-  if (context.kind === 'intake') files.push(context.report as Json);
-  return files;
+  return contextFiles(context, { isObject, asArray, fail });
 }
 
 /** Compare the rig shown by a retained post option set with the context for a fresh set. */

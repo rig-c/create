@@ -382,7 +382,7 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
     if (m.why !== null) refusals.push({ code: 'MEMBER_PROJECT_MISSING', path: m.path, message: `${m.path}: ${m.why}` });
   }
   const membersDir = join(dir, 'members');
-  if (existsSync(membersDir) && (currentMembers.size === 0 || lstatSync(membersDir, { throwIfNoEntry: false })?.isDirectory())) {
+  if (lstatSync(membersDir, { throwIfNoEntry: false })?.isDirectory()) {
     for (const entry of readdirSync(membersDir, { withFileTypes: true })) {
       if (entry.isDirectory() && !members.some((m) => basename(m.dir) === entry.name)) {
         warnings.push({ code: 'MEMBER_UNREGISTERED', path: `members/${entry.name}`, message: `members/${entry.name}/ is not in collection.json members[]; register it (rig-create init --member makes and registers a member)` });

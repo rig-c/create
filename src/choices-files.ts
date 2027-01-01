@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, type Item } from './check.ts';
 import { structurePathIsIgnored } from './structure.ts';
+import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
@@ -37,7 +38,8 @@ export function choiceAdoption(project: JsonObject, item?: Item): number | null 
 
 /** Read exact retained bytes, rejecting both lexical and canonical ignored roots. */
 export function literalFile(dir: string, path: string): string {
-  if (isAbsolute(path) || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('expected literal project-relative file path');
+  if (isAbsolute(path) || Buffer.from(path).toString('utf8') !== path
+    || path.split('/').some(p => !p || p === '.' || p === '..')) throw Error('expected literal project-relative file path');
   let file = realpathSync(dir);
   const segments = path.split('/');
   for (const [i, segment] of segments.entries()) {
@@ -56,7 +58,10 @@ export function optionFile(dir: string, binding: Json | undefined): { set: JsonO
     if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel) || structurePathIsIgnored(dir, binding.path) || !lstatSync(file).isFile()) throw Error('expected retained regular file within the project');
     const bytes = readFileSync(file);
     if (sha256(bytes) !== binding.sha256) throw Error('retained option bytes changed');
-    const parsed: Json = JSON.parse(bytes.toString('utf8'));
+    const source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    const parsed: Json = JSON.parse(source);
+    try { checkNoDuplicateKeys(source); }
+    catch { throw Error(`${binding.path}: retain one value per JSON key`); }
     if (!isObject(parsed)) throw Error('expected option object');
     return { set: parsed, bytes };
   } catch (e) { fail('INTERVIEW_OPTIONS_FILE', `${e instanceof Error ? e.message : String(e)}; restore the original retained option file`); }

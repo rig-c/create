@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
 import { PROJECT_SCHEMA, readJsonObject, type Finding } from './check.ts';
+import { liveCurrentMemberProblem, registeredCurrentPath } from './collection-member-path.ts';
 import { currentShapeFindings, sha256 } from './current.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -155,10 +156,18 @@ export function readMembers(dir: string, collection: JsonObject, refusals: Findi
     const memberDir = resolve(file, '..');
     const path = `members[${name}]`;
     const member = { name, dir: memberDir, path, registeredPath };
-    if (currentMembers?.has(name) && liveCurrentMemberProblem(dir, member)) {
-      // A live path that leaves the collection cannot supply a live digest.
-      // A current pin is still resolved independently from its committed tree.
-      out.push({ ...member, project: null, why: null });
+    // Check the path before reading a live record, including before the first pin.
+    const pinned = currentMembers?.has(name);
+    const problem = liveCurrentMemberProblem(dir, pinned ? member : { name, registeredPath: projectRel });
+    if (problem) {
+      if (pinned) {
+        // A current pin is resolved independently from its committed tree.
+        out.push({ ...member, project: null, why: null });
+      } else if (currentMembers === undefined) {
+        refusals.push(unverifiedCurrentPin(path, name, problem));
+      } else {
+        refusals.push({ code: 'MEMBER_MALFORMED', path, message: `${path}: ${problem}. Restore the literal members/<name>/project.json without symbolic links.` });
+      }
       return;
     }
     if (!existsSync(file)) {
@@ -172,33 +181,6 @@ export function readMembers(dir: string, collection: JsonObject, refusals: Findi
 }
 
 type MemberLocation = Pick<Member, 'name' | 'registeredPath'>;
-
-function registeredCurrentPath(member: MemberLocation): string | undefined {
-  const name = member.name;
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) return undefined;
-  const expected = `members/${name}/project.json`;
-  return member.registeredPath === expected ? expected : undefined;
-}
-
-/** Follow only ordinary directories in the collection work tree when reading a live current rig. */
-function liveCurrentMemberProblem(dir: string, member: MemberLocation): string | undefined {
-  const path = registeredCurrentPath(member);
-  if (path === undefined) return 'the registration must name the literal members/<name>/project.json path';
-  try {
-    let parent = dir;
-    const components = path.split('/');
-    for (const [index, component] of components.entries()) {
-      const file = join(parent, component);
-      const stat = lstatSync(file, { throwIfNoEntry: false });
-      if (stat === undefined) return undefined; // The normal missing-record check handles this.
-      if (index === components.length - 1 ? !stat.isFile() : !stat.isDirectory()) return `${path} uses a link or non-regular entry`;
-      if (index < components.length - 1 && lstatSync(join(file, '.git'), { throwIfNoEntry: false })) return `${path} is inside a nested repository`;
-      parent = file;
-    }
-  } catch {
-    return `${path} cannot be inspected inside the collection work tree`;
-  }
-}
 
 export type CollectionGit = ((args: string[]) => Buffer | undefined) & { spawnError?: string };
 

@@ -9,3 +9,13 @@ export function decodeRecordObject(bytes: Buffer): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('expected a JSON object');
   return value as JsonObject;
 }
+
+/** Quoted text is skipped. Finite decimal and exponent literals retain their existing representation. */
+export function hasRoundedInteger(text: string): boolean {
+  for (const [token] of text.matchAll(/"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    if (!/^-?\d+$/.test(token)) continue;
+    const value = Number(token);
+    if (Number.isFinite(value) && !Number.isSafeInteger(value) && BigInt(value) !== BigInt(token)) return true;
+  }
+  return false;
+}

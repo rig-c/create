@@ -4,7 +4,7 @@ import { existsSync, JOB_PRIVATE_DIRECTORY, lstatSync, readFileSync, readdirSync
 import { basename, dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { isDeepStrictEqual } from 'node:util';
-import type { Finding } from './check-context.ts';
+import type { Finding } from './finding.ts';
 import { gitSpawnError, spawnGitSync } from './git-spawn.ts';
 import { type JobReviewerBinding, type JobSubject, type RecordSubject, type RecordResult } from '@rig-c/review/job-host';
 import { refuse } from './refusal.ts';

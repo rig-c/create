@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { asArray, isObject, type Item } from './check.ts';
 import { structurePathIsIgnored } from './structure.ts';
+import { hasRoundedInteger } from './record-json.ts';
 import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
 import { CHOICE_ORDER_SPEC } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
@@ -63,6 +64,7 @@ export function optionFile(dir: string, binding: Json | undefined): { set: JsonO
     try { checkNoDuplicateKeys(source); }
     catch { throw Error(`${binding.path}: retain one value per JSON key`); }
     if (!isObject(parsed)) throw Error('expected option object');
+    if (hasRoundedInteger(source)) throw Error(`${binding.path}: integer literal loses precision when read`);
     return { set: parsed, bytes };
   } catch (e) { fail('INTERVIEW_OPTIONS_FILE', `${e instanceof Error ? e.message : String(e)}; restore the original retained option file`); }
 }

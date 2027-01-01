@@ -14,13 +14,17 @@ import { WAYPOINT_ASKS } from './waypoints.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, sha256, text, date, ID_PATTERN, id, objects, ChoiceError, fail, invalid, badChoice, choiceAdoption, optionFile } from './choices-files.ts';
 import { validateContext, validateAnsweredContext } from './choices-context.ts';
-import { assemble, checkConstraints, finiteFragment, sameChoiceValue as sameFragmentValue } from './choices-fragments.ts';
+import { assemble, checkConstraints, sameChoiceValue as sameFragmentValue } from './choices-fragments.ts';
 import { compositionChronology } from './choices-chronology.ts';
+import { choiceVerbatim, projectSelection, recommendedValueOption, validateProjectedDecision, type Selection } from './choices-selection.ts';
+import { validateAsks } from './choices-set-shape.ts';
+import { checkWindChoice, pendingWindFindings } from './choices-wind-findings.ts';
 
 export { OPTIONS_SPEC, CHOICE_SPEC, FRAMING_DECISION_MISSING, CHOICE_ANSWERS_SINCE, SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, ChoiceError, choiceAdoption, literalFile, optionFile } from './choices-files.ts';
 export { expectedRigContextKind, currentRigOptionContext, optionContext, compositionModelIdleDuration, declaredCompositionDuration, compositionOptionLabel, compositionOptionText, validateContext, optionContextFiles, postOptionRigWasReplaced } from './choices-context.ts';
 
 export { CHOICE_ORDER_SPEC } from './stages.ts';
+
 function resolvedValue(project: JsonObject, question: string, collection: JsonObject | null = null): Json | undefined {
   const item = collectItems(project, { collection }).find(i => i.id === question);
   if (item?.state.state === 'user') return item.state.answer.value;
@@ -51,72 +55,19 @@ export function validateSet(project: JsonObject, item: Item, set: JsonObject, co
   if (set.schema !== OPTIONS_SPEC || !id(set.id) || set.question !== item.id || set.stage !== (item.path === 'intake.choice.answer' ? 'parts' : interviewStageOfGuide(item.id, item.kind === 'post', hasStageOrder(project)))
     || !text(set.drafted_by) || !Number.isFinite(date(set.drafted_at)) || !isObject(set.context) || !Array.isArray(set.asks)
     || !isObject(set.assembly) || typeof set.assembly.rule !== 'string' || !['single', 'concat', 'merge'].includes(set.assembly.rule)) invalid('set identity, author, clock, question, stage, context, asks and assembly are required');
-  const asks = objects(set.asks);
-  const expected = applicableAsks(project, item, set,collection);
-  if (asks.length !== set.asks.length || !equal(asks.map(a => a.id), expected) || (set.assembly.rule === 'single' && asks.length !== 1)) invalid('asks must list exactly the applicable asks in questionnaire order; single is only for one ask');
-  for (const ask of asks) {
-    const options = objects(ask.options);
-    if (!text(ask.prompt) || !Array.isArray(ask.options) || options.length !== ask.options.length || new Set(options.map(o => o.id)).size !== options.length) invalid('each ask needs prompt and unique option ids');
-    let recommended = 0;
-    for (const [i, option] of options.entries()) {
-      const missing = [
-        ...(option.id === undefined ? ['id'] : []),
-        ...(typeof option.kind !== 'string' || !['value', 'other', 'auto'].includes(option.kind) ? ['kind'] : []),
-        ...(!text(option.label) ? ['label'] : []),
-        ...(!text(option.effect) ? ['effect'] : []),
-        ...(typeof option.recommended !== 'boolean' ? ['explicit recommended boolean'] : []),
-      ];
-      if (missing.length) invalid(`options[${i}] needs ${missing.join(', ')}`);
-      if (!id(option.id)) fail('INTERVIEW_OPTION_ID_INVALID', `options[${i}].id (${JSON.stringify(option.id)}) must match ${ID_PATTERN}`);
-      if (option.kind === 'value') {
-        if (!('fragment' in option)) invalid('value options require fragment');
-        if (!finiteFragment(option.fragment)) invalid(`options[${i}].fragment contains a non-finite number; use finite numbers`);
-        if ((set.assembly.rule === 'concat' && !Array.isArray(option.fragment)) || (set.assembly.rule === 'merge' && !isObject(option.fragment))) invalid('fragment type does not match assembly rule');
-      } else if ('fragment' in option || option.recommended) invalid('Other and auto have no preset fragment and cannot be recommended');
-      if (option.recommended) { recommended++; if (!text(option.reason)) invalid('recommended option requires a reason'); }
-    }
-    if (recommended !== 1 || options.filter(o => o.kind === 'value').length < 2 || options.filter(o => o.kind === 'other').length !== 1 || options.filter(o => o.kind === 'auto').length !== 1) invalid('each ask needs two value options, one recommendation, one Other and one auto');
-  }
-  if (set.constraints !== undefined) {
-    if (!Array.isArray(set.constraints)) invalid('constraints must be a list');
-    for (const constraint of set.constraints) {
-      if (!isObject(constraint) || !Array.isArray(constraint.asks) || constraint.asks.length < 2 || new Set(constraint.asks).size !== constraint.asks.length
-        || constraint.asks.some(a => typeof a !== 'string' || !expected.includes(a)) || !Array.isArray(constraint.allowed) || !constraint.allowed.length) invalid('constraint needs distinct known asks and allowed tuples');
-      for (const tuple of constraint.allowed) {
-        if (!Array.isArray(tuple) || tuple.length !== constraint.asks.length || tuple.some((opt, i) => !objects(asks.find(a => a.id === (constraint.asks as Json[])[i])?.options).some(o => o.kind === 'value' && o.id === opt))) invalid('constraint tuple must name a value option on each corresponding ask');
-      }
-    }
-  }
+  validateAsks(set.asks, applicableAsks(project, item, set, collection), set.assembly.rule, set.constraints, {
+    text, invalid,
+    checkOptionId(value, index) {
+      if (!id(value)) fail('INTERVIEW_OPTION_ID_INVALID', `options[${index}].id (${JSON.stringify(value)}) must match ${ID_PATTERN}`);
+    },
+  });
 }
 
-export function choiceVerbatim(picks: JsonObject[], note?: Json): string {
-  const body = picks.map(p => { const shown = p.shown as JsonObject; return `${String(shown.label)}\n${String(shown.effect)}${p.other_text === undefined ? '' : `\n${String(p.other_text)}`}`; }).join('\n\n');
-  return body + (note === undefined ? '' : `\n${String(note)}`);
-}
+export type { Selection } from './choices-selection.ts';
+export { choiceVerbatim, recommendedValueOption } from './choices-selection.ts';
 
-export interface Selection { value?: Json; delegated: boolean; asks: JsonObject[]; autos: string[]; pending: string[]; fragments: Map<string, Json>; }
 export function selection(set: JsonObject, choice: JsonObject): Selection {
-  if (choice.spec !== CHOICE_SPEC || !Array.isArray(choice.picks) || (choice.note !== undefined && typeof choice.note !== 'string')) badChoice('choice needs spec, ordered picks and optional exact note');
-  const asks = objects(set.asks); const picks = objects(choice.picks);
-  if (picks.length !== choice.picks.length || !equal(picks.map(p => p.ask), asks.map(a => a.id))) badChoice('pick exactly once per ask in questionnaire order');
-  const fragments = new Map<string, Json>(); const autos: string[] = []; const pending: string[] = []; const coverage: JsonObject[] = [];
-  for (const [i, pick] of picks.entries()) {
-    const ask = asks[i] as JsonObject; const option = objects(ask.options).find(o => o.id === pick.option_id);
-    if (!option || !equal(pick.shown, { label: option.label, effect: option.effect })) badChoice('unknown pick or shown text differs from the retained option');
-    if (option.kind === 'other') {
-      if (!text(pick.other_text)) badChoice('Other requires exact nonempty text');
-      if ('other_fragment' in pick) fragments.set(String(ask.id), pick.other_fragment as Json);
-      else pending.push(String(ask.id));
-    } else {
-      if ('other_text' in pick || 'other_fragment' in pick) badChoice('only Other has other_text/other_fragment');
-      if (option.kind === 'auto') autos.push(String(ask.id)); else fragments.set(String(ask.id), option.fragment as Json);
-    }
-    coverage.push({ id: ask.id as Json, state: option.kind === 'auto' ? 'delegated' : pending.includes(String(ask.id)) ? 'other-pending' : 'user' });
-  }
-  const rule = String((set.assembly as JsonObject).rule);
-  const user = [...fragments.values()];
-  const userValue = user.length ? assembleFragments(rule,user) : undefined;
-  return { value: pending.length ? null : userValue, delegated: autos.length === asks.length, asks: coverage, autos, pending, fragments };
+  return projectSelection(set, choice, { spec: CHOICE_SPEC, text, badChoice, invalid });
 }
 
 export function checkChoiceConstraints(set: JsonObject, choice: JsonObject, fragments: Map<string, Json>): void {
@@ -144,10 +95,6 @@ export function refusalBaseline(answer: JsonObject): JsonObject[] {
     !isObject(entry) || Object.keys(entry).length !== 3 || !text(entry.code) || !text(entry.path)
     || !Number.isSafeInteger(entry.count) || Number(entry.count) <= 0))) badChoice('refusal_baseline must contain only code, path and positive integer count');
   return (answer.refusal_baseline ?? []) as JsonObject[];
-}
-
-export function recommendedValueOption(options: readonly JsonObject[]): JsonObject | undefined {
-  return options.find(o => o.kind === 'value' && o.recommended === true);
 }
 
 export function interviewPickTimeFinding(answer: JsonObject, set: JsonObject, path: string): Finding | undefined {
@@ -210,7 +157,8 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
   if (choice.publication !== undefined && (answer.source !== OWNER_CHAT_SOURCE || !matchesInterviewPublication(choice.publication, item.id, set.id, choice.set))) {
     fail('INTERVIEW_PUBLICATION_INVALID', `${item.path}.choice.publication: restore the exact job, publication and option set binding recorded with the owner-chat pick`);
   }
-  validateSet(answersAt(project, date(set.drafted_at),loadCollection(dir)), item, set); validateAnsweredContext(dir, project, set, date(answer.at), warn);
+  validateSet(answersAt(project, date(set.drafted_at), loadCollection(dir)), item, set);
+  validateAnsweredContext(dir, project, set, date(answer.at), warn);
   if (!text(answer.by) || answer.by.toLowerCase() === 'agent' || !Number.isFinite(date(answer.at))) badChoice('a selection needs a human identity and valid clock');
   const projected = selection(set, choice);
   if (answer.delegated !== projected.delegated || !equal(answer.asks, projected.asks) || !matchesChoiceVerbatim(item.id, answer, choice, projected, item.path)
@@ -225,21 +173,10 @@ export function validateChoice(dir: string, project: JsonObject, item: Item, ans
     const end = objects(item.record.history).concat(isObject(item.raw) ? [item.raw] : []).filter(a => date(a.at) > date(answer.at)).reduce((n,a) => Math.min(n,date(a.at)),Infinity);
     if (collectSignoffs(project,[]).some(s => (s.stage === stage || s.stage === interviewStageOfGuide(item.id,item.kind === 'post',true)) && s.checkpoint === null && s.at >= date(answer.at) && s.at < end && liveSignoff(reopens,s.stage,s.at))) fail('INTERVIEW_CHOICE_REQUIRED','Other is pending; redraft with a tailored value option and have the person explicitly pick it before approval');
   }
-  const decision = answer.agent_decision;
-  if (isObject(decision) && equal(Object.keys(decision),['covers']) && decision.covers === projected.autos.join(',') && projected.autos.length) { checkChoiceConstraints(set,choice,projected.fragments); return set; }
-  if (decision !== undefined) {
-    if (!isObject(decision) || !projected.autos.length || !text(decision.by) || !text(decision.reasoning)
-      || date(decision.at) < date(answer.at) || !Number.isFinite(date(decision.at)) || decision.covers !== projected.autos.join(',')
-      || !Array.isArray(decision.fragments) || !equal(objects(decision.fragments).map(f => f.ask), projected.autos)
-      || objects(decision.fragments).length !== decision.fragments.length || objects(decision.fragments).some(f => !('fragment' in f))) badChoice('decision must record exactly the auto asks in order, exact covers, author, clock and reasoning');
-    validateAnsweredContext(dir, project, set, date(decision.at), warn);
-    const entries = objects(decision.fragments);
-    const assembled = assembleFragments(String((set.assembly as JsonObject).rule), entries.map(f => f.fragment as Json));
-    if (!sameChoiceValue(decision.value, assembled)) badChoice('agent_decision.value differs from its per-ask fragments');
-    for (const entry of entries) projected.fragments.set(String(entry.ask), entry.fragment as Json);
-  }
-  if (projected.fragments.size === objects(set.asks).length) assembleFragments(String((set.assembly as JsonObject).rule), objects(set.asks).map(a => projected.fragments.get(String(a.id)) as Json));
-  checkChoiceConstraints(set, choice, projected.fragments);
+  validateProjectedDecision(set, choice, answer, projected, {
+    date, text, badChoice, invalid, fail,
+    validateContextAt: at => validateAnsweredContext(dir, project, set, at, warn),
+  });
   return set;
 }
 
@@ -305,45 +242,25 @@ function windForOptions(dir: string, project: JsonObject, set: JsonObject) {
   return readComposeWindResult(dir, project);
 }
 
+const windPolicy = {
+  readForSet: windForOptions,
+  enforced: composeWindEnforced,
+  optionFindings: composeWindOptionFindings,
+  declaration: composeWindDeclaration,
+  unavailable: unavailableWind,
+};
+
+export function postCompositionWindFindings(dir: string, project: JsonObject, set: JsonObject, path: string,
+  at = date(set.drafted_at), retainedPaths?: Set<string>): Finding[] {
+  return pendingWindFindings(dir, project, set, path, at, retainedPaths, windPolicy);
+}
+
 function unavailableWind(path: string, invalidMotion?: ReturnType<typeof readComposeWindResult>['invalidMotion']): Finding {
   const why = invalidMotion
     ? `Parts rejected the bound motion ${invalidMotion.path}: ${invalidMotion.diagnostic}`
     : 'Parts physics-only clips are unavailable for the bound rig motion';
   return withProjectRestore('INTERVIEW_OPTIONS_STALE', path, why,
     'If rebuilding, use the pinned Parts producer and rig-create record rig before redrafting composition options.');
-}
-
-export function postCompositionWindFindings(dir: string, project: JsonObject, set: JsonObject, path: string,
-  at = date(set.drafted_at), retainedPaths?: Set<string>): Finding[] {
-  if (set.question !== 'post_composition') return [];
-  const wind = windForOptions(dir, project, set);
-  if (wind?.invalidMotion || (wind?.clips === undefined && composeWindEnforced(at))) return [unavailableWind(path, wind?.invalidMotion)];
-  return composeWindOptionFindings(set, wind?.clips, path, { dir, project, retainedPaths });
-}
-
-function checkWindChoice(ctx: Ctx, item: Item, answer: JsonObject, set: JsonObject): void {
-  const decision = answer.delegated === true && isObject(answer.agent_decision) ? answer.agent_decision : undefined;
-  const pickEnforced = composeWindEnforced(date(decision?.at ?? answer.at));
-  const setEnforced = composeWindEnforced(date(set.drafted_at));
-  const legacyAccepted = ctx.stage === 'accepted' && !pickEnforced;
-  const optionPath = isObject(answer.choice) && isObject(answer.choice.set) ? String(answer.choice.set.path) : item.path;
-  const wind = windForOptions(ctx.dir, ctx.project, set);
-  if (wind?.invalidMotion || (wind && !wind.clips && (setEnforced || pickEnforced))) {
-    (setEnforced || pickEnforced ? ctx.refusals : ctx.warnings).push(unavailableWind(optionPath, wind.invalidMotion));
-    return;
-  }
-  const clips = wind?.clips;
-  if (clips === undefined) return;
-  if (!legacyAccepted || setEnforced) {
-    (setEnforced ? ctx.refusals : ctx.warnings).push(...composeWindOptionFindings(set, clips, optionPath, { dir: ctx.dir, project: ctx.project }));
-  }
-  const value = decision ? decision.value : answer.value;
-  if (value === undefined || legacyAccepted) return;
-  if (value === null && !decision
-    && asArray(answer.asks).some(ask => isObject(ask) && ask.state === 'other-pending')) return;
-  const path = `${item.path}${decision ? '.agent_decision' : ''}.value`;
-  const finding = composeWindDeclaration(value, clips, path);
-  if (finding) (pickEnforced ? ctx.refusals : ctx.warnings).push(finding);
 }
 
 function checkAcceptedWind(ctx: Ctx, item: Item, picked: JsonObject | undefined, producer?: PhysicsOnlyClips): void {
@@ -431,7 +348,7 @@ export function checkChoices(ctx: Ctx, windProducer?: PhysicsOnlyClips): void {
           const compositionTime = compositionPickTimeFinding(ctx.project, answer, set, path);
           if (compositionTime) (isObject(answer.choice) && answer.choice.registered_at !== undefined ? ctx.refusals : ctx.warnings).push(compositionTime);
           if (current && item.id === 'post_composition') {
-            checkWindChoice(ctx, item, answer, set);
+            checkWindChoice(ctx, item.path, answer, set, windPolicy);
             if (item.state.state === 'user') picked = answer;
           }
         } catch (e) { ctx.refusals.push(finding(e, path)); }

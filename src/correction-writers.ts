@@ -4,9 +4,9 @@ import { readReview, selectedReviewFeedback, ReviewReadError, type ReviewReadRun
 import { DIRECTION_CORRECTION_SPEC, DirectionError } from './direction.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
-import { legacyViewSince } from './correction-legacy-view.ts';
-import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { treeFiles } from './current.ts';
+import { legacyViewSince } from './correction-legacy-view.ts';
+import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBytes, correctionFinding, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { assertDraftHasRig, draftRigDirectory } from './draft-layout.ts';
 import { checkReviewPackages } from './review-package.ts';
@@ -18,23 +18,22 @@ import { readVerbatim } from './record-input.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
-import { applyMeshEdits, isMeshEditAct, type MeshEditAct, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
+import { applyMeshEdits, type MeshEditAct, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
-import { afterWriteTime } from './write-time.ts';
+import { attachApply, captureArtifact, type FeedbackReader } from './correction-writers-feedback.ts';
 import { usage } from './correction-writers-options.ts';
 import { collectCorrectionBoundPaths, replaceCorrectionRecord } from './correction-writers-files.ts';
-import { meshDeltaArtifact } from './correction-writers-mesh.ts';
+import { assertMeshAct, meshDraftSource, meshRigSource, validMeshPath, type MeshDeltaCorrectionAct } from './correction-writers-source.ts';
+import { refuseLegacyViewEdit, retainedMeshPaths } from './correction-writers-replay.ts';
 import { bindMeshBatch, meshDeltaEntries, stageMeshBatch, type MeshDeltaCorrectionResult } from './correction-writers-batch.ts';
-import { correctionOptions, correctionProject } from './correction-writers-input.ts';
+import { correctionOptions, correctionProject, correctionWriteInput } from './correction-writers-input.ts';
 
+export type { MeshDeltaCorrectionAct } from './correction-writers-source.ts';
 export type { MeshDeltaCorrectionResult } from './correction-writers-batch.ts';
 export { CORRECTION_HELP } from './correction-writers-options.ts';
 
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }
-function refuseLegacyViewEdit(path: string): never {
-  return refuse('CORRECTION_LEGACY_VIEW_READ_ONLY', `${path}: numbered and draft correction views are read-only for new edits; preserve the original evidence and request, and run rig-create next to continue on current outputs`);
-}
 function partsInventoryIdentity(dir: string, project: JsonObject, file: string | undefined, stage: string): JsonObject {
   if (!file) usage('supply --parts-file with a parts inventory');
   const value = correctionJson(correctionBytes(dir, file));
@@ -44,66 +43,37 @@ function partsInventoryIdentity(dir: string, project: JsonObject, file: string |
   return validateCorrectionIdentity(dir, project, value, stage);
 }
 
-function meshDraftIdentity(dir: string, project: JsonObject, id: string): JsonObject {
-  const draft = objects(project.drafts).find(d => d.id === id);
-  if (!draft || !isObject(draft.parts)) throw new CorrectionError('CORRECTION_SOURCE', 'unknown draft');
-  assertDraftHasRig(draft, `drafts[${id}]`);
-  const draftParts = draft.parts;
-  const files = objects(draftParts.files);
-  const models = objects(draft.files).filter(f => String(f.path).endsWith('/skeleton.model.json'));
-  const manifest = files.find(f => f.path === `${String(draftParts.path)}/parts.json`);
-  if (!manifest || models.length !== 1) throw new CorrectionError('CORRECTION_SOURCE', 'draft needs one retained compiled model and parts manifest');
-  const value = { kind: 'draft', id, config: draft.config as JsonObject,
-    parts: { manifest, files: files.sort((a, b) => String(a.path) < String(b.path) ? -1 : 1) }, model: models[0]! };
-  return structuredClone(validateCorrectionIdentity(dir, project, value, 'rig-review', false, false, true));
+/** Only first adoption may initialize an absent list. Never overwrite a partial record. */
+function correctionList(project: JsonObject) {
+  if (!Array.isArray(project.corrections)) {
+    const why = project.corrections === undefined ? 'adopted contract needs an explicit list' : 'expected list';
+    const finding = correctionFinding('CORRECTION_MALFORMED', 'corrections', why);
+    refuse(finding.code, finding.message);
+  }
+  return project.corrections;
 }
 
-/** The retained Review mesh carrier has its own source selector, independent of correction CLI flags. */
-function meshRigIdentity(dir: string, project: JsonObject, n: number): JsonObject {
-  const version = versionRecord(project, n);
-  if (!isObject(version.provenance) || !isObject(version.provenance.config)) throw new CorrectionError('CORRECTION_SOURCE', 'version needs retained provenance config');
-  if (version.kind !== 'rig') throw new CorrectionError('CORRECTION_SOURCE', 'mesh edit needs a retained rig version');
-  const { bytes, ...config } = version.provenance.config;
-  if (!Object.hasOwn(config, 'path') || !Object.hasOwn(config, 'sha256') || Object.keys(config).length !== 2
-    || (Object.hasOwn(version.provenance.config, 'bytes') && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0))) {
-    throw new CorrectionError('CORRECTION_MALFORMED', `versions[v${n}].provenance.config: expected path and sha256 with an optional nonnegative integer byte count`);
-  }
-  const model = correctionBinding(dir, `derived/review/v${n}/out/check/build/skeleton.model.json`);
-  const value = { kind: 'rig', n, config, model };
-  validateCorrectionIdentity(dir, project, value, 'rig-review');
-  return value;
-}
 function localValidation(dir: string, project: JsonObject, now: number): Finding[] {
   const refusals: Finding[] = []; checkCorrections({dir,project,refusals,warnings:[]},now); return refusals;
 }
 /** Like choice ingestion, tolerate unrelated pre-existing holes but never a new finding or this record's own invalidity. */
-function save(dir: string, file: string, beforeBytes: string, original: JsonObject, next: JsonObject, now: number, subject: string, assets: readonly string[] = []): void {
+function save(dir: string, file: string, beforeBytes: Buffer, original: JsonObject, next: JsonObject, now: number, subject: string, assets: readonly string[] = []): void {
   const own = localValidation(dir,next,now)[0]; if (own) refuse(own.code,own.message);
   const fresh = newFindings(baselineOf(checkProject(dir,original,{now})),checkProject(dir,next,{now}).refusals)[0];
   if (fresh) refuse(fresh.code,fresh.message);
   // Refuse concurrent record replacement rather than overwriting another writer.
-  if (!correctionBytes(dir,'project.json').equals(Buffer.from(beforeBytes, 'utf8'))) refuse('CORRECTION_SOURCE','project.json: changed during capture; retry against the current record');
+  if (!correctionBytes(dir,'project.json').equals(beforeBytes)) refuse('CORRECTION_SOURCE','project.json: changed during capture; retry against the current record');
   const bound = eligibleBoundPaths(assets.map(p => relative(dir, resolve(dir, p)).split(sep).join('/')));
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, bound, true);
   replaceCorrectionRecord(file, next);
-  commitToolWrite(dir, 'correction', ['project.json', ...bound], Buffer.from(beforeBytes, 'utf8'), subject);
+  commitToolWrite(dir, 'correction', ['project.json', ...bound], beforeBytes, subject);
 }
 function openStage(project: JsonObject, stage: string): void {
   const reopens=collectReopens(project,[]);
   if (collectSignoffs(project,[]).some(s=>s.stage===stage&&s.checkpoint===null&&liveSignoff(reopens,stage,s.at)) || objects(project.versions).some(v=>objects(v.verdicts).some(d=>d.review===stage&&d.verdict==='accepted'&&liveSignoff(reopens,stage,Date.parse(String(d.at)))))) throw new CorrectionError('CORRECTION_SOURCE',`approval for ${stage} is still live; record a human amendment with amend ${stage} before changing its corrections`);
 }
 
-/** The finalized act projection needed to bind its displayed rig. The live fetch owns decoding and authorization. */
-type RequestChangesMeshAct = Extract<MeshEditAct, { readonly schema: 'rig-review/act@8' }>;
-export type MeshDeltaCorrectionAct = Omit<RequestChangesMeshAct, 'source' | 'value'> & {
-  readonly at: string;
-  readonly source: RequestChangesMeshAct['source'] & {
-    readonly selector: { readonly kind: 'rig'; readonly version: number };
-    readonly model: { readonly path: string; readonly sha256: string };
-  };
-  readonly value: Omit<RequestChangesMeshAct['value'], 'comments'> & { readonly comments?: readonly { readonly text: string }[] };
-};
 type ReviewMeshAct = MeshReviewVerdictAct | DraftMeshVerdictAct | CommentMeshAct;
 type StagedMeshAct = MeshDeltaCorrectionAct | DraftMeshVerdictAct | CommentMeshAct;
 
@@ -121,18 +91,19 @@ function meshDeltaRefusal(detail: string): never {
 
 function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, now: number): JsonObject {
   if (!correctionsAdopted(project)) refuse('CORRECTION_CONTRACT_INVALID', 'corrections_contract: adopt corrections explicitly first');
-  // A comment's mesh carrier needs no verdict (#982); it still binds a retained rig or draft.
-  const selectorKind = act?.source?.selector?.kind;
-  if (!act?.value || !isMeshEditAct(act) || selectorKind !== 'rig' && selectorKind !== 'draft'
-    || !Number.isFinite(now) || typeof act.at !== 'string' || !Number.isFinite(Date.parse(act.at))) {
-    return meshDeltaRefusal('expected a finalized act@8 mesh edit or act@10 mesh carrier for a retained rig or draft; publish the rig or draft and send the edit there');
-  }
-  const future = afterWriteTime('act.at', act.at, now);
-  if (future) return meshDeltaRefusal(`${future}; the timestamp is in the future; correct the clocks before retrying`);
+  assertMeshAct(act, now, meshDeltaRefusal);
   const selector = act.source.selector;
-  const on = selector.kind === 'draft'
-    ? meshDraftIdentity(dir, project, selector.id)
-    : meshRigIdentity(dir, project, selector.version);
+  let on: JsonObject;
+  if (selector.kind === 'draft') {
+    const draft = objects(project.drafts).find(d => d.id === selector.id);
+    if (!draft || !isObject(draft.parts)) throw new CorrectionError('CORRECTION_SOURCE', 'unknown draft');
+    assertDraftHasRig(draft, `drafts[${selector.id}]`);
+    const value = meshDraftSource(draft, draft.parts, selector.id);
+    on = structuredClone(validateCorrectionIdentity(dir, project, value, 'rig-review', false, false, true));
+  } else {
+    on = meshRigSource(dir, versionRecord(project, selector.version), selector.version);
+    validateCorrectionIdentity(dir, project, on, 'rig-review');
+  }
   if (!isDeepStrictEqual(on.model, act.source.model)) return meshDeltaRefusal('the displayed act model differs from the retained source rig');
   return on;
 }
@@ -165,18 +136,19 @@ function saveMeshBatch(dir: string, before: Buffer, project: JsonObject, appende
   if (!appended.length) return;
   const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(actId)} (`,
     appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
-  save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
-    { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
+  save(dir, join(dir, 'project.json'), before, project,
+    { ...project, corrections: [...correctionList(project), ...appended] }, now, subject);
 }
 
 /** Atomically append the completed outcomes from one already-applied act. */
 export function recordMeshDeltaCorrections(
   projectDir: string, act: MeshDeltaCorrectionAct, results: readonly MeshEditResult[], now: number,
 ): readonly MeshDeltaCorrectionResult[] {
+  if (!validMeshPath(projectDir)) return meshDeltaRefusal('name a project directory without NUL or unpaired surrogates');
   const dir = resolve(projectDir);
   try {
     const before = correctionBytes(dir, 'project.json');
-    const project = correctionJson(before);
+    const project = correctionWriteInput(dir, before);
     if (!Array.isArray(results)) return meshDeltaRefusal('expected an ordered Parts result list');
     if (now >= legacyViewSince && isLegacyCorrectionIdentity(act?.source?.selector)
       && results.some(result => result?.status === 'applied')) refuseLegacyViewEdit('project.json.corrections');
@@ -216,7 +188,7 @@ export function stageReviewMeshDeltaCorrections(
       const paths = { rig: prior ? String((prior.outcome as JsonObject).revision) : rig,
         config: String(draft.config.path), parts: dirname(act.source.parts.manifest.path) };
       const { appended, discard } = stageMeshDeltaCorrections(dir, original, act, paths, now, act);
-      next.corrections = [...asArray(original.corrections), ...appended];
+      next.corrections = [...correctionList(original), ...appended];
       return discard;
     }
     const version = versionRecord(original, selector.version);
@@ -231,7 +203,7 @@ export function stageReviewMeshDeltaCorrections(
     const paths = { rig: prior ? String((prior.outcome as JsonObject).revision) : `${root}/out/rig`,
       config: `${root}/config.json`, parts: dirname(act.source.parts.manifest.path) };
     const { appended, discard } = stageMeshDeltaCorrections(dir, original, act, paths, now, act);
-    next.corrections = [...asArray(original.corrections), ...appended];
+    next.corrections = [...correctionList(original), ...appended];
     return discard;
   } catch (error) { return rethrowCorrectionError(error); }
 }
@@ -244,27 +216,7 @@ function replayLegacyMeshDeltaCorrections(
   const on = meshDeltaSource(dir, project, act, now);
   const entries = meshDeltaEntries(act, meshDeltaRefusal);
   const rig = resolve(dir, paths.rig);
-  const corrections = asArray(project.corrections);
-  const chain = corrections.flatMap((record, index) => isObject(record) && isDeepStrictEqual(record.on, on)
-    && isObject(record.outcome) && record.outcome.kind === 'mesh-delta'
-    ? [{ artifact: record.artifact, outcome: record.outcome, path: `corrections[${index}]` }] : []);
-  let earliestHead = 0;
-  for (const entry of entries.values()) {
-    const artifact = meshDeltaArtifact(act, entry);
-    const index = chain.findIndex(record => isDeepStrictEqual(record.artifact, artifact));
-    if (index < 0) return refuseLegacyViewEdit(path);
-    earliestHead = Math.max(earliestHead, index);
-  }
-  let actual: ReturnType<typeof treeFiles>;
-  try { actual = treeFiles(rig, '.'); }
-  catch { return refuseLegacyViewEdit(path); }
-  const head = chain.slice(earliestHead).findIndex(({ outcome }) => {
-    const expected = new Map(objects(outcome.written).map(file => [file.path, file.sha256]));
-    return actual.length > 0 && actual.length === expected.size
-      && actual.every(file => file.sha256 === expected.get(`${String(outcome.revision)}/${file.path.slice(2)}`));
-  });
-  if (head < 0) return refuseLegacyViewEdit(path);
-  const retainedPaths = new Set(chain.slice(0, earliestHead + head + 1).map(record => record.path));
+  const retainedPaths = retainedMeshPaths(dir, project, act, on, entries, rig, treeFiles);
   const invalid = localValidation(dir, project, now).find(finding => retainedPaths.has(finding.path));
   if (invalid) refuse(invalid.code, invalid.message);
   // Parts recognizes the retained tree before allocating output. The existing
@@ -280,9 +232,13 @@ function replayLegacyMeshDeltaCorrections(
 export function applyMeshDeltaCorrections(
   projectDir: string, act: MeshDeltaCorrectionAct, paths: Omit<MeshEditPaths, 'out'>, now: number,
 ): readonly MeshDeltaCorrectionResult[] {
+  if (!validMeshPath(projectDir)) return meshDeltaRefusal('name a project directory without NUL or unpaired surrogates');
   const dir = resolve(projectDir);
+  if (![paths?.rig, paths?.config, paths?.parts].every(validMeshPath)) {
+    return meshDeltaRefusal('supply rig, config and parts paths without NUL or unpaired surrogates');
+  }
   const before = correctionBytes(dir, 'project.json');
-  const project = correctionJson(before);
+  const project = correctionWriteInput(dir, before);
   if (now >= legacyViewSince && isLegacyCorrectionIdentity(act?.source?.selector)) {
     try { return replayLegacyMeshDeltaCorrections(dir, project, act, paths, now); }
     catch (error) { return rethrowCorrectionError(error); }
@@ -295,128 +251,130 @@ export function applyMeshDeltaCorrections(
 }
 
 export function correctionCommand(args: string[], now: number, runner?: ReviewReadRunner): {stdout:string;exit:number;stderr?:string} {
-  try { return command(args,now,runner); } catch(e) { if(e instanceof ReviewReadError) refuse(e.code,e.message); if(e instanceof DirectionError) refuse(e.code,e.message); if(e instanceof CorrectionError) { const f=correctionFinding(e.code,'corrections',e.message);refuse(f.code,f.message); } throw e; }
+  try { return command(args, now, runner); }
+  catch (error) {
+    if (error instanceof ReviewReadError || error instanceof DirectionError) refuse(error.code, error.message);
+    return rethrowCorrectionError(error);
+  }
 }
 function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:string;exit:number;stderr?:string} {
-  const { action, opts, positional, json, dir } = correctionOptions(args, now);
-  correctionProject(dir);
-  const release=acquireBoundJobWrite(dir,undefined,true);
-  try {
-  const {file,project,bytes}=correctionProject(dir);const originalBytes=bytes.toString('utf8');const next=structuredClone(project);const at=new Date(now).toISOString();
+  const options = correctionOptions(args, now);
+  correctionProject(options.dir);
+  const release = acquireBoundJobWrite(options.dir, undefined, true);
+  try { return writeCorrection(options, now, runner); }
+  finally { release(); }
+}
+
+function writeCorrection({ action, opts, positional, json, dir }: ReturnType<typeof correctionOptions>, now: number, runner?: ReviewReadRunner) {
+  const { file, project, bytes } = correctionProject(dir);
+  const next = structuredClone(project);
+  const at = new Date(now).toISOString();
   if(action==='--adopt') {
     if (next.corrections_contract !== undefined) {
       const invalid=localValidation(dir,next,now)[0];if(invalid)refuse(invalid.code,invalid.message);
       if(correctionsAdopted(next))return{stdout:'correction: already adopted; original adoption preserved',exit:0};
     }
-    next.corrections_contract={schema:CORRECTIONS_SPEC,adopted_at:at};next.corrections=next.corrections??[];
-    save(dir,file,originalBytes,project,next,now,toolSubject('correction', `adopt ${CORRECTIONS_SPEC}`));
+    next.corrections_contract = { schema: CORRECTIONS_SPEC, adopted_at: at };
+    if (next.corrections === undefined) next.corrections = [];
+    save(dir,file,bytes,project,next,now,toolSubject('correction', `adopt ${CORRECTIONS_SPEC}`));
     return{stdout:json?JSON.stringify(next.corrections_contract):'correction: adopted; historical records preserved',exit:0};
   }
   if(!correctionsAdopted(next))throw new CorrectionError('CORRECTION_CONTRACT_INVALID','adopt corrections explicitly first');
-  const records=objects(next.corrections);
-  let record:JsonObject;
-  let coverage = '';
-  if(action==='record') {
-    const stage=opts['--stage'];const path=opts['--path'];
-    const by=opts['--by'];
-    if(!opts['--id']||!stage||!CORRECTION_STAGES.includes(stage)||!['described','made'].includes(path??'')||!by)usage('record requires id/path/stage/by');
-    const currentDirection = path === 'described' && stage === 'direction-review';
-    const replaced = records.find(row => row.id === opts['--resolves']);
-    // An earlier release's open request on a retired view can still be replaced on current outputs.
-    if (replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
-      refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
-    }
-    if (currentDirection && opts['--parts-file']) usage('direction description takes no --parts-file');
-    if (!currentDirection && !opts['--parts-file']) usage('supply --parts-file with a parts inventory');
-    openStage(next,stage);
-    const on = currentDirection ? currentDirectionIdentity(next) : partsInventoryIdentity(dir, next, opts['--parts-file'], stage);
-    let artifact:JsonObject;let verbatim:string;
-    if(path==='described') {
-      if(opts['--patch-file']||opts['--feedback-file']||opts['--item']||!opts['--verbatim-file'])usage('described requires only verbatim text, not producer artifact flags');
-      artifact={kind:'description'};verbatim=readVerbatim(opts['--verbatim-file']);
-    }else {
-      if(by!=='user')throw new CorrectionError('CORRECTION_MALFORMED','made requires --by user');
-      if(Number(Boolean(opts['--patch-file']))+Number(Boolean(opts['--feedback-file']))!==1)usage('made requires exactly one patch-file or feedback-file');
-      if(!opts['--item']||opts['--verbatim-file'])usage('API capture requires item and uses its summary verbatim');
-      const input = feedbackPackageInput(dir, (opts['--feedback-file'] ?? opts['--patch-file']) as string, false);
-      const read = readReview(dir,input,runner);
-      const feedback=read.value;
-      const items=selectedReviewFeedback(feedback,opts['--item'] as string);const item=items[0];
-      if(items.length!==1||!item||typeof item.summary!=='string'||!isObject(item.context)||!isObject(item.context.applied))throw new CorrectionError('CORRECTION_APPLIED_INVALID','session needs exactly one applied item');
-      verbatim=item.summary;const applied=item.context.applied;
-      if(opts['--patch-file'] && applied.schema!=='rig-review-applied/2')throw new CorrectionError('CORRECTION_APPLIED_INVALID','patch-file requires a config patch applied through Review');
-      if(applied.schema==='rig-review-applied/2' && on.kind!=='post') artifact={kind:'config-patch',state:'preview/pending',feedback:{file:read.file,item_id:opts['--item']},review_read:read.receipt};
-      else artifact={kind:'unsupported',operation:applied.schema==='rig-review-applied/3'?'mesh-delta':String(applied.op).includes('retarget')?'retarget':String(applied.op).includes('key')?'keyed-animation':'other',reason:'No checked create adapter for this producer-owned operation',files:[read.file],producer_schema:String(applied.schema),review_read:read.receipt};
-    }
-    record={schema:currentDirection?DIRECTION_CORRECTION_SPEC:CORRECTION_SPEC,id:opts['--id'],path:path as string,by,at,verbatim,stage,on,artifact,outcome:null,resolves:opts['--resolves']??null,
-      // This release's writer binds only Parts or current direction; the stamp marks a record that met the retired-view rule.
-      [CORRECTION_VIEW_STAMP]:true};
-    if(opts['--source']!==undefined)record.source=opts['--source'];
-    next.corrections=[...asArray(next.corrections),record];
-  } else {
-    const matches=records.filter(r=>r.id===positional[0]);
-    if(matches.length!==1)throw new CorrectionError('CORRECTION_SOURCE','resolve requires one existing correction');
-    record=matches[0] as JsonObject;
-    if(isObject(record.artifact)&&record.artifact.kind==='direction-patch')refuse('CORRECTION_DIRECTION_PATCH_FILE_REMOVED','project.json.corrections: --direction-patch-file was removed; numbered direction posts are read-only — write the current direction spec with rig-create direction write [<dir>] --file <intent.json> and record the compose output with rig-create record direction --from <compose out> --direction specs/direction/direction.json',USAGE_EXIT);
-    if(record.outcome!==null)throw new CorrectionError('CORRECTION_OUTCOME','closure is write-once');
-    if(!correctionIsLive(next,record))throw new CorrectionError('CORRECTION_SOURCE','superseded correction cannot close a current review');
-    const artifact=record.artifact;
-    if (!isObject(artifact)) throw new CorrectionError('CORRECTION_MALFORMED', 'restore the recorded correction artifact before resolving');
-    if (artifact.kind === 'part-image') {
-      throw new CorrectionError('CORRECTION_OUTCOME', 'retain the part-image correction and record new edited parts through assemble.edited_parts and rig-create record parts');
-    }
-    const directionDescription = record.schema === DIRECTION_CORRECTION_SPEC && artifact.kind === 'description';
-    if (!directionDescription && isObject(record.on) && (record.on.kind === 'rig' || record.on.kind === 'post')) {
-      throw new CorrectionError('CORRECTION_OUTCOME', 'retain the numbered correction and use the current output workflow for new work');
-    }
-    {
-      // Only a capture this release stamped is held read-only; an earlier release's request still resolves as it did there.
-      const migratingDirection = directionDescription && isObject(record.on) && record.on.kind === 'post';
-      if (!migratingDirection && isLegacyCorrectionIdentity(record.on) && record[CORRECTION_VIEW_STAMP] === true) {
-        refuseLegacyViewEdit(`project.json.corrections[${String(record.id)}].on`);
-      }
-      const replaced = records.find(row => row.id === record.resolves);
-      if (!migratingDirection && replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
-        refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
-      }
-    }
-    if(opts['--by']!=='agent'||!opts['--reasoning-file'])usage('resolve requires --by agent --reasoning-file');
-    openStage(next,String(record.stage));
-    if(artifact.kind==='unsupported')throw new CorrectionError('CORRECTION_UNSUPPORTED_OUTCOME','unsupported operation cannot claim checked completion');
-    if((opts['--applied-feedback']===undefined)!==(opts['--feedback-id']===undefined))usage('applied-feedback and feedback-id are paired');
-    if(artifact.kind==='description'&&(opts['--applied-feedback']||opts['--feedback-id']))usage('described closures take no Apply flags');
-    if(artifact.kind==='config-patch') {
-      if(opts['--applied-feedback']) {
-        const previousPatch = artifact.review_read === undefined ? undefined : correctionApplied(dir,artifact).applied.patch;
-        const read=readReview(dir,feedbackPackageInput(dir,opts['--applied-feedback'],isObject(record.on)&&record.on.kind==='draft'),runner);
-        const selected=selectedReviewFeedback(read.value,opts['--feedback-id'] as string);
-        const selectedApplied=selected.length===1 && isObject(selected[0]?.context) ? selected[0].context.applied : undefined;
-        if(previousPatch !== undefined && (!isObject(selectedApplied) || !isDeepStrictEqual(previousPatch,selectedApplied.patch)))throw new CorrectionError('CORRECTION_APPLIED_INVALID','selected Apply patch differs from the captured correction');
-        artifact.feedback={file:read.file,item_id:opts['--feedback-id'] as string};
-        artifact.review_read=read.receipt;
-      }
-      const {item, applied}=correctionApplied(dir,artifact);
-      if (isObject(applied.check) && isObject(applied.check.bars)) coverage = correctionCheckCoverage(applied.check);
-      // A preview's human words cannot silently change when an Apply is attached.
-      if(record.verbatim!==item.summary)throw new CorrectionError('CORRECTION_APPLIED_INVALID','selected feedback summary differs from retained human correction');
-      artifact.state='applied-and-checked';
-    }
-    if (directionDescription) {
-      if (opts['--parts-file']) usage('direction description closure takes no --parts-file');
-      record.outcome = currentDirectionIdentity(next, 'CORRECTION_OUTCOME');
-    } else {
-      record.outcome=partsInventoryIdentity(dir, next, opts['--parts-file'], String(record.stage));
-    }
-    record.closure={by:'agent',at,reasoning:readVerbatim(opts['--reasoning-file']) + (coverage ? `\n${coverage}` : '')};
-  }
+  const readFeedback: FeedbackReader = (path, id, draft) => {
+    const { file, receipt, value } = readReview(dir, feedbackPackageInput(dir, path, draft), runner);
+    return { file, receipt, items: selectedReviewFeedback(value, id) };
+  };
+  const change = { dir, opts, positional, next, at, readFeedback };
+  const { record, coverage } = action === 'record' ? captureCorrection(change) : resolveCorrection(change);
   const bound = [
     ...(opts['--parts-file'] ? [opts['--parts-file']] : []),
     ...collectCorrectionBoundPaths(action === 'record' ? { on: record.on, artifact: record.artifact } : { artifact: record.artifact, outcome: record.outcome }),
   ];
   const subject = toolSubject('correction', `${action!} ${String(record.id)} (${String(record.stage)})`);
-  save(dir,file,originalBytes,project,next,now,subject,bound);
+  save(dir,file,bytes,project,next,now,subject,bound);
   return{stdout:json?JSON.stringify(record,null,2):`correction: ${action==='record'?'recorded':'resolved'} ${String(record.id)}; stage unchanged${coverage ? `\n${coverage}` : ''}`,exit:0};
-  } finally { release(); }
+}
+
+type CorrectionChange = Pick<ReturnType<typeof correctionOptions>, 'dir' | 'opts' | 'positional'> & {
+  next: JsonObject; at: string; readFeedback: FeedbackReader;
+};
+
+function captureCorrection({ dir, opts, next, at, readFeedback }: CorrectionChange) {
+  const stage = opts['--stage'];
+  const path = opts['--path'];
+  const by = opts['--by'];
+  if (!opts['--id'] || !stage || !CORRECTION_STAGES.includes(stage) || !['described', 'made'].includes(path) || !by) {
+    usage('record requires id/path/stage/by');
+  }
+  const currentDirection = path === 'described' && stage === 'direction-review';
+  const replaced = objects(next.corrections).find(row => row.id === opts['--resolves']);
+  // An earlier release's open request on a retired view can still be replaced on current outputs.
+  if (replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
+    refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
+  }
+  if (currentDirection && opts['--parts-file']) usage('direction description takes no --parts-file');
+  if (!currentDirection && !opts['--parts-file']) usage('supply --parts-file with a parts inventory');
+  const history = correctionList(next);
+  openStage(next, stage);
+  const on = currentDirection ? currentDirectionIdentity(next) : partsInventoryIdentity(dir, next, opts['--parts-file'], stage);
+  const { artifact, verbatim } = captureArtifact(opts, on, readFeedback);
+  const record: JsonObject = {
+    schema: currentDirection ? DIRECTION_CORRECTION_SPEC : CORRECTION_SPEC,
+    id: opts['--id'], path, by, at, verbatim, stage, on, artifact, outcome: null, resolves: opts['--resolves'] ?? null,
+    // The stamp marks a record that met the retired-view rule.
+    [CORRECTION_VIEW_STAMP]: true,
+  };
+  if (opts['--source'] !== undefined) record.source = opts['--source'];
+  next.corrections = [...history, record];
+  return { record, coverage: '' };
+}
+
+function resolveCorrection({ dir, opts, positional, next, at, readFeedback }: CorrectionChange) {
+  const records = objects(next.corrections);
+  const matches = records.filter(r => r.id === positional[0]);
+  if(matches.length!==1)throw new CorrectionError('CORRECTION_SOURCE','resolve requires one existing correction');
+  const record = matches[0]!;
+  if(isObject(record.artifact)&&record.artifact.kind==='direction-patch')refuse('CORRECTION_DIRECTION_PATCH_FILE_REMOVED','project.json.corrections: --direction-patch-file was removed; numbered direction posts are read-only — write the current direction spec with rig-create direction write [<dir>] --file <intent.json> and record the compose output with rig-create record direction --from <compose out> --direction specs/direction/direction.json',USAGE_EXIT);
+  if(record.outcome!==null)throw new CorrectionError('CORRECTION_OUTCOME','closure is write-once');
+  if(!correctionIsLive(next,record))throw new CorrectionError('CORRECTION_SOURCE','superseded correction cannot close a current review');
+  const artifact = record.artifact;
+  if (!isObject(artifact)) throw new CorrectionError('CORRECTION_MALFORMED', 'restore the recorded correction artifact before resolving');
+  if (artifact.kind === 'part-image') {
+    throw new CorrectionError('CORRECTION_OUTCOME', 'retain the part-image correction and record new edited parts through assemble.edited_parts and rig-create record parts');
+  }
+  const directionDescription = record.schema === DIRECTION_CORRECTION_SPEC && artifact.kind === 'description';
+  if (!directionDescription && isObject(record.on) && (record.on.kind === 'rig' || record.on.kind === 'post')) {
+    throw new CorrectionError('CORRECTION_OUTCOME', 'retain the numbered correction and use the current output workflow for new work');
+  }
+  {
+    // Only a capture this release stamped is held read-only; an earlier release's request still resolves as it did there.
+    const migratingDirection = directionDescription && isObject(record.on) && record.on.kind === 'post';
+    if (!migratingDirection && isLegacyCorrectionIdentity(record.on) && record[CORRECTION_VIEW_STAMP] === true) {
+      refuseLegacyViewEdit(`project.json.corrections[${String(record.id)}].on`);
+    }
+    const replaced = records.find(row => row.id === record.resolves);
+    if (!migratingDirection && replaced && isLegacyCorrectionIdentity(replaced.on) && replaced[CORRECTION_VIEW_STAMP] === true) {
+      refuseLegacyViewEdit(`project.json.corrections[${String(replaced.id)}].on`);
+    }
+  }
+  if(opts['--by']!=='agent'||!opts['--reasoning-file'])usage('resolve requires --by agent --reasoning-file');
+  openStage(next,String(record.stage));
+  if(artifact.kind==='unsupported')throw new CorrectionError('CORRECTION_UNSUPPORTED_OUTCOME','unsupported operation cannot claim checked completion');
+  if((opts['--applied-feedback']===undefined)!==(opts['--feedback-id']===undefined))usage('applied-feedback and feedback-id are paired');
+  if(artifact.kind==='description'&&(opts['--applied-feedback']||opts['--feedback-id']))usage('described closures take no Apply flags');
+  let coverage = '';
+  if (artifact.kind === 'config-patch') {
+    const summary = attachApply(opts, record, artifact, readFeedback, retained => correctionApplied(dir, retained));
+    if (summary) coverage = correctionCheckCoverage(summary);
+  }
+  if (directionDescription) {
+    if (opts['--parts-file']) usage('direction description closure takes no --parts-file');
+    record.outcome = currentDirectionIdentity(next, 'CORRECTION_OUTCOME');
+  } else {
+    record.outcome=partsInventoryIdentity(dir, next, opts['--parts-file'], String(record.stage));
+  }
+  record.closure={by:'agent',at,reasoning:readVerbatim(opts['--reasoning-file']) + (coverage ? `\n${coverage}` : '')};
+  return { record, coverage };
 }
 
 /** Public approval paths that do not run checkProject still share the correction validator. */

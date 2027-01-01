@@ -38,7 +38,9 @@ import { amendmentSummaries, collectAmendments, liveRecordedSignoff } from './am
 import { recordCheckReads } from './check-reads.ts';
 import { resolve } from 'node:path';
 import { checkCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
-import { PartsUnreadable, readPartsSections, type PartsSections } from './parts-sections.ts';
+import { checkProjectWaypoints, projectWaypoints } from './check-project-waypoints.ts';
+import type { PartsSections } from './parts-sections.ts';
+import { withProjectRestore } from './project-carry.ts';
 import { checkRiggingContext } from './structure.ts';
 import { checkDrafts, draftVersionFindings } from './drafts.ts';
 import { checkFixLedger } from './fix-ledger.ts';
@@ -62,13 +64,12 @@ import { checkTurnValue, rigRegistrationFindings } from './rig-version.ts';
 import {
   currentFindings, hasNumberedOutputs, hasRecordedMotionRender, isCurrentProject, outputRoot,
   PHYSICS_PLAN_STEP, plannedRigPhysicsFinding, RIG_PARTS_MEMBERSHIP_CHANGED, type CurrentFindingInfo,
-  type RigPartsMembership, type CurrentKind,
+  type RigPartsMembership,
 } from './current.ts';
 import { checkPreInterview } from './pre-interview.ts';
 import { checkStepPlans } from './step-plans.ts';
 import { boundAdvanceOutputFinding, currentAdvanceOutputFinding } from './job-advance.ts';
 import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-timing.ts';
-import { withProjectRestore } from './project-carry.ts';
 import {
   HISTORICAL_STAGE_VALUES, PARTS_REVIEW, PARTS_STEPS, PAUSED_STAGE, PROJECT_STAGE_ORDER,
   approvalStageOfStep, canonicalProjectStage, currentStepPlan, hasStageOrder, interviewStageOfGuide,
@@ -79,26 +80,29 @@ import { type JsonObject } from './templates.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals } from './plan-history.ts';
-import { deriveWaypoints, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
+import { isRetiredPostQuestion, type DerivedSet } from './waypoints.ts';
 import {
   type Finding, type CheckReport, type Item, type Step, type Ctx, isObject, asArray, time,
   collectSteps,
 } from './check-context.ts';
 import { collectSignoffs, signed, latestSignoff, firstUnsignedStage, planApprovedBeforePartsReview } from './check-signoffs.ts';
-import { answered, loadCollection, collectItems, compositionOnlyPostQuestions, checkDerived, checkAnswers } from './check-interview.ts';
+import { answered, loadCollection, collectItems, checkAnswers, checkDerived, compositionOnlyPostQuestions } from './check-interview.ts';
 import { PLANNED_STEP_INCOMPLETE, stepOutputChecks } from './check-step-outputs.ts';
 import {
   appearanceBarWarnings, isCurrentPathProject, checkPlanSteps, checkStages, checkPartsVerdictDrafts,
   currentTargetSignoffs,
 } from './check-stage-plan.ts';
-import { projectSource, projectHeader, checkRecordValues } from './check-project-record.ts';
+import { projectHeader, checkRecordValues } from './check-project-record.ts';
+import { locateCheckSource, readCheckSource } from './check-project-input.ts';
 import { firstCheckpointTime, historicalSignoffs } from './check-project-history.ts';
-import { stepCursorSubstage, storedStage } from './check-stage-cursor.ts';
+import { storedStage } from './check-stage-cursor.ts';
+import { checkEffectiveCursor } from './check-effective-cursor.ts';
 import {
   plannedOutputSteps, checkLayerObligation, checkProducerBars, checkPartsMembership, checkMotionAndPhysics,
   PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING,
 } from './check-planned-outputs.ts';
 import { checkAdvanceOutputs } from './check-advance-outputs.ts';
+import { checkDeclaredOutput, type DeclaredStepOutput } from './check-declared-output.ts';
 
 export {
   APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, isCurrentPathProject, PLAN_STEP_ANSWER_SINCE,
@@ -125,66 +129,15 @@ export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY',
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
 
-type DeclaredStepOutput =
-  | { id: 'seethrough'; boundLayers: string | undefined }
-  | { id: 'motion'; stale: boolean }
-  | { id: typeof PHYSICS_PLAN_STEP; step: Pick<Step, 'record'>; requireDeclaration: boolean }
-  | { id: 'current'; kind: CurrentKind; steps: readonly JsonObject[]; now: number;
-      checked: Pick<CheckReport, 'refusals' | 'warnings' | 'bound_layers'> };
-
-/**
- * Undefined means the declared output meets this row's evidence requirement.
- * Callers supply the verified Layers binding and any motion staleness from the
- * surrounding check. The caller decides when to check and how to date a finding.
- * Current output groups also need a live binding and the evidence for their declared rows.
- */
 export function declaredStepOutputFinding(dir: string, project: JsonObject, output: DeclaredStepOutput): Finding | undefined {
-  switch (output.id) {
-    case 'seethrough': {
-      if (output.boundLayers) return;
-      const path = 'plan.steps[seethrough]';
-      return { code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
-        message: `${path}: the completed step needs a bound layers.json from the registered painting, its verified opaque working copy, or the registered PSD used for export. Restore the recorded folder, prepare See-through layers, or register an authored PSD with rig-create input add <PSD> --origin <origin> and export it with rig-parts layers --export <run-folder> <PSD>. Bind the folder with rig-create derived add --source <actual-layer-source> --file <run-folder>.` };
-    }
-    case 'motion': {
-      if (!output.stale && hasRecordedMotionRender(dir, project)) return;
-      const code = PLANNED_MOTION_RENDER_MISSING;
-      const path = 'plan.steps[motion]';
-      const reason = 'the step needs the verified frame inventory bound by current.motion before done';
-      const motion = isObject(project.current) ? project.current.motion : undefined;
-      return !output.stale && isObject(motion)
-        ? withProjectRestore(code, path, reason, 'If rebuilding, render the rig and run rig-create record motion --from <render-out>.')
-        : { code, path, message: output.stale
-          ? `${path}: current.motion is stale. Render the current rig and run rig-create record motion --from <render-out> before advancing.`
-          : `${path}: ${reason}. Restore the recorded files or render the rig and run rig-create record motion --from <render-out>.` };
-    }
-    case PHYSICS_PLAN_STEP:
-      return plannedRigPhysicsFinding(dir, project, output.step, output.requireDeclaration);
-    case 'current': {
-      const { kind, steps, checked } = output;
-      const path = `current.${kind}`;
-      const invalid = checked.refusals.find(finding => finding.path === path
-        || finding.path.startsWith(`${path}.`) || finding.path.startsWith(`${outputRoot(kind)}/`));
-      if (invalid) return invalid;
-      const binding = boundAdvanceOutputFinding(dir, project, kind, 'complete plan work', checked);
-      if (binding) return binding;
-      for (const step of steps) {
-        const policy = producerBarFinding(dir, project, step, output.now);
-        if (policy) return policy;
-      }
-      if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {
-        const inputs = { dir, project, refusals: [], warnings: [] };
-        const boundLayers = checked.bound_layers ?? checkPreparedInputs(inputs, true, checkInputs(inputs, true)).boundLayers;
-        return declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
-      }
-      if (kind === 'motion') return declaredStepOutputFinding(dir, project, { id: 'motion', stale: false });
-      const constraints = kind === 'rig' ? steps.find(step => step.id === PHYSICS_PLAN_STEP) : undefined;
-      if (constraints) return declaredStepOutputFinding(dir, project, {
-        id: PHYSICS_PLAN_STEP, step: { record: constraints }, requireDeclaration: true,
-      });
-      return;
-    }
-  }
+  return checkDeclaredOutput(dir, project, output, {
+    physicsStep: PHYSICS_PLAN_STEP, hasRecordedMotionRender, plannedRigPhysicsFinding, outputRoot,
+    boundAdvanceOutputFinding, producerBarFinding, withProjectRestore,
+    boundLayers(dir, project) {
+      const inputs = { dir, project, refusals: [], warnings: [] };
+      return checkPreparedInputs(inputs, true, checkInputs(inputs, true)).boundLayers;
+    },
+  });
 }
 
 function cursorReaders(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader) {
@@ -214,11 +167,7 @@ export function interpretProjectStage(project: JsonObject, items: readonly Item[
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
 export function deriveProjectWaypoints(project: JsonObject, parts: PartsSections,
   items = collectItems(project, { collection: null })): DerivedSet {
-  const interview = isObject(project.interview) ? project.interview : {};
-  const turnInterview = asArray(interview.waypoints).some(w => isObject(w) && w.id === 'turn')
-    || interview.turn_question === TURN_QUESTION_SPEC;
-  const legacyPost = !compositionOnlyPostQuestions(project, items);
-  return deriveWaypoints(parts.sections, turnInterview, legacyPost);
+  return projectWaypoints(project, parts, !compositionOnlyPostQuestions(project, items));
 }
 
 function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: boolean): void {
@@ -247,6 +196,8 @@ interface CheckOptions {
   beforeAcceptance?: JsonObject;
   recordReads?: boolean;
   recordPublication?: boolean;
+  /** Next must derive and verify its actions against the exact stored record that check read. */
+  onStoredProject?: (project: JsonObject, bytes: Buffer, assertUnchanged: () => void) => void;
   /** Internal phase readers need the stored identity and the interpreted historical effective stage. */
   rawStageReport?: boolean;
   /** Forward producer guidance can use the verified opaque working copy without exposing it in the report. */
@@ -276,7 +227,7 @@ interface CheckOptions {
  */
 export function checkProject(projectDirArg: string, candidate: JsonObject | undefined, options: CheckOptions): CheckReport {
   const dir = resolve(projectDirArg);
-  const source = projectSource(dir, candidate);
+  const source = locateCheckSource(projectDirArg, candidate);
   const check = () => checkProjectOnce(dir, source, options);
   const run = () => candidate === undefined ? check() : withCandidateProject(dir, candidate, check);
   if (!options.recordReads) return run();
@@ -284,7 +235,8 @@ export function checkProject(projectDirArg: string, candidate: JsonObject | unde
   return { ...value, reads };
 }
 
-function checkProjectOnce(dir: string, source: ReturnType<typeof projectSource>, options: CheckOptions): CheckReport {
+function checkProjectOnce(dir: string, input: ReturnType<typeof locateCheckSource>, options: CheckOptions): CheckReport {
+  const { source, bytes, assertUnchanged } = readCheckSource(input, options.onStoredProject !== undefined);
   // Outbox reconciliation can read project.json to date pending versions.
   const holes = 'failure' in source && source.failure.code === 'PROJECT_JSON_INVALID'
     ? [] : pendingPublicationHoles(dir, options.readOnly);
@@ -295,6 +247,7 @@ function checkProjectOnce(dir: string, source: ReturnType<typeof projectSource>,
   }, options.onGeneratorProvenance);
   if (!header.valid) return header.report;
   const { project, stage, cursor, invariants, refusals, warnings } = header;
+  if (bytes && assertUnchanged) options.onStoredProject?.(project, bytes, assertUnchanged);
 
   refusals.push(...packageUpgradeFindings(project));
   warnings.push(...packageUpgradeWarnings(project));
@@ -329,36 +282,25 @@ function checkProjectOnce(dir: string, source: ReturnType<typeof projectSource>,
   const amendments = collectAmendments(project, []);
   const postItems = items.filter(i => i.kind === 'post');
   const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
-  const amendedFrom = Math.min(...amendments.map(a => stageIndex(a.stage)));
   const statusOf = !options.recordPublication && usesDerivedPlan(project)
     ? derivedStatusReader(dir, project, options.now, { items, reopens }) : undefined;
   const interpretedStage = interpretProjectStage(project, items, statusOf) ?? stage;
-  const pause = asArray(project.pauses).at(-1);
-  const pauseOrigin = stage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
-    && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
-  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(cursorReaders(project, items, statusOf), project, pauseOrigin)
-    : stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
-    ? firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost)
-    : interpretedStage;
-  const resumed = stage === PAUSED_STAGE || stageIndex(resumeStage) < stageIndex(interpretedStage);
-  const effectiveStage = resumed ? resumeStage : interpretedStage;
-  const effectiveCursor = pauseOrigin ?? (resumed ? canonicalProjectStage(effectiveStage) ?? cursor : cursor);
-  // Only a project already past `parts-review` when the stage arrived is exempt; one still at or before it goes through it.
-  const predatesPartsReview = planApprovedAt !== null && stageIndex(effectiveStage) > stageIndex(PARTS_REVIEW) ? planApprovedAt : null;
+  const { effectiveStage, effectiveCursor, predatesPartsReview } = checkEffectiveCursor(project, cursorReaders(project, items, statusOf), {
+    stage, cursor, interpretedStage, planApprovedAt,
+    ...(stage === PAUSED_STAGE || (!currentPath && amendments.length > 0) ? {
+      resumeUnsigned: () => firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project),
+        Math.min(...amendments.map(amendment => stageIndex(amendment.stage))), noPost),
+    } : {}),
+  }, {
+    paused: PAUSED_STAGE, order: PROJECT_STAGE_ORDER, partsReview: PARTS_REVIEW,
+    isProjectStage, canonical: canonicalProjectStage, index: stageIndex,
+  });
   const ctx: Ctx = { dir, project, refusals, warnings, items, signoffs, steps, stage, effectiveStage, collection, predatesPartsReview };
 
   for (const s of signoffs) checkSignoffAnswers(ctx, s.record, `signoffs[${s.index}]`, currentPath, replaced);
 
-  let parts: PartsSections | null = null;
-  let derived: DerivedSet | null = null;
-  try {
-    parts = readPartsSections(dir);
-    derived = deriveProjectWaypoints(project, parts, items);
-    checkDerived(ctx, parts, derived);
-  } catch (e) {
-    if (!(e instanceof PartsUnreadable)) throw e;
-    refusals.push({ code: e.code, path: '@rig-c/parts', message: e.message });
-  }
+  const { parts, derived } = checkProjectWaypoints(dir, project, !compositionOnlyPostQuestions(project, items), refusals,
+    (parts, derived) => checkDerived(ctx, parts, derived));
   if (!options.recordPublication) checkDrafts(dir, project, refusals, warnings);
   const ledger = options.recordPublication ? [] : checkFixLedger(dir, project, refusals, warnings, options.now);
   if (!options.recordPublication) refusals.push(...draftVersionFindings(dir, project));

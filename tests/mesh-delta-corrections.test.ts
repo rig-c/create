@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { applyMeshDeltaCorrections, recordMeshDeltaCorrections, type MeshDeltaCorrectionAct } from '../src/correction-writers.ts';
@@ -280,5 +280,67 @@ test('writer refuses retained results whose bytes or lineage differ without repl
   expect(readFileSync(f.record)).toEqual(before);
   writeFileSync(join(results[1]!.input.out, 'rig.json'), '{"edits":[]}');
   expect(() => recordMeshDeltaCorrections(f.dir, f.act, results, now)).toThrow(expect.objectContaining({ code: 'CORRECTION_MESH_DELTA_INVALID' }));
+  expect(readFileSync(f.record)).toEqual(before);
+});
+
+test('recording a replay checks the retained revision even when no row will be appended', () => {
+  const f = fixture(entry('left'));
+  const [result] = f.apply();
+  if (result?.status !== 'applied') throw Error('expected a completed correction');
+  const rig = join(f.dir, String((result.correction.outcome as JsonObject).revision));
+  const results = applyMeshEdits(f.dir, f.act, () => ({ ...f.paths, rig, out: join(f.derived, 'unused') }));
+  expect(results.map(item => item.status)).toEqual(['replayed']);
+  const before = readFileSync(f.record);
+  writeFileSync(join(rig, 'rig.json'), '{"edits":[]}');
+  expect(() => recordMeshDeltaCorrections(f.dir, f.act, results, now))
+    .toThrow(expect.objectContaining({ code: 'CORRECTION_HASH' }));
+  expect(readFileSync(f.record)).toEqual(before);
+});
+
+test('an unrecorded Parts result cannot stand in for a completed correction on replay', () => {
+  const f = fixture(entry('left'));
+  const rig = join(f.derived, 'interrupted');
+  const before = readFileSync(f.record);
+  applyMeshEdits(f.dir, f.act, () => ({ ...f.paths, out: rig }));
+  const results = applyMeshEdits(f.dir, f.act, () => ({ ...f.paths, rig, out: join(f.derived, 'unused') }));
+  expect(results.map(item => item.status)).toEqual(['replayed']);
+  expect(() => recordMeshDeltaCorrections(f.dir, f.act, results, Date.parse(CORRECTION_LEGACY_VIEW_SINCE)))
+    .toThrow(expect.objectContaining({ code: 'CORRECTION_MESH_DELTA_INVALID' }));
+  expect(readFileSync(f.record)).toEqual(before);
+});
+
+test.each(['root', 'parent'])('legacy replay refuses a symlink at the %s of a matching revision tree', kind => {
+  const f = fixture(entry('left'));
+  const [result] = f.apply();
+  if (result?.status !== 'applied') throw Error('expected a completed correction');
+  const link = join(f.derived, 'linked-revision');
+  const revision = String((result.correction.outcome as JsonObject).revision);
+  const rig = kind === 'root' ? link : join(link, revision);
+  symlinkSync(kind === 'root' ? join(f.dir, revision) : f.dir, link, 'dir');
+  const before = readFileSync(f.record);
+  expect(() => applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig }, Date.parse(CORRECTION_LEGACY_VIEW_SINCE)))
+    .toThrow(expect.objectContaining({ code: 'CORRECTION_LEGACY_VIEW_READ_ONLY' }));
+  expect(readFileSync(f.record)).toEqual(before);
+});
+
+test('applying mesh edits cannot rewrite an overflowing project number as null', () => {
+  const f = fixture(entry('left'));
+  const before = '{"extra":1e999,' + readFileSync(f.record, 'utf8').slice(1);
+  writeFileSync(f.record, before);
+  const dirs = readdirSync(f.derived);
+  expect(f.apply).toThrow(expect.objectContaining({ code: 'PROJECT_JSON_INVALID' }));
+  expect(readFileSync(f.record, 'utf8')).toBe(before);
+  expect(readdirSync(f.derived)).toEqual(dirs);
+});
+
+test('a mesh replay cannot select a different rig via a lone surrogate', () => {
+  const f = fixture(entry('left'));
+  const [result] = f.apply();
+  if (result?.status !== 'applied') throw Error('expected a completed correction');
+  cpSync(join(f.dir, String((result.correction.outcome as JsonObject).revision)), join(f.derived, '\uFFFD'), { recursive: true });
+  const rig = `${f.derived}/${String.fromCharCode(0xD800)}`;
+  const before = readFileSync(f.record);
+  expect(() => applyMeshDeltaCorrections(f.dir, f.act, { ...f.paths, rig }, Date.parse(CORRECTION_LEGACY_VIEW_SINCE)))
+    .toThrow(expect.objectContaining({ code: 'CORRECTION_MESH_DELTA_INVALID' }));
   expect(readFileSync(f.record)).toEqual(before);
 });

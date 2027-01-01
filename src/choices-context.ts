@@ -13,7 +13,6 @@ import { draftFileUnavailable } from './drafts.ts';
 import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
-import { RunRecordError, validateRunRecord } from './run-record.ts';
 import { currentTargetFor, signoffTargetFormat } from './signoff-target.ts';
 import { sorted } from './step-hash.ts';
 import { assertCurrentPartsStructure, currentPartsApproval, currentPartsReviewContext, hasCurrentParts, latestPartsApproval, partsApprovalIdentity, readCurrentPartsContext, retainedCurrentPartsStructure, rigPartsApproval } from './structure.ts';
@@ -23,13 +22,22 @@ import { afterWriteTime } from './write-time.ts';
 import { SCENE_CONTEXT_SINCE, INTERVIEW_PAINTING_FIRST_SINCE, sha256, text, date, digest, objects, ChoiceError, fail, literalFile, optionFile } from './choices-files.ts';
 import { contextFiles, readBoundFile } from './choices-context-evidence.ts';
 import { matchContext } from './choices-context-match.ts';
+import { compositionModelIdleDuration, compositionOptionLabel } from './choices-composition-display.ts';
+import { validateSealedAdoptedRig, validateSealedParts, validateSealedRig } from './choices-sealed-context.ts';
+import { configFromRigRun } from './choices-rig-producer-context.ts';
 
-function currentRigApproval(project: JsonObject, reopens: Reopen[], at: number) {
+export { compositionModelIdleDuration, compositionOptionLabel } from './choices-composition-display.ts';
+
+function latestCurrentRigSignoff(project: JsonObject, reopens: Reopen[], at: number) {
   const cutoffs = reopens.filter(reopen => reopen.at <= at);
-  const approval = collectSignoffs(project, []).filter(signoff => signoff.stage === 'rig-review' && signoff.checkpoint === null
+  return collectSignoffs(project, []).filter(signoff => signoff.stage === 'rig-review' && signoff.checkpoint === null
     && signoff.at <= at && liveSignoff(cutoffs, signoff.stage, signoff.at)
     && signoffTargetFormat(signoff.record.target) === 'current')
     .sort((a, b) => b.at - a.at || b.index - a.index)[0];
+}
+
+function currentRigApproval(project: JsonObject, reopens: Reopen[], at: number) {
+  const approval = latestCurrentRigSignoff(project, reopens, at);
   if (approval && !ownerChatAuthorityFinding(approval.record, `signoffs[${approval.index}]`, approval.record.verbatim)) return approval;
 }
 
@@ -65,11 +73,7 @@ export function currentRigOptionContext(project: JsonObject, at: number, dir?: s
   catch (error) {
     fail('INTERVIEW_OPTIONS_STALE', `current.rig: ${error instanceof Error ? error.message : String(error)}; restore the recorded outputs or record the current rig again for current-rig context`);
   }
-  const cutoffs = collectReopens(project, []).filter(reopen => reopen.at <= at);
-  const latestSignoff = collectSignoffs(project, []).filter(signoff => signoff.stage === 'rig-review' && signoff.checkpoint === null
-    && signoff.at <= at && liveSignoff(cutoffs, signoff.stage, signoff.at)
-    && signoffTargetFormat(signoff.record.target) === 'current')
-    .sort((a, b) => b.at - a.at || b.index - a.index)[0];
+  const latestSignoff = latestCurrentRigSignoff(project, collectReopens(project, []), at);
   const liveApproval = latestSignoff && !currentOutputSupersedesSignoff(project, 'rig', latestSignoff.at) ? latestSignoff : undefined;
   if (liveApproval) {
     const authFinding = ownerChatAuthorityFinding(liveApproval.record, `signoffs[${liveApproval.index}]`, liveApproval.record.verbatim);
@@ -81,25 +85,7 @@ export function currentRigOptionContext(project: JsonObject, at: number, dir?: s
 
   const run = { path: rig.run.path, sha256: rig.run.sha256 };
   const bytes = verifyBinding(dir, run, true, 'current-rig')!;
-  let producer: ReturnType<typeof validateRunRecord>;
-  try { producer = validateRunRecord(bytes, run.path, { specs: ['rig-run/1', 'rig-run/2', 'rig-run/3'] }); }
-  catch (error) {
-    if (!(error instanceof RunRecordError)) throw error;
-    fail('INTERVIEW_OPTIONS_STALE', `${error.path}: ${error.why}; rebuild and record the current rig for current-rig context`);
-  }
-  const { spec, record } = producer;
-  const expectedRun = spec === 'rig-run/1' ? 'outputs/rig/run.json' : 'outputs/rig/build-run.json';
-  if (run.path !== expectedRun || record.command !== (spec === 'rig-run/1' ? 'rig' : 'build') || !isObject(record.config) || !text(record.config.sha256)) {
-    fail('INTERVIEW_OPTIONS_STALE', `${run.path}: retain the current rig's primary producer run and config for current-rig context`);
-  }
-  // record rig binds --config by the producer digest. The run's path is relative to its original output directory.
-  const configHash = record.config.sha256;
-  const inputs = objects(rig.built_from);
-  const matches = inputs.filter(binding => binding.sha256 === configHash);
-  if (matches.length !== 1 || inputs.filter(binding => binding.path === matches[0]!.path).length !== 1) {
-    fail('INTERVIEW_OPTIONS_STALE', 'current.rig.built_from: the producer config digest must bind one file; record the rig with an unambiguous config');
-  }
-  const config = { path: matches[0]!.path!, sha256: configHash };
+  const config = configFromRigRun(rig, run, bytes, why => fail('INTERVIEW_OPTIONS_STALE', why));
   verifyBinding(dir, config, true, 'current-rig');
   return { kind: 'current-rig', target, ...(liveApproval ? { signoff_at: liveApproval.record.at! } : {}), run, config };
 }
@@ -204,24 +190,8 @@ function verifyBinding(dir: string, binding: Json, fresh: boolean, rigKind?: 'cu
   }
 }
 
-export function compositionModelIdleDuration(model: JsonObject): number | undefined {
-  const duration = objects(model.animations).find(animation => animation.name === 'idle')?.duration;
-  if (typeof duration === 'number' && Number.isFinite(duration) && duration > 0) return duration;
-}
-
 export function declaredCompositionDuration(value: ComposeValueSpec): number | undefined {
   return value.idle?.duration ?? value.end;
-}
-
-export function compositionOptionLabel(project: JsonObject, label: string, keyed: boolean, duration: number): string {
-  const language = isObject(project.owner) ? String(project.owner.language ?? 'en').split('-')[0]?.toLowerCase() : 'en';
-  const camera = language === 'ko' ? (keyed ? '키프레임 카메라' : '고정 카메라')
-    : language === 'en' ? (keyed ? 'Keyed camera' : 'Fixed camera')
-      : keyed ? 'camera_scene' : 'fixed';
-  const roundedDuration = Number(duration.toFixed(2));
-  const displayedDuration = duration > 0 && roundedDuration === 0 ? '<0.01' : roundedDuration;
-  const seconds = language === 'ko' ? `${displayedDuration}초` : `${displayedDuration} s`;
-  return `${label} (${camera} · ${seconds})`;
 }
 
 /** Present a pending composition option without changing the retained set or the choice snapshot. */
@@ -280,7 +250,7 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
   const drafted = date(set.drafted_at);
   const future = typeof set.drafted_at === 'string' && afterWriteTime('drafted_at', set.drafted_at, at);
   if (fresh && future) fail('INTERVIEW_OPTIONS_FUTURE_DRAFT', `${future}; the timestamp is in the future; use the actual draft time and correct the clocks before retrying`);
-  if (!Number.isFinite(at) || future) fail('INTERVIEW_OPTIONS_STALE','selection must follow drafting; redraft against current accepted inputs');
+  if (!Number.isFinite(drafted) || !Number.isFinite(at) || future) fail('INTERVIEW_OPTIONS_STALE','selection must follow drafting; redraft against current accepted inputs');
   const kind = isObject(set.context) ? set.context.kind : undefined;
   // A retained numbered ask binds the approval it originally showed, including on a mixed record.
   const retainedNumberedParts = kind === 'parts' && set.stage === 'rigging-interview' && !fresh;
@@ -294,7 +264,7 @@ export function validateContext(dir: string, project: JsonObject, set: JsonObjec
     // A retained numbered ask still binds the version the owner originally saw.
     delete contextProject.current;
   }
-  if (isObject(set.context) && set.context.kind === 'inputs' && !fresh) {
+  if (isObject(set.context) && set.context.kind === 'inputs' && set.stage === 'interview' && !fresh) {
     // Inputs are append-only and older declarations need not carry their own clock.
     // A later additional input must not rewrite which immutable input an earlier person saw.
     const declared = objects(project.inputs);
@@ -345,90 +315,35 @@ export function postOptionRigWasReplaced(dir: string, project: JsonObject, set: 
   return isObject(rig.adopted) ? rig.adopted.version !== version : date(rig.at) > date(set.drafted_at);
 }
 
-function historicalBinding(binding: Json | undefined): binding is JsonObject & { path: string; sha256: string } {
-  return isObject(binding) && Object.keys(binding).length === 2 && digest(binding.sha256) && text(binding.path)
-    && !/[\\:]/.test(binding.path) && !binding.path.includes('\0') && binding.path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-}
-
-function historicalPartsInventory(parts: Json | undefined, filesHash: string): boolean {
-  if (!isObject(parts) || Object.keys(parts).length !== 2 || parts.path !== 'outputs/parts/rig' || !Array.isArray(parts.files) || parts.files.length === 0) return false;
-  const files = parts.files.filter(historicalBinding);
-  return files.length === parts.files.length && files.every((file, index) => file.path.startsWith('outputs/parts/')
-    && !isRunRecordFile(file.path) && (index === 0 || files[index - 1]!.path < file.path)) && outputSetHash(files) === filesHash;
-}
-
-/** Resolved answers seal the shown evidence. The retained snapshot and approval outlive the mutable producer files. */
-function validateAnsweredPartsContext(dir: string, project: JsonObject, set: JsonObject, context: JsonObject, at: number): void {
-  const drafted = date(set.drafted_at);
-  const { target, structure, config, run, parts } = context;
-  const hasSignoff = context.signoff_at !== undefined;
-  if (!Number.isFinite(drafted) || !Number.isFinite(at) || drafted > at || set.stage !== 'rigging-interview'
-    || Object.keys(context).length !== (hasSignoff ? 7 : 6)
-    || !isObject(target) || Object.keys(target).length !== 3
-    || target.subject !== 'current.parts' || !digest(target.record_sha256) || !digest(target.files_sha256)
-    || !historicalBinding(structure) || !historicalBinding(config) || !historicalBinding(run)
-    || !builtFromNameAllowed(config.path) || config.path.startsWith('outputs/parts/') || config.path === 'outputs/parts'
-    || (run.path !== 'outputs/parts/run.json'
-      && !(run.path.startsWith('outputs/parts/rig/') && isObject(parts)
-        && asArray(parts.files).some(file => equal(file, run))))) {
-    fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed current-parts target, structure, producer run and config shown for this answer');
-  }
-  if (hasSignoff) {
-    const approval = currentPartsApproval(project, at);
-    if (!approval || currentPartsApproval(project, drafted)?.index !== approval.index
-      || context.signoff_at !== approval.signoff_at || !equal(target, approval.target) || !equal(structure, approval.structure)) {
-      fail('INTERVIEW_OPTIONS_STALE', 'context: restore the matching owner-relayed parts approval live when these options were drafted and answered');
-    }
-  }
-  if (!historicalPartsInventory(parts, target.files_sha256)) {
-    fail('INTERVIEW_OPTIONS_STALE', 'context.parts.files: restore the inventory bound by the current-parts target');
-  }
-  let snapshot: JsonObject;
-  try { snapshot = retainedCurrentPartsStructure(dir, structure); }
-  catch (error) {
-    if (!(error instanceof Refusal)) throw error;
-    fail('INTERVIEW_OPTIONS_STALE', error.message);
-  }
-  if (!equal(snapshot.target, target) || !equal(snapshot.run, run) || !equal(snapshot.config, config)) {
-    fail('INTERVIEW_OPTIONS_STALE', 'context: restore the current-parts target, producer run and config bound by the retained structure');
-  }
-  validateContextReopens(collectReopens(project, []), set, drafted, at);
-}
-
+/** Resolved answers seal the shown evidence independently of mutable producer files. */
 export function validateAnsweredContext(dir: string, project: JsonObject, set: JsonObject, at: number, warn?: (why: string) => void): void {
   const context = set.context;
-  if (isObject(context) && context.kind === 'current-parts') return validateAnsweredPartsContext(dir, project, set, context, at);
-  if (isObject(context) && context.kind === 'adopted-rig') {
-    const drafted = date(set.drafted_at);
-    const { target, run } = context;
-    if (!Number.isFinite(drafted) || !Number.isFinite(at) || drafted > at || set.stage !== 'post-interview'
-      || Object.keys(context).length !== (run === undefined ? 2 : 3) || !isObject(target) || Object.keys(target).length !== 3
-      || (run !== undefined && (!historicalBinding(run) || !/^outputs\/v[1-9]\d*\/out\/(rig|check\/build)\/run\.json$/.test(run.path)))
-      || target.subject !== 'current.rig' || !digest(target.record_sha256) || !digest(target.files_sha256)) {
-      fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed adopted-rig target shown for this answer');
-    }
-    validateContextReopens(collectReopens(project, []), set, drafted, at);
-    return;
+  if (!isObject(context) || (context.kind !== 'current-parts' && context.kind !== 'adopted-rig' && context.kind !== 'current-rig')) {
+    return validateContext(dir, project, set, at, false, warn);
   }
-  if (!isObject(context) || context.kind !== 'current-rig') return validateContext(dir, project, set, at, false, warn);
-  const drafted = date(set.drafted_at);
-  const { target, config, run } = context;
-  const hasSignoff = context.signoff_at !== undefined;
-  if (!Number.isFinite(drafted) || !Number.isFinite(at) || drafted > at || set.stage !== 'post-interview'
-    || Object.keys(context).length !== (hasSignoff ? 5 : 4) || !isObject(target) || Object.keys(target).length !== 3
-    || target.subject !== 'current.rig' || !digest(target.record_sha256) || !digest(target.files_sha256)
-    || !historicalBinding(config) || !builtFromNameAllowed(config.path) || config.path.startsWith('outputs/rig/') || config.path === 'outputs/rig'
-    || !historicalBinding(run) || !['outputs/rig/run.json', 'outputs/rig/build-run.json'].includes(run.path)) {
-    fail('INTERVIEW_OPTIONS_STALE', 'context: restore the sealed current-rig target, producer run and config shown for this answer');
-  }
-  // The answer seals the shown context. Any recorded approval is validated when signoff_at is present.
+
+  const stale = (why: string): never => fail('INTERVIEW_OPTIONS_STALE', why);
   const reopens = collectReopens(project, []);
-  if (hasSignoff) {
-    const approval = currentRigApproval(project, reopens, at);
-    if (!approval || currentRigApproval(project, reopens, drafted)?.index !== approval.index
-      || context.signoff_at !== approval.record.at || !equal(target, approval.record.target)) {
-      fail('INTERVIEW_OPTIONS_STALE', 'context: restore the matching owner-relayed rig approval live when these options were drafted and answered');
-    }
+  const drafted = date(set.drafted_at);
+  if (context.kind === 'current-parts') {
+    validateSealedParts(set.stage, context, drafted, at, {
+      builtFromNameAllowed, isRunRecordFile, outputSetHash, stale,
+      approvalAt: time => currentPartsApproval(project, time),
+      snapshot(structure) {
+        try { return retainedCurrentPartsStructure(dir, structure); }
+        catch (error) {
+          if (!(error instanceof Refusal)) throw error;
+          return stale(error.message);
+        }
+      },
+    });
+  } else if (context.kind === 'adopted-rig') {
+    validateSealedAdoptedRig(set.stage, context, drafted, at, stale);
+  } else {
+    validateSealedRig(set.stage, context, drafted, at, {
+      builtFromNameAllowed, stale,
+      approvalAt: time => currentRigApproval(project, reopens, time),
+    });
   }
   validateContextReopens(reopens, set, drafted, at);
 }

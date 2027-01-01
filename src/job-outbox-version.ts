@@ -28,16 +28,24 @@ export function currentVersionText(project: JsonObject, output: string): string 
 
 /** Match the writers' two-space serialization, including the trailing newline. */
 export function draftVersionText(project: JsonObject, id: string): string | null {
-  const { drafts } = project as { drafts?: { id: string }[] };
-  const found = drafts?.filter(draft => draft.id === id) ?? [];
+  if (project.drafts === undefined) return null;
+  const drafts = project.drafts;
+  if (!Array.isArray(drafts) || !drafts.every(isJsonObject)
+    || drafts.some(row => typeof row.id !== 'string' || !row.id.trim())) {
+    refuse('JOB_PUBLICATION_INVALID', 'project.json: drafts must be an array of records; restore the retained draft list');
+  }
+  const found = drafts.filter(draft => draft.id === id);
   if (!found.length) return null;
   if (found.length !== 1) refuse('JOB_PUBLICATION_INVALID', 'project.json: draft identity is ambiguous; restore its unique entry');
   return `${JSON.stringify(found[0], null, 2)}\n`;
 }
 
 export function numberedVersionText(project: JsonObject, versionNumber: number): string | null {
-  const { versions } = project as { versions?: { n: number }[] };
+  const { versions } = project;
   if (!Array.isArray(versions)) refuse('JOB_PUBLICATION_INVALID', 'project.json: versions must be an array; restore the recorded rig/post');
+  if (!versions.every(isJsonObject) || versions.some(row => !Number.isSafeInteger(row.n) || Number(row.n) < 1)) {
+    refuse('JOB_PUBLICATION_INVALID', 'project.json: restore the complete rig/post version records');
+  }
   const found = versions.filter(version => version.n === versionNumber);
   if (!found.length) return null;
   if (found.length !== 1) refuse('JOB_PUBLICATION_INVALID', 'project.json: publication version is ambiguous; restore its unique rig/post entry');

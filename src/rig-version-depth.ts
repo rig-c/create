@@ -5,151 +5,53 @@ import { stageOfStep } from './stages.ts';
 import { HEAD_TURN_SINCE } from './waypoints.ts';
 import { type Json, type JsonObject } from './templates.ts';
 import { sha, literal, bytesAt } from './rig-version-assets.ts';
+import { validateDepthBindings } from './rig-version-depth-bindings.ts';
+import { depthSelectionLeftOut, readDepthJson, withoutDepth } from './rig-version-depth-json.ts';
 
 export const DEPTH_MAP_BINDING_SINCE = '2026-11-19T00:00:00Z';
-const DEPTH_MAP_BINDING_SPEC = 'rig-parts-depth-map-binding/1';
 export const CHECK_MODEL_PATH = 'check/build/skeleton.model.json';
+
+function optionalConfigObject(value: Json | undefined, field: string): JsonObject {
+  if (value === undefined) return {};
+  if (!isObject(value)) throw Error(`${field}: expected an object`);
+  return value;
+}
 
 /** A declared depth/turn config is the existing registration's depth input branch. */
 function usesDepth(config: JsonObject): boolean {
-  const turn = isObject(config.turn) ? config.turn : {};
-  const body = isObject(turn.body) ? turn.body : {};
-  return isObject(config.depth) || [turn.roles, body.roles].some(roles => isObject(roles) && Object.keys(roles).length > 0);
+  optionalConfigObject(config.depth, 'config.depth');
+  const turn = optionalConfigObject(config.turn, 'config.turn');
+  const body = optionalConfigObject(turn.body, 'config.turn.body');
+  const roles = optionalConfigObject(turn.roles, 'config.turn.roles');
+  const bodyRoles = optionalConfigObject(body.roles, 'config.turn.body.roles');
+  return config.depth !== undefined || Object.keys(roles).length > 0 || Object.keys(bodyRoles).length > 0;
 }
 
 /** Reads only producer declarations and bytes, never producer measurements. */
 export function depthBindingFindings(dir: string, version: JsonObject, config: JsonObject, record: JsonObject | undefined, warnings: Finding[]): Finding[] {
-  if (!usesDepth(config) && record?.depth === undefined) return [];
   const path = `versions[v${String(version.n)}].registration.depth`;
   const findings: Finding[] = [];
   const missing = (why: string): void => {
     const finding = { code: 'RIG_DEPTH_BINDING_MISSING', path, message: `${path}: ${why}; numbered rig registrations are read-only — restore the retained depth bindings, or keep rig's depth_sheets.json, the prepare manifest and parts' depth-report.json in tracked paths and record current rig outputs with rig-create record rig --from <dir> --config <file>` };
     (typeof version.at === 'string' && Date.parse(version.at) < Date.parse(HEAD_TURN_SINCE) ? warnings : findings).push(finding);
   };
-  const depth = record?.depth;
-  if (!isObject(depth)) { missing('no producer depth binding'); return findings; }
-  if (!isObject(depth.sheets) || depth.route === 'per-part' && (!isObject(depth.manifest) || !isObject(depth.report))) {
-    missing('incomplete producer depth binding'); return findings;
-  }
   try {
-    if (depth.route !== 'per-part' && depth.route !== 'per-layer') throw Error('expected per-part or per-layer route');
-    if (depth.route === 'per-layer' && (depth.manifest !== undefined || depth.report !== undefined)) throw Error('per-part reports require the per-part route');
-    const read = (binding: Json | undefined, spec: string, output = false, parts = true): JsonObject => {
-      const inventory = asArray(output ? version.outputs : record?.files).filter(isObject);
-      if (!isObject(binding) || !inventory.some(row => row.path === binding.path && row.sha256 === binding.sha256)) throw Error('depth file is absent from the retained inventory');
-      const doc: Json = JSON.parse(bytesAt(dir, binding, output).toString('utf8'));
-      if (!isObject(doc) || doc.spec !== spec || parts && !Array.isArray(doc.parts)) throw Error(`expected ${spec}${parts ? ' with parts[]' : ''}`);
-      return doc;
-    };
-    const digest = (value: Json | undefined, field: string): string => {
-      if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) throw Error(`${field}: expected producer SHA-256`);
-      return value;
-    };
-    const namedRows = (value: Json | undefined, label: string): JsonObject[] => {
-      if (!Array.isArray(value) || value.length === 0 || value.some(row => !isObject(row) || typeof row.part !== 'string' || !row.part)) throw Error(`${label}: expected nonempty named parts[]`);
-      const rows = value as JsonObject[];
-      if (new Set(rows.map(row => row.part)).size !== rows.length) throw Error(`${label}: duplicate part`);
-      return rows;
-    };
-    const outputRoot = `outputs/v${String(version.n)}/out`;
-    const outputs = asArray(version.outputs).filter(isObject);
-    const outputBytes = (path: string): Buffer => {
-      const binding = outputs.find(row => row.path === path);
-      if (!binding) throw Error(`${path}: absent from retained outputs`);
-      return bytesAt(dir, binding, true);
-    };
-    const parts: Json = JSON.parse(outputBytes(`${outputRoot}/parts.json`).toString('utf8'));
-    if (!isObject(parts) || !Array.isArray(parts.parts)) throw Error('retained assembled parts.json has no parts[]');
-    const mappedParts = parts.parts.filter(isObject);
-    const sourceList = (raw: Json | undefined, label: string): JsonObject[] => {
-      if (!Array.isArray(raw) || raw.length === 0 || raw.some(row => !isObject(row))) throw Error(`${label}: expected depth sources[]`);
-      const rows = raw as JsonObject[];
-      for (const row of rows) {
-        digest(row.sha256, `${label}.sha256`);
-        if (typeof row.from !== 'string' || !row.from || typeof row.image !== 'string' || !literal(row.image)
-          || !Array.isArray(row.crop) || row.crop.length !== 4 || row.crop.some(v => typeof v !== 'number' || !Number.isFinite(v))) throw Error(`${label}: invalid declared depth source`);
-      }
-      return rows;
-    };
-    const sheets = namedRows(read(depth.sheets, 'rig-parts-depth-sheets/1', true).parts, 'rig sheets');
-    for (const row of sheets) {
-      const ref = row.depth;
-      if (!isObject(ref) || typeof ref.image !== 'string' || !literal(ref.image) || ref.image.includes('/')
-        || !['white', 'black'].includes(String(ref.near)) || typeof ref.zScale !== 'number' || !(ref.zScale > 0) || !Number.isFinite(ref.zScale)
-        || !Array.isArray(row.size) || row.size.length !== 2 || row.size.some(v => typeof v !== 'number' || !Number.isSafeInteger(v) || v < 1)) throw Error('invalid consumed sheet metadata');
-      const sources = sourceList(ref.sources, 'rig sheet sources');
-      // Rig may pad/crop a sheet. Its declared source provenance must still match
-      // an assembled part; comparing the padded sheet hash to apply's would be wrong.
-      if (!mappedParts.some(part => isObject(part.depth) && part.depth.near === ref.near && part.depth.zScale === ref.zScale
-        && isDeepStrictEqual(sourceList(part.depth.sources, 'assembled sheet sources'), sources))) throw Error('rig sheet sources do not bind the retained assembled parts');
-      outputBytes(`${outputRoot}/rig/images/${ref.image}`);
+    const depth = record?.depth;
+    if (!usesDepth(config) && depth === undefined) return [];
+    if (!isObject(depth)) { missing('no producer depth binding'); return findings; }
+    if (!isObject(depth.sheets) || depth.route === 'per-part' && (!isObject(depth.manifest) || !isObject(depth.report))) {
+      missing('incomplete producer depth binding'); return findings;
     }
-    if (depth.route === 'per-part') {
-      const manifest = read(depth.manifest, 'rig-parts-depth-inputs/1');
-      const report = read(depth.report, 'rig-parts-depth-report/1');
-      for (const field of ['partsSha256', 'recipeSha256'] as const) {
-        if (digest(report[field], `report.${field}`) !== digest(manifest[field], `manifest.${field}`)) throw Error(`producer ${field} declarations disagree`);
-      }
-      digest(report.rigConfigSha256, 'report.rigConfigSha256');
-      if (digest(report.manifestSha256, 'report.manifestSha256') !== (depth.manifest as JsonObject).sha256) throw Error('producer report does not bind the retained prepare manifest');
-      if (depth.source_parts !== undefined) {
-        const binding = depth.source_parts;
-        const sourceSha256 = depth.source_parts_applied === true
-          ? outputs.find(row => row.path === `${outputRoot}/parts.json`)?.sha256
-          : manifest.partsSha256;
-        if (!isObject(binding) || !asArray(record?.files).filter(isObject).some(f => f.path === binding.path && f.sha256 === binding.sha256)
-          || digest(binding.sha256, 'source parts') !== sourceSha256) throw Error('prepare manifest does not bind the retained source parts');
-        bytesAt(dir, binding);
-      }
-      const prepared = namedRows(manifest.parts, 'prepared parts');
-      const applied = namedRows(report.parts, 'applied parts');
-      let leftOut: string[] = [];
-      if (report.selection !== undefined) {
-        if (!isObject(report.selection) || !Array.isArray(report.selection.groups) || report.selection.groups.length === 0
-          || report.selection.groups.some(g => typeof g !== 'string' || !g) || new Set(report.selection.groups).size !== report.selection.groups.length
-          || !Array.isArray(report.selection.leftOut) || report.selection.leftOut.some(p => typeof p !== 'string' || !p)
-          || new Set(report.selection.leftOut).size !== report.selection.leftOut.length) throw Error('invalid report selection');
-        leftOut = report.selection.leftOut as string[];
-        if (leftOut.some(part => applied.some(row => row.part === part) || mappedParts.some(p => p.name === part && p.depth !== undefined))) throw Error('left-out part cannot be applied or retain a depth sheet');
-      }
-      if (!isDeepStrictEqual(prepared.map(row => row.part).sort(), [...applied.map(row => row.part), ...leftOut].sort())) throw Error('prepare/apply part sets disagree');
-      const bindings = depth.map_bindings === undefined ? [] : depth.map_bindings;
-      if (!Array.isArray(bindings) || bindings.some(b => !isObject(b) || !applied.some(row => row.part === b.part))
-        || new Set(bindings.map(b => (b as JsonObject).part)).size !== bindings.length) throw Error('expected unique map bindings for applied parts');
-      for (const row of applied) {
-        const input = prepared.find(p => p.part === row.part)!;
-        const binding = bindings.find(b => isObject(b) && b.part === row.part);
-        if (binding === undefined) {
-          const bindingPath = `${path}.map_bindings[${String(row.part)}]`;
-          const finding = { code: 'RIG_DEPTH_MAP_BINDING_MISSING', path: bindingPath,
-            message: `${bindingPath}: no retained Parts map receipt (DEPTH_MAP_BINDING_ABSENT); numbered rig registrations are read-only — re-infer changed prepared inputs, run rig-parts depth-bind immediately after inference, keep the prepare manifest, each <map.binding.json> and depth-report.json in tracked project paths, and record current rig outputs with rig-create record rig --from <dir> --config <file>; reuse the existing map and receipt only when inputSha256 is unchanged, never bind an old map to new input` };
-          const registeredAt = typeof record?.at === 'string' ? record.at : version.at;
-          (typeof registeredAt === 'string' && Date.parse(registeredAt) < Date.parse(DEPTH_MAP_BINDING_SINCE) ? warnings : findings).push(finding);
-        } else {
-          if (!isObject(binding) || binding.spec !== DEPTH_MAP_BINDING_SPEC) throw Error('expected declared Parts map binding spec');
-          const receipt = read(binding, DEPTH_MAP_BINDING_SPEC, false, false);
-          if (!isDeepStrictEqual(Object.keys(receipt).sort(), ['inputSha256', 'mapSha256', 'part', 'spec'])
-            || receipt.part !== row.part
-            || digest(receipt.mapSha256, 'receipt.mapSha256') !== digest(row.mapSha256, 'report.mapSha256')
-            || digest(receipt.inputSha256, 'receipt.inputSha256') !== digest(input.inputSha256, 'manifest.inputSha256')) throw Error('Parts map receipt disagrees with the applied map or prepared input');
-        }
-        const part = mappedParts.find(p => p.name === row.part);
-        if (!part || !isObject(part.depth) || typeof part.name !== 'string' || !literal(part.name) || part.name.includes('/')
-          || typeof part.depth.image !== 'string' || !literal(part.depth.image) || part.depth.image.includes('/')) throw Error('report part has no retained assembled depth declaration');
-        const partDepth = part.depth;
-        for (const field of ['sourceSha256', 'inputSha256'] as const) {
-          if (digest(row[field], `report.${field}`) !== digest(input[field], `manifest.${field}`)) throw Error(`producer ${field} declarations disagree`);
-        }
-        if (digest(row.sourceSha256, 'report.sourceSha256') !== sha(outputBytes(`${outputRoot}/parts/${part.name}.png`))) throw Error('applied part art differs from the retained assembled part');
-        if (digest(row.sheetSha256, 'report.sheetSha256') !== sha(outputBytes(`${outputRoot}/parts/${partDepth.image}`))) throw Error('applied sheet differs from the retained assembled sheet');
-        const map = digest(row.mapSha256, 'report.mapSha256');
-        const sources = sourceList(partDepth.sources, 'applied sheet sources');
-        if (!sources.some(source => source.sha256 === map && source.from === part.from)) throw Error('applied map hash is absent from the assembled depth sources');
-        if (row.near !== partDepth.near || row.zScale !== partDepth.zScale) throw Error('applied depth units disagree with the assembled declaration');
-        if (!sheets.some(sheet => isObject(sheet.depth) && isDeepStrictEqual(sheet.depth.sources, sources)
-          && sheet.depth.near === partDepth.near && sheet.depth.zScale === partDepth.zScale)) throw Error('rig consumed no sheet from the reported applied part');
-      }
+    if (record?.config_source !== undefined && !isObject(readDepthJson(bytesAt(dir, record.config_source)))) {
+      throw Error('expected a JSON object for the retained config');
     }
+    validateDepthBindings(dir, version, record, depth, part => {
+      const bindingPath = `${path}.map_bindings[${part}]`;
+      const finding = { code: 'RIG_DEPTH_MAP_BINDING_MISSING', path: bindingPath,
+        message: `${bindingPath}: no retained Parts map receipt (DEPTH_MAP_BINDING_ABSENT); numbered rig registrations are read-only — re-infer changed prepared inputs, run rig-parts depth-bind immediately after inference, keep the prepare manifest, each <map.binding.json> and depth-report.json in tracked project paths, and record current rig outputs with rig-create record rig --from <dir> --config <file>; reuse the existing map and receipt only when inputSha256 is unchanged, never bind an old map to new input` };
+      const registeredAt = typeof record?.at === 'string' ? record.at : version.at;
+      (typeof registeredAt === 'string' && Date.parse(registeredAt) < Date.parse(DEPTH_MAP_BINDING_SINCE) ? warnings : findings).push(finding);
+    }, bytesAt, literal, sha);
   } catch (error) {
     findings.push({ code: 'RIG_DEPTH_BINDING_INVALID', path, message: `${path}: ${String(error)}; numbered rig registrations are read-only — restore the exact producer files, or record current rig outputs with rig-create record rig --from <dir> --config <file>` });
   }
@@ -231,7 +133,7 @@ export function turnExtraGroup(dir: string, project: JsonObject, collection: Jso
   if (rig === undefined || typeof rig.n !== 'number') return null;
   const record = rig.registration as JsonObject;
   let config: Json;
-  try { config = JSON.parse(bytesAt(dir, record.config_source).toString('utf8')); }
+  try { config = readDepthJson(bytesAt(dir, record.config_source)); }
   catch { return null; } // Registration checks own unreadable config evidence.
   const turn = isObject(config) && isObject(config.turn) ? config.turn : {};
   const turnBody = isObject(turn.body) ? turn.body : {};
@@ -246,9 +148,9 @@ export function turnExtraGroup(dir: string, project: JsonObject, collection: Jso
     const depth = record.depth;
     const reportBinding = isObject(depth) && isObject(depth.report) ? depth.report : undefined;
     if (reportBinding && asArray(record.files).filter(isObject).some(f => f.path === reportBinding.path && f.sha256 === reportBinding.sha256)) {
-      const report: Json = JSON.parse(bytesAt(dir, reportBinding).toString('utf8'));
-      const leftOut = isObject(report) && report.spec === 'rig-parts-depth-report/1' && isObject(report.selection) && Array.isArray(report.selection.leftOut)
-        ? report.selection.leftOut.filter((p): p is string => typeof p === 'string' && p !== '')
+      const report = readDepthJson(bytesAt(dir, reportBinding));
+      const leftOut = isObject(report) && report.spec === 'rig-parts-depth-report/1' && report.selection !== undefined
+        ? depthSelectionLeftOut(report.selection)
         : [];
       reportCleared = bodyRoles.every(role => leftOut.includes(role));
     }
@@ -285,7 +187,7 @@ export function turnMissingBodyGroup(dir: string, project: JsonObject, collectio
   if (rig === undefined || typeof rig.n !== 'number') return null;
   const record = rig.registration as JsonObject;
   let config: Json;
-  try { config = JSON.parse(bytesAt(dir, record.config_source).toString('utf8')); }
+  try { config = readDepthJson(bytesAt(dir, record.config_source)); }
   catch { return null; } // Registration checks own unreadable config evidence.
   const turn = isObject(config) && isObject(config.turn) ? config.turn : {};
   const turnBody = isObject(turn.body) ? turn.body : {};
@@ -313,14 +215,8 @@ export function registeredDepthPartsMatch(dir: string, version: JsonObject, acce
       || record.depth.source_parts.sha256 !== acceptedSha256) return false;
     const binding = asArray(version.outputs).filter(isObject).find(f => f.path === `outputs/v${String(version.n)}/out/parts.json` && f.sha256 === packagedSha256);
     if (!binding) return false;
-    const config: Json = JSON.parse(bytesAt(dir, record.config_source).toString('utf8'));
+    const config: Json = readDepthJson(bytesAt(dir, record.config_source));
     if (!isObject(config) || depthBindingFindings(dir, version, config, record, []).length > 0) return false;
-    const withoutDepth = (bytes: Buffer): JsonObject => {
-      const doc: Json = JSON.parse(bytes.toString('utf8'));
-      if (!isObject(doc) || !Array.isArray(doc.parts) || doc.parts.some(p => !isObject(p))) throw Error('invalid parts manifest');
-      for (const part of doc.parts as JsonObject[]) delete part.depth;
-      return doc;
-    };
     return isDeepStrictEqual(withoutDepth(bytesAt(dir, record.depth.source_parts)), withoutDepth(bytesAt(dir, binding, true)));
   } catch { return false; }
 }

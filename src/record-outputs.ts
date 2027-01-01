@@ -6,20 +6,22 @@ import { configInputBinding, configInputReferences } from './config-inputs.ts';
 import { readVisibleSway } from './visible-sway.ts';
 import {
   builtFromNameAllowed, currentHash, currentRigFileBinding, currentShapeFindings, isMotionFramesReport,
-  isRunRecordFile, outputRoot, rigBuildWrapperPngCoverage, RUN_RECORD_NAME, sha256, type RebuildRunSpec,
+  outputRoot, rigBuildWrapperPngCoverage, RUN_RECORD_NAME, sha256,
 } from './current.ts';
 import { motionLoopSeamFindings, readMotionLoopSeamPolicy } from './motion-loop-seam.ts';
 import { compareMotionPlanFacts, motionPlanForRecording } from './motion-plan.ts';
 import { PARTS_CHECK_FILE, PARTS_CHECK_SPEC, PARTS_CHECK_SPEC_V2, partsCheckFindings, partsCheckRecord } from './parts-check.ts';
 import { partsReplacementApi } from './record-replacement.ts';
 import { Refusal, refuse } from './refusal.ts';
-import { checkRigReport, parseRigCheckReport, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
+import { checkRigReport, SOURCE_EXPOSURE_ID, RIG_CHECK_REPORT_FILE } from './rig-check-report.ts';
 import { bindRigKeypointsReceipt } from './rig-keypoints-receipt.ts';
-import { shellWord } from './shell-word.ts';
-import { type JsonObject } from './templates.ts';
+import { checkNoDuplicateKeys } from './packages-upgrade-json.ts';
+import { bindBuildAndRenders, producerRuns, rigRebuild, toolVersions } from './output-runs.ts';
+import type { Json, JsonObject } from './templates.ts';
+import { literal } from './current-inventory.ts';
 import {
-  type FileHash, CHECK_DIR, CHECK_RUN_FILE, BUILD_RUN_FILE, RENDER_RUN_FILE, BUILD_DIR, MODEL_FILE, REBUILD_NOTE,
-  MOTION_REBUILD_NOTE, UNRECORDED_RENDER_NOTE, isAtOrUnder, runAt, recordRigBuildInputs, bindRunInputs,
+  type FileHash, CHECK_DIR, CHECK_RUN_FILE, RENDER_RUN_FILE, BUILD_DIR, MODEL_FILE,
+  MOTION_REBUILD_NOTE, isAtOrUnder, runAt, recordRigBuildInputs, bindRunInputs,
   recordPartsInputs, type RecordDetails,
 } from './record-inputs.ts';
 
@@ -80,42 +82,7 @@ function bindRigPartsInput(dir: string, project: JsonObject, from: string, rig: 
   return { path: partsRoot, sha256: target };
 }
 
-export function recordPartsOrRig(
-  dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, configArg: string, at: string,
-  files: FileHash[], byPath: Map<string, string>, proposal?: { receipt: string; keypoints: string },
-): RecordDetails {
-  const root = outputRoot(kind);
-  let hasBuildRun = false;
-  let primaryRunRel = RUN_RECORD_NAME;
-  let primaryRun: { record: JsonObject; outputs: Set<string> };
-  let build: JsonObject | undefined;
-  let checkRun: JsonObject | undefined;
-  if (kind === 'parts') {
-    primaryRun = runAt(dir, from, RUN_RECORD_NAME, 'rig-run/1', 'assemble', byPath, kind);
-  } else {
-    const hasRigRun = byPath.has(`${root}/${RUN_RECORD_NAME}`);
-    hasBuildRun = byPath.has(`${root}/${BUILD_RUN_FILE}`);
-    if (hasRigRun && hasBuildRun) {
-      refuse('RECORD_RUN_INVALID', `${from}: holds both ${RUN_RECORD_NAME} and ${BUILD_RUN_FILE}; build into a clean folder and record again`);
-    }
-    primaryRunRel = hasBuildRun ? BUILD_RUN_FILE : RUN_RECORD_NAME;
-    primaryRun = hasBuildRun
-      ? runAt(dir, from, BUILD_RUN_FILE, ['rig-run/2', 'rig-run/3'], 'build', byPath, kind)
-      : runAt(dir, from, RUN_RECORD_NAME, 'rig-run/1', 'rig', byPath, kind);
-    const missingCheck = hasBuildRun ? undefined
-      : `run rig-parts check --rig ${shellWord(from)} --out ${shellWord(`${from}/${CHECK_DIR}`)} from the project root with the original Parts, painting, requirements and check options, then record again`;
-    build = runAt(dir, from, `${BUILD_DIR}/${RUN_RECORD_NAME}`, 'rigc-run/1', 'build', byPath, kind, missingCheck).record;
-
-    if (byPath.has(`${root}/${CHECK_RUN_FILE}`)) {
-      if (hasBuildRun) {
-        refuse('RECORD_RUN_INVALID', `${from}: holds both ${BUILD_RUN_FILE} and ${CHECK_RUN_FILE}; run either rig-parts build or rig-parts rig + check into a clean folder and record again`);
-      }
-      checkRun = runAt(dir, from, CHECK_RUN_FILE, 'rig-run/2', 'check', byPath, kind).record;
-    }
-  }
-  const run = primaryRun.record;
-  const configRun = run.config as FileHash;
-  const receipt = `${from}/${primaryRunRel}`;
+function verifiedConfig(dir: string, kind: 'parts' | 'rig', receipt: string, configRun: FileHash, configArg: string) {
   // The Parts producer reports the path relative to its output folder, before Create installs that folder.
   const config = kind === 'rig' ? posix.normalize(posix.join(posix.dirname(receipt), configRun.path)) : configArg;
   if (config !== configArg) {
@@ -133,6 +100,128 @@ export function recordPartsOrRig(
     refuse('RECORD_BUILT_FROM_INVALID', `record ${kind} --config ${config}: a run record is provenance and never a built_from input; name the config file`);
   }
   const configBinding = { path: config, sha256: configRun.sha256 };
+  return { configBytes, configBinding };
+}
+
+// Validate the original text before trusting a last-key-wins interpretation of producer evidence.
+function producerJson(bytes: Buffer): Json {
+  const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  const value = JSON.parse(text) as Json;
+  try { checkNoDuplicateKeys(text); }
+  catch (error) {
+    if (error instanceof Refusal) throw new Error('duplicate JSON keys');
+    throw error;
+  }
+  return value;
+}
+
+function bindConfigReferences(dir: string, from: string, config: string, configBytes: Buffer, builtFrom: FileHash[]) {
+  const root = outputRoot('rig');
+  const configRefs: NonNullable<RecordDetails['config_refs']> = [];
+  const projectRoot = realpathSync(dir);
+  try {
+    for (const ref of configInputReferences(dir, producerJson(configBytes))) {
+      const { path, sha256: digest, directory } = configInputBinding(dir, config, ref, false, projectRoot);
+      const declared = relative(dir, resolve(dir, posix.dirname(config), ref.value)).split(sep).join('/');
+      if ((directory ?? path) !== declared || digest === null) {
+        throw new Error(`config.${ref.at}: expected ${declared} to name a literal project file or receipt directory`);
+      }
+      if (!builtFromNameAllowed(path) || ['scratch', root, `${root}.next`, from].some(output => isAtOrUnder(path, output))) {
+        refuse('RECORD_BUILT_FROM_INVALID', `current.rig.built_from: ${config} config.${ref.at} names ${path}; keep config inputs in tracked project files outside rig output trees and record again`);
+      }
+      const existing = builtFrom.find(input => input.path === path);
+      if (existing && existing.sha256 !== digest) throw new Error(`config.${ref.at}: ${path} differs from the input recorded by the run`);
+      if (!existing) builtFrom.push({ path, sha256: digest });
+      configRefs.push({ at: ref.at, path, sha256: digest });
+    }
+  } catch (error) {
+    if (error instanceof Refusal && error.code === 'RECORD_BUILT_FROM_INVALID') throw error;
+    refuse('RECORD_INPUT_CHANGED', `current.rig.built_from: ${config}: ${error instanceof Error ? error.message : String(error)}; restore the config-named inputs, rebuild and record again`);
+  }
+  return configRefs;
+}
+
+function bindCheckRequirements(
+  dir: string, from: string, report: JsonObject, reportPath: string, builtFrom: FileHash[], extraBound: FileHash[],
+) {
+  const root = outputRoot('rig');
+  const reqFile = isObject(report.requirements) && isObject(report.requirements.file) ? report.requirements.file : undefined;
+  if (!reqFile || typeof reqFile.path !== 'string' || typeof reqFile.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(reqFile.sha256)) return;
+  const resolvedReq = posix.join(from, CHECK_DIR, reqFile.path);
+  if (resolvedReq === '.' || isAtOrUnder(resolvedReq, '..') || posix.isAbsolute(resolvedReq)
+    || isAtOrUnder(resolvedReq, from) || isAtOrUnder(resolvedReq, root)) return;
+  let reqBytes: Buffer | undefined;
+  try { reqBytes = readFileSync(literalFile(dir, resolvedReq)); } catch { reqBytes = undefined; }
+  const actualReq = reqBytes && sha256(reqBytes);
+  if (actualReq !== reqFile.sha256) {
+    const detail = actualReq === undefined
+      ? `${resolvedReq} is missing`
+      : `${resolvedReq} has sha256 ${actualReq}, differing from ${reqFile.sha256} read by check`;
+    refuse('RECORD_INPUT_CHANGED', `${reportPath}.requirements.file: ${detail}; re-run rig-parts check on the current requirements file and record again`);
+  }
+  const binding = { path: resolvedReq, sha256: reqFile.sha256 };
+  if (builtFromNameAllowed(resolvedReq) && !/^[A-Za-z]:|\\\\/.test(resolvedReq) && !isAtOrUnder(resolvedReq, 'scratch')
+    && !isAtOrUnder(resolvedReq, `${root}.next`) && !builtFrom.some(row => row.path === resolvedReq)) {
+    builtFrom.push(binding);
+  } else {
+    extraBound.push(binding);
+  }
+}
+
+function requireInventoried(path: string, digest: string, expected: string | undefined): void {
+  if (digest !== expected) {
+    refuse('RECORD_SOURCE_CHANGED', `${path}: changed after the output inventory was read; let the producer finish and record again`);
+  }
+}
+
+const rigReportRel = `${CHECK_DIR}/${RIG_CHECK_REPORT_FILE}`;
+
+function bindRigReport(
+  dir: string, from: string, at: string, byPath: Map<string, string>, builtFrom: FileHash[], extraBound: FileHash[],
+): true | undefined {
+  const root = outputRoot('rig');
+  const reportPath = `${from}/${rigReportRel}`;
+  let report: JsonObject;
+  let reportBytes: Buffer;
+  try {
+    reportBytes = readFileSync(literalFile(dir, reportPath));
+    const value = producerJson(reportBytes);
+    if (!isObject(value)) throw Error('expected a Parts check report object');
+    report = value;
+  } catch (error) { return refuse('RECORD_REPORT_INVALID', `${reportPath}: ${error instanceof Error ? error.message : String(error)}; run rig-parts check with --out ${from}/${CHECK_DIR} and record again`); }
+  requireInventoried(reportPath, sha256(reportBytes), byPath.get(`${root}/${rigReportRel}`));
+  const model = byPath.get(`${root}/${MODEL_FILE}`);
+  if (report.spec !== 'rig-parts-check/1' || !isObject(report.build) || report.build.model_sha256 !== model || model === undefined) {
+    refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a rig-parts-check/1 report whose build.model_sha256 equals ${from}/${MODEL_FILE}; run rig-parts check on this build and record again`);
+  }
+  const sway = readVisibleSway(report, `${reportPath}.visible_sway`, model);
+  if (sway.finding) refuse(sway.finding.code, sway.finding.message);
+  bindCheckRequirements(dir, from, report, reportPath, builtFrom, extraBound);
+  // The registration reader coerces status to a string. A singleton array can otherwise mask FAIL.
+  const exposure = report[SOURCE_EXPOSURE_ID];
+  if (isObject(exposure) && Array.isArray(exposure.status)) {
+    refuse('RECORD_REPORT_INVALID', `${reportPath}.${SOURCE_EXPOSURE_ID}.status: expected a string; run rig-parts check with --out ${from}/${CHECK_DIR} and record again`);
+  }
+
+  // The report's outcomes go through the registration reader as they are: a failed bar, unmet line or failed source
+  // exposure refuses by that reader's code. record rig takes no owner acceptance, so none is passed.
+  const outcome = checkRigReport({ at, check_report: { path: reportPath, spec: report.spec ?? null } }, `${reportPath}`, reportPath, model,
+    () => reportBytes, [])[0];
+  if (outcome) refuse(outcome.code, `${outcome.message}; record rig records a green check only`);
+  return sway.reading ? true : undefined;
+}
+
+export function recordPartsOrRig(
+  dir: string, project: JsonObject, kind: 'parts' | 'rig', from: string, configArg: string, at: string,
+  files: FileHash[], byPath: Map<string, string>, proposal?: { receipt: string; keypoints: string },
+): RecordDetails {
+  const root = outputRoot(kind);
+  const runs = producerRuns(dir, from, kind, byPath);
+  const { primaryRun, primaryRunRel, hasBuildRun, build, checkRun } = runs;
+  const run = primaryRun.record;
+  const configRun = run.config as FileHash;
+  const receipt = `${from}/${primaryRunRel}`;
+  const { configBytes, configBinding } = verifiedConfig(dir, kind, receipt, configRun, configArg);
   const builtFrom: FileHash[] = [configBinding];
   const keypointsReceipt = proposal
     && bindRigKeypointsReceipt(dir, proposal.receipt, proposal.keypoints, configBinding);
@@ -145,148 +234,25 @@ export function recordPartsOrRig(
     const coverage = rigBuildWrapperPngCoverage(run, receipt, at);
     if (coverage?.refusal) refuse(coverage.finding.code, coverage.finding.message);
   }
-  const configRefs: NonNullable<RecordDetails['config_refs']> = [];
-  if (kind === 'rig') {
-    const projectRoot = realpathSync(dir);
-    try {
-      for (const ref of configInputReferences(dir, JSON.parse(configBytes.toString('utf8')))) {
-        const { path, sha256: digest, directory } = configInputBinding(dir, config, ref, false, projectRoot);
-        const declared = relative(dir, resolve(dir, posix.dirname(config), ref.value)).split(sep).join('/');
-        if ((directory ?? path) !== declared || digest === null) {
-          throw new Error(`config.${ref.at}: expected ${declared} to name a literal project file or receipt directory`);
-        }
-        if (!builtFromNameAllowed(path) || ['scratch', root, `${root}.next`, from].some(output => isAtOrUnder(path, output))) {
-          refuse('RECORD_BUILT_FROM_INVALID', `current.rig.built_from: ${config} config.${ref.at} names ${path}; keep config inputs in tracked project files outside rig output trees and record again`);
-        }
-        const existing = builtFrom.find(input => input.path === path);
-        if (existing && existing.sha256 !== digest) throw new Error(`config.${ref.at}: ${path} differs from the input recorded by the run`);
-        if (!existing) builtFrom.push({ path, sha256: digest });
-        configRefs.push({ at: ref.at, path, sha256: digest });
-      }
-    } catch (error) {
-      if (error instanceof Refusal && error.code === 'RECORD_BUILT_FROM_INVALID') throw error;
-      refuse('RECORD_INPUT_CHANGED', `current.rig.built_from: ${config}: ${error instanceof Error ? error.message : String(error)}; restore the config-named inputs, rebuild and record again`);
-    }
-  }
-  const renderRuns: { rel: string; record: JsonObject; outputs: Set<string> }[] = [];
-  if (build) {
-    bindRunInputs(dir, from, root, `${BUILD_DIR}/${RUN_RECORD_NAME}`, build.inputs as JsonObject[], byPath, builtFrom,
-      `rebuild with rigc and run rig-parts check into ${from}, then record again`);
-    // rig-parts build stamps nothing outside check/ but build-run.json (its rig stage writes no rig/run.json), so any other record mixes runs.
-    for (const entry of files) {
-      const rel = entry.path.slice(`${root}/`.length);
-      if (rel === primaryRunRel || rel === `${CHECK_DIR}` || rel.startsWith(`${CHECK_DIR}/`) || !isRunRecordFile(rel)) continue;
-      if (posix.basename(rel) !== RENDER_RUN_FILE) {
-        refuse('RECORD_RUN_INVALID', `${from}/${rel}: unexpected run record outside ${CHECK_DIR}/; expected ${RENDER_RUN_FILE} (rigc-run/2)`);
-      }
-      const validatedRender = runAt(dir, from, rel, 'rigc-run/2', 'render', byPath, kind);
-      bindRunInputs(dir, from, root, rel, validatedRender.record.inputs as JsonObject[], byPath, builtFrom,
-        `re-render into ${from}/${posix.dirname(rel)} from the current build and record again`);
-      renderRuns.push({ rel, record: validatedRender.record, outputs: validatedRender.outputs });
-    }
-  }
-
-  let reportRel: string;
+  const configRefs = kind === 'rig' ? bindConfigReferences(dir, from, configArg, configBytes, builtFrom) : [];
+  const renderRuns = build ? bindBuildAndRenders(dir, from, primaryRunRel, build, files, byPath, builtFrom) : [];
+  const reportRel = kind === 'parts' ? partsReportRel : rigReportRel;
   let visibleSwayRequired: true | undefined;
   const extraBound: FileHash[] = keypointsReceipt ? [keypointsReceipt.receipt, keypointsReceipt.keypoints] : [];
 
   if (kind === 'parts') {
     recordPartsInputs(dir, from, root, run, builtFrom);
-    reportRel = partsReportRel;
-    readPartsCheck(dir, from);
+    requireInventoried(`${from}/${reportRel}`, readPartsCheck(dir, from), byPath.get(`${root}/${reportRel}`));
   } else {
-    reportRel = `${CHECK_DIR}/${RIG_CHECK_REPORT_FILE}`;
-    const reportPath = `${from}/${reportRel}`;
-    let report: JsonObject;
-    let reportBytes: Buffer;
-    try { reportBytes = readFileSync(literalFile(dir, reportPath)); report = parseRigCheckReport(reportBytes); }
-    catch (error) { return refuse('RECORD_REPORT_INVALID', `${reportPath}: ${error instanceof Error ? error.message : String(error)}; run rig-parts check with --out ${from}/${CHECK_DIR} and record again`); }
-    const model = byPath.get(`${root}/${MODEL_FILE}`);
-    if (report.spec !== 'rig-parts-check/1' || !isObject(report.build) || report.build.model_sha256 !== model || model === undefined) {
-      refuse('RECORD_REPORT_INVALID', `${reportPath}: expected a rig-parts-check/1 report whose build.model_sha256 equals ${from}/${MODEL_FILE}; run rig-parts check on this build and record again`);
-    }
-    const sway = readVisibleSway(report, `${reportPath}.visible_sway`, model);
-    if (sway.finding) refuse(sway.finding.code, sway.finding.message);
-    if (sway.reading) visibleSwayRequired = true;
-    const reqFile = isObject(report.requirements) && isObject(report.requirements.file) ? report.requirements.file : undefined;
-    if (reqFile && typeof reqFile.path === 'string' && typeof reqFile.sha256 === 'string' && /^[a-f0-9]{64}$/.test(reqFile.sha256)) {
-      const resolvedReq = posix.normalize(posix.join(from, CHECK_DIR, reqFile.path));
-      if (resolvedReq && resolvedReq !== '.' && !resolvedReq.startsWith('..') && !posix.isAbsolute(resolvedReq)
-        && !isAtOrUnder(resolvedReq, from) && !isAtOrUnder(resolvedReq, root)) {
-        let reqBytes: Buffer | undefined;
-        try { reqBytes = readFileSync(literalFile(dir, resolvedReq)); } catch { reqBytes = undefined; }
-        const actualReq = reqBytes && sha256(reqBytes);
-        if (actualReq !== reqFile.sha256) {
-          const detail = actualReq === undefined
-            ? `${resolvedReq} is missing`
-            : `${resolvedReq} has sha256 ${actualReq}, differing from ${reqFile.sha256} read by check`;
-          refuse('RECORD_INPUT_CHANGED', `${reportPath}.requirements.file: ${detail}; re-run rig-parts check on the current requirements file and record again`);
-        }
-        const binding = { path: resolvedReq, sha256: reqFile.sha256 };
-        if (builtFromNameAllowed(resolvedReq) && !/^[A-Za-z]:|\\\\/.test(resolvedReq) && !isAtOrUnder(resolvedReq, 'scratch')
-          && !isAtOrUnder(resolvedReq, `${root}.next`) && !builtFrom.some(row => row.path === resolvedReq)) {
-          builtFrom.push(binding);
-        } else {
-          extraBound.push(binding);
-        }
-      }
-    }
-
-    // The report's outcomes go through the registration reader as they are: a failed bar, unmet line or failed source
-    // exposure refuses by that reader's code. record rig takes no owner acceptance, so none is passed.
-    const outcome = checkRigReport({ at, check_report: { path: reportPath, spec: report.spec ?? null } }, `${reportPath}`, reportPath, model,
-      () => reportBytes, [])[0];
-    if (outcome) refuse(outcome.code, `${outcome.message}; record rig records a green check only`);
+    visibleSwayRequired = bindRigReport(dir, from, at, byPath, builtFrom, extraBound);
   }
 
   const allRuns = [run, ...(build ? [build] : []), ...(checkRun ? [checkRun] : []), ...renderRuns.map(r => r.record)];
-  const builtWith = new Map<string, string>();
-  for (const r of allRuns) {
-    const pkg = r.package as JsonObject;
-    const name = String(pkg.name);
-    const version = String(pkg.version);
-    const prior = builtWith.get(name);
-    if (prior !== undefined && prior !== version) {
-      refuse('RECORD_RUN_INVALID', `${from}: run records disagree on ${name} version (${prior} vs ${version}); rebuild with one installed toolchain and record again`);
-    }
-    builtWith.set(name, version);
-  }
-
-  const partsArgvEntry = hasBuildRun
-    ? { rel: BUILD_RUN_FILE, spec: run.spec as RebuildRunSpec, argv: run.argv as string[] }
-    : checkRun
-      ? { rel: CHECK_RUN_FILE, spec: 'rig-run/2' as RebuildRunSpec, argv: checkRun.argv as string[] }
-      : undefined;
-  const coveredOutsideCheck = new Set<string>([...primaryRun.outputs]);
-  for (const r of renderRuns) for (const outPath of r.outputs) coveredOutsideCheck.add(outPath);
-  const hasUnrecordedExtraFiles = files.some(f => {
-    if (isRunRecordFile(f.path)) return false;
-    const rel = f.path.slice(`${root}/`.length);
-    if (rel.startsWith(`${CHECK_DIR}/`)) return false;
-    return !coveredOutsideCheck.has(f.path);
-  });
-  const rebuild: JsonObject | undefined = kind === 'parts' ? undefined : partsArgvEntry && !hasUnrecordedExtraFiles
-    ? {
-        recorded: true,
-        runs: [
-          partsArgvEntry,
-          ...renderRuns.map(r => ({ rel: r.rel, spec: 'rigc-run/2' as RebuildRunSpec, argv: r.record.argv as string[] })),
-        ]
-          .map(entry => ({
-            path: `${root}/${entry.rel}`,
-            sha256: byPath.get(`${root}/${entry.rel}`)!,
-            spec: entry.spec,
-            argv: entry.argv,
-          }))
-          .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-      }
-    : {
-        recorded: false,
-        note: partsArgvEntry ? UNRECORDED_RENDER_NOTE : REBUILD_NOTE,
-      };
+  const builtWith = toolVersions(from, allRuns);
+  const rebuild = kind === 'rig' ? rigRebuild(runs, renderRuns, files, byPath) : undefined;
 
   return {
-    built_with: Object.fromEntries(builtWith),
+    built_with: builtWith,
     built_from: builtFrom,
     ...(configRefs.length ? { config_refs: configRefs } : {}),
     ...(extraBound.length ? { extra_bound: extraBound } : {}),
@@ -296,6 +262,30 @@ export function recordPartsOrRig(
     ...(visibleSwayRequired ? { visible_sway_required: visibleSwayRequired } : {}),
     ...(rebuild ? { rebuild } : {}),
   };
+}
+
+// Older sidecars can omit measurements. Validate the identities and counts they actually declare.
+function validFrameSet(set: Json): boolean {
+  if (!isObject(set)) return false;
+  const text = (s: string) => !s.includes('\0') && Buffer.from(s).toString('utf8') === s;
+  return (set.dir === undefined || (literal(set.dir) && text(set.dir)))
+    && (set.animation === undefined || set.animation === null || (typeof set.animation === 'string' && text(set.animation)))
+    && (set.fps === undefined || (typeof set.fps === 'number' && Number.isFinite(set.fps) && set.fps > 0))
+    && (set.duration === undefined || (typeof set.duration === 'number' && Number.isFinite(set.duration) && set.duration >= 0))
+    && [set.written, set.sampled, set.stride].every(n => n === undefined || (typeof n === 'number' && Number.isSafeInteger(n) && n > 0));
+}
+
+function verifyFrames(dir: string, from: string, framesPath: string, expected: string | undefined) {
+  let bytes: Buffer;
+  let frames: Json;
+  try {
+    bytes = readFileSync(literalFile(dir, framesPath));
+    frames = producerJson(bytes);
+  } catch { return refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc's frames.json; render into ${from} and record again`); }
+  requireInventoried(framesPath, sha256(bytes), expected);
+  if (!isObject(frames) || !isMotionFramesReport(frames) || !Array.isArray(frames.sets) || !frames.sets.every(validFrameSet)) {
+    refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc-frames/1 with at least one frame set; render into ${from} and record again`);
+  }
 }
 
 export function recordMotion(dir: string, project: JsonObject, from: string, byPath: Map<string, string>, now: number): RecordDetails {
@@ -315,12 +305,7 @@ export function recordMotion(dir: string, project: JsonObject, from: string, byP
   const comparison = plan && compareMotionPlanFacts(dir, project, plan.facts, { path: framesPath, sha256: byPath.get(`${root}/frames.json`) });
   const planProblem = comparison && comparison.findings[0];
   if (planProblem) refuse(planProblem.code, planProblem.message);
-  let frames: JsonObject;
-  try { frames = JSON.parse(readFileSync(literalFile(dir, framesPath)).toString('utf8')) as JsonObject; }
-  catch { return refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc's frames.json; render into ${from} and record again`); }
-  if (!isMotionFramesReport(frames)) {
-    refuse('RECORD_MOTION_FRAMES_INVALID', `${framesPath}: expected rigc-frames/1 with at least one frame set; render into ${from} and record again`);
-  }
+  verifyFrames(dir, from, framesPath, byPath.get(`${root}/frames.json`));
   const { policy: seamPolicy, binding: seamBinding, finding: policyProblem } = readMotionLoopSeamPolicy(dir);
   if (policyProblem) refuse(policyProblem.code, policyProblem.message);
   const seamProblem = motionLoopSeamFindings(dir, seamPolicy, byPath, root, from)

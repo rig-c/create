@@ -335,7 +335,7 @@ function checkNumberedVerdictBinding(project: JsonObject, entry: JsonObject,
   const by = byFor(act, object(verdict) ? verdict.by : undefined);
   if (!isDeepStrictEqual(verdict, reviewActVerdict(act, by))) failure('REVIEW_ACT_LEDGER_INVALID', 'recorded verdict differs from the immutable act');
   if (versions.length !== 1 || version.kind !== selector.kind
-    || selector.kind === 'post' && version.rig_version !== selector.rigVersion) {
+    || selector.kind === 'post' && version.rig_version !== undefined && version.rig_version !== selector.rigVersion) {
     failure('REVIEW_ACT_LEDGER_INVALID', 'verdict receipt target is invalid');
   }
   if (act.schema === JOB_CHEST_LANDMARKS_ACT_SCHEMA) {

@@ -1,13 +1,12 @@
 import { TILED_TIMING_SOURCE } from './post-timing.ts';
 /** Composed direction reads sealed producer output; it never repeats producer checks. */
 import { isDeepStrictEqual as equal } from 'node:util';
-import { lstatSync, readdirSync } from './check-reads.ts';
-import { join, posix, relative } from 'node:path';
+import { posix, relative } from 'node:path';
 import { CAMERA_SCENE_BINDING_SINCE, cameraBindingFinding, cameraChoiceId, hasKeyedCamera } from './camera-choice.ts';
 import { collectItems, isObject, loadCollection, type Finding } from './check.ts';
 import { ComposeValueError, hasComposeIdleDeclaration, readComposeValue, type ComposeValueSpec } from './compose-value.ts';
 import { composeWindEnforced } from './compose-wind.ts';
-import { closed, directionFail, directionHash, directionJson, hex, objects } from './direction.ts';
+import { closed, directionFail, directionHash, hex, objects } from './direction.ts';
 import { answersOf } from './provenance.ts';
 import { plateRegistration, sceneBinding, sceneBytes, validateSceneAcceptance, validateSceneCurrent, SceneError } from './scene.ts';
 import { matchesCitationSurface, resolveAnswerValue, validateAgentPlateRegistration } from './scene-authority.ts';
@@ -16,18 +15,21 @@ import {
   composeBounds, relativePath, type ComposeRun,
   readComposeRun as readRun, composeRunMatchesAcceptedRig as matchRig, validateComposeRunInputs as validateInputs,
 } from './direction-compose-run.ts';
+import { composeObject, composeRoot, composeScenePath, inventoryRows, readComposeEvidence } from './direction-compose-evidence.ts';
+import {
+  composeDeclarationMismatch, composeSceneMismatch, formatCompositionChoiceRef, refuseMismatch, checkDuration,
+  checkCharacterShift, type ComposeClocks, type CompositionChoiceRef,
+} from './direction-compose-choice.ts';
 
+export { composeRoot, composeScenePath };
+export {
+  composeDeclarationMismatch, composeSceneMismatch, formatCompositionChoiceRef, POST_TIMING_REASK, type CompositionChoiceRef,
+} from './direction-compose-choice.ts';
 export { composeBounds, type ComposeBounds, type ComposeRunPlacement } from './direction-compose-run.ts';
 
 export const DIRECTION_COMPOSE_SPEC = 'rig-create/direction@3';
 export const COMPOSE_CAMERA_REPORT_SPEC = 'spine-parts-scene-report/2';
 const positive = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
-export const composeRoot = (n: number): string => `outputs/v${n}/compose`;
-export const composeScenePath = (n: number): string => `evidence/compose-src/v${n}/scene.json`;
-
-const display = (value: unknown): string => JSON.stringify(value) ?? 'missing';
-
-export const POST_TIMING_REASK = 'Register a fresh set with rig-create interview-options post_timing --file <option-set.json>, ask the owner in chat, and relay the new pick with rig-create interview-answer post_timing --set <option-set.json> --sha256 <sha256 printed by interview-options for this set> --pick post_timing=<option-id> --by <owner> --owner-chat <words-file> --said-at <ISO-date> --relayed-by <operator>';
 
 export function composeGreenRemedy(idleSearchExhausted = false): string {
   const fields = 'For physics-only clips, follow the Parts compose diagnostic for the declarations and exact timing.';
@@ -36,34 +38,6 @@ export function composeGreenRemedy(idleSearchExhausted = false): string {
     ? ' Offer the owner the false option with the retained refusal, or propose a rig-stage retime, rebuild the rig and repeat the owner’s rig step if chosen.'
     : '';
   return `${fields} ${authoring}.${fallback}`;
-}
-
-export function composeDeclarationMismatch(value: ComposeValueSpec, character: JsonObject, scene: JsonObject) {
-  const fields = [
-    { field: 'characters[0].with_idle', actual: character.with_idle, choice: value.character.with_idle },
-    { field: 'characters[0].idle_repeats', actual: character.idle_repeats, choice: value.character.idle_repeats },
-    { field: 'repeats', actual: scene.repeats, choice: value.repeats },
-  ];
-  return fields.find(({ actual, choice }) => !equal(actual, choice));
-}
-
-export function composeSceneMismatch(value: ComposeValueSpec, scene: JsonObject, character: JsonObject,
-  idle: JsonObject, plates: JsonObject[], legacyDeclaration = false) {
-  const fields = [
-    { field: 'canvas', actual: scene.canvas, choice: value.canvas },
-    { field: 'plates', actual: plates, choice: value.plates },
-    { field: 'order', actual: scene.order, choice: value.order },
-    { field: 'animations.idle.tracks', actual: idle.tracks, choice: value.idle_tracks },
-    { field: 'characters[0].offset', actual: character.offset, choice: value.character.offset },
-    { field: 'characters[0].scale', actual: character.scale, choice: value.character.scale },
-  ];
-  return fields.find(({ actual, choice }) => !equal(actual, choice))
-    ?? (legacyDeclaration ? undefined : composeDeclarationMismatch(value, character, scene));
-}
-
-export interface CompositionChoiceRef {
-  setPath: string;
-  optionId: string;
 }
 
 export function compositionChoiceRef(answer: JsonObject | undefined): CompositionChoiceRef | undefined {
@@ -76,10 +50,6 @@ export function compositionChoiceRef(answer: JsonObject | undefined): Compositio
   return setPath && optionId ? { setPath, optionId } : undefined;
 }
 
-export function formatCompositionChoiceRef(picked: CompositionChoiceRef | undefined): string {
-  return picked ? ` (post_composition option ${JSON.stringify(picked.optionId)} in ${picked.setPath})` : '';
-}
-
 export function currentCompositionChoice(dir: string, project: JsonObject, snapshots?: Map<string, Buffer>): {
   answer: JsonObject;
   picked?: CompositionChoiceRef;
@@ -89,7 +59,7 @@ export function currentCompositionChoice(dir: string, project: JsonObject, snaps
   if (!item || (item.state.state !== 'user' && item.state.state !== 'delegated')) return;
   const answer = item.state.answer;
   const picked = compositionChoiceRef(answer);
-  const citation: JsonObject = answer.delegated === true ? { delegated: true } : { quote: String(answer.verbatim ?? '') };
+  const citation: JsonObject = answer.delegated === true ? { delegated: true } : { quote: typeof answer.verbatim === 'string' ? answer.verbatim : '' };
   try {
     const { value } = resolveAnswerValue(dir, item.path, answer, citation, snapshots);
     const compose = isObject(value) && value.compose !== undefined
@@ -106,62 +76,11 @@ export function refuseComposeChoiceMismatch(
   mismatch: { field: string; actual: unknown; choice: unknown },
   picked?: CompositionChoiceRef,
 ): never {
-  const { field, actual, choice } = mismatch;
-  const accepted = formatCompositionChoiceRef(picked);
-  const copyTarget = picked ? `option ${JSON.stringify(picked.optionId)} from ${picked.setPath}` : 'the choice';
-  directionFail('DIRECTION_COMPOSE_CHOICE_MISMATCH', `${path}.${field}`,
-    `${field} is ${display(actual)}, cited compose choice${accepted} is ${display(choice)}; copy ${copyTarget} into the scene and compose again`);
+  return refuseMismatch(directionFail, path, mismatch, picked);
 }
 
-type ComposeClocks = {
-  value: ComposeValueSpec;
-  take: Json;
-  sceneIdle: Json | undefined;
-  timing?: JsonObject[];
-  sourceIdle?: number;
-  produced?: { modelIdles: JsonObject[]; report: JsonObject; character: JsonObject };
-  legacyDeclaration?: boolean;
-};
-
 export function validateComposeDuration(path: string, { value, take, sceneIdle, timing, sourceIdle, produced, legacyDeclaration }: ComposeClocks): void {
-  const choiceDuration = value.idle?.duration;
-  const trackEnd = value.repeats === undefined ? value.end : undefined;
-  const seconds = timing?.filter(entry => entry.loop === true).map(entry => entry.seconds);
-  const source = produced?.character.idle_duration;
-  const reportedTake = produced?.report.idle_duration;
-  // Legacy reports may omit the clocks. A composition-only take requires both.
-  const declared = sourceIdle !== undefined || hasComposeIdleDeclaration(value);
-  const hasSource = produced && !legacyDeclaration && (declared || source !== undefined);
-  const hasReportedTake = produced && !legacyDeclaration && (declared || reportedTake !== undefined);
-  const modelIdles = produced?.modelIdles.map(animation => animation.duration);
-  const timingMismatch = seconds !== undefined && (hasSource && typeof source === 'number' && Number.isFinite(source) && source > 0
-    ? !seconds.includes(source) : choiceDuration === undefined && !seconds.includes(take));
-  if (typeof take !== 'number' || !Number.isFinite(take) || take <= 0 || sceneIdle !== take
-    || (choiceDuration !== undefined ? choiceDuration !== take : seconds !== undefined && !seconds.includes(take))
-    || (trackEnd !== undefined && trackEnd !== take)
-    || (hasSource && (typeof source !== 'number' || !Number.isFinite(source) || source <= 0
-      || (choiceDuration === undefined && source !== take) || (seconds !== undefined && !seconds.includes(source))))
-    || (sourceIdle !== undefined && (source !== sourceIdle || (value.character.idle_repeats === undefined && sourceIdle !== take)))
-    || (hasReportedTake && reportedTake !== take)
-    || (modelIdles && (modelIdles.length !== 1 || modelIdles[0] !== take))) {
-    const figures = [
-      `take.duration=${display(take)}`, `scene.animations.idle.duration=${display(sceneIdle)}`,
-      ...(choiceDuration === undefined ? [] : [`value.compose.idle.duration=${display(choiceDuration)}`]),
-      ...(seconds === undefined ? [] : [`post_timing.seconds=${seconds.map(display).join(', ') || 'missing'}`]),
-      ...(trackEnd === undefined ? [] : [`idle_tracks end=${display(trackEnd)}`]),
-      ...(hasSource ? [`report.characters[0].idle_duration=${display(source)}`] : []),
-      ...(sourceIdle === undefined ? [] : [`rig motion idle.duration=${display(sourceIdle)}`]),
-      ...(hasReportedTake ? [`report.idle_duration=${display(reportedTake)}`] : []),
-      ...(modelIdles ? [`compiled idle.duration=${modelIdles.map(display).join(', ') || 'missing'}`] : []),
-    ];
-    const reask = timingMismatch
-      ? timing?.some(isTiledTimingCitation)
-        ? ' For a tiled take after a rig replacement, reseal direction to derive timing from the current composition and rig.'
-        : ` For current direction, use the source idle period as post_timing.seconds with loop:true. ${POST_TIMING_REASK}.`
-      : '';
-    directionFail('DIRECTION_COMPOSE_DURATION', path,
-      `${figures.join(', ')}. Restore the matching evidence for a stored numbered post.${reask} For a current take, align the cited take duration with the scene and composed output. Reseal any edited scene with rig-create scene write --compose-scene <Parts-scene.json>. Refresh the spec with rig-create direction write --file <retained direction intent JSON with the corrected take and citations>, then compose and run rig-create record direction --from <compose-output> --direction specs/direction/direction.json`);
-  }
+  checkDuration(directionFail, isTiledTimingCitation, path, { value, take, sceneIdle, timing, sourceIdle, produced, legacyDeclaration });
 }
 
 export function validateComposeCameraModel(report: JsonObject, modelSha256: string, path: string): void {
@@ -192,7 +111,7 @@ export function isTiledTimingCitation(value: unknown): value is JsonObject {
 }
 
 export function requireCompositionCitation(citations: Json | undefined): void {
-  if (citations === undefined || (isObject(citations) && !('composition' in citations))) {
+  if (citations === undefined || (isObject(citations) && !Object.hasOwn(citations, 'composition'))) {
     directionFail('DIRECTION_COMPOSE_CITATION', 'direction.citations.composition',
       'include the recorded post_composition choice in direction write --file');
   }
@@ -216,7 +135,7 @@ export function validateComposeCitations(doc: JsonObject, bad: (why: string) => 
 }
 
 export function readComposeRun(bytes: Buffer, path: string, scene?: JsonObject, allowedOutputProfile?: 'no-extremes'): ComposeRun {
-  return readRun({ closed, hex, isObject, objects, directionFail, directionJson }, bytes, path, scene, allowedOutputProfile);
+  return readRun({ closed, hex, isObject, objects, directionFail, directionJson: composeObject }, bytes, path, scene, allowedOutputProfile);
 }
 
 /** Compare a list of character bindings; the @3 authoring contract currently supplies one. */
@@ -226,12 +145,6 @@ export function composeRunMatchesAcceptedRig(dir: string, run: ComposeRun, chara
 
 export function validateComposeRunInputs(run: ComposeRun, scene: JsonObject, sceneSha256: string, registered: JsonObject[], path: string): void {
   validateInputs({ objects, directionFail }, run, scene, sceneSha256, registered, path);
-}
-
-function bound(dir: string, binding: JsonObject, snapshots?: Map<string, Buffer>): Buffer {
-  const bytes = sceneBytes(dir, String(binding.path), 'DIRECTION_COMPOSE_FILE', snapshots);
-  if (directionHash(bytes) !== binding.sha256) directionFail('DIRECTION_COMPOSE_HASH', String(binding.path), 'restore the exact frozen compose bytes');
-  return bytes;
 }
 
 /** Resolve one cited answer, preserving scene@1's Review choice/delegation authority. */
@@ -244,7 +157,7 @@ export function citedAnswerValues(dir: string, project: JsonObject, doc: JsonObj
   const pool = current ? item.state.state === 'user' || item.state.state === 'delegated' ? [item.state.answer] : [] : all;
   const values: { value: JsonObject; answer: JsonObject }[] = [];
   for (const answer of pool.filter(a => matchesCitationSurface(a, citation))) {
-    if (Date.parse(String(answer.at)) > at) continue;
+    if (typeof answer.at !== 'string' || !(Date.parse(answer.at) <= at)) continue;
     if (question === 'post_composition') {
       const resolved = resolveAnswerValue(dir, item.path, answer, citation, snapshots);
       if (isObject(resolved.value)) values.push({ value: resolved.value, answer });
@@ -262,12 +175,7 @@ export function citedValues(dir: string, project: JsonObject, doc: JsonObject, q
 }
 
 export function composeInventory(project: JsonObject, doc: JsonObject): JsonObject[] {
-  const out = String((doc.compose as JsonObject).out);
-  const match = /^outputs\/v([1-9][0-9]*)\/compose$/.exec(out);
-  const version = match && objects(project.versions).find(v => v.n === Number(match[1]) && v.kind === 'post');
-  const rows = objects(version ? version.outputs : undefined).filter(row => typeof row.path === 'string' && row.path.startsWith(`${out}/`));
-  if (!version || !rows.length || rows.some(row => !sceneBinding(row)) || new Set(rows.map(row => row.path)).size !== rows.length) directionFail('DIRECTION_COMPOSE_INVENTORY', out, 'retain the post compose inventory in versions[].outputs');
-  return rows;
+  return inventoryRows({ directionFail, sceneBinding, objects }, project, doc);
 }
 
 export function validateComposeDirection(dir: string, project: JsonObject, doc: JsonObject, {
@@ -279,31 +187,9 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     const acceptedRig = validateSceneAcceptance(project, rig);
     validateSceneCurrent(project, rig, current);
     const compose = doc.compose as JsonObject;
-    const match = /^outputs\/v([1-9][0-9]*)\/compose$/.exec(String(compose.out));
-    if (!match) directionFail('DIRECTION_COMPOSE_SCHEMA', 'direction.compose.out', 'use outputs/v<N>/compose for this post');
-    const n = Number(match[1]); const out = composeRoot(n);
-    const paths = { scene: composeScenePath(n), report: `${out}/scene.json`, check: `${out}/check/check.json`, run: `${out}/compose-run.json` };
-    for (const [key, path] of Object.entries(paths)) if ((compose[key] as JsonObject).path !== path) directionFail('DIRECTION_COMPOSE_SCHEMA', `direction.compose.${key}`, 'use the immutable post compose path');
-    if ((doc.model as JsonObject).path !== `${out}/check/build/skeleton.model.json`) directionFail('DIRECTION_COMPOSE_SCHEMA', 'direction.model.path', 'bind the frozen composed model');
-    const rows = pendingInventory ?? composeInventory(project, doc);
-    const disk: string[] = [];
-    const walk = (path: string): void => {
-      const stat = lstatSync(join(dir, path));
-      if (stat.isDirectory() && !stat.isSymbolicLink()) for (const name of readdirSync(join(dir, path)).sort()) walk(`${path}/${name}`);
-      else if (stat.isFile() && !stat.isSymbolicLink()) disk.push(path);
-      else directionFail('DIRECTION_COMPOSE_INVENTORY', path, 'frozen compose inventory requires regular files and real directories');
-    };
-    try { walk(out); } catch (e) {
-      if (e instanceof Error && 'code' in e && String(e.code).startsWith('DIRECTION_')) throw e;
-      directionFail('DIRECTION_COMPOSE_INVENTORY', out, 'restore the readable frozen compose tree');
-    }
-    if (!equal(disk.sort(), rows.map(row => String(row.path)).sort())) directionFail('DIRECTION_COMPOSE_INVENTORY', out, 'restore the exact frozen compose file inventory');
-    for (const row of rows) bound(dir, row, snapshots);
-    for (const binding of [compose.report, compose.check, compose.run, doc.model] as JsonObject[]) if (!rows.some(row => equal(row, binding))) directionFail('DIRECTION_COMPOSE_INVENTORY', String(binding.path), 'bind every compose output in the post inventory');
-    const scene = directionJson(bound(dir, compose.scene as JsonObject, snapshots), String(paths.scene));
-    const report = directionJson(bound(dir, compose.report as JsonObject, snapshots), paths.report);
-    const check = directionJson(bound(dir, compose.check as JsonObject, snapshots), paths.check);
-    const model = directionJson(bound(dir, doc.model as JsonObject, snapshots), String((doc.model as JsonObject).path));
+    const { n, paths, scene, report, check, model, readRunBytes } = readComposeEvidence(
+      { directionFail, sceneBinding, objects, directionHash, sceneBytes }, dir, project, doc, snapshots, pendingInventory,
+    );
     if (scene.spec !== 'spine-parts-scene/1' || (report.spec !== 'spine-parts-scene-report/1' && report.spec !== COMPOSE_CAMERA_REPORT_SPEC)) {
       directionFail('DIRECTION_COMPOSE_SCHEMA', 'direction.compose', 'retain Parts scene input and scene-report/1 or scene-report/2 output');
     }
@@ -313,24 +199,31 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     if (!Array.isArray(scene.characters) || scene.characters.length !== 1 || !isObject(scene.characters[0]) || !Array.isArray(scene.plates)) directionFail('DIRECTION_COMPOSE_SCHEMA', paths.scene, 'declare one accepted character and the cited named plates');
     if (scene.plate !== undefined) directionFail('DIRECTION_COMPOSE_SCHEMA', paths.scene, 'use only named plates declared by the cited compose value');
     const character = scene.characters[0] as JsonObject;
+    if (typeof character.id !== 'string' || typeof character.build !== 'string') {
+      directionFail('DIRECTION_COMPOSE_SCHEMA', paths.scene, 'name the accepted character and its build with strings');
+    }
     if ('canvas_clip' in character && character.canvas_clip !== true) {
       directionFail('DIRECTION_COMPOSE_SCHEMA', `${paths.scene}.characters[0].canvas_clip`, 'canvas_clip must be true when present');
     }
-    const run = readComposeRun(bound(dir, compose.run as JsonObject, snapshots), paths.run, scene);
+    const run = readComposeRun(readRunBytes(), paths.run, scene);
     const version = objects(project.versions).find(row => row.n === n && row.kind === 'post');
-    const at = version ? Date.parse(String(version.at)) : Infinity;
+    if (version && (typeof version.at !== 'string' || !Number.isFinite(Date.parse(version.at)))) {
+      directionFail('DIRECTION_COMPOSE_INVENTORY', `versions[v${n}].at`, 'restore the post date for the retained compose inventory');
+    }
+    const at = version ? Date.parse(version.at as string) : Infinity;
     const historical = at < Date.parse(CAMERA_SCENE_BINDING_SINCE);
     const rc = objects(report.characters);
     const placed = rc[0];
     const expectedClipped = run.characters[0]!.placement?.clipped_bounds;
-    if (rc.length !== 1 || !placed || placed.id !== character.id || placed.build !== character.build
+    if (!Array.isArray(report.characters) || report.characters.length !== 1 || !placed || placed.id !== character.id || placed.build !== character.build
       || !equal(report.canvas, scene.canvas)
       || ((placed.canvas_clip !== undefined || placed.clipped_bounds !== undefined)
         && (character.canvas_clip !== true || placed.canvas_clip !== true || !equal(placed.clipped_bounds, expectedClipped)
           || (placed.bounds !== undefined && !equal(placed.bounds, run.characters[0]!.placement?.bounds))))
       || !equal(compose.clipped_bounds, expectedClipped)) directionFail('DIRECTION_COMPOSE_PLACEMENT', paths.report, 'retain matching character placement and compose-run bounds');
     const plates = objects(scene.plates); const reported = objects(report.plates);
-    if (plates.length !== scene.plates.length || reported.length !== plates.length) directionFail('DIRECTION_COMPOSE_PLACEMENT', paths.report, 'retain one producer report row per named plate');
+    if (plates.length !== scene.plates.length || reported.length !== plates.length
+      || (report.plates !== undefined && (!Array.isArray(report.plates) || report.plates.length !== reported.length))) directionFail('DIRECTION_COMPOSE_PLACEMENT', paths.report, 'retain one producer report row per named plate');
     const sourcePath = posix.isAbsolute(run.scene.path) ? relative(dir, run.scene.path) : posix.normalize(run.scene.path);
     // Historic runs treated plate paths as project-relative. Only use an original scene
     // directory when the producer report corroborates the run's scene path.
@@ -377,20 +270,7 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
     // A unique citation with the rest of the scene intact still identifies the intended shift.
     const cited = value ?? (matching.length === 1 ? matching[0]?.compose : undefined);
     const reportCharacterPath = `${paths.report}.characters[0]`;
-    if (cited) {
-      const size = placed.rig_size;
-      if (!Array.isArray(size) || size.length !== 2 || !positive(size[0]) || !positive(size[1])) {
-        directionFail('DIRECTION_COMPOSE_PLACEMENT', `${reportCharacterPath}.rig_size`, 'retain the Parts report with the positive integer rig width and height');
-      }
-      const [ox, oy] = cited.character.offset;
-      const scale = cited.character.scale ?? 1;
-      const { width, height } = cited.canvas;
-      // Use the producer's rootShift operation order so fractional scales compare exactly.
-      const expectedShift = [-width / 2 + ox + scale * (size[0] / 2), height - oy - scale * size[1]];
-      if (!equal(placed.shift, expectedShift)) {
-        directionFail('DIRECTION_COMPOSE_PLACEMENT', `${reportCharacterPath}.shift`, `expected shift ${JSON.stringify(expectedShift)} from the cited placement, reported ${JSON.stringify(placed.shift) ?? 'missing'}; compose again from the cited scene`);
-      }
-    }
+    if (cited) checkCharacterShift(directionFail, cited, placed, reportCharacterPath);
     if (!value) {
       const entry = matching[0] ?? compositions[0];
       const picked = compositionChoiceRef(entry?.answer);
@@ -413,7 +293,7 @@ export function validateComposeDirection(dir: string, project: JsonObject, doc: 
       value, take: take.duration!, sceneIdle: idle.duration, timing, legacyDeclaration: legacy,
       produced: { modelIdles: objects(model.animations).filter(a => a.name === 'idle'), report, character: placed },
     });
-    composeRunMatchesAcceptedRig(dir, run, [{ id: String(character.id), build: String(character.build), rig: acceptedRig }], paths.run, snapshots);
+    composeRunMatchesAcceptedRig(dir, run, [{ id: character.id, build: character.build, rig: acceptedRig }], paths.run, snapshots);
     validateComposeRunInputs(run, scene, String((compose.scene as JsonObject).sha256), producerPlates, paths.run);
     const source = { path: sourcePath, sha256: run.scene.sha256 };
     const keyed = hasKeyedCamera(scene);

@@ -18,8 +18,10 @@ export interface ComposeRun {
   output_profile?: 'no-extremes';
 }
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
-export const relativePath = (v: unknown): v is string => text(v) && !v.startsWith('/') && !v.includes('\\') && !/^[A-Za-z]:/.test(v) && v.split('/').every(p => p !== '' && p !== '.' && p !== '..');
-export const composeBounds = (v: unknown): v is ComposeBounds => Array.isArray(v) && v.length === 4 && v.every(n => typeof n === 'number' && Number.isFinite(n));
+const filePath = (v: unknown): v is string => text(v) && !v.includes('\0') && Buffer.from(v).toString('utf8') === v;
+export const relativePath = (v: unknown): v is string => filePath(v) && !v.startsWith('/') && !v.includes('\\') && !/^[A-Za-z]:/.test(v) && v.split('/').every(p => p !== '' && p !== '.' && p !== '..');
+export const composeBounds = (v: unknown): v is ComposeBounds => Array.isArray(v) && v.length === 4
+  && [0, 1, 2, 3].every(i => Object.hasOwn(v, i) && Number.isFinite(v[i]));
 const mandatoryRigFiles = ['parts.json', 'rig/rig.json', 'rig/motion.json'];
 const rigFile = (path: string): boolean => mandatoryRigFiles.includes(path) || path.startsWith('rig/images/');
 
@@ -39,7 +41,7 @@ export function readComposeRun(
   },
   bytes: Buffer, path: string, scene?: JsonObject, allowedOutputProfile?: 'no-extremes',
 ): ComposeRun {
-  const runFile = (v: unknown): boolean => closed(v, ['path', 'sha256']) && text(v.path) && hex(v.sha256);
+  const runFile = (v: unknown): boolean => closed(v, ['path', 'sha256']) && filePath(v.path) && hex(v.sha256);
   const runPlacement = (v: unknown): v is ComposeRunPlacement => isObject(v as JsonObject)
     && equal(Object.keys(v as JsonObject), ['canvas_clip', 'bounds', 'clipped_bounds'])
     && (v as JsonObject).canvas_clip === true && composeBounds((v as JsonObject).bounds) && composeBounds((v as JsonObject).clipped_bounds);
@@ -58,7 +60,7 @@ export function readComposeRun(
     || plates.length !== run.plates.length || new Set(plates.map(p => p.name)).size !== plates.length) return bad();
   const sceneCharacters = scene && Array.isArray(scene.characters) ? objects(scene.characters) : null;
   for (const c of characters) {
-    if (!closed(c, ['id', 'build', 'files'], ['placement']) || !text(c.id) || !text(c.build) || !Array.isArray(c.files)
+    if (!closed(c, ['id', 'build', 'files'], ['placement']) || !text(c.id) || !filePath(c.build) || !Array.isArray(c.files)
       || ('placement' in c && (!equal(Object.keys(c), ['id', 'build', 'files', 'placement']) || !runPlacement(c.placement)))) return bad();
     if (sceneCharacters) {
       const sc = sceneCharacters.find(row => row.id === c.id) ?? (characters.length === 1 && sceneCharacters.length === 1 ? sceneCharacters[0] : undefined);
@@ -69,7 +71,7 @@ export function readComposeRun(
       || files.some(f => !runFile(f) || !relativePath(f.path) || !(f.path === 'check/check.json' || rigFile(f.path)))
       || !files.some(f => f.path === 'check/check.json')) return bad();
   }
-  if (plates.some(p => !closed(p, ['name', 'path', 'sha256']) || !text(p.name) || !text(p.path) || !hex(p.sha256))) return bad();
+  if (plates.some(p => !closed(p, ['name', 'path', 'sha256']) || !text(p.name) || !filePath(p.path) || !hex(p.sha256))) return bad();
   return run as unknown as ComposeRun;
 }
 
@@ -117,8 +119,12 @@ export function validateComposeRunInputs(
     directionFail('DIRECTION_COMPOSE_RUN_SCENE', `${path}.scene`,
       `${run.scene.path} sha256 ${sceneSha256} differs from ${run.scene.sha256} recorded by compose; compose again from the exact retained scene bytes`);
   }
-  const expected = objects(scene.plates).map(p => ({ name: p.name, path: p.image, sha256: registered.find(row => row.path === p.image)?.sha256 }));
-  const sorted = <T extends { name: unknown }>(rows: T[]): T[] => [...rows].sort((a, b) => String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0);
+  const plates = objects(scene.plates);
+  if (!Array.isArray(scene.plates) || scene.plates.length !== plates.length || plates.some(p => !text(p.name) || !filePath(p.image))) {
+    return directionFail('DIRECTION_COMPOSE_RUN_PLATE', `${path}.plates`, 'retain a name and image path for every scene plate');
+  }
+  const expected = plates.map(p => ({ name: p.name as string, path: p.image, sha256: registered.find(row => row.path === p.image)?.sha256 }));
+  const sorted = <T extends { name: string }>(rows: T[]): T[] => [...rows].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   if (!equal(sorted(run.plates), sorted(expected)) || run.plate !== null && !registered.some(row => row.path === run.plate!.path && row.sha256 === run.plate!.sha256)) {
     directionFail('DIRECTION_COMPOSE_RUN_PLATE', `${path}.plates`, 'every consumed named or legacy plate must bind the registered plate path and sha256; compose again');
   }

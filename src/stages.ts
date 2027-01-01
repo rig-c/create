@@ -263,7 +263,7 @@ export const INTERVIEW_VALUE_READERS: readonly { question: string; file: string;
   { question: 'post_composition', file: 'next-derive-questions.ts', empty: 'next has no composition-specific follow-up for Other' },
   { question: 'post_composition', file: 'next-derive-plates.ts', empty: 'next offers no background registration for a silent composition question' },
   { question: 'post_composition', file: 'next-derive-blockers.ts', empty: 'next offers no scene repair for an answered composition set' },
-  { question: 'post_composition', file: 'next-layers-parts.ts', empty: 'next cannot derive a scene from the picked composition' },
+  { question: 'post_composition', file: 'layers-parts-direction.ts', empty: 'next cannot derive a scene from the picked composition' },
   { question: 'post_composition', file: 'project-step-commit-baseline.ts', empty: 'history baseline binds no answer camera_scene' },
   { question: 'post_composition', file: 'provenance.ts', empty: 'without matching, valid owner_words in the current or historical answers, a quote must match retained verbatim or additions verbatim or the reader refuses QUOTE_NOT_FOUND' },
   { question: 'post_composition', file: 'scene-authority.ts', empty: 'scene write refuses SCENE_CITATION_MISSING' },

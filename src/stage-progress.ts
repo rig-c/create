@@ -1,13 +1,10 @@
-import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync } from './check-reads.ts';
-import { asArray, asString, collectItems, collectSignoffs, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type Ctx, type Finding } from './check.ts';
+import { asArray, collectItems, collectSignoffs, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type Ctx, type Finding } from './check.ts';
 import { currentShapeFindings, isCurrentProject, PHYSICS_PLAN_STEP } from './current.ts';
-import { DIRECTION_SCENE_SINCE } from './direction.ts';
+import { directionBytes, DIRECTION_SCENE_SINCE } from './direction.ts';
 import { DIRECTION_COMPOSE_SPEC } from './direction-compose.ts';
-import { hasValidGeneratorProvenance } from './generator-provenance.ts';
 import { currentAdvanceOutputFinding } from './job-advance.ts';
-import { acknowledgedDirectionCitation, currentDirectionPublicationVersion, isDirectionPublicationCitation } from './job-outbox.ts';
+import { acknowledgedDirectionCitation, currentDirectionPublicationVersion } from './job-outbox.ts';
 import { derivedStatusReader, derivedStepKind, isCompactPlanStep, usesDerivedPlan } from './derived-plan.ts';
 import { currentScene as currentSceneEntry, SceneError, sceneCurrentAt } from './scene.ts';
 import { canonicalProjectStage, isProjectStage, LEGACY_STAGES, PARTS_REVIEW_SINCE, PAUSED_STAGE, PROJECT_STAGE_ORDER, STAGE_VALUES, STAGES, stageIndex, stageOfStep, type StageSpec } from './stages.ts';
@@ -16,26 +13,28 @@ import { collectReopens, liveSignoff, type Reopen } from './reopen.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { missingDirectionProducerChecks } from './unmeasured.ts';
 
-import { isSignoffIdentity, resolveSignoff } from './stage-signoff-identity.ts';
-import { RECORDED_STEP_STATUSES, type RecordedStepStatus, STEP_STATUS_SCHEMA, transitionIssue } from './stage-step-transition.ts';
+import { decodeRecordObject } from './record-json.ts';
+import { checkDirectionMove, type DirectionReviewPostState, numberedPostState } from './stage-progress-direction.ts';
+import { checkAdvanceHistory, checkPauseHistory, checkStepHistory } from './stage-progress-history.ts';
+import { checkStepLinkage } from './stage-progress-linkage.ts';
+import { checkAcceptedDirectionPublication } from './stage-progress-publication.ts';
+import { STEP_STATUS_SCHEMA, transitionIssue } from './stage-step-transition.ts';
 import { checkMoveLinkage, eventTime, type Move } from './stage-move-linkage.ts';
 
+export type { DirectionReviewPostState };
+export { DIRECTION_REVIEW_ADVANCE_SINCE } from './stage-progress-direction.ts';
 export { signoffIdentity, isSignoffIdentity, matchesSignoff } from './stage-signoff-identity.ts';
 export { STEP_STATUS_SCHEMA, nextStepStatus } from './stage-step-transition.ts';
+export { ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED } from './stage-progress-publication.ts';
 
 /** Dates a history link break by the earliest recorded event the unrecorded move must follow. */
 export const PROGRESS_HISTORY_SINCE = '2026-11-08T00:00:00Z';
-
-/** Dates the post authoring requirement on a post → direction-review move by the advance's own `at`. */
-export const DIRECTION_REVIEW_ADVANCE_SINCE = '2026-11-18T00:00:00Z';
 
 /** Dates completeness at the current-path accepted boundary by the move's own `at`. */
 export const ADVANCE_ACCEPTED_SINCE = '2026-11-29T00:00:00Z';
 
 /** Dates missing stage-owned direction checks by the acceptance's own `at`. */
 export const ADVANCE_ACCEPTED_PRODUCER_SKIP_SINCE = '2026-12-04T01:00:00Z';
-
-export const ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED = 'ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED';
 
 /** Dates the required painting declaration by the move into production rigging. */
 export const RIGGING_INTERVIEW_PAINTING_SINCE = '2026-11-22T00:00:00Z';
@@ -79,29 +78,10 @@ export function advanceOrder(order: Json | undefined): readonly StageSpec[] {
 
 /** Advances are history: a shape check only. Any stage may follow any other; signoff is the live signature at the move, or null. */
 export function checkAdvances(ctx: Ctx): void {
-  const push = (path: string, why: string): void => {
-    ctx.refusals.push({ code: 'ADVANCE_MALFORMED', path, message: `${path}: ${why}; preserve the original move` });
-  };
-  if (ctx.project.advances !== undefined && !Array.isArray(ctx.project.advances)) push('advances', 'must be a list');
-  for (const [index, entry] of asArray(ctx.project.advances).entries()) {
-    const path = `advances[${index}]`;
-    // Entries written before the signoff identity carry the mover's by and verbatim, both or neither.
-    if (!isObject(entry) || ['stage', 'from_stage', 'at'].some(k => asString(entry[k]) === null)
-      || ('by' in entry || 'verbatim' in entry) && ['by', 'verbatim'].some(k => asString(entry[k]) === null)
-      || !Number.isFinite(Date.parse(String(entry.at))) || (entry.source !== undefined && typeof entry.source !== 'string')
-      || typeof entry.post_not_passed !== 'boolean'
-      || !(entry.signoff === null || isSignoffIdentity(entry.signoff)) || !Array.isArray(entry.signoffs_before)
-      || !entry.signoffs_before.every(isSignoffIdentity)
-      || !Array.isArray(entry.steps_before)) { push(path, 'needs reopen-shaped fields and stable signoff identities'); continue; }
-    if (entry.steps_before.some(s => !isObject(s) || typeof s.id !== 'string' || !['rig', 'post'].includes(String(s.phase)) || (s.status !== undefined && !RECORDED_STEP_STATUSES.includes(s.status as RecordedStepStatus)))) push(path, 'steps_before must retain step ids, phases and original statuses');
-    const validStages = entry.order === PROJECT_STAGE_ORDER
-      ? [entry.stage, entry.from_stage].every(stage => isProjectStage(stage) && stage !== PAUSED_STAGE)
-      : ['legacy', 'split', 'pre-parts'].includes(String(entry.order))
-        && [entry.stage, entry.from_stage].every(stage => stageIndex(String(stage)) >= 0);
-    if (!validStages) push(path, 'needs a recorded order and stages of that order');
-    // A recorded signoff identity must still name a recorded signoff (integrity, not authority).
-    if (entry.signoff !== null && resolveSignoff(ctx.project, entry.signoff) === undefined) push(path, 'signoff names no recorded signoff');
-  }
+  checkAdvanceHistory(ctx.project, ctx.refusals, entry => entry.order === PROJECT_STAGE_ORDER
+    ? [entry.stage, entry.from_stage].every(stage => isProjectStage(stage) && stage !== PAUSED_STAGE)
+    : typeof entry.order === 'string' && ['legacy', 'split', 'pre-parts'].includes(entry.order)
+      && [entry.stage, entry.from_stage].every(stage => typeof stage === 'string' && stageIndex(stage) >= 0));
 }
 
 /**
@@ -114,39 +94,7 @@ export function checkRecordPauses(
   inOrder: (stage: string, entry: JsonObject) => boolean,
   unsignedCurrentPause: (entry: JsonObject) => boolean,
 ): void {
-  const push = (path: string, why: string): void => {
-    refusals.push({ code: 'PAUSE_MALFORMED', path, message: `${path}: ${why}; preserve the history and record pauses through pause and resume` });
-  };
-  if (record.pauses === undefined) return;
-  if (!Array.isArray(record.pauses)) { push('pauses', 'must be a list'); return; }
-  let previous = -Infinity;
-  for (const [index, entry] of record.pauses.entries()) {
-    const path = `pauses[${index}]`;
-    if (!isObject(entry) || ['stage', 'from_stage', 'by', 'at', 'verbatim'].some(k => typeof entry[k] !== 'string')
-      || !Number.isFinite(Date.parse(String(entry.at))) || (entry.source !== undefined && typeof entry.source !== 'string')
-      || (entry.by as string).trim() === '' || (entry.by as string).toLowerCase() === 'agent') {
-      push(path, 'needs stage, from_stage, a human by, a readable at, verbatim and an optional text source'); continue;
-    }
-    const at = Date.parse(String(entry.at));
-    if (at < previous) push(path, 'is dated before the entry before it');
-    previous = Math.max(previous, at);
-    const from = String(entry.from_stage);
-    const signature = resolveSignoff(record, entry.signoff);
-    if (entry.stage === PAUSED_STAGE) {
-      if (!inOrder(from, entry) || from === 'accepted') push(path, `pauses from ${from}, which is not a stage in the order before accepted`);
-      else if (unsignedCurrentPause(entry)) continue;
-      else if (!isObject(signature) || signature.stage !== PAUSED_STAGE || signature.checkpoint !== null
-        || typeof signature.by !== 'string' || signature.by.toLowerCase() === 'agent' || !(Date.parse(String(signature.at)) <= at)) {
-        push(path, 'signoff must be the { stage, checkpoint, at } identity of a human paused sign-off dated at or before it');
-      }
-    } else if (from !== PAUSED_STAGE || !inOrder(String(entry.stage), entry)) push(path, 'must enter paused from a stage, or leave paused for a stage in the order');
-  }
-}
-
-export function checkPauses(ctx: Ctx): void {
-  checkRecordPauses(ctx.project, ctx.refusals, (stage, entry) => entry.order === PROJECT_STAGE_ORDER
-    ? isProjectStage(stage) && stage !== PAUSED_STAGE
-    : stageIndex(stage) >= 0, entry => isUnsignedCurrentPause(ctx, entry));
+  checkPauseHistory(PAUSED_STAGE, record, refusals, inOrder, unsignedCurrentPause);
 }
 
 export function checkPausedStage(
@@ -170,6 +118,12 @@ export function isUnsignedCurrentPauseEntry(entry: JsonObject, currentPath: bool
     && Date.parse(String(entry.at)) >= Date.parse(CURRENT_PAUSE_SINCE);
 }
 
+export function checkPauses(ctx: Ctx): void {
+  checkRecordPauses(ctx.project, ctx.refusals, (stage, entry) => entry.order === PROJECT_STAGE_ORDER
+    ? isProjectStage(stage) && stage !== PAUSED_STAGE
+    : stageIndex(stage) >= 0, entry => isUnsignedCurrentPause(ctx, entry));
+}
+
 export function isUnsignedCurrentPause(ctx: Pick<Ctx, 'project' | 'items'>, entry: JsonObject): boolean {
   return isUnsignedCurrentPauseEntry(
     entry,
@@ -182,8 +136,10 @@ export function composedPost(dir: string, project: JsonObject, at = Infinity): b
   const reopens = collectReopens(project, []).filter(r => !(r.at > at));
   const post = asArray(project.versions).filter(isObject).filter(v => v.kind === 'post' && liveSignoff(reopens, 'post', Date.parse(String(v.at)))).at(-1);
   if (!post || !isObject(post.provenance) || !isObject(post.provenance.direction) || typeof post.provenance.direction.path !== 'string') return false;
-  try { return (JSON.parse(readFileSync(join(dir, post.provenance.direction.path), 'utf8')) as JsonObject).schema === DIRECTION_COMPOSE_SPEC; }
-  catch { return false; }
+  try {
+    const bytes = directionBytes(dir, post.provenance.direction.path);
+    return decodeRecordObject(bytes).schema === DIRECTION_COMPOSE_SPEC;
+  } catch { return false; }
 }
 
 export function composeChoice(project: JsonObject, dir: string): boolean {
@@ -192,17 +148,6 @@ export function composeChoice(project: JsonObject, dir: string): boolean {
   const answer = item.state.answer;
   const value = isObject(answer.agent_decision) ? answer.agent_decision.value : answer.value;
   return isObject(value) && value.compose !== undefined;
-}
-
-export interface DirectionReviewPostState {
-  readonly ready: boolean;
-  readonly latestPost: JsonObject | undefined;
-  readonly postN: number | null;
-  readonly nextPostN: number;
-  readonly composed: boolean;
-  readonly currentScene: JsonObject | undefined;
-  readonly missingScene: boolean;
-  readonly missing: string[];
 }
 
 /** Shared predicate for the current direction or numbered post that `direction-review` awaits. */
@@ -229,12 +174,6 @@ export function directionReviewPostState(dir: string, project: JsonObject, at = 
       missingScene: false, missing: ['current.direction'] };
   }
   const composed = postN === null ? composeChoice(project, dir) : composedPost(dir, project, at);
-  const contract = isObject(project.direction_contract) ? project.direction_contract : null;
-  const explicit = latestPost !== undefined && isObject(latestPost.provenance) && latestPost.provenance.direction !== undefined;
-  const grandfathered = latestPost !== undefined && (
-    Boolean(contract && asArray(contract.grandfathered_posts).includes(latestPost.n as number))
-    || (!explicit && !contract && Date.parse(String(latestPost.at)) < Date.parse(DIRECTION_SCENE_SINCE))
-  );
   let currentScene: JsonObject | undefined;
   if (postN !== null) {
     currentScene = asArray(project.scenes).filter(isObject).at(-1);
@@ -248,21 +187,7 @@ export function directionReviewPostState(dir: string, project: JsonObject, at = 
       } else throw error;
     }
   }
-  const missingScene = !composed && !grandfathered && currentScene === undefined;
-  const missing: string[] = [];
-  if (!grandfathered && !isObject(project.direction_contract)) missing.push('direction_contract');
-  if (missingScene) missing.push('scenes[n=1]');
-  if (postN === null) missing.push(`versions[n=${nextPostN}]`);
-  return {
-    ready: missing.length === 0,
-    latestPost,
-    postN,
-    nextPostN,
-    composed,
-    currentScene,
-    missingScene,
-    missing,
-  };
+  return numberedPostState(project, latestPost, nextPostN, composed, currentScene, DIRECTION_SCENE_SINCE);
 }
 
 /**
@@ -273,39 +198,8 @@ export function directionReviewPostState(dir: string, project: JsonObject, at = 
  */
 export function checkDirectionReviewAdvances(ctx: Ctx, forwardWrite = false): void {
   if (stageIndex(ctx.effectiveStage) < stageIndex('direction-review') || postNotPassed(ctx)) return;
-  const advances = asArray(ctx.project.advances);
-  let moveIndex = -1;
-  for (let i = advances.length - 1; i >= 0; i--) {
-    const entry = advances[i];
-    if (isObject(entry) && entry.order !== PROJECT_STAGE_ORDER && entry.from_stage === 'post' && entry.stage === 'direction-review') {
-      moveIndex = i;
-      break;
-    }
-  }
-  const latest = advances.at(-1);
-  if (moveIndex < 0 && (!forwardWrite || (isObject(latest) && latest.order === PROJECT_STAGE_ORDER))) return;
-  const path = moveIndex >= 0 ? `advances[${moveIndex}]` : 'stage';
-  const entry = moveIndex >= 0 ? (advances[moveIndex] as JsonObject) : undefined;
-  const atMove = forwardWrite && moveIndex === advances.length - 1;
-  const since = Date.parse(DIRECTION_REVIEW_ADVANCE_SINCE);
-  const movedAt = entry === undefined ? NaN : Date.parse(String(entry.at));
-  const state = directionReviewPostState(ctx.dir, ctx.project, Number.isFinite(movedAt) ? movedAt : Infinity, { historicalMove: !atMove });
-  if (state.ready) return;
-  const missing = state.missing.join(', ');
-  const remedy = 'restore the original evidence; for current work, build and record a direction with rig-create record direction before rig-create advance accepted';
-  if (atMove || !(movedAt < since)) {
-    ctx.refusals.push({
-      code: 'DIRECTION_REVIEW_POST_MISSING',
-      path,
-      message: `${path}: post → direction-review needs ${missing}; ${remedy}`,
-    });
-  } else {
-    ctx.warnings.push({
-      code: 'DIRECTION_REVIEW_POST_MISSING',
-      path,
-      message: `${path}: the post → direction-review move predates ${DIRECTION_REVIEW_ADVANCE_SINCE} and lacks ${missing}; preserve the historical move or ${remedy}`,
-    });
-  }
+  checkDirectionMove(ctx, forwardWrite, PROJECT_STAGE_ORDER, (at, historicalMove) =>
+    directionReviewPostState(ctx.dir, ctx.project, at, { historicalMove }));
 }
 
 /** Check the active acceptance. Later amendments and reopens start a new walk. */
@@ -366,37 +260,9 @@ export function checkAcceptedAdvance(ctx: Ctx, from: string, move: JsonObject | 
     else if (at >= Date.parse(ADVANCE_ACCEPTED_SINCE)) ctx.refusals.push(finding);
     else ctx.warnings.push(finding);
   }
-  if (noPost) return;
-
-  const citation = move?.direction_publication;
-  if (isDirectionPublicationCitation(citation)) {
-    if (citation.seeded === true && !hasValidGeneratorProvenance(ctx.project)) {
-      const path = 'generator_provenance';
-      ctx.refusals.unshift({ code: 'ADVANCE_ACCEPTED_SEEDED_PUBLICATION_REFUSED', path,
-        message: `${path}: a seeded direction receipt requires the worked example’s generator provenance bound to its registered painting. Publish current direction with a live Review job, or regenerate the worked example.` });
-      return;
-    }
-    if (forwardWrite) {
-      const verified = acknowledgedDirectionCitation(ctx.dir, ctx.project, citation.publication_id);
-      if (isDeepStrictEqual(citation, verified)) return;
-    } else if (citation.version_sha256 === currentDirectionPublicationVersion(ctx.project)) {
-      return;
-    }
-  }
-  const path = 'current.direction';
-  // A stamped acceptance names the direction it accepted. Any other recorded direction, including one
-  // recorded after acceptance, is not accepted until it is published and accepted again.
-  const stale = !forwardWrite && isDirectionPublicationCitation(citation);
-  const refused = forwardWrite || citation !== undefined;
-  const finding = { code: ADVANCE_ACCEPTED_DIRECTION_UNPUBLISHED, path,
-    message: stale
-      ? `${path}: the recorded direction is not the direction this acceptance's Review publication names, so the acceptance does not cover it. Publish it with rig-create job open --current direction, then run rig-create advance accepted.`
-      : refused
-        ? `${path}: acceptance needs a verified Review acknowledgment of the exact recorded direction in the writer-bound job. Run rig-create job open --current direction, then rig-create advance accepted.`
-        // An earlier release accepted without recording a publication; nothing is wrong with the project.
-        : `${path}: the acceptance was written by an earlier release, which did not record a publication of the direction. The acceptance stands; publishing the direction with rig-create job open --current direction and running rig-create advance accepted again binds one.` };
-  if (refused) ctx.refusals.push(finding);
-  else ctx.warnings.push(finding);
+  if (!noPost) checkAcceptedDirectionPublication(ctx, move, forwardWrite, citation => forwardWrite
+    ? isDeepStrictEqual(citation, acknowledgedDirectionCitation(ctx.dir, ctx.project, citation.publication_id))
+    : citation.version_sha256 === currentDirectionPublicationVersion(ctx.project));
 }
 
 export function stepStatusEntry(step: JsonObject, status: string, by: string, now: number): JsonObject {
@@ -415,29 +281,13 @@ export function statusTransitionFinding(entry: JsonObject, path: string): Findin
 
 export function checkStepStatusHistory(ctx: Ctx): void {
   for (const step of ctx.steps) {
-    if (step.record.status_history === undefined) continue;
-    const path = `${step.path}.status_history`;
-    if (!Array.isArray(step.record.status_history)) {
-      ctx.refusals.push({ code: 'STEP_STATUS_TRANSITION', path, message: `${path}: must be a list; retain step-status writer history` });
-      continue;
-    }
-    for (const [index, raw] of step.record.status_history.entries()) {
-      const entryPath = `${path}[${index}]`;
-      const finding = statusTransitionFinding(isObject(raw) ? raw : {}, entryPath);
-      if (finding !== null) { ctx.refusals.push(finding); continue; }
-      const entry = raw as JsonObject;
-      if (entry.signoff === null || entry.signoff === undefined) continue;
-      const signature = resolveSignoff(ctx.project, entry.signoff);
+    checkStepHistory(ctx.project, step, ctx.refusals, at => {
       const allowed = [stageOfStep(step.phase, step.id)];
       const legacyAtEvent = collectSignoffs(ctx.project, []).some(s => s.stage === 'plan-approved' && s.checkpoint === null
-        && s.at < Date.parse(PARTS_REVIEW_SINCE) && s.at <= Date.parse(String(entry.at)));
+        && s.at < Date.parse(PARTS_REVIEW_SINCE) && s.at <= at);
       if (legacyAtEvent) allowed.push(stageOfStep(step.phase, ''));
-      if (!isObject(signature) || signature.checkpoint !== step.id || !allowed.includes(String(signature.stage))
-        || typeof signature.by !== 'string' || signature.by.toLowerCase() === 'agent'
-        || !(Date.parse(String(signature.at)) <= Date.parse(String(entry.at)))) {
-        ctx.refusals.push({ code: 'STEP_STATUS_SIGNOFF', path: entryPath, message: `${entryPath}: checkpoint reference does not authorize this step at this time; retain the matching human checkpoint signature` });
-      }
-    }
+      return allowed;
+    });
   }
 }
 
@@ -475,7 +325,7 @@ export function checkProgressLinkage(ctx: Ctx): void {
   for (const step of ctx.steps) {
     const history = step.record.status_history;
     if (!Array.isArray(history) || history.length === 0
-      || history.some(raw => statusTransitionFinding(isObject(raw) ? raw : {}, '') !== null)) continue;
+      || Array.from(history).some(raw => statusTransitionFinding(isObject(raw) ? raw : {}, '') !== null)) continue;
     const executes = [stageOfStep(step.phase, step.id), ...(legacy ? [stageOfStep(step.phase, '')] : [])];
     const reopenResets = asArray(ctx.project.reopens).map((r, index) => ({ r, index })).filter(({ r }) => isObject(r)
       && (Array.isArray(r.steps_before) ? r.steps_before.some(s => isObject(s) && s.id === step.id)
@@ -486,67 +336,11 @@ export function checkProgressLinkage(ctx: Ctx): void {
     const allowedResets = amendments.filter(a => (a.target.kind === 'interview-answer' || isRiggingMotionAmendment(a.target))
       && !amendmentResetsStep(a.target, step.phase, step.id, step.record.rests_on)
       && stageIndex(stageOfStep(step.phase, step.id)) >= stageIndex(a.stage)).map(a => a.at);
-    const resetsExcept = (reopen: number): number[] =>
-      [...reopenResets.filter(r => r.index !== reopen).map(r => r.at), ...amendResets].filter(Number.isFinite);
-    const resets = resetsExcept(-1);
     const stepStage = stageOfStep(step.phase, step.id);
     const stepArrival = stepStage === 'parts' ? 'parts' : stepStage === 'rigging' ? 'motion' : 'direction';
     const arrivals = moves.filter(m => m.advance && (stepsMove(m) ? m.record.stage === stepArrival
       : executes.includes(String(m.record.stage)))).map(m => eventTime(m.record.at));
-    const after = (until: number, previous: number, events = resets): number => Math.max(previous, ...[...events, ...arrivals].filter(t => t <= until));
-    // A reset strictly between two entries forces pending; one tied with an entry may fall on either side.
-    const reset = (possible: Set<string>, from: number, to: number, events = resets): Set<string> => {
-      const between = events.filter(r => r >= from && r <= to);
-      if (between.some(r => r > from && r < to)) return new Set(['pending']);
-      return between.length > 0 || allowedResets.some(r => r >= from && r <= to) ? new Set([...possible, 'pending']) : possible;
-    };
-    let possible = new Set(['pending']);
-    let previous = -Infinity;
-    for (const [index, raw] of history.entries()) {
-      const entry = raw as JsonObject;
-      const path = `${step.path}.status_history[${index}]`;
-      const at = eventTime(entry.at);
-      if (at < previous) push('STEP_STATUS_UNLINKED', path, `is dated before status_history[${index - 1}]`, previous);
-      else {
-        possible = reset(possible, previous, at);
-        if (!possible.has(String(entry.from_status))) push('STEP_STATUS_UNLINKED', path, `from_status ${String(entry.from_status)} does not follow ${[...possible].join(' or ')}, the status before it`, after(at, previous));
-      }
-      possible = new Set([String(entry.status)]);
-      previous = Math.max(previous, at);
-    }
-    possible = reset(possible, previous, Infinity);
-    const { status } = step.record;
-    const current = status === undefined && !isCompactPlanStep(ctx.project, step.record) ? 'pending' : status;
-    if (typeof current === 'string' && RECORDED_STEP_STATUSES.includes(current as RecordedStepStatus) && !possible.has(current)) {
-      push('STEP_STATUS_UNLINKED', `${step.path}.status`, `${current} is not the status its last status_history entry recorded (${[...possible].join(' or ')})`, after(Infinity, previous));
-    }
-    // A reordered history has no single status at a given time; its break is already reported above.
-    if (history.some((raw, index) => index > 0 && eventTime((raw as JsonObject).at) < eventTime((history[index - 1] as JsonObject).at))) continue;
-    for (const { index: reopen, at } of reopenResets) {
-      const steps = (asArray(ctx.project.reopens)[reopen] as JsonObject).steps_before;
-      if (!Number.isFinite(at) || !Array.isArray(steps)) continue;
-      // The reopen writer copies the current, possibly hand-set status, so the reopen itself is not a dating event.
-      const events = resetsExcept(reopen);
-      for (const [index, raw] of steps.entries()) {
-        if (!isObject(raw) || raw.id !== step.id) continue;
-        const claimed = raw.status === undefined ? 'pending' : raw.status;
-        if (typeof claimed !== 'string' || !RECORDED_STEP_STATUSES.includes(claimed as RecordedStepStatus)) continue;
-        // A step with no history before the reopen had no recorded chain then, as #186 leaves a step with no history unjudged.
-        // Judging it once a later redo adds history would block that redo with no writer remedy.
-        const earlier = (history as JsonObject[]).filter(entry => eventTime(entry.at) < at).at(-1);
-        if (earlier === undefined) continue;
-        // The chain at the reopen is the last earlier entry's status, then any reset after it.
-        const last = eventTime(earlier.at);
-        const chained = reset(new Set([String(earlier.status)]), last, at, events);
-        // An entry tied in time with the reopen may fall on either side of it.
-        const tied = (history as JsonObject[]).filter(entry => eventTime(entry.at) === at);
-        for (const entry of tied) chained.add(String(entry.status));
-        if (!chained.has(claimed)) {
-          push('REOPEN_STEP_UNLINKED', `reopens[${reopen}].steps_before[${index}]`,
-            `${step.id} status ${claimed} is not the status its history held at the reopen (${[...chained].join(' or ')})`,
-            after(at, last, events));
-        }
-      }
-    }
+    checkStepLinkage(step, history as JsonObject[], asArray(ctx.project.reopens), isCompactPlanStep(ctx.project, step.record),
+      { reopenResets, amendResets, allowedResets, arrivals }, push);
   }
 }

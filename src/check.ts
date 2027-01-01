@@ -1,24 +1,9 @@
 /**
- * `interview --check`: reads a project's `project.json` and reports, by name,
- * every place the record breaks the contract in docs/INTERVIEW.md and
- * docs/PROJECT.md — every refusal it finds, not the first. The codes and what
- * clears each are listed in docs/CHECKS.md; a code added here is added there.
- *
- * The waypoint set is not a hand list: it is derived from the installed
- * `@rig-c/parts` sections (src/parts-sections.ts) through the placement table
- * (src/waypoints.ts). The stage order comes from src/stages.ts.
- *
- * Later cards plug in as further `check*` functions over the same `Ctx`:
- * provenance per config section (src/provenance.ts, over `versions[].provenance`), the
- * review order and post hand-off (src/review.ts, with src/stages.ts), feedback
- * answered by the next version (#9, over `versions[].verdicts` and
- * `answers_feedback`), collection pins (#7, over `collection.json`), and the
- * CG gates a full-screen scene's rig versions declare (src/cg-gates.ts), and the
- * bust's default or reasoned exclusion at `meshes` (src/meshes-bust.ts).
+ * Collect every finding for a stored project or a proposed write. The order
+ * here is also the order in the report. Record publication omits producer
+ * validation while retaining stage, answer and approval checks.
  */
-
 import { checkCandidateReceipts } from './candidate-check.ts';
-import { shellWord } from './shell-word.ts';
 import { derivedStatusReader, derivedStepKind, usesDerivedPlan, type StepStatusReader } from './derived-plan.ts';
 import { ownerChatFinding } from './owner-chat.ts';
 import { ownerLanguageFinding } from './owner-language.ts';
@@ -35,7 +20,7 @@ import { checkInterviewCommentClosures } from './interview-comment-closures.ts';
 import { checkCheckpointEvidence } from './checkpoint-evidence.ts';
 import {
   checkAcceptedAdvance, checkAdvances, checkDirectionReviewAdvances, checkPauses, checkProgressLinkage,
-  checkRiggingInterviewPainting, checkStepStatusHistory, STEP_STATUS_SCHEMA,
+  checkRiggingInterviewPainting, checkStepStatusHistory,
 } from './stage-progress.ts';
 import { checkPartsChecks, type PendingPartsCheck } from './parts-check.ts';
 import { pendingPublicationHoles } from './job-outbox.ts';
@@ -50,8 +35,8 @@ import { checkCorrections } from './corrections.ts';
 import { partEditHoles } from './part-edit-coverage.ts';
 import { type PartImageIdentity } from './edited-part-inputs.ts';
 import { amendmentSummaries, collectAmendments, liveRecordedSignoff } from './amend.ts';
-import { existsSync, recordCheckReads } from './check-reads.ts';
-import { join, resolve } from 'node:path';
+import { recordCheckReads } from './check-reads.ts';
+import { resolve } from 'node:path';
 import { checkCollectionBinding, withCandidateProject } from './collection-binding-reader.ts';
 import { PartsUnreadable, readPartsSections, type PartsSections } from './parts-sections.ts';
 import { checkRiggingContext } from './structure.ts';
@@ -61,7 +46,6 @@ import { checkCgGates } from './cg-gates.ts';
 import { checkFigureMask } from './figure-mask.ts';
 import { checkSetupPainting } from './setup-painting.ts';
 import { checkChoices, pendingInterviewOptions } from './choices.ts';
-import { translateInvariants } from './invariants.ts';
 import { checkAskCoverage } from './ask-coverage.ts';
 import { checkAgentBounces } from './agent-bounce.ts';
 import { checkInputs } from './inputs.ts';
@@ -89,17 +73,16 @@ import {
   HISTORICAL_STAGE_VALUES, PARTS_REVIEW, PARTS_STEPS, PAUSED_STAGE, PROJECT_STAGE_ORDER,
   approvalStageOfStep, canonicalProjectStage, currentStepPlan, hasStageOrder, interviewStageOfGuide,
   isProjectStage, LEGACY_STAGE_VALUES, matchesStageValues, silentInterviewItems, STAGE_VALUES, stageIndex,
-  stageOfStep, type ProjectStage,
+  stageOfStep,
 } from './stages.ts';
-import { generatorProvenanceNotice } from './generator-provenance.ts';
-import { type Json, type JsonObject } from './templates.ts';
+import { type JsonObject } from './templates.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { reopenLapseWarnings } from './reopen-lapses.ts';
 import { collectPlanReplaced, checkReplacedSignoffs, collectCheckpointWithdrawals } from './plan-history.ts';
 import { deriveWaypoints, isRetiredPostQuestion, TURN_QUESTION_SPEC, type DerivedSet } from './waypoints.ts';
 import {
-  type Finding, type CheckReport, type Item, type Step, type Ctx, isObject, asArray, asString, time,
-  readJsonObject, collectSteps,
+  type Finding, type CheckReport, type Item, type Step, type Ctx, isObject, asArray, time,
+  collectSteps,
 } from './check-context.ts';
 import { collectSignoffs, signed, latestSignoff, firstUnsignedStage, planApprovedBeforePartsReview } from './check-signoffs.ts';
 import { answered, loadCollection, collectItems, compositionOnlyPostQuestions, checkDerived, checkAnswers } from './check-interview.ts';
@@ -108,6 +91,14 @@ import {
   appearanceBarWarnings, isCurrentPathProject, checkPlanSteps, checkStages, checkPartsVerdictDrafts,
   currentTargetSignoffs,
 } from './check-stage-plan.ts';
+import { projectSource, projectHeader, checkRecordValues } from './check-project-record.ts';
+import { firstCheckpointTime, historicalSignoffs } from './check-project-history.ts';
+import { stepCursorSubstage, storedStage } from './check-stage-cursor.ts';
+import {
+  plannedOutputSteps, checkLayerObligation, checkProducerBars, checkPartsMembership, checkMotionAndPhysics,
+  PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING,
+} from './check-planned-outputs.ts';
+import { checkAdvanceOutputs } from './check-advance-outputs.ts';
 
 export {
   APPEARANCE_IN_MOTION_PHRASES, appearanceBarWarnings, isCurrentPathProject, PLAN_STEP_ANSWER_SINCE,
@@ -126,13 +117,13 @@ export {
 } from './check-interview.ts';
 export { PLANNED_STEP_OUTPUTS_SINCE } from './check-step-outputs.ts';
 
-export const PROJECT_SCHEMA = 'rig-create/project@0';
+export { PROJECT_SCHEMA } from './check-project-record.ts';
+export { PLANNED_SEETHROUGH_LAYERS_MISSING, PLANNED_MOTION_RENDER_MISSING };
+export { ADVANCE_STALE_PARTS_SINCE } from './check-advance-outputs.ts';
+
 export const STAGE_ORDER_LEGACY_FINDING: Finding = { code: 'STAGE_ORDER_LEGACY', path: 'interview.order', message: 'interview.order: legacy interview order; preserve old rig guides as history, not as answers asked after parts; adopt explicitly with a fresh rigging-interview sign-off' };
 
 export const COLLECTION_SCHEMA = 'rig-create/collection@0';
-export const PLANNED_SEETHROUGH_LAYERS_MISSING = 'PLANNED_SEETHROUGH_LAYERS_MISSING';
-export const PLANNED_MOTION_RENDER_MISSING = 'PLANNED_MOTION_RENDER_MISSING';
-export const ADVANCE_STALE_PARTS_SINCE = '2026-12-04T04:00:00Z';
 
 type DeclaredStepOutput =
   | { id: 'seethrough'; boundLayers: string | undefined }
@@ -196,55 +187,28 @@ export function declaredStepOutputFinding(dir: string, project: JsonObject, outp
   }
 }
 
-function stepCursorSubstage(project: JsonObject, stage: ProjectStage, items: readonly Item[], statusOf?: StepStatusReader): string {
-  const current = isObject(project.current) ? project.current : {};
-  const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);
-  const done = (step: JsonObject) => {
-    const kind = derivedStepKind(project, step);
-    // Record-only readers interpret the cursor without opening producer files.
-    return kind ? (statusOf ? statusOf(step) === 'done' : isObject(current[kind])) : step.status === 'done';
+function cursorReaders(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader) {
+  return {
+    derivedStepKind, statusOf, hasStageOrder, stageOfStep, partsSteps: PARTS_STEPS,
+    inPartsInterview() {
+      return items.some(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'interview'
+        && pendingInterviewOptions(item) !== undefined) || silentInterviewItems(project, items, 'interview').length > 0;
+    },
+    inPostInterview() {
+      const currentPath = isCurrentPathProject(project, items);
+      const openChoice = items.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id))
+        && (!answered(item.state) || pendingInterviewOptions(item) !== undefined));
+      return openChoice || (currentPath && currentStepPlan(project, 'direction') === undefined);
+    },
   };
-  if (stage === 'parts' && hasStageOrder(project) && !isObject(current.parts)) {
-    const partsSteps = steps.filter(step => step.phase === 'rig' && PARTS_STEPS.includes(String(step.id)));
-    const completed = partsSteps.some(step => step.id === 'assemble') && partsSteps.every(done);
-    const pending = items.some(item => interviewStageOfGuide(item.id, item.kind === 'post', true) === 'interview'
-      && pendingInterviewOptions(item) !== undefined);
-    if (!completed && (pending || silentInterviewItems(project, items, 'interview').length > 0)) return 'interview';
-  }
-  if (stage === 'rigging') return 'rigging-interview';
-  if (stage === 'motion') {
-    return isObject(current.rig) && !steps.some(step => step.phase === 'rig'
-      && !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')
-      && stageOfStep('rig', String(step.id)) === 'rigging' && !done(step))
-      ? 'rig-review' : 'rigging';
-  }
-  if (stage === 'direction') {
-    const currentPath = isCurrentPathProject(project, items);
-    const openChoice = items.some(item => item.kind === 'post' && (!currentPath || !isRetiredPostQuestion(item.id))
-      && (!answered(item.state) || pendingInterviewOptions(item) !== undefined));
-    if (openChoice || (currentPath && currentStepPlan(project, 'direction') === undefined)) return 'post-interview';
-    return isObject(current.direction) && !steps.some(step => step.phase === 'post' && !done(step))
-      ? 'direction-review' : 'post';
-  }
-  return stage;
 }
 
 /** Interpret the stored cursor for historical phase readers, before pause and amendment handling. */
 export function interpretProjectStage(project: JsonObject, items: readonly Item[], statusOf?: StepStatusReader): string | undefined {
-  const raw = project.stage;
-  if (!canonicalProjectStage(raw) || typeof raw !== 'string') return undefined;
-  if (!isProjectStage(raw)) return raw;
-  const latest = [...asArray(project.advances), ...asArray(project.reopens), ...asArray(project.pauses)]
-    .filter(isObject).filter(entry => typeof entry.stage === 'string' && Number.isFinite(time(entry.at)))
-    .sort((a, b) => time(a.at) - time(b.at)).at(-1);
-  const currentValues = matchesStageValues(project.stage_values, STAGE_VALUES);
-  // A step-status write can translate the cursor without changing its last historical move.
-  if (latest && canonicalProjectStage(latest.stage) === raw) {
-    if (latest.order === PROJECT_STAGE_ORDER) return stepCursorSubstage(project, raw, items, statusOf);
-    if (currentValues) return asString(latest.stage) ?? raw;
-  }
-  const stepCursor = raw === 'motion' || raw === 'direction' || currentValues;
-  return stepCursor ? stepCursorSubstage(project, raw, items, statusOf) : raw;
+  return storedStage(cursorReaders(project, items, statusOf), project, {
+    canonicalProjectStage, isProjectStage, time, order: PROJECT_STAGE_ORDER,
+    currentValues: matchesStageValues(project.stage_values, STAGE_VALUES),
+  });
 }
 
 /** The waypoints and post items a project is checked against at the installed parts (`packages upgrade` regenerates `config[]` from it). */
@@ -269,8 +233,6 @@ function checkPlan(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: b
     }
   }
 }
-
-// ---------------------------------------------------------------------- entry
 
 interface CheckOptions {
   now: number;
@@ -313,62 +275,26 @@ interface CheckOptions {
  * `includeRoutedAnswerWarnings` adds informational Review answer comments for next.
  */
 export function checkProject(projectDirArg: string, candidate: JsonObject | undefined, options: CheckOptions): CheckReport {
-  const run = (): CheckReport => candidate === undefined
-    ? checkProjectOnce(projectDirArg, candidate, options)
-    : withCandidateProject(projectDirArg, candidate, () => checkProjectOnce(projectDirArg, candidate, options));
+  const dir = resolve(projectDirArg);
+  const source = projectSource(dir, candidate);
+  const check = () => checkProjectOnce(dir, source, options);
+  const run = () => candidate === undefined ? check() : withCandidateProject(dir, candidate, check);
   if (!options.recordReads) return run();
-  const { value, reads } = recordCheckReads(projectDirArg, run);
+  const { value, reads } = recordCheckReads(dir, run);
   return { ...value, reads };
 }
 
-function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefined, options: CheckOptions): CheckReport {
-  const dir = resolve(projectDirArg);
-  const refusals: Finding[] = [];
-  const warnings: Finding[] = [];
-  const holes = pendingPublicationHoles(dir, options.readOnly);
-  const fail = (partial: Partial<CheckReport> = {}): CheckReport => ({
-    ok: false,
-    project_dir: dir,
-    stage: null,
-    effective_stage: null,
-    parts: null,
-    derived: null,
-    invariants: null,
-    provenance: [],
-    feedback: [],
-    refusals,
-    warnings,
-    ...(holes.length ? { holes } : {}),
-    ...partial,
-  });
-
-  const file = join(dir, 'project.json');
-  if (candidate === undefined && !existsSync(file)) {
-    refusals.push({ code: 'PROJECT_JSON_MISSING', path: file, message: `${file} does not exist; run the check in a project folder or name one` });
-    return fail();
-  }
-  const read = candidate === undefined ? readJsonObject(file) : { ok: true as const, value: candidate };
-  if (!read.ok) {
-    refusals.push({ code: 'PROJECT_JSON_INVALID', path: file, message: `${file}: ${read.error}` });
-    return fail();
-  }
-  const project = read.value;
-  const generatorNotice = options.onGeneratorProvenance && generatorProvenanceNotice(project);
-  if (generatorNotice) options.onGeneratorProvenance?.(generatorNotice);
-  if (project.schema !== PROJECT_SCHEMA) {
-    refusals.push({ code: 'SCHEMA_UNKNOWN', path: 'schema', message: `schema is ${JSON.stringify(project.schema ?? null)}; this check reads ${PROJECT_SCHEMA}` });
-    return fail();
-  }
-  const stage = asString(project.stage);
-  const cursor = canonicalProjectStage(stage);
-  if (stage === null || cursor === undefined) {
-    refusals.push({ code: 'STAGE_UNKNOWN', path: 'stage', message: `stage is ${JSON.stringify(project.stage ?? null)}; the stages are ${STAGE_VALUES.join(', ')}` });
-    return fail();
-  }
-  const invariants = translateInvariants(project);
-  if (![STAGE_VALUES, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES].some(values => matchesStageValues(project.stage_values, values))) {
-    warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is [${asArray(project.stage_values).join(', ')}]; the order in src/stages.ts is [${STAGE_VALUES.join(', ')}]; the next advance or step-status write regenerates it` });
-  }
+function checkProjectOnce(dir: string, source: ReturnType<typeof projectSource>, options: CheckOptions): CheckReport {
+  // Outbox reconciliation can read project.json to date pending versions.
+  const holes = 'failure' in source && source.failure.code === 'PROJECT_JSON_INVALID'
+    ? [] : pendingPublicationHoles(dir, options.readOnly);
+  const header = projectHeader(source, dir, holes, {
+    stages: STAGE_VALUES,
+    canonical: canonicalProjectStage,
+    recognizes: raw => [STAGE_VALUES, HISTORICAL_STAGE_VALUES, LEGACY_STAGE_VALUES].some(values => matchesStageValues(raw, values)),
+  }, options.onGeneratorProvenance);
+  if (!header.valid) return header.report;
+  const { project, stage, cursor, invariants, refusals, warnings } = header;
 
   refusals.push(...packageUpgradeFindings(project));
   warnings.push(...packageUpgradeWarnings(project));
@@ -383,12 +309,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
     warnings.push(...agentGuideWarnings(dir, collection, currentPath));
   }
   const reopens = collectReopens(project, refusals, warnings);
-  const historySignoffs = collectSignoffs(project, refusals).filter(s => {
-    if (HISTORICAL_STAGE_VALUES.includes(s.stage)) return true;
-    const path = `signoffs[${s.index}]`;
-    refusals.push({ code: 'SIGNOFF_UNKNOWN_STAGE', path, message: `${path}: unknown stage ${s.stage}; use a known stage` });
-    return false;
-  });
+  const historySignoffs = historicalSignoffs(collectSignoffs(project, refusals), HISTORICAL_STAGE_VALUES, refusals);
   const signoffs = historySignoffs.filter(s => liveRecordedSignoff(reopens, s));
   const currentSignoffs = currentTargetSignoffs(signoffs);
   const activeReviewSignoffs = new Set([PARTS_REVIEW, 'rig-review', 'direction-review'].map(review => latestSignoff({ signoffs: currentSignoffs }, review)));
@@ -404,16 +325,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkReplacedSignoffs(project, replaced, refusals);
   const previousSteps = collectSteps({ plan: { steps: replaced.map(entry => entry.step) } }, []);
   const planApprovedAt = planApprovedBeforePartsReview(historySignoffs);
-  // Superseded signatures grant no authority, but malformed checkpoint history is still reported.
-  for (const s of historySignoffs) {
-    if (s.checkpoint === null || liveRecordedSignoff(reopens, s)) continue;
-    const found = [...steps, ...previousSteps].some(step => step.id === s.checkpoint
-      && (s.stage === stageOfStep(step.phase, step.id) || (planApprovedAt !== null && s.stage === stageOfStep(step.phase, ''))));
-    if (!found) {
-      const path = `signoffs[${s.index}]`;
-      refusals.push({ code: 'SIGNOFF_UNKNOWN_CHECKPOINT', path, message: `${path}: historical checkpoint ${s.checkpoint} names no step in ${s.stage}; restore the original signature` });
-    }
-  }
+  const firstBarAt = firstCheckpointTime(historySignoffs, signoffs, [...steps, ...previousSteps], planApprovedAt, stageOfStep, refusals);
   const amendments = collectAmendments(project, []);
   const postItems = items.filter(i => i.kind === 'post');
   const noPost = postItems.length > 0 && postItems.every(i => i.state.state === 'not_applicable');
@@ -424,7 +336,7 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const pause = asArray(project.pauses).at(-1);
   const pauseOrigin = stage === PAUSED_STAGE && isObject(pause) && pause.stage === PAUSED_STAGE
     && pause.order === PROJECT_STAGE_ORDER && isProjectStage(pause.from_stage) ? pause.from_stage : undefined;
-  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(project, pauseOrigin, items, statusOf)
+  const resumeStage = pauseOrigin !== undefined ? stepCursorSubstage(cursorReaders(project, items, statusOf), project, pauseOrigin)
     : stage === PAUSED_STAGE || (!currentPath && amendments.length > 0)
     ? firstUnsignedStage(signoffs, steps, planApprovedAt !== null, hasStageOrder(project), amendedFrom, noPost)
     : interpretedStage;
@@ -460,18 +372,11 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   const numberedOutputs = hasNumberedOutputs(project);
   const derivedKind = (step: Step) => statusOf ? derivedStepKind(project, step.record) : undefined;
   const stepStatus = (step: Step) => statusOf?.(step.record) ?? step.record.status;
-  const outputSteps = needsStepOutputs ? steps.filter(step => {
-    if (step.phase !== 'rig' || !['seethrough', 'motion', PHYSICS_PLAN_STEP].includes(step.id)) return false;
-    const transition = asArray(step.record.status_history).at(-1);
-    // Adopting or rebuilding a numbered output does not rewrite its old step history.
-    return derivedKind(step) !== undefined || !numberedOutputs || (isObject(transition) && transition.schema === STEP_STATUS_SCHEMA)
-      || replaced.some(entry => entry.action === 'removed' && isObject(entry.step) && entry.step.id === step.id && entry.at === step.record.drafted_at);
-  }) : [];
-  const { advanceAt, crosses, current, explicitDone, plannedOutput, outputFindings, checkIncomplete } =
-    stepOutputChecks(ctx, cursor, outputSteps, derivedKind, options);
+  const { outputSteps, derivedLayers } = plannedOutputSteps(steps, replaced, needsStepOutputs, numberedOutputs, derivedKind, PHYSICS_PLAN_STEP);
+  const outputs = stepOutputChecks(ctx, cursor, outputSteps, derivedKind, options);
+  const { advanceAt, current, plannedOutput, checkIncomplete } = outputs;
   const rigWork = needsStepOutputs && !numberedOutputs && effectiveCursor === 'motion';
   const layersOutput = plannedOutput('seethrough', 'parts');
-  const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');
   // Verify the Layers and their source before describing an incomplete Parts step.
   // Emit the input and prepared-input findings in their existing report positions.
   const inputFindings: Pick<Ctx, 'dir' | 'project' | 'refusals' | 'warnings'> = { dir, project, refusals: [], warnings: [] };
@@ -484,19 +389,8 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   refusals.push(...preparedFindings.refusals);
   warnings.push(...preparedFindings.warnings);
   if (layerInputPaths) options.onLayerInputPaths?.(layerInputPaths);
-  if (!options.recordPublication && layersOutput) {
-    const finding = declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers });
-    if (finding) {
-      const completion = asArray(layersOutput.step.record.status_history).at(-1);
-      const stamped = isObject(completion) && Object.hasOwn(completion, 'bound_layers_required');
-      if (derivedKind(layersOutput.step) !== undefined || stamped) refusals.push(finding);
-      else warnings.push({ ...finding, message: `${finding.path}: the See-through completion was written by an earlier release, which did not record a Layers binding. The completion stands. To bind one, use an authored PSD registered with rig-create input add <PSD> --origin <origin>, run rig-parts layers --export <run-folder> <PSD>, then run rig-create derived add --source <PSD> --file <run-folder>.` });
-    }
-  } else if (!options.recordPublication && cursor === 'parts' && derivedLayers && !boundLayers) {
-    const path = 'plan.steps[seethrough]';
-    warnings.push({ code: PLANNED_SEETHROUGH_LAYERS_MISSING, path,
-      message: `${path}: the planned step still needs a verified Layers folder. Prepare the layers or restore the recorded folder, then bind it with rig-create derived add --source <actual-layer-source> --file <run-folder>.` });
-  }
+  if (!options.recordPublication) checkLayerObligation(ctx, cursor, boundLayers, layersOutput, derivedLayers, derivedKind,
+    () => declaredStepOutputFinding(dir, project, { id: 'seethrough', boundLayers }));
   checkAgentBounces(ctx);
   checkPlan(ctx, replaced, options.now, currentPath);
   checkCheckpointEvidence(dir, project, refusals);
@@ -506,117 +400,38 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   checkStepStatusHistory(ctx);
   checkProgressLinkage(ctx);
   checkPauses(ctx);
-  if (!options.recordPublication) checkPartsChecks(ctx, options.forwardWrite, options.pendingPartsCheck);
-  if (!options.recordPublication) checkDirectionReviewAdvances(ctx, options.forwardWrite);
-  if (!options.recordPublication) checkPreInterview(ctx);
-  if (!options.recordPublication) checkReviews(ctx);
-  if (!options.recordPublication) checkPublicationGenerations(dir, project, refusals);
-  if (!options.recordPublication) checkReviewPackages(ctx);
-  if (!options.recordPublication) refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
-  const currentInfo: CurrentFindingInfo = {
-    now: options.now,
-    onPartsDisplayNotice: options.onPartsDisplayNotice,
-  };
+  const currentInfo: CurrentFindingInfo = { now: options.now, onPartsDisplayNotice: options.onPartsDisplayNotice };
   if (!options.recordPublication) {
+    checkPartsChecks(ctx, options.forwardWrite, options.pendingPartsCheck);
+    checkDirectionReviewAdvances(ctx, options.forwardWrite);
+    checkPreInterview(ctx);
+    checkReviews(ctx);
+    checkPublicationGenerations(dir, project, refusals);
+    checkReviewPackages(ctx);
+    refusals.push(...rigRegistrationFindings(dir, project, warnings, collection));
     refusals.push(...currentFindings(dir, project, warnings, currentInfo));
-    for (const step of steps) {
-      const finding = producerBarFinding(dir, project, step.record, options.now);
-      // An unavailable reading is already the current output's own finding at the same path.
-      if (!finding || [...refusals, ...warnings].some(seen => seen.code === finding.code && seen.path === finding.path)) continue;
-      const stageBound = step.phase === 'post' ? 'direction' : step.id === 'motion' ? 'motion' : 'rigging';
-      const crossed = cursor !== undefined && cursor !== PAUSED_STAGE && STAGE_VALUES.indexOf(cursor) > STAGE_VALUES.indexOf(stageBound);
-      if (step.record.status === 'done' || crossed) refusals.push(finding);
-      else warnings.push(finding);
-    }
+    checkProducerBars(ctx, cursor, STAGE_VALUES, PAUSED_STAGE, record => producerBarFinding(dir, project, record, options.now));
     if (currentInfo.partsMembership) options.onPartsMembership?.(currentInfo.partsMembership);
-    const membership = warnings.findIndex(finding => finding.code === RIG_PARTS_MEMBERSHIP_CHANGED);
-    if (membership >= 0) {
-      const last = options.forwardWrite ? asArray(project.advances).at(-1) : undefined;
-      const from = isObject(last) && isProjectStage(last.from_stage) ? STAGE_VALUES.indexOf(last.from_stage) : -1;
-      const advancing = isObject(last) && last.stage === cursor && from >= 0 && STAGE_VALUES.indexOf(cursor) > from;
-      const rig = isObject(project.current) && isObject(project.current.rig) ? project.current.rig : undefined;
-      if (advancing || (rig && Object.hasOwn(rig, 'parts_publication_required'))) {
-        refusals.push(...warnings.splice(membership, 1));
-      } else {
-        const finding = warnings[membership]!;
-        warnings[membership] = { ...finding,
-          message: `${finding.message} This rig was written by an earlier release, so check and handoff only warn; advancing the project is refused until the repair above.` };
-      }
-    }
-    const motionOutput = plannedOutput('motion', 'motion');
-    const recordedMotionNeedsCheck = rigWork && current.motion !== undefined
-      && steps.some(step => step.id === 'motion' && step.phase === 'rig');
-    if (motionOutput || recordedMotionNeedsCheck) {
-      const stale = motionOutput !== undefined && crosses('motion')
-        && warnings.some(finding => finding.code === 'OUTPUT_STALE' && finding.path === 'current.motion');
-      const finding = declaredStepOutputFinding(dir, project, { id: 'motion', stale });
-      if (finding) outputFindings(motionOutput?.step, motionOutput?.at).push(finding);
-    }
-    const constraints = steps.find(step => step.id === PHYSICS_PLAN_STEP && step.phase === 'rig');
-    if (constraints) {
-      const constraintsDone = explicitDone(PHYSICS_PLAN_STEP);
-      const transition = asArray(constraints.record.status_history).at(-1);
-      const reopened = constraints.record.status === 'in-progress' && isObject(transition) && transition.from_status === 'done';
-      const boundDerivedRig = derivedKind(constraints) === 'rig' && isObject(current.rig);
-      const completed = constraintsDone !== undefined || boundDerivedRig;
-      const stamped = isObject(transition) && Object.hasOwn(transition, 'physics_declaration_required');
-      const legacy = constraintsDone !== undefined && !stamped && !Object.hasOwn(constraints.record, 'physics_required');
-      const finding = declaredStepOutputFinding(dir, project, {
-        id: PHYSICS_PLAN_STEP, step: constraints,
-        requireDeclaration: completed || reopened || (rigWork && current.rig !== undefined),
-      });
-      if (finding) {
-        if (legacy) warnings.push({ ...finding, message: `${finding.path}: the constraints completion was written by an earlier release, which did not record a physics declaration. The completion stands. To record one, run rig-create plan revise constraints --physics-required --by agent if the plan requires physics and the recorded rig attests to it. If the plan does not call for physics, use rig-create plan revise constraints --no-physics-required --by agent.` });
-        else (completed ? refusals : warnings).push(finding);
-      }
-    }
+    checkPartsMembership(ctx, cursor, STAGE_VALUES, options.forwardWrite, RIG_PARTS_MEMBERSHIP_CHANGED);
+    checkMotionAndPhysics(ctx, outputs, rigWork, derivedKind, PHYSICS_PLAN_STEP,
+      stale => declaredStepOutputFinding(dir, project, { id: 'motion', stale }),
+      (step, requireDeclaration) => declaredStepOutputFinding(dir, project, { id: PHYSICS_PLAN_STEP, step, requireDeclaration }));
+    if (currentPath) checkAdvanceOutputs(ctx, {
+      current, advanceAt, forwardWrite: options.forwardWrite, order: PROJECT_STAGE_ORDER,
+      incompleteCode: PLANNED_STEP_INCOMPLETE, physicsStep: PHYSICS_PLAN_STEP, partsRoot: outputRoot('parts'),
+      needsOutput: statusOf && ((kind, pendingOnly) => steps.some(step => derivedKind(step) === kind
+        && (pendingOnly ? statusOf(step.record) === 'pending' : statusOf(step.record) !== 'done'))),
+      directionFinding: () => currentAdvanceOutputFinding(dir, project, 'direction', { refusals, warnings }),
+      partsFinding: () => boundAdvanceOutputFinding(dir, project, 'parts', 'direction', { refusals, warnings }),
+      motionNeedsRender() {
+        const amendment = latestPostMotionAmendment(project, options.now);
+        return !!amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now);
+      },
+      hasNumberedOutputs,
+      checkAcceptance: (from, acceptance) => checkAcceptedAdvance(ctx, from, acceptance, reopens, options.forwardWrite === true),
+    });
+    checkAppliedReview(ctx);
   }
-  if (!options.recordPublication && options.forwardWrite && currentPath && stage === 'direction') {
-    const move = asArray(project.advances).at(-1);
-    if (isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage) {
-      const finding = currentAdvanceOutputFinding(dir, project, stage, { refusals, warnings });
-      if (statusOf && move.from_stage === 'motion' && advanceAt >= Date.parse(ADVANCE_STALE_PARTS_SINCE)) {
-        const incomplete = refusals.findIndex(row => row.code === PLANNED_STEP_INCOMPLETE
-          && (row.path === `plan.steps[${PHYSICS_PLAN_STEP}].status` || row.path === 'plan.steps[motion].status'));
-        const parts = current.parts;
-        // Compact rig and motion rows become pending when their recorded Parts are stale.
-        if (incomplete >= 0 && isObject(parts) && parts.adopted === undefined
-          && steps.some(step => derivedKind(step) === 'parts' && statusOf(step.record) === 'pending')
-          && boundAdvanceOutputFinding(dir, project, 'parts', stage, { refusals, warnings })?.code === 'JOB_PUBLICATION_INVALID') {
-          refusals.splice(incomplete, 0, { code: 'OUTPUT_STALE', path: 'current.parts',
-            message: `current.parts: ${outputRoot('parts')} is stale. Run rig-create next ${shellWord(dir)} and follow its Parts rebuild: rig-parts assemble, rig-parts check-parts, then rig-create record parts.` });
-        }
-      }
-      if (finding && !refusals.includes(finding)) refusals.push(finding);
-      const amendment = !finding ? latestPostMotionAmendment(project, options.now) : undefined;
-      if (amendment && !recordedMotionAfterAmendment(dir, project, amendment, options.now)) {
-        refusals.push({ code: 'JOB_PUBLICATION_INVALID', path: 'current.motion',
-          message: 'current.motion: render and record motion after the amendment before advancing to direction' });
-      }
-    }
-  }
-  if (statusOf && options.forwardWrite && currentPath) {
-    const move = asArray(project.advances).at(-1);
-    const kind = stage === 'rigging' ? 'parts' : stage === 'direction' ? 'motion' : undefined;
-    if (kind && isObject(move) && move.order === PROJECT_STAGE_ORDER && move.stage === stage
-      && steps.some(({ record }) => derivedStepKind(project, record) === kind && statusOf(record) !== 'done')
-      && !refusals.some(finding => finding.code === 'JOB_PUBLICATION_INVALID' && finding.path === `current.${kind}`)) {
-      refusals.push({ code: 'JOB_PUBLICATION_INVALID', path: `current.${kind}`,
-        message: `current.${kind}: the plan needs fresh valid output before advancing to ${stage}; rebuild and run rig-create record ${kind}` });
-    }
-  }
-  if (!options.recordPublication && currentPath && stage === 'accepted') {
-    const move = asArray(project.advances).findLast(entry => isObject(entry) && entry.stage === 'accepted');
-    const acceptance = isObject(move) ? move : undefined;
-    // Adopted outputs keep their numbered build dates, so they do not date the current path.
-    const acceptedAt = Date.parse(String(acceptance?.at));
-    const hadCurrentOutputs = isObject(project.current) && Object.values(project.current)
-      .some(output => isObject(output) && output.adopted === undefined && Date.parse(String(output.at)) <= acceptedAt);
-    if (options.forwardWrite || hadCurrentOutputs || !hasNumberedOutputs(project)) {
-      checkAcceptedAdvance(ctx, asString(acceptance?.from_stage) ?? stage, acceptance, reopens, options.forwardWrite === true);
-    }
-  }
-  if (!options.recordPublication) checkAppliedReview(ctx);
   const provenance = options.recordPublication ? [] : checkProvenance(ctx, parts);
   const feedback = options.recordPublication ? [] : checkFeedback(ctx, options.now);
   const picks: VerifiedInterviewPick[] | undefined = project.interview_comment_closures === undefined ? undefined : [];
@@ -668,43 +483,17 @@ function checkProjectOnce(projectDirArg: string, candidate: JsonObject | undefin
   if (!options.recordPublication && !options.recordReads) checkCandidateReceipts(ctx);
   checkStepPlans(dir, project, refusals, warnings, ctx.items, effectiveStage);
   checkComposeValues(ctx);
-  const checkChat = (value: Json | undefined, path: string): void => {
-    if (Array.isArray(value)) value.forEach((entry, index) => checkChat(entry, `${path}[${index}]`));
-    else if (isObject(value)) {
-      // These records validate their own relay fields, including any date-gated findings.
-      const checked = value.from === 'picks' && /^project\.json\.signoffs\[\d+\]\.evidence$/.test(path)
-        || /^project\.json\.(reopens|restarts)\[\d+\]$/.test(path)
-        || /^project\.json\.amendments\[\d+\]$/.test(path)
-        || /^project\.json\.feedback_withdrawals\[\d+\]$/.test(path)
-        || /^project\.json\.comment_closures\[\d+\]$/.test(path)
-        || /^project\.json\.interview\.step_plans\[\d+\]\.feedback\[\d+\]$/.test(path)
-        || /^project\.json\.review_acts\[\d+\]$/.test(path) && isDiscardReceipt(value);
-      const finding = checked ? undefined : ownerChatFinding(value, path);
-      if (finding) ctx.refusals.push(finding);
-      for (const [key, entry] of Object.entries(value)) checkChat(entry, `${path}.${key}`);
-    }
-  };
-  checkChat(project, 'project.json');
+  checkRecordValues(project, refusals, isDiscardReceipt, ownerChatFinding);
   if (!options.recordPublication) {
     const correctionImages: PartImageIdentity[] = [];
     checkCorrections(ctx, options.now, correctionImages);
-    let firstBarAt = Infinity;
-    for (const signoff of historySignoffs) {
-      if (signoff.checkpoint !== null && Number.isFinite(signoff.at) && [...steps, ...previousSteps].some(step =>
-        step.id === signoff.checkpoint && (signoff.stage === stageOfStep(step.phase, step.id)
-          || planApprovedAt !== null && signoff.stage === stageOfStep(step.phase, '')))) {
-        firstBarAt = Math.min(firstBarAt, signoff.at);
-      }
-    }
     holes.push(...partEditHoles(ctx, firstBarAt, correctionImages));
-  }
-  if (!options.recordPublication) checkScenes(ctx);
-  if (!options.recordPublication) checkDirections(ctx, options.now);
-  if (!options.recordPublication) {
+    checkScenes(ctx);
+    checkDirections(ctx, options.now);
     checkCurrentDirectionCamera(dir, project, refusals, warnings);
     checkCurrentDirectionMotionSeams(dir, project, refusals, warnings);
+    warnings.push(...intakeWarnings(dir, project, refusals));
   }
-  if (!options.recordPublication) warnings.push(...intakeWarnings(dir, project, refusals));
   warnings.push(...reopenLapseWarnings(project));
   const language = ownerLanguageFinding(project);
   if (language) warnings.push(language);

@@ -10,8 +10,8 @@ afterEach(() => testClock.reset());
 
 /** Value-reading sites that are not readers of an answer's value: why each is exempt. */
 const NOT_VALUE_READERS: Record<string, string> = {
-  'check.ts assemble': 'checks for an assemble plan step when deciding whether Parts work is complete; reads only step id and status',
-  'check.ts motion': 'checks for a rig-phase motion plan row before requiring the recorded render; reads only step id and phase',
+  'check-stage-cursor.ts assemble': 'checks for an assemble plan step when deciding whether Parts work is complete; reads only step id and status',
+  'check-planned-outputs.ts motion': 'checks for a rig-phase motion plan row before requiring the recorded render; reads only step id and phase',
   'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
   'next.ts motion': 'checks for a rig-phase motion plan row when offering motion work; reads only step id and phase',
   'next-derive-outputs.ts seethrough': 'checks step id, phase and status when deciding whether to offer a Layers binding move',
@@ -20,9 +20,13 @@ const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'b
 const READ_SITE = /(\.id === |itemFor\(|resolvedValue\(|cited(?:Answer)?Values\(|\[\s*'camera'\s*,)/;
 // Exact sites that map a step id or answer identity, without opening its value.
 const DERIVED_METADATA_READS: Record<string, string[]> = {
-  'check.ts': [
+  'check-stage-cursor.ts': [
     "&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')",
+  ],
+  'check.ts': [
     "if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {",
+  ],
+  'check-planned-outputs.ts': [
     "const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');",
   ],
   'derived-plan.ts': [

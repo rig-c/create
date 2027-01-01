@@ -40,7 +40,9 @@ test.each([
 
 test('#1736 matching config bytes do not make a shadowed input reference unambiguous', () => {
   const dir = project();
-  const config = readFileSync(join(dir, CONFIG), 'utf8').replace('{', '{"requi\\u0072ements":"absent.json",');
+  const rawConfig = readFileSync(join(dir, CONFIG), 'utf8');
+  expect(rawConfig.startsWith('{')).toBe(true);
+  const config = `{"requi\\u0072ements":"absent.json",${rawConfig.slice(1)}`;
   write(dir, CONFIG, config);
   const stamp = `${NEXT}/run.json`;
   const run = JSON.parse(readFileSync(join(dir, stamp), 'utf8')) as { config: { sha256: string } };

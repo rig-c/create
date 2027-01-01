@@ -2,13 +2,19 @@ import { join } from 'node:path';
 import { lstatSync, readFileSync } from './check-reads.ts';
 import { decodeRecordObject } from './record-json.ts';
 import { refuse } from './refusal.ts';
-import type { Json } from './templates.ts';
 
-// JSON.parse can round integer literals or overflow to Infinity. A writer
-// would then replace unrelated evidence with a different number or null.
-function writableNumbers(value: Json): boolean {
-  if (typeof value === 'number') return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
-  return value === null || typeof value !== 'object' || Object.values(value).every(writableNumbers);
+// JSON.parse can round integer literals or overflow to Infinity. Check raw JSON
+// tokens so unsafe integers (e.g. 9007199254740993) refuse while finite
+// scientific-notation floats (e.g. 1e308) remain writable.
+function writableNumbers(text: string): boolean {
+  const outsideStrings = text.replace(/"(?:\\.|[^"\\])*"/g, '');
+  for (const match of outsideStrings.matchAll(/-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    const token = match[0];
+    const num = Number(token);
+    if (!Number.isFinite(num)) return false;
+    if (!/[.eE]/.test(token) && !Number.isSafeInteger(num)) return false;
+  }
+  return true;
 }
 
 /** Use the same record decoder as check, including for the reload under the writer lock. */
@@ -22,7 +28,7 @@ export function readDraftProject(dir: string, derived = false) {
   try {
     const bytes = readFileSync(file);
     const project = decodeRecordObject(bytes);
-    if (writableNumbers(project)) return { file, project, bytes, identity };
+    if (writableNumbers(bytes.toString('utf8'))) return { file, project, bytes, identity };
   } catch (error) {
     // Preserve the ordinary JSON syntax and top-level shape diagnostics.
     if (error instanceof SyntaxError) refuse('PROJECT_JSON_INVALID', `${file}: ${error.message}`);

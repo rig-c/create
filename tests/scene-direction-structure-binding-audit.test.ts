@@ -315,7 +315,7 @@ test('a singleton version cannot borrow another rig acceptance', () => {
   expect(() => validateSceneAcceptance(project, { version: [1], acceptance })).toThrow(refusal('SCENE_RIG_STALE'));
 });
 
-for (const defect of ['ambiguous assembly', 'non-string label', 'duplicate decision', 'sparse decision']) {
+for (const defect of ['ambiguous assembly', 'non-string label', 'duplicate decision', 'sparse decision', 'conflicting decision']) {
   test(`scene authority refuses ${defect} with matching choice bytes`, () => {
     const f = sceneFixture();
     const answer = collectItems(f.load(), { collection: null }).find(row => row.id === 'post_composition')!.raw as JsonObject;
@@ -339,9 +339,10 @@ for (const defect of ['ambiguous assembly', 'non-string label', 'duplicate decis
       const value = answer.value!;
       delete answer.value;
       const fragment = { ask, fragment: value };
-      const fragments = [fragment, fragment];
+      const covers = defect === 'conflicting decision' ? 'post_timing' : ask;
+      const fragments = defect === 'conflicting decision' ? [fragment] : [fragment, fragment];
       if (defect === 'sparse decision') delete fragments[1];
-      answer.agent_decision = { by: 'agent', at: testClock.iso(), reasoning: 'Keep this scene.', covers: ask, fragments, value };
+      answer.agent_decision = { by: 'agent', at: testClock.iso(), reasoning: 'Keep this scene.', covers, fragments, value };
     }
     choice.set = f.write(path, JSON.stringify(set));
     const citation: JsonObject = delegated ? { delegated: true } : { quote: String(answer.verbatim) };

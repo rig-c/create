@@ -26,9 +26,10 @@ export function delegatedSceneValue(
   const missing = (field: string, why: string): never =>
     sceneFail(SCENE_CHOICE_MISSING, path + field, why, SCENE_CHOICE_MISSING_REMEDY);
   const decision = answer.agent_decision;
+  // Retained direction@3 decisions can omit covers. The single fragment must still name the delegated ask.
   if (!isObject(decision) || decision.by !== 'agent' || !text(decision.at) || !Number.isFinite(Date.parse(decision.at))
     || !text(answer.at) || Date.parse(decision.at) < Date.parse(answer.at)
-    || !text(decision.reasoning) || decision.covers !== 'post_composition'
+    || !text(decision.reasoning) || (Object.hasOwn(decision, 'covers') && decision.covers !== 'post_composition')
     || decision.value === undefined || decision.value === null || !Array.isArray(decision.fragments)) {
     return missing('', 'complete the delegated post_composition agent_decision before assembling an agent scene');
   }

@@ -1,30 +1,33 @@
 /** Agent scene authority: every agent-authored scene derives from a recorded post_composition choice or decided delegation. */
 import { isDeepStrictEqual as equal } from 'node:util';
 import { asArray, collectItems, isObject, loadCollection, type Ctx, type Finding } from './check.ts';
-import { CHOICE_SPEC, OPTIONS_SPEC, assembleFragments, matchesChoiceVerbatim, optionFile, ownerDelegationValid, sameChoiceValue, selection } from './choices.ts';
-import { closed } from './direction.ts';
+import { CHOICE_SPEC, OPTIONS_SPEC, assembleFragments, literalFile, matchesChoiceVerbatim, optionFile, ownerDelegationValid, sameChoiceValue, selection } from './choices.ts';
 import { matchesOwnerChatQuote } from './owner-chat.ts';
 import { checkPlateReceipt } from './plate-receipt.ts';
 import { answersOf } from './provenance.ts';
-import { sceneBytes, sceneFail } from './scene.ts';
+import {
+  SCENE_CHOICE_MISMATCH, SCENE_CHOICE_MISSING, SCENE_CHOICE_MISSING_REMEDY as MISSING_REMEDY,
+  MISMATCH_REMEDY, assertPlatesMatchSpec, parseAgentSceneValue, type AgentSceneSpec,
+} from './scene-authority-spec.ts';
+import { delegatedSceneValue, sceneChoiceRule } from './scene-authority-choice.ts';
+import { bindSceneReader, sceneJson } from './scene-evidence.ts';
+import { plateRecord } from './scene-plates.ts';
+import { pathShape, sceneAuthor, sceneCitation, sceneFail, text } from './scene-shape.ts';
 import type { Json, JsonObject } from './templates.ts';
 
-export const SCENE_CHOICE_MISSING = 'SCENE_CHOICE_MISSING';
-export const SCENE_CHOICE_MISMATCH = 'SCENE_CHOICE_MISMATCH';
+export type { AgentRoleSpec, AgentSceneSpec } from './scene-authority-spec.ts';
+export { SCENE_CHOICE_MISMATCH, SCENE_CHOICE_MISSING, MISSING_REMEDY as SCENE_CHOICE_MISSING_REMEDY, parseAgentSceneValue, sceneAuthor };
 
-export const SCENE_CHOICE_MISSING_REMEDY =
-  'register a post_composition option set whose value options carry value.scene:{background:{path,rect:{x,y,width,height}},foreground?:{path,rect:{x,y,width,height}}} with rig-create interview-options post_composition [<dir>] --file <retained project-relative JSON>, have the owner answer it with rig-create interview-answer post_composition [<dir>] --set <path> --sha256 <shown sha> --by <human> --pick post_composition=<option> --owner-chat <words file> --said-at <ISO date> --relayed-by <who> (or complete a delegated agent_decision with rig-create interview-decision), and run scene write';
-const MISSING_REMEDY = SCENE_CHOICE_MISSING_REMEDY;
-const MISMATCH_REMEDY =
-  'match the exact roles, paths and rects from the cited post_composition choice (or register a fresh set with rig-create interview-options post_composition and relay a new choice with rig-create interview-answer post_composition --owner-chat) and run scene write';
+const { sceneBytes } = bindSceneReader(literalFile);
 
 export function postCompositionSetOffersScene(set: JsonObject): boolean {
   if (set.schema !== OPTIONS_SPEC || set.question !== 'post_composition') return false;
-  const rule = isObject(set.assembly) && typeof set.assembly.rule === 'string' ? set.assembly.rule : 'single';
+  const rule = set.assembly === undefined ? 'single' : isObject(set.assembly) && set.assembly.rule;
+  if (typeof rule !== 'string') return false;
   for (const ask of asArray(set.asks).filter(isObject)) {
     if (ask.id !== 'post_composition') continue;
     for (const option of asArray(ask.options).filter(isObject)) {
-      if (option.kind !== 'value' || !('fragment' in option)) continue;
+      if (option.kind !== 'value' || !Object.hasOwn(option, 'fragment')) continue;
       try {
         const assembled = assembleFragments(rule, [option.fragment as Json]);
         if (isObject(assembled) && isObject(assembled.scene)) return true;
@@ -36,74 +39,6 @@ export function postCompositionSetOffersScene(set: JsonObject): boolean {
   return false;
 }
 
-const text = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
-const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
-const pathShape = (value: unknown): value is string =>
-  text(value) &&
-  !value.startsWith('/') &&
-  !value.includes('\\') &&
-  !/^[A-Za-z]:/.test(value) &&
-  value.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-const boxShape = (value: unknown): value is JsonObject =>
-  closed(value, ['x', 'y', 'width', 'height']) && Object.values(value).every(v => typeof v === 'number');
-
-export const sceneAuthor = (value: unknown): value is string =>
-  value === 'agent' || (text(value) && value.toLowerCase() !== 'agent');
-
-export interface AgentRoleSpec {
-  path: string;
-  rect: JsonObject;
-}
-export interface AgentSceneSpec {
-  background: AgentRoleSpec;
-  foreground?: AgentRoleSpec;
-}
-
-function parseRoleSpec(role: 'background' | 'foreground', raw: Json | undefined, valuePath: string): AgentRoleSpec {
-  const rolePath = `${valuePath}.scene.${role}`;
-  if (!isObject(raw)) {
-    sceneFail(SCENE_CHOICE_MISSING, rolePath, `post_composition value.scene.${role} must be a closed {path,rect} object`, MISSING_REMEDY);
-  }
-  if (!('path' in raw) || raw.path === undefined) {
-    sceneFail(SCENE_CHOICE_MISSING, `${rolePath}.path`, `post_composition value.scene.${role} must declare a project-relative path`, MISSING_REMEDY);
-  }
-  if (!('rect' in raw) || raw.rect === undefined) {
-    sceneFail(SCENE_CHOICE_MISSING, `${rolePath}.rect`, `post_composition value.scene.${role} must declare rect:{x,y,width,height}`, MISSING_REMEDY);
-  }
-  if (!closed(raw, ['path', 'rect'])) {
-    sceneFail(SCENE_CHOICE_MISSING, rolePath, `post_composition value.scene.${role} allows only path and rect`, MISSING_REMEDY);
-  }
-  if (!pathShape(raw.path)) {
-    sceneFail(SCENE_CHOICE_MISSING, `${rolePath}.path`, `post_composition value.scene.${role}.path must be a literal project-relative path`, MISSING_REMEDY);
-  }
-  const rect = raw.rect;
-  if (!boxShape(rect) || !Object.values(rect).every(finite) || Number(rect.width) <= 0 || Number(rect.height) <= 0) {
-    sceneFail(SCENE_CHOICE_MISSING, `${rolePath}.rect`, `post_composition value.scene.${role}.rect must be a finite positive {x,y,width,height} box`, MISSING_REMEDY);
-  }
-  return { path: raw.path, rect };
-}
-
-export function parseAgentSceneValue(value: Json | undefined, valuePath: string): AgentSceneSpec {
-  if (!isObject(value) || !isObject(value.scene)) {
-    sceneFail(
-      SCENE_CHOICE_MISSING,
-      `${valuePath}.scene`,
-      'post_composition choice value must declare scene:{background:{path,rect},foreground?:{path,rect}}',
-      MISSING_REMEDY,
-    );
-  }
-  const scene = value.scene;
-  if (!('background' in scene) || scene.background === undefined) {
-    sceneFail(SCENE_CHOICE_MISSING, `${valuePath}.scene.background`, 'post_composition value.scene must declare background:{path,rect}', MISSING_REMEDY);
-  }
-  if (!closed(scene, ['background'], ['foreground'])) {
-    sceneFail(SCENE_CHOICE_MISSING, `${valuePath}.scene`, 'post_composition value.scene allows only background and optional foreground', MISSING_REMEDY);
-  }
-  const background = parseRoleSpec('background', scene.background, valuePath);
-  const foreground = scene.foreground === undefined ? undefined : parseRoleSpec('foreground', scene.foreground, valuePath);
-  return { background, ...(foreground ? { foreground } : {}) };
-}
-
 export function matchesCitationSurface(answer: JsonObject, citation: JsonObject): boolean {
   if (citation.delegated === true) {
     return (
@@ -112,11 +47,12 @@ export function matchesCitationSurface(answer: JsonObject, citation: JsonObject)
       isObject(answer.agent_decision)
     );
   }
-  if (typeof citation.quote === 'string' && citation.quote.trim().length > 0) {
+  const quote = citation.quote;
+  if (text(quote)) {
     return (
-      (typeof answer.verbatim === 'string' && answer.verbatim.includes(citation.quote)) ||
-      (citation.guide === 'post_composition' && matchesOwnerChatQuote(answer, citation.quote)) ||
-      asArray(answer.additions).some(add => isObject(add) && typeof add.verbatim === 'string' && add.verbatim.includes(String(citation.quote)))
+      (typeof answer.verbatim === 'string' && answer.verbatim.includes(quote)) ||
+      (citation.guide === 'post_composition' && matchesOwnerChatQuote(answer, quote)) ||
+      asArray(answer.additions).some(add => isObject(add) && typeof add.verbatim === 'string' && add.verbatim.includes(quote))
     );
   }
   return false;
@@ -137,7 +73,7 @@ export function resolveAnswerValue(
       MISSING_REMEDY,
     );
   }
-  if (!isObject(answer.choice.set) || typeof answer.choice.set.path !== 'string') {
+  if (!isObject(answer.choice.set) || !pathShape(answer.choice.set.path)) {
     sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.choice.set`, 'post_composition choice requires a retained option set binding', MISSING_REMEDY);
   }
   if (snapshots) sceneBytes(dir, answer.choice.set.path, 'SCENE_CITATION_MISSING', snapshots);
@@ -148,9 +84,12 @@ export function resolveAnswerValue(
     return sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.choice.set`, 'post_composition option set is missing or changed', MISSING_REMEDY);
   }
   let selected: ReturnType<typeof selection>;
+  let rule: string;
   try {
-    if (set.schema !== OPTIONS_SPEC || set.question !== 'post_composition' || !text(answer.by) || answer.by.toLowerCase() === 'agent'
+    if (set.schema !== OPTIONS_SPEC || set.question !== 'post_composition'
+      || !text(answer.by) || answer.by.trim().toLowerCase() === 'agent'
       || !text(answer.at) || !Number.isFinite(Date.parse(answer.at))) throw Error('invalid human choice identity');
+    rule = sceneChoiceRule(set, answer.choice);
     selected = selection(set, answer.choice);
     if (answer.delegated !== selected.delegated || !equal(answer.asks, selected.asks)
       || !matchesChoiceVerbatim('post_composition', answer, answer.choice, selected, itemPath)) throw Error('choice projection differs');
@@ -162,49 +101,7 @@ export function resolveAnswerValue(
     if (!selected.delegated || !selected.autos.includes('post_composition')) {
       sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.choice`, 'cited post_composition choice did not delegate post_composition', MISSING_REMEDY);
     }
-    const decision = answer.agent_decision;
-    if (
-      !isObject(decision) ||
-      decision.by !== 'agent' ||
-      !text(decision.at) ||
-      !Number.isFinite(Date.parse(decision.at)) ||
-      !text(decision.reasoning) ||
-      decision.value === undefined ||
-      decision.value === null ||
-      !Array.isArray(decision.fragments)
-    ) {
-      sceneFail(
-        SCENE_CHOICE_MISSING,
-        `${itemPath}.agent_decision`,
-        'complete the delegated post_composition agent_decision before assembling an agent scene',
-        MISSING_REMEDY,
-      );
-    }
-    const frag = decision.fragments.filter(isObject).find(entry => entry.ask === 'post_composition');
-    if (!frag || frag.fragment === undefined) {
-      sceneFail(
-        SCENE_CHOICE_MISSING,
-        `${itemPath}.agent_decision.fragments`,
-        'delegated post_composition decision must supply a post_composition fragment',
-        MISSING_REMEDY,
-      );
-    }
-    const rule = isObject(set.assembly) && typeof set.assembly.rule === 'string' ? set.assembly.rule : 'single';
-    let assembled: Json;
-    try {
-      assembled = assembleFragments(rule, [frag.fragment]);
-    } catch {
-      return sceneFail(SCENE_CHOICE_MISSING, `${itemPath}.agent_decision.value`, 'delegated post_composition fragment cannot be assembled', MISSING_REMEDY);
-    }
-    if (!sameChoiceValue(decision.value, assembled)) {
-      sceneFail(
-        SCENE_CHOICE_MISSING,
-        `${itemPath}.agent_decision.value`,
-        'delegated post_composition decision value differs from its assembled fragment',
-        MISSING_REMEDY,
-      );
-    }
-    return { value: decision.value, valuePath: `${itemPath}.agent_decision.value` };
+    return delegatedSceneValue(answer, itemPath, rule, assembleFragments);
   }
   if (selected.delegated || selected.pending.length > 0 || selected.value === undefined || selected.value === null || !sameChoiceValue(answer.value, selected.value)) {
     sceneFail(
@@ -227,63 +124,6 @@ export function resolveAnswerValue(
   return { value: answer.value, valuePath: `${itemPath}.value` };
 }
 
-function assertPlatesMatchSpec(plates: JsonObject[], spec: AgentSceneSpec): void {
-  const bgIndex = plates.findIndex(plate => plate.role === 'background');
-  const bgPlate = plates[bgIndex]!;
-  if (bgPlate.path !== spec.background.path) {
-    sceneFail(
-      SCENE_CHOICE_MISMATCH,
-      `scene.plates[${bgIndex}].path`,
-      'background plate path differs from post_composition value.scene.background.path',
-      MISMATCH_REMEDY,
-    );
-  }
-  if (!equal(bgPlate.rect, spec.background.rect)) {
-    sceneFail(
-      SCENE_CHOICE_MISMATCH,
-      `scene.plates[${bgIndex}].rect`,
-      'background plate rect differs from post_composition value.scene.background.rect',
-      MISMATCH_REMEDY,
-    );
-  }
-  const fgIndex = plates.findIndex(plate => plate.role === 'foreground');
-  const fgPlate = fgIndex >= 0 ? plates[fgIndex] : undefined;
-  if (spec.foreground !== undefined && !fgPlate) {
-    sceneFail(
-      SCENE_CHOICE_MISMATCH,
-      'scene.plates',
-      'post_composition value.scene declares a foreground plate that is absent from scene.plates',
-      MISMATCH_REMEDY,
-    );
-  }
-  if (spec.foreground === undefined && fgPlate) {
-    sceneFail(
-      SCENE_CHOICE_MISMATCH,
-      `scene.plates[${fgIndex}]`,
-      'scene declares a foreground plate not present in post_composition value.scene',
-      MISMATCH_REMEDY,
-    );
-  }
-  if (spec.foreground !== undefined && fgPlate) {
-    if (fgPlate.path !== spec.foreground.path) {
-      sceneFail(
-        SCENE_CHOICE_MISMATCH,
-        `scene.plates[${fgIndex}].path`,
-        'foreground plate path differs from post_composition value.scene.foreground.path',
-        MISMATCH_REMEDY,
-      );
-    }
-    if (!equal(fgPlate.rect, spec.foreground.rect)) {
-      sceneFail(
-        SCENE_CHOICE_MISMATCH,
-        `scene.plates[${fgIndex}].rect`,
-        'foreground plate rect differs from post_composition value.scene.foreground.rect',
-        MISMATCH_REMEDY,
-      );
-    }
-  }
-}
-
 /** Resolve the cited post_composition scene spec for an agent scene write before falling back to any stage rect. */
 export function resolveAgentCitationSpec(
   dir: string,
@@ -295,13 +135,7 @@ export function resolveAgentCitationSpec(
   const items = collectItems(project, { collection });
   const item = items.find(value => value.id === 'post_composition');
   if (!item) sceneFail('SCENE_CITATION_MISSING', 'scene.plates[0].citation', 'cite a recorded post_composition answer or decided delegation');
-  if (
-    !isObject(citation) ||
-    !((closed(citation, ['guide', 'asks', 'quote']) && text(citation.quote)) ||
-      (closed(citation, ['guide', 'asks', 'delegated']) && citation.delegated === true)) ||
-    citation.guide !== 'post_composition' ||
-    !equal(citation.asks, ['post_composition'])
-  ) {
+  if (!sceneCitation(citation)) {
     sceneFail('SCENE_CITATION_MISSING', 'scene.plates[0].citation', 'cite post_composition with asks and a quote or delegated:true');
   }
   const currentAnswer =
@@ -314,20 +148,7 @@ export function resolveAgentCitationSpec(
     sceneFail('SCENE_CITATION_MISSING', 'scene.plates[0].citation', 'cite a recorded post_composition answer or decided delegation');
   }
   if (!matchesCitationSurface(currentAnswer, citation)) {
-    const ctx: Ctx = {
-      dir,
-      project,
-      collection,
-      items,
-      refusals: [],
-      warnings: [],
-      signoffs: [],
-      steps: [],
-      stage: String(project.stage),
-      effectiveStage: String(project.stage),
-      predatesPartsReview: null,
-    };
-    const historical = answersOf(item, ctx).some(answer => matchesCitationSurface(answer, citation));
+    const historical = answersOf(item, { collection }).some(answer => matchesCitationSurface(answer, citation));
     if (historical) {
       sceneFail(SCENE_CHOICE_MISMATCH, 'scene.plates[0].citation', 'agent scene must cite the current post_composition choice or decided delegation', MISMATCH_REMEDY);
     }
@@ -339,26 +160,30 @@ export function resolveAgentCitationSpec(
 
 export function validateAgentPlateRegistration(dir: string, project: JsonObject, plates: JsonObject[], snapshots?: Map<string, Buffer>): void {
   for (const [index, plate] of plates.entries()) {
-    const registration = plate.registered as JsonObject;
-    if (registration.kind === 'input') {
-      const match = /^inputs\[(\d+)\]$/.exec(String(registration.ref));
-      const entry = match ? asArray(project.inputs)[Number(match[1])] : undefined;
-      const bytes = sceneBytes(dir, String(plate.path), 'SCENE_PLATE_CHANGED', snapshots);
-      if (!isObject(entry) || entry.bytes !== bytes.length || !Number.isSafeInteger(entry.bytes)
+    const record = isObject(plate) && plateRecord(project, plate);
+    const path = `scene.plates[${index}].registered`;
+    if (!record || !pathShape(plate.path)) {
+      sceneFail('SCENE_PLATE_UNREGISTERED', path, 'register this exact path and sha256 as an input or a prepared-input receipt');
+    }
+    const { entry, kind, ref } = record;
+    if (kind === 'input') {
+      const bytes = sceneBytes(dir, plate.path, 'SCENE_PLATE_CHANGED', snapshots);
+      if (entry.bytes !== bytes.length || !Number.isSafeInteger(entry.bytes)
         || !text(entry.origin) || !text(entry.at) || !Number.isFinite(Date.parse(entry.at))) {
-        sceneFail('SCENE_INPUT_RECEIPT_MISSING', `scene.plates[${index}].registered`, 'candidate lacks input-writer metadata {path,sha256,bytes,origin,at}',
+        sceneFail('SCENE_INPUT_RECEIPT_MISSING', path, 'candidate lacks input-writer metadata {path,sha256,bytes,origin,at}',
           'register a new source name with rig-create input add <path> --origin … and select it in a post_composition choice relayed with rig-create interview-answer post_composition --owner-chat');
       }
+      continue;
     }
-    if (registration.kind === 'derived') {
-      const match = /^derived\[(\d+)\]$/.exec(String(registration.ref));
-      const entry = match ? asArray(project.derived)[Number(match[1])] : undefined;
-      if (!isObject(entry) || !isObject(entry.receipt) || typeof entry.receipt.path !== 'string') sceneFail('SCENE_PLATE_UNREGISTERED', `scene.plates[${index}].registered`, 'agent scene derived plate requires a bound rig-parts-plate-receipt/1 receipt');
-      if (snapshots) sceneBytes(dir, entry.receipt.path, 'SCENE_FILE_CHANGED', snapshots);
-      const findings: Finding[] = [];
-      checkPlateReceipt({ dir, refusals: findings }, entry, `derived[${match![1]}]`);
-      if (findings.length) sceneFail('SCENE_PLATE_UNREGISTERED', `scene.plates[${index}].registered`, 'agent scene derived plate has an invalid rig-parts-plate-receipt/1 receipt');
+    if (!isObject(entry.receipt) || typeof entry.receipt.path !== 'string') {
+      sceneFail('SCENE_PLATE_UNREGISTERED', path, 'agent scene derived plate requires a bound rig-parts-plate-receipt/1 receipt');
     }
+    const receipt = entry.receipt.path;
+    const bytes = sceneBytes(dir, receipt, snapshots ? 'SCENE_FILE_CHANGED' : 'SCENE_PLATE_UNREGISTERED', snapshots);
+    sceneJson(bytes, receipt, 'SCENE_PLATE_UNREGISTERED');
+    const findings: Finding[] = [];
+    checkPlateReceipt({ dir, refusals: findings }, entry, ref);
+    if (findings.length) sceneFail('SCENE_PLATE_UNREGISTERED', path, 'agent scene derived plate has an invalid rig-parts-plate-receipt/1 receipt');
   }
 }
 
@@ -377,7 +202,7 @@ export function validateAgentSceneAuthority(
   if (plates.length === 2) {
     const first = plates[0]!.citation as JsonObject;
     const second = plates[1]!.citation as JsonObject;
-    if (Boolean(first.delegated) !== Boolean(second.delegated)) {
+    if ((first.delegated === true) !== (second.delegated === true)) {
       sceneFail(
         SCENE_CHOICE_MISMATCH,
         'scene.plates[1].citation',

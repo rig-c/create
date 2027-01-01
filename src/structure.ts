@@ -1,5 +1,5 @@
 import { realpathSync } from './check-reads.ts';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
 import { currentFindings, currentHash, currentOutputSupersedesSignoff, currentShapeFindings, isRunRecordFile, sha256 } from './current.ts';
@@ -9,61 +9,29 @@ import { ownerChatAuthorityFinding } from './owner-chat.ts';
 import { latestPartsVerdictStatus, recordedPartsVerdict } from './parts-verdict-record.ts';
 import { refuse, Refusal } from './refusal.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
-import { validateRunRecord } from './run-record.ts';
 import { hasStageOrder, stageIndex } from './stages.ts';
 import { sorted } from './step-hash.ts';
 import type { Json, JsonObject } from './templates.ts';
-import { boundPathSyntaxExclusion } from './writer-commit-paths.ts';
-import { gitExcludedSources } from './structure-git.ts';
-import { currentPartsBytes, retainedJson, type Binding } from './structure-files.ts';
+import { ignoredPath, pathExclusion, trackablePaths, type BoundPathOptions } from './structure-paths.ts';
+import {
+  STRUCTURE_SCHEMA, conflictingEntry, currentSnapshot, meshEntries, structureDelta,
+} from './structure-declarations.ts';
+import { retainedJson, type Binding } from './structure-files.ts';
+import { PARTS_ROOT, digest, readPartsConfig, structureBinding } from './structure-current-source.ts';
 
-export { retainedJson };
+export { retainedJson, STRUCTURE_SCHEMA, structureDelta, type BoundPathOptions };
 
-/** Human-approved structure declarations, without applying producer patches or measuring meshes. */
-export const STRUCTURE_SCHEMA = 'rig-create/structure-decisions@0';
+const recordDate = (value: Json | undefined): number => typeof value === 'string' ? Date.parse(value) : NaN;
 const add = (out: Finding[], code: string, path: string, why: string): void => {
   out.push({ code, path, message: `${path}: ${why}; numbered draft structure snapshots are historical — restore the retained snapshot and draft config, or record current.parts with rig-create record parts and run rig-create structure-snapshot` });
 };
 
 export function structurePathIsIgnored(dir: string, path: string): boolean {
-  const ignored: readonly string[] = [...IGNORED_DIRS, 'node_modules', '.git'];
-  return [relative(resolve(dir), resolve(dir, path)), relative(realpathSync(dir), realpathSync(resolve(dir, path)))]
-    .some(rel => ignored.includes(rel.split(sep)[0] as string));
+  return ignoredPath(IGNORED_DIRS, dir, path);
 }
 
-export interface BoundPathOptions {
-  readonly allowPartsOutputs?: boolean;
-}
-
-function hardCodedBoundExclusion(dir: string, path: string, options?: BoundPathOptions): string | undefined {
-  const syntax = boundPathSyntaxExclusion(path);
-  if (syntax) return syntax;
-  const ignored: readonly string[] = [...IGNORED_DIRS, 'node_modules', '.git'];
-  const rels = [relative(resolve(dir), resolve(dir, path))];
-  try {
-    rels.push(relative(realpathSync(dir), realpathSync(resolve(dir, path))));
-  } catch { /* Missing or broken link is checked by its literal path. */ }
-  for (const rel of rels) {
-    if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return 'path outside project';
-    const normalized = rel.split(sep).join('/');
-    if (options?.allowPartsOutputs && (normalized === 'outputs/parts' || normalized.startsWith('outputs/parts/'))) continue;
-    const top = normalized.split('/')[0]!;
-    if (ignored.includes(top)) return `directory '${top}/'`;
-  }
-  return undefined;
-}
-
-/** Return the exclusion rule (`source:line:pattern` from `git check-ignore -v`, or structural fallback) when excluded. */
 export function boundPathExclusion(dir: string, path: string, options?: BoundPathOptions): string | undefined {
-  if (
-    path.length === 0 || path.startsWith('/') || path.includes('\\') || path.includes('\0')
-    || path.split('/').some(part => !part || ['.', '..', '.git'].includes(part.toLowerCase()))
-  ) {
-    return 'non-literal project-relative path';
-  }
-  const gitRule = gitExcludedSources(dir, [path]).get(path);
-  if (gitRule !== undefined) return gitRule;
-  return hardCodedBoundExclusion(dir, path, options);
+  return pathExclusion(IGNORED_DIRS, dir, path, options);
 }
 
 export function isRetainedBoundPath(dir: string, path: string): boolean {
@@ -72,22 +40,11 @@ export function isRetainedBoundPath(dir: string, path: string): boolean {
 
 /** Filter bound project-relative paths to those trackable under hard-coded rules and Git exclusions. */
 export function trackableBoundPaths(dir: string, paths: readonly string[], options?: BoundPathOptions): string[] {
-  const fast = [...new Set(paths)].filter(path => hardCodedBoundExclusion(dir, path, options) === undefined);
-  if (!fast.length) return [];
-  const excluded = gitExcludedSources(dir, fast);
-  return fast.filter(path => !excluded.has(path));
+  return trackablePaths(IGNORED_DIRS, dir, paths, options);
 }
 
-const PARTS_ROOT = 'outputs/parts';
-const PARTS_RUN = `${PARTS_ROOT}/run.json`;
 type CurrentPartsTarget = { subject: 'current.parts'; record_sha256: string; files_sha256: string };
 type CurrentPartsApproval = { index: number; at: number; signoff_at: string; target: CurrentPartsTarget; structure: Binding };
-const digest = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-
-function structureBinding(binding: Json | undefined): binding is Binding {
-  return isObject(binding) && Object.keys(binding).length === 2 && digest(binding.sha256) && typeof binding.path === 'string'
-    && !/[\\:\0]/.test(binding.path) && binding.path.split('/').every(part => part !== '' && part !== '.' && part !== '..');
-}
 
 export function hasCurrentParts(project: JsonObject): boolean {
   return isObject(project.current) && Object.hasOwn(project.current, 'parts');
@@ -97,19 +54,6 @@ export function hasCurrentParts(project: JsonObject): boolean {
 export function currentPartsTarget(parts: JsonObject): CurrentPartsTarget {
   if (!digest(parts.files_sha256)) throw Error('current.parts.files_sha256 is malformed');
   return { subject: 'current.parts', record_sha256: sha256(JSON.stringify(sorted(parts))), files_sha256: parts.files_sha256 };
-}
-
-/** --config may name a byte-identical copy of the producer's path. Resolve by the recorded digest. */
-function currentPartsConfig(parts: JsonObject, producer: JsonObject): Binding {
-  const digest = isObject(producer.config) ? producer.config.sha256 : undefined;
-  const inputs = asArray(parts.built_from).filter(isObject);
-  const matches = inputs.filter(entry => entry.sha256 === digest);
-  const match = matches[0];
-  if (matches.length !== 1 || typeof digest !== 'string' || typeof match?.path !== 'string'
-    || inputs.filter(entry => entry.path === match.path).length !== 1) {
-    throw Error('current.parts.built_from: expected one unambiguous binding for the producer config digest');
-  }
-  return { path: match.path, sha256: digest };
 }
 
 function invalidCurrentParts(error: unknown): never {
@@ -137,24 +81,7 @@ function readCurrentPartsSource(
   at: number, requireFreshInputs = true,
 ) {
   try {
-    if (!isObject(parts.run) || typeof parts.run.path !== 'string' || !digest(parts.run.sha256) || !(Date.parse(String(parts.at)) <= at)) {
-      throw Error('expected a current parts record with its producer receipt available at the requested time');
-    }
-    const run = { path: parts.run.path, sha256: parts.run.sha256 };
-    const runBytes = currentPartsBytes(dir, run);
-    let config: Binding;
-    if (isObject(parts.replacement)) {
-      const retained = parts.replacement.assembly_config;
-      if (!structureBinding(retained)) throw Error('the prior Parts record has no retained assembly config binding for the mesh structure snapshot');
-      config = retained;
-    } else {
-      if (run.path !== PARTS_RUN) throw Error('expected the recorded assemble run at outputs/parts/run.json');
-      const { record } = validateRunRecord(runBytes, run.path, { specs: ['rig-run/1'], allowAssembleInputs: true });
-      if (record.command !== 'assemble' || !Array.isArray(record.inputs)) throw Error(`${run.path}: expected an assemble run with its inputs`);
-      config = currentPartsConfig(parts, record);
-    }
-    const configValue: unknown = JSON.parse(currentPartsBytes(dir, config).toString('utf8'));
-    if (configValue === null || typeof configValue !== 'object' || Array.isArray(configValue)) throw Error(`${config.path}: expected a config object`);
+    const { run, config, configValue } = readPartsConfig(dir, parts, at);
     if (requireFreshInputs) {
       const warnings: Finding[] = [];
       currentFindings(dir, project, warnings);
@@ -163,7 +90,7 @@ function readCurrentPartsSource(
     }
     const files = asArray(parts.files).filter(isObject).filter(file => !isRunRecordFile(String(file.path)))
       .map(file => ({ path: String(file.path), sha256: String(file.sha256) }));
-    return { target, run, config, configValue: configValue as JsonObject, parts: { path: `${PARTS_ROOT}/rig`, files } };
+    return { target, run, config, configValue, parts: { path: `${PARTS_ROOT}/rig`, files } };
   } catch (error) { return invalidCurrentParts(error); }
 }
 
@@ -174,14 +101,7 @@ export function readCurrentPartsContext(dir: string, project: JsonObject, at = I
 
 export function currentPartsStructureSnapshot(parts: ReturnType<typeof readCurrentPartsContext>): JsonObject {
   const { target, run, config, configValue } = parts;
-  const meshes = configValue.meshes;
-  if (meshes !== undefined && (!isObject(meshes) || Object.hasOwn(meshes, ''))) {
-    refuse('STRUCTURE_DECISIONS_INVALID', `${config.path}.meshes: expected an object of named mesh declarations. Record a valid producer config and retain its structure snapshot.`);
-  }
-  const entries = Object.entries(meshes ?? {}).map(([part, value]) => ({
-    path: `/meshes/${part.replaceAll('~', '~0').replaceAll('/', '~1')}`, value,
-  }));
-  return { schema: STRUCTURE_SCHEMA, target, run, config, entries };
+  return { schema: STRUCTURE_SCHEMA, target, run, config, entries: meshEntries(config, configValue) };
 }
 
 function claimsCurrentParts(record: JsonObject): boolean {
@@ -206,9 +126,7 @@ export function currentPartsApproval(project: JsonObject, at = Infinity): Curren
 export function retainedCurrentPartsStructure(dir: string, binding: Json | undefined): JsonObject {
   try {
     if (!structureBinding(binding) || structurePathIsIgnored(dir, binding.path)) throw Error('expected a retained project-relative snapshot path and sha256');
-    const snapshot = JSON.parse(currentPartsBytes(dir, binding).toString('utf8')) as Json;
-    if (!isObject(snapshot) || snapshot.schema !== STRUCTURE_SCHEMA || Object.keys(snapshot).length !== 5 || !Array.isArray(snapshot.entries)) throw Error('expected a current parts structure snapshot');
-    return snapshot;
+    return currentSnapshot(dir, binding);
   } catch (error) {
     refuse('STRUCTURE_DECISIONS_INVALID', `project.json.signoffs[parts-review].structure: ${error instanceof Error ? error.message : String(error)}. Retain the exact current parts structure snapshot.`);
   }
@@ -236,7 +154,7 @@ export function currentPartsReviewContext(dir: string, project: JsonObject, at: 
   const approval = latest && !currentOutputSupersedesSignoff(project, 'parts', latest.at) ? latest : undefined;
   const subject = readCurrentPartsSubject(dir, project);
   const { target } = subject;
-  if (approval && (approval.at < Date.parse(String(subject.parts.at)) || !isDeepStrictEqual(approval.target, target))) {
+  if (approval && (approval.at < recordDate(subject.parts.at) || !isDeepStrictEqual(approval.target, target))) {
     refuse('SIGNOFF_TARGET_STALE', `signoffs[${approval.index}].target: approval binds a different current.parts. Relay approval for the current output.`);
   }
   const source = readCurrentPartsSource(dir, project, subject, at);
@@ -280,9 +198,9 @@ export function latestPartsApproval(project: JsonObject, at = Infinity, identity
 }
 
 /** An explicit identity must resolve at registration, even after a later reopen. */
-export function rigPartsApproval(project: JsonObject, version: JsonObject, legacyAt = Date.parse(String(version.at))): JsonObject | undefined {
+export function rigPartsApproval(project: JsonObject, version: JsonObject, legacyAt = recordDate(version.at)): JsonObject | undefined {
   if (version.accepted_parts === undefined) return latestPartsApproval(project, legacyAt);
-  const at = isObject(version.registration) ? Date.parse(String(version.registration.at)) : NaN;
+  const at = isObject(version.registration) ? recordDate(version.registration.at) : NaN;
   return latestPartsApproval(project, at, version.accepted_parts);
 }
 
@@ -322,18 +240,14 @@ export function checkStructure(dir: string, project: JsonObject, signoff: JsonOb
 export function validateStructureSnapshot(dir: string, project: JsonObject, draftId: Json | undefined, snapshot: JsonObject, at: string, errors: Finding[]): JsonObject | null {
   try {
     const draft = asArray(project.drafts).find(d => isObject(d) && d.id === draftId);
-    if (!isObject(draft) || snapshot.schema !== STRUCTURE_SCHEMA || snapshot.draft_id !== draft.id || !isDeepStrictEqual(snapshot.config, draft.config) || !Array.isArray(snapshot.entries)) throw new Error('snapshot must bind the named draft and its config');
-    if (!isObject(draft.config) || typeof draft.config.path !== 'string') throw new Error('draft config binding is malformed');
-    const config = draftFileUnavailable(dir, draft.config.path, `derived/drafts/${String(draft.id)}`)
+    if (typeof draftId !== 'string' || !isObject(draft) || snapshot.schema !== STRUCTURE_SCHEMA || snapshot.draft_id !== draft.id || !isDeepStrictEqual(snapshot.config, draft.config) || !Array.isArray(snapshot.entries)) throw new Error('snapshot must bind the named draft and its config');
+    if (!isObject(draft.config) || typeof draft.config.path !== 'string'
+      || Buffer.from(draft.config.path).toString('utf8') !== draft.config.path) throw new Error('draft config binding is malformed');
+    const config = draftFileUnavailable(dir, draft.config.path, `derived/drafts/${draftId}`)
       ? undefined : retainedJson(dir, snapshot.config);
-    const seen = new Set<string>();
-    for (const raw of snapshot.entries) {
-      if (!isObject(raw) || typeof raw.path !== 'string' || !/^\/meshes\/(?:[^~/]|~[01])+$/.test(raw.path) || seen.has(raw.path) || !('value' in raw)) throw new Error('entries require distinct complete /meshes/<part> declarations');
-      seen.add(raw.path);
-      const part = raw.path.slice('/meshes/'.length).replaceAll('~1', '/').replaceAll('~0', '~');
-      if (config !== undefined && (!isObject(config.meshes) || !isDeepStrictEqual(config.meshes[part], raw.value))) {
-        add(errors, 'STRUCTURE_DECISIONS_CONFLICT', at, `${raw.path} differs from the reviewed config`); return null;
-      }
+    const conflict = conflictingEntry(snapshot.entries, config);
+    if (conflict !== undefined) {
+      add(errors, 'STRUCTURE_DECISIONS_CONFLICT', at, `${conflict} differs from the reviewed config`); return null;
     }
     return snapshot;
   } catch (error) { add(errors, 'STRUCTURE_DECISIONS_INVALID', at, error instanceof Error ? error.message : String(error)); return null; }
@@ -350,13 +264,13 @@ export function riggingContext(dir: string, project: JsonObject, at: string, err
 
 /** The meshes answer must be covered by a live later interview approval at build time. */
 export function acceptsStructureDelta(project: JsonObject, review: JsonObject, at = Infinity): boolean {
-  const partsAt = Date.parse(String(review.at));
+  const partsAt = recordDate(review.at);
   const interview = isObject(project.interview) ? project.interview : {};
   const meshes = asArray(interview.waypoints).find(w => isObject(w) && w.id === 'meshes');
   // Renewed guides must not move the approval gate for retained builds.
   const guideAt = isObject(meshes)
     ? [meshes.guide, ...asArray(meshes.history)].filter(isObject)
-      .map(guide => Date.parse(String(guide.at))).filter(when => when <= at)
+      .map(guide => recordDate(guide.at)).filter(when => when <= at)
       .sort((a, b) => b - a)[0] ?? NaN
     : NaN;
   const reopens = collectReopens(project, []).filter(r => r.at <= at);
@@ -365,21 +279,11 @@ export function acceptsStructureDelta(project: JsonObject, review: JsonObject, a
     && s.at <= at && guideAt <= s.at && liveSignoff(reopens, s.stage, s.at));
 }
 
-/** Snapshot order is retained; null denotes a declaration absent from the version. */
-export function structureDelta(snapshot: JsonObject, config: JsonObject): JsonObject[] {
-  return asArray(snapshot.entries).flatMap(entry => {
-    if (!isObject(entry) || typeof entry.path !== 'string') return [];
-    const part = entry.path.slice('/meshes/'.length).replaceAll('~1', '/').replaceAll('~0', '~');
-    const value = isObject(config.meshes) && Object.hasOwn(config.meshes, part) ? config.meshes[part] : undefined;
-    return isDeepStrictEqual(value, entry.value) ? [] : [{ entry: entry.path, snapshot: entry.value!, version: value ?? null }];
-  });
-}
-
 /** Writer and checker share the approval gate and exact file-derived delta. */
 export function approvedStructureDelta(dir: string, project: JsonObject, version: JsonObject, config: JsonObject): JsonObject[] {
-  const at = Date.parse(String(version.at));
+  const at = recordDate(version.at);
   const interview = isObject(project.interview) ? project.interview : {};
-  const adoptedAt = isObject(interview.order) ? Date.parse(String(interview.order.adopted_at)) : NaN;
+  const adoptedAt = isObject(interview.order) ? recordDate(interview.order.adopted_at) : NaN;
   if (version.accepted_parts === undefined && (!(at >= adoptedAt) || !hasStageOrder(project))) return [];
   const review = rigPartsApproval(project, version);
   if (review === undefined) return [];
@@ -399,9 +303,9 @@ export function checkRiggingContext(dir: string, project: JsonObject, effectiveS
   const interview = isObject(project.interview) ? project.interview : {};
   if (ordered && (!isObject(interview.order) || typeof interview.order.adopted_at !== 'string' || !Number.isFinite(Date.parse(interview.order.adopted_at)))) add(errors, 'RIGGING_INTERVIEW_CONTEXT', 'interview.order', 'order adoption needs a clock date');
   // Bind production config declarations, not geometry. Historical pre-adoption builds remain history.
-  const adoptedAt = isObject(interview.order) ? Date.parse(String(interview.order.adopted_at)) : NaN;
+  const adoptedAt = isObject(interview.order) ? recordDate(interview.order.adopted_at) : NaN;
   for (const version of asArray(project.versions)) {
-    if (!isObject(version) || version.kind !== 'rig' || (version.accepted_parts === undefined && (!checkLegacyBuild || !(Date.parse(String(version.at)) >= adoptedAt)))) continue;
+    if (!isObject(version) || version.kind !== 'rig' || (version.accepted_parts === undefined && (!checkLegacyBuild || !(recordDate(version.at) >= adoptedAt)))) continue;
     const historicalReview = rigPartsApproval(project, version);
     // Registration owns an invalid binding; a rig may also be built without a parts approval (#981).
     if (historicalReview === undefined) continue;
@@ -410,11 +314,16 @@ export function checkRiggingContext(dir: string, project: JsonObject, effectiveS
     const provenance = isObject(version.provenance) ? version.provenance : {};
     if (!isObject(provenance.config)) continue; // Existing provenance reader owns absent configs.
     let config: JsonObject;
-    try { config = retainedJson(dir, provenance.config); } catch { continue; }
+    try { config = retainedJson(dir, provenance.config); }
+    catch (error) {
+      // Missing or changed bytes belong to provenance. An exact digest can still bind ambiguous JSON.
+      if (error instanceof SyntaxError) add(errors, 'STRUCTURE_DECISIONS_INVALID', `versions[v${String(version.n)}].provenance.config`, error.message);
+      continue;
+    }
     const delta = structureDelta(snapshot, config);
     const path = `versions[v${String(version.n)}].provenance`;
     // A structure change not covered by a later rigging-interview signoff is recorded by no delta (#981).
-    if (delta.length > 0 && !acceptsStructureDelta(project, historicalReview, Date.parse(String(version.at)))) continue;
+    if (delta.length > 0 && !acceptsStructureDelta(project, historicalReview, recordDate(version.at))) continue;
     if ((delta.length > 0 || provenance.structure_delta !== undefined) && !isDeepStrictEqual(provenance.structure_delta, delta)) {
       add(errors, 'STRUCTURE_DELTA_MISMATCH', `${path}.structure_delta`, 'recorded delta differs from the snapshot and retained version config; register the rig again');
       continue;

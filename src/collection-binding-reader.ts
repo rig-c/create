@@ -1,7 +1,10 @@
-import { createHash } from 'node:crypto';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from './check-reads.ts';
+import { lstatSync, readFileSync } from './check-reads.ts';
+import {
+  isLiveMemberRoot, isValidCollectionBindingPath, parseJsonObjectBytes,
+  readExternalCollection, readRegularBindingFile, sha256Hex,
+} from './collection-binding-files.ts';
 import type { JsonObject } from './templates.ts';
 import {
   extractCollectionInterviewSnapshot, extractInheritedAnswers, hasMemberRegistration,
@@ -14,18 +17,10 @@ export const COLLECTION_SCHEMA = 'rig-create/collection@0';
 export const COLLECTION_BINDING_SPEC = 'rig-create/collection-binding@1';
 export const DEFAULT_COLLECTION_BINDING_PATH = 'evidence/collection-binding.json';
 
-export const IGNORED_BINDING_ROOTS = new Set([
-  '.git',
-  'node_modules',
-  '.rig-create-review',
-  '.rig-review',
-  'derived',
-  'outputs',
-  'scratch',
-  'jobs',
-  'build',
-  'dist',
-]);
+export {
+  IGNORED_BINDING_ROOTS, collectionDirOf, externalCollectionFile, isLiveMemberRoot, isValidCollectionBindingPath,
+  readExternalCollection, readRegularBindingFile, sha256Hex,
+} from './collection-binding-files.ts';
 
 export interface CollectionBindingFinding {
   readonly code: 'JOB_RECORD_COLLECTION_EXTERNAL';
@@ -38,36 +33,6 @@ export interface CollectionBindingVerification {
   readonly boundCollection: JsonObject | null;
   readonly bindingFile: { readonly path: string; readonly sha256: string } | null;
   readonly finding: CollectionBindingFinding | null;
-}
-
-export function sha256Hex(bytes: string | Uint8Array): string {
-  return createHash('sha256').update(bytes).digest('hex');
-}
-
-/** Where `interview --check` was pointed, when that is a collection: a folder with collection.json and no project.json, or the collection.json itself. */
-export function collectionDirOf(target: string): string | null {
-  const abs = resolve(target);
-  if (basename(abs) === 'collection.json' && existsSync(abs) && statSync(abs).isFile()) return resolve(abs, '..');
-  if (existsSync(join(abs, 'collection.json')) && !existsSync(join(abs, 'project.json'))) return abs;
-  return null;
-}
-
-export function isLiveMemberRoot(dir: string): boolean {
-  return basename(dirname(resolve(dir))) === 'members';
-}
-
-export function externalCollectionFile(dir: string): string {
-  return join(dirname(dirname(resolve(dir))), 'collection.json');
-}
-
-export function isValidCollectionBindingPath(path: string): boolean {
-  if (typeof path !== 'string' || !path || !path.endsWith('.json')) return false;
-  if (/[\\:%?#\x00-\x1f]/.test(path)) return false;
-  const pieces = path.split('/');
-  if (pieces.some((piece) => !piece || piece === '.' || piece === '..' || piece.startsWith('.'))) return false;
-  if (IGNORED_BINDING_ROOTS.has(pieces[0]!)) return false;
-  if (path === 'project.json' || path === 'package.json') return false;
-  return true;
 }
 
 const candidateStack: { readonly dir: string; readonly project: JsonObject }[] = [];
@@ -87,19 +52,6 @@ export function withCandidateProject<T>(dir: string, project: JsonObject, fn: ()
   }
 }
 
-function parseJsonObjectBytes(bytes: Buffer): { ok: true; value: JsonObject } | { ok: false; error: string } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(bytes.toString('utf8'));
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
-  }
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { ok: false, error: 'not a JSON object' };
-  }
-  return { ok: true, value: parsed as JsonObject };
-}
-
 function resolveProjectRecord(dir: string, project?: JsonObject): JsonObject | null {
   if (project !== undefined) return project;
   const resolved = resolve(dir);
@@ -107,70 +59,13 @@ function resolveProjectRecord(dir: string, project?: JsonObject): JsonObject | n
     if (candidateStack[i]!.dir === resolved) return candidateStack[i]!.project;
   }
   const file = join(resolved, 'project.json');
-  if (!existsSync(file)) return null;
   try {
+    if (!lstatSync(file).isFile()) return null;
     const parsed = parseJsonObjectBytes(readFileSync(file));
     return parsed.ok ? parsed.value : null;
   } catch {
     return null;
   }
-}
-
-export function readRegularBindingFile(dir: string, relPath: string): { ok: true; bytes: Buffer } | { ok: false; reason: string } {
-  if (!isValidCollectionBindingPath(relPath)) {
-    return { ok: false, reason: `${relPath} is not a safe project-relative JSON path outside ignored roots` };
-  }
-  const resolvedRoot = resolve(dir);
-  let realRoot = resolvedRoot;
-  try {
-    realRoot = realpathSync(resolvedRoot);
-  } catch {
-    return { ok: false, reason: `${resolvedRoot} is not a readable directory` };
-  }
-  const absolute = join(realRoot, relPath);
-  try {
-    const stat = lstatSync(absolute);
-    if (stat.isSymbolicLink() || !stat.isFile()) {
-      return { ok: false, reason: `${relPath} must be a regular file without symlinks` };
-    }
-    if (realpathSync(absolute) !== absolute) {
-      return { ok: false, reason: `${relPath} must resolve inside the project root without symlinks` };
-    }
-    return { ok: true, bytes: readFileSync(absolute) };
-  } catch {
-    return { ok: false, reason: `${relPath} does not exist or is unreadable` };
-  }
-}
-
-export function readExternalCollection(dir: string): {
-  readonly liveMember: boolean;
-  readonly file: string;
-  readonly exists: boolean;
-  readonly rawBytes: Buffer | null;
-  readonly sha256: string | null;
-  readonly collection: JsonObject | null;
-  readonly error: string | null;
-} {
-  const liveMember = isLiveMemberRoot(dir);
-  const file = externalCollectionFile(dir);
-  if (!liveMember) {
-    return { liveMember: false, file, exists: false, rawBytes: null, sha256: null, collection: null, error: null };
-  }
-  if (!existsSync(file)) {
-    return { liveMember: true, file, exists: false, rawBytes: null, sha256: null, collection: null, error: `${file} does not exist` };
-  }
-  let rawBytes: Buffer;
-  try {
-    rawBytes = readFileSync(file);
-  } catch (e) {
-    return { liveMember: true, file, exists: true, rawBytes: null, sha256: null, collection: null, error: e instanceof Error ? e.message : String(e) };
-  }
-  const sha256 = sha256Hex(rawBytes);
-  const parsed = parseJsonObjectBytes(rawBytes);
-  if (!parsed.ok) {
-    return { liveMember: true, file, exists: true, rawBytes, sha256, collection: null, error: parsed.error };
-  }
-  return { liveMember: true, file, exists: true, rawBytes, sha256, collection: parsed.value, error: null };
 }
 
 function failBinding(path: string, detail: string): CollectionBindingVerification {

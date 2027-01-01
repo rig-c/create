@@ -12,8 +12,6 @@ afterEach(() => testClock.reset());
 const NOT_VALUE_READERS: Record<string, string> = {
   'check-stage-cursor.ts assemble': 'checks for an assemble plan step when deciding whether Parts work is complete; reads only step id and status',
   'check-planned-outputs.ts motion': 'checks for a rig-phase motion plan row before requiring the recorded render; reads only step id and phase',
-  'check.ts turn': 'decides whether a turn waypoint exists and skips it in a stage-order rule; reads no value',
-  'next.ts motion': 'checks for a rig-phase motion plan row when offering motion work; reads only step id and phase',
   'next-derive-outputs.ts seethrough': 'checks step id, phase and status when deciding whether to offer a Layers binding move',
 };
 const GUIDE_IDS = ['rig_type', 'reference', 'seethrough', 'assemble', 'turn', 'bones', 'meshes', 'constraints', 'motion', 'camera_depth', 'post_timing', 'post_composition'];
@@ -24,7 +22,16 @@ const DERIVED_METADATA_READS: Record<string, string[]> = {
     "&& !(step.id === 'motion' && derivedStepKind(project, step) === 'motion')",
   ],
   'check.ts': [
+    "if (item.kind !== 'waypoint' || item.id === 'turn' || !signed(ctx, approvalStageOfStep('rig', item.id, hasStageOrder(ctx.project)))) continue;",
+  ],
+  'check-project-waypoints.ts': [
+    "const turnInterview = asArray(interview.waypoints).some(w => isObject(w) && w.id === 'turn')",
+  ],
+  'check-declared-output.ts': [
     "if (kind === 'parts' && steps.some(step => step.id === 'seethrough')) {",
+  ],
+  'next-output-moves.ts': [
+    "const motionWork = currentPath && project.stage === 'motion' && steps.some(step => step.id === 'motion' && step.phase === 'rig');",
   ],
   'check-planned-outputs.ts': [
     "const derivedLayers = outputSteps.find(step => step.id === 'seethrough' && derivedKind(step) === 'parts');",
@@ -55,6 +62,10 @@ function valueReadSites(file: string, lines: string[]): string[] {
 
 test('#1373 a metadata exclusion does not hide a new value read of the same question', () => {
   for (const [file, line, question] of [
+    ['check.ts', 0, 'turn'],
+    ['check-project-waypoints.ts', 0, 'turn'],
+    ['check-declared-output.ts', 0, 'seethrough'],
+    ['next-output-moves.ts', 0, 'motion'],
     ['derived-plan.ts', 1, 'turn'],
     ['progress-writers.ts', 0, 'seethrough'],
     ['stage-progress.ts', 0, 'seethrough'],

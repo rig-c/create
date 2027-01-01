@@ -2,43 +2,14 @@ import { latestPostMotionAmendment, recordedMotionAfterAmendment } from './post-
 import { activePostRebuild } from './post-rebuild.ts';
 import { derivedStatusReader, derivedStepKind, usesDerivedPlan } from './derived-plan.ts';
 import { pendingInterviewOptions } from './choices.ts';
-import { readFileSync } from './check-reads.ts';
-import { CURRENT_KINDS, type CurrentKind, type RigPartsMembership } from './current.ts';
-import { join, resolve } from 'node:path';
-import { asArray, checkProject, collectItems, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
+import { CURRENT_KINDS, type CurrentKind } from './current.ts';
+import { asArray, collectItems, interpretProjectStage, isCurrentPathProject, isObject, loadCollection, postNotPassed, type CheckReport, type Finding } from './check.ts';
 import { supersededPlanAnswerRepairs } from './plan-answer-repairs.ts';
-import { refuse } from './refusal.ts';
 import { openDirectionFeedback } from './feedback.ts';
 import { canonicalProjectStage, isProjectStage, PAUSED_STAGE, PROJECT_STAGE_ORDER, stageIndex } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 
-const FATAL_CODES = new Set([
-  'PROJECT_JSON_MISSING',
-  'PROJECT_JSON_INVALID',
-  'SCHEMA_UNKNOWN',
-  'STAGE_UNKNOWN',
-]);
-
-export function readNextProject(projectDirArg: string, now: number, onGeneratorProvenance?: (notice: string) => void) {
-  const dir = resolve(projectDirArg);
-  let flattenedPainting: string | undefined;
-  let layerInputPaths: readonly string[] = [];
-  let partsDisplayNotice: Finding | undefined;
-  let partsMembership: RigPartsMembership | undefined;
-  const report: CheckReport = checkProject(dir, undefined, {
-    now, readOnly: true, rawStageReport: true, includeRoutedAnswerWarnings: true,
-    ...(onGeneratorProvenance === undefined ? {} : { onGeneratorProvenance }),
-    onFlattenedPainting: path => { flattenedPainting = path.startsWith('-') ? `./${path}` : path; },
-    onLayerInputPaths: paths => { layerInputPaths = paths; },
-    onPartsDisplayNotice: finding => { partsDisplayNotice = finding; },
-    onPartsMembership: membership => { partsMembership = membership; },
-  });
-  const fatal = report.refusals.find(r => FATAL_CODES.has(r.code));
-  if (fatal !== undefined) refuse(fatal.code, fatal.message);
-  const projectBytes = readFileSync(join(dir, 'project.json'));
-  const project = JSON.parse(projectBytes.toString('utf8')) as JsonObject;
-  return { dir, project, projectBytes, report, flattenedPainting, layerInputPaths, partsDisplayNotice, partsMembership };
-}
+export { readCheckedNextProject as readNextProject } from './next-project-input.ts';
 
 export function nextProjectState(dir: string, project: JsonObject, report: CheckReport, now: number) {
   const steps = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter(isObject);

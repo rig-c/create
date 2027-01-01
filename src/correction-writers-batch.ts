@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { lstatSync } from './check-reads.ts';
 import { CORRECTION_SPEC, correctionBinding, correctionHash, isObject } from './corrections-evidence.ts';
+import { validateMeshDeltaOutcome } from './corrections-reports.ts';
 import { meshDeltaKey } from './corrections-mesh.ts';
+import { validMeshPath } from './correction-writers-source.ts';
 import { checkMeshResult, meshDeltaArtifact } from './correction-writers-mesh.ts';
 import { applyMeshEdits, type MeshEditAct, type MeshEditEntry, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
 import type { JsonObject } from './templates.ts';
@@ -32,7 +34,7 @@ export function meshDeltaEntries(act: BatchAct, meshDeltaRefusal: Reject): Map<s
 }
 
 function validateResult(result: MeshEditResult, reject: Reject): void {
-  if (!result?.input || typeof result.input.rig !== 'string') reject('expected a Parts result and its input rig');
+  if (!result?.input || !validMeshPath(result.input.rig)) reject('expected a Parts result and its input rig');
   if (result.status === 'superseded') {
     if (!result.problem) reject('expected the Parts superseded problem');
     return;
@@ -40,8 +42,8 @@ function validateResult(result: MeshEditResult, reject: Reject): void {
   if ((result.status !== 'applied' && result.status !== 'replayed') || !result.provenance || !Array.isArray(result.written)) {
     reject('expected an applied or replayed Parts result with provenance and written files');
   }
-  if (result.status === 'applied' && typeof result.input.out !== 'string') reject('expected a Parts revision path');
-  for (const path of result.written) if (typeof path !== 'string') reject('expected a literal Parts written path');
+  if (result.status === 'applied' && !validMeshPath(result.input.out)) reject('expected a Parts revision path');
+  for (const path of result.written) if (!validMeshPath(path)) reject('expected a literal Parts written path');
 }
 
 /** Bind a complete ordered batch before the caller checks stage eligibility and publishes it. */
@@ -61,8 +63,9 @@ export function bindMeshBatch(
     const entry = entries[index]!;
     const artifact = meshDeltaArtifact(act, entry);
     const key = meshDeltaKey(artifact);
+    const prior = known.get(key);
     const checked = checkMeshResult(result, {
-      dir, act, entry, artifact, on, prior: known.get(key), chainedRig, meshDeltaRefusal, correctionBinding,
+      dir, act, entry, artifact, on, prior, chainedRig, meshDeltaRefusal, correctionBinding,
     });
     chainedRig = checked.rig;
     if (checked.status === 'superseded') {
@@ -70,6 +73,9 @@ export function bindMeshBatch(
       continue;
     }
     if (checked.status === 'replayed') {
+      // A replay appends nothing, so it would otherwise skip the writer's validation of retained bytes.
+      if (!prior) return meshDeltaRefusal('exact replay needs a recorded Parts result');
+      validateMeshDeltaOutcome(dir, prior, artifact, now);
       returned.push({ status: 'replayed', code: null, object: null });
       continue;
     }

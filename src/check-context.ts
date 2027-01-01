@@ -8,14 +8,8 @@ import type { FeedbackSummary } from './feedback.ts';
 import { stageIndex } from './stages.ts';
 import type { Json, JsonObject } from './templates.ts';
 
-export interface Finding {
-  readonly code: string;
-  /** The object refused, as a path into project.json: `interview.waypoints[bones].guide`, `plan.steps[assemble]`, `signoffs[2]`, `stage`. */
-  readonly path: string;
-  readonly message: string;
-  /** When present, use this finding-specific remedy in next instead of the code catalogue. */
-  readonly remedy?: string;
-}
+import type { Finding } from './finding.ts';
+export type { Finding } from './finding.ts';
 
 export interface CheckReport {
   readonly ok: boolean;

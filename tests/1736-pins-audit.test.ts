@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { COLLECTION_STAGE_VALUES } from '../src/collection.ts';
 import {
   assertPartsCliArgs, assertPartsReadDraft, decodePartsRead, PARTS_CLI_RECEIPT,
   partsReadFindings, partsVerdictNames,
@@ -52,13 +53,14 @@ test('one legacy pin for constructor verifies with archived output and an ordina
   expect(check()).toMatchObject({ ok: true, pins_checked: 1, refusals: [] });
 });
 
-test('a second numbered pin for the same member cannot disappear behind its valid first pin', () => {
-  const { pin, version, record, check } = collection();
-  record.versions = [{ ...version, pins: [pin, pin] }];
-  expect(check().refusals).toEqual([{
-    code: 'PIN_MALFORMED', path: 'versions[n=1].pins[1]',
-    message: 'versions[n=1].pins[1] (member): duplicate pin for a member. Restore a single verified pin for this member or record a new collection pin.',
-  }]);
+test('the first numbered pin determines whether the member is stale', () => {
+  const { file, pin, memberFile, record, version, check } = collection();
+  writeFileSync(memberFile, json({ versions: [{ n: 1, outputs: [file] }] }));
+  const pins = [{ ...pin, version: 1 }, { ...pin, version: 2 }];
+  const bytes = () => json({ ...record, stage_values: COLLECTION_STAGE_VALUES, versions: [{ ...version, pins }] });
+  expect(check(bytes())).toMatchObject({ ok: true, refusals: [], warnings: [] });
+  pins.reverse();
+  expect(check(bytes()).refusals).toEqual([expect.objectContaining({ code: 'PIN_STALE', path: 'members[member]' })]);
 });
 
 test('a checked collection version cannot share its number with another entry', () => {

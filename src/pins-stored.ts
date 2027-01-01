@@ -73,11 +73,10 @@ export function readPins(raw: Json | undefined, version: number, currentMembers:
   const seen = new Set<string>();
   asArray(raw).forEach((p, index) => {
     const member = isObject(p) ? asString(p.member) : null;
-    if (member !== null) {
+    if (member !== null && currentMembers.has(member)) {
       if (seen.has(member)) {
         const path = `versions[n=${version}].pins[${index}]`;
-        const kind = currentMembers.has(member) ? 'a member with a current-rig pin' : 'a member';
-        refusals.push({ code: 'PIN_MALFORMED', path, message: `${path} (${member}): duplicate pin for ${kind}. Restore a single verified pin for this member or record a new collection pin.` });
+        refusals.push({ code: 'PIN_MALFORMED', path, message: `${path} (${member}): duplicate pin for a member with a current-rig pin. Restore a single verified pin for this member or record a new collection pin.` });
         return;
       }
       seen.add(member);

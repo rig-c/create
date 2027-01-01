@@ -22,28 +22,11 @@ import {
 } from './check-context.ts';
 import { collectSignoffs, signed, latestSignoff, checkpointStages } from './check-signoffs.ts';
 import { classify, answered, itemFor, compositionOnlyPostQuestions } from './check-interview.ts';
+import { appearanceBarFinding } from './check-stage-plan-appearance.ts';
+import { draftOrderFinding, firstPlanAnswerDate } from './check-stage-plan-chronology.ts';
 
-/** Heuristic only: these phrases name appearance calls, not measured step readings. */
-export const APPEARANCE_IN_MOTION_PHRASES = [
-  'perceived jiggle',
-  'perceived motion',
-  'looks right in the loop',
-  'looks right in loop',
-  'looks natural in motion',
-  'natural motion',
-  'smooth motion',
-  'visible at 1x',
-  'seen at 1x',
-] as const;
-
-/** Numeric prose only: commands/URLs and viewing scales such as 1x are not readings. */
-function hasNumericReading(bar: string): boolean {
-  const prose = bar.replace(/`[^`]*`/g, ' ').replace(/https?:\/\/\S+/g, ' ');
-  const number = String.raw`[+-]?(?:\d+(?:\.\d+)?|\.\d+)`;
-  const unit = String.raw`(?:px|pixels?|mm|cm|m|deg|degrees?|rad|radians?|ms|s|seconds?|frames?|world units?|units?)\b|[%°]`;
-  return new RegExp(String.raw`(?<![\w.])${number}\s*(?:${unit})`, 'i').test(prose)
-    || new RegExp(String.raw`(?:<=|>=|<|>|=|≤|≥)\s*${number}(?![\w.])|(?<![\w.])${number}\s*(?:<=|>=|<|>|=|≤|≥)`).test(prose);
-}
+export { APPEARANCE_IN_MOTION_PHRASES } from './check-stage-plan-appearance.ts';
+export { PLAN_STEP_ANSWER_SINCE } from './check-stage-plan-chronology.ts';
 
 /** Warning-only wording lint; it cannot watch motion or certify a numeric clause. */
 export function appearanceBarWarnings(project: JsonObject, now = Date.now()): Finding[] {
@@ -51,16 +34,8 @@ export function appearanceBarWarnings(project: JsonObject, now = Date.now()): Fi
   const warnings: Finding[] = [];
   for (const raw of asArray(plan.steps)) {
     if (!isObject(raw) || typeof raw.id !== 'string' || (raw.phase !== 'rig' && raw.phase !== 'post') || typeof raw.bar !== 'string') continue;
-    const bar = effectiveBar(project, raw, now);
-    const text = bar.toLowerCase().replace(/\s+/g, ' ');
-    const phrase = APPEARANCE_IN_MOTION_PHRASES.find((p) => new RegExp(String.raw`\b${p}\b`).test(text));
-    if (phrase === undefined || hasNumericReading(bar)) continue;
-    const path = `plan.steps[${raw.id}].bar`;
-    const review = raw.phase === 'rig' ? 'rig-review' : 'direction-review';
-    warnings.push({
-      code: 'STEP_APPEARANCE_REVIEW', path,
-      message: `${path}: "${phrase}" has no numeric reading; move the appearance call to a person's ${review}, with the step's measured readings as context (docs/INTERVIEW.md § Appearance belongs to a person's review)`,
-    });
+    const finding = appearanceBarFinding(raw.id, raw.phase, effectiveBar(project, raw, now));
+    if (finding) warnings.push(finding);
   }
   return warnings;
 }
@@ -81,8 +56,6 @@ export function isCurrentPathProject(project: JsonObject, items: readonly Item[]
 
 const curStageIndex = (ctx: Ctx): number => stageIndex(ctx.effectiveStage);
 
-export const PLAN_STEP_ANSWER_SINCE = '2026-11-22T00:00:00Z';
-
 export function priorPlanAnswerDates(item: Item): number[] {
   return asArray(item.record.history).flatMap(raw => {
     const state = classify(raw, { collection: null });
@@ -102,35 +75,22 @@ function checkPlanAnswerOrder(ctx: Ctx, step: Step, restsOn: string[], approval:
     const currentAt = time(state.answer.at);
     // On the current path check still enforces answer-before-draft. A later pick
     // prompts replanning at next and direction write without invalidating stored work.
-    const at = currentPath ? Math.min(currentAt, ...priorPlanAnswerDates(item)) : currentAt;
-    if (Number.isFinite(at) && (!latest || at > latest.at)) latest = { path: item.path, at, historical: at < currentAt };
+    const at = currentPath ? firstPlanAnswerDate(currentAt, priorPlanAnswerDates(item)) : currentAt;
+    if (Number.isFinite(at) && (!latest || at > latest.at)) latest = { path: item.path, at, historical: at !== currentAt };
   }
   if (!latest) return;
   const stamp = time(step.record.drafted_at);
   const revision = previousEdit?.action === 'revised' ? time(previousEdit.at) : NaN;
   const plan = isObject(ctx.project.plan) ? ctx.project.plan : undefined;
   const rigging = approval === 'rigging-interview' ? time(plan?.rigging_drafted_at) : NaN;
-  const known = Number.isFinite(stamp) ? stamp : revision;
-  const at = Number.isFinite(known) ? known : rigging;
-  if (Number.isFinite(known) && at >= latest.at) return;
-  const proof = Number.isFinite(stamp) ? `${step.path}.drafted_at`
-    : Number.isFinite(revision) ? 'last same-id plan.replaced revision'
-    : 'plan.rigging_drafted_at (latest rigging plan edit)';
-  const basis = `${latest.path}${latest.historical ? ' first recorded answer at' : '.at'} ${new Date(latest.at).toISOString()}`;
+  const finding = draftOrderFinding(step.path, latest, { stamp, revision, rigging });
+  if (!finding) return;
   const remedy = planStepCompleted(ctx.project, step.record)
     ? `review the recorded answer, ${!currentPath && completedPlanStepNeedsAmendment(ctx.project, step.record, now)
       ? `record an owner amendment at ${approval} or earlier after completion, ` : ''}then use plan replace ${step.id} with the same phase and the reviewed definition`
     : `record the answer, then use plan revise ${step.id}`;
-  if (at < latest.at) {
-    const findings = latest.at >= Date.parse(PLAN_STEP_ANSWER_SINCE) ? ctx.refusals : ctx.warnings;
-    findings.push({ code: 'PLAN_STEP_PREDATES_ANSWER', path: step.path,
-      message: `${step.path}: ${proof} at ${new Date(at).toISOString()} precedes ${basis}; ${remedy}` });
-  } else {
-    const evidence = Number.isFinite(rigging) ? `${proof} at ${new Date(rigging).toISOString()} does not date this step`
-      : 'no per-step draft or revision date is recorded';
-    ctx.warnings.push({ code: 'PLAN_STEP_DRAFT_DATE_UNKNOWN', path: step.path,
-      message: `${step.path}: ${evidence} to compare with ${basis}; ${remedy}` });
-  }
+  const { warning, code, message } = finding;
+  (warning ? ctx.warnings : ctx.refusals).push({ code, path: step.path, message: `${message}; ${remedy}` });
 }
 
 export function checkPlanSteps(ctx: Ctx, replaced: JsonObject[], now: number, currentPath: boolean, planSigned: boolean): void {

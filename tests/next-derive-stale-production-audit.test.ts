@@ -91,14 +91,14 @@ test.each(reportMutations)('#1739 RED rejects a green-looking staged check with 
   const { put, report, move } = stagedFixture();
   put(REPORT, mutate(JSON.stringify(report)));
   expect(move()).toMatchObject({ command: null,
-    act: `RECORD_RUN_INVALID: ${REPORT} must contain unambiguous UTF-8 JSON with finite numbers. Supply and verify the staged assemble and its green check before replacing current.parts.` });
+    act: `PARTS_CHECK_UNREAD: ${REPORT}.path: ${REPORT} is not a JSON object; run rig-parts check-parts --parts <assembled dir> --out <project>/evidence and advance with --parts-check evidence/parts-check.json --parts <assembled dir>; a clone does not carry derived/, outputs/ or scratch/, and every later check rereads the bound report` });
 });
 
 test.each(['missing\0file', 'missing\ud800file'])('#1739 RED rejects a staged check claiming an unrepresentable path is absent (%j)', path => {
   const { put, report, move } = stagedFixture();
   put(REPORT, JSON.stringify({ ...report, inputs: [...report.inputs, { path, status: 'absent', sha256: null }] }));
   expect(move()).toMatchObject({ command: null,
-    act: `RECORD_RUN_INVALID: ${REPORT}.inputs names a nonliteral file ${JSON.stringify(path)}. Supply and verify the staged assemble and its green check before replacing current.parts.` });
+    act: `PARTS_CHECK_INVALID: ${REPORT}: ${REPORT}: inputs[1].path must be a unique relative POSIX path; record the report through advance; run rig-parts check-parts --parts <assembled dir> --out <project>/evidence and advance with --parts-check evidence/parts-check.json --parts <assembled dir>; a clone does not carry derived/, outputs/ or scratch/, and every later check rereads the bound report` });
 });
 
 test('staged recovery retains the Parts check failure diagnostic', () => {

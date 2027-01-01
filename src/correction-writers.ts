@@ -2,14 +2,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import { readReview, selectedReviewFeedback, ReviewReadError, type ReviewReadRunner } from './review-read.ts';
 import { DIRECTION_CORRECTION_SPEC, DirectionError } from './direction.ts';
-import { mkdtempSync, rmSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { lstatSync } from './check-reads.ts';
 import { asArray, checkProject, collectSignoffs, isObject, type Finding } from './check.ts';
 import { legacyViewSince } from './correction-legacy-view.ts';
-import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionHash, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, meshDeltaKey, validateCorrectionIdentity, versionRecord } from './corrections.ts';
+import { CORRECTIONS_SPEC, CORRECTION_SPEC, CORRECTION_VIEW_STAMP, CORRECTION_STAGES, CorrectionError, checkCorrections, correctionApplied, correctionCheckCoverage, correctionApprovalFindings, currentDirectionIdentity, feedbackPackageInput, correctionBinding, correctionBytes, correctionFinding, correctionIsLive, correctionJson, correctionsAdopted, isLegacyCorrectionIdentity, validateCorrectionIdentity, versionRecord } from './corrections.ts';
 import { treeFiles } from './current.ts';
-import { readProject } from './feedback.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { assertDraftHasRig, draftRigDirectory } from './draft-layout.ts';
 import { checkReviewPackages } from './review-package.ts';
@@ -21,14 +18,17 @@ import { readVerbatim } from './record-input.ts';
 import { collectReopens, liveSignoff } from './reopen.ts';
 import { refuse, USAGE_EXIT } from './refusal.ts';
 import { baselineOf, newFindings } from './refusal-baseline.ts';
-import { applyMeshEdits, isMeshEditAct, type MeshEditAct, type MeshEditEntry, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
+import { applyMeshEdits, isMeshEditAct, type MeshEditAct, type MeshEditPaths, type MeshEditResult } from './mesh-edit.ts';
 import type { JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
 import { afterWriteTime } from './write-time.ts';
-import { parseCorrectionOptions, usage } from './correction-writers-options.ts';
+import { usage } from './correction-writers-options.ts';
 import { collectCorrectionBoundPaths, replaceCorrectionRecord } from './correction-writers-files.ts';
-import { checkMeshResult, meshDeltaArtifact } from './correction-writers-mesh.ts';
+import { meshDeltaArtifact } from './correction-writers-mesh.ts';
+import { bindMeshBatch, meshDeltaEntries, stageMeshBatch, type MeshDeltaCorrectionResult } from './correction-writers-batch.ts';
+import { correctionOptions, correctionProject } from './correction-writers-input.ts';
 
+export type { MeshDeltaCorrectionResult } from './correction-writers-batch.ts';
 export { CORRECTION_HELP } from './correction-writers-options.ts';
 
 function objects(v: JsonObject[string]): JsonObject[] { return asArray(v).filter(isObject); }
@@ -82,7 +82,7 @@ function save(dir: string, file: string, beforeBytes: string, original: JsonObje
   const fresh = newFindings(baselineOf(checkProject(dir,original,{now})),checkProject(dir,next,{now}).refusals)[0];
   if (fresh) refuse(fresh.code,fresh.message);
   // Refuse concurrent record replacement rather than overwriting another writer.
-  if (correctionBytes(dir,'project.json').toString('utf8') !== beforeBytes) refuse('CORRECTION_SOURCE','project.json: changed during capture; retry against the current record');
+  if (!correctionBytes(dir,'project.json').equals(Buffer.from(beforeBytes, 'utf8'))) refuse('CORRECTION_SOURCE','project.json: changed during capture; retry against the current record');
   const bound = eligibleBoundPaths(assets.map(p => relative(dir, resolve(dir, p)).split(sep).join('/')));
   assertCleanProjectStep(dir, ['project.json']);
   assertCleanProjectStep(dir, bound, true);
@@ -108,15 +108,11 @@ type ReviewMeshAct = MeshReviewVerdictAct | DraftMeshVerdictAct | CommentMeshAct
 type StagedMeshAct = MeshDeltaCorrectionAct | DraftMeshVerdictAct | CommentMeshAct;
 
 export function assertNewReviewMeshCorrectionAllowed(act: ReviewMeshAct, now: number): void {
+  if (!Number.isFinite(now)) meshDeltaRefusal('expected a finite write time');
   if (now >= legacyViewSince && isLegacyCorrectionIdentity(act.source.selector)) {
     refuseLegacyViewEdit('project.json.review_acts.source.selector');
   }
 }
-
-export type MeshDeltaCorrectionResult =
-  | { status: 'applied'; code: null; object: null; correction: JsonObject }
-  | { status: 'replayed'; code: null; object: null }
-  | { status: 'superseded'; code: string; object: string; detail: string };
 
 function meshDeltaRefusal(detail: string): never {
   const finding = correctionFinding('CORRECTION_MESH_DELTA_INVALID', 'corrections', detail);
@@ -126,9 +122,9 @@ function meshDeltaRefusal(detail: string): never {
 function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, now: number): JsonObject {
   if (!correctionsAdopted(project)) refuse('CORRECTION_CONTRACT_INVALID', 'corrections_contract: adopt corrections explicitly first');
   // A comment's mesh carrier needs no verdict (#982); it still binds a retained rig or draft.
-  const selectorKind = (act.source.selector as { kind?: unknown } | null | undefined)?.kind;
-  if (!isMeshEditAct(act) || !['rig', 'draft'].includes(String(selectorKind))
-    || !Number.isFinite(Date.parse(act.at))) {
+  const selectorKind = act?.source?.selector?.kind;
+  if (!act?.value || !isMeshEditAct(act) || selectorKind !== 'rig' && selectorKind !== 'draft'
+    || !Number.isFinite(now) || typeof act.at !== 'string' || !Number.isFinite(Date.parse(act.at))) {
     return meshDeltaRefusal('expected a finalized act@8 mesh edit or act@10 mesh carrier for a retained rig or draft; publish the rig or draft and send the edit there');
   }
   const future = afterWriteTime('act.at', act.at, now);
@@ -141,60 +137,15 @@ function meshDeltaSource(dir: string, project: JsonObject, act: StagedMeshAct, n
   return on;
 }
 
-function meshDeltaEntries(act: StagedMeshAct): Map<string, MeshEditEntry> {
-  const entries = new Map<string, MeshEditEntry>();
-  for (const entry of act.value.meshEdits) {
-    const key = meshDeltaKey(meshDeltaArtifact(act, entry));
-    const existing = entries.get(key);
-    if (existing && !isDeepStrictEqual(existing, entry)) return meshDeltaRefusal('the same act and attachment carry conflicting mesh edits');
-    entries.set(key, entry);
-  }
-  return entries;
-}
-
 function collectMeshDeltaCorrections(
   dir: string, project: JsonObject, act: StagedMeshAct, on: JsonObject,
   results: readonly MeshEditResult[], now: number, review?: ReviewMeshAct,
 ): { appended: JsonObject[]; returned: MeshDeltaCorrectionResult[] } {
-  const entries = [...meshDeltaEntries(act).values()];
-  if (results.length !== entries.length) return meshDeltaRefusal('expected one ordered Parts result for each unique act attachment');
-  const records = objects(project.corrections);
-  const known = new Map(records.filter(r => isObject(r.artifact) && r.artifact.kind === 'mesh-delta')
-    .map(r => [meshDeltaKey(r.artifact as JsonObject), r]));
-  const appended: JsonObject[] = [];
-  const returned: MeshDeltaCorrectionResult[] = [];
   const commentAct = review?.schema === 'rig-review/act@10' ? review : undefined;
   const verdict = review && review.schema !== 'rig-review/act@10' ? reviewActVerdict(review)
     : commentAct ? { by: reviewActBy(commentAct), verbatim: reviewActVerbatim(commentAct), source: commentSource(commentAct) } : null;
   const comment = verdict ? String(verdict.verbatim) : act.value.comments?.map(item => item.text).join('\n\n');
-  let chainedRig: string | undefined;
-  for (const [index, result] of results.entries()) {
-    const entry = entries[index]!;
-    const artifact = meshDeltaArtifact(act, entry);
-    const key = meshDeltaKey(artifact);
-    const checked = checkMeshResult(result, {
-      dir, act, entry, artifact, on, prior: known.get(key), chainedRig, meshDeltaRefusal, correctionBinding,
-    });
-    chainedRig = checked.rig;
-    if (checked.status === 'superseded') {
-      returned.push({ status: 'superseded', ...checked.problem });
-      continue;
-    }
-    if (checked.status === 'replayed') {
-      returned.push({ status: 'replayed', code: null, object: null });
-      continue;
-    }
-    const { revision, written, provenance } = checked;
-    const record: JsonObject = {
-      schema: CORRECTION_SPEC, id: `mesh-${correctionHash(Buffer.from(key)).slice(0, 59)}`, path: 'made',
-      by: verdict?.by ?? 'user', at: act.at, verbatim: comment?.trim() ? comment : null, stage: 'rig-review', on, artifact,
-      ...(verdict ? { source: verdict.source } : {}),
-      resolves: null, closure: { by: 'agent', at: new Date(now).toISOString(), reasoning: 'Applied the finalized Review mesh edit through Parts.' },
-      outcome: { kind: 'mesh-delta', revision, code: null, object: null, provenance: structuredClone(provenance), written },
-    };
-    appended.push(record);
-    returned.push({ status: 'applied', code: null, object: null, correction: record });
-  }
+  const { appended, returned } = bindMeshBatch(dir, objects(project.corrections), act, on, results, now, verdict, comment, meshDeltaRefusal);
   if (appended.length) {
     openStage(project, 'rig-review');
     if (appended.some(record => !correctionIsLive(project, record))) return meshDeltaRefusal('the act predates the live rig-review');
@@ -210,6 +161,14 @@ function rethrowCorrectionError(error: unknown): never {
   throw error;
 }
 
+function saveMeshBatch(dir: string, before: Buffer, project: JsonObject, appended: JsonObject[], now: number, actId: string): void {
+  if (!appended.length) return;
+  const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(actId)} (`,
+    appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
+  save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
+    { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
+}
+
 /** Atomically append the completed outcomes from one already-applied act. */
 export function recordMeshDeltaCorrections(
   projectDir: string, act: MeshDeltaCorrectionAct, results: readonly MeshEditResult[], now: number,
@@ -218,16 +177,12 @@ export function recordMeshDeltaCorrections(
   try {
     const before = correctionBytes(dir, 'project.json');
     const project = correctionJson(before);
-    if (now >= legacyViewSince && isLegacyCorrectionIdentity(act.source.selector)
-      && results.some(result => result.status === 'applied')) refuseLegacyViewEdit('project.json.corrections');
+    if (!Array.isArray(results)) return meshDeltaRefusal('expected an ordered Parts result list');
+    if (now >= legacyViewSince && isLegacyCorrectionIdentity(act?.source?.selector)
+      && results.some(result => result?.status === 'applied')) refuseLegacyViewEdit('project.json.corrections');
     const on = meshDeltaSource(dir, project, act, now);
     const { appended, returned } = collectMeshDeltaCorrections(dir, project, act, on, results, now);
-    if (appended.length) {
-      const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(act.actId)} (`,
-        appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
-      save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
-        { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
-    }
+    saveMeshBatch(dir, before, project, appended, now, act.actId);
     return returned;
   } catch (error) { return rethrowCorrectionError(error); }
 }
@@ -237,20 +192,9 @@ function stageMeshDeltaCorrections(
   now: number, review?: ReviewMeshAct,
 ): { appended: JsonObject[]; returned: MeshDeltaCorrectionResult[]; discard: () => void } {
   const on = meshDeltaSource(dir, original, act, now);
-  meshDeltaEntries(act);
-  const derived = join(dir, 'derived');
-  if (!lstatSync(derived).isDirectory()) return meshDeltaRefusal('derived must be a retained project directory');
-  const root = mkdtempSync(join(derived, 'mesh-delta-'));
-  const discard = () => rmSync(root, { force: true, recursive: true });
-  try {
-    const results = applyMeshEdits(dir, act as MeshEditAct, (_entry, prior) => ({
-      rig: resolve(dir, paths.rig), config: resolve(dir, paths.config), parts: resolve(dir, paths.parts),
-      out: join(root, String(prior.length + 1)),
-    }));
-    const collected = collectMeshDeltaCorrections(dir, original, act, on, results, now, review);
-    if (!collected.appended.length) discard();
-    return { ...collected, discard };
-  } catch (error) { discard(); throw error; }
+  meshDeltaEntries(act, meshDeltaRefusal);
+  return stageMeshBatch(dir, act as MeshEditAct, paths, meshDeltaRefusal,
+    results => collectMeshDeltaCorrections(dir, original, act, on, results, now, review));
 }
 
 /** Apply against the displayed package and stage the correction records in the verdict's pending write. */
@@ -298,7 +242,7 @@ function replayLegacyMeshDeltaCorrections(
 ): readonly MeshDeltaCorrectionResult[] {
   const path = 'project.json.corrections';
   const on = meshDeltaSource(dir, project, act, now);
-  const entries = meshDeltaEntries(act);
+  const entries = meshDeltaEntries(act, meshDeltaRefusal);
   const rig = resolve(dir, paths.rig);
   const corrections = asArray(project.corrections);
   const chain = corrections.flatMap((record, index) => isObject(record) && isDeepStrictEqual(record.on, on)
@@ -339,18 +283,13 @@ export function applyMeshDeltaCorrections(
   const dir = resolve(projectDir);
   const before = correctionBytes(dir, 'project.json');
   const project = correctionJson(before);
-  if (now >= legacyViewSince && isLegacyCorrectionIdentity(act.source.selector)) {
+  if (now >= legacyViewSince && isLegacyCorrectionIdentity(act?.source?.selector)) {
     try { return replayLegacyMeshDeltaCorrections(dir, project, act, paths, now); }
     catch (error) { return rethrowCorrectionError(error); }
   }
   const { appended, returned, discard } = stageMeshDeltaCorrections(dir, project, act, paths, now);
   try {
-    if (appended.length) {
-      const subject = toolListSubject('correction', `mesh-delta ${shortHistoryId(act.actId)} (`,
-        appended.map(row => String((row.artifact as JsonObject).attachment)), ')');
-      save(dir, join(dir, 'project.json'), before.toString('utf8'), project,
-        { ...project, corrections: [...asArray(project.corrections), ...appended] }, now, subject);
-    }
+    saveMeshBatch(dir, before, project, appended, now, act.actId);
   } catch (error) { discard(); return rethrowCorrectionError(error); }
   return returned;
 }
@@ -359,11 +298,11 @@ export function correctionCommand(args: string[], now: number, runner?: ReviewRe
   try { return command(args,now,runner); } catch(e) { if(e instanceof ReviewReadError) refuse(e.code,e.message); if(e instanceof DirectionError) refuse(e.code,e.message); if(e instanceof CorrectionError) { const f=correctionFinding(e.code,'corrections',e.message);refuse(f.code,f.message); } throw e; }
 }
 function command(args:string[],now:number,runner?:ReviewReadRunner): {stdout:string;exit:number;stderr?:string} {
-  const { action, opts, positional, json, dir } = parseCorrectionOptions(args);
-  readProject(dir);
+  const { action, opts, positional, json, dir } = correctionOptions(args, now);
+  correctionProject(dir);
   const release=acquireBoundJobWrite(dir,undefined,true);
   try {
-  const {file,project}=readProject(dir);const originalBytes=correctionBytes(dir,'project.json').toString('utf8');const next=structuredClone(project);const at=new Date(now).toISOString();
+  const {file,project,bytes}=correctionProject(dir);const originalBytes=bytes.toString('utf8');const next=structuredClone(project);const at=new Date(now).toISOString();
   if(action==='--adopt') {
     if (next.corrections_contract !== undefined) {
       const invalid=localValidation(dir,next,now)[0];if(invalid)refuse(invalid.code,invalid.message);

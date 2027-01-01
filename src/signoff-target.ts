@@ -1,83 +1,32 @@
-import { acceptedReviewVerdict, readVersions } from './review.ts';
-import { checkFigureMask } from './figure-mask.ts';
 /** Review signatures bind a current output or a numbered review and its retained inputs. */
-import { createHash } from 'node:crypto';
-import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { lstatSync, realpathSync } from './check-reads.ts';
 import { asArray, collectSignoffs, isObject, type Finding } from './check.ts';
-import { currentDirectionRun, currentHash, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, isRunRecordFile, outputRoot, treeFiles } from './current.ts';
+import { currentDirectionRun, currentOutputSupersedesSignoff, currentPartsRun, currentRecordHash, currentRigRun, currentShapeFindings, hasNumberedOutputs, isRunRecordFile, outputRoot, outputSetHash, treeFiles } from './current.ts';
 import { directionBinding } from './direction.ts';
-import { isPublicationTime } from './job-outbox.ts';
 import { assembleOnlyDraftTarget, assembleOnlyVersionFinding, assertDraftHasRig, draftRigRequired, isAssembleOnlyDraft } from './draft-layout.ts';
-import { collectReopens, liveSignoff } from './reopen.ts';
-import { checkReviewPackages } from './review-package.ts';
+import { checkFigureMask } from './figure-mask.ts';
+import { isPublicationTime } from './job-outbox.ts';
 import { OWNER_CHAT_SOURCE, ownerChatAuthorityFinding, ownerChatFinding } from './owner-chat.ts';
 import { withProjectRestore } from './project-carry.ts';
-import { refuse, Refusal, USAGE_EXIT } from './refusal.ts';
+import { refuse, Refusal } from './refusal.ts';
+import { collectReopens, liveSignoff } from './reopen.ts';
 import { SIGNOFF_TARGET_KINDS } from './review-act.ts';
-import { sorted } from './step-hash.ts';
+import { checkReviewPackages } from './review-package.ts';
+import { readVersions } from './review.ts';
 import { signoffPairFinding } from './signoff-pair.ts';
+import { currentRemedy, hex64, literalOutputDirectory, outputSetDrift, selectCurrentSignoffTarget, signoffTargetFormat, validateCurrentSignoffTarget, type CurrentTargetKind } from './signoff-target-current.ts';
+import { checkNumberedSignoffTarget, selectNumberedSignoffTarget } from './signoff-target-numbered.ts';
 import { assertRecordedCurrentPartsStructure, retainedCurrentPartsStructure } from './structure.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
+
+export { isCurrentPartsSignoff, signoffTargetFormat } from './signoff-target-current.ts';
+export { outputsHash, reviewPackageHash } from './signoff-target-numbered.ts';
 
 export const SIGNOFF_TARGET_SINCE = '2026-11-06T00:00:00Z';
 export const SIGNOFF_PARTS_PUBLICATION_SINCE = '2026-12-04T12:00:00Z';
 
-export function outputsHash(outputs: Json[]): string {
-  return createHash('sha256').update(JSON.stringify(sorted(outputs))).digest('hex');
-}
-
-export function reviewPackageHash(record: JsonObject): string {
-  return createHash('sha256').update(JSON.stringify(sorted({ config: record.config, files: record.files }))).digest('hex');
-}
-
-const isSha256 = (value: Json | undefined): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-
-function validBinding(value: Json | undefined): value is JsonObject {
-  return isObject(value) && typeof value.path === 'string' && value.path.length > 0 && isSha256(value.sha256);
-}
-
-type CurrentTargetKind = 'parts' | 'rig' | 'direction';
-
-export function signoffTargetFormat(target: Json | undefined): 'current' | 'numbered' | 'mixed' | undefined {
-  if (!isObject(target)) return;
-  const numbered = 'version' in target || 'verdict' in target;
-  if ('subject' in target || 'record_sha256' in target || 'files_sha256' in target) return numbered ? 'mixed' : 'current';
-  if (numbered) return 'numbered';
-}
-
-/** Parts receipts are historical evidence unless the signature explicitly selects current.parts. */
-export function isCurrentPartsSignoff(signoff: JsonObject): boolean {
-  return signoff.stage === 'parts-review' && isObject(signoff.target) && signoff.target.subject === 'current.parts';
-}
-
-/** Explain an output hash mismatch using only the literal output tree and the recorded inventory. */
-function outputSetDrift(dir: string, root: string, node: JsonObject): string | undefined {
-  try {
-    const path = join(dir, root);
-    if (!lstatSync(path).isDirectory() || realpathSync(path) !== join(realpathSync(dir), root)) return;
-    const actual = new Map(treeFiles(dir, root).filter(file => !isRunRecordFile(file.path))
-      .map(file => [file.path, file.sha256]));
-    const changed: string[] = [];
-    const missing: string[] = [];
-    for (const file of asArray(node.files).filter(isObject)) {
-      const name = String(file.path);
-      if (isRunRecordFile(name)) continue;
-      const sha = actual.get(name);
-      if (sha === undefined) missing.push(name);
-      else if (sha !== file.sha256) changed.push(name);
-      actual.delete(name);
-    }
-    const differences = [
-      ['changed recorded files', changed],
-      ['missing recorded files', missing],
-      ['extra files', [...actual.keys()]],
-    ] as const;
-    const details = differences.filter(([, paths]) => paths.length > 0)
-      .map(([label, paths]) => `${label} [${paths.map(path => JSON.stringify(path)).join(', ')}]`);
-    if (details.length) return `${root} output set drifted (${details.join(', ')})`;
-  } catch { /* Keep the existing mismatch finding if the output tree cannot be inventoried. */ }
+function reviewTargetKind(stage: string): 'rig' | 'post' | undefined {
+  return Object.hasOwn(SIGNOFF_TARGET_KINDS, stage) ? SIGNOFF_TARGET_KINDS[stage] : undefined;
 }
 
 export function currentTargetFor(dir: string, project: JsonObject, kind: CurrentTargetKind, signedAt?: number) {
@@ -87,12 +36,15 @@ export function currentTargetFor(dir: string, project: JsonObject, kind: Current
   if (node === undefined) throw Error(`${subject} is missing`);
   const problem = currentShapeFindings(kind, node)[0];
   if (problem) throw Error(`${problem.path} is malformed`);
-  if (!isObject(node) || !isSha256(node.files_sha256)) throw Error(`${subject}.files_sha256 is malformed`);
+  if (!isObject(node) || !hex64(node.files_sha256)) throw Error(`${subject}.files_sha256 is malformed`);
   if (signedAt !== undefined && !(Date.parse(String(node.at)) <= signedAt)) throw Error(`${subject} was recorded after the signing time or the signing time is invalid`);
   const root = outputRoot(kind);
-  if (currentHash(dir, root) !== node.files_sha256) {
-    throw Error(outputSetDrift(dir, root, node) ?? `${root} is missing or differs from ${subject}.files_sha256`);
-  }
+  const missingOrChanged = `${root} is missing or differs from ${subject}.files_sha256`;
+  if (!literalOutputDirectory(dir, root)) throw Error(missingOrChanged);
+  let files: ReturnType<typeof treeFiles>;
+  try { files = treeFiles(dir, root); }
+  catch { throw Error(missingOrChanged); }
+  if (outputSetHash(files) !== node.files_sha256) throw Error(outputSetDrift(root, node, files, isRunRecordFile) ?? missingOrChanged);
   return { subject, record_sha256: currentRecordHash(node), files_sha256: node.files_sha256 };
 }
 
@@ -115,45 +67,19 @@ export function currentSignoffTimingFinding(dir: string, project: JsonObject, si
     message: `${field}: ${String(signoff.said_at)} is before the signed current.${kind} output's finish ${finish} in ${receipt.path}. Relay approval the owner gave after seeing this output, with the actual --said-at.` };
 }
 
-function currentRemedy(kind: CurrentTargetKind, stage: string): string {
-  return `restore the reviewed current.${kind} record and its outputs or record them with rig-create record ${kind}, then sign ${stage} again`;
-}
-
-function targetFor(dir: string, project: JsonObject, stage: string, version: JsonObject, index: number, verdict: number): JsonObject {
-  const target: JsonObject = { version: version.n, verdict: `versions[${index}].verdicts[${verdict}]` };
-  if (stage === 'rig-review' && version.pre_interview === true) {
-    if (version.outputs_lost !== undefined) throw Error('outputs lost: nothing to bind');
-    if (!Array.isArray(version.outputs) || version.outputs.length === 0) throw Error('outputs missing: nothing to bind');
-    target.outputs = { path: `versions[${index}].outputs`, sha256: outputsHash(version.outputs) };
-  } else if (stage === 'rig-review') {
-    if (!isObject(version.review_package) || !isObject(version.review_package.config) || !Array.isArray(version.review_package.files)) throw Error('review_package missing or malformed');
-    target.review_package = { path: `versions[${index}].review_package`, sha256: reviewPackageHash(version.review_package) };
-  } else {
-    const provenance = isObject(version.provenance) ? version.provenance : {};
-    if (project.direction_contract !== undefined && provenance.direction !== undefined) {
-      if (!validBinding(provenance.direction)) throw Error('direction binding missing or malformed');
-      const actual = directionBinding(dir, provenance.direction.path as string);
-      if (!isDeepStrictEqual(actual, provenance.direction)) throw Error('direction file hash differs from recorded binding');
-      target.direction = actual;
-    } else {
-      if (!validBinding(provenance.config)) throw Error('post config binding missing or malformed');
-      target.post_config = provenance.config;
-    }
-  }
-  return target;
-}
-
 /** Same resolution is used by the reader and by the writer before its commit point. */
 export function checkSignoffTarget(dir: string, project: JsonObject, signoff: JsonObject, path: string, refusals: Finding[], warnings: Finding[]): void {
-  const stage = String(signoff.stage);
+  const stage = signoff.stage;
+  if (typeof stage !== 'string') return;
+  const versionKind = reviewTargetKind(stage);
   const target = signoff.target;
   const format = signoffTargetFormat(target);
   const currentParts = stage === 'parts-review' && (format === 'current' || format === 'mixed'
     || (format === undefined && !hasNumberedOutputs(project) && signoff.source === OWNER_CHAT_SOURCE
       && signoff.draft_id === undefined && signoff.evidence === undefined));
-  if (!currentParts && !(stage in SIGNOFF_TARGET_KINDS)) return;
+  if (!currentParts && versionKind === undefined) return;
   const current = format === 'current' || format === 'mixed' || (format === undefined && project.current !== undefined);
-  const kind = currentParts ? 'parts' : SIGNOFF_TARGET_KINDS[stage] === 'rig' ? 'rig' : 'direction';
+  const kind = currentParts ? 'parts' : versionKind === 'rig' ? 'rig' : 'direction';
   if (!currentParts) {
     const draft = asArray(project.drafts).filter(isObject).find(d => d.id === signoff.draft_id)
       ?? assembleOnlyDraftTarget(project, !current && isObject(target) ? target.version : undefined);
@@ -168,41 +94,19 @@ export function checkSignoffTarget(dir: string, project: JsonObject, signoff: Js
   const historical = current && signoff.checkpoint === null
     && typeof signoff.by === 'string' && typeof signoff.verbatim === 'string'
     && currentOutputSupersedesSignoff(project, kind, signedAt);
-  if (!missing && current) {
+  if (!missing) {
     try {
-      if (!isObject(target) || target.subject !== `current.${kind}` || Object.keys(target).length !== 3
-        || !isSha256(target.record_sha256) || !isSha256(target.files_sha256)) {
-        throw Error(`expected subject current.${kind}, record_sha256 and files_sha256`);
+      if (current) {
+        validateCurrentSignoffTarget(target, signoff, kind, historical, at => currentTargetFor(dir, project, kind, at));
+      } else if (versionKind !== undefined) {
+        const problem = checkNumberedSignoffTarget(dir, project, stage, versionKind, target, path, {
+          assembleOnlyVersionFinding, directionBinding,
+        });
+        if (problem) {
+          refusals.push(problem);
+          return;
+        }
       }
-      if (currentParts && (signoff.draft_id !== undefined || signoff.evidence !== undefined || signoff.checkpoint !== null)) {
-        throw Error('current.parts needs a stage signature without a draft, verdict receipt or checkpoint');
-      }
-      if (!historical) {
-        const expected = currentTargetFor(dir, project, kind, currentParts ? signedAt : undefined);
-        if (target.record_sha256 !== expected.record_sha256) throw Error(`current.${kind} record changed since signing`);
-        if (target.files_sha256 !== expected.files_sha256) throw Error(`current.${kind} output hash differs from the signed target`);
-      }
-    } catch (error) { reason = error instanceof Error ? error.message : String(error); }
-  } else if (!missing) {
-    try {
-      if (!isObject(target) || !Number.isSafeInteger(target.version) || Number(target.version) < 1) throw Error('target version missing or malformed');
-      const versions = asArray(project.versions);
-      const matches = versions.map((v, i) => ({ v, i })).filter(({ v }) => isObject(v) && v.n === target.version);
-      if (matches.length !== 1) throw Error('target version does not exist uniquely');
-      const { v, i } = matches[0] as { v: JsonObject; i: number };
-      const draftProblem = assembleOnlyVersionFinding(dir, project, v, `${path}.target`);
-      if (draftProblem) {
-        refusals.push(draftProblem);
-        return;
-      }
-      if (v.kind !== SIGNOFF_TARGET_KINDS[stage]) throw Error('target version belongs to another stage kind');
-      const match = typeof target.verdict === 'string' ? /^versions\[(\d+)\]\.verdicts\[(\d+)\]$/.exec(target.verdict) : null;
-      if (!match || Number(match[1]) !== i) throw Error('verdict path does not resolve to the target version');
-      const verdictIndex = Number(match[2]);
-      const verdict = asArray(v.verdicts)[verdictIndex];
-      if (!isObject(verdict) || verdictIndex !== acceptedReviewVerdict(v, stage)) throw Error('named verdict is missing, not accepted or belongs to another review stage');
-      const expected = targetFor(dir, project, stage, v, i, verdictIndex);
-      if (!isDeepStrictEqual(target, expected)) throw Error(expected.outputs ? 'outputs changed since signing' : stage === 'rig-review' ? 'review_package changed since signing' : expected.direction ? 'direction changed since signing' : 'post config changed since signing');
     } catch (error) { reason = error instanceof Error ? error.message : String(error); }
   }
   if (!reason) {
@@ -275,65 +179,21 @@ function checkCurrentPartsStructure(dir: string, project: JsonObject, signoff: J
 
 export function selectSignoffTarget(dir: string, project: JsonObject, stage: string, requested?: string): JsonObject | undefined {
   const currentParts = stage === 'parts-review' && project.current !== undefined;
-  if (!currentParts && !(stage in SIGNOFF_TARGET_KINDS)) {
-    if (requested !== undefined) refuse('SIGNOFF_OPTION_INVALID', 'signoffs.target: --version requires rig-review or direction-review; remove --version');
-    return undefined;
+  const versionKind = reviewTargetKind(stage);
+  if (currentParts || (versionKind !== undefined && project.current !== undefined)) {
+    const kind = currentParts ? 'parts' : versionKind === 'rig' ? 'rig' : 'direction';
+    return selectCurrentSignoffTarget(project, kind, stage, requested, outputRoot(kind), () => currentTargetFor(dir, project, kind));
   }
-  const kind: CurrentTargetKind = currentParts ? 'parts' : SIGNOFF_TARGET_KINDS[stage] === 'rig' ? 'rig' : 'direction';
-  if (project.current !== undefined) {
-    const path = `signoffs[${asArray(project.signoffs).length}].target`;
-    if (requested !== undefined) refuse('SIGNOFF_OPTION_INVALID', `${path}: current.${kind} selects the target; remove --version`, USAGE_EXIT);
-    const node = isObject(project.current) ? project.current[kind] : undefined;
-    if (isObject(node) && 'adopted' in node) {
-      const source = kind === 'direction' ? '--direction specs/direction/direction.json' : '--config <rig config>';
-      refuse('SIGNOFF_TARGET_MISSING', `${path}: current.${kind} is an adopted output; rebuild it and run rig-create record ${kind} --from ${outputRoot(kind)} ${source}, then sign ${stage} again`);
-    }
-    try { return currentTargetFor(dir, project, kind); }
-    catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      return refuse('SIGNOFF_TARGET_STALE', `${path}: ${reason}; ${currentRemedy(kind, stage)}`);
-    }
+  if (versionKind !== undefined) {
+    assertDraftHasRig(assembleOnlyDraftTarget(project, requested), 'project.json.signoffs.target');
+    const reopens = collectReopens(project, []);
+    const signed = collectSignoffs(project, []).filter(s => s.stage === stage && liveSignoff(reopens, stage, s.at));
+    // A reopen or amendment can make an accepted rig historical (#243).
+    const history = new Set(stage === 'rig-review' ? readVersions(project).rigs.filter(r => !r.live).map(r => r.n) : []);
+    return selectNumberedSignoffTarget(dir, project, stage, versionKind, requested, {
+      assembleOnlyVersionFinding, directionBinding, signed, history,
+      checkPackage(ctx) { checkReviewPackages(ctx); checkFigureMask(ctx); },
+    });
   }
-  assertDraftHasRig(assembleOnlyDraftTarget(project, requested), 'project.json.signoffs.target');
-  const reopens = collectReopens(project, []);
-  const signed = collectSignoffs(project, []).filter(s => s.stage === stage && liveSignoff(reopens, stage, s.at));
-  const versions = asArray(project.versions);
-  // A rig a reopen or amendment made history is no candidate (rig-c/create#243).
-  const history = stage === 'rig-review' ? new Set(readVersions(project).rigs.filter(r => !r.live).map(r => r.n)) : new Set<number>();
-  const candidates = versions.filter((v): v is JsonObject => isObject(v) && v.kind === SIGNOFF_TARGET_KINDS[stage]
-    && acceptedReviewVerdict(v, stage) >= 0 && !history.has(v.n as number)
-    && !signed.some(s => isObject(s.record.target) && s.record.target.version === v.n));
-  const fail = (reason: string): never => refuse('SIGNOFF_TARGET_STALE', `signoffs[${asArray(project.signoffs).length}].target: ${reason}; candidates [${candidates.map(v => String(v.n)).join(', ')}]; numbered ${stage} targets are read-only and current.${kind} is absent, so no signable ${stage} target resolves`);
-  let version: JsonObject;
-  if (requested === undefined) {
-    if (candidates.length !== 1) fail('exactly one unsigned accepted candidate is required');
-    version = candidates[0]!;
-  } else {
-    const matches = versions.filter((v): v is JsonObject => isObject(v) && v.n === Number(requested));
-    if (!/^[1-9][0-9]*$/.test(requested) || matches.length !== 1 || matches[0]?.kind !== SIGNOFF_TARGET_KINDS[stage]) fail('requested version does not exist uniquely with this stage kind');
-    version = matches[0]!;
-  }
-  const draftProblem = assembleOnlyVersionFinding(dir, project, version, 'project.json.signoffs.target');
-  if (draftProblem) refuse(draftProblem.code, draftProblem.message);
-  if (history.has(version.n as number)) fail('rig version is history since a reopen or amendment of rig-review or an earlier stage');
-  const verdictIndex = acceptedReviewVerdict(version, stage);
-  if (verdictIndex < 0) fail('version has no accepted verdict');
-  let target: JsonObject;
-  try { target = targetFor(dir, project, stage, version, versions.indexOf(version), verdictIndex); }
-  catch (error) { return fail(error instanceof Error ? error.message : String(error)); }
-  if (stage === 'rig-review' && version.pre_interview !== true) {
-    // Ledger reads need every version, including verdicts retained as history.
-    const ctx = { dir, project: { ...project, versions: versions.map(v => v === version ? { ...version, pre_interview: false } : v) }, refusals: [] as Finding[], warnings: [] as Finding[] };
-    checkReviewPackages(ctx);
-    checkFigureMask(ctx);
-    const targetPath = `versions[v${String(version.n)}]`;
-    const onTarget = (f: Finding): boolean => f.path === targetPath || f.path.startsWith(`${targetPath}.`);
-    const refusals = ctx.refusals.filter(onTarget);
-    const mask = refusals.find(f => f.code.startsWith('FIGURE_MASK_')
-      || f.code === 'RIG_VERSION_AT_INVALID');
-    if (mask) refuse(mask.code, mask.message);
-    if (refusals.length || ctx.warnings.some(w => onTarget(w) && w.code === 'REVIEW_PACKAGE_MISSING')) fail('review package is missing or differs from its recorded binding');
-  }
-  // The writer validates the actual dated signature after attaching its immutable receipt.
-  return target;
+  if (requested !== undefined) refuse('SIGNOFF_OPTION_INVALID', 'signoffs.target: --version requires rig-review or direction-review; remove --version');
 }

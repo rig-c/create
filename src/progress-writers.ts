@@ -1,9 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { asArray, checkProject, collectItems, collectSignoffs, isObject, loadCollection, postNotPassed, type Finding } from './check.ts';
 import { agentCommentClosureLines, isOpenOutputCommentFinding } from './comment-closures.ts';
-import { openDirectionFeedback, readProject } from './feedback.ts';
+import { openDirectionFeedback } from './feedback.ts';
+import { assertDraftDestination, readDraftProject } from './draft-project-write.ts';
+import { progressOptions, readStatusNote } from './progress-writers-input.ts';
 import { advanceStepSnapshot, derivedStepKind } from './derived-plan.ts';
 import { acquireAdvanceJobWrite, commitAdvance, retainAdvanceDirectionPublication } from './job-advance.ts';
 import { readWriterBinding } from './job-outbox.ts';
@@ -44,43 +46,17 @@ step-status:
   A step may change status in any stage.
 Both accept --json and validate the complete candidate before writing.`;
 
-function options(args: string[], command: string): { positional: string[]; opts: Record<string, string>; json: boolean } {
-  const positional: string[] = [];
-  const opts: Record<string, string> = {};
-  let json = false;
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--json') json = true;
-    else if (command === 'advance' && (arg === '--by' || arg === '--verbatim-file')) {
-      refuse('ADVANCE_WORDS_REMOVED', `advances: advance no longer takes ${arg}; the move records the live stage signoff it rests on, so record the person's approval with signoff --by <owner> --owner-chat <words file> --said-at <ISO date> --relayed-by <operator> and advance without words`, USAGE_EXIT);
-    } else if ((command === 'advance' ? ['--source', '--parts-check', '--parts', '--retain-parts-check'] : ['--by', '--note-file']).includes(arg)) {
-      const value = args[++i];
-      if (arg in opts || value === undefined || value.trim() === '') refuse('PROGRESS_OPTION_INVALID', `${command}: ${arg} needs one value; see help`, USAGE_EXIT);
-      opts[arg] = value;
-    } else if (arg.startsWith('-')) refuse('UNKNOWN_OPTION', `${command}: unsupported ${arg}; see help`, USAGE_EXIT);
-    else positional.push(arg);
-  }
-  if (command !== 'advance' && opts['--by'] === undefined) refuse('PROGRESS_OPTION_INVALID', `${command}: supply --by; see help`, USAGE_EXIT);
-  return { positional, opts, json };
-}
-
 /**
- * Validate the complete candidate, then write. `advance` passes no baseline: a stage boundary needs 0 refusals
- * (only the arrival's own INTERVIEW_INCOMPLETE is allowed). `step-status` passes the record as read, and only a
- * refusal that record did not already carry blocks its write.
+ * A stage boundary needs zero refusals except its own allowed interview arrival findings.
+ * A status update preserves the refusal baseline of the record it read.
  */
-function save(
+function validateProgress(
   dir: string,
-  file: string,
   project: JsonObject,
   now: number,
-  forwardWrite = false,
-  before?: JsonObject,
-  original?: Buffer,
-  assets: readonly string[] = [],
-  stepSubject?: string,
-  pendingPartsCheck?: PendingPartsCheck,
+  { before, advance }: { before?: JsonObject; advance?: { beforeAcceptance?: JsonObject; pendingPartsCheck?: PendingPartsCheck } },
 ): Finding[] {
+  const forwardWrite = advance !== undefined;
   const cursor = canonicalProjectStage(project.stage);
   if (cursor !== undefined) project.stage = cursor;
   project.stage_values = [...STAGE_VALUES];
@@ -99,9 +75,9 @@ function save(
       allowed.set(key, (allowed.get(key) ?? 0) + 1);
     }
   }
-  const beforeAcceptance = forwardWrite && project.stage === 'accepted' && original !== undefined
-    ? JSON.parse(original.toString()) as JsonObject : undefined;
-  const checked = checkProject(dir, project, { now, forwardWrite, pendingPartsCheck, beforeAcceptance });
+  const checked = checkProject(dir, project, {
+    now, forwardWrite, pendingPartsCheck: advance?.pendingPartsCheck, beforeAcceptance: advance?.beforeAcceptance,
+  });
   if (forwardWrite && project.stage === 'accepted') {
     const open = openDirectionFeedback(checked);
     if (open.length > 0) {
@@ -111,36 +87,38 @@ function save(
   }
   const first = newFindings(allowed, checked.refusals)[0];
   if (first !== undefined) refuse(first.code, first.message);
-  if (forwardWrite) {
-    commitAdvance(dir, file, project, undefined, assets, original, pendingPartsCheck);
-    return checked.warnings;
-  }
+  return checked.warnings;
+}
+
+function writeStepStatus(dir: string, read: ReturnType<typeof readDraftProject>, subject: string): void {
+  const { file, project, bytes } = read;
   assertCleanProjectStep(dir, ['project.json']);
-  const preWrite = original ?? readFileSync(file);
   const tmp = join(dirname(file), `.step-status-${process.pid}-${randomUUID()}.tmp`);
   try {
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
+    assertDraftDestination(read);
     renameSync(tmp, file);
   } finally {
     rmSync(tmp, { force: true });
   }
-  commitToolWrite(dir, 'step-status', ['project.json'], preWrite, stepSubject!);
-  return checked.warnings;
+  commitToolWrite(dir, 'step-status', ['project.json'], bytes, subject);
 }
 
 export function advanceCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
-  const { positional, opts, json } = options(args, 'advance');
+  const { positional, opts, json } = progressOptions(args, 'advance');
   if (positional.length < 1 || positional.length > 2) refuse('PROGRESS_OPTION_INVALID', 'stage: advance needs a target and optional project directory; see help', USAGE_EXIT);
   const target = positional[0];
   if (!isProjectStage(target)) refuse('STAGE_UNKNOWN', `stage: ${String(target)} is not a current project stage; use ${STAGE_VALUES.join(', ')}`, USAGE_EXIT);
   if (target === PAUSED_STAGE) refuse('PROGRESS_OPTION_INVALID', 'stage: use rig-create pause to enter paused', USAGE_EXIT);
   const dir = resolve(positional[1] ?? process.cwd());
-  readProject(dir);
+  readDraftProject(dir);
   const releaseJob = acquireAdvanceJobWrite(dir, target);
   // The first milestone waits for the job gate: a refused write leaves the project untouched.
   const progress = beginJobProgress(dir, 'other', 'Preparing to advance the project stage');
   try {
-    const { file, project, bytes: original } = readProject(dir);
+    const read = readDraftProject(dir);
+    const { file, project, bytes: original } = read;
+    const beforeAcceptance = target === 'accepted' ? structuredClone(project) : undefined;
     const recordedFrom = String(project.stage);
     const from = canonicalProjectStage(project.stage);
     if (from === undefined) refuse('STAGE_UNKNOWN', `stage: ${recordedFrom} is unknown; restore the recorded project stage`);
@@ -156,58 +134,20 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
     if (opts['--source'] !== undefined) entry.source = opts['--source'];
     if (project.advances !== undefined && !Array.isArray(project.advances)) refuse('ADVANCE_MALFORMED', 'advances: must be a list; preserve existing history');
     const checkPath = `advances[${asArray(project.advances).length}].parts_check`;
-    const report = opts['--parts-check'];
-    const root = opts['--parts']?.replace(/\/+$/, '');
-    const retain = opts['--retain-parts-check'];
-    if (!isPartsCheckMove(entry) && (report !== undefined || root !== undefined || retain !== undefined)) {
-      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: Parts check options are accepted only on the move from parts to rigging; see help`, USAGE_EXIT);
-    }
-    if ((report === undefined) !== (root === undefined)) {
-      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --parts-check and --parts together; see help`, USAGE_EXIT);
-    }
-    let pending: PendingPartsCheck | undefined;
-    if (retain !== undefined) {
-      if (report !== undefined || !newPartsCheckDestination(dir, retain) ||
-        asArray(project.advances).filter(isObject).some(move => isObject(move.parts_check) && move.parts_check.path === retain)) {
-        refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --retain-parts-check with a fresh evidence report path and no other Parts flags; run next`, USAGE_EXIT);
-      }
-      const bytes = recordedPartsCheck(dir, project);
-      if (!Buffer.isBuffer(bytes)) refuse(bytes.code, bytes.message);
-      pending = { path: retain, bytes };
-    }
-    // Without either report route the check refuses as PARTS_CHECK_MISSING, in check order.
-    const reportPath = pending?.path ?? report;
-    if (reportPath !== undefined) {
-      const bytes = pending?.bytes;
-      const read = partsCheckRecord(dir, reportPath, pending ? CURRENT_PARTS_CHECK_ROOT : root!, checkPath, bytes && (() => bytes));
-      if ('refusal' in read) refuse(read.refusal.code, read.refusal.message);
-      entry.parts_check = read.record;
-    }
-    if (target === 'accepted') {
-      retainAdvanceDirectionPublication(dir, project, entry);
-      const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
-      if (unmeasured !== undefined) entry.unmeasured = unmeasured;
-      const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true);
-      if (sway.length > 0) entry.measured = sway;
-      const ownerRules = ownerRuleRows(dir, project, now);
-      if (ownerRules.length > 0) entry.owner_rules = ownerRules;
-      if (notApplicable.length > 0) entry.not_applicable = notApplicable;
-      // Always stamp the acceptance, even when there are no comment dispositions to retain.
-      const closures = asArray(project.comment_closures);
-      const superseded = new Set(closures.filter(isObject).map(closure => closure.replaces));
-      const dispositions = closures.flatMap((closure, index) => isObject(closure) && !superseded.has(index)
-        ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
-          disposition: closure.no_change === true ? 'no-change' : 'changed' }]
-        : []);
-      entry.comment_dispositions = dispositions;
-    }
+    const pending = attachPartsCheck(dir, project, entry, opts, checkPath);
+    if (target === 'accepted') recordAcceptanceEvidence(dir, project, entry, now);
     project.advances = [...asArray(project.advances), entry];
     project.stage = target;
     progress?.('Checking the stage boundary');
     const assets = isObject(entry.parts_check) && typeof entry.parts_check.path === 'string'
       ? eligibleBoundPaths([entry.parts_check.path])
       : [];
-    const warnings = save(dir, file, project, now, true, undefined, original, assets, undefined, pending);
+    const warnings = validateProgress(dir, project, now, { advance: { beforeAcceptance, pendingPartsCheck: pending } });
+    commitAdvance(dir, file, project, (temp, target, bytes) => {
+      writeFileSync(temp, bytes, { flag: 'wx' });
+      assertDraftDestination(read);
+      renameSync(temp, target);
+    }, assets, original, pending);
     const open = target === 'direction' ? warnings.find(isOpenOutputCommentFinding) : undefined;
     progress?.('Project stage advanced');
     const lines = isObject(entry.parts_check) ? partsCheckLines(entry.parts_check, checkPath) : [];
@@ -227,13 +167,14 @@ export function advanceCommand(args: string[], now: number): { stdout: string; e
 }
 
 export function stepStatusCommand(args: string[], now: number): { stdout: string; exit: number; stderr?: string } {
-  const { positional, opts, json } = options(args, 'step-status');
+  const { positional, opts, json } = progressOptions(args, 'step-status');
   if (positional.length < 2 || positional.length > 3) refuse('PROGRESS_OPTION_INVALID', 'plan.steps: step-status needs step, status and optional project directory; see help', USAGE_EXIT);
   const dir = resolve(positional[2] ?? process.cwd());
-  readProject(dir);
+  readDraftProject(dir);
   const release = acquireBoundJobWrite(dir, undefined, true);
   try {
-    const { file, project, bytes: original } = readProject(dir);
+    const read = readDraftProject(dir);
+    const { project } = read;
     const before = structuredClone(project);
     const matches = asArray(isObject(project.plan) ? project.plan.steps : undefined).filter((s): s is JsonObject => isObject(s) && s.id === positional[0]);
     const step = matches[0];
@@ -248,18 +189,7 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
       refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}]: routine status is derived from the recorded output. ${remedy}${exception}`);
     }
     const entry = stepStatusEntry(step, positional[1]!, opts['--by']!, now);
-    if (opts['--note-file'] !== undefined) {
-      const notePath = opts['--note-file'];
-      try {
-        const bytes = readFileSync(notePath);
-        if (bytes.length === 0 || bytes.length > 1000) throw new Error('invalid size');
-        // Keep a leading BOM too: the stored text and digest bind the original UTF-8 bytes.
-        entry.note = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-        entry.note_sha256 = createHash('sha256').update(bytes).digest('hex');
-      } catch {
-        refuse('PROGRESS_OPTION_INVALID', `plan.steps[${positional[0]}].status_history: ${notePath}: supply a readable non-empty UTF-8 --note-file of at most 1,000 bytes`, USAGE_EXIT);
-      }
-    }
+    if (opts['--note-file'] !== undefined) Object.assign(entry, readStatusNote(opts['--note-file'], positional[0]!));
     const invalid = statusTransitionFinding(entry, `plan.steps[${positional[0]}].status_history`);
     if (invalid !== null) refuse(invalid.code, invalid.message);
     if (step.status_history !== undefined && !Array.isArray(step.status_history)) refuse('STEP_STATUS_TRANSITION', `plan.steps[${positional[0]}].status_history: must be a list; preserve existing history`);
@@ -270,7 +200,8 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
     step.status_history = [...asArray(step.status_history), entry];
     step.status = entry.status!;
     const subject = toolSubject('step-status', `${positional[0]!} ${String(entry.from_status)} -> ${String(entry.status)}`);
-    save(dir, file, project, now, false, before, original, [], subject);
+    validateProgress(dir, project, now, { before });
+    writeStepStatus(dir, read, subject);
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `step-status: ${positional[0]} ${String(entry.status)}`,
       exit: 0,
@@ -283,4 +214,60 @@ export function stepStatusCommand(args: string[], now: number): { stdout: string
 function boundReviewJob(dir: string): boolean {
   try { return readWriterBinding(dir) !== null; }
   catch { return false; }
+}
+
+function attachPartsCheck(
+  dir: string,
+  project: JsonObject,
+  entry: JsonObject,
+  opts: Record<string, string>,
+  checkPath: string,
+): PendingPartsCheck | undefined {
+  const report = opts['--parts-check'];
+  const root = opts['--parts']?.replace(/\/+$/, '');
+  const retain = opts['--retain-parts-check'];
+  if (!isPartsCheckMove(entry) && (report !== undefined || root !== undefined || retain !== undefined)) {
+    refuse('PROGRESS_OPTION_INVALID', `${checkPath}: Parts check options are accepted only on the move from parts to rigging; see help`, USAGE_EXIT);
+  }
+  if ((report === undefined) !== (root === undefined)) {
+    refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --parts-check and --parts together; see help`, USAGE_EXIT);
+  }
+  let pending: PendingPartsCheck | undefined;
+  if (retain !== undefined) {
+    if (report !== undefined || !newPartsCheckDestination(dir, retain) ||
+      asArray(project.advances).filter(isObject).some(move => isObject(move.parts_check) && move.parts_check.path === retain)) {
+      refuse('PROGRESS_OPTION_INVALID', `${checkPath}: supply --retain-parts-check with a fresh evidence report path and no other Parts flags; run next`, USAGE_EXIT);
+    }
+    const bytes = recordedPartsCheck(dir, project);
+    if (!Buffer.isBuffer(bytes)) refuse(bytes.code, bytes.message);
+    pending = { path: retain, bytes };
+  }
+  // Without either report route the check refuses as PARTS_CHECK_MISSING, in check order.
+  const reportPath = pending?.path ?? report;
+  if (reportPath !== undefined) {
+    const bytes = pending?.bytes;
+    const read = partsCheckRecord(dir, reportPath, pending ? CURRENT_PARTS_CHECK_ROOT : root!, checkPath, bytes && (() => bytes));
+    if ('refusal' in read) refuse(read.refusal.code, read.refusal.message);
+    entry.parts_check = read.record;
+  }
+  return pending;
+}
+
+function recordAcceptanceEvidence(dir: string, project: JsonObject, entry: JsonObject, now: number): void {
+  retainAdvanceDirectionPublication(dir, project, entry);
+  const { unmeasured, notApplicable } = collectAcceptanceOutcomes(dir, project, entry.post_not_passed === true);
+  if (unmeasured !== undefined) entry.unmeasured = unmeasured;
+  const sway = measuredVisibleSway(dir, project, entry.post_not_passed !== true);
+  if (sway.length > 0) entry.measured = sway;
+  const ownerRules = ownerRuleRows(dir, project, now);
+  if (ownerRules.length > 0) entry.owner_rules = ownerRules;
+  if (notApplicable.length > 0) entry.not_applicable = notApplicable;
+  // Always stamp the acceptance, even when there are no comment dispositions to retain.
+  const closures = asArray(project.comment_closures);
+  const superseded = new Set(closures.filter(isObject).map(closure => closure.replaces));
+  const dispositions = closures.flatMap((closure, index) => isObject(closure) && !superseded.has(index)
+    ? [{ comment: closure.comment!, act_sha256: closure.act_sha256!, closure: index,
+      disposition: closure.no_change === true ? 'no-change' : 'changed' }]
+    : []);
+  entry.comment_dispositions = dispositions;
 }

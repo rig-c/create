@@ -1,20 +1,17 @@
 // Recover input coverage for combined rig-parts build receipts.
-
-import { accessSync, constants } from 'node:fs';
-import { basename, dirname, join, posix, relative, resolve, sep } from 'node:path';
 import partsPackage from '@rig-c/parts/package.json';
+import { accessSync, constants } from 'node:fs';
+import { basename, dirname, join, posix } from 'node:path';
 import { lstatSync, readFileSync, realpathSync } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
-import { literalFile } from './choices.ts';
-import { configInputBinding, configInputReferences } from './config-inputs.ts';
-import { builtFromNameAllowed, currentHash, sha256 } from './current.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
+import { literalFile } from './choices-files.ts';
+import { sha256, builtFromNameAllowed } from './current-inventory.ts';
 import { jobRuntimeExecArgv } from './job-writer.ts';
-import type { NextMove } from './next.ts';
+import type { NextMove } from './next-report.ts';
 import { compareVersions, exactVersion } from './package-upgrades.ts';
 import { locateParts } from './parts-sections.ts';
-import { parseRigCheckReport, RIG_CHECK_REPORT_FILE, RIG_CHECK_REPORT_SPEC } from './rig-check-report.ts';
 import { RunRecordError, validateRunRecord } from './run-record.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject } from './templates.ts';
 import {
   type ShellWord,
   RIG_ROOT,
@@ -22,12 +19,18 @@ import {
   PARTS_ROOT,
   RIG_PARTS,
   inDirectory,
-  within,
   receiptInputPath,
   assemblePathArg,
+  within,
 } from './next-stale-output.ts';
-import { hasStagedOut, replayRuns } from './next-stale-replay.ts';
-import { boundRun, withRecoveryHashes } from './next-stale-receipts.ts';
+import { replayRuns, hasStagedOut } from './next-stale-replay.ts';
+import { boundRun, matchesRecoveryFile, withRecoveryHashes } from './next-stale-receipts.ts';
+import {
+  buildInputBindings,
+  decodeBuildObject,
+  retainedRigBuildSpelling,
+  verifyBuildConfigInputs,
+} from './next-stale-rig-build-evidence.ts';
 
 const BUILD_INPUT_ROLES = new Set(['source', 'full', 'head', 'requirements', 'environment', 'wind-band']);
 const BUILD_VALUE_FLAGS = new Set(['config', 'out', 'alt', 'seam', 'page-edges', 'pack-shape', 'page-size', 'idle-keys', 'lead-in', 'set']);
@@ -63,7 +66,7 @@ function retainedRigBuildInputs(root: string, receipt: string, argv: string[]) {
     if (BUILD_SWITCH_FLAGS.has(flag)) continue;
     const role = flag.slice(2);
     const value = argv[++i];
-    if (!value || value.startsWith('--') || value.includes('\0') || (!BUILD_INPUT_ROLES.has(role) && !BUILD_VALUE_FLAGS.has(role))) {
+    if (!value || value.startsWith('--') || value.includes('\0') || Buffer.from(value).toString('utf8') !== value || (!BUILD_INPUT_ROLES.has(role) && !BUILD_VALUE_FLAGS.has(role))) {
       throw new Error(`unsupported or incomplete build flag ${flag}`);
     }
     if (role === 'alt') {
@@ -90,88 +93,6 @@ function retainedRigBuildInputs(root: string, receipt: string, argv: string[]) {
   return { paths, rootArgv };
 }
 
-function retainedRigBuildSpelling(root: string, node: JsonObject, run: JsonObject, config: string, configDigest: Json | undefined) {
-  const rel = `check/${RIG_CHECK_REPORT_FILE}`;
-  const path = `${RIG_ROOT}/${rel}`;
-  const binding = node.report;
-  if (!isObject(binding) || binding.path !== path || typeof binding.sha256 !== 'string'
-    || !asArray(node.files).some(file => isObject(file) && file.path === path && file.sha256 === binding.sha256)
-    || !asArray(run.outputs).some(file => isObject(file) && file.path === rel && file.sha256 === binding.sha256)) {
-    throw new Error(`${path}: the check report is not bound by current.rig.report, the rig inventory and build-run.json.`);
-  }
-  const bytes = readFileSync(literalFile(root, path));
-  if (sha256(bytes) !== binding.sha256) throw new Error(`${path}: the check report differs from its bound SHA-256.`);
-  const report = parseRigCheckReport(bytes);
-  if (report.spec !== RIG_CHECK_REPORT_SPEC || !isObject(report.config) || report.config.sha256 !== configDigest
-    || typeof report.config.path !== 'string') {
-    throw new Error(`${path}: the check report has no original --config spelling for the bound rig config.`);
-  }
-
-  // Parts' build report keeps raw --config. Its build argv stores paths from --out.
-  const argv = run.argv as string[];
-  const configIndex = argv.indexOf('--config') + 1;
-  const spelling = report.config.path;
-  const evidence = { path, sha256: binding.sha256 };
-  if (spelling === argv[configIndex]) return { evidence };
-  if (spelling.startsWith('--') || /[\\:\0]/.test(spelling) || spelling.split('/').includes('..')
-    || posix.normalize(spelling) !== config) {
-    throw new Error(`${path}: the original --config spelling does not identify the bound config from the project root or output directory.`);
-  }
-  return { evidence, rootConfig: { index: configIndex, spelling } };
-}
-
-function verifyBuildConfigInputs(root: string, config: string, explicitRequirements: string | undefined,
-  bindings: ReadonlyMap<string, Json | undefined>): void {
-  const configSpec: Json = JSON.parse(readFileSync(literalFile(root, config), 'utf8'));
-  if (!isObject(configSpec)) throw new Error(`${config} must be a JSON object.`);
-  let requirements = explicitRequirements;
-  const check = (ref: { at: string; value: string }): void => {
-    const input = configInputBinding(root, config, ref);
-    const declared = relative(root, resolve(root, posix.dirname(config), ref.value)).split(sep).join('/');
-    if ((input.directory ?? input.path) !== declared || bindings.get(input.path) !== input.sha256) {
-      throw new Error(`Recover the exact recorded binding for config.${ref.at} (${declared}).`);
-    }
-    if (ref.at === 'requirements') {
-      if (explicitRequirements !== undefined && currentHash(root, explicitRequirements) !== input.sha256) {
-        throw new Error('--requirements differs from config.requirements, which Parts reads when both are given.');
-      }
-      // Build uses the config-relative requirements file when both names agree.
-      requirements = input.path;
-    }
-  };
-  for (const ref of configInputReferences(root, configSpec)) check(ref);
-
-  const assemble = isObject(configSpec.assemble) ? configSpec.assemble : {};
-  // The build receipt stamps only CLI alternate tuples. A config alternate
-  // can supply an independent wrapper, so its decoded leaves cannot be
-  // attested by the same argv replay.
-  const hasUnder = (cuts: Json | undefined): boolean =>
-    asArray(cuts).some(cut => isObject(cut) && cut.under !== undefined);
-  for (const [i, alt] of asArray(assemble.alternates).entries()) {
-    if (isObject(alt) && (['source', 'full', 'head', 'skeleton'].some(key => alt[key] !== undefined) || hasUnder(alt.cuts))) {
-      throw new Error(`config.assemble.alternates[${i}] declares additional build inputs outside the CLI receipt inventory.`);
-    }
-  }
-  const unverified = [
-    ['assemble.take', asArray(assemble.take).length > 0],
-    ['assemble.cuts[].under', hasUnder(assemble.cuts)],
-    ['depth.full/head', isObject(configSpec.depth) && (configSpec.depth.full !== undefined || configSpec.depth.head !== undefined)],
-    ['limbs.*.segments[].cap', isObject(configSpec.limbs) && Object.values(configSpec.limbs).some(limb => isObject(limb)
-      && asArray(limb.segments).some(segment => isObject(segment) && segment.cap !== undefined))],
-    ['assemble.editor_receipts', isObject(assemble.editor_receipts) && asArray(assemble.editor_receipts.receipts).length > 0],
-  ].find(([, present]) => present);
-  if (unverified) throw new Error(`config.${unverified[0]} needs an independently verified build input closure.`);
-  if (requirements === undefined) return;
-  const req: Json = JSON.parse(readFileSync(literalFile(root, requirements), 'utf8'));
-  if (!isObject(req) || !isObject(req.setup_painting)) return;
-  for (const name of ['figure_mask', 'backdrop']) {
-    const image = req.setup_painting[name];
-    if (!isObject(image) || typeof image.path !== 'string') continue;
-    const file = relative(root, resolve(root, posix.dirname(requirements), image.path)).split(sep).join('/');
-    check({ at: `requirements.setup_painting.${name}.path`, value: posix.relative(posix.dirname(config), file) });
-  }
-}
-
 /** Offer a rebuild from current inputs. Missing historical hashes cannot be recovered. */
 export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Finding, quote: ShellWord): NextMove | undefined {
   const legacy = finding.code === 'RIG_BUILD_INPUTS_UNATTESTED';
@@ -195,7 +116,7 @@ export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Fin
     const { paths: inputs, rootArgv } = retainedRigBuildInputs(root, receipt, run.argv as string[]);
     const config = receiptInputPath(posix.dirname(receipt), String(run.config.path));
     const configDigest = run.config.sha256;
-    const bindings = new Map(asArray(node.built_from).filter(isObject).map(row => [String(row.path), row.sha256]));
+    const bindings = buildInputBindings(node.built_from);
     if (inputs.get('config') !== config || bindings.get(config) !== configDigest) {
       return pending('Restore the exact config binding shared by the receipt and retained --config argument.');
     }
@@ -203,7 +124,7 @@ export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Fin
     if (tied.length) {
       return pending(`CURRENT_RIG_CONFIG_AMBIGUOUS: The recorded config digest is tied across ${[config, ...tied.map(([path]) => path)].map(path => JSON.stringify(path)).join(', ')}. Resolve the tie before offering the combined rebuild.`);
     }
-    if ([...bindings].some(([path, digest]) => path === PARTS_ROOT || path === RIG_PARTS || currentHash(root, path) !== digest)) {
+    if ([...bindings].some(([path, digest]) => path === PARTS_ROOT || path === RIG_PARTS || !matchesRecoveryFile(root, path, digest))) {
       return pending('Restore the bound rig inputs and resolve any recorded Parts dependency before replaying a combined build.');
     }
     verifyBuildConfigInputs(root, config, inputs.get('requirements'), bindings);
@@ -220,8 +141,9 @@ export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Fin
     }
 
     const parts = locateParts(root);
-    const pkg: Json = parts === null ? null : JSON.parse(readFileSync(join(parts, 'package.json'), 'utf8'));
-    if (parts === null || !isObject(pkg) || pkg.name !== partsPackage.name || !exactVersion(pkg.version) || compareVersions(pkg.version, '2.72.0') < 0
+    const pkg = parts === null ? null : decodeBuildObject(readFileSync(join(parts, 'package.json')), '@rig-c/parts/package.json');
+    if (parts === null || !isObject(pkg) || pkg.name !== partsPackage.name || !exactVersion(pkg.version)
+      || !pkg.version.split('.').every(part => Number.isSafeInteger(Number(part))) || compareVersions(pkg.version, '2.72.0') < 0
       || !isObject(pkg.bin) || typeof pkg.bin['rig-parts'] !== 'string') {
       return pending('Install @rig-c/parts 2.72.0 or later with its rig-parts launcher to record build inputs and wrapper PNGs.');
     }
@@ -243,7 +165,7 @@ export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Fin
 
     const { runs, missing } = replayRuns(root, 'rig', node, stage, quote, [], launcher);
     if (runs.length !== 1 || runs[0]?.command !== 'build' || missing.length) return pending(missing.join(' ') || 'No verified build argv.');
-    const original = legacy ? undefined : retainedRigBuildSpelling(root, node, run, config, configDigest);
+    const original = legacy ? undefined : retainedRigBuildSpelling(root, RIG_ROOT, node, run, config, configDigest);
     let build = runs[0].step;
     if (original?.rootConfig) {
       const { index, spelling } = original.rootConfig;
@@ -257,7 +179,12 @@ export function rigBuildCoverageMove(dir: string, node: JsonObject, finding: Fin
     const coverage = legacy
       ? 'The old receipt has no input hashes, and historical payload equality is unverified.'
       : 'The old receipt identifies the manifests but does not establish the historical PNG bytes.';
-    const evidence = [...bindings].map(([path, digest]) => ({ path, sha256: String(digest) }));
+    // Historical argv can name files with no recorded hash. Snapshot the literal
+    // files used by this offer, without claiming equality with historical input bytes.
+    const evidence = [...bindings].map(([path, digest]) => ({ path, sha256: digest }));
+    for (const path of new Set(inputs.values())) {
+      if (!bindings.has(path)) evidence.push({ path, sha256: sha256(readFileSync(literalFile(root, path))) });
+    }
     evidence.push({ path: receipt, sha256: sha256(bytes) });
     if (original) evidence.push(original.evidence);
     return withRecoveryHashes(root, { role: 'producer', field, awaits: field, command: `${prepare} && ${build} && ${record}`,

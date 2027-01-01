@@ -9,21 +9,21 @@ import {
   pendingInterviewOptions,
   pendingInterviewOptionsPath,
   recommendedValueOption,
-  selection,
 } from './choices.ts';
-import { readFileSync } from './check-reads.ts';
 import { CURRENT_DIRECTION_PATH } from './current-direction.ts';
 import { optionPublicationStage } from './job-publication.ts';
-import { join } from 'node:path';
 import { asArray, collectItems, isObject, loadCollection, type Item } from './check.ts';
-import { shellWord } from './job-acts.ts';
+import { shellWord } from './shell-word.ts';
 import { stageIndex } from './stages.ts';
 import type { JsonObject } from './templates.ts';
 import { CURRENT_POST_QUESTION, SECTIONLESS_POST_ITEMS } from './waypoints.ts';
 import { CURRENT_SCENE_PATH } from './scene.ts';
 import { postCompositionSetOffersScene } from './scene-authority.ts';
-import type { NextMove, NextReport } from './next.ts';
-import { OPEN_REVIEW_HOST, OWNER_CHAT_COMMAND_FLAGS, optionCommand } from './next-layers-parts.ts';
+import type { NextMove, NextReport } from './next-report.ts';
+import { OWNER_CHAT_COMMAND_FLAGS, optionCommand } from './next-move-commands.ts';
+
+import { decisionCommand } from './next-derive-questions-delegation.ts';
+import { pendingQuestionMove, pendingQuestionMoves, routeQuestionMoves, type PendingQuestionMove } from './next-derive-questions-pending.ts';
 
 const SCENE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete scene options with fragment.scene. Write the option text in the owner’s declared language. Register the new set for an owner pick, then cite that pick in scene write';
 const COMPOSE_OTHER_FOLLOW_UP = 'use the recorded Other words to draft concrete composition options with fragment.compose. Start from the retained compose options and preserve the physics-only clip declarations in fragment.compose.character.with_idle when present. Write the prompts, labels, effects and recommendation reasons in the owner’s declared language. Register the new set, relay a concrete pick, then run next for the scene writer';
@@ -45,44 +45,6 @@ export function postCompositionOtherFollowUp(dir: string, item: Item): string {
 
 export const SCENE_OPTIONS_REPAIR_ACT = 'register a post_composition option set whose value options carry value.scene, then have the owner answer it before scene write';
 export const POST_RIG_REASK_PREFIX = 'The replaced rig was shown by';
-
-function delegatedAsks(dir: string, item: Item): string[] {
-  const answer = item.state.state === 'user' || item.state.state === 'delegated' ? item.state.answer : null;
-  if (answer) {
-    const fromAsks = asArray(answer.asks)
-      .filter((a): a is JsonObject => isObject(a) && a.state === 'delegated' && typeof a.id === 'string')
-      .map(a => String(a.id));
-    if (fromAsks.length > 0) return fromAsks;
-    if (isObject(answer.agent_decision) && typeof answer.agent_decision.covers === 'string') {
-      const covers = answer.agent_decision.covers.split(',').map(s => s.trim()).filter(Boolean);
-      if (covers.length > 0) return covers;
-    }
-    if (isObject(answer.choice) && isObject(answer.choice.set)) {
-      try {
-        const { set } = optionFile(dir, answer.choice.set);
-        const selected = selection(set, answer.choice);
-        if (selected.autos.length > 0) return selected.autos;
-      } catch { /* Fall back to question id. */ }
-    }
-  }
-  return [item.id];
-}
-
-function decisionCommand(dir: string, item: Item): string {
-  const fragments = delegatedAsks(dir, item)
-    .map(ask => ` --fragment ${shellWord(`${ask}=<json>`)}`)
-    .join('');
-  return `rig-create interview-decision ${shellWord(item.id)} ${shellWord(dir)} --by agent --reasoning-file '<file>'${fragments}`;
-}
-
-interface PendingQuestionMove {
-  stage: string;
-  questionId: string;
-  optionSetId: string;
-}
-
-// Keep the original move identity until the stage can group its pending questions.
-const pendingQuestionMoves = new WeakMap<NextMove, PendingQuestionMove>();
 
 function ownerChatPickMoves(dir: string, project: JsonObject, move: NextMove, question: string): NextMove[] {
   const item = collectItems(project, { collection: loadCollection(dir) }).find(item => item.id === question);
@@ -128,7 +90,7 @@ function candidatePreviewMove(dir: string, project: JsonObject, move: NextMove, 
   if (!binding) return [];
   try {
     const { set } = optionFile(dir, binding);
-    if (set.stage !== 'post-interview' || composableOptions(set).length === 0) return [];
+    if (set.id !== meta.optionSetId || set.stage !== 'post-interview' || composableOptions(set).length === 0) return [];
   } catch { return []; }
   return [{
     role: 'agent',
@@ -146,61 +108,15 @@ function chatQuestionMoves(dir: string, project: JsonObject, move: NextMove, met
   ];
 }
 
-function questionCommands(dir: string, project: JsonObject, move: NextMove, meta: PendingQuestionMove): NextMove[] {
-  const root = shellWord(dir);
-  return [
-    ...chatQuestionMoves(dir, project, move, meta),
-    {
-      role: 'agent',
-      field: move.field,
-      awaits: move.awaits,
-      command: `rig-create job open ${root} --question ${shellWord(meta.questionId)} --reviewer '<reviewer>' --role owner`,
-      act: `optional: publish option set ${meta.optionSetId} to Review to show its images for looking and commenting; ${OPEN_REVIEW_HOST}`,
-    },
-  ];
-}
-
-function stageQuestionCommands(dir: string, project: JsonObject, questions: { move: NextMove; meta: PendingQuestionMove }[]): NextMove[] {
-  const root = shellWord(dir);
-  const names = questions.map(({ meta }) => meta.questionId).join(', ');
-  const awaits = questions.map(({ move }) => move.awaits).join(', ');
-  return [
-    ...questions.flatMap(({ move, meta }) => chatQuestionMoves(dir, project, move, meta)),
-    {
-      role: 'agent',
-      field: 'interview',
-      awaits,
-      command: `rig-create job open ${root} --questions --reviewer '<reviewer>' --role owner`,
-      act: `optional: publish the pending sets for ${names} on one Review page to show their images for looking and commenting; ${OPEN_REVIEW_HOST}`,
-    },
-  ];
-}
-
 export function interviewQuestionMoves(dir: string, stageItems: Item[], effectiveStage: string): NextMove[] {
   const moves: NextMove[] = [];
   for (const item of stageItems) {
     const answerField = item.path;
-    const questionPath = item.path.replace(/\.(answer|guide)$/, '');
     const pendingOpts = pendingInterviewOptions(item);
     if (pendingOpts !== undefined || item.state.state === 'silent' || hasPendingOther(item)) {
       if (pendingOpts !== undefined) {
-        let optSetId = typeof pendingOpts.id === 'string' ? pendingOpts.id : '';
-        if (!optSetId && typeof pendingOpts.path === 'string') {
-          try {
-            const rawSet = JSON.parse(readFileSync(join(dir, pendingOpts.path), 'utf8')) as JsonObject;
-            if (typeof rawSet.id === 'string') optSetId = rawSet.id;
-          } catch {
-            optSetId = pendingOpts.path;
-          }
-        }
-        const move: NextMove = {
-          role: 'human',
-          field: pendingInterviewOptionsPath(item),
-          awaits: answerField,
-          command: null,
-          act: `ask the owner in chat for ${questionPath} (option set ${optSetId}), then relay the answer with interview-answer --owner-chat`,
-        };
-        pendingQuestionMoves.set(move, { stage: effectiveStage, questionId: item.id, optionSetId: optSetId });
+        const { move, optionSetId } = pendingQuestionMove(dir, item, pendingOpts);
+        pendingQuestionMoves.set(move, { stage: effectiveStage, questionId: item.id, optionSetId });
         moves.push(move);
       } else if (hasPendingOther(item)) {
         const followUp = item.id === 'post_composition'
@@ -264,23 +180,7 @@ export function interviewQuestionMoves(dir: string, stageItems: Item[], effectiv
 }
 
 export function runnableNextMoves(dir: string, project: JsonObject, effectiveStage: string, moves: NextMove[]): NextMove[] {
-  const stageQuestions = moves.flatMap(move => {
-    const meta = pendingQuestionMoves.get(move);
-    return meta && meta.stage === effectiveStage && !move.unanswered_by_record ? [{ move, meta }] : [];
-  });
-  const groupedQuestions = stageQuestions.length > 1 ? new Set(stageQuestions.map(entry => entry.move)) : null;
-  return moves.flatMap(move => {
-    if (groupedQuestions?.has(move)) {
-      return move === stageQuestions[0]!.move ? stageQuestionCommands(dir, project, stageQuestions) : [];
-    }
-    const questionMeta = pendingQuestionMoves.get(move);
-    if (questionMeta) {
-      return questionMeta.stage === effectiveStage && !move.unanswered_by_record
-        ? questionCommands(dir, project, move, questionMeta)
-        : [move];
-    }
-    return [move];
-  });
+  return routeQuestionMoves(dir, project, effectiveStage, moves, chatQuestionMoves);
 }
 
 export function withReplacedRigPostAnswers(dir: string, project: JsonObject, items: Item[], next: NextReport, now: number,
@@ -361,24 +261,8 @@ export function postCompositionSceneRepairMoves(
     if (optionPublicationStage(project, effectiveStage, now) === 'post-interview') {
       return interviewQuestionMoves(dir, [item], effectiveStage);
     }
-    let optSetId = typeof pending.id === 'string' ? pending.id : '';
-    if (!optSetId && typeof pending.path === 'string') {
-      try {
-        const rawSet = JSON.parse(readFileSync(join(dir, pending.path), 'utf8')) as JsonObject;
-        if (typeof rawSet.id === 'string') optSetId = rawSet.id;
-      } catch {
-        optSetId = pending.path;
-      }
-    }
-    const questionPath = item.path.replace(/\.(answer|guide)$/, '');
-    const humanMove: NextMove = {
-      role: 'human',
-      field: pendingInterviewOptionsPath(item),
-      awaits: item.path,
-      command: null,
-      act: `ask the owner in chat for ${questionPath} (option set ${optSetId}), then relay the answer with interview-answer --owner-chat`,
-    };
-    return chatQuestionMoves(dir, project, humanMove, { stage: effectiveStage, questionId: item.id, optionSetId: optSetId });
+    const { move, optionSetId } = pendingQuestionMove(dir, item, pending);
+    return chatQuestionMoves(dir, project, move, { stage: effectiveStage, questionId: item.id, optionSetId });
   }
   return [{
     role: 'agent',

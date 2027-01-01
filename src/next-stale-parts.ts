@@ -1,42 +1,31 @@
-// Rebuild an assembly, recover an adopted Parts set or guide replacement replay.
-
-import { accessSync, constants } from 'node:fs';
+// Verify the assembly and adopted evidence before offering Parts recovery.
+import partsPackage from '@rig-c/parts/package.json';
 import { basename, dirname, join, posix } from 'node:path';
 import { assemblyConfigChanges } from '@rig-c/parts/assembly-reading';
-import partsPackage from '@rig-c/parts/package.json';
 import { lstatSync, readFileSync, realpathSync, withExternalCheckRead } from './check-reads.ts';
-import { asArray, isObject, type Finding } from './check.ts';
+import { asArray, isObject, type Finding } from './check-context.ts';
 import { literalFile } from './choices.ts';
-import {
-  RUN_RECORD_NAME,
-  builtFromNameAllowed,
-  currentShapeFindings,
-  isRunRecordFile,
-  partsAssemblyManifest,
-  partsConfigPath,
-  partsReplacementChain,
-  sha256,
-} from './current.ts';
+import { currentShapeFindings } from './current-bindings.ts';
+import { RUN_RECORD_NAME, builtFromNameAllowed, sha256, isRunRecordFile } from './current-inventory.ts';
 import { ledgerRows, liveRows } from './fix-ledger.ts';
-import type { NextMove } from './next.ts';
-import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import type { NextMove } from './next-report.ts';
 import { locateParts } from './parts-sections.ts';
 import { assertCleanProjectStep, trackedProjectStepPaths } from './project-step-commit.ts';
 import { Refusal } from './refusal.ts';
 import { trackableBoundPaths } from './structure.ts';
 import { assembleInputPaths, assembleWrapperPngBindings, RunRecordError, validateRunRecord } from './run-record.ts';
-import type { Json, JsonObject } from './templates.ts';
+import type { JsonObject, Json } from './templates.ts';
 import {
   type ShellWord,
   PARTS_ROOT,
   PARTS_STAGE,
   currentOutputMove,
-  adoptedOutputPath,
   inDirectory,
   within,
-  receiptInputPath,
   staleOutputReason,
   assemblePathArg,
+  adoptedOutputPath,
+  receiptInputPath,
 } from './next-stale-output.ts';
 import {
   boundRun,
@@ -45,8 +34,10 @@ import {
   requireRecoveryRun,
   withRecoveryHashes,
 } from './next-stale-receipts.ts';
-
-const PARTS_CHECK = 'check/parts-check.json';
+import { partsRecoveryJson } from './next-stale-parts-json.ts';
+import { partsReplacementChain } from './current-assembly.ts';
+import { partsCheckFindings, partsCheckRecord } from './parts-check.ts';
+import { freshPartsStage, replayConfigPath, boundAssemblyReading, verifyStagedCheckBytes } from './next-stale-parts-assemble.ts';
 
 function assembleInputArgs(root: string, receipt: string, run: JsonObject, builtFrom: JsonObject[]) {
   const protectedRoots = [PARTS_ROOT, PARTS_STAGE];
@@ -91,26 +82,6 @@ function assembleInputArgs(root: string, receipt: string, run: JsonObject, built
   return { args: inputArgs, inputs: [...inputs.values(), ...wrapperPngs.map(binding => binding.path)] };
 }
 
-function freshPartsStage(root: string): string | undefined {
-  try { accessSync(root, constants.W_OK | constants.X_OK); }
-  catch { return 'Restore write access to the project root before rebuilding and recording Parts.'; }
-  const out = join(root, dirname(PARTS_STAGE));
-  try {
-    if (realpathSync(out) !== out || !lstatSync(out).isDirectory()) throw new Error('not a literal directory');
-    accessSync(out, constants.W_OK | constants.X_OK);
-  } catch {
-    return `Restore write access to the literal ${dirname(PARTS_STAGE)}/ directory before rebuilding Parts.`;
-  }
-  try {
-    lstatSync(join(root, PARTS_STAGE));
-    return `Preserve the occupied ${PARTS_STAGE} at an unused path before rebuilding.`;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
-      return `Verify that ${PARTS_STAGE} is available as a fresh staging directory before rebuilding.`;
-    }
-  }
-}
-
 export function canonicalAssembleMove(dir: string, project: JsonObject, node: JsonObject, finding: Finding, quote: ShellWord, now: number,
   rigInput?: { config: string; changes: string[] }): NextMove | undefined {
   const field = finding.path;
@@ -125,23 +96,25 @@ export function canonicalAssembleMove(dir: string, project: JsonObject, node: Js
     const { record: run } = validateRunRecord(bytes, receipt, { specs: ['rig-run/1'], allowAssembleInputs: true });
     if (run.command !== 'assemble' || !Array.isArray(run.inputs)) return;
 
-    const { args, inputs } = assembleInputArgs(root, receipt, run, asArray(node.built_from).filter(isObject));
-    const config = partsConfigPath(root, node);
+    const bindings = asArray(node.built_from).filter(isObject);
+    const { args, inputs } = assembleInputArgs(root, receipt, run, bindings);
+    const config = replayConfigPath(run, bindings, inputs);
     if (!config || !builtFromNameAllowed(config) || within(config, PARTS_ROOT) || within(config, PARTS_STAGE)) {
       return pending(`${receipt} has no unique safe assemble config binding; obtain the producer config before rebuilding Parts.`);
     }
     let file: string;
-    let spec: Json;
+    let spec: JsonObject | undefined;
     let configSha256: string;
     try {
       file = literalFile(root, config);
       const bytes = readFileSync(file);
-      spec = JSON.parse(bytes.toString('utf8')) as Json;
+      spec = partsRecoveryJson(bytes);
+      if (!spec) throw new Error('unreadable assemble config');
       configSha256 = sha256(bytes);
     } catch {
       return pending(`${receipt} binds the assemble config at ${config}; restore a readable literal config there before rebuilding Parts.`);
     }
-    const manifest = partsAssemblyManifest(root, node);
+    const manifest = boundAssemblyReading(root, node);
     if (!manifest?.assembly_config || !isObject(spec) || !isObject(spec.assemble)) {
       return pending(`${receipt} does not establish the effective assemble options; restore the inventory-bound Parts assembly reading and config before rebuilding.`);
     }
@@ -156,7 +129,7 @@ export function canonicalAssembleMove(dir: string, project: JsonObject, node: Js
       return pending(`${receipt} does not bind alternate assemble arguments; obtain them before rebuilding Parts with alternates.`);
     }
     const install = locateParts(root);
-    const installed: Json = install === null ? null : JSON.parse(readFileSync(join(install, 'package.json'), 'utf8'));
+    const installed = install === null ? undefined : partsRecoveryJson(readFileSync(join(install, 'package.json')));
     if (!isObject(run.package) || run.package.version !== partsPackage.version
       || !isObject(installed) || installed.version !== partsPackage.version) {
       return pending(`${receipt} was produced by a different Parts version; verify the assemble options with that producer before rebuilding.`);
@@ -179,8 +152,8 @@ export function canonicalAssembleMove(dir: string, project: JsonObject, node: Js
         || !builtFromNameAllowed(candidate) || within(candidate, PARTS_ROOT) || within(candidate, PARTS_STAGE)) {
         return pending('Align the assemble and rig inputs, then assemble, check and record Parts before building the rig.');
       }
-      const rigSpec: Json = JSON.parse(readFileSync(literalFile(root, candidate), 'utf8'));
-      if (!isObject(rigSpec) || !isObject(rigSpec.assemble) || asArray(rigSpec.assemble.alternates).length) {
+      const rigSpec = partsRecoveryJson(readFileSync(literalFile(root, candidate)));
+      if (!rigSpec || !isObject(rigSpec.assemble) || asArray(rigSpec.assemble.alternates).length) {
         return pending(`Obtain the assemble arguments for ${candidate}, then assemble, check and record Parts before building the rig.`);
       }
       rebuildConfig = candidate;
@@ -190,7 +163,7 @@ export function canonicalAssembleMove(dir: string, project: JsonObject, node: Js
     if (node.ledger !== undefined || liveRows(ledgerRows(project, problems, now) ?? [], now).length || problems.length) {
       return pending('Obtain the fix-ledger report for the new build and bind it with record parts --ledger-report.');
     }
-    const occupied = freshPartsStage(root);
+    const occupied = freshPartsStage(root, PARTS_STAGE);
     if (occupied) return pending(occupied);
 
     assertCleanProjectStep(root, ['project.json']);
@@ -214,6 +187,8 @@ export function canonicalAssembleMove(dir: string, project: JsonObject, node: Js
     return pending(`${why}. Restore the bound inputs or obtain the assemble arguments from the operator.`);
   }
 }
+
+const PARTS_CHECK = 'check/parts-check.json';
 
 export function stagedAdoptedPartsMove(dir: string, project: JsonObject, node: JsonObject, quote: ShellWord, now: number): NextMove {
   const move = currentOutputMove(dir, 'parts', quote);
@@ -281,6 +256,7 @@ export function stagedAdoptedPartsMove(dir: string, project: JsonObject, node: J
     if ('refusal' in checked) return pending(`${checked.refusal.code}: ${checked.refusal.message}`);
     const [check] = partsCheckFindings(root, checked.record, checkPath, true, () => bytes);
     if (check) return pending(`${check.code}: ${check.message}`);
+    verifyStagedCheckBytes(bytes, checkPath);
     const ledgerProblems: Finding[] = [];
     const rows = ledgerRows(project, ledgerProblems, now) ?? [];
     if (ledgerProblems.length) return pending(`${ledgerProblems[0]!.code}: ${ledgerProblems[0]!.message}`);

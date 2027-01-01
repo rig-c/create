@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { lstatSync, readFileSync } from './check-reads.ts';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { asArray, isObject, readJsonObject, type Ctx } from './check.ts';
+import { asArray, isObject, type Ctx } from './check.ts';
 import { literalFile } from './choices.ts';
+import { readDraftProject, assertDraftDestination } from './draft-project-write.ts';
 import { acquireBoundJobWrite } from './job-writer.ts';
 import { FLATTEN_PAINTING, opaquePaintingCanvas, type CanvasSize } from './painting-opacity.ts';
 import type { FileBinding } from './parts-verdict.ts';
@@ -15,10 +16,13 @@ import { assertNotScratchBinding } from './scratch-bindings.ts';
 import { trackableBoundPaths } from './structure.ts';
 import type { Json, JsonObject } from './templates.ts';
 import { eligibleBoundPaths } from './writer-commit-paths.ts';
-import { nonempty, hex, hash, memberPath, joinMember, RunMemberUnreadable, inside, underFolder, readHash, hashRunFolder, DERIVED_RUN_MISSING_LAYERS, verifySourceFiles, checkRunEntry } from './prepared-inputs-run.ts';
-import { DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, authoredLayersSource, registeredLayersPsdPath, hasPsdHeader } from './prepared-inputs-layers.ts';
+import { nonempty, hex, hash, memberPath, joinMember, inside, underFolder, DERIVED_RUN_MISSING_LAYERS, verifySourceFiles, checkRunEntry } from './prepared-inputs-run.ts';
+import { hashRunFolder, readPreparedHash, unsafeDerivedPath } from './prepared-inputs-paths.ts';
+import { validLayerReport } from './prepared-inputs-layer-report.ts';
+import { bindPreparedRun } from './prepared-inputs-run-binding.ts';
+import { authoredLayersSource, registeredLayersPsdPath, hasPsdHeader } from './prepared-inputs-layers.ts';
 
-export { hashRunFolder } from './prepared-inputs-run.ts';
+export { hashRunFolder } from './prepared-inputs-paths.ts';
 export { DERIVED_LAYERS_SOURCE_MISMATCH, layersExportSource, authoredLayersSource, registeredLayersPsdPath } from './prepared-inputs-layers.ts';
 
 export function derivedTime(value: Json | undefined): number {
@@ -30,9 +34,24 @@ export function derivedTime(value: Json | undefined): number {
 
 const LAYERS_RUN_FILE_GUIDANCE = "Pass each Layers run folder containing 'layers.json' separately to --file.";
 
+type PreparedCheckContext = Pick<Ctx, 'dir' | 'refusals' | 'warnings'>;
+type PreparedFile = { record: JsonObject; at: string; optional: boolean };
+
+function checkPreparedPaths(ctx: PreparedCheckContext, files: readonly PreparedFile[]): boolean {
+  let safe = true;
+  for (const { record, at } of files) {
+    const name = record.path;
+    if (typeof name === 'string' && inside(ctx.dir, name) && unsafeDerivedPath(ctx.dir, name)) {
+      ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${at}.path`, message: `${at}: cannot read '${name}'; restore the recorded file` });
+      safe = false;
+    }
+  }
+  return safe;
+}
+
 interface VerifiedFlattenedPainting extends CanvasSize, FileBinding { sourceSha256: string }
 
-function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, entry: JsonObject, path: string,
+function checkPreparedInput(ctx: PreparedCheckContext, entry: JsonObject, path: string,
   painting?: string): VerifiedFlattenedPainting | undefined {
   const before = ctx.refusals.length;
   if (entry.at !== undefined && !Number.isFinite(derivedTime(entry.at))) {
@@ -47,14 +66,21 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
     }
     return;
   }
-  const sources = entry.sources === undefined ? [entry.source] : asArray(entry.sources);
+  const sources = entry.sources === undefined ? [entry.source] : [...asArray(entry.sources)];
   const sourceFiles = sources.map((source, index) => ({
     record: isObject(source) ? source : {},
     at: entry.sources === undefined ? `${path}.source` : `${path}.sources[${index}]`,
     optional: false,
   }));
   if (entry.kind === 'run') {
-    checkRunEntry(ctx, entry, path, sourceFiles);
+    if (!checkPreparedPaths(ctx, sourceFiles)) return;
+    if (nonempty(entry.path) && inside(ctx.dir, entry.path) && unsafeDerivedPath(ctx.dir, entry.path, true)) {
+      ctx.refusals.push({ code: 'DERIVED_FILE_UNREADABLE', path: `${path}.path`, message: `${path}: cannot read '${entry.path}'; restore the recorded run folder` });
+      return;
+    }
+    // Materialize sparse in-process candidates so malformed members refuse like explicit nulls.
+    const members = Array.isArray(entry.members) ? [...entry.members] : entry.members;
+    checkRunEntry(ctx, { ...entry, ...(members === undefined ? {} : { members }) }, path, sourceFiles);
     return;
   }
   const files = [
@@ -65,6 +91,7 @@ function checkPreparedInput(ctx: Pick<Ctx, 'dir' | 'refusals' | 'warnings'>, ent
     ctx.refusals.push({ code: 'DERIVED_MALFORMED', path, message: `${path}: prepared-input needs operation, source or sources { path, sha256 }, and derived path and sha256; paths are distinct project-relative files other than project.json` });
     return;
   }
+  if (!checkPreparedPaths(ctx, files)) return;
   const bytes = verifySourceFiles(ctx, files, entry);
   if (!bytes || ctx.refusals.length !== before || painting === undefined || entry.operation !== FLATTEN_PAINTING
       || entry.receipt !== undefined || sourceFiles.length !== 1
@@ -131,14 +158,7 @@ export function checkPreparedInputs(ctx: Pick<Ctx, 'dir' | 'project' | 'refusals
       const file = joinMember(folder, 'layers.json');
       const bytes = readFileSync(literalFile(ctx.dir, file));
       if (hash(bytes) !== digest.toLowerCase()) continue;
-      const report = JSON.parse(bytes.toString('utf8')) as Json;
-      if (!isObject(report)) continue;
-      const { width, height, layers } = report;
-      if (typeof width === 'number' && Number.isSafeInteger(width) && width > 0
-        && typeof height === 'number' && Number.isSafeInteger(height) && height > 0
-        && Array.isArray(layers) && layers.length > 0 && layers.every(layer => isObject(layer)
-          && nonempty(layer.name) && memberPath(layer.filename)
-          && (members.has(layer.filename) || members.has(`parts/${layer.name}.png`)))) {
+      if (validLayerReport(bytes, members)) {
         if (readLayers) boundLayers = folder;
         if (isLayerInputFolder) {
           const paths = [...members.keys()].filter(memberPath).map(path => joinMember(folder, path));
@@ -182,16 +202,13 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     try { isRun = lstatSync(resolve(dir, output)).isDirectory(); } catch {}
   }
   if (positional.length > 1 || sources.length === 0 || output === undefined || (!isRun && operation === undefined && receiptPath === undefined)) refuse('DERIVED_USAGE', DERIVED_HELP, USAGE_EXIT);
-  const file = resolve(dir, 'project.json');
-  const firstRead = readJsonObject(file);
-  if (!firstRead.ok) refuse('PROJECT_JSON_INVALID', `${file}: ${firstRead.error}`);
-  if (firstRead.value.schema !== 'rig-create/project@0') refuse('SCHEMA_UNKNOWN', 'derived add reads rig-create/project@0');
+  const { file, project: firstProject } = readDraftProject(dir, true);
+  if (firstProject.schema !== 'rig-create/project@0') refuse('SCHEMA_UNKNOWN', 'derived add reads rig-create/project@0');
   const release = acquireBoundJobWrite(dir, undefined, true);
   const tmp = join(dirname(file), `.derived-${process.pid}-${randomUUID()}.tmp`);
   try {
-    const read = readJsonObject(file);
-    if (!read.ok) refuse('PROJECT_JSON_INVALID', `${file}: ${read.error}`);
-    const project = read.value;
+    const read = readDraftProject(dir, true);
+    const { project } = read;
     if (project.schema !== 'rig-create/project@0') refuse('SCHEMA_UNKNOWN', 'derived add reads rig-create/project@0');
     if (project.derived !== undefined && !Array.isArray(project.derived)) refuse('DERIVED_MALFORMED', 'derived must be an array');
     if (![...sources, output].every((p) => inside(dir, p)) || sources.some((p) => (isRun ? underFolder(dir, output, p) : resolve(dir, p) === resolve(dir, output)))) refuse('DERIVED_PATH_INVALID', 'source and derived file must be distinct project-relative files other than project.json');
@@ -210,7 +227,7 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     }
     if (!isRun && operation === undefined && !maskReceiptSpec(receipt)) refuse('DERIVED_USAGE', DERIVED_HELP, USAGE_EXIT);
     const inputs = sources.map((p) => {
-      try { return { path: p, sha256: readHash(dir, p) }; } catch { refuse('DERIVED_FILE_UNREADABLE', `cannot read '${p}'; no record written`); }
+      try { return { path: p, sha256: readPreparedHash(dir, p) }; } catch { refuse('DERIVED_FILE_UNREADABLE', `cannot read '${p}'; no record written`); }
     });
     const toRel = (p: string) => relative(dir, resolve(dir, p)).split(sep).join('/');
     const entries = asArray(project.derived);
@@ -219,30 +236,7 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     let outputPaths: string[];
     let run: ReturnType<typeof hashRunFolder> | undefined;
     if (isRun) {
-      let producerSource: ReturnType<typeof layersExportSource>;
-      try { run = hashRunFolder(dir, output, bytes => { producerSource = layersExportSource(bytes); }); }
-      catch (error) {
-        const failed = error instanceof RunMemberUnreadable ? error.memberPath : output;
-        refuse('DERIVED_FILE_UNREADABLE', `cannot read '${failed}'; no record written`);
-      }
-      const manifest = joinMember(output, 'layers.json');
-      if (producerSource?.kind === 'invalid-psd') {
-        refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.path: '${manifest}' has invalid producer source metadata. Restore it or rerun rig-parts layers --export before binding.`);
-      }
-      if (producerSource) {
-        const [input] = inputs;
-        const expectedHash = producerSource.sha256;
-        const mismatch = producerSource.kind === 'psd'
-          ? inputs.length !== 1 || input?.sha256 !== expectedHash || !/\.psd$/i.test(input.path)
-          : inputs.some(input => /\.psd$/i.test(input.path) && input.sha256 !== expectedHash);
-        if (mismatch) {
-          const supplied = inputs.map(input => `${input.path} (${input.sha256})`).join(', ');
-          const remedy = producerSource.kind === 'psd'
-            ? 'Restore and bind the single registered PSD used for export, or export again from the intended PSD.'
-            : 'Bind the run through its verified painting lineage, or export directly from the intended PSD.';
-          refuse(DERIVED_LAYERS_SOURCE_MISMATCH, `${path}.source: '${manifest}' records producer input '${producerSource.path}' (sha256 ${expectedHash}), which does not match the supplied source list ${supplied}. ${remedy}`);
-        }
-      }
+      run = bindPreparedRun(dir, output, path, inputs);
       const outRel = toRel(output);
       outputPaths = run.members.map(member => joinMember(outRel, member.path));
       entry = {
@@ -256,7 +250,7 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
       };
     } else {
       let outputHash: string;
-      try { outputHash = readHash(dir, output); } catch { refuse('DERIVED_FILE_UNREADABLE', `cannot read '${output}'; no record written`); }
+      try { outputHash = readPreparedHash(dir, output); } catch { refuse('DERIVED_FILE_UNREADABLE', `cannot read '${output}'; no record written`); }
       outputPaths = [toRel(output)];
       entry = {
         kind: 'prepared-input',
@@ -298,16 +292,16 @@ export function derivedCommand(args: string[], now: number): { stdout: string; e
     assertCleanProjectStep(dir, assets, true);
     for (const extra of extraReceiptFiles) {
       let actual: string | undefined;
-      try { actual = readHash(dir, extra.path); } catch { actual = undefined; }
+      try { actual = readPreparedHash(dir, extra.path); } catch { actual = undefined; }
       if (actual !== extra.sha256) {
         refuse('PLATE_RECEIPT_INVALID', `derived.receipt: raw_output '${extra.path}' changed while validating; supply an intact project-relative producer receipt; no record written`);
       }
     }
-    const original = readFileSync(file);
     writeFileSync(tmp, `${JSON.stringify(project, null, 2)}\n`, { flag: 'wx' });
-    renameSync(tmp, file);
+    assertDraftDestination(read);
+    renameSync(tmp, read.file);
     const sourceLabel = relSources.length === 1 ? relSources[0]! : `${relSources[0]!} (+${relSources.length - 1})`;
-    commitToolWrite(dir, 'derived add', ['project.json', ...assets], original,
+    commitToolWrite(dir, 'derived add', ['project.json', ...assets], read.bytes,
       toolSubject('derived add', `${sourceLabel} -> ${toRel(output)}`));
     return {
       stdout: json ? JSON.stringify(entry, null, 2) : `derived: recorded '${sources.join("', '")}' → '${output}' (${operation ?? receipt?.spec ?? 'run'}); stage unchanged`,

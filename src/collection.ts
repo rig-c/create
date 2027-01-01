@@ -347,12 +347,12 @@ export function collectionInitCommand(args: string[], now: number): { stdout: st
   if (collection && member) refuse('INIT_TOO_MANY_ARGUMENTS', 'init takes --collection or --member, not both', USAGE_EXIT);
   if (collection) {
     if (ownerLanguage !== undefined) refuse('OWNER_LANGUAGE_USAGE', 'project.json.owner.language: declare --owner-language on each member project', USAGE_EXIT);
-    if (positional.length !== 1) refuse('INIT_DIR_MISSING', 'init --collection takes one folder: rig-create init --collection <dir>', USAGE_EXIT);
+    if (positional.length !== 1 || positional[0] === '') refuse('INIT_DIR_MISSING', 'init --collection takes one folder: rig-create init --collection <dir>', USAGE_EXIT);
     const result = initCollection(positional[0] as string, { install });
     return { stdout: describeCollectionInit(result), installError: result.installError, dir: result.dir };
   }
   if (!install) refuse('UNKNOWN_OPTION', 'init --member does not take --no-install: a member installs nothing (the collection pins the packages)', USAGE_EXIT);
-  if (positional.length !== 2) refuse('INIT_DIR_MISSING', 'init --member takes the collection folder and a member name: rig-create init --member <collection dir> <name>', USAGE_EXIT);
+  if (positional.length !== 2 || positional[0] === '') refuse('INIT_DIR_MISSING', 'init --member takes the collection folder and a member name: rig-create init --member <collection dir> <name>', USAGE_EXIT);
   const result = initMember(positional[0] as string, positional[1] as string, new Date(now), ownerLanguage);
   return { stdout: describeMemberInit(result), installError: null, dir: result.dir };
 }

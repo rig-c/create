@@ -889,8 +889,8 @@ remove of the step. The acceptance record lists every owner rule in
 `owner_rules`. An active rule shows its outcome. A replaced rule names the
 entry that replaced it. A withdrawn rule cites the owner's words.
 
-[parts-compose]: https://github.com/rig-c/parts/blob/v2.81.2/docs/AUTHORING.md#composing-several-characters-compose-issue-74
-[parts-physics]: https://github.com/rig-c/parts/blob/v2.81.2/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
+[parts-compose]: https://github.com/rig-c/parts/blob/v2.81.3/docs/AUTHORING.md#composing-several-characters-compose-issue-74
+[parts-physics]: https://github.com/rig-c/parts/blob/v2.81.3/docs/AUTHORING.md#physics-clips-and-scene-repeats-issue-1615
 
 ### Split approval is a plan checkpoint
 
@@ -2651,7 +2651,7 @@ and hyphens, starting with a letter or digit. The reader identity is
 `rig-create/publication-reader/2`. Create opens new hosts in
 `record-and-package` mode. Package and record publications share the host
 identity and owner link. Record publications use the V3 symbols and types
-exported by the release-pinned Review 5.7.1.
+exported by the release-pinned Review 5.7.2.
 
 Eligibility comes from the one `checkProject` call with `readOnly: true`.
 Its effective stage must match the requested option set's stage. The plan
@@ -3198,5 +3198,5 @@ The rest of the frozen compose inventory (`scene.json`, `check/check.json`,
 published. Each published build file must match its recorded hash, and a
 declared build path that Review's `jobPath` rule refuses is
 `JOB_PUBLICATION_INVALID` before anything is written. It does not substitute
-the accepted character package. The release-pinned Review 5.7.1 reads
+the accepted character package. The release-pinned Review 5.7.2 reads
 direction@3.

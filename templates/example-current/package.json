@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "@rig-c/core": "3.14.0",
+    "@rig-c/core": "3.14.1",
     "@rig-c/create": "3.1.8",
-    "@rig-c/parts": "2.81.2"
+    "@rig-c/parts": "2.81.3"
   }
 }

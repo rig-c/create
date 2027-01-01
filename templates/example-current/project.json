@@ -28,12 +28,12 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.parts",
-        "record_sha256": "7e81e53f70c358f9162c448c4b4ae563b94de9f1fa4cf013907d04a5eb7a915c",
+        "record_sha256": "b714219c6fe428790a3ebbb5b3511d99c2b0b415b701168024b55224047b23f6",
         "files_sha256": "7a78ab0c4e5663bd5a878a64ab897c81a71b083bd92a3cce34d06d8ffa30dd4b"
       },
       "structure": {
-        "path": "evidence/structure/current-parts/7e81e53f70c358f9162c448c4b4ae563b94de9f1fa4cf013907d04a5eb7a915c.json",
-        "sha256": "9e4f6ea798751ac08a070fcd7e7bbc79d56abc037d763bd76fd3878a296a4ac9"
+        "path": "evidence/structure/current-parts/b714219c6fe428790a3ebbb5b3511d99c2b0b415b701168024b55224047b23f6.json",
+        "sha256": "1ee76c8a7defd301698b0822f0e2415e7b0b62796994cbc9459cb3743ab5daa8"
       },
       "relay_chronology_checked": true
     },
@@ -48,7 +48,7 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.rig",
-        "record_sha256": "34d20c503f6b2eb7edc4ac8d0f54a6510c9badf093187c71a34676f29ce6d827",
+        "record_sha256": "5c800ee07b215c9e65a447845425bfc5cf6620349d650dc104809c8e8866dabc",
         "files_sha256": "d76c110d0ba97d5b96b075edb4e4ab1ed8e8bd775b02489c00b49c45a929749a"
       },
       "relay_chronology_checked": true
@@ -64,14 +64,14 @@
       "relayed_by": "example-agent",
       "target": {
         "subject": "current.direction",
-        "record_sha256": "ca64860319fb772a985f384407cff8550cd8445597709a6ef99bca4b22597188",
-        "files_sha256": "7a095ccfa27ed2b31cc47e75298294773696bbe560b7aa270b8cfd98da720699"
+        "record_sha256": "45d2d2f119a348bf75b23bc75a92f8bafd5c25007160a499ab887e484e88454d",
+        "files_sha256": "d8542922e852be23afe8f9e3244c6e64d41f6dbd4043aeacc45c25e7b2d9a48f"
       },
       "relay_chronology_checked": true
     }
   ],
   "interview": {
-    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.81.2)",
+    "question_set": "rig-create/interview@2 (waypoints read from @rig-c/parts 2.81.3)",
     "turn_question": "rig-create/turn-question@1",
     "held": false,
     "date": null,
@@ -395,7 +395,7 @@
               "spec": "rig-create/interview-choice@1",
               "set": {
                 "path": "evidence/interview/post_composition.json",
-                "sha256": "4b43192b7bd460ecd8257391c65f53a6af93bdbfd4c3cf36425b33e3ebe8bbef"
+                "sha256": "1a84ad7431f3e98ffa217a012876e920478c209c4e070f8befbb34d6664e7481"
               },
               "picks": [
                 {
@@ -693,7 +693,7 @@
       "at": "2026-12-04T12:00:08.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.81.2"
+        "@rig-c/parts": "2.81.3"
       },
       "files": [
         {
@@ -763,7 +763,7 @@
         },
         {
           "path": "outputs/parts/run.json",
-          "sha256": "6e126ce8df4f8936ce79ceb0a1a6791567bda9b0988a84f71469b2f5690a02b1",
+          "sha256": "dc346abf119c652c5d4f9574421aa5907fe63518fcfcb0ac2f7890083979a609",
           "bytes": 3012
         }
       ],
@@ -808,7 +808,7 @@
       ],
       "run": {
         "path": "outputs/parts/run.json",
-        "sha256": "6e126ce8df4f8936ce79ceb0a1a6791567bda9b0988a84f71469b2f5690a02b1"
+        "sha256": "dc346abf119c652c5d4f9574421aa5907fe63518fcfcb0ac2f7890083979a609"
       },
       "report": {
         "path": "outputs/parts/check/parts-check.json",
@@ -819,8 +819,8 @@
       "at": "2026-12-04T12:00:21.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.81.2",
-        "@rig-c/core": "3.14.0"
+        "@rig-c/parts": "2.81.3",
+        "@rig-c/core": "3.14.1"
       },
       "files": [
         {
@@ -830,7 +830,7 @@
         },
         {
           "path": "outputs/rig/check/build/run.json",
-          "sha256": "0323920cf116723e89da6cdc2c97a1454bea3c2c312c404b269454473a815a84",
+          "sha256": "72a23ed1218ba77ea932a2ab3245c22eb8b5aa6e36d85f2783286b60ab6233f2",
           "bytes": 1198
         },
         {
@@ -855,7 +855,7 @@
         },
         {
           "path": "outputs/rig/check/check-run.json",
-          "sha256": "f4ddfc0dc48cde92c941f273f913ebd52ef1765d77000857cf3c7ad81fcdc0b7",
+          "sha256": "931a2c4864b42032e839c21aac60120bc3e1944b6d14ba302977e863635e9cd5",
           "bytes": 8493
         },
         {
@@ -1135,7 +1135,7 @@
         },
         {
           "path": "outputs/rig/check/idle_frames/render-run.json",
-          "sha256": "7d26630cdf24ca2de39e8ed0df382dcfad9557ab3797c93bf362b3aa25f1344f",
+          "sha256": "5fc4c910ed7dc462fb00ff0310ed1ac54a5747c2a77bd36c3173474bd0211561",
           "bytes": 7562
         },
         {
@@ -1190,7 +1190,7 @@
         },
         {
           "path": "outputs/rig/run.json",
-          "sha256": "6384a79693a7d72451c460aaf76fd085f7f266d7a2a94f566c957e166bee78af",
+          "sha256": "c90801bf35dbe65cbbf40ddadba098a00ab1a6b3e4e2af0663ac6b4fb2611a75",
           "bytes": 1551
         }
       ],
@@ -1212,7 +1212,7 @@
       "parts_publication_required": true,
       "run": {
         "path": "outputs/rig/run.json",
-        "sha256": "6384a79693a7d72451c460aaf76fd085f7f266d7a2a94f566c957e166bee78af"
+        "sha256": "c90801bf35dbe65cbbf40ddadba098a00ab1a6b3e4e2af0663ac6b4fb2611a75"
       },
       "report": {
         "path": "outputs/rig/check/check.json",
@@ -1223,7 +1223,7 @@
         "runs": [
           {
             "path": "outputs/rig/check/check-run.json",
-            "sha256": "f4ddfc0dc48cde92c941f273f913ebd52ef1765d77000857cf3c7ad81fcdc0b7",
+            "sha256": "931a2c4864b42032e839c21aac60120bc3e1944b6d14ba302977e863635e9cd5",
             "spec": "rig-run/2",
             "argv": [
               "check",
@@ -1251,7 +1251,7 @@
       "at": "2026-12-04T12:00:23.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/core": "3.14.0"
+        "@rig-c/core": "3.14.1"
       },
       "files": [
         {
@@ -1301,7 +1301,7 @@
         },
         {
           "path": "outputs/motion/render-run.json",
-          "sha256": "dc282bc499dc4d6c31b440ad48d91e16076a66357591d534dbdc8c755c352f00",
+          "sha256": "b5f84dc8138d4fe065f3e08121ce7028e637ffbe105cec3d56be06fc72325928",
           "bytes": 2217
         }
       ],
@@ -1322,14 +1322,14 @@
       ],
       "run": {
         "path": "outputs/motion/render-run.json",
-        "sha256": "dc282bc499dc4d6c31b440ad48d91e16076a66357591d534dbdc8c755c352f00"
+        "sha256": "b5f84dc8138d4fe065f3e08121ce7028e637ffbe105cec3d56be06fc72325928"
       },
       "rebuild": {
         "recorded": true,
         "runs": [
           {
             "path": "outputs/motion/render-run.json",
-            "sha256": "dc282bc499dc4d6c31b440ad48d91e16076a66357591d534dbdc8c755c352f00",
+            "sha256": "b5f84dc8138d4fe065f3e08121ce7028e637ffbe105cec3d56be06fc72325928",
             "spec": "rigc-run/2",
             "argv": [
               "--candidate",
@@ -1357,7 +1357,7 @@
       "at": "2026-12-04T12:00:32.000Z",
       "built_by": "agent",
       "built_with": {
-        "@rig-c/parts": "2.81.2"
+        "@rig-c/parts": "2.81.3"
       },
       "files": [
         {
@@ -1367,7 +1367,7 @@
         },
         {
           "path": "outputs/direction/check/build/run.json",
-          "sha256": "272c2948c5c27c889cd599227ff6af0427f0131460a371d5d9ba48b10f50acca",
+          "sha256": "05c18e7feb31537ed8034ecfaa72741aff26eeba5d8373edef18e0fdc6261414",
           "bytes": 1206
         },
         {
@@ -1687,7 +1687,7 @@
         },
         {
           "path": "outputs/direction/check/idle_frames/render-run.json",
-          "sha256": "52d7c711bb722db8791d83551d8171786d443e4ccf077b094d7a21f19147dac0",
+          "sha256": "21dcd83d64e0344d5cfac3cff7e6499f685f3012bb94febdbd3e70f6259b2b28",
           "bytes": 7894
         },
         {
@@ -1697,7 +1697,7 @@
         },
         {
           "path": "outputs/direction/compose-run.json",
-          "sha256": "cf5bdd87cc5b38e2d22de81e9b687e63a73ad614f2a50c5168f654101820e993",
+          "sha256": "2ec8c0bbf81ba7fe75f768bb6825c2601798aa90f44d220ccadb5b8ae0feee34",
           "bytes": 1801
         },
         {
@@ -1732,7 +1732,7 @@
         },
         {
           "path": "outputs/direction/motion-seams/report.json",
-          "sha256": "942127ab289a8ed236efbec2989fce3367d1aedfbed1680a2facde728e0b12d4",
+          "sha256": "99158572d6ddf73176320d807f075d19480923ee25eef8f59ea885559a21014f",
           "bytes": 1169
         },
         {
@@ -1786,7 +1786,7 @@
           "bytes": 1432
         }
       ],
-      "files_sha256": "7a095ccfa27ed2b31cc47e75298294773696bbe560b7aa270b8cfd98da720699",
+      "files_sha256": "d8542922e852be23afe8f9e3244c6e64d41f6dbd4043aeacc45c25e7b2d9a48f",
       "built_from": [
         {
           "path": "inputs/background.png",
@@ -1855,7 +1855,7 @@
       ],
       "run": {
         "path": "outputs/direction/compose-run.json",
-        "sha256": "cf5bdd87cc5b38e2d22de81e9b687e63a73ad614f2a50c5168f654101820e993"
+        "sha256": "2ec8c0bbf81ba7fe75f768bb6825c2601798aa90f44d220ccadb5b8ae0feee34"
       },
       "report": {
         "path": "outputs/direction/check/check.json",
@@ -1866,7 +1866,7 @@
         "report": {
           "spec": "rig-parts-motion-seams/1",
           "path": "outputs/direction/motion-seams/report.json",
-          "sha256": "942127ab289a8ed236efbec2989fce3367d1aedfbed1680a2facde728e0b12d4"
+          "sha256": "99158572d6ddf73176320d807f075d19480923ee25eef8f59ea885559a21014f"
         },
         "inventory": {
           "spec": "rig-parts-motion-seams-frames/1",
@@ -2139,11 +2139,11 @@
       "direction_publication": {
         "subject": "current.direction",
         "job_id": "b192e699-1c54-86f2-af1b-7137af896a41",
-        "publication_id": "620694f7-63db-89b2-98f9-89781d75484d",
+        "publication_id": "3e2580ad-9f7c-8e76-9436-54ffa15f897a",
         "generation": 1,
-        "request_sha256": "3ad09b29811e71d6730ec0ed3b0841ad4ff15a2a7187c881f90995d87e7d1920",
-        "record_sha256": "6e604a62667315eda0cb37980f6eb5d40aadf5d66c34254474ae1b20d2300148",
-        "version_sha256": "db134b877ea2b9fe12e99452dc8f3244006d2ff4247901cdd35b51fb651ef1f4",
+        "request_sha256": "8cc3c2be4480dfa44b51289dbb81bcf7796ca9acf6900bf229171d52a085631f",
+        "record_sha256": "351715c3e75d076b26f1fe313e9a52e28b00d128185e9ec11d3d00538eec6433",
+        "version_sha256": "74c55a2254f593f0b8713b2f2afdfe54b6fa493eacf1a2d398d346f2da424917",
         "seeded": true
       },
       "unmeasured": [
@@ -2416,7 +2416,7 @@
           "status": "SKIP",
           "reason": "NO_DECLARED_PAIRS",
           "report": "outputs/direction/motion-seams/report.json",
-          "report_sha256": "942127ab289a8ed236efbec2989fce3367d1aedfbed1680a2facde728e0b12d4",
+          "report_sha256": "99158572d6ddf73176320d807f075d19480923ee25eef8f59ea885559a21014f",
           "field": "verdict",
           "code": "DIRECTION_MOTION_SEAMS_UNMEASURED"
         }

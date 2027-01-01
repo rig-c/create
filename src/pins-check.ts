@@ -14,7 +14,7 @@
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { classify, collectSignoffs, COLLECTION_SCHEMA, readJsonObject, type Finding } from './check.ts';
+import { collectSignoffs, COLLECTION_SCHEMA, type Finding } from './check.ts';
 import { canonicalCollectionStage, COLLECTION_STAGE_VALUES, LEGACY_COLLECTION_STAGE_VALUES } from './collection.ts';
 import { hasNumberedOutputs, isCurrentProject } from './current.ts';
 import type { CommandResult } from './interview.ts';
@@ -25,9 +25,12 @@ import { checkScratchBindings } from './scratch-bindings.ts';
 import { collectionAnswerCommand } from './collection-answer.ts';
 import { checkPausedStage, checkRecordPauses, isUnsignedCurrentPauseEntry } from './stage-progress.ts';
 import { hasStageOrder, PAUSED_STAGE } from './stages.ts';
-import type { Json, JsonObject } from './templates.ts';
-import { type PinFile, type PinRig, type NumberedPin, type Pin, type CollectionReport, DEFAULT_VARIANT, SHA256, GIT_OID, isObject, asArray, asString, hashIfPresent, latestRigVersion, buildFiles, current, fileKey, type Member, readMembers, openCollectionGit, currentRig, currentPinProblem, unverifiedCurrentPin } from './pins-check-members.ts';
+import type { JsonObject } from './templates.ts';
+import { type NumberedPin, type CollectionReport, SHA256, isObject, asArray, asString, hashIfPresent, latestRigVersion, buildFiles, current, outputRole, type Member, readMembers, openCollectionGit, currentRig, currentPinProblem, unverifiedCurrentPin } from './pins-check-members.ts';
 import { pinCollection } from './pins-check-writer.ts';
+import { checkCollectionAnswers } from './pins-collection-answers.ts';
+import { pinPathIsConfined } from './pins-file-path.ts';
+import { currentPinMembers, readPins, readCollectionJson, shownCollectionVersion, type StoredPin } from './pins-stored.ts';
 
 export { type PinFile, type PinRig, type Pin, type CollectionReport, sha256File, outputRole, latestRigVersion } from './pins-check-members.ts';
 export { type PinResult, buildPins, pinCollection } from './pins-check-writer.ts';
@@ -36,83 +39,13 @@ export { collectionDirOf } from './collection-binding-reader.ts';
 
 // ------------------------------------------------------------------ checking
 
-interface StoredPin {
-  pin: Pin;
-  index: number;
-}
-
-function readPins(raw: Json | undefined, version: number, currentMembers: ReadonlySet<string>, refusals: Finding[]): StoredPin[] {
-  const pins: StoredPin[] = [];
-  const seen = new Set<string>();
-  asArray(raw).forEach((p, index) => {
-    const member = isObject(p) ? asString(p.member) : null;
-    if (member !== null && currentMembers.has(member)) {
-      if (seen.has(member)) {
-        const path = `versions[n=${version}].pins[${index}]`;
-        refusals.push({ code: 'PIN_MALFORMED', path, message: `${path} (${member}): duplicate pin for a member with a current-rig pin. Restore a single verified pin for this member or record a new collection pin.` });
-        return;
-      }
-      seen.add(member);
-    }
-    if (isObject(p) && p.kind === 'current-rig') {
-      const { record, rig } = p;
-      const path = `versions[n=${version}].pins[${index}]`;
-      if (member === null || !isObject(record) || typeof record.path !== 'string' || record.path === ''
-        || typeof record.sha256 !== 'string' || !SHA256.test(record.sha256)
-        || typeof record.commit !== 'string' || !GIT_OID.test(record.commit)
-        || !isObject(rig) || typeof rig.files_sha256 !== 'string' || !SHA256.test(rig.files_sha256)) {
-        refusals.push({ code: 'PIN_MALFORMED', path, message: `${path}: a current-rig pin needs member, record { path, sha256, commit } with a full commit ID, and rig { files_sha256 }. Restore the pin or run collection pin again.` });
-        return;
-      }
-      pins.push({ index, pin: { member, kind: 'current-rig', record: { path: record.path, sha256: record.sha256, commit: record.commit }, rig: { files_sha256: rig.files_sha256 } } });
-      return;
-    }
-    if (!isObject(p) || member === null || (p.version !== null && typeof p.version !== 'number') || !Array.isArray(p.rigs)) {
-      refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: a pin is { member, version (number or null), rigs[] }` });
-      return;
-    }
-    if (p.selection !== undefined && (p.selection !== 'explicit' || typeof p.version !== 'number' || !Number.isSafeInteger(p.version) || p.version < 1)) {
-      refusals.push({ code: 'PIN_SELECTION_INVALID', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}]: selection must be explicit with a positive integer rig version; restore the pin or record a new collection pin` });
-      return;
-    }
-    // A pin that cannot be compared is malformed, never a silent pass: every rig
-    // carries a non-empty files[] and every file a role, path and sha256.
-    const rigs: PinRig[] = [];
-    let unreadable: string | null = p.rigs.length === 0 ? 'rigs[] is empty' : null;
-    p.rigs.forEach((r, ri) => {
-      if (unreadable !== null) return;
-      if (!isObject(r) || !Array.isArray(r.files) || r.files.length === 0) {
-        unreadable = `rigs[${ri}] has no files[] (each rig is { variant, files[{ role, path, sha256 }] })`;
-        return;
-      }
-      const files: PinFile[] = [];
-      for (const [fi, f] of r.files.entries()) {
-        const role = isObject(f) ? asString(f.role) : null;
-        const path = isObject(f) ? asString(f.path) : null;
-        const sha256 = isObject(f) ? asString(f.sha256) : null;
-        if (role === null || path === null || sha256 === null) {
-          unreadable = `rigs[${ri}].files[${fi}] needs role, path and sha256`;
-          return;
-        }
-        files.push({ role, path, sha256 });
-      }
-      rigs.push({ variant: asString(r.variant) ?? DEFAULT_VARIANT, files });
-    });
-    if (unreadable !== null) {
-      refusals.push({ code: 'PIN_MALFORMED', path: `versions[${version}].pins[${index}]`, message: `versions[n=${version}].pins[${index}] (${member}): ${unreadable}; a pin that cannot be compared verifies nothing` });
-      return;
-    }
-    pins.push({ index, pin: { member, version: p.version as number | null, rigs, ...(p.selection === 'explicit' ? { selection: 'explicit' as const } : {}) } });
-  });
-  return pins;
-}
-
 /** Every way a member's current build differs from its pin, one refusal each, all naming the member. */
 function comparePin(m: Member, project: JsonObject, pin: NumberedPin, cv: number, refusals: Finding[]): void {
   const stale = (message: string): void => {
     refusals.push({ code: 'PIN_STALE', path: m.path, message: `${m.path}: ${message}; collection v${cv}'s output is stale until a new collection version pins it` });
   };
-  const version = pin.selection === 'explicit' ? asArray(project.versions).filter(isObject).find(v => v.n === pin.version && (v.kind === undefined || v.kind === 'rig')) ?? null : latestRigVersion(project);
+  const rigs = asArray(project.versions).filter(isObject).filter(v => v.kind === undefined || v.kind === 'rig');
+  const version = pin.selection === 'explicit' ? rigs.find(v => v.n === pin.version) ?? null : latestRigVersion(project);
   if (pin.version === null) {
     if (version !== null) {
       stale(`has rig version ${version.n as number}, which is not pinned (pin v${cv} predates the member's versions[])`);
@@ -120,6 +53,10 @@ function comparePin(m: Member, project: JsonObject, pin: NumberedPin, cv: number
     }
     for (const rig of pin.rigs) {
       for (const f of rig.files) {
+        if (!pinPathIsConfined(m.dir, f.path)) {
+          stale(`${f.role} path from pin v${cv} is not a regular path inside the member (${f.path}, variant ${rig.variant})`);
+          continue;
+        }
         const disk = hashIfPresent(m.dir, f.path);
         if (disk !== null && disk !== f.sha256) stale(`${f.role} sha256 differs from pin v${cv} (${f.path}, variant ${rig.variant})`);
       }
@@ -135,8 +72,31 @@ function comparePin(m: Member, project: JsonObject, pin: NumberedPin, cv: number
     stale(`rig version ${n} is not pinned; pin v${cv} names version ${pin.version}`);
     return;
   }
+  if (rigs.filter(v => v.n === n).length > 1) {
+    stale(`multiple rig versions share version ${n}`);
+    return;
+  }
+  const sourcePaths = asArray(version.outputs).filter(isObject)
+    .flatMap(output => outputRole(output) !== null && typeof output.path === 'string' ? [output.path] : []);
+  const provenance = version.provenance;
+  if (isObject(provenance) && isObject(provenance.config) && typeof provenance.config.path === 'string') sourcePaths.push(provenance.config.path);
+  const unconfined = sourcePaths.find(path => !pinPathIsConfined(m.dir, path));
+  if (unconfined !== undefined) {
+    stale(`rig file ${unconfined} from version ${n} is not a regular path inside the member`);
+    return;
+  }
   const files = buildFiles(m.dir, version);
-  const now = new Map(files.map((f) => [fileKey(f.variant, f.role, f.path), f]));
+  const fileKey = (variant: string, role: string, path: string): string => JSON.stringify([variant, role, path]);
+  const now = new Map<string, (typeof files)[number]>();
+  for (const file of files) {
+    const key = fileKey(file.variant, file.role, file.path);
+    const earlier = now.get(key);
+    if (earlier !== undefined && earlier.recorded !== file.recorded) {
+      stale(`rig version ${n} lists conflicting hashes for ${file.role} ${file.path} (variant ${file.variant})`);
+      return;
+    }
+    now.set(key, file);
+  }
   const pinned = new Set<string>();
   for (const rig of pin.rigs) {
     for (const f of rig.files) {
@@ -153,12 +113,6 @@ function comparePin(m: Member, project: JsonObject, pin: NumberedPin, cv: number
   for (const f of files) {
     if (!pinned.has(fileKey(f.variant, f.role, f.path))) stale(`${f.role} ${f.path} (variant ${f.variant}) of version ${n} is not pinned in v${cv}`);
   }
-}
-
-function shownCollectionVersion(collection: JsonObject): JsonObject | undefined {
-  return asArray(collection.versions).filter(isObject)
-    .filter((v) => typeof v.n === 'number' && asArray(v.outputs).length > 0)
-    .sort((a, b) => (b.n as number) - (a.n as number))[0];
 }
 
 function checkPins(dir: string, shown: JsonObject, pins: StoredPin[], members: Member[], refusals: Finding[], warnings: Finding[]): void {
@@ -198,8 +152,9 @@ function checkPins(dir: string, shown: JsonObject, pins: StoredPin[], members: M
     if (!isObject(o)) continue;
     const path = asString(o.path);
     if (path === null) continue;
-    const disk = hashIfPresent(dir, path);
-    if (disk !== null && disk !== asString(o.sha256)) {
+    const confined = pinPathIsConfined(dir, path);
+    const disk = confined ? hashIfPresent(dir, path) : null;
+    if (!confined || (disk !== null && disk !== asString(o.sha256))) {
       warnings.push({ code: 'OUTPUT_CHANGED', path: `versions[${cv}].outputs`, message: `${path} on disk does not hash to collection v${cv}'s record; an output is frozen when pinned` });
     }
   }
@@ -219,8 +174,7 @@ export function isCurrentPathCollection(collection: JsonObject, memberProjects: 
 export function readCollectionMemberProjects(dirArg: string, collection: JsonObject): (JsonObject | null)[] {
   const dir = resolve(dirArg);
   const shown = shownCollectionVersion(collection);
-  const currentMembers = new Set(asArray(shown?.pins).filter(isObject)
-    .flatMap(pin => pin.kind === 'current-rig' && typeof pin.member === 'string' ? [pin.member] : []));
+  const currentMembers = currentPinMembers(shown);
   return readMembers(dir, collection, [], currentMembers).map(member => member.project);
 }
 
@@ -258,7 +212,6 @@ export function checkCollectionRecord(
   const canonicalEffective = canonicalCollectionStage(effective)!;
   const usesLegacyOrder = !COLLECTION_STAGE_VALUES.includes(effective) || !hasCanonicalOrder;
   const legacyCur = usesLegacyOrder ? LEGACY_COLLECTION_STAGE_VALUES.indexOf(effective) : -1;
-  const cur = COLLECTION_STAGE_VALUES.indexOf(canonicalEffective);
   for (const s of signoffs) {
     const path = `signoffs[${s.index}]`;
     if (!LEGACY_COLLECTION_STAGE_VALUES.includes(s.stage)) {
@@ -274,63 +227,9 @@ export function checkCollectionRecord(
   checkPausedStage(collection, stage, signoffs, refusals, unsignedPause);
   checkRecordPauses(collection, refusals, s => s !== PAUSED_STAGE && canonicalCollectionStage(s) !== null, unsignedPause);
 
-  const interview = isObject(collection.interview) ? collection.interview : {};
-  const post = isObject(interview.post) ? interview.post : {};
-  const groups: [Json | undefined, string, 'answer' | 'guide', boolean][] = [
-    [interview.questions, 'questions', 'answer', false],
-    [interview.framing, 'framing', 'answer', false],
-    [interview.waypoints, 'waypoints', 'guide', false],
-    [post.items, 'post.items', 'guide', true],
-  ];
-  const postStage = legacyCur < 0 ? 'motion' : 'post-interview';
-  const initialStage = legacyCur < 0 ? 'parts' : 'interview';
-  const gateOrder = legacyCur < 0 ? COLLECTION_STAGE_VALUES : LEGACY_COLLECTION_STAGE_VALUES;
-  const gateCursor = legacyCur < 0 ? cur : legacyCur;
-  for (const [list, name, field, isPost] of groups) {
-    for (const item of asArray(list)) {
-      if (!isObject(item) || typeof item.id !== 'string') continue;
-      const path = `interview.${name}[${item.id}].${field}`;
-      const raw = item[field];
-      if (isObject(raw) && 'deferred' in raw) {
-        const deferred = raw.deferred;
-        const rawDeadline = isObject(deferred) ? asString(deferred.until_stage) : null;
-        const deadline = rawDeadline === null ? null : canonicalCollectionStage(rawDeadline);
-        const valid = name === 'questions' && item.scope === 'collection'
-          && Object.keys(raw).length === 1 && isObject(deferred)
-          && ['by', 'at', 'reason'].every(key => typeof deferred[key] === 'string' && String(deferred[key]).trim() !== '')
-          && Number.isFinite(Date.parse(String(deferred.at))) && rawDeadline !== null && deadline !== null && deadline !== PAUSED_STAGE;
-        if (!valid) {
-          refusals.push({ code: 'ANSWER_MALFORMED', path, message: `${path}: a collection question deferral needs by, valid at, reason and an ordered until_stage (not paused); record it with collection answer --defer-until` });
-        } else {
-          // Both old endpoints retain their original order. A mixed pair compares at the step boundary.
-          const legacyDeadline = LEGACY_COLLECTION_STAGE_VALUES.indexOf(rawDeadline);
-          const distance = legacyCur >= 0 && legacyDeadline >= 0
-            ? legacyCur - legacyDeadline
-            : cur - COLLECTION_STAGE_VALUES.indexOf(deadline);
-          if (distance < 0) {
-            warnings.push({ code: 'COLLECTION_ANSWER_DEFERRED', path, message: `${path}: deferred by ${String(deferred.by)} until ${rawDeadline} (${String(deferred.reason)}); record an answer with collection answer --value-file before that stage` });
-          } else {
-            refusals.push({ code: distance === 0 ? 'INTERVIEW_INCOMPLETE' : 'COLLECTION_ITEM_SILENT', path, message: `${path}: deferral reached ${rawDeadline}; record an answer with collection answer --value-file` });
-          }
-        }
-        continue;
-      }
-      const state = classify(raw, { collection: null });
-      if (state.state === 'malformed') {
-        refusals.push({ code: 'ANSWER_MALFORMED', path, message: `${path}: ${state.why}` });
-      } else if (state.state === 'silent') {
-        const gateStage = isPost ? postStage : initialStage;
-        const gate = gateOrder.indexOf(gateStage);
-        if (gateCursor < gate) continue;
-        const stageName = canonicalCollectionStage(gateStage) ?? gateStage;
-        const remedy = name === 'questions' && item.scope === 'collection'
-          ? `record an answer with rig-create collection answer ${item.id} --by <who> --value-file <file>`
-          : 'record the shared answer in collection.json (or answer "per-member" to leave it to each member)';
-        if (gateCursor === gate) refusals.push({ code: 'INTERVIEW_INCOMPLETE', path, message: `${path}: not answered yet in collection stage ${stageName}; ${remedy}` });
-        else refusals.push({ code: 'COLLECTION_ITEM_SILENT', path, message: `${path}: no answer, no delegation and not "per-member", yet the collection stage is past ${gateStage}; ${remedy}` });
-      }
-    }
-  }
+  checkCollectionAnswers(collection, canonicalEffective, legacyCur, {
+    canonicalStage: canonicalCollectionStage, stages: COLLECTION_STAGE_VALUES, legacyStages: LEGACY_COLLECTION_STAGE_VALUES,
+  }, refusals, warnings);
   return canonicalEffective;
 }
 
@@ -349,7 +248,7 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
     refusals.push({ code: 'COLLECTION_JSON_MISSING', path: file, message: `${file} does not exist; run in a collection folder or name one` });
     return fail();
   }
-  const read = readJsonObject(file);
+  const read = readCollectionJson(file);
   if (!read.ok) {
     refusals.push({ code: 'COLLECTION_JSON_INVALID', path: file, message: `${file}: ${read.error}` });
     return fail();
@@ -369,11 +268,10 @@ export function inspectCollection(dirArg: string): { report: CollectionReport; h
   if (!isDeepStrictEqual(recordValues, COLLECTION_STAGE_VALUES) && !isDeepStrictEqual(recordValues, LEGACY_COLLECTION_STAGE_VALUES)) {
     warnings.push({ code: 'STAGE_VALUES_STALE', path: 'stage_values', message: `stage_values is ${JSON.stringify(recordValues)}; the collection order is [${COLLECTION_STAGE_VALUES.join(', ')}]; no collection writer rewrites this list, and the warning blocks nothing` });
   }
-  const shown = shownCollectionVersion(collection);
   const pinRefusals: Finding[] = [];
+  const shown = shownCollectionVersion(collection, pinRefusals);
   const memberRefusals: Finding[] = [];
-  const currentMembers = new Set(asArray(shown?.pins).filter(isObject)
-    .flatMap(pin => pin.kind === 'current-rig' && typeof pin.member === 'string' ? [pin.member] : []));
+  const currentMembers = currentPinMembers(shown);
   const pins = shown === undefined ? [] : readPins(shown.pins, shown.n as number, currentMembers, pinRefusals);
   const members = readMembers(dir, collection, memberRefusals, currentMembers);
   const effective = checkCollectionRecord(collection, rawStage, refusals, warnings, members.map(m => m.project));
